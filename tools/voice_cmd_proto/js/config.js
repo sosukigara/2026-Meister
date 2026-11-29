@@ -1,21 +1,28 @@
-// Single source of truth for Phase 1 offline voice command prototype settings (AGENTS.md R2).
+// Single source of truth for Phase 1 offline Whisper voice command prototype settings (AGENTS.md R2).
 
 export const CONFIG = Object.freeze({
   schemaVersion: '1.0',
-  modelUrl: './assets/vosk-model-small-ja-0.22.tar.gz',
+  defaultModelId: 'whisper-base',
+  availableModels: Object.freeze([
+    { id: 'whisper-base', label: 'whisper-base (高精度・約73MB)' },
+    { id: 'whisper-tiny', label: 'whisper-tiny (高速軽量・約41MB)' },
+  ]),
   workletUrl: './js/audio_worklet.js',
-  // Vosk logLevel: -1 = Warning (keeps console clean without hiding errors).
-  voskLogLevel: -1,
+  workerUrl: './js/whisper_worker.js',
   targetSampleRate: 16000,
-  // 2048 samples @ 16kHz = 128ms chunks for responsive partial results and low release latency.
+  // 2048 samples @ 16kHz = 128ms chunks for responsive level meter and low-overhead capture.
   workletChunkSamples16k: 2048,
   fallbackBufferSize: 2048,
   defaultMicGain: 1.5,
   minMicGain: 0.5,
   maxMicGain: 3.0,
-  useGrammarByDefault: true,
-  // Maximum wait after retrieveFinalResult() before falling back to last partial text.
-  finalResultTimeoutMs: 450,
+  // Interval and minimum audio duration for real-time partial Whisper decoding during PTT hold.
+  partialIntervalMs: 1200,
+  minPartialSeconds: 0.7,
+  minFinalSeconds: 0.25,
+  maxRecordingSeconds: 20,
+  // Clips below this peak RMS are treated as silence to prevent Whisper silence hallucinations.
+  minSpeechRms: 0.008,
   defaultDistanceM: 0.5,
   // Safety upper bounds so an ASR numeric glitch cannot emit extreme motion commands.
   maxDistanceM: 10.0,

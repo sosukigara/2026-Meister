@@ -6,7 +6,7 @@ const el = {
   statusBadge: document.getElementById('status-badge'),
   statusMessage: document.getElementById('status-message'),
   reloadBtn: document.getElementById('reload-btn'),
-  grammarToggle: document.getElementById('grammar-toggle'),
+  modelSelect: document.getElementById('model-select'),
   gainSlider: document.getElementById('gain-slider'),
   gainValue: document.getElementById('gain-value'),
   levelFill: document.getElementById('level-fill'),
@@ -81,6 +81,7 @@ function setStatus(state, message) {
 
   const canRecord = state === 'ready' || state === 'listening';
   el.pttBtn.disabled = !canRecord;
+  el.modelSelect.disabled = state === 'loading' || state === 'listening' || state === 'processing';
   el.pttBtn.classList.toggle('is-recording', state === 'listening');
   el.reloadBtn.hidden = state !== 'error';
   el.pttSubtext.textContent =
@@ -168,13 +169,24 @@ function endPtt() {
 
 function isTypingInField() {
   const tag = document.activeElement?.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || Boolean(document.activeElement?.isContentEditable);
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    Boolean(document.activeElement?.isContentEditable)
+  );
 }
 
 function bindEvents() {
-  el.grammarToggle.checked = CONFIG.useGrammarByDefault;
-  el.grammarToggle.addEventListener('change', () => {
-    engine.setGrammarEnabled(el.grammarToggle.checked);
+  for (const model of CONFIG.availableModels) {
+    const opt = document.createElement('option');
+    opt.value = model.id;
+    opt.textContent = model.label;
+    el.modelSelect.appendChild(opt);
+  }
+  el.modelSelect.value = CONFIG.defaultModelId;
+  el.modelSelect.addEventListener('change', () => {
+    initEngine(el.modelSelect.value);
   });
 
   el.gainSlider.min = String(CONFIG.minMicGain);
@@ -251,13 +263,13 @@ function bindEvents() {
     renderHistory();
   });
 
-  el.reloadBtn.addEventListener('click', () => initEngine());
+  el.reloadBtn.addEventListener('click', () => initEngine(el.modelSelect.value));
   window.addEventListener('beforeunload', () => engine.dispose());
 }
 
-async function initEngine() {
+async function initEngine(modelId = CONFIG.defaultModelId) {
   try {
-    await engine.init();
+    await engine.init(modelId);
   } catch (err) {
     setStatus('error', err.message || String(err));
   }
