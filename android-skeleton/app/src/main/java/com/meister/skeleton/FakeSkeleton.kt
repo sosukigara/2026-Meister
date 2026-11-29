@@ -2,7 +2,7 @@ package com.meister.skeleton
 
 import android.graphics.RectF
 
-// モデル無しで配線を通すための仮実装。グー→チョキ→パーを巡回する仮21点。
+// Stub detector cycling GOO -> CHOKI -> PAR for pipeline testing without a model.
 class FakeSkeleton {
     private var tick = 0
 
@@ -19,7 +19,6 @@ class FakeSkeleton {
             1 -> Janken.CHOKI
             else -> Janken.PAR
         }
-        // 画面中央の固定21点。分類器は通さずラベル直指定 (配線確認が目的)。
         val cx = 0.5f
         val cy = 0.5f
         val points = List(21) { i -> HandPoint(cx + (i % 5) * 0.02f, cy + (i / 5) * 0.02f) }

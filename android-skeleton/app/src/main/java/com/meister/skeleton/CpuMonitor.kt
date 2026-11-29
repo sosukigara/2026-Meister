@@ -2,24 +2,21 @@ package com.meister.skeleton
 
 import java.io.File
 
-// 自プロセスのCPU使用率 (top 表示相当。マルチコアで 100% を超えることがある)。
-// /proc/stat(全体) は端末の SELinux 次第で読めないため使わない。
-// 自プロセス tick 差分 ÷ 実時間で求める。/proc/self/stat は自プロセスなので読める。
-// HUD更新は1Hzで呼ぶ。
+// Process CPU usage (top-style; can exceed 100% on multi-core).
+// Reads /proc/self/stat because /proc/stat may be blocked by SELinux.
 class CpuMonitor(
     private val selfStat: File = File("/proc/self/stat"),
     private val clockTick: Long = CLK_TICK,
     private val wallNs: () -> Long = System::nanoTime,
 ) {
     companion object {
-        // getconf CLK_TCK。実機 (Snapdragon 665) で 100 を確認。
+        // Verified getconf CLK_TCK == 100 on Snapdragon 665.
         const val CLK_TICK = 100L
     }
 
     private var lastProcTicks = -1L
     private var lastWallNs = -1L
 
-    // 初回は差分が無いので NaN を返す。2回目以降は %。
     fun sample(): Float {
         val proc = readProcTicks() ?: return Float.NaN
         val wall = wallNs()
@@ -37,7 +34,7 @@ class CpuMonitor(
     }
 
     private fun readProcTicks(): Long? = try {
-        // comm が括弧を含む場合に備え、最後の ')' 以降で割る。utime=14, stime=15。
+        // Split after last ')' in case comm contains spaces or parens; utime=14, stime=15.
         val after = selfStat.readText().substringAfterLast(')').trim().split("\\s+".toRegex())
         after[11].toLong() + after[12].toLong()
     } catch (e: Exception) {

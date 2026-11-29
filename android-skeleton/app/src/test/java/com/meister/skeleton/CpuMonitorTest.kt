@@ -19,7 +19,6 @@ class CpuMonitorTest {
 
     @Test fun secondSample_returnsPercent() {
         val d = dir()
-        // proc: 150tick→250tick (+1.0s分)。wall: +1s。期待 100%。
         val self = File(d, "self").apply { writeText("1 (app) R 0 0 0 0 0 0 0 0 0 0 100 50 0 0") }
         var wall = 0L
         val mon = CpuMonitor(self, 100L, { wall })

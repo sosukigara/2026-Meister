@@ -3,10 +3,9 @@ package com.meister.skeleton
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-// Spec §2 の境界を跨ぐ合成21点で4値を検証する。
 class JankenClassifierTest {
 
-    // 手首(0.5,0.9)。指は上向き(y減)。開き=tipが遠い、折り=tipが第二関節より近い。
+    // Wrist at (0.5, 0.9), fingers pointing up (-Y); open = tip farther from wrist than PIP.
     private fun hand(
         index: Boolean,
         middle: Boolean,
@@ -16,12 +15,10 @@ class JankenClassifierTest {
     ): List<HandPoint> {
         val p = Array(21) { HandPoint(0.5f, 0.9f) }
         p[0] = HandPoint(0.5f, 0.9f)
-        // 親指
         p[1] = HandPoint(0.45f, 0.85f)
         p[2] = HandPoint(0.40f, 0.80f)
         p[3] = HandPoint(0.35f, 0.75f)
         p[4] = if (thumb) HandPoint(0.15f, 0.60f) else HandPoint(0.42f, 0.82f)
-        // 4指: mcp/pip/dip/tip
         val bases = mapOf(5 to 0.42f, 9 to 0.50f, 13 to 0.58f, 17 to 0.66f)
         val opens = mapOf(5 to index, 9 to middle, 13 to ring, 17 to pinky)
         for ((mcp, x) in bases) {

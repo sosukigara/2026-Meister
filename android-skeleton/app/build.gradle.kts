@@ -9,12 +9,12 @@ android {
 
     defaultConfig {
         applicationId = "com.meister.skeleton"
-        // OPPO A5 2020 は Android 10 想定。既存 android/ と同じ。
+        // OPPO A5 2020 (Android 10 / API 29).
         minSdk = 29
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
-        // 実機 (Snapdragon 665 = arm64) のみ。
+        // Target Snapdragon 665 (arm64) only.
         ndk {
             abiFilters += "arm64-v8a"
         }
