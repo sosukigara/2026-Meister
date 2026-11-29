@@ -11,7 +11,7 @@
     <header class="header">
       <div>
         <h1>2026-Meister 音声認識＆指令変換プロトタイプ</h1>
-        <p class="subtitle">Phase 1: 完全オフライン ブラウザ単体動作検証（外部通信なし）</p>
+        <p class="subtitle">Phase 1: 完全オフライン ブラウザ単体動作検証（外部通信・サーバー負荷ゼロ）</p>
       </div>
       <div class="status-bar">
         <span id="status-badge" class="status-badge" data-state="loading">読込中</span>
@@ -21,6 +21,22 @@
     </header>
 
     <section class="panel ptt-panel">
+      <div class="controls-row">
+        <label class="toggle-control">
+          <input id="grammar-toggle" type="checkbox" checked>
+          <span>ロボット語彙制約モード（高精度・高速）</span>
+        </label>
+        <label class="gain-control">
+          <span>マイクゲイン</span>
+          <input id="gain-slider" type="range" step="0.1" value="1.5">
+          <span id="gain-value" class="gain-value">1.5x</span>
+        </label>
+      </div>
+
+      <div class="level-bar" aria-label="マイク入力レベル">
+        <div id="level-fill" class="level-fill" data-hot="low"></div>
+      </div>
+
       <button id="ptt-btn" class="ptt-btn" type="button" disabled>
         <span class="ptt-icon" aria-hidden="true">●</span>
         <span class="ptt-label">押している間 話す（Push-to-Talk）</span>
@@ -29,7 +45,10 @@
 
       <div class="transcript-grid">
         <div class="transcript-box">
-          <div class="field-label">認識中（部分結果）</div>
+          <div class="field-header">
+            <span class="field-label">認識中（部分結果）</span>
+            <span id="partial-preview" class="intent-pill" data-intent="unknown">待機</span>
+          </div>
           <div id="partial-text" class="transcript-value is-partial">—</div>
         </div>
         <div class="transcript-box">
@@ -72,9 +91,9 @@
         <button type="button" class="btn-chip" data-phrase="2メートル前に進んで">2メートル前に進んで</button>
         <button type="button" class="btn-chip" data-phrase="あそこにあるもの取って">あそこにあるもの取って</button>
         <button type="button" class="btn-chip" data-phrase="ストップ">ストップ</button>
-        <button type="button" class="btn-chip" data-phrase="二 名取る 前 に 進ん で">誤変換: 二 名取る 前 に 進ん で</button>
-        <button type="button" class="btn-chip" data-phrase="50センチ後ろに下がって">50センチ後ろに下がって</button>
-        <button type="button" class="btn-chip" data-phrase="ちょっと左に回って">ちょっと左に回って</button>
+        <button type="button" class="btn-chip" data-phrase="二 名取る 前 に 住ん で">誤変換: 二 名取る 前 に 住ん で</button>
+        <button type="button" class="btn-chip" data-phrase="さんじゅうごセンチ後ろに下がって">かな数字: さんじゅうごセンチ後ろに下がって</button>
+        <button type="button" class="btn-chip" data-phrase="えーとあそこにあるもの撮ってお願いします">口語+誤変換: あそこにあるもの撮って</button>
       </div>
     </section>
 

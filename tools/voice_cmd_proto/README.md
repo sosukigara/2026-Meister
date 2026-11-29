@@ -9,13 +9,15 @@ PC の Web ブラウザ（Google Chrome 推奨）単体で、外部ネットワ�
 | ファイル | 役割 |
 |---|---|
 | `fetch_assets.sh` | 初回のみオンラインで `vosk.js` (`vosk-browser@0.0.8`) と `vosk-model-small-ja-0.22.tar.gz` を `assets/` に配置 |
-| `serve.sh` | `127.0.0.1:8000` でローカル配信（`localhost` でマイク権限を有効化） |
-| `index.html` / `style.css` | 外部 CDN 不使用のフロントエンド UI |
-| `js/config.js` | モデルパス・サンプルレート・デフォルト距離/角度の単一定義 |
-| `js/stt_engine.js` | `Vosk.Model` / `KaldiRecognizer` と Push-to-Talk マイク制御 |
-| `js/nlu.js` | 誤変換・漢数字・口語表現を吸収する軽量 NLU（ES Module） |
+| `serve.sh` | `127.0.0.1:8000` で静的配信（`localhost` でマイク権限を有効化。推論時はサーバー負荷ゼロ） |
+| `index.html` / `style.css` | 外部 CDN 不使用のフロントエンド UI（語彙制約切替・マイクゲイン・音量計・リアルタイム予測付き） |
+| `js/config.js` | モデルパス・16kHz チャンク長・ゲイン・安全上限距離/角度の単一定義 |
+| `js/grammar.js` | `vosk-model-small-ja-0.22/graph/words.txt` 実在確認済みのロボット指令語彙制約リスト |
+| `js/audio_worklet.js` | メインスレッド外で 16kHz ダウンサンプリング・ソフトリミッタ付きゲイン・RMS 音量計測を実行 |
+| `js/stt_engine.js` | `Vosk.Model` / `KaldiRecognizer` と Push-to-Talk 制御（Worklet 非対応時は自動でフォールバック） |
+| `js/nlu_dict.js` / `js/nlu.js` | 誤変換・漢数字・かな数字・口語・フィラーを吸収し、ROS REP-103 準拠の符号付き SI 単位 JSON を出力 |
 | `js/app.js` | UI 配線（Push-to-Talk / Space 長押し / 手動テスト入力 / 履歴） |
-| `test/test_nlu.mjs` | Node.js 標準 `assert` のみで動く NLU 単体テスト |
+| `test/test_nlu.mjs` | Node.js 標準 `assert` のみで動く NLU・語彙リスト単体テスト |
 
 ## セットアップ（初回のみオンライン）
 
@@ -33,21 +35,21 @@ PC の Web ブラウザ（Google Chrome 推奨）単体で、外部ネットワ�
 2. ローカル HTTP サーバーを起動する:
    ```bash
    ./tools/voice_cmd_proto/serve.sh
-   # または
-   python3 -m http.server 8000 --bind 127.0.0.1 --directory tools/voice_cmd_proto
    ```
 3. Google Chrome で `http://localhost:8000/` を開く。
 4. ステータスが **`準備完了`** になったら、Push-to-Talk ボタン（または `Space` キー）を押しながら発話し、離して確定する。
+   - 既定で **ロボット語彙制約モード** が ON になっており、誤変換を抑えつつ高速に認識します。自由発話を試す場合はチェックを外してください。
+   - 声量やマイク感度が合わない場合は、音量計を見ながら **マイクゲイン** スライダーを調整できます。
 
 ### 受け入れ確認フレーズ
 
 | 発話例 | 期待される `intent` | 期待される主要パラメータ |
 |---|---|---|
-| `2メートル前に進んで` | `move` | `direction: "forward"`, `distance_m: 2` |
+| `2メートル前に進んで` | `move` | `direction: "forward"`, `distance_m: 2`, `linear_x_m: 2` |
 | `あそこにあるもの取って` | `work` | `action: "grasp"`, `target_region: "there"` |
 | `ストップ` | `stop` | `action: "emergency_stop"`, `priority: "immediate"` |
 
-## NLU 単体テスト
+## 単体テスト
 
 ```bash
 node tools/voice_cmd_proto/test/test_nlu.mjs

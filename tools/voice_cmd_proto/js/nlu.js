@@ -1,102 +1,21 @@
 import { CONFIG } from './config.js';
-
-const KANJI_DIGITS = Object.freeze({
-  〇: 0, 零: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
-});
-
-const KANJI_SMALL_UNITS = Object.freeze({
-  十: 10, 百: 100, 千: 1000,
-});
-
-// Vosk small-ja frequently mishears unit words or outputs kana; order matters (longer first).
-const ASR_REPLACEMENTS = [
-  [/名取る/g, 'メートル'],
-  [/メトル/g, 'メートル'],
-  [/メーター/g, 'メートル'],
-  [/メータ/g, 'メートル'],
-  [/めーとる/g, 'メートル'],
-  [/線地/g, 'センチ'],
-  [/戦地/g, 'センチ'],
-  [/専知/g, 'センチ'],
-  [/せんち/g, 'センチ'],
-  [/ミリメートル/g, 'ミリ'],
-  [/みりめーとる/g, 'ミリ'],
-  [/みり/g, 'ミリ'],
-  [/すとっぷ/g, 'ストップ'],
-  [/ストプ/g, 'ストップ'],
-  [/とまれ/g, '止まれ'],
-  [/とまって/g, '止まって'],
-  [/とめて/g, '止めて'],
-  [/すすんで/g, '進んで'],
-  [/すすむ/g, '進む'],
-  [/さがって/g, '下がって'],
-  [/さがる/g, '下がる'],
-  [/まがって/g, '曲がって'],
-  [/まわって/g, '回って'],
-  [/うしろ/g, '後ろ'],
-  [/まえ/g, '前'],
-  [/ひだり/g, '左'],
-  [/みぎ/g, '右'],
-  [/とって/g, '取って'],
-  [/つかんで/g, '掴んで'],
-  [/ひろって/g, '拾って'],
-  [/はなして/g, '離して'],
-  [/おいて/g, '置いて'],
-  [/いってんご/g, '1.5'],
-  [/れいてんご/g, '0.5'],
-  [/にめーとる|にメートル/g, '2メートル'],
-  [/いちめーとる|いちメートル/g, '1メートル'],
-  [/さんめーとる|さんメートル/g, '3メートル'],
-  [/ごじゅうセンチ/g, '50センチ'],
-  [/ひゃくセンチ/g, '100センチ'],
-];
-
-const STOP_PATTERNS = [
-  /緊急停止/,
-  /ストップ/,
-  /止まれ/,
-  /止まって/,
-  /止めて/,
-  /停止/,
-  /動くな/,
-  /やめて/,
-  /待って/,
-  /ブレーキ/,
-  /\bstop\b/i,
-];
-
-const WORK_ACTIONS = [
-  { action: 'grasp', pattern: /取って|取れ|取る|掴んで|掴め|掴む|拾って|拾え|拾う|持って|キャッチ|回収/ },
-  { action: 'release', pattern: /離して|離せ|放して|手放して|リリース/ },
-  { action: 'place', pattern: /置いて|置け|下ろして|降ろして/ },
-];
-
-const TARGET_REGIONS = [
-  { region: 'there', pattern: /あそこ|向こう|あっち|そっち|あれ/ },
-  { region: 'front', pattern: /目の前|手前|近く|ここ|これ|前の/ },
-  { region: 'left', pattern: /左側|左の|左にある/ },
-  { region: 'right', pattern: /右側|右の|右にある/ },
-];
-
-const OBJECT_HINTS = [
-  { label: 'bottle', pattern: /ペットボトル|ボトル|水筒/ },
-  { label: 'box', pattern: /箱|ボックス|段ボール/ },
-  { label: 'ball', pattern: /ボール|玉/ },
-  { label: 'cup', pattern: /カップ|コップ|マグ/ },
-  { label: 'can', pattern: /缶|カン/ },
-];
-
-const MOVE_DIRECTIONS = [
-  { direction: 'turn_around', pattern: /半回転|後ろ向いて|後ろを向|反転|Uターン|180度/ },
-  { direction: 'backward', pattern: /後ろ|後退|バック|下がって|下がれ|戻って|戻れ/ },
-  { direction: 'turn_left', pattern: /左旋回|左折|左に回|左に曲|左へ回|左へ曲|左向いて|左を向|左/ },
-  { direction: 'turn_right', pattern: /右旋回|右折|右に回|右に曲|右へ回|右へ曲|右向いて|右を向|右/ },
-  { direction: 'forward', pattern: /前進|直進|まっすぐ|真っ直ぐ|前|進んで|進め/ },
-];
+import {
+  ASR_REPLACEMENTS,
+  FILLER_PATTERNS,
+  KANA_NUM_TOKENS,
+  KANJI_DIGITS,
+  KANJI_SMALL_UNITS,
+  MOVE_DIRECTIONS,
+  OBJECT_HINTS,
+  STOP_PATTERNS,
+  TARGET_REGIONS,
+  WORK_ACTIONS,
+} from './nlu_dict.js';
 
 export function normalizeText(raw) {
   if (typeof raw !== 'string') return '';
   let text = raw.trim();
+  // Convert full-width ASCII alphanumerics and decimal point to half-width.
   text = text.replace(/[０-９Ａ-Ｚａ-ｚ．]/g, (ch) =>
     String.fromCharCode(ch.charCodeAt(0) - 0xfee0)
   );
@@ -104,7 +23,8 @@ export function normalizeText(raw) {
   text = text.replace(/(?<=[^\x00-\x7F])\s+(?=[^\x00-\x7F])/g, '');
   text = text.replace(/(?<=[0-9.])\s+(?=[^\x00-\x7F])/g, '');
   text = text.replace(/(?<=[^\x00-\x7F])\s+(?=[0-9.])/g, '');
-  text = text.replace(/\s+/g, ' ').trim();
+  text = text.replace(/[、,。\u3000]+/g, ' ').replace(/\s+/g, ' ').trim();
+  text = text.replace(/(?<=[^\x00-\x7F])\s+(?=[^\x00-\x7F])/g, '');
 
   for (const [pattern, replacement] of ASR_REPLACEMENTS) {
     text = text.replace(pattern, replacement);
@@ -112,25 +32,81 @@ export function normalizeText(raw) {
   return text;
 }
 
+function stripFillers(text) {
+  let out = text;
+  for (const pattern of FILLER_PATTERNS) {
+    out = out.replace(pattern, '');
+  }
+  return out.trim();
+}
+
+export function parseKanaNumber(str) {
+  if (typeof str !== 'string' || !str) return null;
+  const decParts = str.split('てん');
+  if (decParts.length === 2) {
+    const intVal = parseKanaInteger(decParts[0]);
+    const fracVal = parseKanaFraction(decParts[1]);
+    if (intVal !== null && fracVal !== null) {
+      return Number.parseFloat(`${intVal}.${fracVal}`);
+    }
+    return null;
+  }
+  return parseKanaInteger(str);
+}
+
+function parseKanaFraction(str) {
+  let rem = str;
+  let digits = '';
+  while (rem.length > 0) {
+    const match = KANA_NUM_TOKENS.find(([k, v]) => v < 10 && rem.startsWith(k));
+    if (!match) return null;
+    digits += String(match[1]);
+    rem = rem.slice(match[0].length);
+  }
+  return digits.length > 0 ? digits : null;
+}
+
+function parseKanaInteger(str) {
+  if (!str) return null;
+  let rem = str;
+  let total = 0;
+  let matched = false;
+  // Enforce strictly descending place values (100 -> 10 -> 1) so particle "に" before "きゅうじゅう" isn't parsed as 2+90.
+  let maxAllowedPlace = 1000;
+  while (rem.length > 0) {
+    const match = KANA_NUM_TOKENS.find(([k]) => rem.startsWith(k));
+    if (!match) return null;
+    const val = match[1];
+    const place = val >= 100 ? 100 : val >= 10 ? 10 : 1;
+    if (place >= maxAllowedPlace) return null;
+    maxAllowedPlace = place;
+    total += val;
+    rem = rem.slice(match[0].length);
+    matched = true;
+  }
+  return matched ? total : null;
+}
+
 export function parseJapaneseNumber(token) {
   if (typeof token !== 'string' || token.length === 0) return null;
-  if (/^\d+(?:\.\d+)?$/.test(token)) {
-    return Number.parseFloat(token);
-  }
-  if (token === '半') return 0.5;
+  if (/^\d+(?:\.\d+)?$/.test(token)) return Number.parseFloat(token);
+  if (token === '半' || token === 'はん') return 0.5;
 
   const decParts = token.split(/[点・.]/);
   if (decParts.length === 2) {
     const intPart = parseKanjiInteger(decParts[0]);
-    const fracDigits = [...decParts[1]]
-      .map((ch) => (ch in KANJI_DIGITS ? String(KANJI_DIGITS[ch]) : /\d/.test(ch) ? ch : null));
+    const fracDigits = [...decParts[1]].map((ch) =>
+      ch in KANJI_DIGITS ? String(KANJI_DIGITS[ch]) : /\d/.test(ch) ? ch : null
+    );
     if (intPart !== null && fracDigits.length > 0 && fracDigits.every((d) => d !== null)) {
       return Number.parseFloat(`${intPart}.${fracDigits.join('')}`);
     }
     return null;
   }
 
-  return parseKanjiInteger(token);
+  const kanji = parseKanjiInteger(token);
+  if (kanji !== null) return kanji;
+  return parseKanaNumber(token);
 }
 
 function parseKanjiInteger(str) {
@@ -160,37 +136,54 @@ function roundMetric(value) {
   return Math.round(value * 1000) / 1000;
 }
 
+function clampMetric(value, maxVal) {
+  if (value > maxVal) return { value: maxVal, clamped: true };
+  if (value < 0) return { value: 0, clamped: true };
+  return { value, clamped: false };
+}
+
+// Extract numeric token (Arabic, Kanji, or Kana) immediately preceding a unit regex.
+function matchNumberBeforeUnit(text, unitRegexSrc) {
+  const numSrc =
+    '(\\d+(?:\\.\\d+)?|[〇零一二三四五六七八九十百千]+(?:[点・.]?[〇零一二三四五六七八九]+)?|[ぁ-んゼロ]+|半)';
+  const m = text.match(new RegExp(`${numSrc}\\s*${unitRegexSrc}`, 'i'));
+  if (!m) return null;
+  const rawToken = m[1];
+  const direct = parseJapaneseNumber(rawToken);
+  if (direct !== null) return direct;
+
+  // If kana capture absorbed a preceding word (e.g. "まえにさんじゅうご"), try suffixes.
+  for (let i = 1; i < rawToken.length; i += 1) {
+    const suffixVal = parseKanaNumber(rawToken.slice(i));
+    if (suffixVal !== null) return suffixVal;
+  }
+  return null;
+}
+
 function extractDistanceM(text) {
-  const numPattern = '(\\d+(?:\\.\\d+)?|[〇零一二三四五六七八九十百千]+(?:[点・.]?[〇零一二三四五六七八九]+)?|半)';
-
-  // Check "<num>メートル半" first (e.g., "1メートル半" -> 1.5m).
-  const meterHalf = text.match(new RegExp(`${numPattern}\\s*(?:メートル|m)半`, 'i'));
-  if (meterHalf) {
-    const base = parseJapaneseNumber(meterHalf[1]);
-    if (base !== null) return { distanceM: roundMetric(base + 0.5), inferred: false, source: 'explicit' };
+  const meterHalf = matchNumberBeforeUnit(text, '(?:メートル|m)半');
+  if (meterHalf !== null) {
+    return { distanceM: roundMetric(meterHalf + 0.5), inferred: false, source: 'explicit' };
   }
 
-  const meterMatch = text.match(new RegExp(`${numPattern}\\s*(?:メートル|m(?![a-z]))`, 'i'));
-  if (meterMatch) {
-    const val = parseJapaneseNumber(meterMatch[1]);
-    if (val !== null) return { distanceM: roundMetric(val), inferred: false, source: 'explicit' };
+  const meters = matchNumberBeforeUnit(text, '(?:メートル|m(?![a-z]))');
+  if (meters !== null) {
+    return { distanceM: roundMetric(meters), inferred: false, source: 'explicit' };
   }
 
-  const cmMatch = text.match(new RegExp(`${numPattern}\\s*(?:センチメートル|センチ|cm)`, 'i'));
-  if (cmMatch) {
-    const val = parseJapaneseNumber(cmMatch[1]);
-    if (val !== null) return { distanceM: roundMetric(val / 100), inferred: false, source: 'explicit' };
+  const cm = matchNumberBeforeUnit(text, '(?:センチ|cm)');
+  if (cm !== null) {
+    return { distanceM: roundMetric(cm / 100), inferred: false, source: 'explicit' };
   }
 
-  const mmMatch = text.match(new RegExp(`${numPattern}\\s*(?:ミリ|mm)`, 'i'));
-  if (mmMatch) {
-    const val = parseJapaneseNumber(mmMatch[1]);
-    if (val !== null) return { distanceM: roundMetric(val / 1000), inferred: false, source: 'explicit' };
+  const mm = matchNumberBeforeUnit(text, '(?:ミリ|mm)');
+  if (mm !== null) {
+    return { distanceM: roundMetric(mm / 1000), inferred: false, source: 'explicit' };
   }
 
-  for (const [word, meters] of Object.entries(CONFIG.vagueDistancesM)) {
+  for (const [word, val] of Object.entries(CONFIG.vagueDistancesM)) {
     if (text.includes(word)) {
-      return { distanceM: meters, inferred: false, source: 'vague' };
+      return { distanceM: val, inferred: false, source: 'vague' };
     }
   }
 
@@ -199,20 +192,18 @@ function extractDistanceM(text) {
 
 function extractAngleDeg(text, direction) {
   if (direction === 'turn_around') {
-    return { angleDeg: 180, inferred: false };
+    return { angleDeg: 180, inferred: false, source: 'explicit' };
   }
-  const numPattern = '(\\d+(?:\\.\\d+)?|[〇零一二三四五六七八九十百千]+)';
-  const degMatch = text.match(new RegExp(`${numPattern}\\s*(?:度|°)`));
-  if (degMatch) {
-    const val = parseJapaneseNumber(degMatch[1]);
-    if (val !== null) return { angleDeg: roundMetric(val), inferred: false };
+  const deg = matchNumberBeforeUnit(text, '(?:度|°|ど)');
+  if (deg !== null) {
+    return { angleDeg: roundMetric(deg), inferred: false, source: 'explicit' };
   }
-  for (const [word, deg] of Object.entries(CONFIG.vagueAnglesDeg)) {
+  for (const [word, val] of Object.entries(CONFIG.vagueAnglesDeg)) {
     if (text.includes(word)) {
-      return { angleDeg: deg, inferred: false };
+      return { angleDeg: val, inferred: false, source: 'vague' };
     }
   }
-  return { angleDeg: CONFIG.defaultTurnDeg, inferred: true };
+  return { angleDeg: CONFIG.defaultTurnDeg, inferred: true, source: 'default' };
 }
 
 function extractWorkCommand(text) {
@@ -222,7 +213,9 @@ function extractWorkCommand(text) {
   const regionEntry = TARGET_REGIONS.find((item) => item.pattern.test(text));
   const objectEntry = OBJECT_HINTS.find((item) => item.pattern.test(text));
 
-  const targetMatch = text.match(/(.+?)(?:を|の)?(?:取って|取れ|取る|掴んで|掴め|掴む|拾って|拾え|拾う|持って|離して|放して|置いて|下ろして|降ろして)/);
+  const targetMatch = text.match(
+    /(.+?)(?:を|の)?(?:取って|取れ|取る|掴んで|掴め|掴む|拾って|拾え|拾う|持って|持ち上げて|離して|放して|置いて|下ろして|降ろして)/
+  );
   const targetText = targetMatch ? targetMatch[1].replace(/[をにへ]$/, '').trim() : '';
 
   return {
@@ -233,7 +226,7 @@ function extractWorkCommand(text) {
       target_label: objectEntry ? objectEntry.label : 'object',
       ...(targetText ? { target_text: targetText } : {}),
     },
-    confidence: regionEntry || objectEntry ? 0.9 : 0.78,
+    confidence: regionEntry || objectEntry ? 0.92 : 0.8,
   };
 }
 
@@ -246,15 +239,22 @@ function extractMoveCommand(text) {
 
   if (isTurn) {
     const ang = extractAngleDeg(text, dirEntry.direction);
+    const boundedAng = clampMetric(ang.angleDeg, CONFIG.maxTurnDeg);
+    // ROS REP-103 right-hand rule: +Z is counter-clockwise (left), -Z is clockwise (right).
+    const sign = dirEntry.direction === 'turn_right' ? -1 : 1;
     const command = {
       action: 'move',
       direction: dirEntry.direction,
-      angle_deg: ang.angleDeg,
+      angle_deg: boundedAng.value,
+      angular_z_deg: roundMetric(sign * boundedAng.value),
+      linear_x_m: 0,
       angle_inferred: ang.inferred,
+      ...(boundedAng.clamped ? { clamped: true } : {}),
     };
-    // Attach distance to turns only when an explicit length unit was spoken (e.g., "左に2メートル").
     if (dist.source === 'explicit') {
-      command.distance_m = dist.distanceM;
+      const boundedDist = clampMetric(dist.distanceM, CONFIG.maxDistanceM);
+      command.distance_m = boundedDist.value;
+      if (boundedDist.clamped) command.clamped = true;
     }
     return {
       intent: 'move',
@@ -263,13 +263,18 @@ function extractMoveCommand(text) {
     };
   }
 
+  const boundedDist = clampMetric(dist.distanceM, CONFIG.maxDistanceM);
+  const sign = dirEntry.direction === 'backward' ? -1 : 1;
   return {
     intent: 'move',
     command: {
       action: 'move',
       direction: dirEntry.direction,
-      distance_m: dist.distanceM,
+      distance_m: boundedDist.value,
+      linear_x_m: roundMetric(sign * boundedDist.value),
+      angular_z_deg: 0,
       distance_inferred: dist.inferred,
+      ...(boundedDist.clamped ? { clamped: true } : {}),
     },
     confidence: dist.inferred ? 0.8 : 0.95,
   };
@@ -292,7 +297,7 @@ export function parseCommand(rawText, now = new Date()) {
     };
   }
 
-  // Safety first: emergency stop always overrides movement or work phrases.
+  // Safety first: emergency stop runs before filler stripping so "ちょっと待って" always stops.
   if (STOP_PATTERNS.some((pat) => pat.test(normalized))) {
     return {
       schema_version: CONFIG.schemaVersion,
@@ -301,6 +306,8 @@ export function parseCommand(rawText, now = new Date()) {
       command: {
         action: 'emergency_stop',
         priority: 'immediate',
+        linear_x_m: 0,
+        angular_z_deg: 0,
       },
       raw_text: rawText,
       normalized_text: normalized,
@@ -308,26 +315,28 @@ export function parseCommand(rawText, now = new Date()) {
     };
   }
 
+  const cleaned = stripFillers(normalized);
+
   // Evaluate work intent before move so "目の前のもの取って" doesn't get misclassified as forward move.
-  const work = extractWorkCommand(normalized);
+  const work = extractWorkCommand(cleaned);
   if (work) {
     return {
       schema_version: CONFIG.schemaVersion,
       timestamp,
       ...work,
       raw_text: rawText,
-      normalized_text: normalized,
+      normalized_text: cleaned,
     };
   }
 
-  const move = extractMoveCommand(normalized);
+  const move = extractMoveCommand(cleaned);
   if (move) {
     return {
       schema_version: CONFIG.schemaVersion,
       timestamp,
       ...move,
       raw_text: rawText,
-      normalized_text: normalized,
+      normalized_text: cleaned,
     };
   }
 
@@ -337,7 +346,7 @@ export function parseCommand(rawText, now = new Date()) {
     intent: 'unknown',
     command: null,
     raw_text: rawText,
-    normalized_text: normalized,
+    normalized_text: cleaned,
     confidence: 0,
     reason: 'no_matching_intent',
   };

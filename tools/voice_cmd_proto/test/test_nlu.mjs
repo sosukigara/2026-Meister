@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { normalizeText, parseCommand, parseJapaneseNumber } from '../js/nlu.js';
+import { buildGrammarJson, ROBOT_GRAMMAR_TOKENS } from '../js/grammar.js';
+import { normalizeText, parseCommand, parseJapaneseNumber, parseKanaNumber } from '../js/nlu.js';
 
 const cases = [
   {
@@ -10,6 +11,8 @@ const cases = [
       assert.equal(res.command.action, 'move');
       assert.equal(res.command.direction, 'forward');
       assert.equal(res.command.distance_m, 2);
+      assert.equal(res.command.linear_x_m, 2);
+      assert.equal(res.command.angular_z_deg, 0);
       assert.equal(res.command.distance_inferred, false);
     },
   },
@@ -20,12 +23,12 @@ const cases = [
       assert.equal(res.intent, 'move');
       assert.equal(res.command.direction, 'forward');
       assert.equal(res.command.distance_m, 2);
-      assert.equal(res.command.distance_inferred, false);
+      assert.equal(res.command.linear_x_m, 2);
     },
   },
   {
-    name: '誤変換吸収 (名取る -> メートル): 二 名取る 前 に 進ん で',
-    input: '二 名取る 前 に 進ん で',
+    name: '誤変換吸収 (名取る + 住んで): 二 名取る 前 に 住ん で',
+    input: '二 名取る 前 に 住ん で',
     check(res) {
       assert.equal(res.intent, 'move');
       assert.equal(res.command.direction, 'forward');
@@ -42,32 +45,41 @@ const cases = [
     },
   },
   {
-    name: 'センチ指定 + 後退: 50センチ後ろに下がって',
-    input: '50センチ後ろに下がって',
+    name: 'かな数字 + センチ + 後退 (ROS負方向): さんじゅうごセンチ後ろに下がって',
+    input: 'さんじゅうごセンチ後ろに下がって',
     check(res) {
       assert.equal(res.intent, 'move');
       assert.equal(res.command.direction, 'backward');
-      assert.equal(res.command.distance_m, 0.5);
-      assert.equal(res.command.distance_inferred, false);
+      assert.equal(res.command.distance_m, 0.35);
+      assert.equal(res.command.linear_x_m, -0.35);
     },
   },
   {
-    name: '誤変換吸収 (線地 -> センチ) + 漢数字: 五十 線地 うしろ に さがって',
-    input: '五十 線地 うしろ に さがって',
-    check(res) {
-      assert.equal(res.intent, 'move');
-      assert.equal(res.command.direction, 'backward');
-      assert.equal(res.command.distance_m, 0.5);
-    },
-  },
-  {
-    name: '曖昧距離: ちょっと前に進んで',
-    input: 'ちょっと前に進んで',
+    name: 'かな小数: にてんごメートル前進',
+    input: 'にてんごメートル前進',
     check(res) {
       assert.equal(res.intent, 'move');
       assert.equal(res.command.direction, 'forward');
-      assert.equal(res.command.distance_m, 0.3);
-      assert.equal(res.command.distance_inferred, false);
+      assert.equal(res.command.distance_m, 2.5);
+    },
+  },
+  {
+    name: '誤変換吸収 (線地 + 探って): 五十 線地 うしろ に 探って',
+    input: '五十 線地 うしろ に 探って',
+    check(res) {
+      assert.equal(res.intent, 'move');
+      assert.equal(res.command.direction, 'backward');
+      assert.equal(res.command.distance_m, 0.5);
+      assert.equal(res.command.linear_x_m, -0.5);
+    },
+  },
+  {
+    name: '口語・フィラー付き: えーと、もうちょい前に行ってください',
+    input: 'えーと、もうちょい前に行ってください',
+    check(res) {
+      assert.equal(res.intent, 'move');
+      assert.equal(res.command.direction, 'forward');
+      assert.equal(res.command.distance_m, 0.2);
     },
   },
   {
@@ -89,14 +101,24 @@ const cases = [
     },
   },
   {
-    name: '旋回 (角度指定): 右に45度回って',
+    name: '右旋回 (ROS REP-103 負のZ回転): 右に45度回って',
     input: '右に45度回って',
     check(res) {
       assert.equal(res.intent, 'move');
       assert.equal(res.command.direction, 'turn_right');
       assert.equal(res.command.angle_deg, 45);
-      assert.equal(res.command.angle_inferred, false);
+      assert.equal(res.command.angular_z_deg, -45);
       assert.equal('distance_m' in res.command, false);
+    },
+  },
+  {
+    name: '左旋回 (かな角度 + ROS正のZ回転): 反時計回りにきゅうじゅうど',
+    input: '反時計回りにきゅうじゅうど',
+    check(res) {
+      assert.equal(res.intent, 'move');
+      assert.equal(res.command.direction, 'turn_left');
+      assert.equal(res.command.angle_deg, 90);
+      assert.equal(res.command.angular_z_deg, 90);
     },
   },
   {
@@ -106,8 +128,27 @@ const cases = [
       assert.equal(res.intent, 'move');
       assert.equal(res.command.direction, 'turn_left');
       assert.equal(res.command.angle_deg, 15);
-      assert.equal(res.command.angle_inferred, false);
+      assert.equal(res.command.angular_z_deg, 15);
       assert.equal('distance_m' in res.command, false);
+    },
+  },
+  {
+    name: '反転: 後ろ向いて',
+    input: '後ろ向いて',
+    check(res) {
+      assert.equal(res.intent, 'move');
+      assert.equal(res.command.direction, 'turn_around');
+      assert.equal(res.command.angle_deg, 180);
+    },
+  },
+  {
+    name: '安全クランプ (異常距離): 500メートル前に進んで',
+    input: '500メートル前に進んで',
+    check(res) {
+      assert.equal(res.intent, 'move');
+      assert.equal(res.command.distance_m, 10);
+      assert.equal(res.command.linear_x_m, 10);
+      assert.equal(res.command.clamped, true);
     },
   },
   {
@@ -121,8 +162,8 @@ const cases = [
     },
   },
   {
-    name: '受け入れ基準2 (Vosk分かち書き): あそこ に ある もの 取っ て',
-    input: 'あそこ に ある もの 取っ て',
+    name: '受け入れ基準2 (Vosk分かち書き + 誤変換 撮って): あそこ に ある もの 撮っ て',
+    input: 'あそこ に ある もの 撮っ て',
     check(res) {
       assert.equal(res.intent, 'work');
       assert.equal(res.command.action, 'grasp');
@@ -140,7 +181,25 @@ const cases = [
     },
   },
   {
-    name: '作業指令 (離す/置く): そこに置いて',
+    name: '作業指令 (足元 + 拾う): 足元の箱を拾ってお願いします',
+    input: '足元の箱を拾ってお願いします',
+    check(res) {
+      assert.equal(res.intent, 'work');
+      assert.equal(res.command.action, 'grasp');
+      assert.equal(res.command.target_region, 'front');
+      assert.equal(res.command.target_label, 'box');
+    },
+  },
+  {
+    name: '作業指令 (離す): 離して',
+    input: '離して',
+    check(res) {
+      assert.equal(res.intent, 'work');
+      assert.equal(res.command.action, 'release');
+    },
+  },
+  {
+    name: '作業指令 (置く): そこに置いて',
     input: 'そこに置いて',
     check(res) {
       assert.equal(res.intent, 'work');
@@ -154,15 +213,19 @@ const cases = [
       assert.equal(res.intent, 'stop');
       assert.equal(res.command.action, 'emergency_stop');
       assert.equal(res.command.priority, 'immediate');
+      assert.equal(res.command.linear_x_m, 0);
+      assert.equal(res.command.angular_z_deg, 0);
       assert.equal(res.confidence, 1.0);
     },
   },
   {
-    name: '停止指令 (ひらがな・口語): とまれ',
-    input: 'とまれ',
+    name: '停止指令 (誤変換 ストプ / 泊まれ / ちょっと待って / 危ない)',
+    input: 'ストプ',
     check(res) {
       assert.equal(res.intent, 'stop');
-      assert.equal(res.command.action, 'emergency_stop');
+      assert.equal(parseCommand('泊まれ').intent, 'stop');
+      assert.equal(parseCommand('ちょっと待って').intent, 'stop');
+      assert.equal(parseCommand('危ない').intent, 'stop');
     },
   },
   {
@@ -202,11 +265,19 @@ const cases = [
   },
 ];
 
-// Direct helper unit assertions
+// Helper unit assertions
 assert.equal(parseJapaneseNumber('二百五十'), 250);
 assert.equal(parseJapaneseNumber('一点五'), 1.5);
 assert.equal(parseJapaneseNumber('半'), 0.5);
+assert.equal(parseKanaNumber('さんじゅうご'), 35);
+assert.equal(parseKanaNumber('いってんご'), 1.5);
 assert.equal(normalizeText('二 メートル 前 に 進ん で'), '二メートル前に進んで');
+
+// Grammar JSON integrity assertions
+const parsedGrammar = JSON.parse(buildGrammarJson());
+assert.ok(Array.isArray(parsedGrammar) && parsedGrammar.length > 100);
+assert.equal(parsedGrammar.at(-1), '[unk]');
+assert.equal(new Set(ROBOT_GRAMMAR_TOKENS).size, ROBOT_GRAMMAR_TOKENS.length, 'duplicate grammar token found');
 
 let passed = 0;
 for (const tc of cases) {
@@ -215,4 +286,4 @@ for (const tc of cases) {
   passed += 1;
 }
 
-console.log(`PASS: ${passed}/${cases.length} NLU test cases succeeded.`);
+console.log(`PASS: ${passed}/${cases.length} NLU & grammar test cases succeeded.`);
