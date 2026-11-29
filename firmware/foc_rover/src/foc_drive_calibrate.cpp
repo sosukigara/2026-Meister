@@ -2,8 +2,6 @@
 
 #include "foc_config.h"
 
-// Alignment blocks for seconds and must never run while another channel is energised.
-
 void FocDrive::reportZeroElec(const char* tag) {
   printPrefix();
   Serial.print(tag);
@@ -13,8 +11,7 @@ void FocDrive::reportZeroElec(const char* tag) {
 }
 
 bool FocDrive::alignNow(float volts, const char* ok_tag) {
-  // Alignment inside initFOC() only runs when the fields are unset, so both have to be
-  // cleared or the command would silently reuse the previous result.
+  // Clear both fields so initFOC() does not skip alignment.
   motor_.voltage_sensor_align = volts;
   motor_.zero_electric_angle = NOT_SET;
   motor_.sensor_direction = static_cast<int>(NOT_SET);
@@ -22,8 +19,6 @@ bool FocDrive::alignNow(float volts, const char* ok_tag) {
   const bool ok = motor_.initFOC() != 0;
   motor_.disable();
   sensor_fail_count_ = 0;
-  // initFOC() returns success even when SimpleFOC's PP check printed a mismatch. The
-  // operator confirms the pole pairs; the firmware only knows that P was explicitly set.
   ready_ = ok && pole_pairs_confirmed_;
   reportZeroElec(ok ? ok_tag : "ALIGN_FAIL");
   if (!ok) {

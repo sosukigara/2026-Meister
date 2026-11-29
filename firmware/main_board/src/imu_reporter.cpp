@@ -12,15 +12,13 @@
 namespace meister {
 namespace {
 
-// 未接続のまま boot したときの再試行間隔 [ms]。通常時は通らない分岐。
-constexpr uint32_t kRetryIntervalMs = 2000;
+constexpr uint32_t kRetryIntervalMs = 2000;  // ms
 
 }  // namespace
 
 void ImuReporter::begin() {
-  // src/ は MSTE_* を直接見ない。機能ゲートは config::kImuEnabled が持つ。
   if (!config::kImuEnabled) {
-    ok_ = true;  // 無効時は sensor ビットを立てない
+    ok_ = true;  // keep sensor error bit clear when IMU is disabled
     return;
   }
   ok_ = hal::imu_bno055::begin(config::kImuSdaPin, config::kImuSclPin,
@@ -37,7 +35,7 @@ void ImuReporter::tick() {
   if (!ok_) {
     if (now - lastRetryMs_ >= kRetryIntervalMs) {
       lastRetryMs_ = now;
-      begin();  // 後挿し救済。成功するまで FB_IMU は送らない。
+      begin();
     }
     return;
   }

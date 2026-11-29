@@ -1,13 +1,3 @@
-/*
- * test_protocol.cpp — プロトコル層のホスト側ユニットテスト（Unity）
- *
- * 実行: `pio test -e native`（firmware/main_board/ ディレクトリ内で）
- *
- * カバー範囲:
- *   - 各コマンド種別のエンコード/デコードラウンドトリップ
- *   - チェックサムの検証（正常系 / 破損系）
- *   - 不正フレームの拒否（ヘッダ不一致・チェックサム不一致・既知/未知種別・途中切れ）
- */
 #include <unity.h>
 
 #include "meister_protocol.h"
@@ -129,9 +119,7 @@ void test_checksum_valid_frame(void) {
   uint8_t buf[proto::kMaxFrameSize];
   const size_t n = proto::EncodeMotorVelocity(buf, sizeof(buf), vel);
 
-  // チェックサムを含む全バイトの XOR == 0
   TEST_ASSERT_TRUE(proto::CheckChecksum(buf, n));
-  // チェックサムは最終バイトにある
   TEST_ASSERT_EQUAL_UINT8(proto::ComputeChecksum(buf, n - 1), buf[n - 1]);
 }
 
@@ -140,7 +128,7 @@ void test_checksum_corrupted_payload(void) {
   uint8_t buf[proto::kMaxFrameSize];
   const size_t n = proto::EncodeMotorVelocity(buf, sizeof(buf), vel);
 
-  buf[3] ^= 0x40;  // ペイロードを 1 bit 破損
+  buf[3] ^= 0x40;
 
   proto::Frame f;
   TEST_ASSERT_EQUAL(proto::ParseResult::kBadChecksum, proto::ParseFrame(buf, n, &f));
@@ -151,7 +139,7 @@ void test_reject_bad_header(void) {
   uint8_t buf[proto::kMaxFrameSize];
   const size_t n = proto::EncodeMotorVelocity(buf, sizeof(buf), vel);
 
-  buf[0] = 0x00;  // ヘッダ破損
+  buf[0] = 0x00;
 
   proto::Frame f;
   TEST_ASSERT_EQUAL(proto::ParseResult::kBadHeader, proto::ParseFrame(buf, n, &f));
@@ -162,7 +150,7 @@ void test_reject_bad_checksum(void) {
   uint8_t buf[proto::kMaxFrameSize];
   const size_t n = proto::EncodeMotorVelocity(buf, sizeof(buf), vel);
 
-  buf[n - 1] ^= 0xFF;  // チェックサム破損
+  buf[n - 1] ^= 0xFF;
 
   proto::Frame f;
   TEST_ASSERT_EQUAL(proto::ParseResult::kBadChecksum, proto::ParseFrame(buf, n, &f));
@@ -173,7 +161,7 @@ void test_reject_unknown_type(void) {
   uint8_t buf[proto::kMaxFrameSize];
   const size_t n = proto::EncodeMotorVelocity(buf, sizeof(buf), vel);
 
-  buf[1] = 0x7F;  // 未定義の種別
+  buf[1] = 0x7F;
 
   proto::Frame f;
   TEST_ASSERT_EQUAL(proto::ParseResult::kUnknownType, proto::ParseFrame(buf, n, &f));
@@ -185,15 +173,12 @@ void test_reject_truncated(void) {
   const size_t n = proto::EncodeMotorVelocity(buf, sizeof(buf), vel);
 
   proto::Frame f;
-  // フレーム全体未達 → kNeedMore
   TEST_ASSERT_EQUAL(proto::ParseResult::kNeedMore, proto::ParseFrame(buf, n - 1, &f));
-  // ヘッダすら未達 → kNeedMore
   TEST_ASSERT_EQUAL(proto::ParseResult::kNeedMore, proto::ParseFrame(buf, 1, &f));
   TEST_ASSERT_EQUAL(proto::ParseResult::kNeedMore, proto::ParseFrame(buf, 0, &f));
 }
 
 void test_parse_first_frame_only(void) {
-  // 複数フレームが連結されたバッファでは先頭フレームのみデコードする
   const int16_t vel[proto::kNumDriveMotors] = {10, 20, 30, 40, 50, 60};
   uint8_t buf[proto::kMaxFrameSize * 2];
   const size_t n = proto::EncodeMotorVelocity(buf, sizeof(buf), vel);
@@ -206,7 +191,6 @@ void test_parse_first_frame_only(void) {
 }
 
 void test_frame_sizes_fixed(void) {
-  // 種別ごとのフレーム長が設計どおり固定であること
   TEST_ASSERT_EQUAL_UINT(15, proto::FrameSize(proto::kCmdMotorVelocity));
   TEST_ASSERT_EQUAL_UINT(15, proto::FrameSize(proto::kCmdSteeringAngle));
   TEST_ASSERT_EQUAL_UINT(11, proto::FrameSize(proto::kCmdArmAngle));
@@ -218,7 +202,7 @@ void test_frame_sizes_fixed(void) {
 
 void test_encode_insufficient_buffer(void) {
   const int16_t vel[proto::kNumDriveMotors] = {1, 2, 3, 4, 5, 6};
-  uint8_t small[4];  // フレーム長 (15) 未満
+  uint8_t small[4];
 
   TEST_ASSERT_EQUAL_UINT(0, proto::EncodeMotorVelocity(small, sizeof(small), vel));
 }

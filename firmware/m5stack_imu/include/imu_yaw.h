@@ -6,16 +6,14 @@
 
 namespace meister_imu {
 
-// ジャイロ角速度を台形積分して yaw [deg] を求める。
-// ロール/ピッチはジャイロ＋加速度の相補フィルタで推定し、加減速時の傾き誤補正を抑える。
+// Trapezoidal gyro integration with complementary-filter tilt compensation.
 class YawTracker {
  public:
-  void Reset();                        // yaw と時刻のみリセット（bias は維持）
+  void Reset();  // resets yaw and timestamp; preserves calibrated bias
   void SetBias(const float gyro[3]);
   void BiasSample(const float gyro[3]);
   void FinishBias();
   void Update(const RawImu& raw);
-  // ミリ秒で刻みを与えるテスト用オーバーロード。
   void Update(const RawImu& raw, uint32_t now_ms) {
     RawImu copy = raw;
     copy.timestamp_us = now_ms * 1000u;

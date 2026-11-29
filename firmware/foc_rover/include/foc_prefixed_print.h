@@ -1,10 +1,7 @@
 #ifndef FOC_PREFIXED_PRINT_H
 #define FOC_PREFIXED_PRINT_H
 
-// SimpleFOC's monitor_port writes bare "MOT: ..." lines. The console contract reserves
-// '#' for one-shot diagnostics and everything else for CSV rows, so route the library
-// output through this wrapper. Every line starts with the prefix.
-
+// Prefixes every output line (e.g. "#SF ") so SimpleFOC logs don't pollute the CSV stream.
 #include <Arduino.h>
 
 class PrefixedPrint : public Print {

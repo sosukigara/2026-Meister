@@ -1,4 +1,3 @@
-// 静的グローバルは置かない（初期化順を翻訳単位に依存させないため）。
 #pragma once
 
 #include <stdint.h>
@@ -9,7 +8,6 @@
 
 namespace meister {
 
-/// ドライバ選択: MSTE_SERVO_DRIVER_DEBUG 定義時はコンソール出力に切替
 #if defined(MSTE_SERVO_DRIVER_DEBUG)
 using SteerServoImpl = hal::ConsoleServoChannel;
 #else

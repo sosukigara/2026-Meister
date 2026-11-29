@@ -1,7 +1,3 @@
-/*
- * マイコン内ジャイロ積分による yaw 推定のホスト側テスト（Unity）
- * 実行: `pio test -e native --filter test_yaw`
- */
 #include <unity.h>
 
 #include <cmath>
@@ -76,7 +72,7 @@ void test_tilt_compensates_yaw_rate(void) {
   rolled.accel[0] = 0.0f;
   rolled.accel[1] = 1.0f;   // roll = +90 deg
   rolled.accel[2] = 0.0f;
-  rolled.gyro[1] = 10.0f;   // body pitch-rate becomes world yaw-rate
+  rolled.gyro[1] = 10.0f;   // body pitch rate maps to world yaw rate
   rolled.gyro[2] = 0.0f;
 
   YawTracker yaw;
@@ -106,7 +102,7 @@ void test_clamps_large_time_gap(void) {
   YawTracker yaw;
   yaw.Reset();
   yaw.Update(LevelRaw(100.0f), 1000);
-  yaw.Update(LevelRaw(100.0f), 6000);  // 5 s gap must be clamped to 1 s
+  yaw.Update(LevelRaw(100.0f), 6000);  // 5 s gap clamped to 1 s
 
   TEST_ASSERT_TRUE(yaw.yaw_deg() <= 100.01f);
   TEST_ASSERT_TRUE(yaw.yaw_deg() >= 99.99f);
@@ -115,7 +111,7 @@ void test_clamps_large_time_gap(void) {
 void test_stationary_does_not_accumulate_yaw(void) {
   YawTracker yaw;
   yaw.Reset();
-  const RawImu noisy = LevelRaw(0.5f);  // 静止とみなせる微小な角速度
+  const RawImu noisy = LevelRaw(0.5f);
   yaw.Update(noisy, 0);
   yaw.Update(noisy, 1000);
   yaw.Update(noisy, 2000);
@@ -125,13 +121,11 @@ void test_stationary_does_not_accumulate_yaw(void) {
 }
 
 void test_zupt_works_with_large_gyro_bias(void) {
-  // 零点が閾値 (2.0 deg/s) を超える 3.5 deg/s のバイアスを持っていても、
-  // 静止中ならバイアス差し引き後の判定で ZUPT が正しく発火すること。
   const float bias[3] = {0.0f, 0.0f, 3.5f};
   YawTracker yaw;
   yaw.Reset();
   yaw.SetBias(bias);
-  const RawImu still_with_bias = LevelRaw(3.8f);  // 実質角速度 0.3 deg/s
+  const RawImu still_with_bias = LevelRaw(3.8f);  // 0.3 deg/s after bias subtraction
   yaw.Update(still_with_bias, 0);
   yaw.Update(still_with_bias, 1000);
   yaw.Update(still_with_bias, 2000);
@@ -141,8 +135,6 @@ void test_zupt_works_with_large_gyro_bias(void) {
 }
 
 void test_trapezoidal_integration_is_accurate_on_ramp(void) {
-  // 0 -> 20 deg/s へ 1 秒で直線加速（厳密積分 = 10 deg）。
-  // 台形積分は前進オイラーより誤差が大幅に小さい。
   YawTracker yaw;
   yaw.Reset();
   yaw.Update(LevelRaw(0.0f), 0);
@@ -150,7 +142,6 @@ void test_trapezoidal_integration_is_accurate_on_ramp(void) {
     const float rate = 20.0f * (static_cast<float>(step) / 100.0f);
     yaw.Update(LevelRaw(rate), step * 10u);
   }
-  // ローパス遅延込みでも 9.5〜10.2 deg に収束する
   TEST_ASSERT_TRUE(yaw.yaw_deg() > 9.3f && yaw.yaw_deg() < 10.3f);
 }
 
