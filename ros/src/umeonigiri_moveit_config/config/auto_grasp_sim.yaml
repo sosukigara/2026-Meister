@@ -1,0 +1,66 @@
+# Autonomous vision-guided grasping parameters for SIMULATION (Gazebo + RViz + MoveIt 2).
+# Switch to real hardware by launching with: mode:=real (uses auto_grasp_real.yaml).
+
+auto_grasp_node:
+  ros__parameters:
+    use_sim_time: true
+    auto_start: true
+    detection_topic: "/detections"
+    base_frame: "virtual_arm_base_link"
+    arm_group_name: "virtual_arm"
+    gripper_group_name: "gripper"
+    planning_pipeline_transit: "ompl"
+    planner_id_transit: "RRTConnectkConfigDefault"
+    planning_pipeline_linear: "pilz_industrial_motion_planner"
+    planner_id_linear: "LIN"
+    use_pilz_lin: true
+    velocity_scaling: 0.35
+    acceleration_scaling: 0.35
+
+    # Simulated eye-in-hand camera intrinsics (matches arm_camera.xacro: 60 deg HFOV).
+    image_width: 320
+    image_height: 240
+    horizontal_fov_rad: 1.047
+
+    # Effective camera optical pose in virtual_arm_base_link while in look_floor posture.
+    camera_xyz: [0.10, 0.0, 0.32]
+    camera_pitch_rad: 0.45
+
+    # Target picking plane & vertical clearance [m] in virtual_arm_base_link.
+    grasp_plane_z: 0.06
+    approach_height_m: 0.08
+    lift_height_m: 0.12
+    tip_pitch_rad: 3.14159265
+    workspace_min_r: 0.28
+    workspace_max_r: 0.34
+
+    # Virtual arm 4-DOF link lengths [m] (matches virtual_arm.urdf.xacro).
+    arm_z0_m: 0.13
+    arm_l1_m: 0.20
+    arm_l2_m: 0.18
+    arm_l3_m: 0.05
+
+    # Vision candidate filtering & debounce.
+    # Includes "bus" so Gazebo vision_target.sdf triggers out of the box.
+    target_classes:
+      - "bottle"
+      - "cup"
+      - "book"
+      - "cell phone"
+      - "remote"
+      - "sports ball"
+      - "bus"
+    min_confidence: 0.35
+    max_box_width_ratio: 0.65
+    confirm_frames: 4
+    max_pixel_jump: 35.0
+    cooldown_sec: 3.0
+
+    # Gripper opening [m] (matches virtual_arm.srdf).
+    gripper_open_m: 0.04
+    gripper_close_m: 0.0
+
+    # Named posture joint targets [rad] (virtual_joint1..4, matches virtual_arm.srdf).
+    look_floor_joints: [0.0, 0.35, 0.90, 0.60]
+    drop_joints: [1.57, 0.30, 0.60, 0.40]
+    stow_joints: [0.0, -0.80, 1.30, 0.80]
