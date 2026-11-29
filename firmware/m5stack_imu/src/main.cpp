@@ -39,7 +39,7 @@ const char* ImuTypeName(m5::imu_t type) {
   }
 }
 
-// 送信を描画ループから分離し、画面更新が重くても 20 Hz を維持する。
+// 送信を描画ループから分離し、画面更新が重くても 50 Hz を維持する。
 void TxTask(void*) {
   TickType_t wake = xTaskGetTickCount();
   for (;;) {
@@ -79,7 +79,6 @@ void setup() {
   Serial.begin(meister_imu::config::kSerialBaud);
   g_boot_ms = millis();
 
-  // 起動時だけテキストを出す。定常送信はバイナリフレームのみ。
   Serial.printf(
       "M5Stack_IMU ready: imu=%s frame=%u bytes interval=%u ms display=%dx%d "
       "yaw_cal=%u ms\n",
@@ -93,6 +92,7 @@ void setup() {
 
 void loop() {
   const uint32_t now = millis();
+  bool imu_updated = false;
   if (M5.Imu.update() != 0) {
     const m5::imu_data_t data = M5.Imu.getImuData();
     g_latest.accel[0] = data.accel.x;
@@ -105,6 +105,7 @@ void loop() {
     g_latest.timestamp_us = data.usec;
     g_latest.present = true;
     g_last_fresh_ms = now;
+    imu_updated = true;
 
     if (!g_yaw_calibrated) {
       g_yaw.BiasSample(g_latest.gyro);
@@ -118,27 +119,32 @@ void loop() {
     }
   }
 
-  // 送信瞬間の update() 結果ではなく、直近の新鮮な値を送る。
-  meister_imu::RawImu raw = g_latest;
-  raw.present = g_last_fresh_ms != 0 &&
-                (now - g_last_fresh_ms) <= meister_imu::config::kImuFreshTimeoutMs;
+  const bool is_fresh =
+      g_last_fresh_ms != 0 &&
+      (now - g_last_fresh_ms) <= meister_imu::config::kImuFreshTimeoutMs;
+  const bool need_draw = (now - g_last_draw_ms) >= meister_imu::config::kDrawIntervalMs;
 
-  meister_imu::protocol::Sample sample;
-  meister_imu::ConvertSample(raw, &sample);
-  sample.yaw_centideg = static_cast<uint16_t>(
-      lroundf(g_yaw.yaw_deg() * 100.0f)) % 36000u;
+  // 新規サンプル到着時・タイムアウト変化時・描画タイミング時のみ固定小数点変換を実行する。
+  if (imu_updated || !is_fresh || need_draw) {
+    meister_imu::RawImu raw = g_latest;
+    raw.present = is_fresh;
 
-  portENTER_CRITICAL(&g_sample_mux);
-  g_tx_sample = sample;
-  portEXIT_CRITICAL(&g_sample_mux);
+    meister_imu::protocol::Sample sample;
+    meister_imu::ConvertSample(raw, &sample);
+    sample.yaw_centideg = static_cast<uint16_t>(
+        lroundf(g_yaw.yaw_deg() * 100.0f)) % 36000u;
 
-  if (now - g_last_draw_ms >= meister_imu::config::kDrawIntervalMs) {
-    g_view.Draw(sample, raw, g_tx_hz, g_tx_ok);
-    g_last_draw_ms = now;
+    portENTER_CRITICAL(&g_sample_mux);
+    g_tx_sample = sample;
+    portEXIT_CRITICAL(&g_sample_mux);
+
+    if (need_draw) {
+      g_view.Draw(sample, raw, g_tx_hz, g_tx_ok);
+      g_last_draw_ms = now;
+    }
   }
 
   M5.update();
-  // 既知の方位で画面をタップすると yaw を 0 に戻せる（ドリフトの手動リセット）。
   if (M5.Touch.getDetail().wasClicked()) {
     g_yaw.Reset();
   }
