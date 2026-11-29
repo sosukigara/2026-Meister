@@ -9,7 +9,7 @@ PC の Web ブラウザ（Google Chrome 推奨）単体で、外部ネットワ�
 | ファイル | 役割 |
 |---|---|
 | `fetch_assets.sh` | 初回のみオンラインで `vosk.js` (`vosk-browser@0.0.8`) と `vosk-model-small-ja-0.22.tar.gz` を `assets/` に配置 |
-| `launch.sh` | サーバー起動 → ブラウザ自動オープン → `Ctrl-C` でサーバー停止まで一括実行（ポートは引数で変更可） |
+| `launch.sh` | サーバー起動 → ブラウザ自動オープン → `Ctrl-C` でサーバー停止まで一括実行（ポートは引数で変更可、使用中なら空きポートを自動選択） |
 | `serve.sh` | `127.0.0.1:8000` で静的配信（`localhost` でマイク権限を有効化。推論時はサーバー負荷ゼロ） |
 | `index.html` / `style.css` | 外部 CDN 不使用のフロントエンド UI（語彙制約切替・マイクゲイン・音量計・リアルタイム予測付き） |
 | `js/config.js` | モデルパス・16kHz チャンク長・ゲイン・安全上限距離/角度の単一定義 |
@@ -38,6 +38,7 @@ PC の Web ブラウザ（Google Chrome 推奨）単体で、外部ネットワ�
    ./tools/voice_cmd_proto/launch.sh
    ```
    - ポートを変える場合: `./tools/voice_cmd_proto/launch.sh 8011`
+   - 指定ポートが使用中の場合は後続の空きポートを自動選択します（表示された URL を確認してください）。
    - 終了は `Ctrl-C`。スクリプトが止まるとサーバーも停止します。
    - ブラウザを自動で開けない環境では、表示された URL を手動で開いてください。
    - サーバーだけを起動する従来の方法: `./tools/voice_cmd_proto/serve.sh`（その後 Chrome で `http://localhost:8000/` を開く）
