@@ -6,9 +6,14 @@ const el = {
   statusBadge: document.getElementById('status-badge'),
   statusMessage: document.getElementById('status-message'),
   reloadBtn: document.getElementById('reload-btn'),
+  grammarToggle: document.getElementById('grammar-toggle'),
+  gainSlider: document.getElementById('gain-slider'),
+  gainValue: document.getElementById('gain-value'),
+  levelFill: document.getElementById('level-fill'),
   pttBtn: document.getElementById('ptt-btn'),
   pttSubtext: document.getElementById('ptt-subtext'),
   partialText: document.getElementById('partial-text'),
+  partialPreview: document.getElementById('partial-preview'),
   finalText: document.getElementById('final-text'),
   normalizedText: document.getElementById('normalized-text'),
   jsonOutput: document.getElementById('json-output'),
@@ -27,11 +32,23 @@ let pttActive = false;
 
 const engine = new OfflineSttEngine({
   onStatus: setStatus,
+  onLevel: updateMicLevel,
   onPartial: (text) => {
     el.partialText.textContent = text || '（聞き取り中...）';
+    if (!text) {
+      el.partialPreview.textContent = '待機';
+      el.partialPreview.dataset.intent = 'unknown';
+      return;
+    }
+    const preview = parseCommand(text);
+    el.partialPreview.textContent =
+      preview.intent === 'unknown' ? '推論中' : `予測: ${preview.intent.toUpperCase()}`;
+    el.partialPreview.dataset.intent = preview.intent;
   },
   onFinal: (confirmedText) => {
     el.partialText.textContent = '—';
+    el.partialPreview.textContent = '確定';
+    el.partialPreview.dataset.intent = 'unknown';
     if (!confirmedText) {
       el.finalText.textContent = '（音声が検出されませんでした）';
       return;
@@ -42,6 +59,12 @@ const engine = new OfflineSttEngine({
     setStatus('error', err.message || String(err));
   },
 });
+
+function updateMicLevel(rms) {
+  const pct = Math.min(100, Math.round(Math.min(1, rms * 3.2) * 100));
+  el.levelFill.style.width = `${pct}%`;
+  el.levelFill.dataset.hot = pct > 80 ? 'high' : pct > 35 ? 'mid' : 'low';
+}
 
 function setStatus(state, message) {
   const labels = {
@@ -129,6 +152,7 @@ async function beginPtt() {
   el.partialText.textContent = '（聞き取り中...）';
   try {
     await engine.startListening();
+    if (!pttActive) engine.stopListening();
   } catch (err) {
     pttActive = false;
     setStatus('error', err.message || String(err));
@@ -141,7 +165,27 @@ function endPtt() {
   engine.stopListening();
 }
 
+function isTypingInField() {
+  const tag = document.activeElement?.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || Boolean(document.activeElement?.isContentEditable);
+}
+
 function bindEvents() {
+  el.grammarToggle.checked = CONFIG.useGrammarByDefault;
+  el.grammarToggle.addEventListener('change', () => {
+    engine.setGrammarEnabled(el.grammarToggle.checked);
+  });
+
+  el.gainSlider.min = String(CONFIG.minMicGain);
+  el.gainSlider.max = String(CONFIG.maxMicGain);
+  el.gainSlider.value = String(CONFIG.defaultMicGain);
+  el.gainValue.textContent = `${CONFIG.defaultMicGain.toFixed(1)}x`;
+  el.gainSlider.addEventListener('input', () => {
+    const val = Number.parseFloat(el.gainSlider.value);
+    el.gainValue.textContent = `${val.toFixed(1)}x`;
+    engine.setMicGain(val);
+  });
+
   el.pttBtn.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
@@ -160,15 +204,15 @@ function bindEvents() {
   el.pttBtn.addEventListener('lostpointercapture', () => endPtt());
 
   window.addEventListener('keydown', (e) => {
-    if (e.code !== 'Space' || e.repeat) return;
-    if (document.activeElement === el.manualInput) return;
+    if (e.code !== 'Space' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isTypingInField()) return;
     e.preventDefault();
     beginPtt();
   });
 
   window.addEventListener('keyup', (e) => {
     if (e.code !== 'Space') return;
-    if (document.activeElement === el.manualInput) return;
+    if (isTypingInField()) return;
     e.preventDefault();
     endPtt();
   });
