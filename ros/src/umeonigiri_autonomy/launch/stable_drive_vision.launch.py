@@ -44,7 +44,7 @@ def generate_launch_description():
                               description="/tmp SDF コピーの max_step_size"),
         DeclareLaunchArgument("vision_target", default_value="true",
                               description="計測用テクスチャ対象 (maze 専用)"),
-        # base カメラは Web UI 契約を保つため残し、CPU を手先カメラへ集中させる。
+        # Throttle base camera to reserve CPU for arm camera while keeping Web UI topic active.
         _include("umeonigiri_autonomy", "robot_state_publisher.launch.py", {
             "sensor_profile": LaunchConfiguration("sensor_profile"),
             "arm_camera_rate": LaunchConfiguration("arm_camera_rate"),

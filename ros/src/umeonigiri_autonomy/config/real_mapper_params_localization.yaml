@@ -15,7 +15,7 @@ slam_toolbox:
     mode: localization
     use_sim_time: false
 
-    # launch 引数 map:=<posegraph_prefix> で上書きする
+    # Overridden by launch argument map:=<posegraph_prefix>
     map_file_name: ""
     map_start_at_dock: true
 

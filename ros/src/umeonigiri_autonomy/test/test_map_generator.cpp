@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: MIT
-/// map_generator の単体テスト。ファイルを書かずグリッドだけを検査する。
-///
-/// バイト一致の検証はゴールデンファイル（maps/nav_world.pgm）との cmp で行う。
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -14,12 +11,9 @@
 namespace umeonigiri_autonomy {
 namespace {
 
-/// 書き込みに失敗したら false を返すこと。以前は失敗しても何も返さず、
-/// generate_map が「map written」と表示して 0 で終わっていた。
 TEST(MapGenerator, ReportsWriteFailure) {
   const MapSpec spec;
   const auto grid = BuildNavWorldGrid(spec);
-  // 存在しないディレクトリの下は開けない。
   EXPECT_FALSE(WritePgm("/nonexistent-dir-for-test/nav_world.pgm", spec, grid));
   EXPECT_FALSE(WriteMapYaml("/nonexistent-dir-for-test/nav_world.yaml", spec, "nav_world.pgm"));
 }
@@ -70,7 +64,6 @@ TEST(MapGenerator, OutsideTheEnclosureIsUnknown) {
 TEST(MapGenerator, WallIsOneCellWideOnTheGrid) {
   const MapSpec spec;
   const auto grid = BuildNavWorldGrid(spec);
-  // 北壁は y=4.9..5.1。セル中心 4.925 は壁、4.875 は床。
   EXPECT_EQ(At(spec, grid, 0.0, 4.925), kOccupiedPixel);
   EXPECT_EQ(At(spec, grid, 0.0, 4.875), kFreePixel);
 }
@@ -78,8 +71,7 @@ TEST(MapGenerator, WallIsOneCellWideOnTheGrid) {
 TEST(MapGenerator, WallBoundaryMatchesPythonRounding) {
   const MapSpec spec;
   const auto grid = BuildNavWorldGrid(spec);
-  // wall_i1 の西端 x=-1.575 と wall_i4 の南端 y=-1.575 はちょうど半セル。
-  // Python 版は乗算と加算を別々に丸めるので自由、FMA に融合されると占有になる。
+  // Boundary cells at half-cell offsets (-1.575); requires -ffp-contract=off to avoid FMA rounding.
   EXPECT_EQ(At(spec, grid, -1.575, -1.025), kFreePixel);
   EXPECT_EQ(At(spec, grid, -1.525, -1.025), kOccupiedPixel);
   EXPECT_EQ(At(spec, grid, 3.5, -1.575), kFreePixel);
@@ -96,7 +88,7 @@ TEST(MapGenerator, MatchesGoldenPgmByteForByte) {
   in >> magic >> width >> height >> max_value;
   ASSERT_EQ(magic, "P5");
   ASSERT_EQ(max_value, 255);
-  in.get();  // ヘッダ末尾の改行
+  in.get();  // Trailing newline after header
 
   std::vector<uint8_t> golden(static_cast<std::size_t>(width) * height);
   in.read(reinterpret_cast<char*>(golden.data()), static_cast<std::streamsize>(golden.size()));
@@ -106,7 +98,7 @@ TEST(MapGenerator, MatchesGoldenPgmByteForByte) {
   const auto grid = BuildNavWorldGrid(spec);
   ASSERT_EQ(width, spec.width());
   ASSERT_EQ(height, spec.height());
-  // PGM は row 0 が最大 y。グリッドは y 昇順なので上下を入れ替えて比べる。
+  // PGM row 0 is max y; flip vertically to compare with grid.
   for (int row = 0; row < height; ++row) {
     for (int col = 0; col < width; ++col) {
       const auto golden_index = static_cast<std::size_t>(row) * width + col;

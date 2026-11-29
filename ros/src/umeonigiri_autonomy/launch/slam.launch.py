@@ -13,9 +13,7 @@ def generate_launch_description():
 
     use_sim_time = LaunchConfiguration('use_sim_time', default='true')
 
-    # configure/activate は nav_mode_manager が行う（起動時は地図生成モード）。
-    # 固定秒数の activate は configure 完了前に走って SLAM が inactive のまま
-    # 固まるので使わない（docs/pitfalls.md P12）。
+    # Lifecycle managed by nav_mode_manager (avoids fixed-delay race on configure).
     slam_toolbox = Node(
         package='slam_toolbox',
         executable='async_slam_toolbox_node',

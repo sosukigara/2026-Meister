@@ -27,10 +27,7 @@ def vision_launch():
                     'backend': 'onnx',
                     'model_path': model_path,
                     'use_pc_camera': 'false',
-                    # シミュレーションは gz の描画も CPU で回している。ONNX を
-                    # 4 スレッドにすると gz と食い合い、実時間比が 0.83 -> 0.64 に
-                    # 落ちた (実測 lite/maze/320)。2 スレッドでもカメラ (5 Hz) に
-                    # 追従できるので、ここだけ絞る。
+                    # Cap ONNX to 2 threads so it does not contend with Gazebo CPU rendering.
                     'inference_threads': '2',
                 }.items())
     return LogInfo(msg='[vision] ONNX モデルが無いため画像認識を起動しません。'

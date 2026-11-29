@@ -1,4 +1,4 @@
-# 合成値。位置リミットは URDF 側の <limit> を唯一の定義元とする (R2)。
+# Placeholder limits; URDF <limit> is the single source of truth.
 joint_limits:
   virtual_joint1:
     has_velocity_limits: true

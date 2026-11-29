@@ -24,7 +24,7 @@ struct Grid {
 };
 
 std::pair<int, int> WorldToPixel(const MapSpec& spec, double wx, double wy) {
-  // 以前の Python 実装と同じく 0 方向への切り捨て。
+  // Truncate toward zero to match original Python map generator.
   return {static_cast<int>((wx - spec.origin_x) / spec.resolution),
           static_cast<int>((wy - spec.origin_y) / spec.resolution)};
 }
@@ -94,27 +94,23 @@ void DrawCylinder(Grid& grid, const MapSpec& spec, double cx, double cy, double 
 std::vector<uint8_t> BuildNavWorldGrid(const MapSpec& spec) {
   Grid grid(spec.width(), spec.height());
 
-  // 外壁
   DrawBox(grid, spec, 0.0, 5.0, 10.2, 0.2, 0.0);
   DrawBox(grid, spec, 0.0, -5.0, 10.2, 0.2, 0.0);
   DrawBox(grid, spec, 5.0, 0.0, 0.2, 10.2, 0.0);
   DrawBox(grid, spec, -5.0, 0.0, 0.2, 10.2, 0.0);
 
-  // 内部の壁
   DrawBox(grid, spec, -1.5, -3.0, 0.15, 4.0, 0.0);
   DrawBox(grid, spec, 1.5, 2.75, 0.15, 4.5, 0.0);
   DrawBox(grid, spec, -3.75, 1.5, 2.5, 0.15, 0.0);
   DrawBox(grid, spec, 3.5, -1.5, 3.0, 0.15, 0.0);
 
-  // 柱
   DrawCylinder(grid, spec, -3.0, -3.0, 0.25);
   DrawCylinder(grid, spec, 3.0, 3.0, 0.25);
 
-  // クレート
   DrawBox(grid, spec, -3.0, 3.2, 0.5, 0.5, 0.3);
   DrawBox(grid, spec, 3.7, -3.7, 0.6, 0.4, -0.5);
 
-  // 囲いの外は未知として残す。
+  // Leave outside the enclosure as unknown.
   for (int py = 0; py < grid.height; ++py) {
     for (int px = 0; px < grid.width; ++px) {
       const double wx = CellCenterX(spec, px);
@@ -136,12 +132,12 @@ bool WritePgm(const std::string& path, const MapSpec& spec,
     return false;
   }
   out << "P5\n" << spec.width() << ' ' << spec.height() << "\n255\n";
-  // PGM の row 0 は画像の上端 = ワールドの最大 y。グリッドは y 昇順なので反転する。
+  // PGM row 0 is top of image (max y); grid is ascending y.
   for (int row = spec.height() - 1; row >= 0; --row) {
     const auto offset = static_cast<std::size_t>(row) * spec.width();
     out.write(reinterpret_cast<const char*>(grid.data() + offset), spec.width());
   }
-  // 書き込み途中で失敗する（ディスク満杯など）こともあるので最後に状態を見る。
+  // Check stream state after flush to catch disk-full errors.
   return static_cast<bool>(out);
 }
 

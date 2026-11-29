@@ -11,13 +11,13 @@ struct ScanFilterConfig {
   float speckle_max_neighbor_diff_m = 0.25f;
   bool deskew_enabled = true;
   double deskew_min_wz_rad_s = 0.05;
-  double deskew_sign = 1.0;         // 実機で符号が逆なら -1.0 に反転
-  int min_intensity = 15;           // 低反射・マルチパスノイズ除去しきい値（0 で無効）
-  bool tilt_compensation_enabled = false;  // 将来の不整地走行用（IMU roll/pitch 水平射影）
-  double max_tilt_rad = 0.25;              // これ以上傾いたスキャン点は 2D 地図破壊を防ぐため棄却
+  double deskew_sign = 1.0;                // Flip to -1.0 if physical yaw sign is inverted
+  int min_intensity = 15;                  // Min intensity threshold (0 disables)
+  bool tilt_compensation_enabled = false;  // Project ranges via IMU roll/pitch
+  double max_tilt_rad = 0.25;              // [rad] reject scans tilted beyond this
 };
 
-/// 10Hz スキャン中の旋回による角度歪みを、スキャン終了時刻基準で補正するオフセット [deg]。
+/// Angular deskew offset [deg] referenced to scan end time.
 inline double ComputeDeskewAngleOffsetDeg(
     double point_fraction,
     double scan_time_s,
@@ -33,8 +33,7 @@ inline double ComputeDeskewAngleOffsetDeg(
   return -(deskew_sign * wz_rad_s * dt_to_end_s) * kRadToDeg;
 }
 
-/// 不整地で車体が roll / pitch 傾いたとき、2D LiDAR 計測距離を水平面へ射影する。
-/// 傾きが max_tilt_rad を超える場合は 2D SLAM 地図を壊さないよう +inf を返して棄却する。
+/// Project 2D LiDAR range onto the horizontal plane; returns +inf if tilt exceeds max_tilt_rad.
 inline float ProjectRangeToHorizontal(
     float range_m,
     double beam_angle_rad,
@@ -47,8 +46,7 @@ inline float ProjectRangeToHorizontal(
   if (std::hypot(roll_rad, pitch_rad) > max_tilt_rad) {
     return std::numeric_limits<float>::infinity();
   }
-  // 車体フレーム単位ベクトル (cos(theta), sin(theta), 0) を R_y(pitch) * R_x(roll) で
-  // 水平フレームへ回したときの z 成分: z = -sin(pitch)*cos(theta) + cos(pitch)*sin(roll)*sin(theta)
+  // z-component of body unit vector (cos(theta), sin(theta), 0) rotated by R_y(pitch) * R_x(roll)
   const double ct = std::cos(beam_angle_rad);
   const double st = std::sin(beam_angle_rad);
   const double z_world =
@@ -60,7 +58,7 @@ inline float ProjectRangeToHorizontal(
   return static_cast<float>(static_cast<double>(range_m) * std::sqrt(horiz_sq));
 }
 
-/// スクラッチバッファ再利用版の飛び点除去フィルタ（毎スキャンのヒープ確保を排除）。
+/// Speckle filter reusing a scratch buffer to avoid per-scan heap allocations.
 inline size_t ApplySpeckleFilter(
     std::vector<float>& ranges,
     float max_neighbor_diff_m,

@@ -9,8 +9,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-# ロボットの出現位置。world 名と SDF の対応は config/worlds.yaml が持つ
-# （robot_nav.launch.py と共有）。高さは機体の足回りで決まるのでここに置く。
+# Spawn poses per world.
 SPAWN = {
     'warehouse': (0, 0, 0.1),
     'maze': (-4.0, -4.0, 0.1),
@@ -41,10 +40,9 @@ def _resolve_world(context):
     spawn = SPAWN[world_key]
     pkg_nav = get_package_share_directory('umeonigiri_autonomy')
     world_path = os.path.join(pkg_nav, 'worlds', entry['sdf'])
-    # 物理ステップを間引くと、同じ sim 時間を少ない iteration で進められる。
-    # ワールド SDF を書き換えず /tmp のコピーだけを gz に渡す (既定は無変更)。
+    # Optional physics step override via a /tmp copy of the world SDF.
     physics_step = context.launch_configurations.get('physics_step', '')
-    # 計測用のテクスチャ対象を手先カメラ視野へ入れる。既定の maze には触れない。
+    # Optional textured vision target in arm camera FOV.
     vision_target = context.launch_configurations.get('vision_target', 'false') == 'true'
     if vision_target and world_key != 'maze':
         raise RuntimeError('vision_target は maze 専用です ( spawn 位置が固定 )')
@@ -70,11 +68,9 @@ def _resolve_world(context):
         world_path = os.path.join('/tmp', f'meister_{world_key}_{suffix}.sdf')
         with open(world_path, 'w', encoding='utf-8') as handle:
             handle.write(text)
-    # GUI は表示だけ。計測やヘッドレス運用では切ってよい（物理とセンサはサーバ側）。
-    # `-s` はサーバ単体起動。付けないと GUI も一緒に上がり、ソフトウェア描画で
-    # 1 コア近くを GUI が食う（実測 66%）。
+    # '-s' runs headless server only (avoids GUI software-rendering overhead).
     gz_args = f'-r {world_path}' if gui else f'-s -r {world_path}'
-    # -z は明示指定時だけ使う。実測ではセンサ更新まで遅くなった (9.6 Hz)。
+    # Only pass -z when explicitly requested (throttles sensor updates).
     update_rate = context.launch_configurations.get('sim_update_rate', '')
     if update_rate:
         gz_args += f' -z {update_rate}'

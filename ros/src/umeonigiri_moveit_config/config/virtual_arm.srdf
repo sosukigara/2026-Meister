@@ -24,7 +24,7 @@
     <joint name="virtual_joint4" value="0.2"/>
   </group_state>
 
-  <!-- 走行退避姿勢: 低重心かつ 2D LiDAR 視界を遮らない折りたたみ -->
+  <!-- Folded travel posture: low CoG, clear of 2D LiDAR FOV -->
   <group_state group="virtual_arm" name="stow">
     <joint name="virtual_joint1" value="0.0"/>
     <joint name="virtual_joint2" value="-1.1"/>
@@ -32,7 +32,7 @@
     <joint name="virtual_joint4" value="0.4"/>
   </group_state>
 
-  <!-- 床面監視姿勢: 手先カメラを前方斜め下に向けて低床障害物・回収物を探索 -->
+  <!-- Floor scan posture: camera angled forward-downward -->
   <group_state group="virtual_arm" name="look_floor">
     <joint name="virtual_joint1" value="0.0"/>
     <joint name="virtual_joint2" value="0.45"/>
@@ -40,7 +40,7 @@
     <joint name="virtual_joint4" value="0.90"/>
   </group_state>
 
-  <!-- 把持待機姿勢: 対象の上空 20-30 cm で手先をほぼ真下へ向けた状態 -->
+  <!-- Pre-grasp hover: 20-30 cm above target, wrist pointing down -->
   <group_state group="virtual_arm" name="pre_grasp">
     <joint name="virtual_joint1" value="0.0"/>
     <joint name="virtual_joint2" value="0.65"/>
@@ -48,7 +48,7 @@
     <joint name="virtual_joint4" value="1.30"/>
   </group_state>
 
-  <!-- カゴ投下姿勢: 後方または側方の回収バスケット上空へ旋回 -->
+  <!-- Basket drop posture: rotated over collection basket -->
   <group_state group="virtual_arm" name="drop">
     <joint name="virtual_joint1" value="1.57"/>
     <joint name="virtual_joint2" value="0.25"/>
@@ -70,8 +70,7 @@
   <virtual_joint name="virtual_joint" child_link="virtual_arm_base_link"
                  parent_frame="world" type="fixed"/>
 
-  <!-- 合成モデルの箱型リンクは初期姿勢で接触しているため、自己衝突判定を無効化する。
-       実機 URDF 移行時は隣接リンク (Adjacent) のみ無効とし、他ペアの自己衝突を有効化すること。 -->
+  <!-- Self-collision disabled for box-link placeholder geometry; re-enable non-adjacent pairs on real URDF -->
   <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_shoulder_link" reason="Adjacent"/>
   <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_upper_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_forearm_link" reason="Never"/>

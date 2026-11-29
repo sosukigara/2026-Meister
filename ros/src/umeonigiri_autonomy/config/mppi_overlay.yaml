@@ -1,14 +1,9 @@
-# MPPI 制御器の上書き設定（PR7 の比較用）。
-#
-# ベースの `mapping_nav_params.yaml` に対して重ねて読み込む。
-# 共通部分（コストマップ・プランナ・BT など）は二重管理しない（R2）。
+# MPPI controller overlay on top of mapping_nav_params.yaml.
 controller_server:
   ros__parameters:
     controller_plugins: ["FollowPath"]
     FollowPath:
       plugin: "nav2_mppi_controller::MPPIController"
-      # 記録済みの比較と同じ設定に戻してある。
-      # 40 × 1000 に落としても成功率は 3/8、クリアランスは 0.030 m と悪化した。
       time_steps: 56
       model_dt: 0.05
       batch_size: 2000
@@ -17,7 +12,7 @@ controller_server:
       transform_tolerance: 0.1
       temperature: 0.3
       gamma: 0.015
-      # 車体は 4WS 差動（横移動なし）。DiffDrive で扱う（設計 D-1）。
+      # Non-holonomic 4WS (no lateral motion); modeled as DiffDrive.
       motion_model: "DiffDrive"
       visualize: false
       vx_std: 0.2
@@ -48,9 +43,7 @@ controller_server:
       ObstaclesCritic:
         enabled: true
         cost_power: 1
-        # ベースのコストマップは robot_radius 方式で footprint を持たない。
-        # ここだけ true にすると configure で落ちるうえ、RPP との比較条件も
-        # 変わってしまうので false（footprint 化は別途の検証課題）。
+        # Base costmaps use robot_radius without polygon footprint; must stay false.
         consider_footprint: false
         repulsion_weight: 1.5
         critical_weight: 20.0
