@@ -27,6 +27,7 @@ const el = {
 };
 
 const historyItems = [];
+const SOURCE_LABELS = Object.freeze({ voice: '音声', text: 'テキスト' });
 let lastJsonString = '';
 let pttActive = false;
 
@@ -134,7 +135,7 @@ function renderHistory() {
     badge.dataset.intent = item.result.intent;
     badge.textContent = item.result.intent.toUpperCase();
     const info = document.createElement('span');
-    info.textContent = `${item.time} [${item.source === 'voice' ? '音声' : 'テスト入力'}] ${item.result.raw_text}`;
+    info.textContent = `${item.time} [${SOURCE_LABELS[item.source] || item.source}] ${item.result.raw_text}`;
     meta.append(badge, info);
 
     const summary = document.createElement('code');
@@ -221,7 +222,7 @@ function bindEvents() {
     e.preventDefault();
     const text = el.manualInput.value.trim();
     if (!text) return;
-    handleUtterance(text, 'manual');
+    handleUtterance(text, 'text');
   });
 
   el.presetContainer.addEventListener('click', (e) => {
@@ -229,7 +230,7 @@ function bindEvents() {
     if (!btn) return;
     const phrase = btn.dataset.phrase;
     el.manualInput.value = phrase;
-    handleUtterance(phrase, 'manual');
+    handleUtterance(phrase, 'text');
   });
 
   el.copyBtn.addEventListener('click', async () => {
