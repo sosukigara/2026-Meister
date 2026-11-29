@@ -39,3 +39,7 @@ __pycache__/
 
 # RKNN 生成物（tools/rknn の変換結果）
 *.rknn
+
+# Offline voice prototype downloaded assets (fetched via tools/voice_cmd_proto/fetch_assets.sh)
+tools/voice_cmd_proto/assets/vosk.js
+tools/voice_cmd_proto/assets/*.tar.gz
