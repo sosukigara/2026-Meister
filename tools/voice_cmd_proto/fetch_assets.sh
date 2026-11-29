@@ -1,49 +1,80 @@
 #!/bin/bash
-# オフライン動作に必要なローカルアセット (vosk.js と日本語軽量モデル .tar.gz) を取得する。
+# 完全オフライン動作に必要なローカルアセット (Transformers.js + ONNX Runtime Web WASM + Whisper ONNX) を取得する。
 # 取得物は大容量のため git 管理外 (.gitignore 対象)。
-# 使い方: ./tools/voice_cmd_proto/fetch_assets.sh
+# 使い方:
+#   ./tools/voice_cmd_proto/fetch_assets.sh          # whisper-base (既定・高精度 約73MB)
+#   ./tools/voice_cmd_proto/fetch_assets.sh --tiny   # whisper-tiny (高速軽量 約41MB)
+#   ./tools/voice_cmd_proto/fetch_assets.sh --all    # 両方取得
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ASSETS_DIR="$HERE/assets"
+ORT_DIR="$ASSETS_DIR/ort"
 
-VOSK_JS_URL="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js"
-VOSK_JS_OUT="$ASSETS_DIR/vosk.js"
+TFJS_VER="4.3.2"
+ORT_VER="1.31.0-dev.20260914-8d85527a0"
 
-MODEL_NAME="vosk-model-small-ja-0.22"
-MODEL_ZIP_URL="https://alphacephei.com/vosk/models/${MODEL_NAME}.zip"
-MODEL_TAR_OUT="$ASSETS_DIR/${MODEL_NAME}.tar.gz"
+TFJS_URL="https://cdn.jsdelivr.net/npm/@huggingface/transformers@${TFJS_VER}/dist/transformers.min.js"
+ORT_BASE="https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist"
 
-mkdir -p "$ASSETS_DIR"
-
-if [ -s "$VOSK_JS_OUT" ]; then
-  echo "already present: $VOSK_JS_OUT"
-else
-  echo "downloading vosk-browser@0.0.8 dist/vosk.js ..."
-  curl -L --fail --progress-bar -o "${VOSK_JS_OUT}.tmp" "$VOSK_JS_URL"
-  mv "${VOSK_JS_OUT}.tmp" "$VOSK_JS_OUT"
-  ls -lh "$VOSK_JS_OUT"
-fi
-
-if [ -s "$MODEL_TAR_OUT" ]; then
-  echo "already present: $MODEL_TAR_OUT"
-else
-  TMP_DIR="$(mktemp -d)"
-  trap 'rm -rf "$TMP_DIR"' EXIT
-
-  echo "downloading ${MODEL_NAME}.zip ..."
-  curl -L --fail --progress-bar -o "$TMP_DIR/${MODEL_NAME}.zip" "$MODEL_ZIP_URL"
-
-  echo "repacking zip -> tar.gz for vosk-browser ..."
-  python3 -m zipfile -e "$TMP_DIR/${MODEL_NAME}.zip" "$TMP_DIR"
-  if [ ! -f "$TMP_DIR/${MODEL_NAME}/am/final.mdl" ]; then
-    echo "error: expected ${MODEL_NAME}/am/final.mdl inside downloaded archive" >&2
-    exit 1
+fetch_file() {
+  local url="$1"
+  local out="$2"
+  mkdir -p "$(dirname "$out")"
+  if [ -s "$out" ]; then
+    echo "already present: $out"
+    return 0
   fi
+  echo "downloading: $out"
+  curl -L --fail --progress-bar -o "${out}.tmp" "$url"
+  mv "${out}.tmp" "$out"
+}
 
-  tar -czf "${MODEL_TAR_OUT}.tmp" -C "$TMP_DIR" "$MODEL_NAME"
-  mv "${MODEL_TAR_OUT}.tmp" "$MODEL_TAR_OUT"
-  ls -lh "$MODEL_TAR_OUT"
-fi
+fetch_whisper_model() {
+  local model_id="$1"
+  local hf_base="https://huggingface.co/onnx-community/${model_id}/resolve/main"
+  local model_dir="$ASSETS_DIR/models/${model_id}"
 
-echo "done. Offline assets are ready under: $ASSETS_DIR"
+  local json_files=(
+    "config.json"
+    "generation_config.json"
+    "preprocessor_config.json"
+    "tokenizer.json"
+    "tokenizer_config.json"
+    "normalizer.json"
+    "special_tokens_map.json"
+    "added_tokens.json"
+    "vocab.json"
+    "merges.txt"
+    "quantize_config.json"
+  )
+  for f in "${json_files[@]}"; do
+    fetch_file "${hf_base}/${f}" "${model_dir}/${f}"
+  done
+
+  fetch_file "${hf_base}/onnx/encoder_model_quantized.onnx" "${model_dir}/onnx/encoder_model_quantized.onnx"
+  fetch_file "${hf_base}/onnx/decoder_model_merged_quantized.onnx" "${model_dir}/onnx/decoder_model_merged_quantized.onnx"
+}
+
+fetch_file "$TFJS_URL" "$ASSETS_DIR/transformers.min.js"
+fetch_file "${ORT_BASE}/ort-wasm-simd-threaded.asyncify.mjs" "$ORT_DIR/ort-wasm-simd-threaded.asyncify.mjs"
+fetch_file "${ORT_BASE}/ort-wasm-simd-threaded.asyncify.wasm" "$ORT_DIR/ort-wasm-simd-threaded.asyncify.wasm"
+
+case "${1:-}" in
+  --tiny)
+    fetch_whisper_model "whisper-tiny"
+    ;;
+  --all)
+    fetch_whisper_model "whisper-base"
+    fetch_whisper_model "whisper-tiny"
+    ;;
+  ""|--base)
+    fetch_whisper_model "whisper-base"
+    ;;
+  *)
+    echo "usage: $0 [--base | --tiny | --all]" >&2
+    exit 1
+    ;;
+esac
+
+echo "done. Offline Whisper assets are ready under: $ASSETS_DIR"

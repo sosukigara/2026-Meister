@@ -1,5 +1,4 @@
 import { CONFIG } from './config.js';
-import { buildGrammarJson } from './grammar.js';
 
 function resampleToTarget(input, srcRate, dstRate, gain) {
   if (Math.abs(srcRate - dstRate) < 1) {
@@ -29,6 +28,24 @@ function resampleToTarget(input, srcRate, dstRate, gain) {
   return { samples: out, rms: Math.sqrt(sumSq / outLen) };
 }
 
+function concatChunks(chunks, totalSamples) {
+  const merged = new Float32Array(totalSamples);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return merged;
+}
+
+function computeRms(samples) {
+  let sumSq = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    sumSq += samples[i] * samples[i];
+  }
+  return Math.sqrt(sumSq / Math.max(1, samples.length));
+}
+
 export class OfflineSttEngine {
   constructor({ onStatus, onPartial, onFinal, onLevel, onError }) {
     this.onStatus = onStatus;
@@ -37,8 +54,7 @@ export class OfflineSttEngine {
     this.onLevel = onLevel || (() => {});
     this.onError = onError;
 
-    this.model = null;
-    this.recognizer = null;
+    this.worker = null;
     this.audioContext = null;
     this.workletLoaded = false;
     this.mediaStream = null;
@@ -46,72 +62,119 @@ export class OfflineSttEngine {
     this.captureNode = null;
     this.zeroGainNode = null;
 
-    this.useGrammar = CONFIG.useGrammarByDefault;
+    this.modelId = CONFIG.defaultModelId;
+    this.threadedWasm = false;
     this.micGain = CONFIG.defaultMicGain;
     this.isReady = false;
     this.isListening = false;
     this.sessionSeq = 0;
-    this.finalParts = [];
-    this.lastPartial = '';
-    this.stopTimerId = null;
-  }
 
-  setGrammarEnabled(enabled) {
-    this.useGrammar = Boolean(enabled);
+    this.chunks = [];
+    this.totalSamples = 0;
+    this.workerBusy = false;
+    this.pendingFinalAudio = null;
+    this.partialTimerId = null;
+    this.lastPartialSampleCount = 0;
+    this.requestSeq = 0;
+    this.activeFinalRequestId = null;
   }
 
   setMicGain(gain) {
-    this.micGain = Math.min(CONFIG.maxMicGain, Math.max(CONFIG.minMicGain, Number(gain) || CONFIG.defaultMicGain));
+    this.micGain = Math.min(
+      CONFIG.maxMicGain,
+      Math.max(CONFIG.minMicGain, Number(gain) || CONFIG.defaultMicGain)
+    );
     if (this.captureNode && this.captureNode.port) {
       this.captureNode.port.postMessage({ type: 'gain', value: this.micGain });
     }
   }
 
-  async init() {
-    if (typeof window.Vosk === 'undefined') {
+  async init(modelId = this.modelId) {
+    this.modelId = modelId;
+    this.isReady = false;
+    this.onStatus('loading', `ローカルアセット確認中 (${modelId})...`);
+
+    const libUrl = new URL('./assets/transformers.min.js', window.location.href).href;
+    const modelCfgUrl = new URL(`./assets/models/${modelId}/config.json`, window.location.href).href;
+    const [libResp, cfgResp] = await Promise.all([
+      fetch(libUrl, { method: 'HEAD' }).catch(() => null),
+      fetch(modelCfgUrl, { method: 'HEAD' }).catch(() => null),
+    ]);
+    if (!libResp || !libResp.ok) {
       throw new Error(
-        'ローカルの assets/vosk.js が読み込まれていません。tools/voice_cmd_proto/fetch_assets.sh を実行してください。'
+        'ローカルの assets/transformers.min.js が見つかりません。./tools/voice_cmd_proto/fetch_assets.sh を実行してください。'
+      );
+    }
+    if (!cfgResp || !cfgResp.ok) {
+      const flag = modelId === 'whisper-tiny' ? ' --tiny' : '';
+      throw new Error(
+        `ローカルモデル (${modelId}) が見つかりません。./tools/voice_cmd_proto/fetch_assets.sh${flag} を実行してください。`
       );
     }
 
-    // Blob Workers in Chrome cannot resolve relative fetch URLs; resolve against location.href first.
-    const resolvedModelUrl = new URL(CONFIG.modelUrl, window.location.href).href;
-
-    this.onStatus('loading', 'モデルファイルを確認中...');
-    const headResp = await fetch(resolvedModelUrl, { method: 'HEAD' }).catch(() => null);
-    if (!headResp || !headResp.ok) {
-      throw new Error(
-        `モデルファイルが見つかりません (${CONFIG.modelUrl})。fetch_assets.sh を実行して配置してください。`
-      );
+    if (!this.worker) {
+      const workerUrl = new URL(CONFIG.workerUrl, window.location.href).href;
+      this.worker = new Worker(workerUrl, { type: 'module' });
+      this.worker.onmessage = (event) => this._handleWorkerMessage(event.data);
+      this.worker.onerror = (err) => {
+        this.onError(new Error(`Whisper Workerエラー: ${err.message || 'unknown error'}`));
+      };
     }
 
-    this.onStatus('loading', '日本語音声モデルをブラウザ内で展開中...（初回は数秒かかります）');
-    this.model = await this._loadModel(resolvedModelUrl);
-    this.isReady = true;
-    this.onStatus('ready', '準備完了（完全オフライン）');
+    await new Promise((resolve, reject) => {
+      this._loadResolve = resolve;
+      this._loadReject = reject;
+      this.worker.postMessage({ type: 'load', modelId });
+    });
   }
 
-  _loadModel(resolvedModelUrl) {
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const model = new window.Vosk.Model(resolvedModelUrl, CONFIG.voskLogLevel);
-
-      model.on('load', (message) => {
-        if (settled) return;
-        settled = true;
-        if (message && message.result) {
-          resolve(model);
-        } else {
-          reject(new Error('Voskモデルの初期化に失敗しました（.tar.gz 形式を確認してください）。'));
-        }
-      });
-
-      model.on('error', (message) => {
-        if (settled) return;
-        settled = true;
-        reject(new Error(`Voskモデル読込エラー: ${message?.error || 'unknown error'}`));
-      });
-    });
+  _handleWorkerMessage(msg) {
+    if (!msg) return;
+    if (msg.type === 'progress') {
+      this.onStatus('loading', msg.message);
+      return;
+    }
+    if (msg.type === 'ready') {
+      this.isReady = true;
+      this.threadedWasm = Boolean(msg.threaded);
+      const modeText = this.threadedWasm ? 'マルチスレッドWASM' : 'シングルスレッドWASM';
+      this.onStatus('ready', `準備完了（${msg.modelId} / ${modeText}・完全オフライン）`);
+      if (this._loadResolve) {
+        this._loadResolve();
+        this._loadResolve = null;
+        this._loadReject = null;
+      }
+      return;
+    }
+    if (msg.type === 'partial') {
+      this.workerBusy = false;
+      if (this.isListening && msg.text) {
+        this.onPartial(msg.text, msg.elapsedMs);
+      }
+      this._flushPendingFinal();
+      return;
+    }
+    if (msg.type === 'final') {
+      this.workerBusy = false;
+      if (msg.requestId === this.activeFinalRequestId) {
+        this.activeFinalRequestId = null;
+        const modeText = this.threadedWasm ? 'マルチスレッドWASM' : 'シングルスレッドWASM';
+        this.onStatus('ready', `準備完了（${this.modelId} / ${modeText}・推論 ${msg.elapsedMs}ms）`);
+        this.onFinal(msg.text, msg.elapsedMs);
+      }
+      return;
+    }
+    if (msg.type === 'error') {
+      this.workerBusy = false;
+      const err = new Error(msg.message || 'Whisper推論エラー');
+      if (this._loadReject) {
+        this._loadReject(err);
+        this._loadResolve = null;
+        this._loadReject = null;
+      } else {
+        this.onError(err);
+      }
+    }
   }
 
   async _ensureAudioPipeline() {
@@ -152,13 +215,49 @@ export class OfflineSttEngine {
     }
   }
 
+  _appendAudioChunk(samples, rms) {
+    const maxSamples = CONFIG.targetSampleRate * CONFIG.maxRecordingSeconds;
+    if (this.totalSamples < maxSamples) {
+      this.chunks.push(samples);
+      this.totalSamples += samples.length;
+    }
+    this.onLevel(rms);
+  }
+
+  _schedulePartialDecode() {
+    this._clearPartialTimer();
+    this.partialTimerId = window.setInterval(() => {
+      if (!this.isListening || this.workerBusy) return;
+      const minSamples = CONFIG.targetSampleRate * CONFIG.minPartialSeconds;
+      if (this.totalSamples < minSamples || this.totalSamples === this.lastPartialSampleCount) {
+        return;
+      }
+      const snapshot = concatChunks(this.chunks, this.totalSamples);
+      if (computeRms(snapshot) < CONFIG.minSpeechRms) return;
+
+      this.lastPartialSampleCount = this.totalSamples;
+      this.workerBusy = true;
+      const requestId = ++this.requestSeq;
+      this.worker.postMessage(
+        { type: 'transcribe', audio: snapshot, requestId, isPartial: true },
+        [snapshot.buffer]
+      );
+    }, CONFIG.partialIntervalMs);
+  }
+
+  _clearPartialTimer() {
+    if (this.partialTimerId !== null) {
+      window.clearInterval(this.partialTimerId);
+      this.partialTimerId = null;
+    }
+  }
+
   async startListening() {
-    if (!this.isReady || !this.model) {
-      throw new Error('モデルがまだ準備完了していません。');
+    if (!this.isReady || !this.worker) {
+      throw new Error('Whisperモデルがまだ準備完了していません。');
     }
     if (this.isListening) return;
 
-    this._cleanupRecognizer();
     this.isListening = true;
     const currentSeq = ++this.sessionSeq;
 
@@ -170,44 +269,14 @@ export class OfflineSttEngine {
     }
 
     if (!this.isListening || this.sessionSeq !== currentSeq) {
-      this.onStatus('ready', '準備完了（完全オフライン）');
+      this.onStatus('ready', `準備完了（${this.modelId}・完全オフライン）`);
       return;
     }
 
-    this.finalParts = [];
-    this.lastPartial = '';
-
-    // Always feed 16kHz PCM to KaldiRecognizer after worklet/fallback resampling.
-    const grammarJson = this.useGrammar ? buildGrammarJson() : undefined;
-    const recognizer = new this.model.KaldiRecognizer(CONFIG.targetSampleRate, grammarJson);
-    this.recognizer = recognizer;
-
-    recognizer.on('partialresult', (message) => {
-      if (this.recognizer !== recognizer) return;
-      const partial = message?.result?.partial || '';
-      this.lastPartial = partial;
-      const combined = [...this.finalParts, partial].filter(Boolean).join(' ');
-      this.onPartial(combined);
-    });
-
-    recognizer.on('result', (message) => {
-      if (this.recognizer !== recognizer) return;
-      const text = (message?.result?.text || '').trim();
-      if (text) {
-        this.finalParts.push(text);
-        this.lastPartial = '';
-      }
-      if (!this.isListening) {
-        this._finishUtterance(recognizer);
-      } else {
-        this.onPartial(this.finalParts.join(' '));
-      }
-    });
-
-    recognizer.on('error', (message) => {
-      if (this.recognizer !== recognizer) return;
-      this.onError(new Error(`認識エラー: ${message?.error || 'unknown error'}`));
-    });
+    this.chunks = [];
+    this.totalSamples = 0;
+    this.lastPartialSampleCount = 0;
+    this.pendingFinalAudio = null;
 
     this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
     this.zeroGainNode = this.audioContext.createGain();
@@ -225,21 +294,16 @@ export class OfflineSttEngine {
         },
       });
       workletNode.port.onmessage = (event) => {
-        if (!this.isListening || this.recognizer !== recognizer) return;
+        if (!this.isListening) return;
         const msg = event.data;
         if (!msg || msg.type !== 'chunk') return;
-        this.onLevel(msg.rms);
-        try {
-          recognizer.acceptWaveformFloat(msg.samples, CONFIG.targetSampleRate);
-        } catch (err) {
-          this.onError(err);
-        }
+        this._appendAudioChunk(msg.samples, msg.rms);
       };
       this.captureNode = workletNode;
     } else {
       const procNode = this.audioContext.createScriptProcessor(CONFIG.fallbackBufferSize, 1, 1);
       procNode.onaudioprocess = (event) => {
-        if (!this.isListening || this.recognizer !== recognizer) return;
+        if (!this.isListening) return;
         const input = event.inputBuffer.getChannelData(0);
         const { samples, rms } = resampleToTarget(
           input,
@@ -247,12 +311,7 @@ export class OfflineSttEngine {
           CONFIG.targetSampleRate,
           this.micGain
         );
-        this.onLevel(rms);
-        try {
-          recognizer.acceptWaveformFloat(samples, CONFIG.targetSampleRate);
-        } catch (err) {
-          this.onError(err);
-        }
+        this._appendAudioChunk(samples, rms);
       };
       this.captureNode = procNode;
     }
@@ -261,54 +320,52 @@ export class OfflineSttEngine {
     this.captureNode.connect(this.zeroGainNode);
     this.zeroGainNode.connect(this.audioContext.destination);
 
-    const modeLabel = this.useGrammar ? '語彙制約' : '自由発話';
+    this._schedulePartialDecode();
     const audioLabel = this.workletLoaded ? 'Worklet' : 'Fallback';
-    this.onStatus('listening', `録音中... (${modeLabel} / ${audioLabel} 16kHz)`);
+    this.onStatus('listening', `録音中... (${this.modelId} / ${audioLabel} 16kHz)`);
   }
 
   stopListening() {
     if (!this.isListening) return;
     this.isListening = false;
     this.sessionSeq += 1;
+    this._clearPartialTimer();
     this.onLevel(0);
     this._disconnectAudioNodes();
 
-    const recognizer = this.recognizer;
-    if (!recognizer) {
-      this.onStatus('ready', '準備完了（完全オフライン）');
+    const minFinal = CONFIG.targetSampleRate * CONFIG.minFinalSeconds;
+    if (this.totalSamples < minFinal) {
+      this.onStatus('ready', `準備完了（${this.modelId}・完全オフライン）`);
+      this.onFinal('', 0);
       return;
     }
 
-    this.onStatus('processing', '発話を確定中...');
-    try {
-      recognizer.retrieveFinalResult();
-    } catch (err) {
-      this.onError(err);
-      this._finishUtterance(recognizer);
+    const fullAudio = concatChunks(this.chunks, this.totalSamples);
+    this.chunks = [];
+    this.totalSamples = 0;
+
+    if (computeRms(fullAudio) < CONFIG.minSpeechRms) {
+      this.onStatus('ready', `準備完了（${this.modelId}・完全オフライン）`);
+      this.onFinal('', 0);
       return;
     }
 
-    this.stopTimerId = window.setTimeout(() => {
-      if (this.recognizer === recognizer) {
-        this._finishUtterance(recognizer);
-      }
-    }, CONFIG.finalResultTimeoutMs);
+    this.onStatus('processing', 'Whisper で文字起こし確定中...');
+    this.pendingFinalAudio = fullAudio;
+    this._flushPendingFinal();
   }
 
-  _finishUtterance(recognizer) {
-    if (this.stopTimerId !== null) {
-      window.clearTimeout(this.stopTimerId);
-      this.stopTimerId = null;
-    }
-    const confirmed = (
-      this.finalParts.length > 0 ? this.finalParts.join(' ') : this.lastPartial
-    ).trim();
-
-    if (this.recognizer === recognizer) {
-      this._cleanupRecognizer();
-    }
-    this.onStatus('ready', '準備完了（完全オフライン）');
-    this.onFinal(confirmed);
+  _flushPendingFinal() {
+    if (!this.pendingFinalAudio || this.workerBusy || !this.worker) return;
+    const audio = this.pendingFinalAudio;
+    this.pendingFinalAudio = null;
+    this.workerBusy = true;
+    const requestId = ++this.requestSeq;
+    this.activeFinalRequestId = requestId;
+    this.worker.postMessage(
+      { type: 'transcribe', audio, requestId, isPartial: false },
+      [audio.buffer]
+    );
   }
 
   _disconnectAudioNodes() {
@@ -332,27 +389,12 @@ export class OfflineSttEngine {
     }
   }
 
-  _cleanupRecognizer() {
-    if (this.stopTimerId !== null) {
-      window.clearTimeout(this.stopTimerId);
-      this.stopTimerId = null;
-    }
-    if (this.recognizer) {
-      try {
-        this.recognizer.remove();
-      } catch (_) {
-        // Ignore teardown errors if worker was already terminated.
-      }
-      this.recognizer = null;
-    }
-  }
-
   dispose() {
     this.isListening = false;
     this.sessionSeq += 1;
+    this._clearPartialTimer();
     this.onLevel(0);
     this._disconnectAudioNodes();
-    this._cleanupRecognizer();
     if (this.mediaStream) {
       for (const track of this.mediaStream.getTracks()) {
         track.stop();
@@ -364,13 +406,9 @@ export class OfflineSttEngine {
       this.audioContext = null;
       this.workletLoaded = false;
     }
-    if (this.model) {
-      try {
-        this.model.terminate();
-      } catch (_) {
-        // Ignore worker shutdown errors on unload.
-      }
-      this.model = null;
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
     }
     this.isReady = false;
   }
