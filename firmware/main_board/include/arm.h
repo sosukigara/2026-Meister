@@ -1,5 +1,3 @@
-// グリッパーが掴むサーボチャネルはコンストラクタの初期化リストで先に作る。
-// メンバ宣言順でも保証される。
 #pragma once
 
 #include <stdint.h>
@@ -11,7 +9,6 @@
 
 namespace meister {
 
-/// ドライバ選択: MSTE_SERVO_DRIVER_DEBUG 定義時はコンソール出力に切替
 #if defined(MSTE_SERVO_DRIVER_DEBUG)
 using ArmServoImpl = hal::ConsoleServoChannel;
 using GripperServoImpl = hal::ConsoleServoChannel;
@@ -20,7 +17,6 @@ using ArmServoImpl = hal::PwmServoChannel;
 using GripperServoImpl = hal::PwmServoChannel;
 #endif
 
-/// グリッパー: 開/閉の 2 ポジション制御（サーボチャネルを内包）
 class Gripper {
  public:
   explicit Gripper(hal::IServoChannel& servo) : servo_(servo) {}
@@ -28,8 +24,8 @@ class Gripper {
   void setCommand(proto::GripperCommand cmd);
 
  private:
-  static constexpr int16_t kOpenTenths = 100;  // 10.0°（開）— 実機に合わせて調整
-  static constexpr int16_t kCloseTenths = 0;   // 0.0°（閉）
+  static constexpr int16_t kOpenTenths = 100;  // 10.0 deg; TODO: tune on hardware
+  static constexpr int16_t kCloseTenths = 0;   // 0.0 deg
   hal::IServoChannel& servo_;
 };
 
@@ -43,7 +39,7 @@ class Arm {
 
  private:
   ArmServoImpl armServos_[proto::kNumArmServos];
-  // gripper_ が参照するチャネル。先に構築される必要がある
+  // Declared before gripper_ so the channel outlives and initializes before gripper_.
   GripperServoImpl gripperServoChannel_;
   Gripper gripper_;
 };

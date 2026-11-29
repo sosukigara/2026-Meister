@@ -1,5 +1,3 @@
-// 値は hal/generated_config.h（config/meister_robot.yaml から生成）を使う。
-// Arduino 非依存。pio test -e native で検証できる。
 #pragma once
 
 #include <stdint.h>
@@ -8,10 +6,7 @@
 
 namespace meister {
 
-/// 車体の目標速度。PC から送る唯一の基底指令。
-///
-/// vx / vy は mm/s、wz は 0.1 度/s で表現する（mm 単位だと 32 bit に
-/// 収まらないので、送る側と受ける側で同じ縮尺を使う）。
+// vx, vy in mm/s; wz in 0.1 deg/s.
 struct TwistCommand {
   int16_t vx = 0;
   int16_t vy = 0;
@@ -21,35 +16,27 @@ struct TwistCommand {
   static constexpr int16_t kMaxValue = 30000;
 };
 
-/// 1 輪の指令。角度はすべて 0.1 度、速度は千分率。
 struct WheelCommand {
-  int16_t velocity = 0;  // -1000..1000
-  int16_t steering = 0;  // -900..900
-  bool steerable = true;  // ボギー位置によって舵角が変わるか
+  int16_t velocity = 0;   // per mille (-1000..1000)
+  int16_t steering = 0;   // 0.1 deg (-900..900)
+  bool steerable = true;
 };
 
-/// ボギー軸の指令。位置表の添字ではなく角度を持つ。
 struct RockerCommand {
-  int16_t angle[2] = {0, 0};  // 前 / 後
+  int16_t angle[2] = {0, 0};  // 0.1 deg (front, rear)
 };
 
-/// アームの指令。角度はすべて 0.1 度。
-///
-/// アームは 4 軸: 肩 / 肘 / 手首 / グリッパー。BOM のサーボは 6 個だが、
-/// 開閉①②はグリッパーの 1 軸で動かす。肘・手首・グリッパーは STS3215 バス。
-/// 肩の DS サーボ 150kg は PWM。
+// 4-axis arm (0.1 deg): shoulder is PWM; elbow, wrist, and dual-servo gripper are STS3215 bus.
 struct ArmCommand {
-  int16_t shoulder_pitch = 0;  // 肩（DS サーボ 150kg、PWM）
-  int16_t elbow = 0;  // 肘（STS3215 バス）
-  int16_t wrist = 0;  // 手首（STS3215 バス）
-  int16_t gripper = 0;  // 開閉①②を 1 軸（STS3215 バス 2 台）
-  bool valid = false;  // 指令が来たときだけ true
+  int16_t shoulder_pitch = 0;
+  int16_t elbow = 0;
+  int16_t wrist = 0;
+  int16_t gripper = 0;
+  bool valid = false;
 };
 
-/// アームの軸数。protocol の arm_axial 数と一致させる。
 static constexpr uint8_t kArmAxisCount = 4;
 
-/// 機構に適用する 1 回分の指令。
 struct RobotCommand {
   TwistCommand base;
   WheelCommand wheels[config::kNumDriveMotors];
@@ -57,8 +44,7 @@ struct RobotCommand {
   ArmCommand arm;
 };
 
-/// 値を範囲に収める。範囲外は 0 にせず端に丸める。
-/// 範囲外を 0 にしてしまうと「停止した命令を出した」と誤解される。
+// Clamp to bounds rather than zeroing out-of-range commands (which looks like a stop).
 inline int16_t Clamp(int16_t v, int16_t lo, int16_t hi) {
   if (v < lo) return lo;
   if (v > hi) return hi;
@@ -93,11 +79,7 @@ inline RobotCommand ClampCommand(const RobotCommand& c) {
   return out;
 }
 
-/// vy を扱えるか。6 輪ロッカーボギーには横方向の自由度がない。
-///
-/// false のまま前方速度だけ適用すると、PC 側のモデルと実挙動が食い違い、
-/// Nav2 側が「なぜ進まないか」を診断できなくなる。指令側は
-/// これをエラーコード付きで拒否する。
+// 6-wheel rocker-bogie has no lateral DOF; callers reject vy != 0 explicitly.
 inline bool SupportsLateralMotion() { return false; }
 
 }  // namespace meister

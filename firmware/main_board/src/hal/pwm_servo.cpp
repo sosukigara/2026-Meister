@@ -36,7 +36,6 @@ bool PwmServoChannel::setAngleTenths(int16_t tenths) {
   if (tenths > rangeMaxTenths_) {
     tenths = rangeMaxTenths_;
   }
-  // 角度 → パルス幅 [us] → デューティ比
   const int32_t span = static_cast<int32_t>(rangeMaxTenths_) - rangeMinTenths_;
   const uint32_t us = minUs_ + static_cast<uint32_t>(tenths - rangeMinTenths_) *
                                  (static_cast<uint32_t>(maxUs_) - minUs_) /

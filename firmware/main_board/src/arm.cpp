@@ -11,14 +11,14 @@ namespace meister {
 void Gripper::setCommand(proto::GripperCommand cmd) {
   switch (cmd) {
     case proto::kGripperOpen:
-      servo_.setAngleTenths(kOpenTenths);  // 開
+      servo_.setAngleTenths(kOpenTenths);
       break;
     case proto::kGripperClose:
-      servo_.setAngleTenths(kCloseTenths);  // 閉
+      servo_.setAngleTenths(kCloseTenths);
       break;
     case proto::kGripperStop:
     default:
-      break;  // 現在値を保持
+      break;
   }
 }
 

@@ -1,7 +1,3 @@
-/*
- * IMU 生値 -> 固定小数点サンプル / 簡易姿勢のホスト側テスト（Unity）
- * 実行: `pio test -e native --filter test_sampling`
- */
 #include <unity.h>
 
 #include <climits>

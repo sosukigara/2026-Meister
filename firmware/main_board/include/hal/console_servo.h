@@ -1,8 +1,3 @@
-/*
- * console_servo.h — 実サーボの代わりにコンソールへ角度を表示するチャネル
- *
- * ハード未接続のベンチで MSTE_SERVO_DRIVER_DEBUG を定義したとき使う。
- */
 #pragma once
 
 #include <stdint.h>

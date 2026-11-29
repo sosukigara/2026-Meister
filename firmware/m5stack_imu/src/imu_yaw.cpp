@@ -94,8 +94,7 @@ void YawTracker::Update(const RawImu& raw) {
   const float gy = filtered_gyro_[1] - bias_[1];
   const float gz = filtered_gyro_[2] - bias_[2];
 
-  // ZUPT 静止判定は必ずバイアス差し引き後の角速度で行う。
-  // 生値で判定すると、温度ドリフトで零点が 2 deg/s を超えた瞬間に ZUPT が永久に発火しなくなる。
+  // Compare bias-corrected gyro against ZUPT threshold so thermal drift >2 deg/s doesn't inhibit ZUPT.
   const float magnitude = std::sqrt(ax * ax + ay * ay + az * az);
   const bool still =
       std::fabs(magnitude - 1.0f) < 0.05f &&
@@ -113,7 +112,6 @@ void YawTracker::Update(const RawImu& raw) {
     return;
   }
 
-  // ロール/ピッチはジャイロ予測＋加速度相補フィルタで更新し、加減速時の傾き誤補正を抑える。
   const bool accel_valid =
       std::fabs(magnitude - 1.0f) <= config::kYawAccelValidTolerance;
   if (!tilt_initialized_) {
@@ -143,7 +141,6 @@ void YawTracker::Update(const RawImu& raw) {
 
   yaw_rate_ = (gy * std::sin(last_roll_) + gz * std::cos(last_roll_)) / cos_pitch;
 
-  // 台形積分 + double 積算で加減速旋回時の離散化誤差と長時間丸めドリフトを抑える。
   const float avg_rate =
       has_prev_rate_ ? (0.5f * (prev_yaw_rate_ + yaw_rate_)) : yaw_rate_;
   prev_yaw_rate_ = yaw_rate_;

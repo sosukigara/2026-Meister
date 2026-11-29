@@ -3,14 +3,11 @@
 #include "foc_config.h"
 
 void FocDrive::stop() {
-  // Only an actually-driven open loop earns the cooldown. diagnose() and the session
-  // timeout leave the controller at velocity_openloop while disabled; re-arming 10 s from
-  // a later S/C/Z/P/D would overwrite D's 2 s cooldown and block the next D for 10 s.
+  // Only start the 10 s open-loop cooldown if open loop was actually enabled,
+  // so calling stop() after diagnose() doesn't overwrite its 2 s cooldown.
   const bool was_openloop = motor_.enabled && openLoopActive();
   motor_.disable();
   resetVelocityPid();
-  // The cooldown exists to bound open-loop duty. A closed-loop stop should not block the
-  // next open-loop test for 10 s.
   if (was_openloop) openloop_cool_until_ = millis() + foc_cfg::kOpenLoopCooldownMs;
   target_ = 0.0f;
   current_over_ = false;
@@ -33,7 +30,7 @@ float FocDrive::readPhaseCurrentMax() {
   const PhaseCurrent_s c = cs_.getPhaseCurrents();
   const float ia = c.a >= 0.0f ? c.a : -c.a;
   const float ib = c.b >= 0.0f ? c.b : -c.b;
-  const float icv = c.a + c.b;  // ic is not wired; ia+ib+ic=0 recovers it
+  const float icv = c.a + c.b;  // ic is not wired; recover from ia+ib+ic=0
   const float ic = icv >= 0.0f ? icv : -icv;
   const float m = ia > ib ? ia : ib;
   return ic > m ? ic : m;
@@ -159,8 +156,6 @@ void FocDrive::poll() {
       return;
     }
     if (motor_.enabled) {
-      // No active current loop: the winding itself bounds the current at the configured
-      // open-loop voltage. The trip is a backstop for a phase short or a bad shunt.
       phase_current_max_ = readPhaseCurrentMax();
       if (!checkOverCurrent(now, foc_cfg::kOpenLoopOcTripAmps,
                             foc_cfg::kOpenLoopOcTripMs)) {
@@ -171,7 +166,6 @@ void FocDrive::poll() {
     return;
   }
 
-  // Closed-loop deadman: W/T/A are not one-shot. The PC has to keep sending them.
   if (motor_.enabled &&
       foc::timeoutElapsed(now, last_motion_cmd_ms_, foc_cfg::kCommandTimeoutMs)) {
     stop();

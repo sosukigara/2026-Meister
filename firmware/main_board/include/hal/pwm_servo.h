@@ -1,8 +1,3 @@
-/*
- * pwm_servo.h — LEDC PWM でサーボを駆動するチャネル
- *
- * 50Hz の矩形波（パルス幅 minUs..maxUs）で角度を出す。
- */
 #pragma once
 
 #include <stdint.h>
