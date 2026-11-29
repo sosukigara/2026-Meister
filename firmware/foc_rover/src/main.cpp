@@ -8,13 +8,6 @@
 
 namespace {
 
-// All six live in this one translation unit and are declared in dependency order, which is
-// what repo rule R11 asks for: the dependency is then readable straight from the
-// declaration order. FocDrive's constructor only stores the reference, it never
-// dereferences the board, so no initialisation-order question remains.
-//
-// The monitor wrapper keeps SimpleFOC's "MOT: ..." output on the same '#' one-shot channel
-// as the console diagnostics instead of injecting bare lines into the CSV stream.
 PrefixedPrint sfPrint(Serial, "#SF ");
 
 FocBoard board0(foc_cfg::kM0Pins.i2c_bus, foc_cfg::kM0Pins.i2c_sda, foc_cfg::kM0Pins.i2c_scl);
@@ -31,7 +24,7 @@ void setup() {
 
   board0.begin();
   board1.begin();
-  // Both drivers must be configured before either motor_.init() raises the shared ENABLE.
+  // Configure both drivers before either motor_.init() raises the shared ENABLE pin.
   drive0.beginDrivers();
   drive1.beginDrivers();
   drive0.beginMotor();

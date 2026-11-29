@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-/// waypoint_tour の単体テスト。ROS を起動しない。
 #include <gtest/gtest.h>
 
 #include "umeonigiri_autonomy/waypoint_tour.hpp"
@@ -16,9 +15,6 @@ TEST(WaypointTour, HasNineStopsStartingBottomLeftAndEndingAtStart) {
   EXPECT_DOUBLE_EQ(waypoints.back().y, -4.0);
 }
 
-// 値は action_msgs/msg/GoalStatus の定数（SUCCEEDED=4 / CANCELED=5 / ABORTED=6）。
-// 以前は 1/2/3 で書かれており、実機では成功が default に落ちて「失敗」と
-// 表示されていた。テストが誤った値を固定していたので気付かなかった。
 TEST(WaypointTour, SucceededGoesToNextStop) {
   EXPECT_EQ(ActionForResult(4), TourAction::kNext);
 }
@@ -36,7 +32,6 @@ TEST(WaypointTour, UnknownSkipsOnlyThatStop) {
 }
 
 TEST(WaypointTour, AcceptedIsNotTreatedAsSuccess) {
-  // 1 は STATUS_ACCEPTED。成功ではないので次へ進んではいけない。
   EXPECT_NE(ActionForResult(1), TourAction::kNext);
 }
 

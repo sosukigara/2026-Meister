@@ -6,10 +6,9 @@
 
 namespace umeonigiri_vision {
 
-/// YOLOv8n の既定入力辺長。hand keypoint モデルは 224 を使う。
+// Default YOLOv8n input size (hand keypoint model uses 224).
 inline constexpr int kYoloInputSize = 640;
 
-/// YOLO 標準のパディング色（灰色 114）。
 inline constexpr int kYoloPadColor = 114;
 
 struct LetterboxResult {
@@ -19,14 +18,12 @@ struct LetterboxResult {
   int pad_h = 0;
 };
 
-/// 事前確保済み canvas を再利用して letterbox を行う（ゼロアロケーション版）。
+// Zero-allocation letterbox reusing a preallocated canvas.
 LetterboxResult LetterboxInto(const cv::Mat& image, cv::Mat& canvas,
                               int side = kYoloInputSize,
                               int color = kYoloPadColor);
 
-/// image を side x side に収める。縮尺が 1 で形が変わらないときは resize
-/// を省く。resize を挟むと補間の丸め差だけ画像が変わり、同一入力でも
-/// 同一出力にならない。
+// Skips cv::resize when scale == 1 to avoid interpolation rounding drift.
 LetterboxResult Letterbox(const cv::Mat& image, int side = kYoloInputSize,
                           int color = kYoloPadColor);
 

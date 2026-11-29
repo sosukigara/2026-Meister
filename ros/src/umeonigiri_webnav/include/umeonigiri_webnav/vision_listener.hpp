@@ -1,14 +1,5 @@
 // SPDX-License-Identifier: MIT
-/// 購読の作成と破棄は executor スレッド (タイマー) だけで行う。HTTP スレッドから
-/// 直接作ると、executor が callback group を集めている最中と競合する。
-///
-/// 最適化（ヘッドレス走行時のアイドル負荷削減）:
-///   Web UI にブラウザが 1 台も接続していない状態（/api/vision* へのアクセスが
-///   kIdleSuspendTimeout (10秒) 以上途絶えた状態）では、921 KB/frame の
-///   detection_image 購読を自動的に一時休止（オンデマンド・スリープ）する。
-///   これにより、ブラウザ非接続時は detection_node 側の DrawDetections() 描画処理、
-///   921 KB 画像の DDS 転送、および VisionCache::SetFrame() の JPEG エンコード負荷が
-///   完全にゼロになる。ブラウザが /api/vision* にアクセスした瞬間に購読は自動再開する。
+// Subscriptions are managed on the executor timer thread to avoid callback-group races.
 #ifndef UMEONIGIRI_WEBNAV_VISION_LISTENER_HPP_
 #define UMEONIGIRI_WEBNAV_VISION_LISTENER_HPP_
 

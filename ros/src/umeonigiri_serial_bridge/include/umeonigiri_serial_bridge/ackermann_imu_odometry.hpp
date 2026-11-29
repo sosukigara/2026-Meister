@@ -9,17 +9,17 @@
 namespace umeonigiri_serial_bridge {
 
 struct OdometryConfig {
-  double wheelbase_m = 0.60;             // 6輪前後ステア間距離の既定値（YAML/launchで上書き）
+  double wheelbase_m = 0.60;             // [m] front-to-rear steerable axle distance
   double max_steering_deg = 30.0;
-  double imu_yaw_fusion_gain = 0.85;     // レガシー絶対ヨー融合時のゲイン
-  double imu_wz_fusion_gain = 0.70;      // 差分角速度融合ゲイン（磁気外乱対策の既定パス）
-  bool imu_use_differential_yaw = false;  // true: BNO055絶対ヨーを直接引かず差分角速度のみ使用
-  bool imu_require_gyro_calib = false;   // true: CALIB_STAT の gyro bits [5:4] >= imu_min_gyro_calib を要求
+  double imu_yaw_fusion_gain = 0.85;     // Legacy absolute-yaw fusion gain
+  double imu_wz_fusion_gain = 0.70;      // Differential wz fusion gain
+  bool imu_use_differential_yaw = false;  // Use differential wz instead of absolute yaw
+  bool imu_require_gyro_calib = false;   // Require CALIB_STAT gyro bits [5:4] >= min
   uint8_t imu_min_gyro_calib = 1;
-  double imu_max_jump_rad_per_s = 3.5;        // 磁気ジャンプ/再キャリブによる不連続跳躍の棄却閾値
-  double imu_max_innovation_rad_per_s = 1.2;  // 運動学予測角速度との乖離棄却ゲート
-  bool use_encoder_feedback = false;          // true: FB_STATE の実車輪速度を優先使用
-  double encoder_units_to_mps = 0.001;        // encoders 1単位 -> m/s 変換係数（例: mm/s -> 0.001）
+  double imu_max_jump_rad_per_s = 3.5;        // [rad/s] reject magnetic/recalib yaw jumps
+  double imu_max_innovation_rad_per_s = 1.2;  // [rad/s] innovation gate vs kinematic wz
+  bool use_encoder_feedback = false;          // Prefer FB_STATE wheel encoder velocities
+  double encoder_units_to_mps = 0.001;        // Raw encoder unit -> m/s (mm/s -> 0.001)
   double encoder_timeout_s = 0.25;
   double cmd_timeout_s = 0.50;
   double pose_cov_xy = 0.0025;           // [m^2]
@@ -53,14 +53,13 @@ class AckermannImuOdometry {
       const double max_wz = std::fabs(vx) * max_kappa;
       cmd_wz_ = std::clamp(wz, -max_wz, +max_wz);
     } else {
-      // 非ホロノミック（中間2輪固定の前後4WS）は vx == 0 でその場旋回しない
+      // Non-holonomic 4WS (fixed center wheels) cannot turn in place at vx == 0
       cmd_wz_ = 0.0;
     }
     last_cmd_time_s_ = now_s;
   }
 
-  /// FB_STATE の 6 輪エンコーダ実測値から並進速度を更新する。
-  /// use_encoder_feedback=false またはセンサエラー時は無視して指令値フォールバックを維持する。
+  /// Update linear velocity from FB_STATE 6-wheel encoders (ignored on sensor error or if disabled).
   void UpdateWheelFeedback(const Feedback& fb, double now_s) noexcept {
     if (!cfg_.use_encoder_feedback) {
       return;
@@ -105,8 +104,7 @@ class AckermannImuOdometry {
       const double dyaw = WrapAngle(raw_yaw - last_raw_yaw_);
       const double raw_wz = dyaw / dt;
       if (cfg_.imu_use_differential_yaw && std::fabs(raw_wz) > cfg_.imu_max_jump_rad_per_s) {
-        // BNO055 NDOF の磁気外乱・自動再キャリブによる不連続ジャンプを棄却する。
-        // 基準角だけ更新し、角速度推定やオドメトリ姿勢を壊さない。
+        // Reject discontinuous jumps from BNO055 NDOF magnetic interference/recalib and re-zero offset.
         ++state_.imu_rejected_jumps;
         imu_yaw_offset_ = WrapAngle(raw_yaw - state_.yaw);
         last_raw_yaw_ = raw_yaw;
@@ -164,8 +162,7 @@ class AckermannImuOdometry {
 
     if (imu_fresh) {
       if (cfg_.imu_use_differential_yaw) {
-        // 磁気外乱を受けやすい絶対ヨーは直接引かず、イノベーションゲートを通過した
-        // 短期角速度のみを融合する（長期ドリフトは 10Hz LiDAR 側で補正）。
+        // Fuse short-term wz passing innovation gate; 10 Hz LiDAR corrects long-term drift.
         if (std::fabs(imu_wz_ - wz) <= cfg_.imu_max_innovation_rad_per_s) {
           const double alpha = std::clamp(cfg_.imu_wz_fusion_gain, 0.0, 1.0);
           wz = (1.0 - alpha) * wz + alpha * imu_wz_;
@@ -178,8 +175,7 @@ class AckermannImuOdometry {
       }
     }
 
-    // 旋回時の弦長と弧長の差を sinc(dyaw/2) で補正する厳密円弧積分。
-    // 小角ではテイラー展開を使い 0 除算と桁落ちを避ける。
+    // Exact circular-arc integration via sinc(dyaw/2) with Taylor series for small angles.
     const double dyaw = WrapAngle(next_yaw - state_.yaw);
     const double half = 0.5 * dyaw;
     const double half_sq = half * half;
@@ -204,7 +200,7 @@ class AckermannImuOdometry {
   const OdometryConfig& config() const noexcept { return cfg_; }
 
   static double WrapAngle(double rad) noexcept {
-    // atan2(sin, cos) は超越関数を 3 回呼ぶため、IEEE 754 remainder で高速・高精度に正規化する。
+    // Normalize to [-pi, pi] via IEEE 754 remainder.
     return std::remainder(rad, 2.0 * M_PI);
   }
 

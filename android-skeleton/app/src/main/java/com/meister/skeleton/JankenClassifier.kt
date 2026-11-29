@@ -2,10 +2,9 @@ package com.meister.skeleton
 
 import kotlin.math.hypot
 
-// 21点→グー/チョキ/パー/不明の純粋関数。Android非依存で単体テストする。
-// 添字は MediaPipe 規約 (0=手首 / 1-4=親指 / 5-8=人差し指 / 9-12=中指 / 13-16=薬指 / 17-20=小指)。
+// Pure-Kotlin 21-landmark janken classifier (MediaPipe hand landmark indices).
 object JankenClassifier {
-    // Spec §2 の値 verbatim。角度計算はしない (Snapdragon 665 でも毎フレーム回すため)。
+    // Thresholds from Spec §2; avoids angle math for per-frame speed on Snapdragon 665.
     const val FINGER_RATIO = 1.1f
     const val THUMB_RATIO = 0.8f
 
@@ -25,7 +24,7 @@ object JankenClassifier {
         val ringOpen = open(16, 14)
         val pinkyOpen = open(20, 18)
 
-        // 親指は別扱い。グーで埋もれる誤判定を避けるため付け根並みで見る。
+        // Thumb uses distance to index MCP to avoid false positives when curled in a fist.
         val indexLen = hypot(points[8].x - points[5].x, points[8].y - points[5].y)
         val thumbOpen = hypot(points[4].x - points[5].x, points[4].y - points[5].y) >
             indexLen * THUMB_RATIO
@@ -34,7 +33,7 @@ object JankenClassifier {
         val total = fingers + if (thumbOpen) 1 else 0
         return when {
             total == 0 -> Janken.GOO
-            // 親指だけ出た握り拳はグー。指1本だけは不明。
+            // Fist with thumb sticking out still counts as GOO.
             total == 1 && thumbOpen && fingers == 0 -> Janken.GOO
             total == 2 && indexOpen && middleOpen -> Janken.CHOKI
             total >= 4 -> Janken.PAR

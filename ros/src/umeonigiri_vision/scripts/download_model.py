@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
-"""YOLOv8n ONNX モデルのダウンロードスクリプト。
-
-https://github.com/ultralytics/assets/releases/latest/download/yolov8n.onnx
-からモデルを models/ ディレクトリへ保存する。既にダウンロード済みなら
-何もしない (冪等)。サイズの簡易チェックで途中終了を検出する。
-
-Python のまま残す理由: ネットワーク取得だけで onnxruntime も ROS も使わない
-ので、C++ にすると libcurl 依存が増えるだけで得られるものがない。
-
-使い方:
-    python3 src/umeonigiri_vision/scripts/download_model.py
-    ros2 run umeonigiri_vision download_model
-"""
+"""Idempotent downloader for yolov8n.onnx."""
 from __future__ import annotations
 
 import argparse
@@ -25,18 +13,12 @@ __all__ = ["MODEL_URL", "MODEL_FILENAME", "download_model",
 
 MODEL_URL = "https://github.com/ultralytics/assets/releases/latest/download/yolov8n.onnx"
 MODEL_FILENAME = "yolov8n.onnx"
-# yolov8n.onnx は実測およそ 12.3 MiB。不完全なダウンロード (数KB) を検出
-# するための緩い範囲。
+# Expected size range for yolov8n.onnx (~12.3 MiB) to catch truncated downloads.
 MIN_BYTES = 5 * 1024 * 1024   # 5 MiB
 MAX_BYTES = 30 * 1024 * 1024  # 30 MiB
 
 
 def default_output_dir() -> Path:
-    """モデルの保存先ディレクトリを返す。
-
-    1. インストール済みなら共有ディレクトリ (install/share/umeonigiri_vision/models)
-    2. それ以外はソースツリーの src/umeonigiri_vision/models
-    """
     try:
         from ament_index_python.packages import get_package_share_directory
         share = Path(get_package_share_directory("umeonigiri_vision")) / "models"
@@ -48,11 +30,6 @@ def default_output_dir() -> Path:
 
 
 def download_model(output_dir: Path, url: str = MODEL_URL) -> Path:
-    """モデルを output_dir にダウンロードする (冪等)。
-
-    Returns:
-        保存先のモデルファイルパス
-    """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     dest = output_dir / MODEL_FILENAME
@@ -67,7 +44,6 @@ def download_model(output_dir: Path, url: str = MODEL_URL) -> Path:
         dest.unlink()
 
     print(f"[download_model] ダウンロード中: {url}")
-    # urllib は 302 リダイレクトを自動追跡する
     with urllib.request.urlopen(url, timeout=60) as resp, \
             tempfile.NamedTemporaryFile(
                 dir=output_dir, prefix=".yolov8n.", delete=False) as tmp:

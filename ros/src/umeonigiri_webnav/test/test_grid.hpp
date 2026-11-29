@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-/// test で使う OccupancyGrid のビルダ。rclcpp::init は要らない。
 #ifndef UMEONIGIRI_WEBNAV_TEST_GRID_HPP_
 #define UMEONIGIRI_WEBNAV_TEST_GRID_HPP_
 
@@ -14,11 +13,7 @@ namespace test {
 
 using Grid = nav_msgs::msg::OccupancyGrid;
 
-/// Python 版 conftest.py の make_grid と同じ形。origin を非対称 (-1.0, -2.0) に
-/// しておく（x と y を取り違えた実装が test で落ちるように）。
-///
-/// const を付けないのは、test が既知セルを作った後に書き込むため。SetGrid も
-/// MetadataOf も const 参照を取るので、そのまま渡せる。
+// Asymmetric origin (-1.0, -2.0) catches x/y swap bugs.
 inline std::shared_ptr<Grid> MakeGrid(int size = 32, int fill = 0, int wall_row = 10) {
   auto grid = std::make_shared<Grid>();
   grid->info.width = static_cast<uint32_t>(size);

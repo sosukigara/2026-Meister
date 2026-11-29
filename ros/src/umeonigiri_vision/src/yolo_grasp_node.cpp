@@ -36,10 +36,9 @@ namespace
 
 constexpr int kCaptureWidth = 640;
 constexpr int kCaptureHeight = 480;
-constexpr float kMinContourRatio = 0.12F;   // 枠に対する面積の下限（ノイズ除去）
-constexpr float kMaxContourRatio = 0.95F;   // 枠いっぱいの背景を除く
-
-/// 枠の中を二値化/エッジ抽出して輪郭を取り、把持に要る中心・角度・幅を出す。
+// Min/max contour area ratio within ROI to reject noise and full-frame background.
+constexpr float kMinContourRatio = 0.12F;
+constexpr float kMaxContourRatio = 0.95F;
 struct GraspTarget
 {
   cv::Point2f center;
@@ -72,7 +71,7 @@ bool ExtractBestGraspFromMask(
   cv::RotatedRect rect = cv::minAreaRect(*best);
   rect.center.x += static_cast<float>(x0);
   rect.center.y += static_cast<float>(y0);
-  // 指を開く向きを長辺に揃える（OpenCV の角度は (-90, 0]）。
+  // Align gripper opening along major axis; cv::minAreaRect angle is in (-90, 0].
   float width = rect.size.width;
   float height = rect.size.height;
   float angle = rect.angle;
@@ -105,14 +104,14 @@ bool ComputeGrasp(const cv::Mat & image_bgr, const YoloBox & box, GraspTarget & 
   cv::GaussianBlur(gray, gray, cv::Size(3, 3), 0);
   const float roi_area = static_cast<float>(roi.rows * roi.cols);
 
-  // 1段目: Otsu 二値化（高コントラスト物体に強い）
+  // Stage 1: Otsu thresholding
   cv::Mat binary;
   cv::threshold(gray, binary, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
   if (ExtractBestGraspFromMask(binary, x0, y0, roi_area, out)) {
     return true;
   }
 
-  // 2段目: 低コントラストや未知背景向けに Canny エッジ + 膨張クロージングで補完
+  // Stage 2: Canny + dilation fallback for low-contrast targets
   cv::Mat edges;
   cv::Canny(gray, edges, 40.0, 120.0);
   cv::dilate(edges, edges, cv::getStructuringElement(cv::MORPH_RECT, cv::Size(5, 5)));
@@ -146,7 +145,7 @@ public:
       throw std::runtime_error("RKNN モデルを読めません: " + model);
     }
     pub_detections_ = node_->create_publisher<vision_msgs::msg::Detection2DArray>("detections", 10);
-    // Web UI (VisionListener) の SensorDataQoS と揃え、古い描画フレームを溜めない
+    // Match Web UI SensorDataQoS to drop stale annotated frames.
     pub_annotated_ = node_->create_publisher<sensor_msgs::msg::Image>(
       "detection_image", rclcpp::SensorDataQoS());
     pub_grasp_ = node_->create_publisher<sensor_msgs::msg::Image>(
@@ -162,7 +161,6 @@ public:
       if (image_topic.empty()) {
         throw std::runtime_error("トピック入力を指定するには image_topic が必要です");
       }
-      // 購読はメンバで保持する。ローカルに捨てると Jazzy では即破棄される (P12)。
       image_sub_ = node_->create_subscription<sensor_msgs::msg::Image>(
         image_topic, rclcpp::SensorDataQoS(),
         [this](const sensor_msgs::msg::Image::ConstSharedPtr & msg) {OnImage(msg);});
@@ -187,7 +185,6 @@ public:
       output_period_ > 0.0 ? " 固定" : " (カメラ同期)", labels_.size());
   }
 
-  /// 静止画像 1 枚だけで推論して配信し、終了する（動作確認用）。
   void RunOnce(const std::string & image_path)
   {
     cv::Mat image = cv::imread(image_path, cv::IMREAD_COLOR);
@@ -214,7 +211,6 @@ public:
 
   void Run()
   {
-    // RK3588 の 3 NPU コアを並列稼働させるワーカー群を起動する。
     const size_t n_workers = detector_.worker_count();
     std::vector<std::thread> infer_workers;
     infer_workers.reserve(n_workers);
@@ -246,7 +242,7 @@ public:
     capture_.release();
   }
 
-  /// アーム停止時ワンショット精密把持サービス（FastSAM 優先、未設定時は ROI 輪郭抽出）。
+  // One-shot grasp service (FastSAM preferred, contour fallback).
   void OnGraspOnce(std_srvs::srv::Trigger::Response::SharedPtr res)
   {
     cv::Mat frame;
@@ -332,7 +328,7 @@ public:
         if (latest_.empty()) {
           continue;
         }
-        // cv::Mat の参照カウント共有で 921KB/frame の不要コピーを排除
+        // Shallow copy via cv::Mat refcount avoids 921 KB/frame clone.
         frame = latest_;
       }
       ComposeAndPublish(frame);
@@ -450,7 +446,6 @@ private:
     return out;
   }
 
-  /// RK3588 NPU ワーカー 1 本分。最新フレームのみを処理し、古い結果の追い越し書き戻しを防ぐ。
   void InferLoop(size_t worker_idx)
   {
     while (!stop_) {
@@ -470,14 +465,13 @@ private:
       }
       try {
         auto raw_boxes = detector_.DetectOnWorker(worker_idx, frame, conf_, iou_);
-        // 並列 NPU ワーカー間で古いフレームの結果が新しい結果を上書きするのを防ぐ
+        // Drop out-of-order results from slower NPU workers.
         if (seq < last_committed_seq_.load(std::memory_order_acquire)) {
           continue;
         }
         auto boxes = ApplyTracking(raw_boxes);
 
-        // 未知物体（COCO外）でも手先把持を継続できるよう、/grasp_image 購読時かつ
-        // 検出 0 件なら画面中央 ROI でクラス非依存の輪郭把持を試行する。
+        // Fall back to center-ROI contour grasp when no COCO object is detected.
         std::vector<GraspTarget> grasps(boxes.size());
         std::vector<char> valid(boxes.size(), 0);
         if (pub_grasp_->get_subscription_count() > 0) {
@@ -585,7 +579,7 @@ private:
     const auto stamp = node_->now();
     const double now_s = std::chrono::duration<double>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
-    // /detections は 25 Hz 維持しつつ、描画画像だけ display_fps (12〜15 Hz) に独立間引きする
+    // Throttle annotated image publishing independently of 25 Hz /detections.
     if ((pub_annotated_->get_subscription_count() > 0 ||
          pub_grasp_->get_subscription_count() > 0) &&
         display_gate_.Ready(now_s))
@@ -769,7 +763,7 @@ int main(int argc, char ** argv)
   const std::string fastsam_model =
     node->declare_parameter<std::string>("fastsam_model", "");
 
-  // RK3588 上で OpenCV が全 8 コアにスレッドを広げて Nav2/SLAM を圧迫するのを防ぐ
+  // Cap OpenCV thread pool so it does not starve Nav2/SLAM on RK3588.
   if (opencv_threads > 0) {
     cv::setNumThreads(opencv_threads);
   }

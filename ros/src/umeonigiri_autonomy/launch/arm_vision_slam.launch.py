@@ -29,8 +29,7 @@ def generate_launch_description():
             "arm_camera_rate": LaunchConfiguration("arm_camera_rate"),
             "arm_camera_width": LaunchConfiguration("arm_camera_width"),
             "arm_camera_height": LaunchConfiguration("arm_camera_height"),
-            # 手先カメラに CPU を集中させるため base カメラは 1 Hz に落とす。
-            # base 経路自体は残る (Web UI 契約を壊さない)。
+            # Throttle base camera to 1 Hz to reserve CPU for arm camera (keeps Web UI topic active).
             "base_camera_rate": "1",
         }.items())
 
@@ -49,7 +48,7 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(
             os.path.join(pkg_nav, "launch", "slam.launch.py")))
 
-    # slam_toolbox の configure/activate は固定 delay ではなく状態遷移で待つ (P12)。
+    # Wait for slam_toolbox lifecycle state transitions instead of fixed delays.
     nav_mode_manager = Node(
         package="umeonigiri_autonomy",
         executable="nav_mode_manager",
@@ -65,14 +64,14 @@ def generate_launch_description():
                               description="lite=360点/5Hz・320x240 (llvmpipe 向け)"),
         DeclareLaunchArgument("arm_camera_rate", default_value="45",
                               description="手先カメラの gz update_rate (sim Hz)"),
-        # llvmpipe の描画コストを抑えるため 80x60。NPU 入力は 640 へ拡大する。
+        # Use 80x60 to reduce llvmpipe software rendering cost.
         DeclareLaunchArgument("arm_camera_width", default_value="80",
                               description="手先カメラの画像幅 [px]"),
         DeclareLaunchArgument("arm_camera_height", default_value="60",
                               description="手先カメラの画像高さ [px]"),
         DeclareLaunchArgument("sim_update_rate", default_value="",
                               description="gz sim -z [Hz]。既定は空 (ワールドの step を使う)"),
-        # 1ms -> 10ms step。gz の iteration を 1/10 にして RTF を 0.86 まで上げる (実測)。
+        # 10 ms physics step raises Gazebo RTF.
         DeclareLaunchArgument("physics_step", default_value="0.01",
                               description="/tmp の SDF コピーに使う max_step_size"),
         DeclareLaunchArgument("vision_target", default_value="false",

@@ -1,284 +1,173 @@
-# 落とし穴・ノウハウ集 — Meister
+# Pitfalls and Lessons Learned — Meister
 
-> AI コーディングで最も効果を発揮するファイル。過去に実際に踏んだミスを根拠にしている。設計・規約は [docs/architecture.md](architecture.md) / [docs/coding-standards.md](coding-standards.md)。
+> Based on mistakes actually encountered in past sessions. For design and conventions, see [docs/architecture.md](architecture.md) and [docs/coding-standards.md](coding-standards.md).
 
-## P1. 未取得の値を記憶で埋めない (R4)
+## P1. Never Fill In Unobtained Values from Memory (R4)
 
-- web search は全プロバイダ遮断。`web_search` は使えないと前提にする。
-- pip は **使える**。`pip download --no-deps feetech-servo-sdk` で公式 SDK を取得できた。
-- 取得済みの一次情報は**実際に走らせて** golden を採る。ソースを読むだけだと LENGTH フィールドの定義を 1 バイトずらして理解した。
-- 未取得を表す値は到達不能な値（`0xFF` など）にし、`kRegisterMapVerified = false` の間は WRITE 命令をゲートする。
-- 検証済みの項目はファイル冒頭の golden バイト列と突き合わせる。
-- **隔離するだけでなく、確定までは機能を表さない経路を用意する**（R4 延長）: `kinematics.cpp` の `kGeometryNotFilled` のように、幾何が埋まるまで `Solve()` は必ず失敗し指令を出さない。
-- 理由: 推測値で動くコードを書くと、`comm_check` の 3 手順は PASS したままで配線を誤る。「通信は動く = 機構も動く」ではない。過去に `kGripperPin = 0`、誤ったピン値、`axes.arm` を 4→2 にして既存経路を壊す、が起きた。
+- Web search is blocked across all providers; assume `web_search` is unavailable.
+- `pip` **works**. The official SDK was retrieved via `pip download --no-deps feetech-servo-sdk`.
+- **Run** obtained primary sources to capture golden outputs. Reading source code alone caused a 1-byte off-by-one misunderstanding of the `LENGTH` field definition.
+- Use unreachable sentinel values (such as `0xFF`) for unobtained items, and gate `WRITE` commands while `kRegisterMapVerified = false`.
+- Cross-check verified items against the golden byte sequences at the top of the file.
+- **Beyond isolation, provide a fail-closed path until verified** (extension of R4): like `kGeometryNotFilled` in `kinematics.cpp`, `Solve()` must fail and emit no commands until geometry is populated.
+- Reason: Writing code with guessed values lets all 3 `comm_check` steps pass while driving the wrong wiring. "Communication works" does not mean "mechanics work." Past incidents include `kGripperPin = 0`, wrong pin numbers, and changing `axes.arm` from 4 to 2, which broke existing paths.
 
-## P2. 編集が reject / 失敗したら適用済みを確認する (R5)
+## P2. Verify Applied Changes Whenever an Edit Fails or Is Rejected (R5)
 
-- 1 つの編集呼び出しに複数 PUT をまとめると、行番号アンカーの 1 つが「表示されていない」として**呼び出し全体が reject** された事例あり。
-- 編集ツールが reject したら、**通った PUT も通っていない**疑いを持つ。
-- 報告前に `git diff` または `grep -n` で**該当行が実際に変わったか**見る。
-- ファイル全体を書き直す方が、個別 PUT を重ねるより安全（行番号 remap で隣り合う行が重複する事故が 3 回）。
+- Bundling multiple PUTs in a single edit call caused the **entire call to be rejected** when one line-number anchor was "not visible."
+- Whenever an edit tool rejects a call, assume **even the PUTs that looked valid were not applied**.
+- Before reporting completion, check with `git diff` or `grep -n` that **the target lines actually changed**.
+- Rewriting the whole file is safer than stacking individual PUTs (line-number remapping caused adjacent-line duplication 3 times).
 
-## P3. push 前にレビューを 1 巡させる (R6)
+## P3. Run One Full Review Pass Before Pushing (R6)
 
-- ゲートは「ビルドが通った」ではない。
-- 条件コンパイルの分岐が静かに壊れても既定ビルドは緑のまま通る。4 通りのビルドを回す（[docs/commands.md](commands.md) §6）。
-- 実機 `comm_check` が 3 手順 PASS するまで commit しない。
-- レビュー基準は `.omo/session-work/REVIEW.md` に file:line 付きで書き出し、判定をそこに残す（コンテキスト圧縮で中断されないように）。
+- Passing a build is not the gate.
+- Conditional compilation branches can break silently while the default build stays green. Run all 4 build variants ([docs/commands.md](commands.md) §6).
+- Do not commit until hardware `comm_check` passes all 3 steps.
+- Write review criteria with `file:line` references into `.omo/session-work/REVIEW.md` and record verdicts there so context compaction does not interrupt the review.
 
-## P4. 破壊的変更は 1 箇所の設定に集約してから入れる (R7)
+## P4. Centralize Breaking Changes in One Config Before Landing Them (R7)
 
-- プロトコルの軸数を変えると C++ / Python / Unity / pytest / ドキュメント / 実機リンクを同時に壊す。
-- 軸数を `meister_config.h` の定数から導出させ、実物の確認後に 1 箇所の変更で済むようにする。
-- **既に動いているものを壊してまで先に進めるのは禁止。** 破壊的変更（C++ / Python / 検証ツール / テスト / 実機）を 1 コミットで揃える。途中で push すると `origin/main` が「どれとどれが相互運用できるか分からない」状態になる。
+- Changing protocol axis counts breaks C++, Python, Unity, pytest, docs, and the hardware link simultaneously.
+- Derive axis counts from constants in `meister_config.h` so hardware confirmation requires changing only one place.
+- **Never break what already works just to push forward.** Align breaking changes across C++, Python, verification tools, tests, and hardware in a single commit. Pushing mid-way leaves `origin/main` in a state where interoperability between components is unclear.
 
-## P5. 静的初期化順を当てにしない (R11)
+## P5. Do Not Rely on Static Initialization Order (R11)
 
-- 同一翻訳単位なら宣言順に構築されるが、**翻訳単位をまたぐと静的初期化順序は未規定**。
-- `static Gripper gripper(gripperServoChannel)` が未構築の channel を参照で捕捉する bug が入りうる。コンパイルも `pio test` も通り、**実機で初めて踏む**。
-- 対策: 静的グローバルをやめて `setup()` 内で 1 か所に aggregate 構築する。
+- Within a single translation unit, globals are constructed in declaration order, but **across translation units, static initialization order is unspecified**.
+- `static Gripper gripper(gripperServoChannel)` can capture an unconstructed channel by reference. It compiles and passes `pio test`, only to **fail on real hardware**.
+- Mitigation: Eliminate static globals and construct an aggregate in one place inside `setup()`.
 
-## P6. 未検証を「問題なし」で終わらせない (R10)
+## P6. Never Mark Unverified Items as "No Issues" (R10)
 
-- レビューで判定できない項目は **「✗ 未検証」** と書く。「問題なし」とは書かない。
-- 4 状態を区別: 一次情報で確定 / 実測した / 要確認 / ✗ 未検証。
+- Write **`✗ Unverified`** for any item that could not be checked during review — never write "no issues."
+- Distinguish 4 states: confirmed from primary source / measured / needs verification / `✗ Unverified`.
 
-## P7. コミットはレビュー可能な単位に分ける (R12)
+## P7. Split Commits into Reviewable Units (R12)
 
-- 1 コミットに 1000 行超の refactor + 新 HAL + プロトコル変更 + 文書を入れない。
-- 推奨: pure refactor → 機能追加 → 文書・ルール。pure refactor は実機ゲートを通してから commit。
+- Never bundle a >1,000-line refactor + new HAL + protocol change + docs into one commit.
+- Recommended order: pure refactor → feature addition → docs/rules. Pass the hardware gate before committing a pure refactor.
 
-## P13. 作業は worktree で行い、merge してから push する (R13)
+## P13. Work in a Worktree, Merge, Then Push (R13)
 
-- `main` チェックアウト上で直接編集・commit・push しない。作業中に `main` が汚れていると、
-  「今どの差分がレビュー対象か」が分からなくなる（R6 のレビュー前提が崩れる）。
-- 手順: メインで `git worktree add -b <type>/<topic> .worktrees/<topic> origin/main` →
-  worktree 内で編集・ビルド・テスト・commit → メインで `git merge --no-ff <branch>` →
-  `git push origin main` → `git worktree remove` + `git branch -d`。
-- worktree 内から `git push` しない。feature ブランチは明示依頼が無い限り push しない。
-- `.worktrees/` は `.gitignore` 済み。worktree 内のビルド成果物（`build/` `install/` `log/`）は
-  メインと別ディレクトリになるため、colcon は worktree 内で `ros/` を cwd にして回す。
-- 理由: 複数タスクを並行すると、メインの作業ツリーに別タスクの未 commit 変更が混ざり、
-  merge 時に「どの変更がどのレビュー結果に対応するか」を示せなくなる。
+- Never edit, commit, or push directly on the `main` checkout. A dirty `main` breaks R6's review precondition by obscuring which diff is under review.
+- Workflow: From main, `git worktree add -b <type>/<topic> .worktrees/<topic> origin/main` → edit, build, test, and commit inside the worktree → from main, `git merge --no-ff <branch>` → `git push origin main` → `git worktree remove` + `git branch -d`.
+- Never run `git push` from inside a worktree. Do not push feature branches unless explicitly requested.
+- `.worktrees/` is `.gitignore`d. Because worktree build artifacts (`build/`, `install/`, `log/`) are separate from main, run `colcon` inside the worktree with `ros/` as cwd.
+- Reason: Working concurrently on multiple tasks in the main tree mixes uncommitted changes and makes it impossible to trace which changes correspond to which review result at merge time.
 
-## P8. 環境特有の挙動
+## P8. Environment-Specific Behavior
 
-- **VPN 環境**: `launch.sh:59` で `ROS_LOCALHOST_ONLY=1` を設定するが子プロセスのみ。別ターミナルの `ros2` CLI には継承されない。
-- **upload_port**: `platformio.ini` で by-id パスを明示指定。M5Stack ESP32-P4 (`/dev/ttyACM0`) が同時に接続されている状態でポート未指定の `pio run -t upload` が誤ったボードへ書き込むのを防ぐ。別の ESP32 本体に書き込む場合はここを変更。
-- **GPIO12 はストラップピン**: グリッパーサーボ PWM ピン (`MSTE_GRIPPER_PIN=12`) は実機配線時に変更推奨。
-- **web search 遮断**: 全プロバイダ遮断。pip は使える。
+- **VPN environment**: `launch.sh:59` sets `ROS_LOCALHOST_ONLY=1` for child processes only; separate terminal `ros2` CLI sessions do not inherit it.
+- **`upload_port`**: Pinned by-id in `platformio.ini` to prevent `pio run -t upload` from flashing an attached M5Stack ESP32-P4 (`/dev/ttyACM0`) by mistake. Update this when flashing a different ESP32 unit.
+- **GPIO12 is a strapping pin**: Changing the gripper servo PWM pin (`MSTE_GRIPPER_PIN=12`) is recommended when wiring physical hardware.
+- **Web search blocked**: Blocked across all providers; `pip` works.
 
-## P9. プロトコル同期の罠
+## P9. Protocol Sync Pitfalls
 
-- `protocol.py` は `meister_protocol.h` と**バイト単位で一致**しなければならない。
-- 軸数を変えるときは両方直す（`test_protocol.py` / `test_protocol.cpp` が同じ入力で同じ出力を返すことを保証）。
-- 現プロトコルは `steering 6ch` / `arm 4ch` / `gripper 1ch` で BOM（ステアリング 4 / アーム肩 PWM 1 + バス 5 / グリッパー 2）と不一致。軸数は `meister_config.h` の定数から導出する方針。
+- `protocol.py` must match `meister_protocol.h` **byte-for-byte**.
+- Update both when changing axis counts (`test_protocol.py` / `test_protocol.cpp` verify identical output for identical input).
+- Current protocol (`steering 6ch` / `arm 4ch` / `gripper 1ch`) mismatches the BOM (steering 4 / arm shoulder PWM 1 + bus 5 / gripper 2). Axis counts are derived from `meister_config.h` constants.
 
-## P10. 未確認値（推測で埋めていない）
+## P10. Unverified Values (Not Filled In by Guesswork)
 
-- `MSTE_BUS_RESP_TIMEOUT_US = 3000 µs`（データシート未取得）
-- `MSTE_BUS_INTER_FRAME_GAP_US = 200 µs`（データシート未取得）
-- `reg::eprom::*` / `reg::sram::*` のアドレス（未照合）
-- `reg::kStepsPerRev = 4096`（未照合、360° 型かどうか）
+- `MSTE_BUS_RESP_TIMEOUT_US = 3000 µs` (datasheet not obtained)
+- `MSTE_BUS_INTER_FRAME_GAP_US = 200 µs` (datasheet not obtained)
+- `reg::eprom::*` / `reg::sram::*` addresses (unverified)
+- `reg::kStepsPerRev = 4096` (unverified whether 360° type)
 
-一次情報（Feetech 公式 Python SDK 1.0.0、および `docs/datasheets/` の STS3235 仕様書）で確定できたのは
-命令コード・フレーム構造・チェックサム・エラービット・ID 範囲・360°/4096 分解能・半二重 8N1・
-38400〜1 Mbps（既定 1 Mbps）まで。レジスタアドレス表は仕様書に載っておらず未照合のまま。
-実機のサーボは STS3225 で、手元にあるのは STS3235 の仕様書。**型番をまたいで値を流用しないこと。**
+Primary sources (Feetech official Python SDK 1.0.0 and the STS3235 datasheet in `docs/datasheets/`) confirm only instruction codes, frame structure, checksum, error bits, ID range, 360°/4096 resolution, half-duplex 8N1, and 38400–1 Mbps (default 1 Mbps). Register address tables are missing from the datasheet and remain unverified. The physical servos are STS3225 while the datasheet on hand is for STS3235 — **never reuse values across model numbers**.
 
-## P11. 文字化けスキャンの罠
+## P11. Mojibake Scan Pitfalls
 
-- 判定範囲は 3 個に限る: (1) 日本語の直後に英単語 3 文字以上、(2) ハングル、(3) U+FFFD。
-- 日本語の漢字も CJK 範囲 `[\x{4E00}-\x{9FFF}]` に含まれるので、CJK 範囲で判定すると正常な日本語が全滅する（`umeonigiri_webnav` で実際に全滅した）。
+- Restrict the scan to 3 patterns: (1) non-ASCII text immediately followed by 3+ ASCII letters, (2) Hangul, and (3) `U+FFFD`.
+- Scanning the full CJK range `[\x{4E00}-\x{9FFF}]` flags valid CJK characters (which previously wiped out valid text in `umeonigiri_webnav`).
 
-## P12. ROS 2 ノード名・購読の罠（2026-11-11 実測）
+## P12. ROS 2 Node Name and Subscription Pitfalls (Measured 2026-11-11)
 
-- launch の `Node(..., name='X')` は `-r __node:=X` になり、プロセス内手作りノードの**明示名も上書き**する。1 実行ファイル多ノード（`umeonigiri_webnav_server` 内の map/vision/commander）で `name` を付けると 3 ノードが同名 3 重登録になり、`ros2 node info` が「3 nodes with the exact name」と言う。対策: 多ノード実行ファイルの launch には `name` を付けない（`umeonigiri_webnav.launch.py`）。
-- `create_subscription` の戻りを捨てると Jazzy では購読が破棄される。「Node が保持する」は誤り。`vision_listener`（メンバ保持、生存）と `map_listener`（破棄、死亡）で実証済み。購読はメンバで持つ。
-- 実機に odom 発行源がないと SLAM の message filter が `/scan` を全捨てする（`discarding message because the queue is full`）。対策: `real_robot.launch.py` の static `odom->base_footprint`（不動仮定。ずれは SLAM の `map->odom` が補正）。ESP32 odom ができたら置き換える。
-- 実機 launch の SLAM 起動は固定秒数 `activate` 禁止。`configure` 前に走ると両方 exit 1 で SLAM が `unconfigured` のまま固まる。`slam.launch.py` と同じ `OnStateTransition(inactive)` 駆動にする。
+- Passing `name='X'` to `Node(...)` in launch files expands to `-r __node:=X`, **overriding explicit names** of manually created nodes inside the process. On a multi-node executable (`umeonigiri_webnav_server` with map/vision/commander), setting `name` registers all 3 nodes under the same name, causing `ros2 node info` to report "3 nodes with the exact name." Fix: omit `name` in launch files for multi-node executables (`umeonigiri_webnav.launch.py`).
+- Discarding the return value of `create_subscription` destroys the subscription in Jazzy (assuming "Node retains it" is false). Proven with `vision_listener` (stored as member, alive) vs `map_listener` (discarded, dead). Always store subscriptions as members.
+- Without an odom publisher on hardware, SLAM's message filter drops all `/scan` messages (`discarding message because the queue is full`). Fix: static `odom->base_footprint` in `real_robot.launch.py` (assumes stationary; SLAM's `map->odom` corrects drift). Replace once ESP32 odom is ready.
+- Never use a fixed-delay `activate` for SLAM in hardware launch files. If it runs before `configure`, both exit 1 and SLAM stays stuck in `unconfigured`. Trigger via `OnStateTransition(inactive)` as in `slam.launch.py`.
 
-## P13. Gazebo の lidar が壊れる機体と、その回避策（2026-11-20 実測）
+## P13. Machines Where Gazebo LiDAR Breaks and Workarounds (Measured 2026-11-20)
 
-- 症状: `/scan` の全点が **0.092〜0.130 m の一定値**になる（障害物の有無によらず）。
-  `/map` が十数セルで停滞し、`/pose` が出ず、ゴールは
-  `Goal Coordinates ... outside bounds` で失敗する。
-  **`ros2 topic hz /scan` は正常に流れて見える**ので、レートだけで判断しないこと。
-  `ranges` の中身を見る。
-- 原因: この機体の Mali-G610 (Panfrost) は **GL 3.3** しか出さず、
-  Ogre2 のシェーダが必要とする SSBO は **GL 4.3 以降**。結果
-  `~/.gz/rendering/ogre2.log` に
-  `error: Too many vertex shader storage blocks (1/0)` が出て、深度バッファが壊れる。
-- **回避策（有効・実測）**: ソフトウェア描画に切り替えると GL 4.5 が出て解決する。
+- Symptom: All `/scan` points read a **constant 0.092–0.130 m** regardless of obstacles. `/map` stalls at a dozen cells, `/pose` never publishes, and goals fail with `Goal Coordinates ... outside bounds`. **`ros2 topic hz /scan` looks normal**, so never judge by rate alone — inspect `ranges`.
+- Cause: Mali-G610 (Panfrost) on this machine only exposes **GL 3.3**, whereas Ogre2 shaders require **GL 4.3+** for SSBOs. `~/.gz/rendering/ogre2.log` logs `error: Too many vertex shader storage blocks (1/0)` and the depth buffer breaks.
+- **Workaround (effective, measured)**: Switch to software rendering, which provides GL 4.5:
   ```bash
   LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./launch.sh --sim maze
   ```
-  `launch.sh` はシミュレーションモードで既定これを設定する
-  （`MEISTER_GL=hardware` で無効化）。実 GPU のある機体では無効にすること。
-- CPU レイ lidar への変更（`type="lidar"` / `type="ray"`）は **無効**。
-  gz-sim 8 では CPU レイの lidar が 1 点も出さない（実測）。
-- Vulkan（`--render-engine-api-backend vulkan`）も不可。ICD が無く、
-  `mesa-vulkan-drivers` は lavapipe を含まない。
-- ソフトウェア描画は重いので、センサを軽くする `sensor_profile:=lite`
-  （lidar 360 点/5 Hz、カメラ 320x240/5 Hz）を併用する。既定は `full`。
-  `maze` で実時間比 0.89、`warehouse` はメッシュが重く 0.2 程度。
-- CPU の比較は `/proc/<pid>/stat` の utime+stime を区間で積分する（`top` の瞬間値は振れる）。
-  シミュレーションの CPU 値は `/clock` の配信量に比例して膨らむので、実機の見積りに流用しない。
+  `launch.sh` enables this by default in simulation mode (`MEISTER_GL=hardware` disables it). Disable on machines with a real GPU.
+- Switching to CPU ray LiDAR (`type="lidar"` / `type="ray"`) **does not work**: gz-sim 8 produces 0 points with CPU ray LiDAR (measured).
+- Vulkan (`--render-engine-api-backend vulkan`) is also unusable: no ICD is present and `mesa-vulkan-drivers` does not include `lavapipe`.
+- Software rendering is heavy, so pair it with `sensor_profile:=lite` (LiDAR 360 pts/5 Hz, camera 320×240/5 Hz; default is `full`). RTF is 0.89 in `maze` and ~0.2 in `warehouse` due to heavy meshes.
+- Compare CPU by integrating `utime+stime` from `/proc/<pid>/stat` over a fixed window (`top` instantaneous values fluctuate). Do not extrapolate simulation CPU figures to hardware, as `/clock` volume inflates node CPU usage.
 
-## P14. 画像認識のレートはカメラで決まる（2026-11-20 実測）
+## P14. Vision Rate Is Bounded by the Camera (Measured 2026-11-20)
 
-- 認識ノードを軽くしても、**カメラが 1〜11 Hz しか出ない環境ではレートは上がらない**。
-  まず `ros2 topic hz /camera/image_raw` と `v4l2-ctl --list-formats-ext` を見る。
-- つないでいるカメラが **YUYV のみ・露出制御なし** だと、暗所で自動露出が
-  長秒側に張り付いて **1 Hz まで落ちる**。解像度を下げても改善しない（実測）。
-- MJPEG 対応機なら `pixel_format`（既定 MJPEG）で 640x480 のまま 14.8 Hz が出る。
-  YUYV 専用機では `CAP_PROP_FOURCC` を要求しても YUYV のままで、これは正常。
-- 検出がカメラに追随しているかは、`record_detections.py` のフレーム数と
-  `ros2 topic hz /camera/image_raw` を並べれば判定できる（同数なら取りこぼし無し）。
+- Making the detector lighter **will not increase the rate on a camera outputting 1–11 Hz**. Check `ros2 topic hz /camera/image_raw` and `v4l2-ctl --list-formats-ext` first.
+- Cameras supporting **YUYV only with no exposure control** lock onto long exposure in low light and **drop to 1 Hz**. Lowering resolution does not help (measured).
+- MJPEG-capable cameras hit 14.8 Hz at 640×480 with `pixel_format` (default MJPEG). On YUYV-only cameras, requesting `CAP_PROP_FOURCC` leaves it at YUYV, which is expected.
+- To check if detection keeps up with the camera, compare `record_detections.py` frame counts against `ros2 topic hz /camera/image_raw` (matching counts mean zero drops).
 
-## P15. シミュレーションで AMCL が初期化できない（2026-11-20 実測）
+## P15. AMCL Fails to Initialize in Simulation (Measured 2026-11-20)
 
-- 症状: `/api/mode` で localization に切り替えても
-  `AMCL cannot publish a pose or update the transform. Please set the initial pose...`
-  が続き、`/api/nav` が即座に `failed` になる。
-- 原因: `umeonigiri_webnav_server` のプロセス内ノードが **`use_sim_time` を持たない**ため、
-  `/api/initialpose` が実時間でスタンプされる。ログには
-  `Requested time 14.900 but the earliest data is at time 69.160` のように
-  シミュレーション時刻とのずれが出る。AMCL のメッセージフィルタが一致せず、
-  `map→odom` が永遠に張られない。
-- 対策: `umeonigiri_webnav.launch.py` に `use_sim_time` 引数を足し、
-  `mapping_nav.launch.py` から `true` を渡す（実機は既定の `false`）。
-  多ノード実行ファイルでもコマンドラインのパラメータ上書きは全ノードに効く。
-- **もう 1 段の罠**: `use_sim_time` を直しても、`/api/initialpose` は
-  `SetInitialPose` が**1 回だけ publish** するため、モード切替直後で AMCL の
-  購読がまだ張られていないと捨てられ、同じ警告のまま固まる（実測で再現。
-  lite では通って full では落ちた＝タイミング依存）。0.5 秒かけて 10 回
-  流すように直した（`mode_worker.cpp`）。
-- 確認: 切り替え後に `/api/pose` が設定した座標付近を返せば初期化できている。
-  `-4.0, -4.0` が**そのまま**返るなら初期化できていない（AMCL が補正していない）。
+- Symptom: Switching `/api/mode` to `localization` keeps logging `AMCL cannot publish a pose or update the transform. Please set the initial pose...` and `/api/nav` fails immediately.
+- Cause: In-process nodes in `umeonigiri_webnav_server` lacked `use_sim_time`, stamping `/api/initialpose` with wall-clock time. Logs showed sim-time skew such as `Requested time 14.900 but the earliest data is at time 69.160`. AMCL's message filter never matched, so `map→odom` was never published.
+- Fix: Added `use_sim_time` to `umeonigiri_webnav.launch.py`, passed as `true` from `mapping_nav.launch.py` (hardware defaults to `false`). CLI parameter overrides apply to all nodes in a multi-node executable.
+- **Second trap**: Even with `use_sim_time` fixed, `SetInitialPose` only **published `/api/initialpose` once**. If AMCL's subscription wasn't ready right after mode switch, the message was dropped and AMCL stayed stuck (reproduced: passed on `lite`, failed on `full` = timing-dependent). Fixed in `mode_worker.cpp` to publish 10 times over 0.5 s.
+- Verification: After switching, `/api/pose` should return near the configured coordinates. If `-4.0, -4.0` is returned **verbatim**, initialization failed (AMCL has not corrected it).
 
-## P16. HTTP ハンドラを秒単位で待たせると、画面全体が無応答になる（2026-11-20 実測）
+## P16. Blocking HTTP Handlers for Seconds Freezes the Entire UI (Measured 2026-11-20)
 
-- 症状: Web UI を開いたまま 30 秒ほどで、地図 (`/api/map`) も姿勢 (`/api/pose`) も
-  **タイムアウトして返らなくなる**。サーバーのスレッドは 25 本すべて `futex_wait` で
-  止まっていた。ブラウザ側では `/api/mode` が 13 回すべて 4999 ms（`AbortSignal` の上限）
-  で失敗していた。
-- 原因: `/api/mode` が `get_mode` サービスを**呼び出しごとに新しいクライアントで探索**し、
-  見つからない構成（`nav_mode_manager` 無し）では 2 秒探索 + 3 秒待ちの 5 秒を
-  1 リクエストで消費していた。UI は 2 秒間隔で引くので待ち行列が伸び続け、
-  8 本のプールが全部その待ちで埋まると、無関係な要求も通らなくなる
-  （httplib は 1 接続 1 スレッド。プールが埋まった時点で受付が止まる）。
-- 対策: (1) モード照会は `service_is_ready()` だけ見て、居なければ即 `unknown` を返す。
-  (2) `get_mode` / `switch_to_localization` / `map_saver` / `/initialpose` を扱う
-  `ModeWorker` は**専用 executor スレッドで常に回す**。HTTP 側は `spin` せず
-  `future.wait_for(上限)` で待つだけにした。(3) UI のモード入力も
-  `polling` フラグで多重要求を止める（地図・姿勢・認識は元から止めていた）。
-- 確認: 40 本の `/api/mode` を同時に投げても 137 ms で全部返り、直後の `/api/map` は 1 ms。
-- 教訓: **ポーリングされる API に「見つからなければ数秒待つ」を入れてはいけない**。
-  待つのは人間が押した操作（切替・保存）だけにする。
+- Symptom: After leaving the Web UI open for ~30 s, both `/api/map` and `/api/pose` **timed out**. All 25 server threads were stuck in `futex_wait`, and the browser saw 13 consecutive `/api/mode` failures at 4999 ms (`AbortSignal` cap).
+- Cause: `/api/mode` **created a new client on every call to discover `get_mode`**. In configurations without `nav_mode_manager`, each request burned 2 s discovery + 3 s wait = 5 s. Because the UI polls every 2 s, the queue grew until all 8 worker threads were blocked, stalling unrelated requests (`httplib` uses 1 thread per connection).
+- Fix: (1) Mode query checks `service_is_ready()` only and returns `unknown` immediately if absent. (2) `ModeWorker` (handling `get_mode`, `switch_to_localization`, `map_saver`, `/initialpose`) runs **continuously on a dedicated executor thread**; HTTP handlers only call `future.wait_for(limit)` without spinning. (3) Added a `polling` flag in the UI to prevent overlapping mode requests (already done for map, pose, and vision).
+- Verification: 40 concurrent `/api/mode` requests all returned in 137 ms, and the subsequent `/api/map` took 1 ms.
+- Lesson: **Never put multi-second "wait if not found" logic inside a polled API.** Reserve waits for user-triggered actions (mode switch, map save).
 
-## P17. httplib の既定設定で、同じ接続の 2 回目以降が 40 ms 遅れる（2026-11-20 実測）
+## P17. Default `httplib` Settings Add 40 ms Latency After the First Request on a Connection (Measured 2026-11-20)
 
-- 症状: ポーリング API の p50 が 42 ms。`curl`（毎回新しい接続）では 0.7 ms なので
-  気づきにくい。Python の keep-alive クライアントでは 1 本の接続で
-  **5 回に 4 回が 42 ms**、5 回目（`Connection: close`）だけ速かった。
-- 原因: cpp-httplib 0.14.3 は `CPPHTTPLIB_TCP_NODELAY` 既定 false。応答ヘッダと本文を
-  別々の `send` で書くため、Nagle と delayed ACK が噛み合って 40 ms 待つ。
-  さらに `CPPHTTPLIB_KEEPALIVE_MAX_COUNT` 既定 5 で、5 要求ごとに TCP を張り直す。
-- 対策: `Server::set_tcp_nodelay(true)` / `set_keep_alive_max_count(1000)` /
-  `set_keep_alive_timeout(10)`（`http_app.cpp` の `ConfigureServer`）。
-  いずれも実行時 API なので、配布物の共有ライブラリでも効く。
-- 実測: 同一接続 200 連続で p50 42.6 ms → 0.44 ms、`/app.js` 42.2 ms → 1.3 ms。
-  `Keep-Alive: timeout=10, max=1000` になり、12 連続でも接続は切れない。
-- 注意: `CPPHTTPLIB_LISTEN_BACKLOG` は**マクロなので効かない**。この環境の
-  `libcpp-httplib` は共有ライブラリとして配布されており、`listen_internal()` は
-  そちらに焼き込まれている。受付待ち行列を変えたいなら自前ビルドが要る。
+- Symptom: Polled API p50 was 42 ms, easy to miss because `curl` (new connection each time) took 0.7 ms. A Python keep-alive client saw **42 ms on 4 out of 5 requests**, with only the 5th (`Connection: close`) fast.
+- Cause: `cpp-httplib` 0.14.3 defaults `CPPHTTPLIB_TCP_NODELAY` to false. Writing headers and body in separate `send` calls triggers Nagle + delayed ACK (40 ms stall). `CPPHTTPLIB_KEEPALIVE_MAX_COUNT` also defaults to 5, tearing down TCP every 5 requests.
+- Fix: Call `Server::set_tcp_nodelay(true)`, `set_keep_alive_max_count(1000)`, and `set_keep_alive_timeout(10)` (`ConfigureServer` in `http_app.cpp`). All are runtime APIs, so they work with the distro shared library.
+- Measured: Over 200 consecutive requests on one connection, p50 dropped 42.6 ms → 0.44 ms (`/app.js` 42.2 ms → 1.3 ms). `Keep-Alive: timeout=10, max=1000` held across 12 consecutive requests without closing.
+- Note: `CPPHTTPLIB_LISTEN_BACKLOG` **is a compile-time macro and has no effect** because `libcpp-httplib` here is a prebuilt shared library with `listen_internal()` baked in. Changing the listen backlog requires building from source.
 
-## P18. 起動直後に `nav_mode_manager` が落ちて `/map` が出ない（2026-11-20 実測）
+## P18. `nav_mode_manager` Crashes on Startup and `/map` Never Appears (Measured 2026-11-20)
 
-- 症状: シミュレーションを起動すると `nav_mode_manager` が
-  `Node '/nav_mode_manager' has already been added to an executor.` で
-  `abort`（`process has died, exit code -6`）。モード管理が死ぬので
-  `slam_toolbox` が configure されず、Web UI は「地図を待っています」のまま。
-  Nav2 の `global_costmap` も `Received map message is malformed` を出し続ける。
-- 原因: `ApplyTransition()` のサービス探索ループが `rclcpp::spin_some(shared_from_this())`
-  を呼んでいた。この Node は `main()` で `MultiThreadedExecutor` に載っているので、
-  `spin_some` 内部の `executor.add_node()` が例外を投げる。起動 2 秒の BringUp 時点で
-  `/slam_toolbox/change_state` がまだ見えていないと必ずここへ入る（＝毎回ではなく競合）。
-- 対策: 探索ループを消し、`wait_for_service()` で待つだけにした。探索は
-  MultiThreadedExecutor の他スレッドが進める。
-- 教訓: **executor に載っている Node を `spin_some` してはいけない**。
-  `spin_some` は「その場で executor を作って add_node する」実装なので、
-  多重登録として弾かれる（同じ罠を webnav の `ModeWorker` からも外した）。
-- 確認: 同じ maze ワールドで、修正前は起動のたびに落ち（1/1）、修正後は落ちずに
-  `/api/mode` が `mapping`、`/api/map` が slam_toolbox の地図（例 71x69,
-  origin -4.93/-4.91）を返した（1/1）。empty ワールドでは修正前も落ちなかった
-  ので、これは起動順の競合であって常時再現ではない。★要確認★ 修正後に複数回の
-  起動を繰り返した統計はまだ無い。
+- Symptom: Launching simulation crashes `nav_mode_manager` with `Node '/nav_mode_manager' has already been added to an executor.` (`abort`, `exit code -6`). With mode management dead, `slam_toolbox` is never configured, the Web UI stays on "Waiting for map", and Nav2 `global_costmap` spams `Received map message is malformed`.
+- Cause: The service discovery loop in `ApplyTransition()` called `rclcpp::spin_some(shared_from_this())`. Because `main()` already attaches the node to a `MultiThreadedExecutor`, `spin_some`'s internal `executor.add_node()` throws. Whenever `/slam_toolbox/change_state` isn't visible yet at the 2 s bringup mark, it hits this path (startup race).
+- Fix: Removed the discovery loop and switched to `wait_for_service()`, letting the `MultiThreadedExecutor` threads handle discovery.
+- Lesson: **Never call `spin_some` on a Node already attached to an executor.** `spin_some` creates a temporary executor and calls `add_node`, triggering a duplicate-registration exception (also removed from webnav's `ModeWorker`).
+- Verification: In `maze`, crashed 1/1 before the fix and 0/1 after, returning `/api/mode` = `mapping` and `/api/map` from `slam_toolbox` (e.g., 71×69, origin `-4.93/-4.91`). Did not crash in `empty` even before the fix, confirming a startup race. `[NEEDS VERIFICATION]` Multi-run startup statistics after the fix have not yet been collected.
 
-## P19. シミュレーションの画像認識が既定の NPU 版で死ぬ（2026-11-22 実測）
+## P19. Simulation Vision Crashes on Default NPU Backend (Measured 2026-11-22)
 
-- 症状: `./launch.sh --sim maze` は起動するが `/detections` が一度も流れない。
-  ログに `yolo_grasp_node ... exit code 1` と
-  `RKNN モデルを読めません: .../models/yolov8n-zoo.rknn`。
-- 原因: `mapping_nav.launch.py` が `pc_vision.launch.py` を引数なしで include して
-  いたため、実機用の既定 `backend:=npu` が選ばれていた。
-  NPU 版 (`yolo_grasp`) は `/dev/video0` を V4L2 で直接開く実装で、Gazebo が
-  ROS トピック `/camera/image_raw` に出す映像を読めない。さらに `*.rknn` は
-  gitignore 対象なので、worktree / fresh clone にはモデルが無い。
-- 対策: シミュレーションでは `backend:=onnx`・`use_pc_camera:=false`・
-  `model_path:=.../yolov8n-320.onnx` を明示する。ONNX モデルが無い場合は
-  検出ノードを起動せず、`ros2 run umeonigiri_vision download_model` の案内だけを
-  ログに出す（落ちるプロセスを増やさない）。
-- スレッド数: ONNX を 4 スレッドにすると gz(llvmpipe) と CPU を食い合う。
-  maze/lite/320 の実測で RTF 0.828（vision 無し）→ 0.641（4 スレッド）→
-  0.680（2 スレッド）だった。2 スレッドでも検出は 3.8 Hz（カメラ 4.4 Hz）で
-  追従し、検出ノードの CPU は 1.03 → 0.55 コアに下がる。
-- 確認: `detection_node` がモデルを読み、`/camera/image_raw` を購読、
-  `/detections` 3.7〜3.8 Hz、Web UI の認識モニターが 320×240 を表示（実測）。
+- Symptom: `./launch.sh --sim maze` launches, but `/detections` never publishes. Logs show `yolo_grasp_node ... exit code 1` and `Cannot read RKNN model: .../models/yolov8n-zoo.rknn`.
+- Cause: `mapping_nav.launch.py` included `pc_vision.launch.py` with no arguments, selecting the hardware default `backend:=npu`. The NPU binary (`yolo_grasp`) opens `/dev/video0` directly via V4L2 and cannot read Gazebo's `/camera/image_raw` topic. Moreover, `*.rknn` is gitignored, so fresh clones and worktrees lack the model.
+- Fix: Explicitly pass `backend:=onnx`, `use_pc_camera:=false`, and `model_path:=.../yolov8n-320.onnx` in simulation. When the ONNX model is missing, skip launching the detector and log only `ros2 run umeonigiri_vision download_model` (avoiding crashing processes).
+- Thread count: Running ONNX with 4 threads contends with `gz` (`llvmpipe`) for CPU. In `maze`/`lite`/320, measured RTF was 0.828 (no vision) → 0.641 (4 threads) → 0.680 (2 threads). With 2 threads, detection still tracks at 3.8 Hz (camera 4.4 Hz) while detector CPU drops 1.03 → 0.55 cores.
+- Verification: `detection_node` loads the model, subscribes to `/camera/image_raw`, publishes `/detections` at 3.7–3.8 Hz, and the Web UI vision monitor displays 320×240 (measured).
 
-## P20. Web UI のパラメータ API で踏みやすい 3 点（2026-11-22 実測）
+## P20. Three Common Pitfalls in the Web UI Parameter API (Measured 2026-11-22)
 
-- **経路の順序**: httplib は登録順に最初の一致を使う。`/.*` の静的配信より後に
-  `/api/params` を登録すると、静的配信が先に受けて 404 になる。
-  `RegisterRoutes` の中で `RegisterVisionRoutes` と並べて登録する。
-- **ノード一覧の API**: `rclcpp::Node::get_node_names_and_namespaces()` は
-  Jazzy の `rclcpp::Node` に無い。`get_node_names()` を使う。グラフには
-  `/_ros2cli_daemon_*`・`/launch_ros_*`・`/transform_listener_impl_*`・
-  `*_rclcpp_node` も載るので、画面の選択肢からは外す。
-- **型を UI から決めない**: 設定前に `/get_parameters` で既存の
-  `ParameterValue.type` を取り、その型へ変換する。UI の JSON 型をそのまま
-  `SetParameters` に入れると、double のつもりが integer に化ける。
-- スレッド: 呼び出しは HTTP から来るので、`ModeWorker` と同じく専用 executor で
-  回し、`spin_some` は呼ばない。探索は `wait_for_service(200ms)`、応答は
-  `future.wait_for(2s)` で上限を切る。
-- 確認: Web UI で `FollowPath.desired_linear_vel` を 0.5 → 0.7 に変更し、
-  `ros2 param get` が 0.7、同じ設定のまま Nav2 を走らせた `/cmd_vel` の最大
-  linear.x が 0.700（実測）。型違いは 409、画面には理由を表示。
+- **Route order**: `httplib` matches routes in registration order. Registering `/api/params` after the `/.*` static handler causes the static handler to intercept it with 404. Register it alongside `RegisterVisionRoutes` in `RegisterRoutes`.
+- **Node list API**: `rclcpp::Node::get_node_names_and_namespaces()` does not exist in Jazzy; use `get_node_names()`. Filter out internal graph nodes (`/_ros2cli_daemon_*`, `/launch_ros_*`, `/transform_listener_impl_*`, `*_rclcpp_node`) from the UI selector.
+- **Do not infer types from UI JSON**: Fetch the existing `ParameterValue.type` via `/get_parameters` before setting and convert to that type. Passing raw JSON types to `SetParameters` turns intended `double` values into `integer`.
+- Threading: Because calls arrive from HTTP, run on a dedicated executor like `ModeWorker` without `spin_some`. Cap discovery with `wait_for_service(200ms)` and responses with `future.wait_for(2s)`.
+- Verification: Changed `FollowPath.desired_linear_vel` from 0.5 → 0.7 via Web UI; `ros2 param get` returned 0.7 and `/cmd_vel` max `linear.x` during Nav2 run measured 0.700. Type mismatch returns 409 and displays the reason in UI.
 
-## P21. 保存地図はソースツリーではなく install 側に書かれる（2026-11-22 実測）
+## P21. Saved Maps Are Written to `install/`, Not the Source Tree (Measured 2026-11-22)
 
-- `umeonigiri_webnav.launch.py` は `maps_dir` に
-  `install/.../umeonigiri_autonomy/maps` を渡す。`--symlink-install` でも
-  ディレクトリ全体は symlink にならず、既存の `nav_world.*` だけがソースへの
-  symlink。`/api/map/save` で新規に保存したファイルは install 側の実ファイルに
-  なる（実測: `launch_test_tmp.png/yaml` は
-  `ros/install/umeonigiri_autonomy/share/umeonigiri_autonomy/maps/` にでき、
-  `ros/src/.../maps/` にはできなかった）。
-- 影響: **★要確認★** `rm -rf install` や clean build で消える。ソースに残したい
-  場合は `maps_dir` の設計を見直す必要がある。今は「保存 → 一覧 → 削除」は
-  同じ install 側で閉じているので動作はする。
+- `umeonigiri_webnav.launch.py` passes `install/.../umeonigiri_autonomy/maps` as `maps_dir`. Even with `--symlink-install`, the directory itself is not a symlink — only pre-existing `nav_world.*` files are symlinked to source. Newly saved maps via `/api/map/save` become real files in `install/` (verified: `launch_test_tmp.png/yaml` was created in `ros/install/umeonigiri_autonomy/share/umeonigiri_autonomy/maps/`, not `ros/src/.../maps/`).
+- Impact: **`[NEEDS VERIFICATION]`** `rm -rf install` or a clean build deletes saved maps. If maps must persist in source, `maps_dir` design needs revisiting. Currently save → list → delete all operate within `install/` so it functions end-to-end.
 
-## P22. シミュレーションで 30fps を出すための落とし穴（2026-11-25 実測）
+## P22. Pitfalls for Achieving 30 fps in Simulation (Measured 2026-11-25)
 
-- gz カメラの描画は llvmpipe では非常に重い。320x240/40Hz では RTF 0.52、
-  80x60/45Hz + 物理 step 10ms で RTF 0.90 まで回復した。解像度と
-  `max_step_size` を先に調整すること（[docs/perf/arm-cam-30fps-slam.md](perf/arm-cam-30fps-slam.md)）。
-- `gz sim -z 250` で物理を間引くと**センサ更新まで 9.6 Hz に落ちた**。
-  物理を間引くなら `-z` ではなく SDF コピーの `max_step_size` を変える。
-- 30 Hz の publish gate を推論 (~25 ms) と併用すると 1 フレームおきに捨てて
-  18.6 Hz に落ちた。推論自体が上限になる経路ではゲートを無効にすること。
-- `/detections` は `id` にクラス名、`results[0].hypothesis.class_id` に数値 ID
-  を入れる。片方だけだと Web UI の認識モニターが `unknown` になる。
-- 静止画像 1 枚で即終了すると購読側の discovery が間に合わず届かないことが
-  ある。動作確認用の `image` モードは 2 秒待ってから終了する。
+- Gazebo camera rendering is very heavy under `llvmpipe`: 320×240 at 40 Hz gave RTF 0.52, while 80×60 at 45 Hz + 10 ms physics step recovered to RTF 0.90. Tune resolution and `max_step_size` first ([docs/perf/arm-cam-30fps-slam.md](perf/arm-cam-30fps-slam.md)).
+- Throttling physics with `gz sim -z 250` **dropped sensor update rate to 9.6 Hz**. To coarsen physics, edit `max_step_size` in the SDF copy instead of using `-z`.
+- Combining a 30 Hz publish gate with ~25 ms inference dropped every other frame, falling to 18.6 Hz. Disable the publish gate on paths where inference itself is the rate limiter.
+- `/detections` must set `id` to the class name and `results[0].hypothesis.class_id` to the numeric ID; omitting either causes the Web UI vision monitor to show `unknown`.
+- Exiting immediately after publishing 1 static image can miss subscribers before DDS discovery completes. Keep `image` test mode alive for 2 seconds before exiting.

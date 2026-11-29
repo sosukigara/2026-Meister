@@ -21,15 +21,13 @@ find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(lifecycle_msgs REQUIRED)
 
-# nav_world の地図を SDF ジオメトリから作る（SLAM 不要）。
 add_library(map_generator src/map_generator.cpp)
 target_include_directories(map_generator PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_compile_features(map_generator PUBLIC cxx_std_17)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  # Python 版の golden とバイト一致させる。壁の境界セルはちょうど半セルに
-  # あり、FMA 融合の有無で 136 セルが変わる（-ffp-contract=off で一致を実測）。
+  # Disable FMA contraction so half-cell boundary rounding matches golden nav_world.pgm.
   target_compile_options(map_generator PRIVATE -ffp-contract=off)
 endif()
 
@@ -63,7 +61,6 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_static_accuracy test/test_static_accuracy.py)
   ament_add_gtest(test_map_generator test/test_map_generator.cpp)
   target_link_libraries(test_map_generator map_generator)
-  # Python 版が生成した地図とのバイト一致を、リポジトリ内で再現できる形で固定する。
   target_compile_definitions(test_map_generator PRIVATE
     MAP_GOLDEN_PATH="${CMAKE_CURRENT_SOURCE_DIR}/maps/nav_world.pgm")
 

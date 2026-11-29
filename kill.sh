@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 注意: 他ドメイン (robocon 等) のスタックには一切触れない
+# Only touch processes in TARGET_DOMAIN so other ROS stacks (e.g. robocon) are unaffected.
 set -u
 
 TARGET_DOMAIN="${ROS_DOMAIN_ID:-5}"
@@ -43,8 +43,7 @@ PATTERNS=(
   "d500_node"
 )
 
-# 括弧トリックで kill.sh 自身や grep にマッチしないようにする
-# さらに /proc/<pid>/environ で ROS_DOMAIN_ID が一致するプロセスのみ対象にする
+# Bracket trick prevents pgrep from matching itself; /proc/<pid>/environ scopes kills to TARGET_DOMAIN.
 pid_on_target_domain() {
   local pid="$1"
   [ -r "/proc/$pid/environ" ] || return 1

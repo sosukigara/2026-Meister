@@ -12,11 +12,9 @@ class FocBoard {
 
   TwoWire& i2c() { return i2c_; }
 
-  // The AS5600 CONF register is volatile, so this has to run again on every boot.
+  // AS5600 CONF register is volatile; must run on every boot.
   bool setAs5600FastMode();
 
-  // Address-only probe used by the runtime sensor health check. A NACK means the angle
-  // read in the same loop is not trustworthy.
   bool as5600Alive();
 
   float vinVolts() const;

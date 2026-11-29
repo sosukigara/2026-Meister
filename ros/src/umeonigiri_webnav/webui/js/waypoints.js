@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// 目的地リスト。地点の順序・区間距離・合計距離・削除をここだけが持つ。
-// 地図側 (map_view.js) は表示のためにリストを受け取るだけで、書き換えない。
 'use strict';
 
 import { degrees, meters, position } from './format.js';
@@ -30,12 +28,8 @@ export function createWaypointPanel({
   reorderEl,
 }) {
   let waypoints = [];
-  // 航行中はリストを凍結する。地図の追加・削除・全消去と食い違うと、
-  // 画面のルートと実際に走っているルートが別物になる。
   let locked = false;
-  // いま Nav2 が向かっている地点 (0 始まり)。地図とリストで同じ点を光らせる。
   let active = null;
-  // 座標ダイアログで編集中の index。null は新規追加。
   let editing = null;
 
   function legDistance(index) {
@@ -68,7 +62,6 @@ export function createWaypointPanel({
       order.className = 'waypoint-order';
       order.textContent = String(index + 1);
 
-      // 本文はボタン。座標・向きを読みながら、そのまま編集へ入れる。
       const body = document.createElement('button');
       body.type = 'button';
       body.className = 'waypoint-body';
@@ -85,7 +78,6 @@ export function createWaypointPanel({
       const heading = document.createElement('span');
       heading.className = 'waypoint-heading';
       const distance = legDistance(index);
-      // 「区間」は文脈 (ルート線と合計) で分かる。狭い停止点で折れない長さにする。
       const leg = distance === null ? '起点' : `${meters(distance)} m`;
       heading.textContent = `向き ${degrees(point.yaw)} · ${leg}`;
       body.append(coords, heading);
@@ -93,7 +85,6 @@ export function createWaypointPanel({
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'waypoint-remove';
-      // 定数だけを入れるので innerHTML でも安全。線アイコンは Heading と同じ 1.5 の線幅。
       remove.innerHTML =
         '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">' +
         '<path d="M4 4 12 12M12 4 4 12" fill="none" stroke="currentColor" ' +
@@ -126,7 +117,6 @@ export function createWaypointPanel({
     onCountChange();
   }
 
-  /// 追加した地点が画面外だと気づけない。追加時だけ末尾へ送る。
   function scrollToEnd() {
     requestAnimationFrame(() => {
       if (listEl.scrollWidth > listEl.clientWidth) {
@@ -144,7 +134,6 @@ export function createWaypointPanel({
     update();
     scrollToEnd();
   }
-
 
   function readNumber(input) {
     const raw = input.value.trim();
@@ -239,7 +228,6 @@ export function createWaypointPanel({
       showError('地図の範囲外です');
       return;
     }
-    // 入力は度、内部と Nav2 へは rad。±180° を超える値も同じ向きに畳む。
     const yaw = Math.atan2(
       Math.sin((yawDeg * Math.PI) / 180),
       Math.cos((yawDeg * Math.PI) / 180),
@@ -260,7 +248,6 @@ export function createWaypointPanel({
   closeEl.addEventListener('click', () => dialogEl.close());
   prevEl.addEventListener('click', () => moveEditing(-1));
   nextEl.addEventListener('click', () => moveEditing(1));
-  // 背景 (dialog 自身) を押したときだけ閉じる。中身の余白では閉じない。
   dialogEl.addEventListener('click', (event) => {
     if (event.target === dialogEl) dialogEl.close();
   });
@@ -273,7 +260,6 @@ export function createWaypointPanel({
     add(point) {
       addPoint(point);
     },
-    /// 全消去の取り消しなど、一覧をまるごと差し替えるときに使う。
     set(points) {
       if (locked) return;
       waypoints = points.map((point) => ({ ...point }));
@@ -312,8 +298,7 @@ export function createWaypointPanel({
         if (current) item.setAttribute('aria-current', 'step');
         else item.removeAttribute('aria-current');
       });
-      // 巡回中の地点がスクロールの外にいると見失う。ただしページ全体は動かさず、
-      // 一覧のスクロールだけを寄せる (地図を見ている人の視界を奪わない)。
+      // Scroll only the list container, not the page.
       const item = active === null ? null : listEl.children[active];
       if (!item) return;
       const box = listEl.getBoundingClientRect();

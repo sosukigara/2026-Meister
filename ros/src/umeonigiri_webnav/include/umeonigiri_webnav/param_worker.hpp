@@ -1,11 +1,4 @@
 // SPDX-License-Identifier: MIT
-/// ROS パラメータの列挙・取得・設定（ros2 param 相当）を Web UI に提供する。
-///
-/// 呼び出しは HTTP スレッドから来る。ここで spin すると executor と衝突する
-/// (docs/pitfalls.md P18) ので、ノードは専用スレッドの Executor で常に回し、
-/// 呼び出し側は上限付きで future を待つだけにする。ノード探索も同じ理由で
-/// 待たない: 一覧はグラフのキャッシュから返し、対象ノードのサービスが
-/// 見つからなければその場で諦める。
 #pragma once
 
 #include <map>
@@ -35,7 +28,7 @@ class ParamWorker : public ParamSource {
   ParamWorker(const ParamWorker&) = delete;
   ParamWorker& operator=(const ParamWorker&) = delete;
 
-  /// executor スレッドを止める。rclcpp::shutdown() より先に呼ぶ。
+  // Call before rclcpp::shutdown().
   void Stop();
 
   std::vector<std::string> Nodes() override;
@@ -57,26 +50,24 @@ class ParamWorker : public ParamSource {
     rclcpp::Client<SetParameters>::SharedPtr set;
   };
 
-  /// ノード名を ROS の完全名に正規化する。サービス名に化ける入力を弾く。
+  // Validates and normalizes to a fully-qualified ROS node name.
   static bool NormalizeNode(const std::string& node, std::string* out);
 
-  /// ノードごとに 1 組のクライアントをキャッシュする。毎回作ると探索に数秒かかる。
+  // Caches per-node service clients to avoid repeated discovery latency.
   std::shared_ptr<Clients> ClientsFor(const std::string& node);
 
-  /// 1 個の値を取る。List / Set の両方から使う。
   std::string GetOne(const std::shared_ptr<Clients>& clients,
                      const std::string& name, ParameterValue* value);
 
   static std::string TypeName(uint8_t type);
   static nlohmann::json ToJson(const ParameterValue& value);
-  /// 既存の型に合わせて JSON を変換する。UI から型を信じないため。
   static bool FromJson(const nlohmann::json& value, uint8_t type,
                        ParameterValue* out, std::string* error);
 
   rclcpp::Node::SharedPtr node_;
   rclcpp::executors::SingleThreadedExecutor executor_;
   std::thread spinner_;
-  /// 設定と取得は 1 本ずつ。同じノードへ同時に要求を積まない。
+  // Serializes List/Set calls.
   std::mutex busy_;
   std::mutex clients_mutex_;
   std::map<std::string, std::shared_ptr<Clients>> clients_;

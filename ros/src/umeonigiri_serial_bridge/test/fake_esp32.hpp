@@ -12,8 +12,7 @@ namespace test {
 
 namespace proto = meister::proto;
 
-/// テストダブルは呼出側のスタック上のオブジェクト。BridgeCore も RunCommCheck
-/// も所有しないので、解放しない deleter 付きで受け取る。
+/// Non-owning shared_ptr helper for stack-allocated test doubles.
 inline std::shared_ptr<SerialIo> NonOwning(SerialIo* io) {
   return std::shared_ptr<SerialIo>(io, [](SerialIo*) {});
 }
@@ -23,17 +22,11 @@ struct FakeEsp32Options {
   bool reject_valid = false;
   bool notice_corrupt = true;
   bool dtr_stuck = false;
-  /// pyserial は open 直後に DTR を assert する。libserial は解放する
-  /// （serial_link.cpp の LibSerialIo と同じ挙動）。実際の実装に合わせる。
+  /// Matches LibSerialIo open behavior (DTR deasserted).
   bool dtr_asserted_at_open = true;
 };
 
-/// ESP32 ファームウェアの最小のふるまいを再現するテストダブル。
-///
-/// firmware/src/main.cpp の受信・送信の挙動（有効なフレームは受理してエラー
-/// 無しの FB_STATE を返す、壊れたフレームはエラーフラグを立てる、フラグは
-/// 再起動まで保持）と、IO0 (DTR) が Low のままだとブートローダで止まるという
-/// 実際の挙動を反映している。
+/// Minimal ESP32 firmware test double (latched protocol error, DTR/IO0 bootloader hold, RTS reset).
 class FakeEsp32 final : public SerialIo {
  public:
   explicit FakeEsp32(FakeEsp32Options opts = {})
@@ -48,7 +41,7 @@ class FakeEsp32 final : public SerialIo {
       return 0;
     }
     if (reply_ && rx_.empty()) {
-      // FB_STATE は指令への応答ではなく周期送信（実機と同じ）。
+      // Periodic FB_STATE, matching hardware.
       AppendState();
     }
     const std::size_t n = std::min(max, rx_.size());
@@ -70,7 +63,7 @@ class FakeEsp32 final : public SerialIo {
       consumed += f.frameSize;
     }
     if (consumed != len) {
-      // 破棄されたバイトがある = 壊れたフレームがあった。
+      // Discarded bytes indicate a corrupt frame.
       if (notice_corrupt_) {
         error_flags_ |= proto::kFbErrorProtocol;
       }
@@ -97,14 +90,14 @@ class FakeEsp32 final : public SerialIo {
       return;
     }
     ++rts_high_count_;
-    // 実機の自動リセット: 再起動で rxErrorCount_ が消え、アプリも初期化される。
+    // Auto-reset clears rxErrorCount_ and resets state.
     error_flags_ = 0;
     app_running_ = false;
     rx_.clear();
     parser_.Clear();
   }
 
-  /// テスト側から受信列を流し込む（実機では UART から来るのと同じ枠）。
+  /// Enqueue RX bytes from test.
   void InjectRx(const uint8_t* data, std::size_t len) {
     rx_.insert(rx_.end(), data, data + len);
   }

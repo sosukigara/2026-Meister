@@ -12,17 +12,13 @@
 namespace umeonigiri_webnav {
 namespace {
 
-// 一覧を引くたびに数秒待たない。グラフ探索は executor スレッドが進めているので、
-// 見つからないなら「この構成には居ない」と判断してよい（P16 と同じ方針）。
+// Short service wait avoids blocking HTTP threads when a node is absent.
 constexpr auto kServiceWait = std::chrono::milliseconds(200);
 constexpr auto kResponseWait = std::chrono::seconds(2);
-// 1 リクエストで受け付ける配列長。本文上限だけでは短時間に大量の
-// パラメータを積めるため、型変換の手前で切る。
+// Cap array size before type conversion.
 constexpr std::size_t kMaxArrayLength = 10000;
 
-/// rclcpp が内部で作る補助ノード。パラメータサービスはあっても、
-/// 画面の操作対象としては意味がなく、選ぶとサービス名の取り違えに見える
-/// エラーだけが増える。ノード一覧から外す。
+// Exclude internal rclcpp/ros2cli/launch helper nodes from UI listing.
 bool IsHelperNode(const std::string& name) {
   if (name.rfind("/_ros2cli_", 0) == 0 || name.rfind("/launch_ros_", 0) == 0) {
     return true;
@@ -52,7 +48,7 @@ ParamWorker::ParamWorker()
 ParamWorker::~ParamWorker() { Stop(); }
 
 void ParamWorker::Stop() {
-  // ModeWorker と同じ理由で、終了済みの context に cancel() を撃たない。
+  // Idempotent; see ModeWorker::Stop().
   if (!spinner_.joinable()) {
     return;
   }
@@ -84,12 +80,11 @@ bool ParamWorker::NormalizeNode(const std::string& node, std::string* out) {
   if (normalized == "/") {
     return false;
   }
-  // 先頭の '/' は完全名の印。以降の '/' は名前空間の区切りとしてだけ許す。
+  // Require leading '/' and reject "//" or trailing '/' to keep service names valid.
   bool previous_slash = false;
   for (std::size_t index = 1; index < normalized.size(); ++index) {
     const char value = normalized[index];
     if (value == '/') {
-      // "//" や末尾 "/" はサービス名の組み立てを壊すので受けない。
       if (previous_slash) {
         return false;
       }
@@ -344,7 +339,7 @@ std::string ParamWorker::List(const std::string& node,
   }
 
   auto request = std::make_shared<ListParameters::Request>();
-  // 0 は深さ制限なし。名前空間だけに絞ると FollowPath.* 等が欠ける。
+  // depth = 0 lists all nested parameters (e.g. FollowPath.*).
   request->depth = 0;
   auto future = clients->list->async_send_request(request);
   if (future.wait_for(kResponseWait) != std::future_status::ready) {
@@ -400,8 +395,7 @@ std::string ParamWorker::Set(const std::string& node, const std::string& name,
     return full + " のパラメータサービスが見つかりません";
   }
 
-  // 型はノードが持っている既存の定義に合わせる。UI から送られた型を信じると、
-  // double のつもりで integer を送ったときに静かに別の型へ変わる。
+  // Coerce JSON value to the node's existing parameter type.
   ParameterValue current;
   std::string error = GetOne(clients, name, &current);
   if (!error.empty()) {
@@ -433,7 +427,7 @@ std::string ParamWorker::Set(const std::string& node, const std::string& name,
     return reason.empty() ? "ノードが値を受け付けませんでした" : reason;
   }
 
-  // ノードによってはクランプ/正規化する。画面には実際の値を返す。
+  // Re-read to return the actual clamped/normalized value.
   ParameterValue applied;
   if (GetOne(clients, name, &applied).empty()) {
     *actual = ToJson(applied);

@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: MIT
-// ROS パラメータの一覧・編集。値の型はノードが持っている既存の定義に合わせる
-// (画面から型を決めない)。一覧は開いたときと「再読込」のときだけ引く: 10 Hz で
-// 回っている画面のポーリングに重い経路を足さない。
 'use strict';
 
 import { getJson, postJson } from './api.js';
@@ -25,8 +22,6 @@ function typeIsArray(type) {
   return type === 'byte_array' || type.endsWith('_array');
 }
 
-/// 送信する形に変換する。数字は数値、配列は JSON、bool は真偽値。
-/// ここで先に弾いて、サーバーの英語の型エラーだけを見せない。
 function readValue(param, input) {
   if (param.type === 'bool') {
     return input.value === 'true';
@@ -207,7 +202,6 @@ export function createParamPanel({
         event.preventDefault();
         submit();
       });
-      // 選択を変えただけでは送らない。何が送られるか見える状態を保つ。
       input.addEventListener('input', () => {
         if (rowEl.dataset.state !== '') rowEl.dataset.state = '';
       });
@@ -284,8 +278,7 @@ export function createParamPanel({
     if (nodeEl.options.length === 0) {
       loadNodes();
     } else {
-      // 前回開いたままの値は、外から ros2 param set されると古い。開くたびに
-      // 読み直して「見えている値 = ノードの値」を保つ。
+      // Reload on reopen in case parameters changed externally.
       if (selectedNode) nodeEl.value = selectedNode;
       loadParams();
     }
@@ -308,12 +301,10 @@ export function createParamPanel({
   });
   filterEl.addEventListener('input', applyFilter);
   formEl.addEventListener('submit', (event) => event.preventDefault());
-  // 背景クリックで閉じる。中身のクリックは target が dialog にならない。
   dialogEl.addEventListener('click', (event) => {
     if (event.target === dialogEl) close();
   });
-  // Esc はダイアログを閉じるだけにする。window 側の Esc は航行の停止なので、
-  // ここで伝播を止めて「設定を閉じたつもりがロボットが止まる」を避ける。
+  // Stop Escape here so it closes the dialog without triggering global cancel.
   dialogEl.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') event.stopPropagation();
   });

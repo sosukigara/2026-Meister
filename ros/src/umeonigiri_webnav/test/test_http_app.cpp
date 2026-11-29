@@ -1,8 +1,4 @@
 // SPDX-License-Identifier: MIT
-// MapListener は ROS グラフを要するので HTTP が触る口 (MapSource / NavSink) は
-// stub が満たす。地図は本物の MapCache、メタデータは本物の MetadataOf を使い、
-// ロジックを複製せず本物の経路を検証する。
-// /api/map の JSON 形状は app.js が依存しているので変えないこと。
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -63,8 +59,7 @@ std::vector<std::string> KeysOf(const json& object) {
   return keys;
 }
 
-/// 応答を値で持つ。httplib::Result は接続失敗で null になりうるので、test 側で
-/// ->status を直接読むと未定義動作になる。status == 0 は「応答が無い」。
+// Holds response by value; status == 0 indicates connection failure.
 struct Reply {
   int status = 0;
   std::string body;
@@ -83,7 +78,6 @@ Reply ToReply(const httplib::Result& result) {
   return Reply{result->status, result->body, result->headers};
 }
 
-/// ROS グラフ無しで MapSource を満たす。地図と crop は本物の MapCache に任せる。
 class StubMapSource : public MapSource {
  public:
   void SetGrid(Grid::ConstSharedPtr grid) { cache_.SetGrid(std::move(grid)); }
@@ -113,8 +107,6 @@ class StubNavSink : public NavSink {
   bool canceled = false;
 };
 
-/// この test の関心は地図の ETag 経路なので、認識モニターは空を返すだけにする
-/// (認識の経路は test_vision_routes.cpp が見る)。
 class StubVisionSource : public VisionSource {
  public:
   json Status() override { return json{{"monitor", true}, {"has_frame", false}}; }
@@ -122,8 +114,6 @@ class StubVisionSource : public VisionSource {
   void SetEnabled(bool) override {}
 };
 
-/// モード・保存地図の経路は「成功を返したか」と「失敗理由をそのまま出すか」が
-/// 要点なので、戻り値を差し替えられる stub にする。
 class StubModeSink : public ModeSink {
  public:
   std::string Mode() override { return mode; }
@@ -233,8 +223,6 @@ TEST(HttpAppConditionalGet, UnchangedMapYields304) {
 }
 
 TEST(HttpAppConditionalGet, EmittedTagIsRfcQuoted) {
-  // RFC 9110 8.8.3: entity-tag は引用符付き。引用符無しだと規格に準ずるクライアント
-  // (または tag を正規化する proxy) では 304 が成立しない。
   HttpServer server;
   server.source().SetGrid(MakeGrid());
 
@@ -248,7 +236,6 @@ TEST(HttpAppConditionalGet, EmittedTagIsRfcQuoted) {
 }
 
 TEST(HttpAppConditionalGet, RfcFormsAllMatch) {
-  // 強引用符 / weak / 混在リスト / 重複ヘッダ行 / 旧形式の未引用符。
   HttpServer server;
   server.source().SetGrid(MakeGrid());
   const Reply first = server.Get("/api/map.png");
@@ -270,7 +257,6 @@ TEST(HttpAppConditionalGet, RfcFormsAllMatch) {
 }
 
 TEST(HttpAppConditionalGet, StaleTagYieldsFullBody) {
-  // 不一致は 200 + 本文。「常に 304」にすると地図が白紙で固まる。
   HttpServer server;
   server.source().SetGrid(MakeGrid());
 
@@ -329,14 +315,12 @@ TEST(HttpAppConditionalGet, RepeatPollsStayNotModified) {
 }
 
 TEST(HttpAppConditionalGet, NoStoreIsGone) {
-  // no-store のままだとブラウザが If-None-Match を送らない。
   HttpServer server;
   server.source().SetGrid(MakeGrid());
   EXPECT_NE(server.Get("/api/map.png").Header("Cache-Control"), "no-store");
 }
 
 TEST(HttpAppConditionalGet, QueryStringStillRoutes) {
-  // ?t= 付きでも同じ route (旧 cache-buster との互換)。
   HttpServer server;
   server.source().SetGrid(MakeGrid());
   const Reply first = server.Get("/api/map.png?t=12345");
@@ -369,7 +353,6 @@ TEST(HttpAppMapJson, NoMapShape) {
   HttpServer server;
   const Reply response = server.Get("/api/map");
   ASSERT_EQ(response.status, 200);
-  // 波括弧の初期化子は macro 引数の区切りに見えるので丸括弧で包む。
   EXPECT_EQ(json::parse(response.body), (json{{"has_map", false}}));
 }
 
@@ -385,8 +368,6 @@ TEST(EtagMatchesUnit, StaleDoesNotMatch) {
 }
 
 TEST(EtagMatchesUnit, WeakMatchesStrong) {
-  // RFC 9110 13.1.2: If-None-Match は weak 比較。weakness marker は ABNF 由来で
-  // 大文字小文字を区別しない。
   EXPECT_TRUE(EtagMatches(std::string("W/") + kStrongTag, kStrongTag));
   EXPECT_TRUE(EtagMatches(std::string("w/") + kStrongTag, kStrongTag));
   EXPECT_TRUE(EtagMatches(std::string("  W/  ") + kStrongTag + "  ", kStrongTag));
@@ -403,7 +384,7 @@ TEST(EtagMatchesUnit, ListWithWhitespace) {
 }
 
 TEST(EtagMatchesUnit, LegacyUnquotedForm) {
-  // 引用符無しは旧サーバーが送っていた形。理由は http_app.cpp の EtagMatches。
+  // Unquoted legacy ETag format.
   const std::string raw = "923a0a5ea697ccb5";
   EXPECT_TRUE(EtagMatches(raw, kStrongTag));
   EXPECT_TRUE(EtagMatches("W/" + raw, kStrongTag));
@@ -447,7 +428,6 @@ TEST(HttpAppNavApi, SubmitValidWaypoints) {
   EXPECT_DOUBLE_EQ(server.sink().submitted[0].x, 1.5);
   EXPECT_DOUBLE_EQ(server.sink().submitted[0].y, -2.0);
   EXPECT_DOUBLE_EQ(server.sink().submitted[0].yaw, 0.5);
-  // 数値文字列は Python 版の float(value) と同じく受け、yaw 省略は 0 を向く。
   EXPECT_DOUBLE_EQ(server.sink().submitted[1].x, 3.0);
   EXPECT_DOUBLE_EQ(server.sink().submitted[1].y, 4.0);
   EXPECT_DOUBLE_EQ(server.sink().submitted[1].yaw, 0.0);
@@ -475,9 +455,6 @@ TEST(HttpAppNavApi, CancelRequestsCancellation) {
 }
 
 TEST(HttpAppNavApi, RejectsNonFiniteWaypoints) {
-  // NaN / 無限大をそのまま Nav2 に送ると controller の制御周期が inf になり、
-  // ゴールが失敗する（実測）。文字列経由でも std::stod が "nan" / "inf" を
-  // 数値として通すので、両方の入口で弾く。
   HttpServer server;
   for (const std::string body : {R"({"waypoints":[{"x":"nan","y":0}]})",
                                  R"({"waypoints":[{"x":"inf","y":0}]})",
@@ -494,7 +471,6 @@ TEST(HttpAppNavApi, RejectsNonFiniteWaypoints) {
 }
 
 TEST(HttpAppNavApi, RejectsPartiallyNumericStrings) {
-  // "1.5abc" を 1.5 として通すと、画面に出した値と実際に走る値がずれる。
   HttpServer server;
   for (const std::string body : {R"({"waypoints":[{"x":"1.5abc","y":0}]})",
                                  R"({"waypoints":[{"x":"1.5.2","y":0}]})",
@@ -506,7 +482,6 @@ TEST(HttpAppNavApi, RejectsPartiallyNumericStrings) {
 }
 
 TEST(HttpAppNavApi, KeepsAcceptingNumericStrings) {
-  // 旧クライアント互換（Python 版の float(value) と同じ受容）は維持する。
   HttpServer server;
   const Reply response = server.Post(
       "/api/nav", R"({"waypoints":[{"x":"1.5","y":"-2","yaw":"0.5"}]})");
@@ -518,14 +493,12 @@ TEST(HttpAppNavApi, KeepsAcceptingNumericStrings) {
 }
 
 TEST(HttpAppInitialPoseApi, RejectsNonFinitePose) {
-  // 初期姿勢も同じ ToDouble を通る。NaN が入ると AMCL の姿勢が壊れる。
   HttpServer server;
   for (const std::string body : {R"({"x":"nan","y":0})", R"({"x":0,"y":"inf"})",
                                  R"({"x":0,"y":0,"yaw":"nan"})"}) {
     const Reply response = server.Post("/api/initialpose", body);
     EXPECT_EQ(response.status, 400) << body;
   }
-  // 1 つも通していないので、AMCL へは姿勢が飛ばない。
   EXPECT_EQ(server.mode().pose, (std::array<double, 3>{0.0, 0.0, 0.0}));
 }
 
@@ -538,14 +511,11 @@ TEST(HttpAppStaticFiles, ServesExplicitAssetsAndRejectsTraversal) {
 
   EXPECT_EQ(server.Get("/app.js").status, 200);
   EXPECT_EQ(server.Get("/style.css").status, 200);
-  // webui_dir の外へ出る経路と、無いファイルは 404。
   EXPECT_EQ(server.Get("/nope.js").status, 404);
   EXPECT_EQ(server.Get("/../AGENTS.md").status, 404);
 }
 
-/// --symlink-install では share 配下の webui の各ファイルがソースツリーを指す
-/// シンボリックリンクになる。canonical 比較で外と判定すると /js/*.js が 404 になり、
-/// ES モジュールの import が全部落ちて画面が組み上がらない。
+// Verifies --symlink-install symlinks under webui_dir remain servable.
 TEST(HttpAppStaticFiles, FollowsSymlinkedAssetsUnderTheWebuiRoot) {
   namespace fs = std::filesystem;
   const fs::path sandbox =
@@ -589,7 +559,6 @@ TEST(HttpModeRoutes, ReportsCurrentMode) {
 }
 
 TEST(HttpModeRoutes, SwitchingBackToMappingIsAccepted) {
-  // 以前は 409 で「launch を再起動してください」を返していた。いまは双方向。
   HttpServer server;
   const auto reply = server.Post("/api/mode", R"({"mode":"mapping"})");
   ASSERT_EQ(reply.status, 200);
@@ -663,7 +632,6 @@ TEST(HttpMapRoutes, DeletesAMap) {
 
 TEST(HttpMapRoutes, RejectsTraversalInDelete) {
   HttpServer server;
-  // httplib がパスを正規化して route に一致しない場合もある。本質は「削除されない」こと。
   const auto reply = server.Delete("/api/maps/..%2Fetc");
   EXPECT_NE(reply.status, 200);
   EXPECT_TRUE(server.mode().deleted_name.empty());
@@ -690,7 +658,6 @@ TEST(HttpInitialPose, RequiresXAndY) {
 }
 
 TEST(HttpAppStaticFiles, RevalidatesWithEtag) {
-  // 同じ画面で 13 本の asset を取る。ETag が無いと再読み込みのたびに全部運ぶ。
   HttpServer server;
   const Reply first = server.Get("/app.js");
   ASSERT_EQ(first.status, 200);
@@ -705,7 +672,6 @@ TEST(HttpAppStaticFiles, RevalidatesWithEtag) {
 }
 
 TEST(HttpInitialPose, RejectsNonNumericWithoutFailing) {
-  // json::get<double> の例外はハンドラを抜けて 500 になっていた (実測)。
   HttpServer server;
   for (const std::string body : {R"({"x":"abc","y":2})", R"({"x":1,"y":"abc"})",
                                  R"({"x":{"v":1},"y":2})", R"({"x":null,"y":2})"}) {

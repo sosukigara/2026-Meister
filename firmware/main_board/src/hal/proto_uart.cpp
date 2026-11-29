@@ -11,7 +11,6 @@ namespace hal {
 namespace proto_uart {
 namespace {
 
-// UART0 (Serial) か UART2 (Serial2) かを MSTE_UART_BACKEND_USB0 で決める。
 HardwareSerial& port() {
 #if MSTE_UART_BACKEND_USB0
   return Serial;
@@ -24,10 +23,9 @@ HardwareSerial& port() {
 
 void begin() {
 #if MSTE_UART_BACKEND_USB0
-  // UART0 がプロトコル線になる。コンソール出力は MSTE_LOG で無効化されている。
   Serial.begin(MSTE_UART_BAUD);
 #else
-  Serial.begin(115200);  // コンソール（UART0）
+  Serial.begin(115200);
   Serial2.begin(MSTE_UART_BAUD, SERIAL_8N1, MSTE_UART_RX_PIN, MSTE_UART_TX_PIN);
 #endif
 }

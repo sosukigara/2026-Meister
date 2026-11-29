@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: MIT
-/// `map→odom` を publish してよいのは常に1ノードだけ（設計書 §6.4）。
-///
-/// nav2_lifecycle_manager は bond を張るため、切替のために deactivate すると
-/// 「サーバーが落ちた」と誤判定して自壊する。ここでは各ノードの
-/// `/change_state` を直接叩き、bond に依存しない。
+/// Single-owner map->odom switcher via direct /change_state calls (avoids nav2_lifecycle_manager bond tears).
 #include <chrono>
 #include <memory>
 #include <string>
@@ -21,11 +17,10 @@ using ChangeState = lifecycle_msgs::srv::ChangeState;
 using Trigger = std_srvs::srv::Trigger;
 using Transition = lifecycle_msgs::msg::Transition;
 
-/// map→odom の持ち主を決めるモード。
 enum class NavMode { kMapping, kLocalization };
 
 constexpr auto kServiceWait = std::chrono::seconds(3);
-// lifecycle 遷移は重い（SLAM の初期化など）。余裕を持たせる。
+// Lifecycle transitions (e.g. SLAM init) can take several seconds.
 constexpr auto kResponseWait = std::chrono::seconds(40);
 
 }  // namespace
@@ -40,7 +35,7 @@ class NavModeManager : public rclcpp::Node {
     mode_ = initial_mode_ == "localization" ? NavMode::kLocalization
                                             : NavMode::kMapping;
 
-    // サービスコールバックの中で応答を待つので、クライアントは別グループに置く。
+    // Separate callback group so service callback can await client responses.
     client_group_ = create_callback_group(rclcpp::CallbackGroupType::Reentrant);
     slam_client_ = MakeClient(slam_node_);
     map_server_client_ = MakeClient(map_server_node_);
@@ -53,8 +48,7 @@ class NavModeManager : public rclcpp::Node {
                std::shared_ptr<Trigger::Response> response) {
           SwitchMode(NavMode::kLocalization, response);
         });
-    // 逆方向。slam_toolbox を再 activate してもポーズグラフは保持されることを
-    // 実測済み (332x302 / 55233 cells が前後で一致) なので、地図を捨てずに戻せる。
+    // Reactivating slam_toolbox preserves its pose graph.
     mapping_service_ = create_service<Trigger>(
         "switch_to_mapping", [this](const std::shared_ptr<Trigger::Request>,
                                     std::shared_ptr<Trigger::Response> response) {
@@ -70,8 +64,7 @@ class NavModeManager : public rclcpp::Node {
         });
 
     PublishMode();
-    // 起動時のモードの持ち主だけを active にする。ノードが spin し始めてから
-    // 動かしたいので once-shot のタイマーで行う。
+    // Activate initial mode owner once executor starts spinning.
     startup_timer_ = create_wall_timer(std::chrono::seconds(2), [this] {
       startup_timer_->cancel();
       const bool ok = mode_ == NavMode::kMapping
@@ -91,11 +84,7 @@ class NavModeManager : public rclcpp::Node {
   }
 
   bool ApplyTransition(const rclcpp::Client<ChangeState>::SharedPtr& client, uint8_t transition) {
-    // この Node は MultiThreadedExecutor が回している。探索を進めようとして自分で
-    // spin_some(shared_from_this()) を呼ぶと、rclcpp は「既に executor に載っている」
-    // として std::runtime_error を投げ、モード管理ごと落ちる（起動直後に
-    // slam_toolbox がまだ configure されていないと必ずここへ入る。実測で再現）。
-    // 探索は他のスレッドが進めるので、ここは待つだけでよい。
+    // Do not call spin_some() here; MultiThreadedExecutor already spins this node.
     if (!client->wait_for_service(kServiceWait)) {
       RCLCPP_ERROR(get_logger(), "%s が見つかりません", client->get_service_name());
       return false;
@@ -116,13 +105,12 @@ class NavModeManager : public rclcpp::Node {
   }
 
   bool BringUp(const rclcpp::Client<ChangeState>::SharedPtr& client) {
-    // 既に active なら configure は失敗する。その場合は activate だけで足りる。
+    // Ignore configure failure if node is already configured.
     ApplyTransition(client, Transition::TRANSITION_CONFIGURE);
     return ApplyTransition(client, Transition::TRANSITION_ACTIVATE);
   }
 
-  /// target へ切り替える。旧 owner の deactivate が終わってから新 owner を
-  /// activate する（map→odom の publisher を 2 つにしない）。
+  /// Deactivate current owner before activating target to prevent dual map->odom publishers.
   void SwitchMode(NavMode target,
                   const std::shared_ptr<Trigger::Response>& response) {
     if (mode_ == target) {
@@ -132,7 +120,6 @@ class NavModeManager : public rclcpp::Node {
     }
 
     const bool to_localization = target == NavMode::kLocalization;
-    // 保存地図 → 地図生成 は slam_toolbox の再 activate で戻す。
     const char* const reason = to_localization
                                    ? "地図生成から保存地図ナビへ切り替えます"
                                    : "保存地図ナビから地図生成へ切り替えます（地図は引き継ぎます）";
@@ -161,12 +148,11 @@ class NavModeManager : public rclcpp::Node {
     response->message = reason;
   }
 
-  /// これから離れる側を止める。
   bool DeactivateCurrent(bool to_localization) {
     if (to_localization) {
       return ApplyTransition(slam_client_, Transition::TRANSITION_DEACTIVATE);
     }
-    // map_server と amcl は両方止める。片方だけ残ると map→odom が二重になる。
+    // Deactivate both map_server and amcl together.
     const bool map_ok = ApplyTransition(map_server_client_, Transition::TRANSITION_DEACTIVATE);
     const bool amcl_ok = ApplyTransition(amcl_client_, Transition::TRANSITION_DEACTIVATE);
     return map_ok && amcl_ok;
@@ -188,7 +174,6 @@ class NavModeManager : public rclcpp::Node {
     }
   }
 
-  /// 失敗時に元のモードへ戻す。
   bool ActivateCurrent(bool to_localization) {
     if (to_localization) {
       return ApplyTransition(slam_client_, Transition::TRANSITION_ACTIVATE);
@@ -221,7 +206,6 @@ class NavModeManager : public rclcpp::Node {
 int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
   auto node = std::make_shared<NavModeManager>();
-  // サービスコールバックがクライアント応答を待つ間も他スレッドで処理を進める。
   rclcpp::executors::MultiThreadedExecutor executor;
   executor.add_node(node);
   executor.spin();

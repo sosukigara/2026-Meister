@@ -1,11 +1,4 @@
-"""PCカメラとGazeboカメラを切り替えられる検出起動ランチャー。
-
-    ros2 launch umeonigiri_vision pc_vision.launch.py
-    ros2 launch umeonigiri_vision pc_vision.launch.py use_pc_camera:=true backend:=onnx
-
-backend:=npu（既定）は RK3588 の 3 NPU コア並列プールで YOLO を回す。
-どちらの実装も ./detections と ./detection_image を出すので、Web UI とアーム制御は共通。
-"""
+"""Launch file for vision detection with NPU (RKNN) or ONNX backend."""
 import os
 
 from ament_index_python.packages import get_package_share_directory
@@ -17,7 +10,6 @@ from launch_ros.actions import Node
 
 
 def default_rknn_model(share):
-    """高精度モデルから順に探索し、無ければ yolov8s / yolov8n へフォールバックする。"""
     candidates = (
         "yolo11m-zoo.rknn",
         "yolov8m-zoo.rknn",
@@ -37,8 +29,7 @@ def generate_launch_description():
     labels = os.path.join(share, "config", "coco_labels.txt")
     on_npu = conditions.LaunchConfigurationEquals("backend", "npu")
     on_onnx = conditions.LaunchConfigurationEquals("backend", "onnx")
-    # NPU 版は自前で /dev/video0 を開くため、ONNX 版かつ use_pc_camera:=true のときだけ
-    # pc_camera を起動し、V4L2 デバイス競合を防ぐ。
+    # NPU node opens /dev/video0 directly; only start pc_camera for ONNX to avoid V4L2 contention.
     camera_on = conditions.IfCondition(PythonExpression([
         "'", LaunchConfiguration("use_pc_camera"), "' == 'true' and '",
         LaunchConfiguration("backend"), "' == 'onnx'"

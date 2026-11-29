@@ -9,10 +9,7 @@
 namespace umeonigiri_vision {
 namespace {
 
-/// step と data の整合を見る。壊れた step でそのまま cv::Mat の view に
-/// すると、変換の失敗としてではなく未定義動作として落ちる。
-/// bytes_per_pixel は 1 ピクセルあたりのバイト数で、step との比較は
-/// 呼び出し側が幅と掛け合わせるので、ここでは掛け算しない。
+// Validate step and buffer size before constructing a cv::Mat view.
 void RequireLayout(const sensor_msgs::msg::Image& msg, size_t bytes_per_pixel) {
   const size_t min_step = msg.width * bytes_per_pixel;
   if (msg.width == 0 || msg.height == 0) {
@@ -98,8 +95,7 @@ cv::Mat BgrFromImageMsg(const sensor_msgs::msg::Image& msg) {
                    reinterpret_cast<float*>(raw), step)
         .clone();
   }
-  // 末尾一致のフォールバックは置かない。未知の encoding を「uint8 のまま」
-  // と読むとチャンネル数がズレ、画像が静かに壊れる。
+  // Reject unknown encodings instead of guessing channel layout.
   throw ImageConversionError("未対応のエンコーディング: " + enc);
 }
 
@@ -117,7 +113,7 @@ sensor_msgs::msg::Image ImageMsgFromBgr(const cv::Mat& bgr) {
   msg.step = row_bytes;
   const size_t total = static_cast<size_t>(row_bytes) * bgr.rows;
 
-  // 既に連続メモリであれば中間 cv::Mat contiguous の確保・コピーを省略して直接転送する
+  // Copy directly if contiguous to avoid intermediate buffer.
   if (bgr.isContinuous()) {
     msg.data.assign(bgr.ptr<uint8_t>(), bgr.ptr<uint8_t>() + total);
   } else {

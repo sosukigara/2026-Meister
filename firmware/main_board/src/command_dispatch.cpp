@@ -26,7 +26,7 @@ void CommandDispatch::feedRxByte(uint8_t byte) {
     case RxState::kWaitType: {
       const TypeId type = static_cast<TypeId>(byte);
       if (PayloadSize(type) == 0) {
-        rxState_ = RxState::kWaitHeader;  // 未知種別 → 再同期
+        rxState_ = RxState::kWaitHeader;
         return;
       }
       rxBuf_[1] = byte;
@@ -89,9 +89,8 @@ void CommandDispatch::onFrameComplete(const uint8_t* data, size_t len) {
       arm_.setGripperCommand(static_cast<GripperCommand>(FrameGetU8(frame, 0)));
       break;
 
-    // 駆動は foc drive 基板。CMD_MOTOR_VELOCITY は受理して捨てる
-    //（comm_check の下り手順が全種別送信を前提にしている）。
-    default:  // FB_STATE / FB_ERROR など上り方向は受信側では無視
+    // Drive velocity is handled by the FOC boards; accept and drop here for protocol compatibility.
+    default:
       break;
   }
 }

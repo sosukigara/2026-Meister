@@ -3,7 +3,7 @@ package com.meister.vision
 import kotlin.math.max
 import kotlin.math.min
 
-// PC 側 YoloPostprocess / Letterbox / NMS の移植。Android 非依存で単体テスト可能。
+// Ported from PC YoloPostprocess/Letterbox/NMS; pure Kotlin for unit testing.
 object YoloPostprocess {
     const val NUM_CLASSES = 80
     const val BBOX_COLS = 4
@@ -17,7 +17,7 @@ object YoloPostprocess {
         val newH: Int,
     )
 
-    // letterbox.cpp と同じ式。丸めは banker's rounding (Math.rint)。
+    // Matches letterbox.cpp (uses banker's rounding via Math.rint).
     fun letterboxMath(width: Int, height: Int, side: Int): LetterboxMath {
         require(width > 0 && height > 0 && side > 0)
         val ratio = min(side.toDouble() / height, side.toDouble() / width)
@@ -26,7 +26,7 @@ object YoloPostprocess {
         return LetterboxMath(ratio, (side - newW) / 2, (side - newH) / 2, newW, newH)
     }
 
-    // output: [84][gridCells]。bbox は side 座標、返却は元画像座標。
+    // output: [84][gridCells] in letterboxed space; returns original image pixel coords.
     fun postprocess(
         output: Array<FloatArray>,
         gridCells: Int,
@@ -38,7 +38,6 @@ object YoloPostprocess {
     ): List<Detection> {
         require(output.size == CHANNELS)
         require(output.all { it.size == gridCells })
-        // クラス表と定数の対応がずれると class_id が範囲外になる。増減は両方同時に。
         require(COCO_CLASSES.size == NUM_CLASSES)
         require(lb.ratio > 0.0)
 
@@ -71,7 +70,7 @@ object YoloPostprocess {
                 ),
             )
         }
-        // NMS はスコア降順で採用。その順がそのまま出力順 (C++ と同じ)。
+        // Sort descending by score before NMS (matches C++ output order).
         val order = candidates.indices.sortedByDescending { candidates[it].det.score }
         val kept = mutableListOf<Detection>()
         val suppressed = BooleanArray(candidates.size)

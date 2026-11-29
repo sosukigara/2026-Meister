@@ -9,14 +9,13 @@ import android.graphics.YuvImage
 import androidx.camera.core.ImageProxy
 import java.io.ByteArrayOutputStream
 
-// ImageProxy (YUV_420_888) → RGB Bitmap。回転も補正する。
 fun ImageProxy.toRgbBitmap(): Bitmap {
     val yuvImage = toYuvImage()
     val out = ByteArrayOutputStream()
-    // 品質100は遅い。骨格推論に差が出ない80に下げる (25fps寄せ)。
+    // Quality 80 instead of 100 for faster compression without hurting landmark accuracy.
     yuvImage.compressToJpeg(Rect(0, 0, width, height), 80, out)
     val bytes = out.toByteArray()
-    // 壊れたフレームで null が返る。呼び出し側が catch して 1 フレーム捨てる。
+    // Returns null on corrupt frames; caller drops the frame.
     val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         ?: throw IllegalStateException("jpeg decode failed")
     val rotation = imageInfo.rotationDegrees
@@ -25,7 +24,7 @@ fun ImageProxy.toRgbBitmap(): Bitmap {
     return Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
 }
 
-// rowStride / pixelStride が詰まっていない端末もあるため 1px ずつ詰める。
+// Pack pixel-by-pixel because rowStride/pixelStride may not be tightly packed.
 private fun ImageProxy.toYuvImage(): YuvImage {
     val yPlane = planes[0]
     val uPlane = planes[1]

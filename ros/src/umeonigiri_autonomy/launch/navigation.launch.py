@@ -18,7 +18,7 @@ def generate_launch_description():
 
     use_sim_time = LaunchConfiguration('use_sim_time', default='true')
     map_yaml = LaunchConfiguration('map', default=default_map)
-    # 制御器は比較のために切り替えられる。既定は RPP（設計 D-4 のベースライン）。
+    # Controller selection (default: RPP).
     controller = LaunchConfiguration('controller', default='rpp')
     use_rpp = IfCondition(PythonExpression(["'", controller, "' == 'rpp'"]))
     use_mppi = IfCondition(PythonExpression(["'", controller, "' == 'mppi'"]))
@@ -43,7 +43,7 @@ def generate_launch_description():
         params = [nav2_params_file] + ([overlay] if overlay else [])
         remappings = []
         if context.launch_configurations.get('use_smoother_path', 'false') == 'true':
-            # Jazzy の smoother は cmd_vel を購読し cmd_vel_smoothed を出す。
+            # Jazzy velocity_smoother subscribes to cmd_vel and publishes cmd_vel_smoothed.
             remappings = [('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel')]
         return [Node(package='nav2_velocity_smoother',
                      executable='velocity_smoother',
@@ -51,8 +51,7 @@ def generate_launch_description():
                      parameters=params, remappings=remappings)]
 
     nav2_nodes = [
-        # 同名ノードを条件で切り替える。lifecycle_manager は名前で管理するので
-        # 有効な方だけが管理対象になる。
+        # Mutually exclusive nodes sharing the same name so lifecycle_manager manages the active one.
         OpaqueFunction(function=rpp_controller),
         OpaqueFunction(function=mppi_controller),
         Node(package='nav2_planner', executable='planner_server',
@@ -73,7 +72,7 @@ def generate_launch_description():
                                     'behavior_server', 'bt_navigator',
                                     'velocity_smoother', 'map_saver']}])
 
-    # ---- 保存地図での自己位置推定。起動時は inactive で待たせる ----
+    # Saved-map localization (starts inactive until mode switch)
     map_server = LifecycleNode(
         package='nav2_map_server', executable='map_server', name='map_server',
         namespace='', output='screen',
@@ -84,14 +83,13 @@ def generate_launch_description():
         package='nav2_amcl', executable='amcl', name='amcl', namespace='', output='screen',
         parameters=[nav2_params_file, {'use_sim_time': use_sim_time}])
 
-    # 地図の保存は map_saver のサービス経由でしか行わない。
     map_saver = LifecycleNode(
         package='nav2_map_server', executable='map_saver_server', name='map_saver',
         namespace='', output='screen',
         parameters=[{'use_sim_time': use_sim_time, 'save_map_timeout': 30.0,
                      'map_subscribe_transient_local': True}])
 
-    # map→odom を publish してよいのは常に1つ。切替はこのノードだけが行う。
+    # Single-owner map->odom switcher.
     nav_mode_manager = Node(
         package='umeonigiri_autonomy', executable='nav_mode_manager',
         name='nav_mode_manager', output='screen',

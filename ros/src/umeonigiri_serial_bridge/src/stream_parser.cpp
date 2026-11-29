@@ -36,7 +36,7 @@ void StreamFrameParser::Feed(const uint8_t* data, std::size_t len,
 
     const auto type = static_cast<proto::TypeId>(buf_[head_ + 1]);
     if (proto::PayloadSize(type) == 0) {
-      // 未知種別。ヘッダ 1 バイトだけ進めて次のヘッダを探し直す。
+      // Unknown frame type: advance 1 byte and resync.
       ++head_;
       continue;
     }
@@ -53,7 +53,7 @@ void StreamFrameParser::Feed(const uint8_t* data, std::size_t len,
       head_ += frame_size;
       out->push_back(frame);
     } else {
-      // チェックサム不一致時も全フレーム分進める（旧実装互換）
+      // Advance past corrupt frame on checksum mismatch.
       head_ += frame_size;
     }
   }

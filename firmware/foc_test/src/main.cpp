@@ -10,38 +10,23 @@ constexpr int kCsA = 35, kCsB = 34;
 constexpr int kI2cBus = 1, kSda = 23, kScl = 5;
 constexpr int kI2cHz = 400000;
 constexpr uint8_t kAs5600Addr = 0x36, kConfReg = 0x07, kConfFast = 0x03;
-constexpr int kPolePairs = 20;  // 36N40P; count magnets (/2) to confirm.
+constexpr int kPolePairs = 20;  // 36N40P
 constexpr int kVinPin = 13;
-constexpr float kVinRatio = 8.5f, kVinGateV = 10.0f;  // reasoned pick, not measured.
-constexpr float kOpenV = 0.3f, kAlignV = 0.3f;  // fixed: 2.13 A measured on
-                                                // 2026-11-09 (path 0.14 ohm).
+constexpr float kVinRatio = 8.5f, kVinGateV = 10.0f;  // TODO: verify divider ratio on hardware
+constexpr float kOpenV = 0.3f, kAlignV = 0.3f;
 constexpr float kCurLimA = 1.0f;
-// L hard cap. The board is rated 12 A total / 6 A per motor, and the 10 mohm shunt with
-// gain 50 puts ADC full scale at 6.6 A: 5 A is 83% of the motor rating and 76% of what the
-// sense path can still resolve. I2R at 5 A is ~3.5 W on the measured 0.14 ohm path, so the
-// winding is not what stops us here.
-constexpr float kCurMaxA = 5.0f;
-constexpr float kClVlimV = 12.0f;  // closed-loop ceiling: the FOC current loop
-                                   // (not this) bounds torque. The rail caps the
-                                   // speed, and above ~87 rad/s it is exhausted.
-constexpr float kVelMaxRps = 14.0f;  // measured 2026-11-09: ~830 rpm (13.8 rps)
-                                     // is the no-load plateau on the 12 V rail;
-                                     // 16 and 18 rps commands both sat at ~87 rad/s.
+constexpr float kCurMaxA = 5.0f;   // 83% of 6 A/ch rating; ADC full scale is 6.6 A
+constexpr float kClVlimV = 12.0f;
+constexpr float kVelMaxRps = 14.0f;  // ~13.8 rps no-load plateau on 12 V rail
 constexpr float kOcOlA = 4.0f;
 constexpr uint32_t kOcOlMs = 500;
-// Must sit above the 5 A command plus switching ripple, and below the 6.47 A full-scale
-// guard: 6 A is exactly the board's per-motor rating, so this trips at the rating, not past it.
 constexpr float kOcClA = 6.0f;
 constexpr uint32_t kOcClMs = 200;
-constexpr float kAdcSatA = 6.47f;  // 0.98 * 6.6 A full scale: unmeasurable = fault.
-// A switching transient hits both shunts at once, so one railed sample proves
-// nothing. The guard has to see the reading persist before it declares the
-// current sense unreadable; 10 ms is far shorter than any real overcurrent the
-// 6 A/200 ms trip would miss.
-constexpr uint32_t kAdcSatMs = 10;
+constexpr float kAdcSatA = 6.47f;  // 0.98 * 6.6 A full scale
+constexpr uint32_t kAdcSatMs = 10;  // debounce single-sample switching transients
 constexpr uint32_t kRunMs = 10000, kCoolMs = 10000;
 constexpr uint32_t kSpdMs = 500;
-constexpr float kRampRps2 = 30.0f;  // TODO(bench): raise if spin-up feels sluggish.
+constexpr float kRampRps2 = 30.0f;  // TODO: raise if spin-up feels sluggish
 constexpr uint32_t kHealthMs = 100;
 constexpr float kVinRunV = 9.0f;
 constexpr uint32_t kVinRunMs = 500;
@@ -55,7 +40,7 @@ BLDCMotor motor(cfg::kPolePairs);
 
 namespace st {
 bool sensor_ok = false;
-bool ready = false;  // true once initFOC has succeeded with a sensor.
+bool ready = false;
 bool running = false;
 uint32_t t0ms = 0;
 uint32_t cool_until_ms = 0;
@@ -73,7 +58,7 @@ float user_current_limit = cfg::kCurLimA;
 }  // namespace st
 
 bool sensorAlive() {
-  // Bare ACK ping: no register pointer change, so it never disturbs the angle reads.
+  // Bare ACK ping avoids disturbing the AS5600 angle register pointer.
   i2c.beginTransmission(cfg::kAs5600Addr);
   return i2c.endTransmission(true) == 0;
 }
@@ -97,7 +82,7 @@ bool as5600FastMode() {
 float phaseMax(const PhaseCurrent_s& c) {
   const float ia = c.a >= 0.0f ? c.a : -c.a;
   const float ib = c.b >= 0.0f ? c.b : -c.b;
-  const float icv = c.a + c.b;  // ic is not wired; ia+ib+ic=0 recovers it.
+  const float icv = c.a + c.b;  // ic is not wired; recover from ia+ib+ic=0
   const float ic = icv >= 0.0f ? icv : -icv;
   const float m = ia > ib ? ia : ib;
   return ic > m ? ic : m;
@@ -124,9 +109,7 @@ bool motionAllowed() {
 }
 
 bool align(const __FlashStringHelper* tag) {
-  // initFOC() only re-runs the alignment when both fields are unset; without
-  // this a second C would silently reuse the previous result (SimpleFOC logs
-  // "Skip offset calib." in that case).
+  // Clear both fields so initFOC() does not skip alignment.
   motor.zero_electric_angle = NOT_SET;
   motor.sensor_direction = static_cast<int>(NOT_SET);
   motor.enable();
@@ -136,17 +119,12 @@ bool align(const __FlashStringHelper* tag) {
   Serial.print(tag);
   Serial.print(' ');
   Serial.println(motor.zero_electric_angle, 4);
-  // A failed initFOC still yields a zero-angle float, so without this line a
-  // broken alignment is indistinguishable from a good one until W is refused.
   if (!ok) Serial.println(F("#CAL_FAIL initFOC failed, closed loop stays gated"));
   return ok;
 }
 
 void currentProbe() {
-  // Mirrors the stimulus InlineCurrentSense::driverAlign() applies one phase at
-  // a time at the align voltage, so these numbers explain its PASS/FAIL directly
-  // instead of guessing at the shunt, the amp or the phase wiring. With all three
-  // phases connected the driven phase must read ~2x the returning phase.
+  // Mirrors driverAlign() single-phase excitation; driven phase should read ~2x return phase.
   motor.enable();
   delay(50);
   const PhaseCurrent_s z = cs.getPhaseCurrents();
@@ -183,7 +161,7 @@ void poll() {
   const uint32_t now = millis();
   const bool openloop = motor.controller == MotionControlType::velocity_openloop;
   if (!st::running) {
-    motor.loopFOC();  // keeps shaft_velocity fresh for telemetry while idle.
+    motor.loopFOC();  // keep shaft_velocity fresh while idle
     return;
   }
   if (now - st::t0ms > cfg::kRunMs) {
@@ -195,10 +173,6 @@ void poll() {
   const PhaseCurrent_s cur = cs.getPhaseCurrents();
   const float imag = phaseMax(cur);
   if (imag >= cfg::kAdcSatA) {
-    // Unmeasurable current: the controller is flying blind (shunt/gain/wiring).
-    // One railed sample is a switching transient, so wait for it to persist and
-    // print the sample that tripped: the numbers are the only way to tell the
-    // two apart after the fact.
     if (!st::sat) {
       st::sat = true;
       st::sat_since_ms = now;
@@ -226,8 +200,6 @@ void poll() {
   } else {
     st::over = false;
   }
-  // While spinning, a dead sensor (frozen angle) or a sagging supply is as
-  // dangerous as an overcurrent: check both at 10 Hz, stop on persistence.
   if (now - st::last_health_ms > cfg::kHealthMs) {
     st::last_health_ms = now;
     if (vinV() < cfg::kVinRunV) {
@@ -273,7 +245,7 @@ void onLine(const String& line) {
   const float arg = line.substring(1).toFloat();
   if (cmd == 'S') {
     if (motor.controller == MotionControlType::velocity_openloop && motor.enabled) {
-      st::cool_until_ms = millis() + cfg::kCoolMs;  // open-loop duty never >50%.
+      st::cool_until_ms = millis() + cfg::kCoolMs;
     }
     stop(F("#STOP"));
     return;
@@ -284,7 +256,6 @@ void onLine(const String& line) {
     Serial.print(F("L [amps] current ceiling 0.1-"));
     Serial.print(cfg::kCurMaxA, 1);
     Serial.println(F(" A (default 1.0)"));
-    // Printed from the constant so the help cannot drift from the clamp.
     Serial.print(F("W <rps> closed-loop velocity, needs C, max "));
     Serial.print(cfg::kVelMaxRps, 0);
     Serial.println(F(" rps"));
@@ -299,9 +270,7 @@ void onLine(const String& line) {
     if (amps > cfg::kCurMaxA) amps = cfg::kCurMaxA;
     st::user_current_limit = amps;
     if (st::running && motor.controller == MotionControlType::velocity) {
-      // In velocity mode the I_q ceiling is PID_velocity.limit, not current_limit: init()
-      // baked it once from current_limit, so writing current_limit alone leaves the loop
-      // clamped at the boot value and `L` appears to do nothing under load.
+      // PID_velocity.limit is the active Iq ceiling in velocity mode.
       motor.current_limit = amps;
       motor.PID_velocity.limit = amps;
     }
@@ -367,20 +336,18 @@ void onLine(const String& line) {
         Serial.println(F("#ERR stop first (S)"));
         return;
       }
-      st::target = rps * _2PI;  // retarget only: the 10 s cap keeps running.
+      st::target = rps * _2PI;
       Serial.println(F("#VELOCITY retarget"));
       return;
     }
     motor.controller = MotionControlType::velocity;
     motor.current_limit = st::user_current_limit;
-    motor.PID_velocity.limit = st::user_current_limit;  // the I_q ceiling in velocity mode
+    motor.PID_velocity.limit = st::user_current_limit;
     motor.voltage_limit = cfg::kClVlimV;
     st::target = rps * _2PI;
     st::t0ms = millis();
     st::running = true;
     motor.enable();
-    // Report the ceiling the velocity loop will actually use: `L` is only a request until
-    // this line proves it reached PID_velocity.limit.
     Serial.print(F("#VELOCITY go Iq_limit "));
     Serial.println(motor.PID_velocity.limit, 2);
     return;
@@ -390,17 +357,12 @@ void onLine(const String& line) {
 
 void setup() {
   Serial.begin(115200);
-  Serial.setTimeout(20);  // Arduino default 1000 ms would stall loop() a full second.
+  Serial.setTimeout(20);
 #ifdef FOC_TEST_MONITOR
-  // SimpleFOC only reports why initFOC() failed through monitor_port. Build with
-  // PLATFORMIO_BUILD_FLAGS="-DFOC_TEST_MONITOR=1" when C fails silently: the
-  // MOT: trace separates a weak-align stall from a bad direction/PP/current-sense
-  // result, and this firmware otherwise prints no diagnostic for it.
   motor.useMonitoring(Serial);
 #endif
   i2c.begin(cfg::kSda, cfg::kScl, cfg::kI2cHz);
-  // Fast mode must land before the first sensor read. A NACK is the
-  // sensor-absent signal: closed loop stays gated, open loop still works.
+  // Fast mode must be set before first sensor read; NACK gates closed loop.
   st::sensor_ok = as5600FastMode();
   sensor.init(&i2c);
   if (st::sensor_ok) motor.linkSensor(&sensor);
@@ -417,7 +379,7 @@ void setup() {
   motor.velocity_limit = cfg::kVelMaxRps * _2PI;
   motor.voltage_limit = cfg::kClVlimV;
   motor.voltage_sensor_align = cfg::kAlignV;
-  motor.PID_current_q.P = 1.0f;  // TODO(bench): tune on LA8308.
+  motor.PID_current_q.P = 1.0f;  // TODO: tune on LA8308
   motor.PID_current_q.I = 500.0f;
   motor.PID_current_d.P = 1.0f;
   motor.PID_current_d.I = 500.0f;
@@ -425,7 +387,7 @@ void setup() {
   motor.LPF_current_d.Tf = 0.002f;
   motor.PID_velocity.P = 0.2f;
   motor.PID_velocity.I = 2.0f;
-  motor.PID_velocity.output_ramp = cfg::kRampRps2;  // no torque step on W jumps.
+  motor.PID_velocity.output_ramp = cfg::kRampRps2;
   motor.P_angle.P = 8.0f;
 
   Serial.print(F("#TEST foc_test_m1 VIN "));

@@ -1,112 +1,96 @@
-# 実カメラ入力で 30Hz 検出を出す（2026-11-26 / RK3588）
+# Achieving 30Hz Detection with Physical Camera Input (2026-11-26 / RK3588)
 
-## 結論
+## Conclusion
 
-この機体の USB カメラは **実画像 25 枚/秒** が物理上限だった。推論は
-18.7〜28.5 ms（≈35〜53 fps）で余力があるため、C++ ノードに
-**固定 30Hz の配信スケジューラ**を追加し、最新フレームを再利用して
-`/detections` を 30Hz 近傍で出すようにした。
+The USB camera on this machine had a physical ceiling of **25 real frames/s**. Because inference takes 18.7-28.5 ms (~35-53 fps) and has headroom, we added a **fixed 30Hz publish scheduler** to the C++ node that reuses the latest frame to publish `/detections` near 30Hz.
 
-**「30fps」は検出結果の配信レートであって、31 枚/秒の新しい画像が
-来ているわけではない**。25 枚/秒の実入力に対し約 5 回/秒は直前のフレームを
-再推論している。これはドキュメント上の制約として明示する。
+**"30fps" is the publish rate of detection results, not 31 new frames per second from the camera.**
+Against 25 real input frames/s, roughly 5 times/s it re-runs inference on the previous frame. This is explicitly documented as a constraint.
 
-## カメラが 25fps である証拠
+## Evidence That the Camera Is 25fps
 
-USB デバイス: `1b71:0057 Fushicai USB2.0 Camera`（`/dev/video0`、
-UVC / USB2 480M）。対応フォーマットは **YUYV のみ**（MJPEG 無し）。
+USB device: `1b71:0057 Fushicai USB2.0 Camera` (`/dev/video0`, UVC / USB2 480M). Only **YUYV** format is supported (no MJPEG).
 
-| 方法 | 要求 | 実測 |
+| Method | Requested | Measured |
 |---|---|---|
-| `v4l2-ctl --set-parm=30 --stream-mmap --stream-count=750` | 30 fps | ストリーム中表示 **25.01 fps**、750 フレームに 30.71 秒（≈24.4 fps） |
+| `v4l2-ctl --set-parm=30 --stream-mmap --stream-count=750` | 30 fps | Stream reports **25.01 fps**; 750 frames took 30.71 s (~24.4 fps) |
 | `ffmpeg -f v4l2 -framerate 30 -video_size 640x480 -t 20` | 30 fps | `frame= 500`, `time=19.96`, **fps=25** |
-| ROS `yolo_grasp_node`（`output_fps:=0`） | カメラ同期 | `/detections` **25.004 Hz** |
-| 320x240 / 640x360 で同じく V4L2 直接計測 | 30 fps | どちらも **24.99 fps** |
-| `--set-parm=60` | 30 に丸められる | 300 フレーム 12.76 秒（≈23.5 fps）、改善せず |
+| ROS `yolo_grasp_node` (`output_fps:=0`) | Camera-synced | `/detections` **25.004 Hz** |
+| Direct V4L2 measurement at 320x240 / 640x360 | 30 fps | Both **24.99 fps** |
+| `--set-parm=60` | Clamped to 30 | 300 frames in 12.76 s (~23.5 fps), no improvement |
 
-ドライバは `Frames per second: 30.000 (30/1)` と要求値を返すが、
-実際のストリームは 25 枚/秒。なぜ 30 でなく 25 になるかは ★要確認★
-（カメラ側クロックまたは UVC の帯域設定）。ソフト側のバッファ数
-（1/2/3）と解像度を変えても変わらないことを実測で確認したので、
-それらの実験パラメータはコードに残していない。
+The driver reports the requested `Frames per second: 30.000 (30/1)`, but the actual stream is 25 frames/s. Why it runs at 25 instead of 30 **Needs Verification** (camera-side clock or UVC bandwidth configuration). Because measurements confirmed that changing software buffer count (1/2/3) or resolution made no difference, those experimental parameters were not left in the code.
 
-## 実装（C++）
+## Implementation (C++)
 
 `ros/src/umeonigiri_vision/src/yolo_grasp_node.cpp`:
 
-- 新パラメータ `output_fps`（double, 既定 `0.0`）。`0` は従来どおり
-  カメラ取得に同期した配信。`30.0` を指定すると専用スレッドが
-  一定周期で最新フレームを配信する。
-- 取得スレッドは最新フレームを差し替えるだけになり、配信と分離した。
-- `detection_image` / `grasp_image` は購読者がいるときだけ描画する
-  （既存のトピック入力経路と同じ。640x480 の描画を毎回しない）。
-- 既存の `detection_fps` ゲートはシミュレーション用で、ここでは 0 のまま。
+- New parameter `output_fps` (double, default `0.0`). `0` preserves the existing camera-synced publishing. Setting `30.0` causes a dedicated thread to publish on the latest frame at a fixed interval.
+- The capture thread now only swaps in the latest frame, decoupled from publishing.
+- `detection_image` / `grasp_image` are rendered only when subscribers are present (same as the existing topic input path; avoids rendering 640x480 every frame).
+- The existing `detection_fps` gate is for simulation and remains `0` here.
 
-起動引数:
+Launch arguments:
 
 ```bash
-# 直接起動（モデルとラベルは install 側の既存パス）
+# Direct launch (model and labels use existing install paths)
 ros2 run umeonigiri_vision yolo_grasp_node --ros-args \
   -p device:=/dev/video0 -p output_fps:=30.0 -p conf:=0.35
 
-# 実機 launch（pc_vision 経由。既定 30Hz、0 でカメラ同期に戻せる）
+# Physical robot launch (via pc_vision; default 30Hz, set 0 to revert to camera-synced)
 ros2 launch umeonigiri_autonomy real_robot.launch.py vision_backend:=npu
 ```
 
-## 実測（output_fps=30.0）
+## Measurements (`output_fps=30.0`)
 
-| 項目 | 値 |
+| Item | Value |
 |---|---|
-| `/detections` 20〜30 秒 | **29.50 Hz**（30 秒連続、window 841） |
-| 最大配信間隔 | **0.035 秒**（最終計測。描画ゲート前は 0.090〜0.125 秒） |
-| 推論 time | 18.7〜28.5 ms / フレーム |
-| 実入力フレーム | 25 枚/秒（上記） |
-| ビルド / テスト | `./build.sh` 成功、118 tests 0 failures |
+| `/detections` 20-30s | **29.50 Hz** (30s continuous, window 841) |
+| Max publish interval | **0.035 s** (final measurement; 0.090-0.125 s before render gating) |
+| Inference time | 18.7-28.5 ms / frame |
+| Real input frames | 25 frames/s (above) |
+| Build / test | `./build.sh` succeeded, 118 tests 0 failures |
 
-before / after（同じ `ros2 topic hz /detections`）:
-`output_fps:=0` で **25.004 Hz** → `output_fps:=30.0` で **29.50 Hz**。
-平均が 30 を少し下回るのはスケジューラが 1ms 刻みで判定するためで、
-周期自体は 33ms（最大間隔 35ms）に収まっている。
+Before / after (same `ros2 topic hz /detections`):
+`output_fps:=0` gave **25.004 Hz** -> `output_fps:=30.0` gives **29.50 Hz**.
+The average is slightly below 30 because the scheduler checks at 1ms granularity, while the period itself stays within 33ms (max interval 35ms).
 
-## 試行と失敗
+## Attempts and Failures
 
-| 試行 | 結果 |
+| Attempt | Result |
 |---|---|
-| バッファ数 1 → 2 → 3 | 25Hz のまま。理由: カメラ側が律速（実測で切り分け） |
-| 640x480 → 320x240 | 25Hz のまま（推論は 22〜27ms に改善したが入力が律速） |
-| 最初の 30Hz スレッド実装 | `has_frame_` を推論スレッドが消費するため配信が 0.41 Hz に落ちた。初回フレーム到着だけ待ち、以降は `latest_` の有無で判定するよう修正 |
-| 毎回 640x480 を描画 | 最大間隔 0.125 s。購読者が居るときだけ描画にして 0.090 s に改善 |
+| Buffer count 1 -> 2 -> 3 | Stayed at 25Hz. Reason: camera-side bottleneck (isolated by measurement) |
+| 640x480 -> 320x240 | Stayed at 25Hz (inference improved to 22-27ms, but input was the bottleneck) |
+| Initial 30Hz thread implementation | Inference thread consumed `has_frame_`, dropping publish rate to 0.41 Hz. Fixed to wait only for the first frame and check `latest_` presence thereafter |
+| Render 640x480 every frame | Max interval 0.125 s. Gating rendering on subscriber presence improved it to 0.090 s |
 
-## 未検証
+## Unverified
 
-- 実機の手先カメラ（型番・マウント・`/dev/video0` の割当て）は ★要確認★。
-  ここで使ったのは汎用 PC カメラである。
-- 30Hz 配信がアーム制御側で問題ないか（重複フレームの扱い）は ✗ Unverified。
-- INT8 量子化の score 0.5 張り付きは従来どおり残る。
+- Physical arm camera (model, mount, `/dev/video0` assignment) **Needs Verification**.
+  A generic PC camera was used here.
+- Whether 30Hz publishing causes any issues on the arm control side (handling duplicate frames) is **Unverified**.
+- Score pinning at 0.5 under INT8 quantization remains as before.
 
-## 25Hz 固定と Web UI レートの安定化（2026-11-26 夜）
+## Fixed 25Hz and Web UI Rate Stabilization (2026-11-26 Night)
 
-要求が「30Hz に見せかける」ではなく「実カメラの 25Hz に張り付ける」に
-変わったため、既定を 25Hz に戻した。あわせて Web UI の表示レートが
-5〜20Hz で揺れていた問題を C++ 側で直した。
+Because the requirement changed from "emulate 30Hz" to "lock to the physical camera's 25Hz," the default was reverted to 25Hz. At the same time, we fixed a C++-side issue where the Web UI display rate fluctuated between 5 and 20Hz.
 
-| 変更 | 根拠 |
+| Change | Basis |
 |---|---|
-| `output_fps` 既定を 25.0 に（`pc_vision.launch.py` / `real_robot.launch.py`） | 実入力が 25 枚/秒。フレーム再利用による疑似 30Hz をやめる |
-| 表示用画像を `annotated_width=320`（既定 320、0 で元解像度）に縮小 | 640x480 の 921KB を best_effort で流すと DDS のフラグメントロスで Web UI の購読が 200〜1500ms 止まった。実測でエンコード自体は 2〜6ms しかかからず、ボトルネックは転送 |
-| `VisionCache` の fps 窓を「直近 20 枚」から「直近 2 秒」に変更 | 枚数窓では到達が止まったとき古いサンプルが残り、表示が揺れる |
-| Web UI Subscriber の QoS は best_effort を維持 | reliable に変更すると 921KB 画像の ACK 待ちで publisher が止まり 9Hz / 24 秒 stale に悪化（実測）。revert 済み |
+| Set `output_fps` default to 25.0 (`pc_vision.launch.py` / `real_robot.launch.py`) | Real input is 25 frames/s; stop pseudo-30Hz via frame reuse |
+| Downscale display image to `annotated_width=320` (default 320; 0 for original resolution) | Sending 921KB at 640x480 over `best_effort` caused DDS fragment loss, stalling Web UI subscription for 200-1500ms. Measurements showed encoding itself took only 2-6ms; transport was the bottleneck |
+| Change `VisionCache` fps window from "last 20 frames" to "last 2 seconds" | With a frame-count window, stale samples remained when arrivals paused, causing the display to jitter |
+| Keep Web UI Subscriber QoS as `best_effort` | Switching to `reliable` stalled the publisher waiting for ACKs on 921KB images, degrading to 9Hz / 24s stale (measured); reverted |
 
-最終実測（20 秒、ブラウザの認識モニターを開いた状態）:
+Final measurement (20s, with browser recognition monitor open):
 
-| 項目 | 値 |
+| Item | Value |
 |---|---|
-| `/detections` | **24.731 Hz**（max 間隔 42ms） |
-| `/detection_image` | **24.730 Hz**（max 間隔 44ms） |
-| Web UI `/api/vision` の fps | **24.6〜24.8**（20 回連続、frame_age 43ms 以下） |
-| 表示解像度 | 320x240 |
-| ビルド / テスト | 成功、233 tests 0 failures |
+| `/detections` | **24.731 Hz** (max interval 42ms) |
+| `/detection_image` | **24.730 Hz** (max interval 44ms) |
+| Web UI `/api/vision` fps | **24.6-24.8** (20 consecutive checks, `frame_age` <= 43ms) |
+| Display resolution | 320x240 |
+| Build / test | Succeeded, 233 tests 0 failures |
 
-一時的に入れたエンコード時間ログは最終コードから削除済み。
-`annotated_width=0` にすれば元の 640x480 に戻るが、その場合は上記の
-DDS フラグメントロスが再発する（トレードオフを明示）。
+Temporary encoding-time logging was removed from the final code.
+Setting `annotated_width=0` restores the original 640x480 resolution, but reintroduces the DDS fragment loss noted above (trade-off explicitly documented).

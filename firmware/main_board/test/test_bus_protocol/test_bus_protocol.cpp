@@ -1,13 +1,3 @@
-/*
- * test_bus_protocol.cpp — STS/SCS バス codec のホスト側ユニットテスト（Unity）
- *
- * 実行: `pio test -e native`（firmware/main_board/ ディレクトリ内で）
- *
- * 期待バイト列は Feetech 公式 Python SDK `feetech-servo-sdk` 1.0.0 を
- * 実際に走らせて採った golden。手で算出した値ではない。
- * WRITE には length バイトが無い点、length フィールドは
- * instruction + parameters + checksum の点数である点に注意。
- */
 #include <unity.h>
 
 #include <string.h>
@@ -22,7 +12,7 @@ using meister::feetech::Endianness;
 
 namespace {
 
-// 応答の golden（チェックサムを含む実バイト列）
+// Golden status packets captured from feetech-servo-sdk 1.0.0.
 const uint8_t kStatusA[7] = {0xFF, 0xFF, 0x05, 0x03, 0x08, 0x5A, 0x95};
 const uint8_t kStatusB[6] = {0xFF, 0xFF, 0x06, 0x02, 0x00, 0xF7};
 
@@ -52,7 +42,6 @@ void test_read_packet_layout(void) {
 void test_write_packet_layout(void) {
   uint8_t buf[250];
 
-  // 1 バイト書き込み。length フィールドは 4（length バイトが無い）
   const uint8_t data1[1] = {0x00};
   const uint8_t expected1[8] = {0xFF, 0xFF, 0x05, 0x04, 0x03, 0x2A, 0x00, 0xC9};
   const size_t n1 =
@@ -60,7 +49,6 @@ void test_write_packet_layout(void) {
   TEST_ASSERT_EQUAL_UINT(8, n1);
   TEST_ASSERT_EQUAL_UINT8_ARRAY(expected1, buf, 8);
 
-  // 2 バイト書き込み
   const uint8_t data2[2] = {0xE8, 0x03};
   const uint8_t expected2[9] = {0xFF, 0xFF, 0x05, 0x05, 0x03, 0x2A, 0xE8, 0x03, 0xDD};
   const size_t n2 =
@@ -70,7 +58,6 @@ void test_write_packet_layout(void) {
 }
 
 void test_write_big_endian_swaps_words(void) {
-  // ビッグエンディ指定は 16 ビット語ごとにバイトを交換する
   uint8_t buf[250];
   const uint8_t host_order[2] = {0x03, 0xE8};
   const uint8_t expected[9] = {0xFF, 0xFF, 0x05, 0x05, 0x03, 0x2A, 0xE8, 0x03, 0xDD};
@@ -89,28 +76,22 @@ void test_sync_write_uses_broadcast_id(void) {
   const size_t n = bus::BuildSyncWrite(buf, sizeof(buf), 42, ids, values, 2);
   TEST_ASSERT_EQUAL_UINT(14, n);
   TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, buf, 14);
-  // 一斉送信 ID であること
   TEST_ASSERT_EQUAL_UINT8(0xFE, buf[2]);
-  // 値がリトルエンディアンで並ぶこと
   TEST_ASSERT_EQUAL_UINT8(0xE8, buf[8]);
   TEST_ASSERT_EQUAL_UINT8(0x03, buf[9]);
 }
 
 void test_checksum_is_bitwise_not_of_sum(void) {
-  // ~(0x01 + 0x02 + 0x01) & 0xFF = 0xFB。XOR ではない
   const uint8_t body[3] = {0x01, 0x02, 0x01};
   TEST_ASSERT_EQUAL_UINT8(0xFB, bus::ComputeChecksum(body, sizeof(body)));
 
-  // 単純和が 0xFF のとき bit 否定は 0x00
   const uint8_t sum_ff[3] = {0xFF, 0xFF, 0x01};
   TEST_ASSERT_EQUAL_UINT8(0x00, bus::ComputeChecksum(sum_ff, sizeof(sum_ff)));
 
-  // 検証側の不変条件: ID から最終バイトの直前までの ~sum が末尾バイトになる
   uint8_t buf[250];
   const size_t n = bus::BuildPing(buf, sizeof(buf), 0x01);
   TEST_ASSERT_EQUAL_UINT(6, n);
   TEST_ASSERT_EQUAL_UINT8(buf[n - 1], bus::ComputeChecksum(buf + 2, n - 1 - 2));
-  // 全 6 バイトを 1 度に通すと ~sum になるので 0xFF にはならない（XOR でもない）
   TEST_ASSERT_EQUAL_UINT8(0x02, bus::ComputeChecksum(buf, n));
 }
 
@@ -119,7 +100,6 @@ void test_status_packet_size(void) {
   TEST_ASSERT_EQUAL_UINT(6, bus::StatusPacketSize(kStatusB, sizeof(kStatusB)));
   const uint8_t bad[7] = {0x00, 0xFF, 0x05, 0x03, 0x08, 0x5A, 0x95};
   TEST_ASSERT_EQUAL_UINT(0, bus::StatusPacketSize(bad, sizeof(bad)));
-  // length が大きすぎるフレームは不正
   uint8_t too_long[7];
   memcpy(too_long, kStatusA, sizeof(too_long));
   too_long[3] = 0xFF;
@@ -130,12 +110,11 @@ void test_parse_status_returns_error_and_data(void) {
   Status st;
   TEST_ASSERT_TRUE(bus::ParseStatus(kStatusA, sizeof(kStatusA), &st));
   TEST_ASSERT_EQUAL_UINT8(0x05, st.id);
-  TEST_ASSERT_EQUAL_UINT8(0x08, st.error);  // 過電流
+  TEST_ASSERT_EQUAL_UINT8(0x08, st.error);
   TEST_ASSERT_TRUE(st.has_error());
   TEST_ASSERT_EQUAL_UINT8(1, st.data_length);
   TEST_ASSERT_EQUAL_UINT8(0x5A, st.data[0]);
 
-  // データ 0 バイトの応答
   TEST_ASSERT_TRUE(bus::ParseStatus(kStatusB, sizeof(kStatusB), &st));
   TEST_ASSERT_EQUAL_UINT8(0x06, st.id);
   TEST_ASSERT_FALSE(st.has_error());
@@ -165,18 +144,18 @@ void test_reject_bad_checksum(void) {
 void test_reject_truncated(void) {
   Status st;
   TEST_ASSERT_FALSE(bus::ParseStatus(kStatusA, 1, &st));
-  TEST_ASSERT_FALSE(bus::ParseStatus(kStatusA, 6, &st));  // 最終バイト未達
+  TEST_ASSERT_FALSE(bus::ParseStatus(kStatusA, 6, &st));
 }
 
 void test_reject_out_of_range_id(void) {
   uint8_t bad[7];
   Status st;
   memcpy(bad, kStatusA, sizeof(bad));
-  bad[2] = 0x00;  // ID 0 は範囲外
+  bad[2] = 0x00;
   bad[6] = bus::ComputeChecksum(bad + 2, 4);
   TEST_ASSERT_FALSE(bus::ParseStatus(bad, sizeof(bad), &st));
   memcpy(bad, kStatusA, sizeof(bad));
-  bad[2] = 0xFE;  // 一斉送信 ID は応答しない
+  bad[2] = 0xFE;
   bad[6] = bus::ComputeChecksum(bad + 2, 4);
   TEST_ASSERT_FALSE(bus::ParseStatus(bad, sizeof(bad), &st));
 }
@@ -188,14 +167,11 @@ void test_error_name(void) {
   TEST_ASSERT_EQUAL_STRING("過熱", bus::ErrorName(0x04));
   TEST_ASSERT_EQUAL_STRING("過電流", bus::ErrorName(0x08));
   TEST_ASSERT_EQUAL_STRING("オーバーロード", bus::ErrorName(0x20));
-  // 複数ビットは最初に一致したもの
   TEST_ASSERT_EQUAL_STRING("電圧異常", bus::ErrorName(0x2F));
-  // 未定義ビットだけなら不明
   TEST_ASSERT_EQUAL_STRING("不明", bus::ErrorName(0x10));
 }
 
 void test_status_parser_resyncs_after_garbage(void) {
-  // フレームの頭を持たないノイズ 3 バイトは無視される
   const uint8_t noise3[3] = {0x11, 0x22, 0x33};
   uint8_t stream[3 + 7 + 6];
   memcpy(stream, noise3, sizeof(noise3));
@@ -212,7 +188,6 @@ void test_status_parser_resyncs_after_garbage(void) {
   TEST_ASSERT_EQUAL_UINT(0, parser.dropped());
   TEST_ASSERT_EQUAL_UINT(0, parser.pending());
 
-  // フレームの頭に見えるノイズ 5 バイトは破棄した候補として 1 件に数える
   const uint8_t noise5[5] = {0xFF, 0xFF, 0x00, 0x00, 0x00};
   uint8_t stream2[5 + 7 + 6];
   memcpy(stream2, noise5, sizeof(noise5));
@@ -230,7 +205,7 @@ void test_status_parser_resyncs_after_garbage(void) {
 void test_status_parser_counts_corrupt_frame(void) {
   uint8_t stream[7 + 6];
   memcpy(stream, kStatusA, sizeof(kStatusA));
-  stream[6] ^= 0xFF;  // チェックサム破損
+  stream[6] ^= 0xFF;
   memcpy(stream + 7, kStatusB, sizeof(kStatusB));
 
   StatusParser parser;
@@ -242,7 +217,6 @@ void test_status_parser_counts_corrupt_frame(void) {
 }
 
 void test_status_parser_keeps_partial_frame(void) {
-  // フレームが途中で切れても捨てない
   StatusParser parser;
   parser.feed(kStatusA, 4);
   Status out[4];
@@ -265,13 +239,12 @@ void test_status_parser_respects_max_items(void) {
   parser.feed(stream, sizeof(stream));
   Status out[4];
   TEST_ASSERT_EQUAL_UINT(1, parser.drain(out, 1));
-  TEST_ASSERT_EQUAL_UINT(6, parser.pending());  // 2 つ目の応答だけが残る
+  TEST_ASSERT_EQUAL_UINT(6, parser.pending());
   TEST_ASSERT_EQUAL_UINT(1, parser.drain(out, 1));
   TEST_ASSERT_EQUAL_UINT(0, parser.pending());
 }
 
 void test_status_parser_data_points_into_internal_buffer(void) {
-  // Status::data は内部バッファを指す。次の feed で上書きされる
   StatusParser parser;
   parser.feed(kStatusA, sizeof(kStatusA));
   Status first[1];
@@ -282,7 +255,7 @@ void test_status_parser_data_points_into_internal_buffer(void) {
   parser.feed(kStatusB, sizeof(kStatusB));
   Status second[1];
   TEST_ASSERT_EQUAL_UINT(1, parser.drain(second, 1));
-  // 1 つ前の Status::data は 2 つ目の応答の最終バイトで書き換えられている
+  // Verify first_data aliased the internal buffer and was overwritten by the next feed().
   TEST_ASSERT_EQUAL_UINT8(0xF7, first_data[0]);
 }
 
@@ -299,7 +272,7 @@ void test_status_parser_clear_keeps_dropped(void) {
   const uint32_t dropped = parser.dropped();
   TEST_ASSERT_TRUE(dropped > 0);
 
-  parser.feed(kStatusA, 3);  // 途中まで溜める
+  parser.feed(kStatusA, 3);
   parser.clear();
   TEST_ASSERT_EQUAL_UINT(0, parser.pending());
   TEST_ASSERT_EQUAL_UINT(dropped, parser.dropped());
@@ -323,7 +296,6 @@ void test_build_rejects_bad_id_and_small_buffer(void) {
   const uint8_t ids[1] = {0x05};
   const uint16_t values[1] = {0x03E8};
 
-  // ID 0 と 0xFF は範囲外
   TEST_ASSERT_EQUAL_UINT(0, bus::BuildPing(buf, sizeof(buf), 0x00));
   TEST_ASSERT_EQUAL_UINT(0, bus::BuildPing(buf, sizeof(buf), 0xFF));
   TEST_ASSERT_EQUAL_UINT(0, bus::BuildRead(buf, sizeof(buf), 0x00, 55, 1));
@@ -333,17 +305,14 @@ void test_build_rejects_bad_id_and_small_buffer(void) {
   TEST_ASSERT_EQUAL_UINT(0, bus::BuildWrite(buf, sizeof(buf), 0xFF, 42, data, 2,
                                             feetech::kEndianness));
 
-  // バッファが 1 バイト足りない
   TEST_ASSERT_EQUAL_UINT(0, bus::BuildPing(buf, 5, 0x01));
   TEST_ASSERT_EQUAL_UINT(0, bus::BuildRead(buf, 7, 0x05, 55, 1));
   TEST_ASSERT_EQUAL_UINT(0, bus::BuildWrite(buf, 8, 0x05, 42, data, 2,
                                             feetech::kEndianness));
   TEST_ASSERT_EQUAL_UINT(0, bus::BuildSyncWrite(buf, 10, 42, ids, values, 1));
-  // 1 バイト足りていれば通る
   TEST_ASSERT_EQUAL_UINT(6, bus::BuildPing(buf, 6, 0x01));
   TEST_ASSERT_EQUAL_UINT(11, bus::BuildSyncWrite(buf, 11, 42, ids, values, 1));
 
-  // データ無しの WRITE と 0 件の同期書き込みは 0
   TEST_ASSERT_EQUAL_UINT(0, bus::BuildWrite(buf, sizeof(buf), 0x05, 42, nullptr,
                                             2, feetech::kEndianness));
   TEST_ASSERT_EQUAL_UINT(0, bus::BuildSyncWrite(buf, sizeof(buf), 42, ids, values, 0));
@@ -358,7 +327,6 @@ void test_split_join_word_roundtrip(void) {
     bus::SplitWord(values[i], bytes, Endianness::kBig);
     TEST_ASSERT_EQUAL_UINT16(values[i], bus::JoinWord(bytes, Endianness::kBig));
   }
-  // 分割の並びが逆であること
   bus::SplitWord(0x1234, bytes, Endianness::kLittle);
   TEST_ASSERT_EQUAL_UINT8(0x34, bytes[0]);
   TEST_ASSERT_EQUAL_UINT8(0x12, bytes[1]);
@@ -368,7 +336,6 @@ void test_split_join_word_roundtrip(void) {
 }
 
 void test_degrees_steps_roundtrip(void) {
-  // kStepsPerRev は «未確認» 値なので具体的な角度は固定しない
   const uint16_t steps[5] = {0, 1, 1024, 2048, 4095};
   for (size_t i = 0; i < 5; ++i) {
     const float deg = feetech::StepsToDegrees(steps[i]);
@@ -376,7 +343,6 @@ void test_degrees_steps_roundtrip(void) {
     const int diff = static_cast<int>(back) - static_cast<int>(steps[i]);
     TEST_ASSERT_TRUE(diff <= 1 && diff >= -1);
   }
-  // 範囲外は丸める
   TEST_ASSERT_EQUAL_UINT16(0, feetech::DegreesToSteps(-10.0f));
   TEST_ASSERT_EQUAL_UINT16(feetech::reg::kStepsPerRev - 1,
                            feetech::DegreesToSteps(1000.0f));

@@ -65,7 +65,7 @@ TEST(DecodeHandLandmarks, RejectsWrongElementCount) {
 
 TEST(DecodeHandLandmarks, ReturnsNulloptBelowThreshold) {
   std::vector<float> out = MakeOutput();
-  out[2] = 0.05f;  // 1 点だけ低い
+  out[2] = 0.05f;  // single low-confidence point
   EXPECT_FALSE(Decode(out).has_value());
 }
 
@@ -138,8 +138,6 @@ TEST(DecodeHandLandmarks, RejectsNonPositiveRatio) {
 }
 
 TEST(ResolveHandModelPath, IsNonEmpty) {
-  // モデルが無くても「最後の候補」を返す契約。空文字を返すと
-  // 「モデルが無い」理由が失われる。
   EXPECT_FALSE(ResolveHandModelPath().empty());
 }
 

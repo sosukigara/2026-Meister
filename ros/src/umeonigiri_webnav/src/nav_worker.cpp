@@ -16,8 +16,7 @@ using NavigateToPose = nav2_msgs::action::NavigateToPose;
 constexpr auto kNavigationWait = std::chrono::seconds(2);
 constexpr auto kActionServerWait = std::chrono::milliseconds(200);
 constexpr auto kResultPoll = std::chrono::milliseconds(100);
-// 応答を待つ上限。上限が無いと、応答しないサーバー 1 つで worker スレッドが
-// 永久に止まり、Stop() の join も返らない = Ctrl+C で終了できなくなる。
+// Bound waits so an unresponsive server cannot hang Stop().
 constexpr auto kGoalResponseWait = std::chrono::seconds(5);
 constexpr auto kCancelResponseWait = std::chrono::seconds(5);
 
@@ -41,8 +40,7 @@ nlohmann::json NavWorker::Status() const {
 }
 
 void NavWorker::Submit(const std::vector<Waypoint>& waypoints) {
-  // 前のツアーの取り消し要求をここで解除する。残したままだと、次に送った地点が
-  // 到着と同時に取り消される。
+  // Clear prior cancel flag before queueing so new goals are not immediately canceled.
   cancel_requested_.store(false);
   {
     std::lock_guard<std::mutex> lock(lock_);
@@ -91,9 +89,7 @@ void NavWorker::Run() {
 }
 
 void NavWorker::WaitUntilNav2Active() {
-  // この構成の map->odom は slam_toolbox が出す。AMCL は居ないので、Python 版の
-  // waitUntilNav2Active(localizer='robot_localization') と同じく localizer の起動と
-  // 初期姿勢の入力は待たず、bt_navigator が active になるのだけ待つ。
+  // map->odom is provided by slam_toolbox; wait only for bt_navigator (no AMCL at startup).
   auto client =
       node_->create_client<lifecycle_msgs::srv::GetState>("bt_navigator/get_state");
   while (rclcpp::ok() && !stop_requested_.load()) {
@@ -130,8 +126,6 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint) {
     if (nav_client_->action_server_is_ready()) {
       break;
     }
-    // 待っている間も取り消しと停止を見る。Python 版の
-    // wait_for_server(timeout_sec=1.0) ループと同じ役割。
     nav_client_->wait_for_action_server(kActionServerWait);
   }
   if (!rclcpp::ok() || stop_requested_.load() || cancel_requested_.load()) {
@@ -153,7 +147,6 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint) {
   auto result_future = nav_client_->async_get_result(goal_handle_);
   bool cancel_sent = false;
   while (rclcpp::ok() && !stop_requested_.load()) {
-    // Python 版の isTaskComplete と同じく 100 ms だけ spin して返す。
     if (rclcpp::spin_until_future_complete(node_, result_future, kResultPoll) ==
         rclcpp::FutureReturnCode::SUCCESS) {
       break;
@@ -165,8 +158,7 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint) {
     }
   }
   if (!rclcpp::ok() || stop_requested_.load() || cancel_requested_.load()) {
-    // 取り消しは結果コードより優先する。CANCELED が返る前に取り消し要求が立つ
-    // ことがあり、その場合は「キャンセルしました」と言うのが正しい。
+    // Prefer explicit cancel flag over result code if cancel was requested mid-flight.
     return Outcome::kCanceled;
   }
   switch (result_future.get().code) {
@@ -184,9 +176,7 @@ void NavWorker::RunTour(const std::vector<Waypoint>& waypoints) {
   SetStatus({{"state", "sending"},
              {"waypoint_count", static_cast<int>(waypoints.size())},
              {"message", count + " 地点へのルートを送信中..."}});
-  // Python 版と同じ理由で followWaypoints は使わない: waypoint_follower ノードが
-  // このスタックには無い (RViz が動くのは /navigate_to_pose 直行のため)。地点ごとに
-  // 順番に /navigate_to_pose を呼ぶ。
+  // Call /navigate_to_pose per waypoint (waypoint_follower is not in this stack).
   SetStatus({{"state", "navigating"}, {"message", "移動中..."}});
 
   Outcome outcome = Outcome::kFailed;

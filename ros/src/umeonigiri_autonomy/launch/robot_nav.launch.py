@@ -24,9 +24,7 @@ def detect_gpu():
         return False
 
 
-# ロボットの出現位置。world 名と SDF の対応は config/worlds.yaml が持つ
-# （simulation.launch.py と共有）。こちらの機体は my_robot_*.urdf なので、
-# warehouse の出現高さが simulation 側 (0.1) と違う。
+# Spawn poses per world (warehouse z differs from simulation.launch.py due to my_robot_*.urdf).
 SPAWN = {
     'warehouse': (0, 0, 0.5),
     'maze': (-4.0, -4.0, 0.1),

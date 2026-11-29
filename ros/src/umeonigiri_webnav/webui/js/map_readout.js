@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-// 地図の足元の読み取り。pointermove は 1 フレームに何度も来るので、textContent の
-// 更新は requestAnimationFrame で 1 回にまとめる (計器の文字でレイアウトを揺らさない)。
+// Coalesce pointermove updates to one DOM write per animation frame.
 'use strict';
 
 import { degrees, meters } from './format.js';

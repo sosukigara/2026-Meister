@@ -1,6 +1,4 @@
-# 4自由度アーム (virtual_joint1..4) では 6自由度ポーズ IK が過拘束になり、
-# KDL が毎回タイムアウトまで探索して失敗する。position_only_ik: true により
-# 位置 (x, y, z) 優先で <1 ms に収束させる。
+# 4-DOF arm is over-constrained for 6-DOF pose IK; position_only_ik converges in <1 ms.
 virtual_arm:
   kinematics_solver: kdl_kinematics_plugin/KDLKinematicsPlugin
   kinematics_solver_search_resolution: 0.002

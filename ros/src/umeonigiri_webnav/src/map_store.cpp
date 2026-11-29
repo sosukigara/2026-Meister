@@ -61,7 +61,6 @@ std::string DeleteMapFiles(const std::string& dir, const std::string& name) {
   std::error_code error;
   for (const char* extension : {".yaml", ".png", ".pgm"}) {
     std::filesystem::remove(std::filesystem::path(dir) / (name + extension), error);
-    // 無い拡張子は失敗ではない。次の拡張子へ進む。
     error.clear();
   }
   return {};

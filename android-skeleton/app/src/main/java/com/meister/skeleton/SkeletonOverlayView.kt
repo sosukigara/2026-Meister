@@ -9,9 +9,7 @@ import android.view.View
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import kotlin.math.max
 
-// 解析画像座標の HandResult をプレビュー上に拡大描画する。
-// PreviewView (FILL) と同じ centerCrop 換算にしないと骨格がずれる。
-// landmarks は正規化 (0.0-1.0) なので frameW/H を掛けてから換算する。
+// Draws normalized HandResult landmarks scaled to match PreviewView FILL (centerCrop).
 class SkeletonOverlayView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -34,7 +32,6 @@ class SkeletonOverlayView @JvmOverloads constructor(
     private val textPaint = Paint().apply {
         color = Color.GREEN
         textSize = 48f
-        // 手の上に重ねても読めるよう縁取りする。
         setShadowLayer(6f, 0f, 0f, Color.BLACK)
     }
 
@@ -56,7 +53,6 @@ class SkeletonOverlayView @JvmOverloads constructor(
         val scale = max(width / frameW, height / frameH)
         val dx = (width - frameW * scale) / 2f
         val dy = (height - frameH * scale) / 2f
-        // 正規化→view 座標。px基準の旧 Detection と違い frameW/H を掛ける。
         fun mapNX(nx: Float): Float {
             val px = dx + nx * frameW * scale
             return if (mirror) width - px else px
@@ -64,7 +60,6 @@ class SkeletonOverlayView @JvmOverloads constructor(
         fun mapNY(ny: Float): Float = dy + ny * frameH * scale
         for (hand in items) {
             val pts = hand.points
-            // 骨格線は MediaPipe 既定の接続を使う (自前 table を持たない)。
             for (c in HandLandmarker.HAND_CONNECTIONS) {
                 val a = pts.getOrNull(c.start()) ?: continue
                 val b = pts.getOrNull(c.end()) ?: continue

@@ -24,9 +24,6 @@ void FocDrive::printPrefix() {
 }
 
 bool FocDrive::beginDrivers() {
-  // This half must run for BOTH channels before either beginMotor(): motor_.init()
-  // enables the shared GPIO12 gate, and the other channel's PWM pins must already be
-  // configured and at zero before that happens.
   driver_.voltage_power_supply = foc_cfg::kSupplyVolts;
   driver_.init();
   motor_.linkDriver(&driver_);
@@ -34,9 +31,7 @@ bool FocDrive::beginDrivers() {
   cs_.init();
   motor_.linkCurrentSense(&cs_);
 
-  // Fast mode has to land before the first sensor read, otherwise init() caches the slow
-  // digital filter for the whole session. Its failure is also the sensor-absent signal:
-  // no ACK means nothing to align against, so initFOC() is skipped rather than run blind.
+  // Set fast mode before first sensor read; NACK gates closed loop.
   sensor_ok_ = board_.setAs5600FastMode();
   if (!sensor_ok_) {
     printPrefix();
@@ -84,8 +79,6 @@ bool FocDrive::beginDrivers() {
 
 bool FocDrive::beginMotor() {
   if (board_.undervoltage()) {
-    // The gate has to come before motor_.init(): alignment energises the phases, so a low
-    // supply here would show up as a bogus alignment rather than as a refusal.
     printPrefix();
     Serial.print(F("ERR undervoltage, drive gated. vin="));
     Serial.print(board_.vinVolts(), 2);
@@ -93,8 +86,6 @@ bool FocDrive::beginMotor() {
     return false;
   }
 
-  // init() bakes the limits into the PIDs and enables the driver. Both channels' PWM are
-  // already configured because main.cpp called beginDrivers() on both first.
   motor_.init();
   motor_inited_ = true;
 
@@ -106,7 +97,6 @@ bool FocDrive::beginMotor() {
   }
 
   if (!foc_cfg::kAutoAlignOnBoot) {
-    // Alignment moves the wheels. The rover must be explicitly asked for it.
     motor_.disable();
     printPrefix();
     Serial.println(F("NOTE boot alignment off, run P (pairs) then C"));

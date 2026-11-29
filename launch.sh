@@ -1,11 +1,8 @@
 #!/bin/bash
-# 使い方:
-#   ./launch.sh                     # 実機モード (Gazeboなし。LD-D500 + ESP32が必要)
-#   ./launch.sh --sim [warehouse|maze|empty]  # シミュレーションモード (Gazeboあり)
-# 事前に ./build.sh を実行しておくこと
+# Usage: ./launch.sh [--sim [warehouse|maze|empty]]
+# Real mode (default) requires LD-D500 + ESP32. Run ./build.sh first.
 set -eo pipefail
 
-# Mode selection: default real robot, --sim for Gazebo simulation
 SIM=0
 if [ "${1:-}" = "--sim" ]; then
     SIM=1
@@ -13,7 +10,6 @@ if [ "${1:-}" = "--sim" ]; then
 fi
 
 if [ "$SIM" -eq 1 ]; then
-    # World selection: positional arg, default warehouse
     WORLD="${1:-warehouse}"
     case "$WORLD" in
         warehouse|maze|empty) ;;
@@ -48,27 +44,21 @@ fi
 source "$ROS_SETUP"
 source ros/install/setup.bash
 
-# Force Gazebo transport over TCP localhost
-# Default UDP multicast discovery fails on machines with VPN (tun0)
+# Force TCP localhost; UDP multicast discovery fails when VPN (tun0) is active.
 export GZ_IP=127.0.0.1
 
-# Force ROS 2 DDS to localhost only (same reason: VPN breaks multicast)
+# Restrict DDS to localhost (VPN breaks multicast).
 export ROS_LOCALHOST_ONLY=1
 
-# 実験用の固定ドメイン (他の ROS プロセスとの競合防止)。環境変数で上書き可能。
+# Fixed default domain to isolate from other ROS stacks; override via ROS_DOMAIN_ID.
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
 
-# Force NVIDIA EGL ICD for gz sim rendering.
-# Without this, gz's render engine (required by the lidar sensor) falls back
-# to Mesa EGL on this host, fails ("driver (null)" / dri2 error), and the
-# lidar silently publishes no /scan data -> SLAM/Nav2 never start.
-# NVIDIA がない環境では設定しない (存在しない ICD を指すと描画が壊れる)。
+# Force NVIDIA EGL ICD when present; Mesa fallback breaks gz lidar (/scan stays empty) while setting a missing ICD breaks rendering.
 if [ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]; then
     export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
 fi
 
-# 前回の起動が残っていると gz / Web UI(8088) / rviz が二重起動で競合するため、
-# 先に全ての ROS 関連プロセスを終了してから起動する
+# Clear leftover ROS/gz/Web UI processes before launching to avoid port/topic conflicts.
 echo "=== 既存の ROS プロセスを終了します ==="
 "$WORKSPACE_ROOT/kill.sh" || true
 
@@ -79,7 +69,7 @@ cleanup() {
     pkill -f "mapping_nav.launch.py"
     pkill -f "rviz2"
     pkill -f "gz sim"
-    # vision残留で次回起動の画像トピックが二重配信になるため確実に落とす
+    # Kill vision nodes explicitly so image topics are not duplicated on next launch.
     pkill -f "detection_node"
     pkill -f "pc_camera"
     echo "完了。"
@@ -87,8 +77,7 @@ cleanup() {
 }
 trap cleanup SIGINT SIGTERM EXIT
 
-# Serial devices (real mode only; sim ignores them).
-# ESP32 ブリッジと LD-D500 で被らないこと。by-id/by-path 推奨。
+# Real-mode serial ports (prefer /dev/serial/by-id or by-path; must not collide).
 export MEISTAR_SERIAL_PORT="${MEISTAR_SERIAL_PORT:-/dev/ttyUSB0}"
 export MEISTAR_LIDAR_PORT="${MEISTAR_LIDAR_PORT:-/dev/ttyUSB1}"
 
@@ -96,21 +85,14 @@ echo "=== Gazebo + SLAM + Nav2 を起動します ==="
 if [ "$SIM" -eq 1 ]; then
     echo "=== Mode: simulation (Gazebo) / World: $WORLD ==="
     export MEISTAR_USE_SIM_TIME=true
-    # 追加の launch 引数（例: MEISTER_LAUNCH_ARGS="controller:=mppi"）。
-    # GUI と RViz は表示だけ。重いので MEISTER_GUI=0 / MEISTER_RVIZ=0 で切れる
-    # (実測: GUI 66% / RViz 34% のコア。Nav2 とセンサの挙動は変わらない)。
-    #
-    # 描画はソフトウェア (llvmpipe) を使う。Mali/Panfrost の GL 3.3 では Ogre2 の
-    # シェーダがリンクできず (SSBO は GL 4.3 以降)、lidar が全点 0.1m の壊れた値に
-    # なる。llvmpipe は GL 4.5 を出せるのでセンサが正常に動く。
-    # 実 GPU のある機体では MEISTER_GL=hardware で無効化できる。
+    # Env overrides: MEISTER_LAUNCH_ARGS, MEISTER_GUI=0, MEISTER_RVIZ=0, MEISTER_GL=hardware.
+    # Use llvmpipe (GL 4.5) by default; Panfrost GL 3.3 lacks SSBOs for Ogre2 and corrupts gz lidar.
     if [ "${MEISTER_GL:-software}" = "software" ]; then
         export LIBGL_ALWAYS_SOFTWARE=1
         export GALLIUM_DRIVER=llvmpipe
         echo "=== GL: software (llvmpipe)。実 GPU があるなら MEISTER_GL=hardware ==="
     fi
-    # ソフトウェア描画では full センサ (640点/10Hz, 640x480) だと実時間の数 % しか
-    # 進まない。lite (360点/5Hz, 320x240) で実時間相当になる (maze で実測 0.92)。
+    # Default to lite sensor profile under software GL to keep real-time factor near 1.0 (override via MEISTER_SIM_PROFILE=full).
     SIM_PROFILE="${MEISTER_SIM_PROFILE:-lite}"
     echo "=== センサ: $SIM_PROFILE (MEISTER_SIM_PROFILE=full で高精細) ==="
     ros2 launch umeonigiri_autonomy mapping_nav.launch.py "world:=$WORLD" \
@@ -120,13 +102,11 @@ if [ "$SIM" -eq 1 ]; then
 else
     echo "=== Mode: real robot (LD-D500: $MEISTAR_LIDAR_PORT / ESP32: $MEISTAR_SERIAL_PORT) ==="
     export MEISTAR_USE_SIM_TIME=false
-    # 320 モデルがあれば 2 スレッドで 10Hz (実測)。なければ 640 既定＋警告。
     VISION_MODEL=""
     VISION_THREADS="4"
     VISION_BACKEND="onnx"
     VISION_RKNN="$WORKSPACE_ROOT/ros/install/umeonigiri_vision/share/umeonigiri_vision/models/yolov8n-zoo.rknn"
-    # NPU (RKNN) のモデルがあればそちらを使う。CPU 実装より速く、CPU も食わない。
-    # 生成手順は tools/rknn/README.md。無い場合だけ ONNX へ落とす。
+    # Prefer RKNN NPU model (see tools/rknn/README.md); fall back to ONNX CPU.
     if [ -f "$VISION_RKNN" ]; then
         VISION_BACKEND="npu"
         echo "=== Vision: NPU (RKNN yolov8n, 601/80 クラス) ==="

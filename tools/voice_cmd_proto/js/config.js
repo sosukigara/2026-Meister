@@ -1,4 +1,4 @@
-// Single source of truth for Phase 1 offline Whisper voice command prototype settings (AGENTS.md R2).
+// Settings for Phase 1 offline Whisper voice command prototype.
 
 export const CONFIG = Object.freeze({
   schemaVersion: '1.0',
@@ -16,7 +16,6 @@ export const CONFIG = Object.freeze({
   defaultMicGain: 1.5,
   minMicGain: 0.5,
   maxMicGain: 3.0,
-  // Interval and minimum audio duration for real-time partial Whisper decoding during PTT hold.
   partialIntervalMs: 1200,
   minPartialSeconds: 0.7,
   minFinalSeconds: 0.25,

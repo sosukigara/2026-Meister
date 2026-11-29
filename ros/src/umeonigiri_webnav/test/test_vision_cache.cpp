@@ -1,8 +1,4 @@
 // SPDX-License-Identifier: MIT
-/// VisionCache のテスト (ROS グラフ不要)。
-///
-/// 見ているのはブラウザに何が渡るか: JPEG が本当に画像として復号できること、
-/// 復号できない入力は混ぜないこと、検出の対応付け (id → label) が崩れないこと。
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -43,7 +39,7 @@ sensor_msgs::msg::Image MakeImage(int width = 64, int height = 48,
   msg.encoding = encoding;
   msg.step = static_cast<uint32_t>(width) * channels;
   msg.data.assign(static_cast<std::size_t>(msg.step) * height, 0);
-  // 単色だと JPEG が数バイトに潰れて「符号化できたか」を確かめられない。
+  // Non-uniform pattern so JPEG encoding produces non-trivial output.
   for (int r = height / 4; r < height / 2; ++r) {
     for (int c = width / 4; c < width / 2; ++c) {
       const std::size_t offset =
@@ -105,7 +101,6 @@ TEST(VisionCacheStatus, EmptyCacheReportsNoFrame) {
 }
 
 TEST(VisionCacheStatus, KeySetIsTheFrontendContract) {
-  // app.js が読むキー。増やすのは自由だが、消すと UI が黙って壊れる。
   VisionCache cache;
 
   EXPECT_EQ(KeysOf(cache.Status()),
@@ -127,7 +122,6 @@ TEST(VisionCacheFrame, StoresShapeAndFrameId) {
   EXPECT_EQ(status.at("seq").get<long>(), 1);
   EXPECT_FALSE(status.at("stale").get<bool>());
   EXPECT_GE(status.at("frame_age_ms").get<int>(), 0);
-  // 1 フレームでは間隔が測れないので 0。
   EXPECT_DOUBLE_EQ(status.at("fps").get<double>(), 0.0);
 }
 
@@ -159,7 +153,6 @@ TEST(VisionCacheFrame, MonoAndAlphaEncodingsAreAccepted) {
 TEST(VisionCacheFrame, UnknownEncodingIsRejected) {
   VisionCache cache;
 
-  // mono16 は cv_bridge でも読めるが、8bit に潰す経路は絵が変わるので受けない。
   EXPECT_FALSE(cache.SetFrame(MakeImage(32, 32, "mono16")));
   EXPECT_FALSE(cache.Status().at("has_frame").get<bool>());
 }
@@ -167,7 +160,7 @@ TEST(VisionCacheFrame, UnknownEncodingIsRejected) {
 TEST(VisionCacheFrame, BrokenStepIsRejected) {
   VisionCache cache;
   sensor_msgs::msg::Image msg = MakeImage(32, 32);
-  msg.step = 32;  // bgr8 なら 96 以上必要
+  msg.step = 32;
 
   EXPECT_FALSE(cache.SetFrame(msg));
   EXPECT_FALSE(cache.Status().at("has_frame").get<bool>());
@@ -176,7 +169,7 @@ TEST(VisionCacheFrame, BrokenStepIsRejected) {
 TEST(VisionCacheFrame, ShortBufferIsRejected) {
   VisionCache cache;
   sensor_msgs::msg::Image msg = MakeImage(32, 32);
-  msg.data.resize(static_cast<std::size_t>(msg.step) * 16);  // height に足りない
+  msg.data.resize(static_cast<std::size_t>(msg.step) * 16);
 
   EXPECT_FALSE(cache.SetFrame(msg));
 }
@@ -222,7 +215,7 @@ TEST(VisionCacheDetections, SortedByScoreAndBounded) {
 
   const json status = cache.Status();
   EXPECT_EQ(status.at("detection_count").get<std::size_t>(), 20u);
-  EXPECT_EQ(status.at("detections").size(), 12u);  // 上限
+  EXPECT_EQ(status.at("detections").size(), 12u);
   EXPECT_EQ(status.at("detections").at(0).at("label").get<std::string>(), "class19");
 }
 
@@ -230,7 +223,6 @@ TEST(VisionCacheLatest, WaitsForTheNextFrame) {
   VisionCache cache;
   ASSERT_TRUE(cache.SetFrame(MakeImage()));
 
-  // 既に持っているフレームは after_seq と一致するので、新しいものが来るまで待つ。
   EXPECT_FALSE(cache.Latest(1, 0.05).has_value());
 
   std::thread publisher([&cache] {

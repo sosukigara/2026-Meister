@@ -1,7 +1,3 @@
-/*
- * 6軸シリアルフレームのホスト側ユニットテスト（Unity）
- * 実行: `pio test -e native --filter test_protocol`
- */
 #include <unity.h>
 
 #include <climits>

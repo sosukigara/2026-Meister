@@ -2,8 +2,6 @@
 
 #include "foc_config.h"
 
-// Every value is validated against foc_limits.h; the drive never trusts the console.
-
 bool FocDrive::setCurrentLimit(float amps) {
   if (!foc::validCurrentLimit(amps)) {
     printPrefix();
@@ -13,14 +11,10 @@ bool FocDrive::setCurrentLimit(float amps) {
     return false;
   }
   if (!ready_) return false;
-  // The pair has to be written together: a later init() re-bakes PID_velocity.limit from
-  // current_limit, so setting current_limit alone leaves the velocity loop with the old
-  // ceiling until the next init. The limit only bounds the torque/velocity modes.
+  // PID_velocity.limit is the active Iq ceiling in velocity mode.
   motor_.current_limit = amps;
   motor_.PID_velocity.limit = amps;
   user_current_limit_ = amps;
-  // Only the torque target is in amps. Velocity/angle targets are rad/s and rad; clamping
-  // them to an amp value would silently rewrite the command.
   if (motor_.controller == MotionControlType::torque) {
     if (target_ > amps) target_ = amps;
     if (target_ < -amps) target_ = -amps;

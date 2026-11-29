@@ -12,7 +12,6 @@ bool isBlank(char c) {
   return std::isspace(static_cast<unsigned char>(c)) != 0;
 }
 
-// Returns the first non-blank character, or '\0' when the line carries nothing else.
 const char* skipBlank(const char* p) {
   while (*p != '\0' && isBlank(*p)) ++p;
   return p;
@@ -64,7 +63,6 @@ Request classify(const char* line) {
 
   const char* argp = skipBlank(p + 1);
   if (!takesArgument(verb)) {
-    // No argument is legal; trailing text on S/C/? is not.
     req.cmd = (*argp == '\0') ? verb : Command::kError;
     return req;
   }
