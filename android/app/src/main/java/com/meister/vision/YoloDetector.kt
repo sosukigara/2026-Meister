@@ -11,23 +11,23 @@ import android.graphics.Color
 import android.util.Log
 import java.nio.FloatBuffer
 
-// 前処理→推論→後処理の順序は PC 側 yolo_detector.cpp と 1:1。
+// Pre/infer/post pipeline matches PC yolo_detector.cpp.
 class YoloDetector(
     context: Context,
-    // assets 内のモデル名。320 が既定 (Ultralytics 公式 export、640 より約4倍速い)。
+    // 320 model is ~4x faster than 640.
     modelName: String = "yolov8n-320.onnx",
     private val threads: Int = 4,
-    // NNAPI を試し、作れなければ CPU に落とす。実機実測で優劣を決める。
+    // Try NNAPI first and fall back to CPU if session creation fails.
     useNnapi: Boolean = true,
 ) : Detector {
     companion object {
         private const val TAG = "YoloDetector"
-        // モデル入力が正方形でない・読めない時の fallback。onnx 実測では 640。
+        // Fallback when model input shape is dynamic or non-square.
         const val DEFAULT_INPUT_SIZE = 640
         const val IOU_THRESHOLD = 0.45f
         const val PAD_COLOR = 114
 
-        // OrtEnvironment はプロセス単一。閉じると作り直しになるので使い回し、閉じない。
+        // OrtEnvironment is process-singleton; keep alive for the app lifetime.
         private val sharedEnv: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
 
         private fun YoloDetector.createSession(
@@ -49,11 +49,8 @@ class YoloDetector(
     private val env: OrtEnvironment = sharedEnv
     private val session: OrtSession
     private val inputName: String
-    // 入力解像度はモデルから取る (640/320 どちらも同じ経路。PC 側と同じ)。
     val inputSize: Int
-    // 実際に使えた EP。HUD/log の表示用。
     val usingNnapi: Boolean
-    // 内訳計測用。呼び出し側が読む (interface は変えない)。
     @Volatile var lastPreMs: Long = 0
     @Volatile var lastInferMs: Long = 0
 
@@ -85,8 +82,7 @@ class YoloDetector(
 
     override fun label(): String = "YOLOv8n-$inputSize+" + if (usingNnapi) "NNAPI" else "CPU"
 
-    // 初回推論を通して session が実働することを保証する。重いのでバックグラウンドで呼ぶ。
-    // 失敗したら例外→呼び出し側が Fake に落とす。画面に理由が出る。
+    // Run a dummy pass to verify the session works; call off the UI thread.
     fun validate() {
         val n = inputSize * inputSize
         val zeros = FloatBuffer.wrap(FloatArray(3 * n))
@@ -118,7 +114,6 @@ class YoloDetector(
         val data = FloatArray(3 * n)
         val pixels = IntArray(n)
         padded.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
-        // フレーム毎の Bitmap はここで捨てる。捨てないと 10 分回した時に落ちる。
         padded.recycle()
         for (i in 0 until n) {
             val p = pixels[i]
@@ -153,7 +148,6 @@ class YoloDetector(
     }
 
     override fun close() {
-        // sharedEnv は閉じない (プロセス単一で使い回す)。
         session.close()
     }
 }

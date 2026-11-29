@@ -1,6 +1,5 @@
 package com.meister.skeleton
 
-// 推論 FPS と推論 ms の移動平均。20Hz 検証の証拠表示用。
 class FpsCounter(private val windowSize: Int = 30) {
     private val intervalsNs = ArrayDeque<Long>()
     private var lastNs: Long = -1

@@ -9,7 +9,7 @@ import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 
-// 入力Bitmapは ARGB_8888 を想定 (ImageUtil.toRgbBitmap の出力)。
+// Expects ARGB_8888 bitmap (from ImageUtil.toRgbBitmap).
 class HandLandmarkerDetector(
     context: Context,
     modelAssetPath: String = MODEL_ASSET,
@@ -30,8 +30,7 @@ class HandLandmarkerDetector(
                 .setModelAssetPath(modelAssetPath)
                 .setDelegate(delegate)
                 .build()
-            // VIDEO固定。初回は検出、以降は追跡になる。
-            // LIVE_STREAM はコールバック管理が要るので持たない。
+            // VIDEO mode enables frame-to-frame tracking without LIVE_STREAM callback plumbing.
             val options = HandLandmarker.HandLandmarkerOptions.builder()
                 .setBaseOptions(base)
                 .setRunningMode(RunningMode.VIDEO)
@@ -45,14 +44,12 @@ class HandLandmarkerDetector(
     val delegateName: String
 
     init {
-        // assets に無ければ即例外→呼び出し側が FakeSkeleton に落とす。画面に理由が出る。
         try {
             context.assets.open(modelAssetPath).close()
         } catch (e: Exception) {
             throw IllegalStateException("model asset missing: $modelAssetPath", e)
         }
-        // 高速な順に試す (NPU→GPU→CPU)。作れなければ次に落とす。
-        // 速度の優劣は実機実測で決める (速い順の仮置き。遅ければ戻す)。
+        // Try delegates in order NPU -> GPU -> CPU (fallback on creation failure).
         val chosen = try {
             createLandmarker(context, modelAssetPath, numHands, Delegate.NPU) to "NPU"
         } catch (e1: Exception) {
@@ -70,8 +67,7 @@ class HandLandmarkerDetector(
 
     fun label(): String = "HandLandmarker+$delegateName"
 
-    // 同期推論。空=手なし (正常系)。
-    // timestampMs は単調増加のフレーム時刻 (VIDEO追跡用)。CameraX の timestamp をそのまま渡す。
+    // Synchronous inference; timestampMs must be monotonically increasing (CameraX frame timestamp).
     fun detectHands(input: Bitmap, threshold: Float, timestampMs: Long): List<HandResult> {
         val mpImage = BitmapImageBuilder(input).build()
         try {

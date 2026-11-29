@@ -8,7 +8,7 @@ import android.util.AttributeSet
 import android.view.View
 import kotlin.math.max
 
-// PreviewView (FILL) と同じ centerCrop 換算にしないと枠がずれる。
+// Must match PreviewView FILL (centerCrop) transform.
 class DetectionOverlayView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -51,7 +51,6 @@ class DetectionOverlayView @JvmOverloads constructor(
             val right = dx + d.x2 * scale
             val top = dy + d.y1 * scale
             val bottom = dy + d.y2 * scale
-            // フロントカメラは表示が鏡像なので左右を入れ替える。
             val l = if (mirror) width - right else left
             val r = if (mirror) width - left else right
             canvas.drawRect(l, top, r, bottom, boxPaint)

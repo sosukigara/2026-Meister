@@ -1,7 +1,6 @@
 package com.meister.vision
 
-// PC 側 yolo_detector.cpp の kCocoNames と 1:1。順序が class_id。
-// 増減したら PC 側と同時に変える。
+// Must stay 1:1 with kCocoNames in PC yolo_detector.cpp.
 val COCO_CLASSES = listOf(
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train",
     "truck", "boat", "traffic light", "fire hydrant", "stop sign",

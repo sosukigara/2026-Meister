@@ -23,20 +23,17 @@ import java.util.concurrent.TimeUnit
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        // ADB 取得用タグ。`adb logcat -d MeisterSkeleton:I *:S` で抜く。
         const val LOG_TAG = "MeisterSkeleton"
-        // HUD 要約ログの間隔。1Hz で十分かつ安い。
         const val LOG_INTERVAL_NS = 1_000_000_000L
-        // 推論の内部入力は256固定なので、小さくしても精度はほぼ保つ。JPEG往復の分だけ速くなる。
+        // Internal model input is 256px; 320x240 cuts YUV->JPEG->Bitmap overhead.
         const val ANALYSIS_WIDTH = 320
         const val ANALYSIS_HEIGHT = 240
     }
 
     private lateinit var binding: ActivityMainBinding
-    // 準備できるまで null。その間 analyze はフレームを捨てる (プレビューは動く)。
+    // Null until init finishes; analyze drops frames while preview stays live.
     @Volatile private var detector: HandLandmarkerDetector? = null
     @Volatile private var fake: FakeSkeleton? = null
-    // どれが動いているかと fallback 理由。謎表示の切り分け用。
     private var detectorStatus = "loading..."
     private var lensFacing = CameraSelector.LENS_FACING_BACK
     private val counter = FpsCounter()
@@ -59,7 +56,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         binding.hudDet.text = detectorStatus
-        // 重い初期化は裏でやる。表でやると低端末で ANR になる。
+        // Run heavy init off the main thread to avoid ANR on low-end devices.
         analysisExecutor.execute { initDetector() }
 
         binding.thresholdBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -109,7 +106,6 @@ class MainActivity : AppCompatActivity() {
                 it.setSurfaceProvider(binding.previewView.surfaceProvider)
             }
             val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
-            // 最新フレーム優先で捨てる。溜めると遅延が発散する。
             val analysis = ImageAnalysis.Builder()
                 .setResolutionSelector(
                     ResolutionSelector.Builder().setResolutionStrategy(
@@ -123,17 +119,15 @@ class MainActivity : AppCompatActivity() {
                 .build()
                 .also { it.setAnalyzer(analysisExecutor, ::analyze) }
             provider.unbindAll()
-            // フロントカメラのプレビューは左右反転するので骨格も反転させる。
             binding.overlay.setMirror(lensFacing == CameraSelector.LENS_FACING_FRONT)
             provider.bindToLifecycle(this, selector, preview, analysis)
         }, ContextCompat.getMainExecutor(this))
     }
 
     private fun analyze(image: ImageProxy) {
-        // 受信→推論完了の端to端。25fps目標の証拠表示用。
         val t0 = System.nanoTime()
         try {
-            // Bitmap経路。MediaImageBuilder は RGBA_8888 しか受けないため YUV 直結はできない。
+            // MediaImageBuilder requires RGBA_8888, so YUV cannot be passed directly.
             val tJpeg0 = System.nanoTime()
             val bitmap = image.toRgbBitmap()
             val tJpeg = (System.nanoTime() - tJpeg0) / 1_000_000
@@ -149,7 +143,6 @@ class MainActivity : AppCompatActivity() {
                 val tInfer = ms - tJpeg
                 lastLatMs = ms
                 counter.tick(ms)
-                // ADB デバッグ用に 1Hz で要約を出す。画面 HUD と同じ値。
                 val now = System.nanoTime()
                 if (now - lastLogNs >= LOG_INTERVAL_NS) {
                     lastLogNs = now
@@ -179,12 +172,11 @@ class MainActivity : AppCompatActivity() {
                     binding.hudLat.text = "%d ms lat".format(lastLatMs)
                 }
             } finally {
-                // フレーム毎の Bitmap は必ず捨てる。溜めると 10 分回した時に落ちる。
+                // Recycle per-frame bitmaps explicitly to prevent OOM during long runs.
                 bitmap.recycle()
             }
         } catch (e: Exception) {
-            // 解析失敗は 1 フレーム捨てて継続する。落とさない。
-            // 連続失敗の切り分け用に初回と30回毎だけ出す。
+            // Drop failed frames without crashing; throttle error logs after the first.
             errorCount++
             if (errorCount == 1 || errorCount % 30 == 0) {
                 Log.e(LOG_TAG, "analyze failed x$errorCount", e)
@@ -195,7 +187,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        // 飛行中の analyze が session を触り終わってから閉じる。逆だと native 側で落ちる。
+        // Wait for in-flight analyze() to finish before closing native landmarker.
         analysisExecutor.shutdown()
         try {
             analysisExecutor.awaitTermination(5, TimeUnit.SECONDS)

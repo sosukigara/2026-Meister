@@ -1,7 +1,6 @@
 #!/bin/bash
-# 実機の状態を ADB で一括取得する。PC に USB 接続 + USB デバッグ ON が前提。
-# 使い方: ./tools/adb_fetch.sh [出力先]
-# 取得物: devices / logcat(MeisterVision) / screen.png / battery
+# Dump device state via ADB (devices, MeisterVision logcat, screencap, battery).
+# Usage: ./tools/adb_fetch.sh [output_dir]
 set -euo pipefail
 
 OUT="${1:-/tmp/meister-adb-$(date +%Y%m%d-%H%M%S)}"
@@ -14,13 +13,10 @@ if ! adb devices | grep -q $'\tdevice$'; then
 fi
 adb devices -l > "$OUT/devices.txt"
 
-# アプリの要約ログ (1Hz) を抜く。無ければ空になる。
 adb logcat -d MeisterVision:I '*:S' > "$OUT/logcat.txt" 2>/dev/null || true
 
-# 画面そのまま。PNG なのでそのまま確認できる。
 adb exec-out screencap -p > "$OUT/screen.png"
 
-# 発熱の当たりを付ける (充電・温度)。
 adb shell dumpsys battery > "$OUT/battery.txt" 2>/dev/null || true
 
 echo "saved to $OUT"
