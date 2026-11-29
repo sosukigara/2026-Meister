@@ -1,0 +1,29 @@
+controller_manager:
+  ros__parameters:
+    update_rate: 100
+
+    virtual_arm_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+
+    virtual_gripper_controller:
+      type: position_controllers/GripperActionController
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+virtual_arm_controller:
+  ros__parameters:
+    command_interfaces:
+      - position
+    state_interfaces:
+      - position
+      - velocity
+    joints:
+      - virtual_joint1
+      - virtual_joint2
+      - virtual_joint3
+      - virtual_joint4
+
+virtual_gripper_controller:
+  ros__parameters:
+    joint: virtual_gripper_joint

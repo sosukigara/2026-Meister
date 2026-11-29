@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<robot name="virtual_arm">
+
+  <group name="virtual_arm">
+    <chain base_link="virtual_arm_base_link" tip_link="virtual_arm_wrist_link"/>
+  </group>
+
+  <group name="gripper">
+    <joint name="virtual_gripper_joint"/>
+    <link name="virtual_arm_tcp_link"/>
+  </group>
+
+  <group_state group="virtual_arm" name="home">
+    <joint name="virtual_joint1" value="0.0"/>
+    <joint name="virtual_joint2" value="0.0"/>
+    <joint name="virtual_joint3" value="0.0"/>
+    <joint name="virtual_joint4" value="0.0"/>
+  </group_state>
+
+  <group_state group="virtual_arm" name="target">
+    <joint name="virtual_joint1" value="0.4"/>
+    <joint name="virtual_joint2" value="-0.5"/>
+    <joint name="virtual_joint3" value="0.6"/>
+    <joint name="virtual_joint4" value="0.2"/>
+  </group_state>
+
+  <group_state group="gripper" name="open">
+    <joint name="virtual_gripper_joint" value="0.04"/>
+  </group_state>
+
+  <group_state group="gripper" name="closed">
+    <joint name="virtual_gripper_joint" value="0.0"/>
+  </group_state>
+
+  <end_effector name="virtual_gripper" group="gripper"
+                parent_group="virtual_arm" parent_link="virtual_arm_wrist_link"/>
+
+  <virtual_joint name="virtual_joint" child_link="virtual_arm_base_link"
+                 parent_frame="world" type="fixed"/>
+
+  <!-- 合成モデルの箱型リンクは初期姿勢で接触しているため、自己衝突判定を無効化する。
+       実機設定ではここを复活してはならない (R4)。 -->
+  <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_shoulder_link" reason="Adjacent"/>
+  <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_upper_link" reason="Never"/>
+  <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_forearm_link" reason="Never"/>
+  <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_wrist_link" reason="Never"/>
+  <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_tcp_link" reason="Never"/>
+  <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_upper_link" reason="Adjacent"/>
+  <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_forearm_link" reason="Never"/>
+  <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_wrist_link" reason="Never"/>
+  <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_tcp_link" reason="Never"/>
+  <disable_collisions link1="virtual_arm_upper_link" link2="virtual_arm_forearm_link" reason="Adjacent"/>
+  <disable_collisions link1="virtual_arm_upper_link" link2="virtual_arm_wrist_link" reason="Never"/>
+  <disable_collisions link1="virtual_arm_upper_link" link2="virtual_arm_tcp_link" reason="Never"/>
+  <disable_collisions link1="virtual_arm_forearm_link" link2="virtual_arm_wrist_link" reason="Adjacent"/>
+  <disable_collisions link1="virtual_arm_forearm_link" link2="virtual_arm_tcp_link" reason="Never"/>
+  <disable_collisions link1="virtual_arm_wrist_link" link2="virtual_arm_tcp_link" reason="Adjacent"/>
+
+</robot>
