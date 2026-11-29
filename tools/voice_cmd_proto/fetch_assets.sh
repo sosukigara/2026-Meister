@@ -1,10 +1,6 @@
 #!/bin/bash
-# 完全オフライン動作に必要なローカルアセット (Transformers.js + ONNX Runtime Web WASM + Whisper ONNX) を取得する。
-# 取得物は大容量のため git 管理外 (.gitignore 対象)。
-# 使い方:
-#   ./tools/voice_cmd_proto/fetch_assets.sh          # whisper-base (既定・高精度 約73MB)
-#   ./tools/voice_cmd_proto/fetch_assets.sh --tiny   # whisper-tiny (高速軽量 約41MB)
-#   ./tools/voice_cmd_proto/fetch_assets.sh --all    # 両方取得
+# Fetch offline assets (Transformers.js, ORT Web WASM, Whisper ONNX) into assets/ (gitignored).
+# Usage: ./tools/voice_cmd_proto/fetch_assets.sh [--base | --tiny | --all]
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

@@ -49,8 +49,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
         this._pushSample(channel[i]);
       }
     } else {
-      // Linear-interpolated downsampling from hardware rate (e.g. 48kHz) to 16kHz.
-      let pos = this.resampleCarry;
+          let pos = this.resampleCarry;
       while (pos < channel.length) {
         const idx = Math.floor(pos);
         const frac = pos - idx;
@@ -66,7 +65,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   }
 
   _pushSample(raw) {
-    // Soft saturation prevents harsh digital clipping when software gain boosts loud voices.
+    // Soft-clip via tanh to avoid digital clipping under high software gain.
     const sample = Math.tanh(raw * this.gain);
     this.outBuffer[this.outIndex] = sample;
     this.outIndex += 1;
