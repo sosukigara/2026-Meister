@@ -10,7 +10,7 @@ amcl:
     beam_skip_distance: 0.5
     beam_skip_error_threshold: 0.9
     beam_skip_threshold: 0.3
-    # 歩行者など動的障害物による粒子崩壊を防ぐ
+    # Prevent particle depletion from dynamic obstacles
     do_beamskip: true
     global_frame_id: "map"
     lambda_short: 0.1
@@ -18,7 +18,7 @@ amcl:
     laser_max_range: 12.0
     laser_min_range: 0.12
     laser_model_type: "likelihood_field"
-    # 10Hz LiDAR (720 bins) を密に評価しつつ RK3588 CPU 負荷を抑制
+    # Tuned for 10 Hz LiDAR (720 bins) within RK3588 CPU budget
     max_beams: 120
     max_particles: 1500
     min_particles: 300
@@ -28,13 +28,13 @@ amcl:
     recovery_alpha_fast: 0.0
     recovery_alpha_slow: 0.0
     resample_interval: 1
-    # 6輪・前後4WSは非ホロノミック（HolonomicRobotModel は不整合のため修正）
+    # 6W 4WS is non-holonomic
     robot_model_type: "nav2_amcl::DifferentialMotionModel"
     save_pose_rate: 0.5
     sigma_hit: 0.10
     tf_broadcast: true
     transform_tolerance: 0.5
-    # 0.25 m/s 低速運用に合わせて高頻度に更新する
+    # Frequent updates for 0.25 m/s low-speed operation
     update_min_a: 0.05
     update_min_d: 0.05
     z_hit: 0.85
@@ -61,7 +61,7 @@ bt_navigator:
 controller_server:
   ros__parameters:
     use_sim_time: false
-    # 0.25 m/s 低速 + 10Hz LiDAR 運用に最適化（20Hz 比で CPU 負荷を約 40% 削減）
+    # 12 Hz matches 10 Hz LiDAR + 0.25 m/s (~40% less CPU than 20 Hz)
     controller_frequency: 12.0
     min_x_velocity_threshold: 0.005
     min_y_velocity_threshold: 0.05
@@ -73,7 +73,7 @@ controller_server:
 
     progress_checker:
       plugin: "nav2_controller::SimpleProgressChecker"
-      # 0.25 m/s + 切り返しを考慮し、誤った停滞判定を防ぐ
+      # Relaxed for 0.25 m/s + K-turn reversals
       required_movement_radius: 0.20
       movement_time_allowance: 12.0
 
@@ -83,9 +83,7 @@ controller_server:
       xy_goal_tolerance: 0.15
       yaw_goal_tolerance: 0.20
 
-    # 低速 4WS 向け軽量 Ackermann MPPI:
-    # 矩形 footprint 衝突回避と歩行者などの動的障害物回避を両立しつつ、
-    # RK3588 CPU で余裕を持って回る batch_size=600 / time_steps=32 に調整。
+    # Lightweight Ackermann MPPI tuned for RK3588 CPU budget.
     FollowPath:
       plugin: "nav2_mppi_controller::MPPIController"
       time_steps: 32
@@ -109,7 +107,7 @@ controller_server:
       ax_min: -0.60
       az_max: 0.80
       AckermannConstraints:
-        # 前後4WS最小旋回半径 [m]（実測後に meister_robot.yaml と揃えて更新）
+        # [m] min 4WS turning radius (TODO(calibrate): match meister_robot.yaml)
         min_turning_r: 0.60
 
       critics:
@@ -186,7 +184,7 @@ planner_server:
     use_sim_time: false
     expected_planner_frequency: 2.0
     planner_plugins: ["GridBased"]
-    # 狭い通路での切り返しと矩形 footprint 回避を行う Reeds-Shepp Hybrid-A*
+    # Reeds-Shepp Hybrid-A* for narrow-aisle reversals and rectangular footprint
     GridBased:
       plugin: "nav2_smac_planner::SmacPlannerHybrid"
       downsample_costmap: false
@@ -222,7 +220,7 @@ behavior_server:
     costmap_topic: local_costmap/costmap_raw
     footprint_topic: local_costmap/published_footprint
     cycle_frequency: 10.0
-    # 6輪・前後4WSはその場旋回不可のため spin を除外し、後退と待機で復帰する
+    # Omit spin recovery (6W 4WS cannot turn in place); use backup and wait
     behavior_plugins: ["backup", "drive_on_heading", "wait"]
     backup:
       plugin: "nav2_behaviors::BackUp"
@@ -241,7 +239,7 @@ behavior_server:
 velocity_smoother:
   ros__parameters:
     use_sim_time: false
-    # 0.25 m/s 低速機体には 20 Hz で十分（40 Hz から削減）
+    # 20 Hz is sufficient at 0.25 m/s
     smoothing_frequency: 20.0
     scale_velocities: false
     feedback: "OPEN_LOOP"
@@ -259,7 +257,7 @@ local_costmap:
   local_costmap:
     ros__parameters:
       use_sim_time: false
-      # 10Hz LiDAR に同期させ、歩行者の接近を即座に MPPI へ反映する
+      # Match 10 Hz LiDAR rate for dynamic obstacle updates
       update_frequency: 10.0
       publish_frequency: 2.0
       global_frame: odom
@@ -268,7 +266,7 @@ local_costmap:
       width: 4
       height: 4
       resolution: 0.05
-      # 車輪配置 x=±0.30, y=±0.25 + 車体・タイヤ余裕（実測後に更新）
+      # Wheelbase x=±0.30, track y=±0.25 + margin (TODO(calibrate))
       footprint: "[[0.38, 0.30], [0.38, -0.30], [-0.38, -0.30], [-0.38, 0.30]]"
       footprint_padding: 0.02
       plugins: ["obstacle_layer", "inflation_layer"]

@@ -1,6 +1,6 @@
 controller_manager:
   ros__parameters:
-    # 50 Hz サーボ制御周期に揃え、100 Hz 過剰更新による CPU/DDS 負荷を半減する。
+    # Match 50 Hz servo rate to cut CPU/DDS load compared to 100 Hz.
     update_rate: 50
 
     virtual_arm_controller:

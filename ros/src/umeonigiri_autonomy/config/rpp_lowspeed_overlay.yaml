@@ -1,5 +1,4 @@
-# 超低CPUフォールバック用コントローラ上書き（Regulated Pure Pursuit + 切り返し対応）。
-# MPPI の代わりにさらに CPU 負荷を落としたい場合、real_nav2_params.yaml に重ねて読み込む。
+# Low-CPU fallback controller overlay (Regulated Pure Pursuit with reversing) on real_nav2_params.yaml.
 controller_server:
   ros__parameters:
     controller_frequency: 12.0
