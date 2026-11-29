@@ -11,7 +11,7 @@
     <header class="header">
       <div>
         <h1>2026-Meister 音声認識＆指令変換プロトタイプ</h1>
-        <p class="subtitle">Phase 1: 完全オフライン ブラウザ単体動作検証（外部通信・サーバー負荷ゼロ）</p>
+        <p class="subtitle">Phase 1: 完全オフライン ブラウザ単体動作検証（音声／テキスト入力・外部通信ゼロ）</p>
       </div>
       <div class="status-bar">
         <span id="status-badge" class="status-badge" data-state="loading">読込中</span>
@@ -62,21 +62,8 @@
       </div>
     </section>
 
-    <section class="panel json-panel">
-      <div class="panel-header">
-        <div class="panel-title-group">
-          <h2>ロボット向け指令 JSON</h2>
-          <span id="intent-badge" class="intent-pill" data-intent="unknown">待機中</span>
-        </div>
-        <button id="copy-btn" class="btn-secondary" type="button" disabled>JSONをコピー</button>
-      </div>
-      <pre id="json-output" class="json-output">{
-  "status": "音声入力またはテスト入力で指令JSONが表示されます"
-}</pre>
-    </section>
-
     <section class="panel test-panel">
-      <h2>NLU 単体テスト入力（マイクなし検証用）</h2>
+      <h2>テキスト入力（マイクなしでも指令変換）</h2>
       <form id="manual-form" class="manual-form">
         <input
           id="manual-input"
@@ -87,6 +74,7 @@
         >
         <button class="btn-primary" type="submit">変換</button>
       </form>
+      <p class="field-label">Enter で変換。音声と同じ履歴・JSON に反映されます。</p>
       <div id="preset-buttons" class="preset-buttons">
         <button type="button" class="btn-chip" data-phrase="2メートル前に進んで">2メートル前に進んで</button>
         <button type="button" class="btn-chip" data-phrase="あそこにあるもの取って">あそこにあるもの取って</button>
@@ -95,6 +83,19 @@
         <button type="button" class="btn-chip" data-phrase="さんじゅうごセンチ後ろに下がって">かな数字: さんじゅうごセンチ後ろに下がって</button>
         <button type="button" class="btn-chip" data-phrase="えーとあそこにあるもの撮ってお願いします">口語+誤変換: あそこにあるもの撮って</button>
       </div>
+    </section>
+
+    <section class="panel json-panel">
+      <div class="panel-header">
+        <div class="panel-title-group">
+          <h2>ロボット向け指令 JSON</h2>
+          <span id="intent-badge" class="intent-pill" data-intent="unknown">待機中</span>
+        </div>
+        <button id="copy-btn" class="btn-secondary" type="button" disabled>JSONをコピー</button>
+      </div>
+      <pre id="json-output" class="json-output">{
+  "status": "音声入力またはテキスト入力で指令JSONが表示されます"
+}</pre>
     </section>
 
     <section class="panel history-panel">
