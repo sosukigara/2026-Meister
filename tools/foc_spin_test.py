@@ -23,7 +23,6 @@ import serial
 
 
 def expect(ser: serial.Serial, token: str, timeout_s: float) -> bool:
-    """Drain lines until one contains token or the timeout elapses."""
     end = time.monotonic() + timeout_s
     while time.monotonic() < end:
         line = ser.readline().decode("ascii", "replace").strip()

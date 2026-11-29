@@ -1,30 +1,19 @@
 #!/bin/bash
-# 画像認識だけを起動する。Gazebo / SLAM / Nav2 / Web UI は起動しない。
-# launch.sh と同じ pc_vision.launch.py 経路を使うため、ここに出る検出結果は
-# 本運と同一ノード・同一パラメータのものになる (カメラだけが PC 内蔵に変わる)。
-#
-# 使い方: ./launch_vision.sh
-# 上書きは環境変数で:
-#   DEVICE=/dev/video1 RATE=30.0 CAM_FPS=30.0 THREADS=4 CONF=0.3 ./launch_vision.sh
-#   RVIZ=1 ./launch_vision.sh   # RViz でも表示する
+# Standalone vision launcher (shares pc_vision.launch.py with launch.sh, no Nav2/Gazebo).
+# Env overrides: DEVICE, RATE, CAM_FPS, THREADS, CONF, RVIZ=1, AFFINITY, CAM_AFFINITY, MODEL.
 set -eo pipefail
 
 DEVICE="${DEVICE:-/dev/video0}"
 RATE="${RATE:-30.0}"
-# カメラは処理レート以上で回す。同レートだと位相のズレでフレームが落ちる。
+# Keep camera FPS >= processing rate to avoid phase-drift frame drops.
 CAM_FPS="${CAM_FPS:-30.0}"
 THREADS="${THREADS:-4}"
 CONF="${CONF:-0.25}"
-# 1 で rviz2 も起動する (検出画像を RViz で見たいとき)
 RVIZ="${RVIZ:-0}"
-# 推論プロセスの CPU 固定 (taskset)。RK3588 は 0-3 が A55 / 4-7 が A76 で、
-# LITTLE に流れると推論が約 4 倍遅い。空なら固定しない。
+# Pin inference to RK3588 big cores (4-7 A76; 0-3 A55 is ~4x slower). Empty disables taskset.
 AFFINITY="${AFFINITY:-4-7}"
-# カメラ取得プロセスの CPU 固定。取得・変換は軽いので LITTLE に隔離し、
-# big コアを推論に明け渡す (推論と同居すると取得が詰まる)。
+# Pin camera capture to LITTLE cores (0-3) so it does not contend with inference.
 CAM_AFFINITY="${CAM_AFFINITY:-0-3}"
-# 使う ONNX モデル。空なら既定 (640) を使う。320 モデル例:
-#   MODEL=ros/src/umeonigiri_vision/models/yolov8n-320.onnx ./launch_vision.sh
 MODEL="${MODEL:-}"
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -49,8 +38,7 @@ fi
 source "$ROS_SETUP"
 source ros/install/setup.bash
 
-# kill.sh と同じ規則で、ROS_DOMAIN_ID が一致する PID だけを消す。
-# 別ドメイン (robocon 等) のスタックを巻き込まないため。
+# Scope process cleanup to ROS_DOMAIN_ID to avoid touching other ROS stacks.
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
 export ROS_LOCALHOST_ONLY=1
 
@@ -113,8 +101,7 @@ if [ "$RVIZ" = "1" ]; then
     RVIZ_PID=$!
 fi
 
-# detection_node は購読者が 0 の間は推論を止める設計なので、
-# 窓が開かなかったまま黙って「何も検出されない」状態になるのを防ぐ。
+# detection_node pauses inference when /detection_image has 0 subscribers; verify viewer attached.
 for _ in $(seq 1 15); do
   if ros2 topic info /detection_image 2>/dev/null \
        | grep -q "Subscription count: [1-9]"; then

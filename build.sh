@@ -4,7 +4,6 @@ set -eo pipefail
 WORKSPACE_ROOT=$(cd "$(dirname "$0")" && pwd)
 cd "$WORKSPACE_ROOT"
 
-# ROS 2 環境を自動検出
 ROS_SETUP=""
 for _dir in /opt/ros/*/; do
   if [ -f "${_dir}setup.bash" ]; then
@@ -18,16 +17,13 @@ if [ -z "$ROS_SETUP" ]; then
 fi
 source "$ROS_SETUP"
 
-# 並列ワーカー数 (CPU コア数、上限 8)
 WORKERS=$(nproc)
 [ "$WORKERS" -gt 8 ] && WORKERS=8
 
-# 最適化なし(-O0)だと画像前処理/後処理が数倍遅い。
-# RK3588 の CPU 推論が律速のため既定 Release。下書き用は BUILD_TYPE=Debug で。
+# Default to Release: -O0 slows image pre/post-processing several-fold on RK3588. Override with BUILD_TYPE=Debug.
 BUILD_TYPE="${BUILD_TYPE:-Release}"
 
 echo "=== ビルド開始 (workers=$WORKERS, type=$BUILD_TYPE) ==="
-# ROS workspace lives under ros/ (src/build/install/log). Run colcon there.
 cd "$WORKSPACE_ROOT/ros"
 colcon build --symlink-install --parallel-workers "$WORKERS" \
     --cmake-args -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \

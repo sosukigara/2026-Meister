@@ -1,10 +1,5 @@
-// FastSAM-x を NPU で回し、注釈付き画像を ROS トピックへ流す最小ノード。
-//
-// 参照実装: cqu20160901/FastSAM_rknn_Cplusplus のデモ（postprocess.cc をそのまま使う）。
-// デモは 1 枚の画像を処理して終わるので、ここでは「カメラ → 推論 → 配信」のループにする。
-//
-// 使い方:
-//   fastsam_stream <model.rknn> [/dev/video0] [topic]
+// Minimal ROS 2 node running FastSAM-x on RK3588 NPU (based on cqu20160901/FastSAM_rknn_Cplusplus).
+// Usage: fastsam_stream <model.rknn> [/dev/video0] [topic]
 #include <sys/time.h>
 
 #include <chrono>
@@ -26,7 +21,6 @@
 
 namespace {
 
-/// 検出 1 件（ピクセル座標）。推論スレッドから配信スレッドへ渡す。
 struct Rect {
   int xmin = 0;
   int ymin = 0;
@@ -51,7 +45,7 @@ class FastSamNode : public rclcpp::Node {
   FastSamNode(const std::string& model_path, const std::string& device,
               const std::string& topic)
       : rclcpp::Node("fastsam_x"), device_(device) {
-    // Image ディスプレイは最新フレームだけ要る。深くすると古い絵が混ざる。
+    // QoS depth 1: display only needs the latest frame.
     pub_ = create_publisher<sensor_msgs::msg::Image>(topic, 1);
     if (!LoadModel(model_path)) {
       throw std::runtime_error("RKNN モデルを読めません: " + model_path);
@@ -74,16 +68,13 @@ class FastSamNode : public rclcpp::Node {
   }
 
   ~FastSamNode() override {
-    // 出力バッファは毎フレーム release 済み。ここで二重に解放すると落ちる。
+    // Output buffers are released per frame; do not double-free here.
     rknn_destroy(ctx_);
     cap_.release();
   }
 
   void Spin() {
-    // 表示と推論を分ける。FastSAM-x の推論は約 180 ms（5.5 fps）で、
-    // カメラは 25 fps 出る。逐次だと「数秒前の絵」になり、配信レートも
-    // 推論に引きずられる。取得・配信はカメラレートで回し、
-    // マスクだけを推論スレッドで更新する。
+    // Decouple capture/publish (25 fps) from inference (~180 ms / 5.5 fps) so display stays live.
     std::thread infer([this] { InferLoop(); });
     CaptureAndPublish();
     stop_ = true;
@@ -91,7 +82,6 @@ class FastSamNode : public rclcpp::Node {
     if (infer.joinable()) infer.join();
   }
 
-  /// カメラから読んで、最新のマスクを重ねて配信する（カメラレート）。
   void CaptureAndPublish() {
     while (rclcpp::ok() && !stop_) {
       cv::Mat frame;
@@ -101,7 +91,7 @@ class FastSamNode : public rclcpp::Node {
       }
       {
         std::lock_guard<std::mutex> lock(mutex_);
-        latest_ = frame;              // 推論側へ渡す
+        latest_ = frame;
         latest_at_ms_ = NowMs();
         has_frame_ = true;
       }
@@ -116,7 +106,6 @@ class FastSamNode : public rclcpp::Node {
     }
   }
 
-  /// 最新フレームを取ってきて推論し、マスクを差し替える（推論レート）。
   void InferLoop() {
     while (!stop_) {
       cv::Mat frame;
@@ -126,7 +115,7 @@ class FastSamNode : public rclcpp::Node {
         if (stop_) break;
         frame = latest_.clone();
         if (infer_busy_) {
-          ++dropped_;  // 推論中に来たフレームは捨てる
+          ++dropped_;
         }
         has_frame_ = false;
         infer_busy_ = true;
@@ -148,8 +137,6 @@ class FastSamNode : public rclcpp::Node {
     }
   }
 
-  /// 最新フレームに最新マスクを重ねる。マスクは推論時点のものなので、
-  /// 動く物体では枠が少しずれる（表示は滑らか、マスクは 5.5 fps）。
   cv::Mat Compose(const cv::Mat& bgr) {
     cv::Mat mask;
     std::vector<Rect> rects;
@@ -188,7 +175,7 @@ class FastSamNode : public rclcpp::Node {
       }
       std::lock_guard<std::mutex> lock(mutex_);
       if (has_frame_) {
-        ++dropped_;  // 推論が終わっていない間に来たフレームは捨てる
+        ++dropped_;
       }
       latest_ = frame;
       latest_at_ms_ = NowMs();
@@ -253,7 +240,6 @@ class FastSamNode : public rclcpp::Node {
     return true;
   }
 
-  /// 推論して、フレームと同じ大きさの着色マスクと矩形を作る。
   void RunInference(const cv::Mat& bgr, cv::Mat& mask_out, std::vector<Rect>& rects_out) {
     cv::Mat rgb;
     cv::cvtColor(bgr, rgb, cv::COLOR_BGR2RGB);
@@ -269,7 +255,7 @@ class FastSamNode : public rclcpp::Node {
     rknn_run(ctx_, nullptr);
     rknn_outputs_get(ctx_, n_output_, outputs_.data(), nullptr);
 
-    // postprocess.cc は int8 の生ポインタ配列を要求する
+    // postprocess.cc expects raw int8_t* pointers.
     std::vector<int8_t*> blobs(static_cast<size_t>(n_output_));
     for (int i = 0; i < n_output_; ++i) {
       blobs[i] = static_cast<int8_t*>(outputs_[i].buf);
