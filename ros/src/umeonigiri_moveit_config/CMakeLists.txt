@@ -21,6 +21,7 @@ install(DIRECTORY config launch scripts
 install(PROGRAMS
   scripts/arm_ik_4dof.py
   scripts/arm_serial_bridge.py
+  scripts/auto_grasp_node.py
   scripts/planning_smoke.py
   DESTINATION lib/${PROJECT_NAME}
 )
