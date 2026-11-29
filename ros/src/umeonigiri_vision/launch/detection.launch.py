@@ -1,12 +1,4 @@
-"""detection_node 起動用ランチャー。
-
-使い方:
-    ros2 launch umeonigiri_vision detection.launch.py
-    ros2 launch umeonigiri_vision detection.launch.py image_topic:=/camera/image_raw \
-        conf_threshold:=0.3 model_path:=$HOME/models/yolov8n.onnx
-    ros2 launch umeonigiri_vision detection.launch.py start_rviz:=true \
-        rviz_config:=src/umeonigiri_vision/rviz/detection.rviz
-"""
+"""Launch file for detection_node."""
 import os
 
 from ament_index_python.packages import get_package_share_directory

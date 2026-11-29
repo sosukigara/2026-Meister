@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-/// MJPEG は chunked で押し出す。ブラウザ側は <img> の src に張るだけでよく、
-/// JS で描き直すより軽い (1 接続で済み、HTTP ポーリングが要らない)。
 #ifndef UMEONIGIRI_WEBNAV_VISION_ROUTES_HPP_
 #define UMEONIGIRI_WEBNAV_VISION_ROUTES_HPP_
 

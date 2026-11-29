@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: MIT
-/// 認識モニター用の画像・検出キャッシュ。
-/// SetFrame では BGR のまま保持し、JPEG エンコードは Latest() で実際にブラウザから
-/// 取得されたときだけ遅延実行（seq_ 単位でキャッシュ）することで、未視聴時の CPU を削減する。
-///
-/// ROS グラフは要らない (購読は VisionListener)。node 無しで test できる。
+// Caches raw BGR frames and lazily encodes JPEG on Latest() per seq_.
 #ifndef UMEONIGIRI_WEBNAV_VISION_CACHE_HPP_
 #define UMEONIGIRI_WEBNAV_VISION_CACHE_HPP_
 
@@ -25,7 +21,6 @@
 
 namespace umeonigiri_webnav {
 
-/// 表示用に丸めた 1 検出。座標は画像ピクセル。
 struct VisionDetection {
   std::string label;
   double score;
@@ -35,14 +30,12 @@ struct VisionDetection {
   double height;
 };
 
-/// 古いと見なすまでの無通信時間。
 inline constexpr int kStaleAfterMs = 2500;
 
 class VisionCache {
  public:
   explicit VisionCache(int stale_after_ms = kStaleAfterMs);
 
-  /// 復号できない画像 (未知の encoding / 壊れた step) は false を返して捨てる。
   bool SetFrame(const sensor_msgs::msg::Image& msg);
 
   void SetDetections(const vision_msgs::msg::Detection2DArray& msg);

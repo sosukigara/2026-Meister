@@ -41,7 +41,6 @@ TEST(BgrFromImageMsg, SwapsRgb8ToBgr) {
 }
 
 TEST(BgrFromImageMsg, DecodesGzRgb8WithRowPadding) {
-  // gz bridge の画像は rgb8。step にパディングが入っても色が入れ替わるだけに留める。
   const cv::Mat got = BgrFromImageMsg(MakeImage(
       "rgb8", 2, 2, 8, {1, 2, 3, 4, 5, 6, 9, 9, 7, 8, 9, 10, 11, 12, 9, 9}));
   ASSERT_EQ(got.rows, 2);
@@ -113,7 +112,6 @@ TEST(BgrFromImageMsg, RejectsZeroSize) {
 }
 
 TEST(BgrFromImageMsg, HonorsRowPadding) {
-  // step 8 > 幅 2 x 3。行ごとに 2 バイトのパディングがある画像。
   const cv::Mat got = BgrFromImageMsg(
       MakeImage("bgr8", 2, 2, 8, {1, 2, 3, 4, 5, 6, 9, 9, 7, 8, 9, 10, 11, 12, 9, 9}));
   ASSERT_EQ(got.rows, 2);

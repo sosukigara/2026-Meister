@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// キーボード操作。画面の部品ではなく「どのキーがどの操作か」だけを持つ。
-// 文字入力中と、ボタン/リンクにフォーカスがあるときの Enter/Space はブラウザに渡す。
 'use strict';
 
 const LETTER_SHORTCUTS = [
@@ -20,7 +18,7 @@ export function createShortcuts({ actions, sendButton, cancelButton }) {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
 
-    // Esc は非常停止。文字入力中でも、ボタンにフォーカスがあっても効かせる。
+    // Escape triggers emergency cancel even inside inputs or buttons.
     if (event.key === 'Escape') {
       if (!cancelButton.disabled) {
         actions.cancel();
@@ -29,11 +27,9 @@ export function createShortcuts({ actions, sendButton, cancelButton }) {
       return;
     }
 
-    // 文字を入力している間は、それ以外のショートカットを横取りしない。
     if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
 
-    // ボタン/リンク上の Enter/Space はその要素の操作に使う。ここで受けると
-    // 「全消去」にフォーカスして Enter しただけでルートが送信される。
+    // Let focused buttons/links handle Enter/Space.
     if (target.closest('button, a, [role="button"], [role="switch"]')) return;
     if (event.repeat) return;
 

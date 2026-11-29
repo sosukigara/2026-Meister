@@ -8,14 +8,9 @@ namespace proto = meister::proto;
 
 namespace {
 constexpr std::size_t kRxBufBytes = 256;
-constexpr double kReopenIntervalS = 2.0;  // [秒]
-// ponytail: 再試行間隔は固定。ポートごとに変える要件が出たら BridgeParams に戻す。
+constexpr double kReopenIntervalS = 2.0;  // [s]
 
-/// 壊れたリンクをプロセス終了まで保持する。
-///
-/// libserial 1.0.0 の ~SerialPort() は noexcept のまま I/O error を投げるため、
-/// ハングアップ後にリンクを破棄すると terminate する（pty 実測）。隔離リストは
-/// USB 抜け回数で有界。termios 実装へ置き換えたらこのリークごと削除する。
+/// Keep broken libserial ports alive until exit; ~SerialPort() throws in noexcept destructor on hangup.
 std::vector<std::shared_ptr<SerialIo>>& QuarantinedLinks() {
   static auto* links = new std::vector<std::shared_ptr<SerialIo>>();
   return *links;
@@ -123,7 +118,7 @@ bool BridgeCore::OnArmJoint(const std::vector<int16_t>& angles) {
   for (std::size_t i = 0; i < arr.size(); ++i) {
     arr[i] = angles[i];
   }
-  // クランプはフレーム境界（frames.hpp）。値域は firmware と同じ 1 か所。
+  // Clamped at frame boundary in frames.hpp using firmware limits.
   uint8_t buf[proto::kMaxFrameSize];
   const auto n = EncodeArm(buf, sizeof(buf), arr);
   WriteFrames({std::vector<uint8_t>(buf, buf + n)});
@@ -151,10 +146,7 @@ void BridgeCore::SendStop() {
 
 WatchdogVerdict BridgeCore::OnWatchdog(double now_s) {
   WatchdogVerdict verdict;
-  // アームは停止させず最終指令を保持する。CMD_ARM_ANGLE は絶対位置の目標値
-  // （firmware は Arm::setAngleTenths）なので、途絶えたときのアームはすでに
-  // 最終目標で静止している。0 を送ると原点への移動になり、通信断のたびに
-  // アームが動き出す。保持だけが無害なのでフレームは送らない。
+  // Hold last arm target on timeout; CMD_ARM_ANGLE is absolute, so sending 0 would move the arm.
   if (!arm_idle_logged_ && now_s >= last_arm_time_s_ + params_.cmd_timeout_s) {
     arm_idle_logged_ = true;
     verdict.arm_idle_started = true;

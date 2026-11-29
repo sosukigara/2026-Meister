@@ -53,8 +53,7 @@ struct OnnxSession::Impl {
 OnnxSession::OnnxSession(const std::string& model_path, int intra_op_threads)
     : impl_(std::make_shared<Impl>()) {
   Ort::SessionOptions options;
-  // Orange Pi 5 / 5 Max (RK3588: 4x Cortex-A76 + 4x Cortex-A55) に合わせ、
-  // 既定 4 スレッドで大コア群に収めクラスタ間キャッシュコヒーレンス遅延を防止
+  // Keep intra-op threads within the 4 Cortex-A76 big cores on RK3588 to avoid cross-cluster cache latency.
   options.SetIntraOpNumThreads(std::max(1, intra_op_threads));
   options.SetInterOpNumThreads(1);
   options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);

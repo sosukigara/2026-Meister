@@ -1,10 +1,4 @@
 // SPDX-License-Identifier: MIT
-/// パラメータ API のテスト。実サーバーを ephemeral port で立て、実クライアントで流す。
-///
-/// ここで見るのは「HTTP 面が値を取り違えないこと」と「失敗理由を捨てないこと」。
-/// 実際の ROS ノードに対する get/set は ParamWorker 側の責務で、この test は
-/// 起動したシミュレーションで別途確認する（ROS 無しで HTTP を検証する方針は
-/// test_http_app.cpp と同じ）。
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -75,8 +69,7 @@ Reply ToReply(const httplib::Result& result) {
 class HttpServer {
  public:
   HttpServer() {
-    // 本番と同じ順序で登録する。パラメータ経路を /.* の後ろに置くと
-    // 静的配信に食われるため、この test が順序の退行を捕まえる。
+    // Order matters: /api/params must precede /.* static catch-all.
     RegisterRoutes(server_, std::filesystem::path(UMEONIGIRI_WEBUI_DIR), map_, nav_,
                    vision_, mode_, params_);
     port_ = server_.bind_to_any_port("127.0.0.1");

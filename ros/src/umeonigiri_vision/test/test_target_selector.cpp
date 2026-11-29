@@ -26,7 +26,6 @@ TargetSelectorOptions DefaultOptions() {
   options.target_class = -1;
   options.min_confidence = 0.25f;
   options.lock_radius_px = 120.0f;
-  // 基本の選択ロジックを見るテストでは猶予なしで即座に乗り換える。
   options.lock_grace_frames = 1;
   return options;
 }
@@ -47,20 +46,18 @@ TEST(TargetSelector, RejectsNonPositiveImageSize) {
 TEST(TargetSelector, PicksDetectionClosestToImageCenter) {
   TargetSelector selector(DefaultOptions());
   const std::vector<Detection> dets = {
-      MakeDetection(0, 0, 40, 40, 0, 0.99f),          // 左上 (中心から遠い)
-      MakeDetection(300, 220, 340, 260, 0, 0.60f),    // ほぼ中央
+      MakeDetection(0, 0, 40, 40, 0, 0.99f),
+      MakeDetection(300, 220, 340, 260, 0, 0.60f),
   };
   const Target target = selector.Select(dets, 640, 480);
   ASSERT_TRUE(target.valid);
   EXPECT_FLOAT_EQ(target.detection.confidence, 0.60f);
-  // 中心 (320, 240) に対する (320, 240) はオフセット 0。
   EXPECT_NEAR(target.offset_x, 0.0f, 1e-5);
   EXPECT_NEAR(target.offset_y, 0.0f, 1e-5);
 }
 
 TEST(TargetSelector, NormalizesOffsetWithRightAndDownPositive) {
   TargetSelector selector(DefaultOptions());
-  // 中心 (64, 48) から右下へずらした枠。
   const auto dets = {MakeDetection(76, 58, 92, 74, 0, 0.9f)};
   const Target target = selector.Select(dets, 128, 96);
   ASSERT_TRUE(target.valid);
@@ -75,8 +72,8 @@ TEST(TargetSelector, FiltersByClass) {
   options.target_class = 3;
   TargetSelector selector(options);
   const std::vector<Detection> dets = {
-      MakeDetection(300, 220, 340, 260, 0, 0.90f),  // 中央だがクラス違い
-      MakeDetection(20, 20, 60, 60, 3, 0.50f),      // クラス一致
+      MakeDetection(300, 220, 340, 260, 0, 0.90f),
+      MakeDetection(20, 20, 60, 60, 3, 0.50f),
   };
   const Target target = selector.Select(dets, 640, 480);
   ASSERT_TRUE(target.valid);
@@ -86,7 +83,7 @@ TEST(TargetSelector, FiltersByClass) {
 TEST(TargetSelector, FiltersByConfidence) {
   TargetSelector selector(DefaultOptions());
   const std::vector<Detection> dets = {
-      MakeDetection(300, 220, 340, 260, 0, 0.10f),  // しきい値未満
+      MakeDetection(300, 220, 340, 260, 0, 0.10f),
   };
   EXPECT_FALSE(selector.Select(dets, 640, 480).valid);
 }
@@ -96,9 +93,7 @@ TEST(TargetSelector, KeepsLockWhileTargetMovesSlightly) {
   const auto first = selector.Select(
       {MakeDetection(300, 220, 340, 260, 0, 0.90f)}, 640, 480);
   ASSERT_TRUE(first.valid);
-  EXPECT_FALSE(first.locked);  // 初回は乗り換え扱い
-
-  // 近くに別クラスの高信頼物体が現れても、ロック中の物体を追う。
+  EXPECT_FALSE(first.locked);
   const std::vector<Detection> dets = {
       MakeDetection(10, 10, 50, 50, 1, 0.99f),
       MakeDetection(305, 225, 345, 265, 0, 0.80f),
@@ -112,7 +107,6 @@ TEST(TargetSelector, KeepsLockWhileTargetMovesSlightly) {
 TEST(TargetSelector, ReleasesLockWhenTargetDisappears) {
   TargetSelector selector(DefaultOptions());
   selector.Select({MakeDetection(300, 220, 340, 260, 0, 0.90f)}, 640, 480);
-  // 中央付近から消えたら、画像中心に近い別の物体へ乗り換える。
   const std::vector<Detection> dets = {
       MakeDetection(400, 300, 440, 340, 2, 0.70f),
   };
@@ -125,7 +119,6 @@ TEST(TargetSelector, ReleasesLockWhenTargetDisappears) {
 TEST(TargetSelector, DoesNotJumpBeyondLockRadius) {
   TargetSelector selector(DefaultOptions());
   selector.Select({MakeDetection(300, 220, 340, 260, 0, 0.90f)}, 640, 480);
-  // ロック半径 120px を超えて離れた同クラス物体は追わない。
   const std::vector<Detection> dets = {
       MakeDetection(560, 400, 600, 440, 0, 0.90f),
   };
@@ -138,7 +131,6 @@ TEST(TargetSelector, ResetsWhenAllTargetsDisappear) {
   TargetSelector selector(DefaultOptions());
   selector.Select({MakeDetection(300, 220, 340, 260, 0, 0.90f)}, 640, 480);
   EXPECT_FALSE(selector.Select({}, 640, 480).valid);
-  // リセット後はロック扱いにならず、中心優先で選び直す。
   const Target after = selector.Select(
       {MakeDetection(300, 220, 340, 260, 0, 0.9f)}, 640, 480);
   ASSERT_TRUE(after.valid);
@@ -151,11 +143,9 @@ TEST(TargetSelector, HoldsTargetThroughBriefDropout) {
   TargetSelector selector(options);
   selector.Select({MakeDetection(300, 220, 340, 260, 0, 0.90f)}, 640, 480);
 
-  // 1 フレーム検出が飛んでも、別の物体へ乗り換えずに「なし」を返す。
   EXPECT_FALSE(selector.Select({}, 640, 480).valid);
   EXPECT_FALSE(selector.Select({}, 640, 480).valid);
 
-  // 復帰したら同じ対象をロック継続として戻す。
   const Target back = selector.Select(
       {MakeDetection(302, 222, 342, 262, 0, 0.80f)}, 640, 480);
   ASSERT_TRUE(back.valid);
@@ -169,7 +159,6 @@ TEST(TargetSelector, ReacquiresAfterGraceExpires) {
   TargetSelector selector(options);
   selector.Select({MakeDetection(300, 220, 340, 260, 0, 0.90f)}, 640, 480);
 
-  // 猶予を使い切ったら別の物体へ乗り換える。
   EXPECT_FALSE(selector.Select({}, 640, 480).valid);
   EXPECT_FALSE(selector.Select({}, 640, 480).valid);
   const Target switched = selector.Select(
@@ -182,7 +171,7 @@ TEST(TargetSelector, ReacquiresAfterGraceExpires) {
 TEST(TargetSelector, IgnoresDegenerateBoxes) {
   TargetSelector selector(DefaultOptions());
   const std::vector<Detection> dets = {
-      MakeDetection(300, 220, 300, 260, 0, 0.99f),  // 幅 0
+      MakeDetection(300, 220, 300, 260, 0, 0.99f),  // zero width
   };
   EXPECT_FALSE(selector.Select(dets, 640, 480).valid);
 }

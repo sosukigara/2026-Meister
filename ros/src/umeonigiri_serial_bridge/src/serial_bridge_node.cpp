@@ -22,8 +22,7 @@
 
 namespace umeonigiri_serial_bridge {
 
-/// C++ 側の唯一の定義。launch は言語をまたぐため同じ文字列を別に持ち、
-/// serial_bridge.launch.py と real_robot.launch.py の name= も揃える。
+/// Must match node name in serial_bridge.launch.py and real_robot.launch.py.
 constexpr char kNodeName[] = "umeonigiri_serial_bridge";
 
 namespace {
@@ -33,11 +32,7 @@ double NowSeconds() {
   return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 
-/// 受信 1 回の待ち [ms]。
-/// 旧実装は kRxTimeoutMs = 0 だったため、UART 空き時間（99%以上）に RxLoop が
-/// スリープ無しで無限スピンし、Orange Pi 5 の CPU 1 コアを常時 100% 占有していた。
-/// 20 ms に設定することで、データ未着時は OS 待機に入り（アイドル CPU < 0.1%）、
-/// 1 バイト到着した瞬間に即座に起床して溜まっている全バイトを一括取得する。
+/// RX poll wait [ms]; non-zero timeout avoids 100% CPU spin on idle UART.
 constexpr int kRxTimeoutMs = 20;
 
 class SerialBridgeNode final : public rclcpp::Node {
@@ -49,8 +44,7 @@ class SerialBridgeNode final : public rclcpp::Node {
     params.kinematics.wheelbase_m = declare_parameter<double>("wheelbase", 0.60);
     params.kinematics.track_width_m = declare_parameter<double>("track_width", 0.50);
     params.kinematics.use_4ws_ackermann = declare_parameter<bool>("use_4ws_ackermann", true);
-    // vx [m/s] -> パーミル指令の正規化値。LA8308 KV90 / 12V / 20:1 / φ100mm の
-    // 無負荷理論上限は 0.283 m/s。実測後に launch から上書きする。
+    // [m/s] nominal no-load max for LA8308 KV90 / 12V / 20:1 / phi100mm; override via launch
     params.kinematics.max_linear_vel_mps = declare_parameter<double>("max_linear_vel", 0.28);
     params.kinematics.max_steering_deg =
         declare_parameter<double>("max_steering_deg", 30.0);
@@ -58,8 +52,7 @@ class SerialBridgeNode final : public rclcpp::Node {
     params.kinematics.drive_invert = declare_parameter<bool>("drive_invert", false);
     params.cmd_timeout_s = declare_parameter<double>("cmd_timeout", 0.5);
 
-    // 0 以下だと TwistToActuators が購読コールバック内で例外を投げ、
-    // rclcpp::spin ごと落ちる。起動時に落として原因を 1 行で返す。
+    // Fail fast at startup rather than throwing inside rclcpp::spin callback
     if (params.kinematics.max_linear_vel_mps <= 0.0) {
       throw std::invalid_argument("max_linear_vel must be positive");
     }
@@ -110,7 +103,7 @@ class SerialBridgeNode final : public rclcpp::Node {
           try {
             return std::shared_ptr<SerialIo>(OpenSerialPort(path, baud));
           } catch (const std::exception& e) {
-            // ポート未接続でも起動は継続する。RX スレッドが後で再試行する。
+            // Continue startup if port is absent; RX thread retries periodically.
             RCLCPP_ERROR(rclcpp::get_logger(kNodeName), "serial open failed: %s",
                          std::string(e.what()).c_str());
             return nullptr;
@@ -118,8 +111,7 @@ class SerialBridgeNode final : public rclcpp::Node {
         },
         [] { return NowSeconds(); });
 
-    // /cmd_vel と同じ cmd_ 規約に揃える。腕とグリッパーは独立購読にする:
-    // 1 本の UART を共有しているので、片方の不通がもう片方を止めない。
+    // Separate arm/gripper subscriptions so one failure does not block /cmd_vel.
     cmd_sub_ = create_subscription<geometry_msgs::msg::Twist>(
         "/cmd_vel", 10, [this](const geometry_msgs::msg::Twist& msg) {
           odometry_->UpdateTwistCommand(msg.linear.x, msg.angular.z, NowSeconds());
@@ -171,8 +163,7 @@ class SerialBridgeNode final : public rclcpp::Node {
     }
   }
 
-  /// 速度 0 を送る。rclcpp::init は SIGINT と SIGTERM の両方を捕捉するので、
-  /// どちらで終了しても main() のこの行を通る。
+  /// Send zero-velocity stop frames on shutdown (SIGINT/SIGTERM).
   void SendStopFrames() {
     const std::string error = RunSerialOp(*core_, [&] { core_->SendStop(); });
     if (!error.empty()) {
@@ -182,8 +173,7 @@ class SerialBridgeNode final : public rclcpp::Node {
 
  private:
   void OnArmJoint(const std_msgs::msg::Int16MultiArray& msg) {
-    // 軸数が違うメッセージでコールバックを落とすとノードごと死ぬので、
-    // 無視して警告だけ出して核心には到達させない。
+    // Ignore mismatched channel counts instead of throwing inside callback.
     const std::vector<int16_t> angles(msg.data.begin(), msg.data.end());
     bool accepted = false;
     const std::string error =
@@ -230,7 +220,7 @@ class SerialBridgeNode final : public rclcpp::Node {
       imus.clear();
       error.clear();
       if (!core_->CurrentLink(&error)) {
-        // 再試行を待っている間は error が空なので、ログも出さない。
+        // error is empty while waiting for next reopen interval.
         if (!error.empty()) {
           RCLCPP_ERROR(get_logger(), "serial open failed: %s", error.c_str());
         }

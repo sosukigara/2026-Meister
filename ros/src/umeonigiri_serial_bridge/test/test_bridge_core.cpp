@@ -14,7 +14,6 @@ namespace proto = meister::proto;
 
 namespace {
 
-/// テストから明示的に進められる単調時計。
 class FakeClock {
  public:
   double now() const { return now_s_; }
@@ -25,7 +24,7 @@ class FakeClock {
 };
 
 struct Harness {
-  // serial_link.cpp の LibSerialIo は open 後に DTR を解放する。
+  // Matches LibSerialIo open behavior (DTR deasserted).
   msb::test::FakeEsp32 esp{MakeEspOptions()};
   FakeClock clock;
   std::unique_ptr<msb::BridgeCore> core;
@@ -53,7 +52,6 @@ struct Harness {
         [this] { return clock.now(); });
   }
 
-  /// 送られたバイトをフレームに復元して種別を並べる。
   std::vector<proto::TypeId> WrittenTypes() {
     msb::StreamFrameParser parser;
     std::vector<proto::Frame> frames;
@@ -123,7 +121,6 @@ TEST(BridgeCore, CmdVelWritesSteeringThenVelocity) {
   EXPECT_EQ(proto::FrameGetInt16(frames[1], 0), 500);
 }
 
-// 関節角 1 通で CMD_ARM_ANGLE が 1 フレームだけ出る。
 TEST(BridgeCore, ArmMessageWritesOneArmFrame) {
   Harness h;
   ASSERT_TRUE(h.core->OnArmJoint({0, 900, 1800, 450}));
@@ -145,7 +142,6 @@ TEST(BridgeCore, GripperMessageWritesOneGripperFrame) {
   EXPECT_EQ(h.WrittenTypes(), (std::vector<proto::TypeId>{proto::kCmdGripper}));
 }
 
-// 値域外は firmware と同じ表で丸めて送る。折り返して別角度になるのを防ぐ。
 TEST(BridgeCore, OutOfRangeJointIsClampedNotWrapped) {
   Harness h;
   ASSERT_TRUE(h.core->OnArmJoint({-100, 900, 1800, 2500}));
@@ -157,7 +153,6 @@ TEST(BridgeCore, OutOfRangeJointIsClampedNotWrapped) {
   EXPECT_EQ(proto::FrameGetInt16(frames[0], 6), 1800);
 }
 
-// 軸数が違うメッセージでノードを落とさない。
 TEST(BridgeCore, WrongJointCountIsIgnored) {
   Harness h;
   EXPECT_FALSE(h.core->OnArmJoint({0, 900, 1800}));
@@ -189,15 +184,13 @@ TEST(BridgeCore, CmdVelResetsWatchdog) {
   EXPECT_FALSE(h.core->OnWatchdog(h.clock.now()).send_stop);
 }
 
-// アームは停止させず最終指令を保持する。警告は遷移したとき 1 回だけ。
 TEST(BridgeCore, ArmTimeoutHoldsLastTarget) {
   Harness h;
   h.core->OnCmdVel(0.5, 0.0);
   ASSERT_TRUE(h.core->OnArmJoint({0, 900, 1800, 450}));
   const auto before = h.esp.written().size();
 
-  // 速度指令だけ延長し、アームだけを無通信にする。両方切ると停止フレームが
-  // 混ざって「送っていない」を測れなくなる。
+  // Keep cmd_vel fresh so only arm times out (avoids mixing stop frames).
   h.clock.Advance(0.6);
   h.core->OnCmdVel(0.5, 0.0);
   const auto after_cmd = h.esp.written().size();
@@ -206,7 +199,6 @@ TEST(BridgeCore, ArmTimeoutHoldsLastTarget) {
   EXPECT_TRUE(verdict.arm_idle_started);
   EXPECT_EQ(h.esp.written().size(), after_cmd);
 
-  // 2 回目は警告しない（遷移していない）。
   EXPECT_FALSE(h.core->OnWatchdog(h.clock.now()).arm_idle_started);
 }
 
@@ -291,7 +283,6 @@ TEST(BridgeCore, RxOnceKeepsPartialFrameAcrossCalls) {
   uint8_t frame[proto::kMaxFrameSize];
   const auto n = proto::EncodeState(frame, sizeof(frame), encoders, 0, 0);
 
-  // 途中まで喂って、残りで 1 フレームが復元されることを確かめる。
   h.esp.InjectRx(frame, 5);
   std::vector<msb::Feedback> states;
   std::vector<uint8_t> errors;
@@ -304,8 +295,6 @@ TEST(BridgeCore, RxOnceKeepsPartialFrameAcrossCalls) {
   EXPECT_EQ(states[0].encoders[0], 7);
 }
 
-// libserial の ~SerialPort() は noexcept のまま I/O error を投げるため、壊れた
-// リンクを破棄すると terminate する。DropLink は隔離し、次の指令で再オープンする。
 TEST(BridgeCore, DropLinkQuarantinesBrokenLinkAndReopens) {
   int opens = 0;
   auto destroyed = std::make_shared<int>(0);
@@ -326,8 +315,7 @@ TEST(BridgeCore, DropLinkQuarantinesBrokenLinkAndReopens) {
     opts.dtr_asserted_at_open = false;
     auto* esp = new msb::test::FakeEsp32(opts);
     links.push_back(esp);
-    // 隔離リストはプロセス寿命なので、deleter がスタックを参照すると UAF になる。
-    // 共有カウンタを値で持たせ、隔離された shared_ptr 自身が所有権を保つ。
+    // Capture shared counter by value; quarantine list outlives the test stack.
     return std::shared_ptr<msb::SerialIo>(
         esp, [destroyed](msb::SerialIo* p) {
           ++*destroyed;

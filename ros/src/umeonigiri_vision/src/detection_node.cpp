@@ -97,12 +97,11 @@ class DetectionNode final : public rclcpp::Node {
         create_publisher<vision_msgs::msg::Detection2DArray>("detections", 10);
     pub_annotated_ =
         create_publisher<sensor_msgs::msg::Image>("detection_image", 10);
-    // アーム制御は小さなメッセージだけ見る。depth=1 で古い指令を捨てる。
+    // depth=1 drops stale targets for arm control.
     pub_target_ = create_publisher<vision_msgs::msg::Detection2DArray>(
         "target", rclcpp::QoS(rclcpp::KeepLast(1)));
 
-    // リアルタイム用 QoS。depth=1 で常に最新フレームだけを保持し、
-    // 古いフレームの処理待ちで遅延が積み上がらないようにする。
+    // depth=1 best-effort volatile QoS keeps only the latest frame.
     auto image_qos = rclcpp::QoS(rclcpp::KeepLast(1));
     image_qos.best_effort();
     image_qos.durability_volatile();
@@ -112,9 +111,7 @@ class DetectionNode final : public rclcpp::Node {
           OnImage(std::move(msg));
         });
 
-    // 購読コールバックでは推論せず最新フレームだけを保持し、推論は専用
-    // スレッドで一定周期に回す。rclcpp の wall timer はコールバックの
-    // 実行時間ぶん周期が伸びるため、絶対時刻スケジュールの worker を使う。
+    // Decouple inference onto a dedicated worker thread; wall timers drift by callback execution time.
     worker_ = std::thread([this, rate]() { WorkerLoop(rate); });
   }
 
@@ -139,7 +136,6 @@ class DetectionNode final : public rclcpp::Node {
            pub_annotated_->get_subscription_count() > 0;
   }
 
-  /// 推論はせず、最新フレームへの参照を差し替えてワーカーを起こすだけ（O(1)）。
   void OnImage(sensor_msgs::msg::Image::ConstSharedPtr msg) {
     {
       std::lock_guard<std::mutex> lock(frame_mutex_);
@@ -156,9 +152,7 @@ class DetectionNode final : public rclcpp::Node {
     auto next_allowed = std::chrono::steady_clock::now();
     std::unique_lock<std::mutex> lock(frame_mutex_);
     while (running_) {
-      // 固定周期でポーリングすると、カメラと周期が近いときに位相がぶつかって
-      // 半分のフレームを取りこぼす (30Hz 同士で 15Hz になる)。
-      // 到着で起きる方式にして、レート上限だけを守る。
+      // Event-driven wakeup with rate cap avoids beat-frequency frame drops (e.g. 30Hz vs 30Hz -> 15Hz).
       frame_cv_.wait(lock, [this]() { return !running_ || has_new_frame_; });
       if (!running_) {
         break;
@@ -187,7 +181,7 @@ class DetectionNode final : public rclcpp::Node {
     std::vector<Detection> detections;
     cv::Mat bgr;
     try {
-      // bgr8 の場合はゼロコピービューを参照し 921 KB のクローンを省略
+      // Zero-copy view for bgr8 avoids 921 KB clone.
       bgr = BgrViewOrConvertFromImageMsg(msg);
       detections = detector_->Detect(bgr);
     } catch (const std::exception& e) {
@@ -198,11 +192,9 @@ class DetectionNode final : public rclcpp::Node {
     pub_detections_->publish(BuildDetectionArray(msg, detections));
     PublishTarget(msg, detections);
 
-    // 描画と 921KB の変換は馬鹿にならない。制御系は detections だけを
-    // 購読するので、見る人がいないときは作らない。
+    // Skip annotation/conversion (921 KB) when no image subscribers exist.
     if (publish_annotated_ && pub_annotated_->get_subscription_count() > 0) {
-      // cv_bridge の cv2_to_imgmsg は実行時に KeyError を起こす環境が
-      // あるので、手動変換に固定する（購読側の変換は問題なし）。
+      // Use ImageMsgFromBgr instead of cv_bridge::cv2_to_imgmsg (avoids runtime KeyError in some envs).
       auto annotated_msg = std::make_unique<sensor_msgs::msg::Image>(
           ImageMsgFromBgr(DrawDetections(bgr, detections)));
       annotated_msg->header = msg.header;
@@ -213,7 +205,6 @@ class DetectionNode final : public rclcpp::Node {
                  detections.size());
   }
 
-  /// アームを向ける 1 個を選んで配信する。該当なしは空配列。
   void PublishTarget(const sensor_msgs::msg::Image& msg,
                      const std::vector<Detection>& detections) {
     const Target target = target_selector_->Select(
@@ -251,8 +242,7 @@ class DetectionNode final : public rclcpp::Node {
 }  // namespace umeonigiri_vision
 
 int main(int argc, char** argv) {
-  // モデルが無い、ノードの初期化失敗など、構築中の例外を握らないと terminate で
-  // abort して終了コードが 134 になる。理由を標準出力に書いて 1 で終わる。
+  // Catch init exceptions to log reason and exit 1 instead of SIGABRT (134).
   rclcpp::init(argc, argv);
   int rc = 0;
   try {

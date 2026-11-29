@@ -35,8 +35,8 @@ TEST(BoxCenterFilter, ReducesJitterAroundAStableTarget) {
     }
     previous = center;
   }
-  EXPECT_LT(smooth_mean / (raw.size() - 1), 1.0);  // 生の+jitter より小さい
-  EXPECT_NEAR(previous, raw_mean, 2.0);            // 中心は大きくずれない
+  EXPECT_LT(smooth_mean / (raw.size() - 1), 1.0);
+  EXPECT_NEAR(previous, raw_mean, 2.0);
 }
 
 TEST(BoxCenterFilter, ResetsWhenBoxJumpsToANewObject) {
@@ -44,7 +44,7 @@ TEST(BoxCenterFilter, ResetsWhenBoxJumpsToANewObject) {
   const auto first = filter.Update(Box(40.0, 30.0));
   EXPECT_NEAR((first.x0 + first.x1) * 0.5, 40.0, 1e-6);
   const auto far = filter.Update(Box(70.0, 30.0));
-  EXPECT_NEAR((far.x0 + far.x1) * 0.5, 70.0, 1e-6);  // 12px 以上離れたら追わない
+  EXPECT_NEAR((far.x0 + far.x1) * 0.5, 70.0, 1e-6);
 }
 
 TEST(BoxCenterFilter, TracksClassesIndependently) {
@@ -53,5 +53,5 @@ TEST(BoxCenterFilter, TracksClassesIndependently) {
   const auto other = filter.Update(Box(60.0, 30.0, 5));
   EXPECT_NEAR((other.x0 + other.x1) * 0.5, 60.0, 1e-6);
   const auto first_again = filter.Update(Box(41.0, 30.0, 0));
-  EXPECT_LT((first_again.x0 + first_again.x1) * 0.5, 41.0);  // class 0 は平滑化される
+  EXPECT_LT((first_again.x0 + first_again.x1) * 0.5, 41.0);
 }

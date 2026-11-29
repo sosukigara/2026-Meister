@@ -35,7 +35,7 @@ void FeedbackPublisher::PublishImu(const ImuReport& imu) {
       0.01, 0.0, 0.0,
       0.0, 0.01, 0.0,
       0.0, 0.0, 0.0015};
-  // yaw 以外は送っていないので、角速度・加速度の先頭を -1（未知）で示す。
+  // -1 marks angular velocity and linear acceleration as unavailable.
   msg->angular_velocity_covariance[0] = -1.0;
   msg->linear_acceleration_covariance[0] = -1.0;
   imu_pub_->publish(std::move(msg));

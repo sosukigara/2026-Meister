@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-/// Session と入出力名を生命期としてまとめ、モデルが無い・入力形が想定と違う
-/// をどちらも std::runtime_error で致命扱いにする（AGENTS.md R4）。
 #ifndef MEISTER_VISION_ONNX_SESSION_HPP_
 #define MEISTER_VISION_ONNX_SESSION_HPP_
 
@@ -12,22 +10,16 @@
 
 namespace umeonigiri_vision {
 
-/// 単一入出力の ONNX モデル。
-///
-/// 入力は 4 次元静的テンソル、出力は 1 つに限定する。vision の 2 モデルは
-/// どちらもこの形で、動的軸は無い。
+// Single-input (static 4D), single-output ONNX Runtime session.
 class OnnxSession {
  public:
-  /// モデルを読み込む。読み込み失敗は std::runtime_error。
   OnnxSession(const std::string& model_path, int intra_op_threads);
 
   const std::vector<int64_t>& input_shape() const { return input_shape_; }
-  /// 出力の形。YOLO の格子数はここから取る (入力解像度で変わる)。
   const std::vector<int64_t>& output_shape() const { return output_shape_; }
 
-  /// 生ポインタ入力 + 出力バッファ再利用によるゼロアロケーション推論。
-  /// OpenCV の cv::Mat::ptr<float>() を直接渡すことで 4.91 MB の中間コピーを省く。
-  /// input_count は input_shape() の積と一致していなければいけない。
+  // Zero-copy inference from input_data into reusable output buffer;
+  // input_count must match input_shape() product.
   void RunInto(const float* input_data, std::size_t input_count,
                std::vector<float>& output) const;
 

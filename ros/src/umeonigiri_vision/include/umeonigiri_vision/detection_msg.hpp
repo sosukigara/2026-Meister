@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-/// vision_msgs の検出 1 件に、クラス名と数値 ID の両方を載せる共通変換。
 #ifndef MEISTER_VISION_DETECTION_MSG_HPP_
 #define MEISTER_VISION_DETECTION_MSG_HPP_
 
@@ -20,8 +19,7 @@ struct DetectionIdentity {
   double y1 = 0.0;
 };
 
-/// id=クラス名, results[0].hypothesis.class_id=数値 ID。Web UI は id を
-/// 表示ラベルとして使うので、どちらか欠けると認識モニターが unknown になる。
+// Contract: id holds class_name (used by Web UI), results[0].hypothesis.class_id holds numeric class_id.
 inline void FillDetection2D(const DetectionIdentity & identity,
                             vision_msgs::msg::Detection2D & out) {
   out.id = identity.class_name;

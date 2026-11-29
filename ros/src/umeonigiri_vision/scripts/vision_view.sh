@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
-# 画像認識の状況を RViz で見る。カメラ・検出・TF・RViz をまとめて起動する。
-#
-#   ros/src/umeonigiri_vision/scripts/vision_view.sh
-#   DEVICE=/dev/video0 RATE=30 THREADS=2 MODEL=/path/to/yolov8n-320.onnx vision_view.sh
-#
-# 表示は detection.rviz（左: 検出枠つき /detection_image、右タブ: 生画像）。
-# RViz の Fixed Frame は camera_link。TF を出すために robot_state_publisher も
-# 起動する（これが無いと Global Status が Warn になり 3D ビューが空になる）。
+# Launch camera, detection, robot_state_publisher (for camera_link TF), and RViz.
+# Usage: DEVICE=/dev/video0 RATE=30 THREADS=2 MODEL=/path/to/yolov8n-320.onnx vision_view.sh
 set -eo pipefail
 
 DEVICE="${DEVICE:-/dev/video0}"
@@ -23,7 +17,7 @@ source ros/install/setup.bash
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
 export ROS_LOCALHOST_ONLY="${ROS_LOCALHOST_ONLY:-1}"
 
-# 既定は速い 320 モデル。無ければ自動解決（640 = 遅いが高精細）。
+# Default to the fast 320 model if present.
 if [ -z "${MODEL:-}" ]; then
   CAND="$ROOT/ros/install/umeonigiri_vision/share/umeonigiri_vision/models/yolov8n-320.onnx"
   [ -f "$CAND" ] && MODEL="$CAND"
@@ -48,7 +42,7 @@ ros/install/umeonigiri_vision/lib/umeonigiri_vision/pc_camera --ros-args \
   -p device:="$DEVICE" -p fps:=30.0 > /tmp/vision_view_cam.log 2>&1 &
 pids+=($!)
 
-# 検出ノードは購読者が 0 の間は推論しない。RViz が購読者になるので起動順は後でよい。
+# detection_node stays idle until RViz subscribes.
 ros/install/umeonigiri_vision/lib/umeonigiri_vision/detection_node --ros-args \
   -p image_topic:=/camera/image_raw -p rate:="$RATE" \
   -p inference_threads:="$THREADS" -p conf_threshold:="$CONF" \

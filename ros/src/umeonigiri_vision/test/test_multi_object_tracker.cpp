@@ -14,14 +14,14 @@ TEST(MultiObjectTrackerTest, SuppressesSingleFrameFalsePositiveAndConfirmsPersis
   cfg.max_missed = 2;
   MultiObjectTracker tracker(cfg);
 
-  // Frame 1: 本物(class 0) と単発ノイズ(class 5)
+  // Frame 1: persistent object (class 0) + single-frame noise (class 5)
   auto out1 = tracker.Update({
     {100.0F, 100.0F, 200.0F, 200.0F, 0.75F, 0},
     {300.0F, 300.0F, 350.0F, 350.0F, 0.35F, 5},
   });
   EXPECT_TRUE(out1.empty());
 
-  // Frame 2: 本物のみ継続
+  // Frame 2: object persists
   auto out2 = tracker.Update({
     {104.0F, 102.0F, 204.0F, 202.0F, 0.80F, 0},
   });
@@ -29,13 +29,13 @@ TEST(MultiObjectTrackerTest, SuppressesSingleFrameFalsePositiveAndConfirmsPersis
   EXPECT_EQ(out2[0].class_id, 0);
   const uint64_t stable_id = out2[0].track_id;
 
-  // Frame 3: 1フレーム一瞬見失っても max_missed=2 の間は保持される
+  // Frame 3: held during brief dropout (max_missed=2)
   auto out3 = tracker.Update({});
   ASSERT_EQ(out3.size(), 1U);
   EXPECT_EQ(out3[0].track_id, stable_id);
   EXPECT_EQ(out3[0].missed, 1);
 
-  // Frame 4: 再検出で同じ ID が維持される
+  // Frame 4: same track ID retained on re-detection
   auto out4 = tracker.Update({
     {110.0F, 105.0F, 210.0F, 205.0F, 0.82F, 0},
   });

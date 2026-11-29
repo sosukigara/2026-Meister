@@ -11,9 +11,7 @@
 namespace umeonigiri_webnav {
 namespace {
 
-// 応答待ちは長く取る。切替は lifecycle 遷移を 2 回挟むので 3 秒では足りない
-// （成功していてもタイムアウトに見える）。探索待ちは短くする: ここで待つ間は
-// HTTP スレッドが 1 本埋まるので、長く取ると画面の他の要求を巻き込む。
+// Switch involves two lifecycle transitions (~40s); keep discovery wait short to avoid blocking HTTP.
 constexpr auto kServiceWait = std::chrono::seconds(2);
 constexpr auto kSwitchResponseWait = std::chrono::seconds(40);
 constexpr auto kSaveResponseWait = std::chrono::seconds(20);
@@ -33,8 +31,6 @@ ModeWorker::ModeWorker(const std::string& maps_dir)
   maps_dir_ = maps_dir.empty()
                   ? node_->declare_parameter<std::string>("maps_dir", "maps")
                   : maps_dir;
-  // 地図名の既定 <world>_<timestamp> に使う。launch から渡らない構成でも
-  // map にフォールバックする (DefaultMapName)。
   world_ = node_->declare_parameter<std::string>("world", "");
 
   mode_client_ = node_->create_client<Trigger>("get_mode");
@@ -45,7 +41,7 @@ ModeWorker::ModeWorker(const std::string& maps_dir)
       node_->create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>(
           "/initialpose", 10);
 
-  // 探索はこのスレッドでしか進まない。HTTP 側で spin すると executor と衝突する。
+  // Executor thread drives discovery; HTTP threads must not spin this node.
   executor_.add_node(node_);
   spinner_ = std::thread([this] { executor_.spin(); });
 }
@@ -53,9 +49,7 @@ ModeWorker::ModeWorker(const std::string& maps_dir)
 ModeWorker::~ModeWorker() { Stop(); }
 
 void ModeWorker::Stop() {
-  // 2 回目以降は何もしない。main() が rclcpp::shutdown() より先に Stop() を呼び、
-  // そのあとデストラクタがもう一度呼ぶので、終了済みの context に対して
-  // cancel() を撃たないようにする。
+  // Idempotent: main() calls Stop() before rclcpp::shutdown(), then ~ModeWorker() runs.
   if (!spinner_.joinable()) {
     return;
   }
@@ -70,17 +64,14 @@ bool ModeWorker::CallTrigger(const rclcpp::Client<Trigger>::SharedPtr& client,
     *message = std::string(client->get_service_name()) + " が応答しません";
     return false;
   }
-  // future からは 1 回だけ取り出す。2 回 get() すると
-  // "No associated state" で落ちる。
+  // future.get() may only be called once.
   const auto response = future.get();
   *message = response->message;
   return response->success;
 }
 
 std::string ModeWorker::Mode() {
-  // 画面は 2 秒ごとに引く。サービスが居ない構成 (web_nav 単体起動) で待つと
-  // HTTP スレッドが数秒埋まり、同じ画面の地図や姿勢の要求まで止まる。
-  // 探索は executor スレッドが常に進めているので、ここでは一切待たない。
+  // Non-blocking check so polling /api/mode never stalls HTTP threads when absent.
   if (!mode_client_->service_is_ready()) {
     return "unknown";
   }
@@ -126,13 +117,10 @@ std::string ModeWorker::SaveMap(const std::string& name) {
   if (!guard.owns_lock()) {
     return "別の操作を実行中です";
   }
-  // 空名は既定名にする。空のまま渡すと保存先が maps ディレクトリ自身になり、
-  // 一覧 (拡張子 .yaml) に出ないファイルができる。
   const std::string resolved = MapNameOrDefault(name, world_, TimestampNow());
 
   std::error_code error;
   std::filesystem::create_directories(maps_dir_, error);
-  // SaveMap は map_url を要求する（パラメータではない）。絶対パスに file:// を付ける。
   const std::filesystem::path target =
       std::filesystem::absolute(std::filesystem::path(maps_dir_) / resolved);
   std::filesystem::create_directories(target.parent_path(), error);
@@ -142,10 +130,9 @@ std::string ModeWorker::SaveMap(const std::string& name) {
   }
   auto request = std::make_shared<SaveMapService::Request>();
   request->map_topic = "/map";
-  // nav2 の map_saver は file:// を剥がさずに ImageMagick へ渡すため、
-  // 素の絶対パスを渡す（file:// を付けると "No encode delegate" で失敗する）。
+  // Pass raw path without file:// (map_saver passes map_url directly to ImageMagick).
   request->map_url = target.string();
-  // この環境の ImageMagick は PGM の encode delegate を持たない。PNG で保存する。
+  // Use png because ImageMagick in this environment lacks a PGM encode delegate.
   request->image_format = "png";
   request->map_mode = "trinary";
   request->free_thresh = 0.25f;
@@ -161,8 +148,6 @@ std::string ModeWorker::SaveMap(const std::string& name) {
 }
 
 std::string ModeWorker::DeleteMap(const std::string& name) {
-  // map_saver は .yaml と画像 (.png / 旧 .pgm) の 2 ファイルを書く。
-  // yaml だけ消すと画像が maps に溜まり続ける。
   return DeleteMapFiles(maps_dir_, name);
 }
 
@@ -180,10 +165,7 @@ void ModeWorker::SetInitialPose(double x, double y, double yaw) {
   message.pose.covariance[0] = 0.25;
   message.pose.covariance[7] = 0.25;
   message.pose.covariance[35] = 0.07;
-  // 1 回だけだと落とすことがある。モード切替で AMCL を起こした直後は購読が
-  // まだ張られておらず、単発 publish が捨てられて
-  // 「Please set the initial pose...」のまま固まる（実測で再現）。
-  // 0.5 秒かけて複数回流し、確実に届かせる。
+  // Publish 10x over 0.5s so AMCL receives it even if still subscribing after mode switch.
   for (int attempt = 0; attempt < 10; ++attempt) {
     message.header.stamp = node_->now();
     pose_publisher_->publish(message);

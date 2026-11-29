@@ -10,15 +10,12 @@
 namespace umeonigiri_webnav {
 namespace {
 
-/// 地図だけ TRANSIENT_LOCAL で受ける。slam_toolbox は地図を TRANSIENT_LOCAL で
-/// 配信するので、後から接続した Web UI サーバーも起動時点の地図を受け取れる。
-/// VOLATILE だと最初の配信を取りこぼし、「地図を待っています」のまま固まる。
+// TRANSIENT_LOCAL matches slam_toolbox so late-joining servers get the initial map.
 rclcpp::QoS MapQos() {
   return rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local();
 }
 
-/// /tf_static も TRANSIENT_LOCAL。VOLATILE で受けると、後から起動した本ノードが
-/// static_transform_publisher の過去の配信を取りこぼす。
+// TRANSIENT_LOCAL receives latched static transforms.
 rclcpp::QoS StaticTfQos() {
   return rclcpp::QoS(rclcpp::KeepLast(10)).reliable().transient_local();
 }
@@ -38,7 +35,6 @@ double YawOf(const geometry_msgs::msg::Quaternion& q) {
 
 PlanarTransform ComposePose(const PlanarTransform& map_odom,
                             const PlanarTransform& odom_base) {
-  // map->base = map->odom ∘ odom->base（平面 2D なので yaw の合成は足し算）。
   return PlanarTransform{
       map_odom.tx + std::cos(map_odom.yaw) * odom_base.tx -
           std::sin(map_odom.yaw) * odom_base.ty,
@@ -61,7 +57,7 @@ MapListener::MapListener() : rclcpp::Node("umeonigiri_webnav_map_listener") {
 }
 
 void MapListener::OnTf(const tf2_msgs::msg::TFMessage& msg) {
-  // /tf は 20-50 Hz で来る。1 メッセージ 1 ロックにまとめ、探すのは同じ走査で済ませる。
+  // /tf arrives at 20-50 Hz; scan once and update under a single lock.
   bool found_map_odom = false;
   bool found_odom_base = false;
   PlanarTransform map_odom;
@@ -111,9 +107,7 @@ std::optional<nlohmann::json> MapListener::RobotPose() {
 
 std::optional<nlohmann::json> MapListener::Metadata() {
   const MapSnapshot snapshot = cache_.Snapshot();
-  // 0 サイズの地図は「まだ無い」と同じ扱いにする。empty ワールドでは
-  // slam_toolbox が 0x0 を 1 度流すことがあり、has_map:true + width:0 を返すと
-  // 画面が NaN の表示変換を作ってしまう（/api/map.png は 404 になる）。
+  // Treat 0x0 grids (emitted briefly on empty worlds) as no map to avoid NaN transforms.
   if (!snapshot.grid || snapshot.grid->info.width == 0 ||
       snapshot.grid->info.height == 0) {
     return std::nullopt;

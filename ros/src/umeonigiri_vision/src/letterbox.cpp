@@ -10,8 +10,7 @@
 namespace umeonigiri_vision {
 namespace {
 
-/// Python の round() は偶数側へ丸めるので banker's rounding を使う。
-/// std::round は 0.5 で常に 0 側へ寄るため、640 等の偶数長で 1 ピクセルずれる。
+// Banker's rounding (round-half-to-even) to match Python round() on even dimensions like 640.
 int RoundHalfToEven(double v) {
   return static_cast<int>(std::nearbyint(v));
 }
@@ -34,8 +33,7 @@ LetterboxResult LetterboxInto(const cv::Mat& image, cv::Mat& canvas, int side,
                        static_cast<double>(side) / w);
   const int new_h = RoundHalfToEven(h * out.ratio);
   const int new_w = RoundHalfToEven(w * out.ratio);
-  // 短辺が 0 に丸まる極端なアスペクト比 (例: 1x5000) では ROI が空になり、
-  // cv::resize が OpenCV のアサーションで落ちる。原因が分かる例外に置き換える。
+  // Guard against extreme aspect ratios rounding short side to 0 before cv::resize.
   if (new_h < 1 || new_w < 1) {
     throw std::invalid_argument(
         "letterbox: 縦横比が大きすぎて縮小後の短辺が 0 になります (" +
@@ -49,7 +47,7 @@ LetterboxResult LetterboxInto(const cv::Mat& image, cv::Mat& canvas, int side,
     canvas.create(side, side, CV_8UC3);
   }
 
-  // リサイズ結果をキャンバス内の ROI へ直接書き込む（中間 cv::Mat の確保とコピーを削減）
+  // Write directly into canvas ROI to avoid intermediate Mat allocation.
   const cv::Rect roi(out.pad_w, out.pad_h, new_w, new_h);
   cv::Mat dst_roi = canvas(roi);
   if (new_h == h && new_w == w) {
@@ -58,7 +56,7 @@ LetterboxResult LetterboxInto(const cv::Mat& image, cv::Mat& canvas, int side,
     cv::resize(image, dst_roi, cv::Size(new_w, new_h), 0, 0, cv::INTER_LINEAR);
   }
 
-  // 余白（上下左右のパディング帯）のみを color で塗潰す（中央75%領域の無駄な塗潰しを削減）
+  // Fill only border padding strips instead of clearing the whole canvas.
   const cv::Scalar pad_scalar = cv::Scalar::all(color);
   const int bottom_h = side - (out.pad_h + new_h);
   const int right_w = side - (out.pad_w + new_w);

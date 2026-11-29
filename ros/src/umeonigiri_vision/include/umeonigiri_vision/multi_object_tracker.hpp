@@ -9,12 +9,12 @@ namespace umeonigiri_vision
 
 struct TrackerConfig
 {
-  float iou_threshold = 0.30F;      // クラス一致での対応付け最小 IoU
-  int min_hits = 2;                 // 出力確定までの連続検出フレーム数（単発 FP 除去）
-  int max_missed = 3;               // 見失い許容フレーム数（アーム移動中の瞬間ブレ吸収）
-  float alpha = 0.65F;              // 位置・サイズ平滑化係数（大きいほど追従優先）
-  float beta = 0.25F;               // 速度平滑化係数（定速度予測用）
-  float high_score_thres = 0.40F;   // 1段目マッチ用の高信頼しきい値（ByteTrack 方式）
+  float iou_threshold = 0.30F;      // Min IoU for same-class association
+  int min_hits = 2;                 // Consecutive hits before emitting a track (suppresses single-frame FP)
+  int max_missed = 3;               // Max missed frames before dropping a track
+  float alpha = 0.65F;              // Alpha-beta position/size gain
+  float beta = 0.25F;               // Alpha-beta velocity gain
+  float high_score_thres = 0.40F;   // Stage-1 high-confidence threshold (ByteTrack)
 };
 
 struct TrackInputBox
@@ -40,8 +40,7 @@ struct TrackedBox
   int missed = 0;
 };
 
-/// アーム先端カメラの 25FPS 連続検出向け軽量マルチ物体トラッカ。
-/// 単発の誤検出を min_hits で除去し、移動中のジッタを α-β フィルタで抑える。
+// Lightweight ByteTrack-style multi-object tracker with alpha-beta smoothing.
 class MultiObjectTracker
 {
 public:
@@ -56,7 +55,6 @@ public:
 
   std::vector<TrackedBox> Update(const std::vector<TrackInputBox> & detections)
   {
-    // 1. 既存トラックを定速度モデルで1フレーム予測
     for (auto & tr : tracks_) {
       tr.x0 += tr.vx;
       tr.x1 += tr.vx;
@@ -68,18 +66,15 @@ public:
 
     std::vector<uint8_t> det_used(detections.size(), 0);
 
-    // 2. 高信頼検出を優先して貪欲 IoU マッチング（ByteTrack 2段階方式）
     MatchStage(detections, det_used, /*high_only=*/ true);
     MatchStage(detections, det_used, /*high_only=*/ false);
 
-    // 3. 未マッチの高信頼検出から新規トラック生成
     for (size_t i = 0; i < detections.size(); ++i) {
       if (det_used[i]) {
         continue;
       }
       const auto & d = detections[i];
       if (d.score < cfg_.high_score_thres && cfg_.min_hits > 1) {
-        // 低信頼でも新規候補として開始し、min_hits 連続したら確定させる
       }
       TrackState tr{};
       tr.id = next_id_++;
@@ -95,7 +90,6 @@ public:
       tracks_.push_back(tr);
     }
 
-    // 4. 古いトラックを破棄し、確定済みトラックをスコア順で返す
     tracks_.erase(
       std::remove_if(
         tracks_.begin(), tracks_.end(),

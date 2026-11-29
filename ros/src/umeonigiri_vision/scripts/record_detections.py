@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""`/detections` を指定秒数だけ購読し、フレームごとの検出を JSON に保存する。
-
-画像認識の A/B（同じ録画を 2 つのモデル設定に流して比べる）で使う。
-`detection_node` は購読者が 0 の間は推論しないので、この記録器が
-購読者になることで推論が動く。
-
-使い方:
-    python3 record_detections.py --seconds 26 --out /tmp/ab_640.json
-"""
+"""Record /detections messages to JSON (acts as subscriber to trigger detection_node inference)."""
 from __future__ import annotations
 
 import argparse
