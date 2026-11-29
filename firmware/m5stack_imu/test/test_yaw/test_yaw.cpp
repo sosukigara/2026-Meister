@@ -124,6 +124,36 @@ void test_stationary_does_not_accumulate_yaw(void) {
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, yaw.yaw_rate_deg());
 }
 
+void test_zupt_works_with_large_gyro_bias(void) {
+  // 零点が閾値 (2.0 deg/s) を超える 3.5 deg/s のバイアスを持っていても、
+  // 静止中ならバイアス差し引き後の判定で ZUPT が正しく発火すること。
+  const float bias[3] = {0.0f, 0.0f, 3.5f};
+  YawTracker yaw;
+  yaw.Reset();
+  yaw.SetBias(bias);
+  const RawImu still_with_bias = LevelRaw(3.8f);  // 実質角速度 0.3 deg/s
+  yaw.Update(still_with_bias, 0);
+  yaw.Update(still_with_bias, 1000);
+  yaw.Update(still_with_bias, 2000);
+
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, yaw.yaw_deg());
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, yaw.yaw_rate_deg());
+}
+
+void test_trapezoidal_integration_is_accurate_on_ramp(void) {
+  // 0 -> 20 deg/s へ 1 秒で直線加速（厳密積分 = 10 deg）。
+  // 台形積分は前進オイラーより誤差が大幅に小さい。
+  YawTracker yaw;
+  yaw.Reset();
+  yaw.Update(LevelRaw(0.0f), 0);
+  for (uint32_t step = 1; step <= 100; ++step) {
+    const float rate = 20.0f * (static_cast<float>(step) / 100.0f);
+    yaw.Update(LevelRaw(rate), step * 10u);
+  }
+  // ローパス遅延込みでも 9.5〜10.2 deg に収束する
+  TEST_ASSERT_TRUE(yaw.yaw_deg() > 9.3f && yaw.yaw_deg() < 10.3f);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_integrates_constant_yaw_rate);
@@ -134,5 +164,7 @@ int main(void) {
   RUN_TEST(test_ignores_stale_samples);
   RUN_TEST(test_clamps_large_time_gap);
   RUN_TEST(test_stationary_does_not_accumulate_yaw);
+  RUN_TEST(test_zupt_works_with_large_gyro_bias);
+  RUN_TEST(test_trapezoidal_integration_is_accurate_on_ramp);
   return UNITY_END();
 }
