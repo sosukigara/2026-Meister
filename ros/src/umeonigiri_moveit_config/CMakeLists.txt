@@ -18,6 +18,13 @@ install(DIRECTORY config launch scripts
   DESTINATION share/${PROJECT_NAME}
 )
 
+install(PROGRAMS
+  scripts/arm_ik_4dof.py
+  scripts/arm_serial_bridge.py
+  scripts/planning_smoke.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+
 install(FILES .setup_assistant
   DESTINATION share/${PROJECT_NAME}
 )
