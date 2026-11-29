@@ -1,266 +1,241 @@
-# コードマップ
+# Code Map
 
-> 対象リポジトリ: `sosukigara/2026-Meister` | 作成日: 2026-09-27 | 更新日: 2026-09-27
-> このファイルは「このリポジトリのどのファイルが何をして、どのファイルに依存しているか」を 1 画面にまとめたもの。**設計判断は各 design ドキュメント、要件は features に書く**。ここは「地図」だけを置く。
+> Target repository: `sosukigara/2026-Meister` | Created: 2026-09-27 | Updated: 2026-09-27
+> This file summarizes on a single page which files in this repository do what and what they depend on. **Design decisions belong in the respective design docs, and requirements belong in features.** This file is strictly a map.
 
 ---
 
-## 1. 全体像
+## 1. Overview
 
-半分散型アーキテクチャ。**リアルタイム性が必要な制御は ESP32、認識・判断は PC (ROS 2)。**
+Semi-distributed architecture. **Real-time control runs on the ESP32; perception and decision-making run on the PC (ROS 2).**
 
 ```
 ┌──────────────────────── PC (Ubuntu / ROS 2 Jazzy) ────────────────────────┐
-│  umeonigiri_webnav    Web UI (HTTP + MJPEG, :8088)                            │
-│  umeonigiri_autonomy  Nav2 / SLAM / 起動スクリプト                          │
-│  umeonigiri_vision    YOLOv8n ONNX 物体検出                                    │
-│  umeonigiri_serial_bridge  ⇅ UART ⇅ ESP32 ブリッジ  ← ★ PC と ESP32 の唯一の接点 │
-└────────────────────────────────┬──────────────────────────────────────────┘
-                                 │  USB-UART / USB ケーブル
-                                 │  115200 bps・固定長バイナリ・XOR チェックサム
-┌────────────────────────────────┴──────────────────────────────────────────┐
-│  firmware/main_board/  (ESP32-WROOM-32, PlatformIO + Arduino)                     │
-│  main.cpp              setup/loop と配線のみ（47 行）                            │
-│  command_dispatch.*    受信フレーム → 各機構（足回り・アームをメンバで保持）      │
-│  base_chassis.* arm.* feedback.*  機構と FB_STATE 送出                           │
-│  hal/*                 LEDC / サーボ / モータ / プロトコル UART / バス codec     │
-│  hal/generated_config.h  YAML から生成した定数表（ピン・周期・バックエンド）  │
-│  meister_protocol.*    プロトコル codec（Arduino 非依存・native で test 可能）  │
-│  [未実装] バスサーボの機構層（HAL の codec は実装済み。機構への接続は未着手）    │
-└───────────────────────────────────────────────────────────────────────────┘
+│  umeonigiri_webnav    Web UI (HTTP + MJPEG, :8088)                         │
+│  umeonigiri_autonomy  Nav2 / SLAM / launch scripts                         │
+│  umeonigiri_vision    YOLOv8n ONNX object detection                        │
+│  umeonigiri_serial_bridge  ⇅ UART ⇅ ESP32 bridge  ← ★ Sole PC–ESP32 link  │
+└────────────────────────────────┬───────────────────────────────────────────┘
+                                 │  USB-UART / USB cable
+                                 │  115200 bps, fixed-length binary, XOR checksum
+┌────────────────────────────────┴───────────────────────────────────────────┐
+│  firmware/main_board/  (ESP32-WROOM-32, PlatformIO + Arduino)              │
+│  main.cpp              setup/loop and wiring only (47 lines)               │
+│  command_dispatch.*    RX frame → mechanisms (holds chassis & arm members) │
+│  base_chassis.* arm.* feedback.*  mechanisms and FB_STATE TX               │
+│  hal/*                 LEDC / servo / motor / protocol UART / bus codec    │
+│  hal/generated_config.h  Constant table generated from YAML (pins/rates/BE)│
+│  meister_protocol.*    Protocol codec (Arduino-independent, native-testable)│
+│  [Not implemented] Bus servo mechanism layer (HAL codec done; wiring pending)│
+└────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 2. ROS 2 パッケージ（`ros/src/`）
+## 2. ROS 2 Packages (`ros/src/`)
 
-| パッケージ | 役割 | エントリポイント | 依存 |
+| Package | Role | Entry Points | Dependencies |
 |---|---|---|---|
-| `umeonigiri_description` | URDF / spawn / 全システム起動 | `launch/all_system.launch.py` `launch/spawn.launch.py` `urdf/arm_camera.xacro`（手先カメラ） | — |
-| `umeonigiri_autonomy` | Nav2 / SLAM / 評価ツール (ament_cmake) | 各 `launch/*.launch.py`（`arm_vision_slam.launch.py` = 手先カメラ＋NPU＋SLAM のヘッドレス一括起動）、`generate_map` / `waypoint_follower` / `nav_mode_manager`（いずれも C++） | umeonigiri_description, umeonigiri_serial_bridge |
-| `umeonigiri_vision` | YOLOv8n ONNX 検出 → `detections` | `detection_node` / `hand_landmarks_node` / `pc_camera`（いずれも C++） | OpenCV, ONNX Runtime |
-| `umeonigiri_webnav` | Web UI（地図・現在地・経路・認識モニター） | `umeonigiri_webnav_server`（C++） | umeonigiri_description |
-| `umeonigiri_serial_bridge` | **`/cmd_vel` → UART フレーム、`/esp32/state` ← FB_STATE** | `umeonigiri_serial_bridge` / `umeonigiri_comm_check` / `umeonigiri_hz_measure`（いずれも C++） | libserial, firmware の protocol ソース |
-| `umeonigiri_lidar` | LD-D500 LiDAR → `/scan` (vendored, MIT) | `d500_node`（C++） | なし (termios のみ) |
+| `umeonigiri_description` | URDF / spawn / full-system launch | `launch/all_system.launch.py`, `launch/spawn.launch.py`, `urdf/arm_camera.xacro` (eye-in-hand camera) | — |
+| `umeonigiri_autonomy` | Nav2 / SLAM / evaluation tools (`ament_cmake`) | `launch/*.launch.py` (`arm_vision_slam.launch.py` = headless all-in-one launch for eye-in-hand camera + NPU + SLAM), `generate_map` / `waypoint_follower` / `nav_mode_manager` (all C++) | `umeonigiri_description`, `umeonigiri_serial_bridge` |
+| `umeonigiri_vision` | YOLOv8n ONNX detection → `detections` | `detection_node` / `hand_landmarks_node` / `pc_camera` (all C++) | OpenCV, ONNX Runtime |
+| `umeonigiri_webnav` | Web UI (map, pose, path, vision monitor) | `umeonigiri_webnav_server` (C++) | `umeonigiri_description` |
+| `umeonigiri_serial_bridge` | **`/cmd_vel` → UART frame, `/esp32/state` ← `FB_STATE`** | `umeonigiri_serial_bridge` / `umeonigiri_comm_check` / `umeonigiri_hz_measure` (all C++) | `libserial`, firmware protocol sources |
+| `umeonigiri_lidar` | LD-D500 LiDAR → `/scan` (vendored, MIT) | `d500_node` (C++) | None (`termios` only) |
 
-### `umeonigiri_serial_bridge` 内部（PC 側と ESP32 側の接点。ここ最重要）
+### Inside `umeonigiri_serial_bridge` (PC–ESP32 interface — critical path)
 
-2026-10-05 に `ament_python` から `ament_cmake` へ移行し、2026-11-20 に
-パッケージ名・namespace・実行ファイル名を `umeonigiri_serial_bridge` / `umeonigiri_*` に
-統一した。`launch/` の名前も同じ日に揃えた。
+Migrated from `ament_python` to `ament_cmake` on 2026-10-05; package name, namespaces, and executable names were unified to `umeonigiri_serial_bridge` / `umeonigiri_*` on 2026-11-20, along with `launch/` file names.
 
-| ファイル | 役割 | 備考 |
+| File | Role | Notes |
 |---|---|---|
-| `include/.../frames.hpp` / `src/frames.cpp` | フレーム組み立てと**値域クランプ** | `hal/generated_config.h` の値域を唯一の定義として使う |
-| `include/.../stream_parser.hpp` | 増分パーサ（UART の途中分割に耐える） | `firmware/src/meister_protocol.cpp` の `ParseFrame` を包むだけ |
-| `include/.../serial_io.hpp` | `SerialIo` 抽象（`Read` / `Write` / `Flush` / DTR / RTS） | libserial 1.0.0 の `Read(numberOfBytes=0, msTimeout=0)` は何も読まない。到着済みバイトは `GetNumberOfBytesAvailable()` で取る |
-| `include/.../kinematics.hpp` | `Twist` → (舵角, 速度) の変換 | 純粋関数。丸めは `std::nearbyint` で Python の `round()`（偶数丸め）に揃える |
-| `include/.../bridge_core.hpp` | ROS 非依存の中核（ウォッチドッグ・隔離・再オープン・受信ループ） | `Clock` を注入するので gtest から実時間なしで検証できる。壊れたリンクは libserial の dtor 例外を避けて隔離する |
-| `include/.../odometry_publisher.hpp` / `src/odometry_publisher.cpp` | `/odom` と `odom -> base_footprint` TF | 指令速度と IMU ヨーを 1 mutex で直列化。既定 50 Hz（`odom_rate_hz`） |
-| `include/.../feedback_publisher.hpp` / `src/feedback_publisher.cpp` | `/esp32/state` と `/imu/data` | ノードから出版だけを分離 |
-| `src/serial_bridge_node.cpp` | rclcpp ノード。`BridgeCore` の薄い適応層とタイマー | 実機排他的に UART を持つ。284 行 |
-| `src/comm_check.cpp` + `comm_check_main.cpp` | ベンチ確認 CLI（uplink / downlink / err_flag の 3 手順） | ROS 非依存 |
-| `src/feedback_hz_measure.cpp` + `feedback_hz_measure_main.cpp` | FB_STATE 周期の実測 CLI | ROS 非依存 |
+| `include/.../frames.hpp` / `src/frames.cpp` | Frame assembly and **range clamping** | Uses `hal/generated_config.h` ranges as the single definition |
+| `include/.../stream_parser.hpp` | Incremental parser (handles split UART reads) | Thin wrapper around `ParseFrame` in `firmware/src/meister_protocol.cpp` |
+| `include/.../serial_io.hpp` | `SerialIo` abstraction (`Read` / `Write` / `Flush` / DTR / RTS) | `libserial` 1.0.0 `Read(numberOfBytes=0, msTimeout=0)` reads nothing; read available bytes via `GetNumberOfBytesAvailable()` |
+| `include/.../kinematics.hpp` | `Twist` → (steering angle, velocity) conversion | Pure functions; uses `std::nearbyint` to match Python `round()` (round-half-to-even) |
+| `include/.../bridge_core.hpp` | ROS-independent core (watchdog, quarantine, reopen, RX loop) | `Clock` is injected for deterministic gtest without real-time waits; broken links are quarantined to avoid `libserial` dtor exceptions |
+| `include/.../odometry_publisher.hpp` / `src/odometry_publisher.cpp` | `/odom` and `odom -> base_footprint` TF | Serializes commanded velocity and IMU yaw with a single mutex; default 50 Hz (`odom_rate_hz`) |
+| `include/.../feedback_publisher.hpp` / `src/feedback_publisher.cpp` | `/esp32/state` and `/imu/data` | Isolates publishing from the node |
+| `src/serial_bridge_node.cpp` | `rclcpp` node; thin adapter and timers for `BridgeCore` | Owns UART exclusively on hardware; 284 lines |
+| `src/comm_check.cpp` + `comm_check_main.cpp` | Bench verification CLI (3 steps: `uplink` / `downlink` / `err_flag`) | ROS-independent |
+| `src/feedback_hz_measure.cpp` + `feedback_hz_measure_main.cpp` | `FB_STATE` rate measurement CLI | ROS-independent |
 
-> **プロトコルは Python と C++ の二重定義をやめた。**`include/meister_protocol.h` と
-> `src/meister_protocol.cpp` を `CMakeLists.txt` が相対パスで直接コンパイルする。
-> 軸数を変えるときは `meister_config.h` の定数と firmware のテストだけで済む。
-> PC 側の値域クランプも同じ `generated_config.h` を読むので二重定義は残っていない。
+> **Eliminated dual Python/C++ protocol definitions.** `CMakeLists.txt` compiles `include/meister_protocol.h` and `src/meister_protocol.cpp` directly via relative paths. Changing axis counts only requires updating `meister_config.h` constants and firmware tests. The PC-side range clamping also reads the same `generated_config.h`, leaving no duplicate definitions.
 
-### `umeonigiri_webnav` 内部（Web UI サーバー）
+### Inside `umeonigiri_webnav` (Web UI Server)
 
-2026-10-17 に `ament_python` から `ament_cmake` へ移行し、同じ日に認識モニター
-（`/detection_image` の MJPEG 配信と検出一覧）を追加した。2026-11-20 に
-`meister_web_nav` から `umeonigiri_webnav` へ改名し、実行ファイルも
-`umeonigiri_webnav_server` に揃えた（入口は launch と `ros2 run` の 2 つだけ）。
+Migrated from `ament_python` to `ament_cmake` on 2026-10-17, adding the vision monitor (`/detection_image` MJPEG stream and detection list) on the same day. Renamed from `meister_web_nav` to `umeonigiri_webnav` on 2026-11-20, with the executable unified to `umeonigiri_webnav_server` (only two entry points: launch and `ros2 run`).
 
-| ファイル | 役割 | 備考 |
+| File | Role | Notes |
 |---|---|---|
-| `include/.../map_cache.hpp` / `src/map_cache.cpp` | 地図の crop・PNG エンコード・ETag 用の版管理 | OpenCV の `imencode` で PNG 化。crop は既知セルの 5% 余白（最低 2） |
-| `include/.../vision_cache.hpp` / `src/vision_cache.cpp` | 認識画像の JPEG 化・検出一覧・fps/古さの管理 | `msg.step` と encoding を自分で検査してから `cv::Mat` を張る（cv_bridge を使わない） |
-| `include/.../ports.hpp` | ROS 非依存の口（`MapSource` / `VisionSource` / `NavSink` / `ModeSink` / `ParamSource`） | gtest の stub が本物の `MapCache`/`VisionCache` を再利用する |
-| `include/.../map_listener.hpp` / `src/map_listener.cpp` | rclcpp ノード。`/map`・`/tf` を購読し、`MapSource` を満たす | `MetadataOf` は `map_cache.cpp` 側に一箇所 |
-| `include/.../vision_listener.hpp` / `src/vision_listener.cpp` | rclcpp ノード。`/detection_image`・`/detections` を購読し、`VisionSource` を満たす | 購読の作成/破棄は 200 ms タイマー（executor スレッド）だけが行う |
-| `include/.../nav_worker.hpp` / `src/nav_worker.cpp` | Nav2 action client を内包するワーカー | `nav2_msgs::action::NavigateToPose` を C++ で直接叩く |
-| `include/.../http_app.hpp` / `src/http_app.cpp` | httplib ルーティング・ conditional GET・ JSON 解析 | ETag は quoted 形式、weak 比較、multi-header 対応。`ConfigureServer` で TCP_NODELAY と keep-alive を設定 |
-| `include/.../vision_routes.hpp` / `src/vision_routes.cpp` | 認識モニターの経路（状態・1 枚・MJPEG・ON/OFF） | MJPEG は chunked。監視 OFF は 204 |
-| `include/.../param_worker.hpp` / `src/param_worker.cpp` | `ros2 param` 相当の列挙・取得・設定 | 専用 executor。`/list_parameters`・`/get_parameters`・`/set_parameters` を呼ぶ。型はノードの既存定義に合わせる |
-| `include/.../param_routes.hpp` / `src/param_routes.cpp` | パラメータ API（`/api/params`・`/api/params/nodes`） | 一覧は `{"parameters":[{"name","type","value"}]}`。設定失敗は 409 でノードの理由を返す |
-| `include/.../http_support.hpp` / `src/http_support.cpp` | JSON/ETag・MIME・静的配信・パストラバーサル対策 | 静的配信は (mtime, size) を版にしてメモリ保持。`..` は lexical に潰す |
-| `src/umeonigiri_webnav_server.cpp` | エントリポイント。MapListener / VisionListener / NavWorker / ModeWorker / ParamWorker を束ねる | bind `0.0.0.0:8088`（`MEISTER_WEBUI_BIND` で絞れる。既定は LAN の別 PC から使えるようにするため全インタフェース）、起動メッセージ `[umeonigiri_webnav] Web UI ready at http://localhost:8088 (bind ...)` |
-| `test/test_map_cache.cpp` `test/test_http_app.cpp` `test/test_map_listener.cpp` `test/test_vision_cache.cpp` `test/test_vision_routes.cpp` `test/test_param_routes.cpp` | gtest | ROS 非依存。MapCache/ETag/metadata/認識/パラメータ API の契約を固定（`test/stub_param_source.hpp` を共有） |
-| `launch/umeonigiri_webnav.launch.py` | 起動 | Python のまま据え置き |
-| `webui/index.html` `webui/style.css` `webui/app.js` `webui/js/*.js` | 計器盤 UI と ES モジュール | ビルド無し・バニラ JS。MJPEG は `load` 後に張る。`js/param_panel.js` がパラメータ編集（開いたときだけ一覧を引く） |
+| `include/.../map_cache.hpp` / `src/map_cache.cpp` | Map cropping, PNG encoding, ETag versioning | OpenCV `imencode` to PNG; crops to known cells with 5% padding (minimum 2) |
+| `include/.../vision_cache.hpp` / `src/vision_cache.cpp` | Vision image JPEG encoding, detection list, fps/staleness tracking | Validates `msg.step` and encoding before wrapping in `cv::Mat` (no `cv_bridge`) |
+| `include/.../ports.hpp` | ROS-independent interfaces (`MapSource` / `VisionSource` / `NavSink` / `ModeSink` / `ParamSource`) | gtest stubs reuse the real `MapCache`/`VisionCache` |
+| `include/.../map_listener.hpp` / `src/map_listener.cpp` | `rclcpp` node subscribing to `/map` and `/tf`, implementing `MapSource` | `MetadataOf` resides solely in `map_cache.cpp` |
+| `include/.../vision_listener.hpp` / `src/vision_listener.cpp` | `rclcpp` node subscribing to `/detection_image` and `/detections`, implementing `VisionSource` | Subscriptions are created/destroyed only on a 200 ms timer (executor thread) |
+| `include/.../nav_worker.hpp` / `src/nav_worker.cpp` | Worker wrapping the Nav2 action client | Calls `nav2_msgs::action::NavigateToPose` directly in C++ |
+| `include/.../http_app.hpp` / `src/http_app.cpp` | `httplib` routing, conditional GET, JSON parsing | Quoted ETags, weak comparison, multi-header support; `ConfigureServer` sets `TCP_NODELAY` and keep-alive |
+| `include/.../vision_routes.hpp` / `src/vision_routes.cpp` | Vision monitor endpoints (status, snapshot, MJPEG, ON/OFF) | MJPEG uses chunked encoding; returns 204 when monitor is OFF |
+| `include/.../param_worker.hpp` / `src/param_worker.cpp` | `ros2 param`-equivalent list/get/set | Dedicated executor; calls `/list_parameters`, `/get_parameters`, `/set_parameters`; matches existing node parameter types |
+| `include/.../param_routes.hpp` / `src/param_routes.cpp` | Parameter API (`/api/params`, `/api/params/nodes`) | List returns `{"parameters":[{"name","type","value"}]}`; set failure returns 409 with the node's reason |
+| `include/.../http_support.hpp` / `src/http_support.cpp` | JSON/ETag, MIME, static serving, path-traversal protection | Static files cached in memory keyed by `(mtime, size)`; `..` collapsed lexically |
+| `src/umeonigiri_webnav_server.cpp` | Entry point wiring `MapListener` / `VisionListener` / `NavWorker` / `ModeWorker` / `ParamWorker` | Binds `0.0.0.0:8088` (configurable via `MEISTER_WEBUI_BIND`; default exposes all interfaces for LAN access); logs `[umeonigiri_webnav] Web UI ready at http://localhost:8088 (bind ...)` |
+| `test/test_map_cache.cpp` `test/test_http_app.cpp` `test/test_map_listener.cpp` `test/test_vision_cache.cpp` `test/test_vision_routes.cpp` `test/test_param_routes.cpp` | gtest | ROS-independent; pins `MapCache`/ETag/metadata/vision/parameter API contracts (shares `test/stub_param_source.hpp`) |
+| `launch/umeonigiri_webnav.launch.py` | Launch file | Kept in Python |
+| `webui/index.html` `webui/style.css` `webui/app.js` `webui/js/*.js` | Dashboard UI and ES modules | Buildless vanilla JS; MJPEG attached after `load`; `js/param_panel.js` handles parameter editing (fetches list only when opened) |
 
-### `umeonigiri_vision` 内部（検出基盤）
+### Inside `umeonigiri_vision` (Detection Infrastructure)
 
-2026-10-05 に `ament_python` から `ament_cmake` へ移行した。実行ファイル名は
-Python 版から変えていないので `launch/` `launch_vision.sh` `kill.sh` は
-無変更で動く。ノードは 4 本（物体検出・手中 keypoint・PC カメラ・NPU 検出）。
+Migrated from `ament_python` to `ament_cmake` on 2026-10-05. Executable names remain unchanged from the Python version, so `launch/`, `launch_vision.sh`, and `kill.sh` work without modification. Four nodes: object detection, hand keypoints, PC camera, and NPU detection.
 
-| ファイル | 役割 | 備考 |
+| File | Role | Notes |
 |---|---|---|
-| `include/.../letterbox.hpp` / `src/letterbox.cpp` | 640 正方形化（灰色 114 で pad） | 偶数丸めは `std::nearbyint`。Python の `round()` に揃える |
-| `include/.../nms.hpp` / `src/nms.cpp` | 重複抑制 | **OpenCV 4.6 の C++ 版は戻り値が void で第 5 引数が out パラメータ**。Python 版と API 形状が違う |
-| `include/.../onnx_session.hpp` / `src/onnx_session.cpp` | ONNX Runtime の薄いラッパ（pimpl） | 1 入出力・静的 rank 4 を強制。`Ort::Env` はプロセス共有 |
-| `include/.../yolo_detector.hpp` / `src/yolo_detector.cpp` | 検出器と後処理（84 要素の格子走査・argmax・xyxy 復元） | NMS に渡す score_threshold は 0.0（conf はここで既に切っている） |
-| `include/.../hand_landmark_detector.hpp` / `src/hand_landmark_detector.cpp` | 手中 keypoint。NCHW / NHWC を shape から推定 | **★要確認★** モデルの一次情報は未取得。契約は [docs/migrated-comment-knowledge.md](migrated-comment-knowledge.md) §1 に移行 |
-| `include/.../image_util.hpp` / `src/image_util.cpp` | `sensor_msgs/Image` ⇄ `cv::Mat`（9 種の encoding） | `cv_bridge` 不使用。未知 encoding は拒否（uint8 のまま読むと静かに壊れる） |
-| `include/.../draw.hpp` / `src/draw.cpp` | 検出枠とラベルの描画 | 入力は破壊しない |
-| `src/detection_node.cpp` | rclcpp ノード `umeonigiri_vision`。購読者 0 なら推論を止める | 推定失敗で購読は止めない |
-| `src/hand_landmarks_node.cpp` | rclcpp ノード `hand_landmarks`。検出外れは `hand_timeout_sec` 超過で空配列を **1 度だけ** 配信 | 検出時刻は**処理完了**時刻（推論に時間がかかると猶予を消費する） |
-| `src/pc_camera_node.cpp` | rclcpp ノード `pc_camera`。`cv::VideoCapture` で `/camera/image_raw` を配信 | デバイス不在でも落とさず毎周期エラー + 開き直し |
-| `src/yolo_grasp_node.cpp` / `src/rknn_yolo.cpp` | rclcpp ノード `yolo_grasp`。NPU 推論＋把持候補。`use_topic_input:=true` で ROS 画像トピックを購読 | V4L2 直接入力は既定のまま。トピック入力では描画を購読者がいるときだけ行う |
-| `include/.../detection_msg.hpp` / `publish_rate_gate.hpp` | 検出メッセージの id/数値 ID 契約と配信レート上限 | 共に gtest で固定 |
-| `scripts/download_model.py` | モデルのダウンロード | **Python のまま据え置き**。ネットワーク取得だけで C++ にすると libcurl 依存が増えるだけ |
+| `include/.../letterbox.hpp` / `src/letterbox.cpp` | 640×640 square letterbox (gray 114 padding) | Uses `std::nearbyint` for round-half-to-even parity with Python `round()` |
+| `include/.../nms.hpp` / `src/nms.cpp` | Non-maximum suppression | **OpenCV 4.6 C++ returns `void` with the 5th argument as an out-parameter** (different API shape from Python) |
+| `include/.../onnx_session.hpp` / `src/onnx_session.cpp` | Thin ONNX Runtime wrapper (pimpl) | Enforces 1 input / 1 output, static rank 4; `Ort::Env` shared per process |
+| `include/.../yolo_detector.hpp` / `src/yolo_detector.cpp` | Detector and post-processing (84-element grid scan, argmax, xyxy decode) | `score_threshold` passed to NMS is `0.0` (confidence already filtered here) |
+| `include/.../hand_landmark_detector.hpp` / `src/hand_landmark_detector.cpp` | Hand keypoints; infers NCHW / NHWC from shape | **[NEEDS VERIFICATION]** Primary model info not obtained; contract migrated to [docs/migrated-comment-knowledge.md](migrated-comment-knowledge.md) §1 |
+| `include/.../image_util.hpp` / `src/image_util.cpp` | `sensor_msgs/Image` ⇄ `cv::Mat` (9 encodings) | No `cv_bridge`; rejects unknown encodings (reading as `uint8` fails silently) |
+| `include/.../draw.hpp` / `src/draw.cpp` | Bounding box and label drawing | Does not mutate input |
+| `src/detection_node.cpp` | `rclcpp` node `umeonigiri_vision`; skips inference when subscriber count is 0 | Does not drop subscription on inference failure |
+| `src/hand_landmarks_node.cpp` | `rclcpp` node `hand_landmarks`; publishes an empty array **once** when `hand_timeout_sec` expires | Detection timestamp is **processing completion** time (slow inference eats into timeout budget) |
+| `src/pc_camera_node.cpp` | `rclcpp` node `pc_camera`; publishes `/camera/image_raw` via `cv::VideoCapture` | Logs error and reopens periodically if device is absent instead of crashing |
+| `src/yolo_grasp_node.cpp` / `src/rknn_yolo.cpp` | `rclcpp` node `yolo_grasp`; NPU inference + grasp candidates; `use_topic_input:=true` subscribes to ROS image topic | V4L2 direct capture remains default; in topic mode, draws only when subscribers exist |
+| `include/.../detection_msg.hpp` / `publish_rate_gate.hpp` | Detection message `id`/numeric ID contract and publish rate cap | Both pinned by gtest |
+| `scripts/download_model.py` | Model downloader | **Kept in Python**; network fetch only, porting to C++ would just add a `libcurl` dependency |
 
-> `cv_bridge` は使わない。numpy 2.x との ABI 非互換で import できない環境が
-> あり、推測で埋めた変換は静かに壊れるため `image_util.hpp` 1 箇所に閉じた（R2）。
+> `cv_bridge` is not used. Some environments fail to import it due to `numpy` 2.x ABI incompatibility, and guessed conversions fail silently, so conversion is isolated in `image_util.hpp` (R2).
 
-> `hand_landmarks.onnx` は `.gitignore` 済みで**一次情報を取得できていない**。
-> 入力（静的 4 次元・channels==3）と出力 `(1, K, 3)`、`K = 21`、添字順が
-> MediaPipe 21 点想定を前提に置く判断は保留。実モデルから shape と
-> 添字順を実測するまで確定ではない（R4）。詳細と BGR/正規化の契約は
-> [docs/migrated-comment-knowledge.md](migrated-comment-knowledge.md) §1 を参照。
+> `hand_landmarks.onnx` is `.gitignore`d and **primary model details have not been obtained**. Assumptions regarding input (static 4D, `channels == 3`), output `(1, K, 3)` with `K = 21`, and MediaPipe 21-point index ordering are deferred until measured directly on the actual model (R4). See [docs/migrated-comment-knowledge.md](migrated-comment-knowledge.md) §1 for details and the BGR/normalization contract.
 
 ---
 
-## 3. firmware（`firmware/main_board/`。`firmware/foc_rover/`（走行・本番）と `firmware/foc_test/`（回転テスト専用）は別プロジェクト）
+## 3. Firmware (`firmware/main_board/`; `firmware/foc_rover/` for driving and `firmware/foc_test/` for rotation tests are separate projects)
 
-### 現状（2026-09-27・分割後）
+### Current State (2026-09-27, Post-Split)
 
-| ファイル | 行数 | 役割 | 備考 |
+| File | Lines | Role | Notes |
 |---|---|---|---|
-| `src/main.cpp` | 47 | setup/loop と配線のみ | Arduino 依存は `#ifdef ARDUINO` でガード |
-| `src/command_dispatch.cpp` | 112 | 受信 FSM（ヘッダ→種別→ペイロード→チェックサム）と機構への振り分け | 足回り・アームをメンバで保持 |
-| `src/base_chassis.cpp` / `src/arm.cpp` | 50 / 50 | 足回り（プロトコル上はステアリング 6ch。実機は前後 4 輪。`robot:` 節参照）、アーム 4 軸 + グリッパー | 静的インスタンスは作らず、初期化リストで構築順を示す |
-| `src/feedback.cpp` | 34 | FB_STATE の定周期送出 | 送信間隔は `config::kFeedbackIntervalMs` |
-| `src/hal/*.cpp` | 25〜61 | LEDC ラッパ / PWM サーボ / コンソールサーボ / モータ / プロトコル UART | 2.x と 3.x の API 差はここに閉じている |
-| `include/hal/generated_config.h` | 生成物 | `ros/config/meister_robot.yaml` から `tools/gen_config.py` で生成（Python 出力は 2026-10-05 に削除） | firmware と PC 側 bridge がこの 1 本を共有する |
-| `include/meister_config.h` | 手書き | `MSTE_*` マクロとバックエンド選択のみ。定数は生成物側にない | 生成物を include する |
-| `include/meister_protocol.h` | 197 | TypeId・軸数・値域・サイズ・Frame 構造・関数宣言 | PC 側 bridge が直接コンパイルするので二重定義なし |
-| `src/meister_protocol.cpp` | 178 | エンコード / デコード / チェックサム | Arduino 非依存 |
-| `test/test_protocol/` `test/test_bus_protocol/` `test/test_kinematics/` | — | Unity テスト（`pio test -e native`、55 cases） | 全て Arduino 非依存 |
+| `src/main.cpp` | 47 | `setup`/`loop` and wiring only | Arduino dependencies guarded with `#ifdef ARDUINO` |
+| `src/command_dispatch.cpp` | 112 | RX FSM (header → type → payload → checksum) and dispatch to mechanisms | Holds chassis and arm as member instances |
+| `src/base_chassis.cpp` / `src/arm.cpp` | 50 / 50 | Drive base (protocol has 6ch steering; physical robot has 4-wheel steering — see `robot:` section), 4-DOF arm + gripper | No static instances; initializer list shows construction order |
+| `src/feedback.cpp` | 34 | Periodic `FB_STATE` transmission | Interval defined by `config::kFeedbackIntervalMs` |
+| `src/hal/*.cpp` | 25–61 | LEDC wrapper / PWM servo / console servo / motor / protocol UART | Isolates 2.x vs 3.x API differences |
+| `include/hal/generated_config.h` | Generated | Generated from `ros/config/meister_robot.yaml` via `tools/gen_config.py` (Python output removed 2026-10-05) | Shared by both firmware and PC-side bridge |
+| `include/meister_config.h` | Handwritten | `MSTE_*` macros and backend selection only; constants live in generated file | Includes the generated header |
+| `include/meister_protocol.h` | 197 | `TypeId`, axis counts, value ranges, sizes, `Frame` struct, function declarations | Compiled directly by PC bridge — no dual definitions |
+| `src/meister_protocol.cpp` | 178 | Encode / decode / checksum | Arduino-independent |
+| `test/test_protocol/` `test/test_bus_protocol/` `test/test_kinematics/` | — | Unity tests (`pio test -e native`, 55 cases) | All Arduino-independent |
 
-### ピン割当の二重定義は解消済み
+### Pin Assignment Duplication Resolved
 
-`platformio.ini` の `build_flags` が `-D` を与え、`include/meister_config.h` が
-フォールバックと定数表（`kSteerPins` / `kArmPins` / `kGripperPin`）を持つ（DC モータ駆動は foc 基板へ移管し `kMotorPins` は廃止）。
-`src/` は MSTE_* マクロを一切参照しない。
+`platformio.ini` `build_flags` supplies `-D`, and `include/meister_config.h` holds fallbacks and constant tables (`kSteerPins` / `kArmPins` / `kGripperPin`; DC motor drive moved to the FOC board so `kMotorPins` was removed). `src/` never references `MSTE_*` macros directly.
 
-### 構造の計画（2026-09-27 合意。`main.cpp` の分割と `meister_config.h` の集約は実施済み）
+### Planned Structure (Agreed 2026-09-27; `main.cpp` Split and `meister_config.h` Consolidation Complete)
 
 ```
 firmware/
-├── main/                     MSTE バイナリプロトコルの PlatformIO プロジェクト
+├── main/                     PlatformIO project for MSTE binary protocol
 │   ├── include/
-│   │   ├── meister_config.h        ★設定の唯一の出所（pin / サーボ ID / 軸数 / 範囲）
-│   │   ├── meister_protocol.h      プロトコル codec（軸数は config から導出）
+│   │   ├── meister_config.h        ★ Single source of truth for config (pins / servo IDs / axes / ranges)
+│   │   ├── meister_protocol.h      Protocol codec (axis counts derived from config)
 │   │   └── hal/
-│   │       ├── ledc_pwm.h           LEDC ラッパ（arduino-esp32 2.x/3.x 両対応）
-│   │       ├── servo.h              IServoChannel 抽象（1 実装 = 1 機構の 1 軸）
-│   │       ├── pwm_servo.h          PWM サーボ（DS 150kg・ステアリング等は 50Hz LEDC）
-│   │       ├── bus_protocol.h       STS/SCS パケット codec（Arduino 非依存・host test 可能）
-│   │       ├── bus_servo.h          バスサーボ（STS3215 等）
-│   │       └── motor.h              DC モータ（速度 → デューティ比 + 方向）
+│   │       ├── ledc_pwm.h           LEDC wrapper (arduino-esp32 2.x/3.x compatible)
+│   │       ├── servo.h              IServoChannel abstraction (1 impl = 1 axis of 1 mechanism)
+│   │       ├── pwm_servo.h          PWM servo (DS 150kg, steering, etc. at 50 Hz LEDC)
+│   │       ├── bus_protocol.h       STS/SCS packet codec (Arduino-independent, host-testable)
+│   │       ├── bus_servo.h          Bus servo (STS3215, etc.)
+│   │       └── motor.h              DC motor (velocity → duty cycle + direction)
 │   ├── src/
 │   │   ├── meister_protocol.cpp
 │   │   ├── hal/{ledc_pwm,pwm_servo,bus_protocol,bus_servo,motor}.cpp
-│   │   ├── base_chassis.{h,cpp}     足回り: モータ 6 + ステアリング 4 + ロッカー 4
-│   │   ├── arm.{h,cpp}              アーム: 肩 1（PWM）+ バス 5
-│   │   ├── command_dispatch.{h,cpp} フレーム → 各機構
-│   │   ├── feedback.{h,cpp}         FB_STATE 送出
-│   │   └── main.cpp                 setup/loop と配線だけ（50 行程度）
+│   │   ├── base_chassis.{h,cpp}     Chassis: 6 motors + 4 steering + 4 rockers
+│   │   ├── arm.{h,cpp}              Arm: 1 shoulder (PWM) + 5 bus
+│   │   ├── command_dispatch.{h,cpp} Frame → mechanisms
+│   │   ├── feedback.{h,cpp}         FB_STATE transmission
+│   │   └── main.cpp                 setup/loop and wiring only (~50 lines)
 │   └── test/
-│       ├── test_protocol/          既存（そのまま）
-│       ├── test_kinematics/        キネマティクスの純関数（native）
-│       └── test_bus_protocol/      新規: バス codec（native）
-├── foc_rover/                別 PlatformIO プロジェクト（走行用、3 role × M0/M1、ベンチ版）
-└── foc_test/                 別 PlatformIO プロジェクト（回転テスト専用、固定包絡、10 秒自動停止）
+│       ├── test_protocol/          Existing (unchanged)
+│       ├── test_kinematics/        Pure kinematics functions (native)
+│       └── test_bus_protocol/      New: bus codec (native)
+├── foc_rover/                Separate PlatformIO project (driving, 3 roles × M0/M1, bench version)
+└── foc_test/                 Separate PlatformIO project (rotation test only, fixed envelope, 10 s auto-stop)
 ```
 
-**依存の向き**（必ずこの方向のみ）:
+**Dependency direction** (strictly unidirectional):
 
 ```
 main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
                 ↓
         feedback
-                          hal/bus_protocol ← Arduino 非依存（native で test）
+                          hal/bus_protocol ← Arduino-independent (native test)
 ```
 
-`hal/bus_protocol` は Arduino を include しない。これだけが `pio test -e native` で
-ホスト側テストできるために重要。
+`hal/bus_protocol` must not include Arduino. This is essential for running host-side tests via `pio test -e native`.
 
-### アクチュエータ構成（BOM 画像より・**計画値。確定ではない**）
+### Actuator Configuration (From BOM Image — **Planned, Not Finalized**)
 
-| 部位 | 種別 | 個数 | 制御方式 |
+| Section | Type | Count | Control Method |
 |---|---|---|---|
-| 車輪駆動 | DC ギヤード + マグネットエンコーダ | 6 | PWM デューティ比 |
-| ロッカー軸ボギー軸 | DS サーボ 150kg | 4 | **PWM**（ユーザー確認済み） |
-| ステアリング | STS3215 12V | 4 | バス |
-| アーム肩 | DS サーボ 150kg (`rds51150`) | 1 | **PWM**（ユーザー確認済み） |
-| アーム肩（方位角）/ 先端（肘・手首）/ 開閉①② | STS3215 12V | 1 + 2 + 2 | バス |
+| Wheel drive | DC geared + magnetic encoder | 6 | PWM duty cycle |
+| Rocker / bogie axes | DS servo 150kg | 4 | **PWM** (user-confirmed) |
+| Steering | STS3215 12V | 4 | Bus |
+| Arm shoulder | DS servo 150kg (`rds51150`) | 1 | **PWM** (user-confirmed) |
+| Arm shoulder (azimuth) / distal (elbow, wrist) / gripper 1 & 2 | STS3215 12V | 1 + 2 + 2 | Bus |
 
-> 現プロトコルは `steering 6ch` / `arm 4ch` / `gripper 1ch` で BOM と不一致。
-> 軸数は **`meister_config.h` の定数から導出する**方針にして、実物の確認後に
-> 1 箇所の変更で済むようにする。PC 側も同じ定数表を `generated_config.h`
-> 経由で読むので、`protocol.h` 以外を触る必要は無い。
+> The current protocol uses `steering 6ch` / `arm 4ch` / `gripper 1ch`, which mismatches the BOM. By **deriving axis counts from constants in `meister_config.h`**, only one place needs to change once physical hardware is confirmed. Since the PC side reads the same constant table via `generated_config.h`, nothing outside `protocol.h` needs touching.
 
 ---
 
-## 4. テストの入口
+## 4. Test Entry Points
 
-| 対象 | コマンド | 現状 |
+| Target | Command | Current Status |
 |---|---|---|
-| firmware プロトコル / バス codec / 運動学 | `cd firmware/main_board && pio test -e native` | 55 cases |
-| bridge (C++, gtest) | `colcon test --packages-select umeonigiri_serial_bridge` | 67 tests（gtest 61 + CTest 6） |
-| vision (C++, gtest) | `colcon test --packages-select umeonigiri_vision` | 54 cases（実モデル不要） |
-| firmware ビルド | `cd firmware/main_board && pio run -e esp32dev -e esp32dev_usbuart` | 2 env |
-| 全体ビルド | `./build.sh` | 6 packages |
-| 通信の動作確認 | `ros2 run umeonigiri_serial_bridge umeonigiri_comm_check --port /dev/ttyUSB0` | 3 手順 |
-| FB_STATE 周期の実測 | `ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --expect-hz 100` | — |
+| Firmware protocol / bus codec / kinematics | `cd firmware/main_board && pio test -e native` | 55 cases |
+| Bridge (C++, gtest) | `colcon test --packages-select umeonigiri_serial_bridge` | 67 tests (61 gtest + 6 CTest) |
+| Vision (C++, gtest) | `colcon test --packages-select umeonigiri_vision` | 54 cases (no real model required) |
+| Firmware build | `cd firmware/main_board && pio run -e esp32dev -e esp32dev_usbuart` | 2 envs |
+| Full build | `./build.sh` | 6 packages |
+| Communication check | `ros2 run umeonigiri_serial_bridge umeonigiri_comm_check --port /dev/ttyUSB0` | 3 steps |
+| `FB_STATE` rate measurement | `ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --expect-hz 100` | — |
 
 ---
 
-## 5. 設定ファイル
+## 5. Configuration Files
 
-| 場所 | 役割 |
+| Location | Role |
 |---|---|
-| `firmware/main_board/platformio.ini` | ビルド env と `MSTE_*` の指定（値は `firmware/main_board/include/meister_config.h` が既定値として持つ） |
-| `ros/src/umeonigiri_description/config/*.yaml` | URDF / Nav2 パラメータ / ブリッジ（ros_gz 用。シリアル設定は**含まない**） |
-| `build.sh` / `launch.sh` / `launch_vision.sh` / `kill.sh` | ビルドと起動。`launch.sh:44-48` は VPN 環境のマルチキャスト障害回避で `ROS_LOCALHOST_ONLY=1` を設定（**子プロセスのみ**。別ターミナルの `ros2` CLI には継承されない） |
+| `firmware/main_board/platformio.ini` | Build envs and `MSTE_*` overrides (defaults live in `firmware/main_board/include/meister_config.h`) |
+| `ros/src/umeonigiri_description/config/*.yaml` | URDF / Nav2 parameters / bridge (for `ros_gz`; **excludes** serial config) |
+| `build.sh` / `launch.sh` / `launch_vision.sh` / `kill.sh` | Build and launch scripts. `launch.sh:44-48` sets `ROS_LOCALHOST_ONLY=1` to avoid VPN multicast issues (**child processes only**; not inherited by `ros2` CLI in separate terminals) |
 
 ---
 
-## 6. 設定変更時のチェックリスト
+## 6. Checklist for Configuration Changes
 
-- `firmware/main_board/platformio.ini` の `MSTE_*` を変える → `firmware/main_board/include/meister_config.h` のフォールバックも変える（`ros/src/` はマクロを直接参照しない）
-- プロトコルの軸数を変える → `ros/config/meister_robot.yaml` を直して `python3 tools/gen_config.py`。生成された `generated_config.h` が firmware と PC 側 bridge の両方に入る
-- ピン番号を変える → `pio run -e esp32dev -e esp32dev_usbuart`（両 env 都要）と実機 `comm_check`
-- firmware の C++ 変更 → `cd firmware && pio test -e native`。ROS パッケージの C++ 変更 → `colcon test --packages-select <pkg>`
-- 実機挙動を変更 → `comm_check` 3 手順（uplink / downlink / err_flag）
+- Changing `MSTE_*` in `firmware/main_board/platformio.ini` → also update the fallback in `firmware/main_board/include/meister_config.h` (`ros/src/` never references macros directly).
+- Changing protocol axis counts → edit `ros/config/meister_robot.yaml` and run `python3 tools/gen_config.py`. The generated `generated_config.h` is consumed by both firmware and the PC bridge.
+- Changing pin numbers → `pio run -e esp32dev -e esp32dev_usbuart` (both envs required) and hardware `comm_check`.
+- Changing firmware C++ → `cd firmware && pio test -e native`. Changing ROS package C++ → `colcon test --packages-select <pkg>`.
+- Changing physical robot behavior → run all 3 `comm_check` steps (`uplink` / `downlink` / `err_flag`).
 
-## 7. 通信周期の決定（2026-09-27 合意）
+## 7. Communication Rate Decisions (Agreed 2026-09-27)
 
-| 対象 | 周期 | 実装 | 根拠 |
+| Target | Rate | Implementation | Rationale |
 |---|---|---|---|
-| PC → ESP32 指令 | 到着時（Nav2 の 10〜20 Hz） | `_on_cmd_vel` で直ちにフレーム送信 | 同じ値を再送しても情報量が増えない |
-| ESP32 指令適用 | **100 Hz**（10 ms） | `MSTE_CONTROL_HZ`。ESP32 が最新の指令を周期ごとに再適用 | 制御周期。線路使用率は 41% → 15% |
-| ESP32 → PC FB_STATE | **100 Hz** | `MSTE_FEEDBACK_HZ`（実測で決定） | firmware/main_board/README.md「通信周期の測定」 |
-| STS 指令（SYNC_WRITE） | 100 Hz 可 | 1 パケットで 9 台に届く ≈0.33 ms | 帯域に余裕 |
-| STS 状態読み戻し | 全体刷新 30〜40 ms | `MSTE_BUS_READ_CHUNK` でラウンドロビン | 半二重の turnaround（0.5〜2 ms/台）が直列に積もるため |
+| PC → ESP32 commands | On arrival (Nav2 10–20 Hz) | Send frame immediately in `_on_cmd_vel` | Resending identical values adds no information |
+| ESP32 command application | **100 Hz** (10 ms) | `MSTE_CONTROL_HZ`; ESP32 reapplies latest command every cycle | Control loop rate; line utilization dropped 41% → 15% |
+| ESP32 → PC `FB_STATE` | **100 Hz** | `MSTE_FEEDBACK_HZ` (determined by measurement) | `firmware/main_board/README.md` "Measuring Communication Rates" |
+| STS commands (`SYNC_WRITE`) | 100 Hz capable | Reaches 9 servos in 1 packet ≈0.33 ms | Ample bandwidth headroom |
+| STS status readback | Full refresh 30–40 ms | Round-robin with `MSTE_BUS_READ_CHUNK` | Half-duplex turnaround (0.5–2 ms/servo) accumulates serially |
 
-### 未確認値（推測で埋めていない）
+### Unverified Values (Not Filled In by Guesswork)
 
-| 項目 | 現在の値 | 状態 |
+| Item | Current Value | Status |
 |---|---|---|
-| `MSTE_BUS_RESP_TIMEOUT_US` | 3000 µs | **データシート未取得** |
-| `MSTE_BUS_INTER_FRAME_GAP_US` | 200 µs | **データシート未取得** |
-| `reg::eprom::*` / `reg::sram::*` のアドレス | 各表の値 | **未照合** |
-| `reg::kStepsPerRev` | 4096 | **未照合**（360° 型かどうか） |
+| `MSTE_BUS_RESP_TIMEOUT_US` | 3000 µs | **Datasheet not yet obtained** |
+| `MSTE_BUS_INTER_FRAME_GAP_US` | 200 µs | **Datasheet not yet obtained** |
+| `reg::eprom::*` / `reg::sram::*` addresses | Values in respective tables | **Unverified** |
+| `reg::kStepsPerRev` | 4096 | **Unverified** (whether 360° type) |
 
-一次情報（Feetech 公式 Python SDK 1.0.0）で確定できたのは命令コード・フレーム
-構造・チェックサム計算 `~(sum(tx[2..L-2])) & 0xFF`・エラービット・ID 範囲のみ。
-web search は全プロバイダ遮断、SDK は protocol 層のみでモデル別レジスタを含まない。
-STS3215 のデータシートで照合し `firmware/main_board/include/meister_config.h` と
-`firmware/main_board/include/hal/feetech_sts_registers.h` を更新すること。
+Primary sources (Feetech official Python SDK 1.0.0) only confirm instruction codes, frame structure, checksum calculation `~(sum(tx[2..L-2])) & 0xFF`, error bits, and ID range. Web search is blocked across all providers, and the SDK covers only the protocol layer without model-specific registers. Cross-check against the STS3215 datasheet and update `firmware/main_board/include/meister_config.h` and `firmware/main_board/include/hal/feetech_sts_registers.h`.

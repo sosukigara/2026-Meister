@@ -1,182 +1,168 @@
-# 実行・テスト・検証コマンド — Meister
+# Execution, Test, and Verification Commands — Meister
 
-> pio 系は `firmware/main_board/` を cwd にする。ros2 系は `ros/` を cwd にする（R6）。詳細な罠は [docs/pitfalls.md](pitfalls.md)。
+> Run `pio` commands with `firmware/main_board/` as cwd. Run `ros2` commands with `ros/` as cwd (R6). For detailed pitfalls, see [docs/pitfalls.md](pitfalls.md).
 
-## 1. 前提
+## 1. Prerequisites
 
-- PlatformIO CLI（`pio`）が使えること。
-- ROS 2 Jazzy が source 済みであること。
-- `libserial-dev` が入っていること（`pkg_check_modules` で検出）。
-- 実機接続時は `upload_port` / `monitor_port` が `platformio.ini` で by-id 指定されている（別ボード誤書き込み防止）。
+- PlatformIO CLI (`pio`) available.
+- ROS 2 Jazzy sourced.
+- `libserial-dev` installed (detected via `pkg_check_modules`).
+- When hardware is connected, `upload_port` / `monitor_port` are pinned by-id in `platformio.ini` to prevent flashing the wrong board.
 
-## 2. ビルド
+## 2. Build
 
 ```bash
-# 全体ビルド（6 パッケージ並列）
+# Full build (6 packages in parallel)
 ./build.sh
 
-# ファームウェア（両 env）
+# Firmware (both envs)
 cd firmware/main_board
 pio run -e esp32dev -e esp32dev_usbuart
 
-# 条件コンパイルの分岐を静かに壊さないため、デバッグフラグでもビルド
+# Build with debug flags as well so conditional compilation branches do not break silently
 PLATFORMIO_BUILD_FLAGS="-DMSTE_SERVO_DRIVER_DEBUG=1" pio run -e esp32dev
 
-# 書き込み
+# Flash
 cd firmware/main_board
 pio run -e esp32dev -t upload
 ```
 
-## 3. テスト
+## 3. Tests
 
 ```bash
-# ファームウェア プロトコル / バス codec（Unity、38 cases）
+# Firmware protocol / bus codec (Unity, 38 cases)
 cd firmware/main_board
 pio test -e native
 
-# ROS ブリッジ（C++/gtest、gtest 61 cases。colcon test-result は CTest 6 件を含め 67）
+# ROS bridge (C++/gtest, 61 gtest cases; colcon test-result reports 67 including 6 CTest entries)
 cd ros
 colcon test --packages-select umeonigiri_serial_bridge
 colcon test-result --verbose
 ```
 
-## 4. 実機検証（comm_check）
+## 4. Hardware Verification (`comm_check`)
 
-実機 `comm_check` が 3 手順 PASS するまで commit しない。
+Do not commit until hardware `comm_check` passes all 3 steps.
 
 ```bash
-# リポジトリルート
+# Repository root
 ros2 run umeonigiri_serial_bridge umeonigiri_comm_check --port /dev/ttyUSB0
-# 手順: uplink / downlink / err_flag
+# Steps: uplink / downlink / err_flag
 
-# FB_STATE 周期の実測
+# Measure FB_STATE rate
 ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --expect-hz 100
 ```
 
-## 5. 起動
+## 5. Launch
 
 ```bash
-# 実機モード (既定。Gazeboなし。LD-D500 + ESP32 が必要)
+# Hardware mode (default; no Gazebo; requires LD-D500 + ESP32)
 ./launch.sh
-# シミュレーションモード (Gazeboあり)
+# Simulation mode (with Gazebo)
 ./launch.sh --sim [warehouse|maze|empty]
-# 停止
+# Stop
 ./kill.sh
 ```
 
-- 実機モードは `umeonigiri_autonomy/real_robot.launch.py` を起動する
-  (robot_state_publisher + LD-D500 + SLAM + Nav2 + serial_bridge + Web UI + 画像認識)。
-- ポートは環境変数で上書き可 (既定: ESP32 `/dev/ttyUSB0`、LD-D500 `/dev/ttyUSB1`。
-  両方 `ttyUSB0` のままだと衝突する)。by-id / by-path 推奨。
+- Hardware mode launches `umeonigiri_autonomy/real_robot.launch.py` (`robot_state_publisher` + LD-D500 + SLAM + Nav2 + `serial_bridge` + Web UI + vision).
+- Ports can be overridden via environment variables (defaults: ESP32 `/dev/ttyUSB0`, LD-D500 `/dev/ttyUSB1`; leaving both on `ttyUSB0` causes a conflict). `by-id` / `by-path` is recommended.
   ```bash
   MEISTAR_SERIAL_PORT=/dev/ttyUSB0 MEISTAR_LIDAR_PORT=/dev/ttyUSB1 ./launch.sh
   ```
-- シリアル権限がないと `/scan` も `/esp32/state` も流れない。
-  `groups` に `dialout` がなければ `sudo usermod -a -G dialout $USER` 後に再ログイン。
-- `launch.sh` は VPN 環境のマルチキャスト障害回避で `ROS_LOCALHOST_ONLY=1` を設定するが、**子プロセスのみ**。別ターミナルの `ros2` CLI には継承されない。
-- 表示系は切れる。既定はどちらも有効（従来どおり）。
+- Without serial permissions, neither `/scan` nor `/esp32/state` will publish. If `dialout` is missing from `groups`, run `sudo usermod -a -G dialout $USER` and log back in.
+- `launch.sh` sets `ROS_LOCALHOST_ONLY=1` to avoid VPN multicast issues, but **only for child processes**; separate terminal `ros2` CLI sessions do not inherit it.
+- Display components can be disabled (both are enabled by default):
   ```bash
-  # Gazebo の GUI と RViz を切る。実測で 1 コアの 66% と 34% を節約でき、
-  # 同じ時間でシミュレーションが約 2 倍進む。地図と姿勢は Web UI で見る。
+  # Disable Gazebo GUI and RViz. Measured savings: 66% and 34% of 1 core,
+  # allowing simulation to run ~2x faster in wall-clock time. View map and pose in the Web UI.
   MEISTER_GUI=0 MEISTER_RVIZ=0 ./launch.sh --sim maze
   ```
-  ヘッドレスでもセンサ(`/scan`・`/camera/image_raw`)はサーバ側で動く。
-- **シミュレーションは既定でソフトウェア描画（llvmpipe）を使う。**
-  この機体の Mali/Panfrost は GL 3.3 しか出せず、Ogre2 のシェーダがリンクできずに
-  Gazebo の lidar が壊れる（全点 0.1 m）。llvmpipe は GL 4.5 を出せる。
-  実 GPU のある機体では `MEISTER_GL=hardware` で切る。詳細は
-  [pitfalls P13](pitfalls.md)。
-- センサの重さは `MEISTER_SIM_PROFILE` で選ぶ。シミュレーションの既定は `lite`。
+  Sensors (`/scan`, `/camera/image_raw`) still run server-side in headless mode.
+- **Simulation uses software rendering (`llvmpipe`) by default.** On this machine, Mali/Panfrost only exposes GL 3.3, causing Ogre2 shaders to fail linking and breaking Gazebo's LiDAR (all points read 0.1 m). `llvmpipe` provides GL 4.5. Disable with `MEISTER_GL=hardware` on machines with a real GPU. See [pitfalls P13](pitfalls.md).
+- Sensor load is selected via `MEISTER_SIM_PROFILE`. Simulation defaults to `lite`.
   ```bash
-  MEISTER_SIM_PROFILE=full ./launch.sh --sim maze   # 640点/10Hz・640x480/10Hz
+  MEISTER_SIM_PROFILE=full ./launch.sh --sim maze   # 640 pts/10 Hz, 640x480/10 Hz
   ```
-  `lite` は 360 点/5 Hz・320x240/5 Hz。ソフトウェア描画では `lite` でないと
-  実時間に届かない（maze で実測 RTF 0.89）。`warehouse` は外部メッシュが重く
-  0.2 程度なので、**アルゴリズム検証は `maze` を使う**。
+  `lite` uses 360 pts/5 Hz and 320x240/5 Hz. Under software rendering, `lite` is required to approach real-time (measured RTF 0.89 in `maze`). `warehouse` has heavy external meshes (~0.2 RTF), so **use `maze` for algorithm validation**.
 
-## 5.5 CPU 内訳の計測
+## 5.5 Measuring CPU Breakdown
 
 ```bash
-# 起動したまま、区間 20 秒でプロセス別の CPU を積分する
-# /proc/<pid>/stat の utime+stime の差分を使う。top の瞬間値は数秒で振れる。
+# While running, integrate per-process CPU over a 20-second window
+# using utime+stime deltas from /proc/<pid>/stat (top's instantaneous values fluctuate wildly).
 for p in $(pgrep -f 'ros2|gz sim'); do
   awk '{print $2, $14+$15}' /proc/$p/stat
-done   # 20 秒後に同じコマンドを引き、差分を 1 コア = 100% に換算する
+done   # Run again after 20 seconds and convert delta to 1 core = 100%
 ```
 
-**シミュレーションの CPU 値を実機の見積りに流用しない。** gz は 1 step ごとに
-`/clock` を配るので、Nav2 の各ノードのコストがメッセージ量に比例して膨らむ
-（実機には `/clock` が無い）。
+**Do not extrapolate simulation CPU figures to hardware estimates.** `gz` publishes `/clock` on every step, inflating each Nav2 node's CPU cost proportionally to message volume (hardware has no `/clock`).
 
-## 6. 4 通りのビルド（条件コンパイル確認）
+## 6. Four Build Variants (Conditional Compilation Check)
 
 1. `pio run -e esp32dev`
 2. `pio run -e esp32dev_usbuart`
 3. `PLATFORMIO_BUILD_FLAGS="-DMSTE_SERVO_DRIVER_DEBUG=1" pio run -e esp32dev`
 4. `pio test -e native`
 
-## 6.5 worktree での作業と着地（R13）
+## 6.5 Worktree Workflow and Landing Changes (R13)
 
 ```bash
-# メインチェックアウト (/home/so/Meistar) で: 開始
+# From main checkout (/home/so/Meistar): start
 git fetch origin
 git worktree add -b <type>/<topic> .worktrees/<topic> origin/main
 
-# worktree 内で: 編集・ビルド・テスト・commit
+# Inside worktree: edit, build, test, commit
 cd .worktrees/<topic>
-git diff main...HEAD          # レビュー（R6）
+git diff main...HEAD          # Review (R6)
 
-# メインで: merge → push → 後片付け
+# From main: merge → push → clean up
 cd /home/so/Meistar
 git merge --no-ff <type>/<topic>
 git push origin main
 git worktree remove .worktrees/<topic> && git branch -d <type>/<topic>
 ```
 
-`<type>` は `feat` / `fix` / `docs` / `chore`。feature ブランチ自体は push しない。
+`<type>` is `feat` / `fix` / `docs` / `chore`. Do not push feature branches directly.
 
-## 7. 機械チェック
+## 7. Automated Checks
 
 ```bash
-# コンパイル / 波括弧の平衡 / 名前空間の開閉 / 識別子の多重定義 / 文字化け
+# Compile / brace balance / namespace pairing / duplicate identifiers / mojibake
 bash .omo/session-work/check_header.sh
 ```
 
-## 8. 設定変更時のチェックリスト
+## 8. Checklist for Configuration Changes
 
-- `platformio.ini` の `MSTE_*` を変える → `meister_config.h` のフォールバックも変える
-- プロトコルの軸数を変える → firmware の `generated_config.h`（`ros/config/meister_robot.yaml` から生成）と、firmware / PC 両方のテストの期待値を変える
-- ピン番号を変える → `pio run -e esp32dev -e esp32dev_usbuart`（両 env）と実機 `comm_check`
-- PC の C++ 変更 → `colcon test --packages-select umeonigiri_serial_bridge`。firmware の変更 → `pio test -e native`
-- 実機挙動を変更 → `comm_check` 3 手順
+- Changing `MSTE_*` in `platformio.ini` → also update the fallback in `meister_config.h`.
+- Changing protocol axis counts → update `generated_config.h` in firmware (generated from `ros/config/meister_robot.yaml`) and expected values in both firmware and PC tests.
+- Changing pin numbers → `pio run -e esp32dev -e esp32dev_usbuart` (both envs) and hardware `comm_check`.
+- Changing PC C++ code → `colcon test --packages-select umeonigiri_serial_bridge`. Changing firmware → `pio test -e native`.
+- Changing physical robot behavior → run all 3 `comm_check` steps.
 
-## 9. 画像認識の A/B（同一入力でモデルを比べる）
+## 9. Vision A/B Testing (Comparing Models on Identical Input)
 
-同じ録画を 2 つの設定に流して比べる。シーンが暗いと検出が出ず比較にならないので、
-**明るく物体が写る状態で録る**こと。
+Play back the same recording into two configurations to compare. Dark scenes yield no detections and make comparison impossible, so **record with bright lighting and visible objects**.
 
 ```bash
-# 1) 入力を録る（実機カメラ）
-ros2 bag record -o /tmp/bag_cam /camera/image_raw   # 25 秒ほど
+# 1) Record input (physical camera)
+ros2 bag record -o /tmp/bag_cam /camera/image_raw   # ~25 seconds
 
-# 2) 各設定で /detections を採取（bag 再生 + 購読の記録）
+# 2) Capture /detections for each config (bag playback + subscriber recorder)
 ros/install/umeonigiri_vision/lib/umeonigiri_vision/detection_node --ros-args \
   -p image_topic:=/camera/image_raw -p rate:=30.0 -p inference_threads:=4 \
   -p model_path:=ros/install/umeonigiri_vision/share/umeonigiri_vision/models/yolov8n.onnx &
-python3 ros/src/umeonigiri_vision/scripts/record_detections.py \\
+python3 ros/src/umeonigiri_vision/scripts/record_detections.py \
   --seconds 26 --out /tmp/ab_640.json
 ros2 bag play /tmp/bag_cam --rate 1.0
 
-# 3) 320 でも同じことをして、フレームごとの検出数・クラス一致を比べる
+# 3) Repeat for 320 and compare per-frame detection count and class agreement
 ```
 
-暗いと検出が出ず比較にならないので、比較用の記録は**明るく物体が写る状態**で採ること。
+Always record comparison bags in **bright lighting with visible objects** so detections are present.
 
-## 10. 画像認識の内訳を測る
+## 10. Profiling Vision Breakdown
 
-`MEISTER_VISION_PROFILE=1` を付けると、1 フレームの前処理・推論・後処理の
-平均が 20 フレームごとに stderr に出る。**入力は計算より速く流す**こと
-（カメラは 1〜8 Hz で頭打ちになるため、bag 再生で 3〜5 倍速にする）。
+Setting `MEISTER_VISION_PROFILE=1` prints per-frame average pre-processing, inference, and post-processing times to `stderr` every 20 frames. **Feed input faster than compute** (the camera caps at 1–8 Hz, so play back bags at 3–5× speed).
 
 ```bash
 MEISTER_VISION_PROFILE=1 \
@@ -184,87 +170,76 @@ ros/install/umeonigiri_vision/lib/umeonigiri_vision/detection_node --ros-args \
   -p image_topic:=/camera/image_raw -p rate:=30.0 -p inference_threads:=2 \
   -p model_path:=ros/install/umeonigiri_vision/share/umeonigiri_vision/models/yolov8n-320.onnx &
 
-# 購読者がいないと推論しないので、記録器か rqt を同時に動かす
+# Run a recorder or rqt concurrently since inference pauses with 0 subscribers
 python3 ros/src/umeonigiri_vision/scripts/record_detections.py --seconds 30 --out /tmp/p.json &
 ros2 bag play /tmp/bag_cam --rate 5.0
 ```
 
-出力例（320 入力・A76 固定・2 スレッド）:
+Sample output (320 input, pinned to A76, 2 threads):
 `[vision-profile] pre 0.9 ms  infer 57.0 ms  post 0.4 ms  (input 320)`
 
-現状は**推論が 98%** なので、前処理・後処理の最適化では速くならない。
+Currently **inference accounts for 98%**, so optimizing pre- or post-processing will not speed it up.
 
-## 11. 画像認識を RViz で見る
+## 11. Viewing Vision Output in RViz
 
 ```bash
 DISPLAY=:0 ros/src/umeonigiri_vision/scripts/vision_view.sh
 # DEVICE=/dev/video0 RATE=30 THREADS=2 MODEL=/path/to/model.onnx ... vision_view.sh
 ```
 
-- 左のパネルに**検出枠つき**の `/detection_image`、タブに生の `/camera/image_raw`。
-- スクリプトはカメラ・検出・`robot_state_publisher`（`camera_link` の TF）・RViz を
-  まとめて起動する。TF が無いと `Global Status: Warn` になり 3D ビューが空になる。
-- 検出ノードは購読者が 0 の間は推論しないので、RViz が立ち上がるまで
-  `/detections` は流れない（異常ではない）。
-- レート確認: `ros2 topic hz /detections`、`ros2 topic hz /detection_image`。
+- Left panel shows `/detection_image` **with bounding boxes**; tab shows raw `/camera/image_raw`.
+- The script launches camera, detector, `robot_state_publisher` (`camera_link` TF), and RViz together. Without TF, RViz shows `Global Status: Warn` and an empty 3D view.
+- Because the detection node skips inference with 0 subscribers, `/detections` will not publish until RViz starts (expected behavior).
+- Rate check: `ros2 topic hz /detections`, `ros2 topic hz /detection_image`.
 
-## 12. 画像認識のバックエンド切り替え
+## 12. Switching Vision Backends
 
-既定は NPU（RKNN）。CPU 版（ONNX Runtime）へ戻すときは `backend:=onnx`。
+NPU (RKNN) is the default. To fall back to CPU (ONNX Runtime), pass `backend:=onnx`.
 
 ```bash
-ros2 launch umeonigiri_vision pc_vision.launch.py                # NPU（既定）
+ros2 launch umeonigiri_vision pc_vision.launch.py                # NPU (default)
 ros2 launch umeonigiri_vision pc_vision.launch.py backend:=onnx  # CPU
 ```
 
-- どちらも `./detections` / `./detection_image` / `./target` を出すので、
-  Web UI とアーム制御は変更不要。
-- NPU 版は自前でカメラを開く。**`use_pc_camera:=true` と併用しないこと**（排他）。
-- RKNN モデルは `ros/src/umeonigiri_vision/models/yolov8n-zoo.rknn`。
-  生成手順は [tools/rknn/README.md](../tools/rknn/README.md)。
-- 実機モードの `launch.sh` は、モデルがあれば自動で NPU を選ぶ。
-- **シミュレーションは常に ONNX。** NPU 版は `/dev/video0` を直接開く実装で、
-  Gazebo が配る `/camera/image_raw` を読めない。`mapping_nav.launch.py` は
-  `backend:=onnx`・`inference_threads:=2` を明示する。ONNX モデルが無い場合は
-  検出ノードを起動せず、取得コマンドだけをログに出す（落ちるプロセスを増やさない）。
+- Both publish `./detections`, `./detection_image`, and `./target`, requiring no changes to the Web UI or arm control.
+- The NPU node opens the camera directly. **Do not combine with `use_pc_camera:=true`** (mutually exclusive).
+- The RKNN model is `ros/src/umeonigiri_vision/models/yolov8n-zoo.rknn`. Generation steps are in [tools/rknn/README.md](../tools/rknn/README.md).
+- In hardware mode, `launch.sh` automatically selects NPU if the model is present.
+- **Simulation always uses ONNX.** The NPU binary opens `/dev/video0` directly and cannot read `/camera/image_raw` published by Gazebo. `mapping_nav.launch.py` explicitly sets `backend:=onnx` and `inference_threads:=2`. If the ONNX model is missing, it skips launching the detection node and logs only the download command (avoiding extra crashing processes).
   ```bash
-  # *.onnx は gitignore 対象。初回だけ取得する。
+  # *.onnx files are gitignored; download once on first setup.
   ros2 run umeonigiri_vision download_model
-  # 320 版（シミュレーション向け・軽い）はパスを明示して置く
+  # Place the 320 variant (lighter, for simulation) at an explicit path:
   # ros/src/umeonigiri_vision/models/yolov8n-320.onnx
   ```
 
-## 13. Web UI から ROS パラメータを変更する
+## 13. Changing ROS Parameters from the Web UI
 
-Web UI 右上の「パラメータ」から、ノードを選んで `ros2 param set` 相当の操作ができる。
-値は即時反映され、再起動は要らない。`P` キーでも開く。
+From the "Parameters" panel in the top-right of the Web UI, select a node to perform `ros2 param set`-equivalent operations. Changes take effect immediately without restarting. Press `P` to toggle the panel.
 
-- 一覧は開いたときと「再読込」のときだけ取得する。地図・姿勢の 10 Hz ポーリングに
-  重い処理を足さないため。
-- 型はノードが既に持っている定義に合わせる（UI 側で integer/double/bool/string/配列を
-  選ばせない）。型違いは 409 で理由を返し、画面のステータスに出す。
-- ノードの拒否理由（読み取り専用など）は握り潰さずそのまま表示する。
-- 認証は無い（地図・ナビと同じ）。公開範囲は `MEISTER_WEBUI_BIND=127.0.0.1` で絞る。
+- The parameter list is fetched only when opening the panel or clicking Reload, avoiding heavy overhead during the 10 Hz map/pose polling loop.
+- Types are matched to the node's existing parameter definitions (the UI does not let users pick integer/double/bool/string/array). Type mismatches return HTTP 409 with the reason displayed in the UI status bar.
+- Node rejection reasons (such as read-only parameters) are surfaced directly rather than swallowed.
+- There is no authentication (same as map/nav). Restrict exposure with `MEISTER_WEBUI_BIND=127.0.0.1`.
 
-同じ操作を API で行う場合:
+Equivalent API calls:
 
 ```bash
-# ノード一覧
+# List nodes
 curl -s http://localhost:8088/api/params/nodes
-# ノードのパラメータ一覧（name/type/value）
+# List parameters for a node (name/type/value)
 curl -s 'http://localhost:8088/api/params?node=%2Fcontroller_server'
-# 値を変更する（成功なら設定後の実値が返る）
+# Set a value (returns the applied value on success)
 curl -s -X POST http://localhost:8088/api/params \
   -H 'Content-Type: application/json' \
   -d '{"node":"/controller_server","name":"FollowPath.desired_linear_vel","value":0.7}'
-# 変更を確認
+# Verify change
 ros2 param get /controller_server FollowPath.desired_linear_vel
 ```
 
-## 14. 手先カメラ ＋ NPU 検出 ＋ SLAM（ヘッドレス）
+## 14. Eye-in-Hand Camera + NPU Detection + SLAM (Headless)
 
-RViz / gz GUI を起動せず、手先カメラの画像トピックを NPU 検出器が購読する一括起動。
-計測値・試行の失敗・判定は [docs/perf/arm-cam-30fps-slam.md](perf/arm-cam-30fps-slam.md)。
+Launches without RViz or `gz` GUI, with the NPU detector subscribing to the eye-in-hand camera image topic. Measurements, failed attempts, and conclusions are documented in [docs/perf/arm-cam-30fps-slam.md](perf/arm-cam-30fps-slam.md).
 
 ```bash
 cd ros   # R6
@@ -273,17 +248,16 @@ export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
 source /opt/ros/jazzy/setup.bash && source install/setup.bash
 ros2 launch umeonigiri_autonomy arm_vision_slam.launch.py world:=maze sensor_profile:=lite
 
-# 別シェルで 20 秒ずつ計測
+# Measure in another shell for 20 seconds each
 ros2 topic hz /arm_camera/image_raw
 ros2 topic hz /detections
 python3 ../docs/perf/measure_rtf.py --seconds 20
 ros2 lifecycle get /slam_toolbox
 ros2 run tf2_ros tf2_echo map odom
-pgrep -a rviz2; pgrep -af 'gz sim'    # rviz2 なし / gz sim -s のみ
-cd .. && ./kill.sh                     # 後始末（同じ domain のみ）
+pgrep -a rviz2; pgrep -af 'gz sim'    # Expect no rviz2 / only gz sim -s
+cd .. && ./kill.sh                     # Clean up (same domain only)
 ```
 
-- 既定: 手先カメラ 80x60 / 45 sim Hz、物理 step 10ms、base カメラ 1 sim Hz。
-  いずれも launch 引数で上書きできる（Xacro 側の既定は変更しない）。
-- `gz sim -z` で物理を間引くとセンサ更新まで遅くなるので使わない（実測 9.6 Hz）。
-- `yolo_grasp_node` は `use_topic_input:=false` なら従来どおり `/dev/video0` を開く。
+- Defaults: eye-in-hand camera 80×60 at 45 sim Hz, physics step 10 ms, base camera 1 sim Hz. All can be overridden via launch arguments (do not modify Xacro defaults).
+- Do not throttle physics with `gz sim -z`, as it slows sensor updates as well (measured 9.6 Hz).
+- With `use_topic_input:=false`, `yolo_grasp_node` opens `/dev/video0` as before.
