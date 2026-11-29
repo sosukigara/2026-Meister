@@ -1,0 +1,6 @@
+moveit_setup_assistant_config:
+  URDF:
+    package: umeonigiri_description
+    relative_path: urdf/virtual_arm.urdf.xacro
+  SRDF:
+    relative_path: config/virtual_arm.srdf
