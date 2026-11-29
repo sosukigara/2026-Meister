@@ -1,25 +1,24 @@
 #!/usr/bin/env python3
-"""MoveIt 2 (FollowJointTrajectory / GripperCommand) と ESP32 (/cmd_arm_joint, /cmd_gripper)
-を 50 Hz 補間でつなぐ軽量ブリッジノード。
+"""Bridge MoveIt 2 trajectory actions to ESP32 serial bridge at 50 Hz."""
 
-MoveIt 2 が出した軌道を 50 Hz で補間し、ラジアン -> 0.1 度単位 [0..1800] へ変換して
-umeonigiri_serial_bridge へ送出する。ROS 非依存の補間・変換関数は単体テスト可能。
-"""
 from dataclasses import dataclass
 import math
 import time
-from typing import List, Sequence, Tuple
+from typing import List, Sequence
 
 
 @dataclass(frozen=True)
 class ServoAxisMap:
-    center_deg: float = 90.0   # 0 rad 時のサーボ角 [deg]
-    sign: float = 1.0          # +1.0 または -1.0（実機取り付け向き反転用）
-    min_tenths: int = 0        # 0.0 deg
-    max_tenths: int = 1800     # 180.0 deg
+    """Mapping from joint radians to 0.1-degree servo command units."""
+
+    center_deg: float = 90.0
+    sign: float = 1.0
+    min_tenths: int = 0
+    max_tenths: int = 1800
 
 
 def rad_to_servo_tenths(rad: float, axis: ServoAxisMap = ServoAxisMap()) -> int:
+    """Convert joint angle in radians to clamped 0.1-degree servo units."""
     deg = axis.center_deg + axis.sign * math.degrees(rad)
     tenths = int(round(deg * 10.0))
     return max(axis.min_tenths, min(axis.max_tenths, tenths))
@@ -30,7 +29,7 @@ def interpolate_trajectory(
     positions: Sequence[Sequence[float]],
     query_t: float,
 ) -> List[float]:
-    """単調増加する (times_s, positions) を線形補間する。"""
+    """Linearly interpolate a monotonically timed joint trajectory."""
     if not times_s or not positions:
         return []
     if query_t <= times_s[0] or len(times_s) == 1:
@@ -57,41 +56,44 @@ def interpolate_trajectory(
 
 
 def gripper_pos_to_cmd(position_m: float, close_threshold_m: float = 0.015) -> int:
-    """MoveIt GripperCommand の位置 [m] を ESP32 グリッパ指令 (0=CLOSE, 1=OPEN) へ変換する。"""
+    """Convert MoveIt gripper position [m] to ESP32 command (0=close, 1=open)."""
     return 0 if position_m <= close_threshold_m else 1
 
 
 def _run_ros_node() -> None:
+    from control_msgs.action import FollowJointTrajectory, GripperCommand
     import rclpy
     from rclpy.action import ActionServer, CancelResponse, GoalResponse
     from rclpy.node import Node
-    from control_msgs.action import FollowJointTrajectory, GripperCommand
     from sensor_msgs.msg import JointState
     from std_msgs.msg import Int16MultiArray, UInt8
 
     class ArmSerialBridge(Node):
+        """ROS 2 action server forwarding MoveIt trajectories to serial bridge."""
+
         def __init__(self) -> None:
-            super().__init__("arm_serial_bridge")
+            """Initialize publishers, action servers, and joint state timer."""
+            super().__init__('arm_serial_bridge')
             self.joint_names = [
-                "virtual_joint1",
-                "virtual_joint2",
-                "virtual_joint3",
-                "virtual_joint4",
+                'virtual_joint1',
+                'virtual_joint2',
+                'virtual_joint3',
+                'virtual_joint4',
             ]
-            self.gripper_joint = "virtual_gripper_joint"
-            self.rate_hz = float(self.declare_parameter("control_rate_hz", 50.0).value)
+            self.gripper_joint = 'virtual_gripper_joint'
+            self.rate_hz = float(self.declare_parameter('control_rate_hz', 50.0).value)
             self.axis_maps = [ServoAxisMap() for _ in range(4)]
             self.current_pos = [0.0, 0.0, 0.0, 0.0]
             self.gripper_pos = 0.0
 
-            self.arm_pub = self.create_publisher(Int16MultiArray, "/cmd_arm_joint", 10)
-            self.grip_pub = self.create_publisher(UInt8, "/cmd_gripper", 10)
-            self.js_pub = self.create_publisher(JointState, "/joint_states", 10)
+            self.arm_pub = self.create_publisher(Int16MultiArray, '/cmd_arm_joint', 10)
+            self.grip_pub = self.create_publisher(UInt8, '/cmd_gripper', 10)
+            self.js_pub = self.create_publisher(JointState, '/joint_states', 10)
 
             self.arm_server = ActionServer(
                 self,
                 FollowJointTrajectory,
-                "virtual_arm_controller/follow_joint_trajectory",
+                'virtual_arm_controller/follow_joint_trajectory',
                 execute_callback=self._execute_arm,
                 goal_callback=lambda _: GoalResponse.ACCEPT,
                 cancel_callback=lambda _: CancelResponse.ACCEPT,
@@ -99,14 +101,14 @@ def _run_ros_node() -> None:
             self.grip_server = ActionServer(
                 self,
                 GripperCommand,
-                "virtual_gripper_controller/gripper_cmd",
+                'virtual_gripper_controller/gripper_cmd',
                 execute_callback=self._execute_gripper,
                 goal_callback=lambda _: GoalResponse.ACCEPT,
                 cancel_callback=lambda _: CancelResponse.ACCEPT,
             )
             self.create_timer(1.0 / 25.0, self._publish_joint_states)
             self.get_logger().info(
-                f"arm_serial_bridge ready ({self.rate_hz:.0f} Hz -> /cmd_arm_joint, /cmd_gripper)"
+                f'arm_serial_bridge ready ({self.rate_hz:.0f} Hz -> /cmd_arm_joint)'
             )
 
         def _publish_joint_states(self) -> None:
@@ -180,5 +182,5 @@ def _run_ros_node() -> None:
         rclpy.shutdown()
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     _run_ros_node()
