@@ -1,134 +1,134 @@
-# アーキテクチャ — Meister
+# Architecture — Meister
 
-> 対象リポジトリ: `sosukigara/2026-Meister`
-> コードマップ（ファイル単位の地図）は [docs/code-map.md](code-map.md)。罠は [docs/pitfalls.md](pitfalls.md)、コマンドは [docs/commands.md](commands.md)。
+> Target repository: `sosukigara/2026-Meister`
+> For the file-level map, see [docs/code-map.md](code-map.md). For pitfalls, see [docs/pitfalls.md](pitfalls.md). For commands, see [docs/commands.md](commands.md).
 
-## 1. 全体像（半分散）
+## 1. Overview (Semi-Distributed)
 
-リアルタイム性が必要な制御は ESP32、認識・判断は PC (ROS 2)。
+Real-time control runs on the ESP32; perception and decision-making run on the PC (ROS 2).
 
 ```
 ┌──────────────────── PC (Ubuntu / ROS 2 Jazzy) ────────────────────┐
 │  umeonigiri_webnav       Web UI (HTTP + WebSocket :8088)           │
 │  umeonigiri_autonomy    Nav2 / SLAM / launch                       │
-│  umeonigiri_vision         YOLOv8n ONNX 物体検出                      │
-│  umeonigiri_serial_bridge  ⇅ UART ⇅ ESP32 ブリッジ（唯一の接点）       │
+│  umeonigiri_vision         YOLOv8n ONNX object detection           │
+│  umeonigiri_serial_bridge  ⇅ UART ⇅ ESP32 bridge (sole interface)  │
 └──────────────────────────────┬────────────────────────────────────┘
                                │ USB-UART, 115200 bps
-                               │ 固定長バイナリ + XOR チェックサム
+                               │ Fixed-length binary + XOR checksum
 ┌──────────────────────────────┴────────────────────────────────────┐
-│  firmware/main_board/  (ESP32-WROOM-32, PlatformIO + Arduino)            │
-│  main.cpp  setup/loop と配線のみ                                   │
-│  command_dispatch  受信 FSM → 各機構                               │
-│  base_chassis / arm / feedback  機構と FB_STATE 送出               │
-│  hal/*  LEDC / サーボ / モータ / プロトコル UART / バス codec      │
+│  firmware/main_board/  (ESP32-WROOM-32, PlatformIO + Arduino)      │
+│  main.cpp  setup/loop and wiring only                              │
+│  command_dispatch  RX FSM → mechanisms                             │
+│  base_chassis / arm / feedback  mechanisms and FB_STATE TX         │
+│  hal/*  LEDC / servo / motor / protocol UART / bus codec           │
 └───────────────────────────────────────────────────────────────────┘
 ```
 
-- シミュレーション（Gazebo）と実機は**同じロボットの異なる段階**。シミュレーションは実機開発の前段。
-- 実機の機構構成（6 輪・ステアリング前後 4 輪 = STS3225 12V のバスサーボ・駆動 LA8308 1:20・タイヤ径 100 mm・12 V 系）は `ros/config/meister_robot.yaml` の `robot:` 節が唯一の出所。部品の一次情報と値の出所は `docs/datasheets/`。
-- `firmware/foc_rover/` は走行用・`firmware/foc_test/` は回転テスト用の別 PlatformIO プロジェクト（MKS ESP32 FOC V2.0）。`firmware/main_board/` とは独立。単軸ウィンチ用 `foc_winch/` は 2026-11-09 に削除（テスト用途は `foc_test/` に集約）。
+- Simulation (Gazebo) and the physical robot are **different stages of the same robot**, with simulation serving as the pre-stage for hardware development.
+- The `robot:` section of `ros/config/meister_robot.yaml` is the single source of truth for the physical hardware configuration (6 wheels, 4-wheel front/rear steering = STS3225 12V bus servos, LA8308 1:20 drive motors, 100 mm tire diameter, 12 V power rail). Primary component specs and value sources are in `docs/datasheets/`.
+- `firmware/foc_rover/` (driving) and `firmware/foc_test/` (rotation testing) are separate PlatformIO projects (MKS ESP32 FOC V2.0), independent of `firmware/main_board/`. `foc_winch/` for the single-axis winch was removed on 2026-11-09 (test usage consolidated into `foc_test/`).
 
-## 2. レイヤーと依存方向（片方向のみ）
+## 2. Layers and Dependency Direction (Unidirectional Only)
 
 ```
 main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
                               feedback
-hal/bus_protocol ← Arduino 非依存（pio test -e native でテストできる）
+hal/bus_protocol ← Arduino-independent (testable with pio test -e native)
 ```
 
-- `hal/` は上位 (`arm/`, `base_chassis/`, `main.cpp`) を知らない（R8）。
-- `hal/bus_protocol` だけが Arduino を include しない。これによりホスト側テスト可能。
-- `meister_protocol.*` は Arduino 非依存。PC 側の CMake が同じソースを直接コンパイルするので、バイト単位の一致はビルドで保証される。
+- `hal/` has no knowledge of upper layers (`arm/`, `base_chassis/`, `main.cpp`) (R8).
+- Only `hal/bus_protocol` avoids including Arduino, allowing host-side unit testing.
+- `meister_protocol.*` is Arduino-independent. The PC-side CMake build compiles the exact same source files directly, guaranteeing byte-level parity at build time.
 
-## 3. モジュール責務
+## 3. Module Responsibilities
 
-| モジュール | 責務 | 備考 |
+| Module | Responsibility | Notes |
 |---|---|---|
-| `main.cpp` | setup/loop と配線のみ | 50 行程度。ロジックを置かない |
-| `command_dispatch` | 受信 FSM（ヘッダ→種別→ペイロード→チェックサム）と機構への振り分け | 足回り・アームをメンバで保持 |
-| `base_chassis` | 足回り（モータ 6 + ステアリング） | 静的インスタンスは作らない |
-| `arm` | アーム 4 軸 + グリッパー | 同上 |
-| `feedback` | FB_STATE の定周期送出 | 送信間隔は `config::kFeedbackIntervalMs` |
-| `hal/ledc_pwm` | LEDC ラッパ（arduino-esp32 2.x/3.x 両対応） | API 差はここに閉じる |
-| `hal/pwm_servo` | PWM サーボ（50 Hz LEDC） | DS 150kg 等 |
-| `hal/motor` | DC モータ（速度→デューティ比+方向） | |
-| `hal/bus_protocol` | STS/SCS パケット codec | Arduino 非依存、host test 可能 |
-| `hal/bus_servo` | バスサーボ（STS3215 等） | |
-| `meister_protocol` | TypeId・軸数・値域・サイズ・Frame 構造 | PC 側とバイト一致 |
-| `meister_config` | 設定の唯一の出所 | 生成物 `generated_config.h` を include |
-| `umeonigiri_serial_bridge/include/.../serial_io.hpp` | UART I/O 抽象と libserial 実装 | gtest からフェイクを注入できる |
-| `umeonigiri_serial_bridge/include/.../bridge_core.hpp` | ROS 非依存の中核（ウォッチドッグ・再オープン・受信） | `Clock` を注入する |
-| `umeonigiri_serial_bridge/src/frames.cpp` / `kinematics.cpp` | フレーム組み立てと Twist → (舵角, 速度) | 値域は firmware の生成 config を 1 箇所で使う |
-| `umeonigiri_serial_bridge/src/odometry_publisher.cpp` | `/odom` と `odom -> base_footprint` TF | rclcpp 依存。コアは ROS 非依存のまま |
-| `umeonigiri_serial_bridge/src/feedback_publisher.cpp` | `/esp32/state` と `/imu/data` | rclcpp 依存。コアは ROS 非依存のまま |
+| `main.cpp` | `setup`/`loop` and wiring only | ~50 lines; no business logic |
+| `command_dispatch` | RX FSM (header → type → payload → checksum) and dispatch to mechanisms | Holds chassis and arm as member instances |
+| `base_chassis` | Drive base (6 motors + steering) | No static instances |
+| `arm` | 4-DOF arm + gripper | Same as above |
+| `feedback` | Periodic `FB_STATE` transmission | Interval defined by `config::kFeedbackIntervalMs` |
+| `hal/ledc_pwm` | LEDC wrapper (supports both arduino-esp32 2.x and 3.x) | Isolates API differences here |
+| `hal/pwm_servo` | PWM servo (50 Hz LEDC) | DS 150kg, etc. |
+| `hal/motor` | DC motor (velocity → duty cycle + direction) | |
+| `hal/bus_protocol` | STS/SCS packet codec | Arduino-independent, host-testable |
+| `hal/bus_servo` | Bus servo (STS3215, etc.) | |
+| `meister_protocol` | `TypeId`, axis counts, value ranges, sizes, `Frame` layout | Byte-identical with PC side |
+| `meister_config` | Single source of truth for configuration | Includes generated `generated_config.h` |
+| `umeonigiri_serial_bridge/include/.../serial_io.hpp` | UART I/O abstraction and `libserial` implementation | Allows injecting fakes from gtest |
+| `umeonigiri_serial_bridge/include/.../bridge_core.hpp` | ROS-independent core (watchdog, reopen, RX) | `Clock` is injected |
+| `umeonigiri_serial_bridge/src/frames.cpp` / `kinematics.cpp` | Frame assembly and `Twist` → (steering angle, velocity) | Uses firmware's generated config for value ranges in one place |
+| `umeonigiri_serial_bridge/src/odometry_publisher.cpp` | `/odom` and `odom -> base_footprint` TF | Depends on `rclcpp`; core remains ROS-independent |
+| `umeonigiri_serial_bridge/src/feedback_publisher.cpp` | `/esp32/state` and `/imu/data` | Depends on `rclcpp`; core remains ROS-independent |
 
-## 4. データフロー
+## 4. Data Flow
 
-### PC → ESP32（指令）
-1. Nav2 が `/cmd_vel` (Twist) を配信
-2. `serial_bridge_node` が購読 → `kinematics.cpp` で (舵角, 速度) に変換
-3. `firmware` の `meister_protocol.cpp` を直接リンクした `frames.cpp` でフレーム encode → UART 送信（到着時、10〜20 Hz）
-4. ESP32 `command_dispatch` が受信 FSM で decode → `base_chassis` / `arm` へ振り分け
-5. ESP32 は `MSTE_CONTROL_HZ` (100 Hz) で最新指令を再適用
+### PC → ESP32 (Commands)
+1. Nav2 publishes `/cmd_vel` (`Twist`).
+2. `serial_bridge_node` subscribes → `kinematics.cpp` converts to (steering angle, velocity).
+3. `frames.cpp` (directly linked against `firmware`'s `meister_protocol.cpp`) encodes the frame → transmits over UART (on arrival, 10–20 Hz).
+4. ESP32 `command_dispatch` decodes via RX FSM → dispatches to `base_chassis` / `arm`.
+5. ESP32 reapplies the latest command at `MSTE_CONTROL_HZ` (100 Hz).
 
-### ESP32 → PC（フィードバック）
-1. ESP32 が `FB_STATE` を `MSTE_FEEDBACK_HZ` (100 Hz) で送信
-2. `serial_bridge_node` が受信 → `/esp32/state` 配信
+### ESP32 → PC (Feedback)
+1. ESP32 sends `FB_STATE` at `MSTE_FEEDBACK_HZ` (100 Hz).
+2. `serial_bridge_node` receives it → publishes `/esp32/state`.
 
-### STS バス（半二重）
-- SYNC_WRITE で 1 パケットで複数台に届く（≈0.33 ms @ 9 台）
-- 状態読み戻しは turnaround が直列に積もるため、ラウンドロビンで 2〜3 台/回（`MSTE_BUS_READ_CHUNK`）
+### STS Bus (Half-Duplex)
+- `SYNC_WRITE` reaches multiple servos in a single packet (≈0.33 ms for 9 servos).
+- Because status readbacks accumulate half-duplex turnaround delays serially, they are polled round-robin in chunks of 2–3 servos per cycle (`MSTE_BUS_READ_CHUNK`).
 
-## 5. 通信周期（2026-09-27 合意）
+## 5. Communication Rates (Agreed 2026-09-27)
 
-| 対象 | 周期 | 実装 | 根拠 |
+| Target | Rate | Implementation | Rationale |
 |---|---|---|---|
-| PC → ESP32 指令 | 到着時（10〜20 Hz） | `_on_cmd_vel` で即送信 | 同じ値の再送は情報量が増えない |
-| ESP32 指令適用 | 100 Hz (10 ms) | `MSTE_CONTROL_HZ` | 制御周期。線路使用率 41%→15% |
-| ESP32 → PC FB_STATE | 100 Hz | `MSTE_FEEDBACK_HZ`（実測決定） | `firmware/main_board/README.md`「通信周期の測定」 |
-| STS 指令（SYNC_WRITE） | 100 Hz 可 | 1 パケットで 9 台 | 帯域に余裕 |
-| STS 状態読み戻し | 全体刷新 30〜40 ms | `MSTE_BUS_READ_CHUNK` ラウンドロビン | turnaround が直列に積もる |
+| PC → ESP32 commands | On arrival (10–20 Hz) | Send immediately in `_on_cmd_vel` | Resending identical values adds no information |
+| ESP32 command application | 100 Hz (10 ms) | `MSTE_CONTROL_HZ` | Control loop rate; line utilization reduced 41% → 15% |
+| ESP32 → PC `FB_STATE` | 100 Hz | `MSTE_FEEDBACK_HZ` (determined by measurement) | `firmware/main_board/README.md` "Measuring Communication Rates" |
+| STS commands (`SYNC_WRITE`) | 100 Hz capable | 9 servos in 1 packet | Ample bandwidth headroom |
+| STS status readback | Full refresh 30–40 ms | `MSTE_BUS_READ_CHUNK` round-robin | Turnaround delays accumulate serially |
 
-## 6. 設計パターン / 規約
+## 6. Design Patterns / Conventions
 
-- **HAL 分離**: ハードウェア依存は `hal/` に閉じ込め、上位は抽象 (`IServoChannel`) を使う。
-- **設定の単一出所**: `meister_config.h`（コンパイル時 `-D` → フォールバックの 1 経路）。
-- **生成物**: `ros/config/meister_robot.yaml` → `tools/gen_config.py` → `hal/generated_config.h`。機構は生成定数表を読む。
-- **プロトコルの双方向一致**: PC と firmware は同じ `meister_protocol.*` をコンパイルする。軸数変更時は firmware の config と両テストを直す。
-- **静的グローバル禁止**: `setup()` 内で 1 か所に aggregate 構築（R11）。翻訳単位をまたぐ静的初期化順は未規定。
-- **未確定値のゲート**: `MSTE_ENABLE_BUS_SERVO=0` の間はバスを駆動しない。未取得を表す値は到達不能値（`0xFF`）を使い、`kRegisterMapVerified=false` の間は WRITE をゲート（R4）。
-- **幾何未確定のフェイルクローズ**: `kinematics.cpp` の `kGeometryNotFilled` のように、幾何が埋まるまで `Solve()` は必ず失敗し指令を出さない（R4 延長）。
+- **HAL separation**: Hardware dependencies are isolated in `hal/`; upper layers use abstractions (`IServoChannel`).
+- **Single source of truth for config**: `meister_config.h` (single path: compile-time `-D` → fallback).
+- **Generated artifacts**: `ros/config/meister_robot.yaml` → `tools/gen_config.py` → `hal/generated_config.h`. Mechanisms read the generated constant tables.
+- **Bidirectional protocol parity**: Both PC and firmware compile the same `meister_protocol.*`. When changing axis counts, update the firmware config and both test suites.
+- **No static globals**: Construct an aggregate in a single location inside `setup()` (R11). Static initialization order across translation units is unspecified.
+- **Gating unverified values**: Do not drive the bus while `MSTE_ENABLE_BUS_SERVO=0`. Use unreachable sentinel values (`0xFF`) for unretrieved items, and gate `WRITE` operations while `kRegisterMapVerified=false` (R4).
+- **Fail-closed on unverified geometry**: As with `kGeometryNotFilled` in `kinematics.cpp`, `Solve()` must fail and emit no commands until geometry is populated (extension of R4).
 
-## 7. アクチュエータ構成（BOM 画像より・計画値、確定ではない）
+## 7. Actuator Configuration (From BOM Image — Planned, Not Finalized)
 
-| 部位 | 種別 | 個数 | 制御方式 |
+| Section | Type | Count | Control Method |
 |---|---|---|---|
-| 車輪駆動 | DC ギヤード + マグネットエンコーダ | 6 | PWM デューティ比 |
-| ロッカー軸・ボギー軸 | DS サーボ 150kg | 4 | PWM（ユーザー確認済み） |
-| ステアリング | STS3215 12V | 4 | バス |
-| アーム肩 | DS サーボ 150kg (`rds51150`) | 1 | PWM（ユーザー確認済み） |
-| アーム肩（方位角）/ 先端（肘・手首）/ 開閉①② | STS3215 12V | 1 + 2 + 2 | バス |
+| Wheel drive | DC geared + magnetic encoder | 6 | PWM duty cycle |
+| Rocker / bogie axes | DS servo 150kg | 4 | PWM (user-confirmed) |
+| Steering | STS3215 12V | 4 | Bus |
+| Arm shoulder | DS servo 150kg (`rds51150`) | 1 | PWM (user-confirmed) |
+| Arm shoulder (azimuth) / distal (elbow, wrist) / gripper 1 & 2 | STS3215 12V | 1 + 2 + 2 | Bus |
 
-> 現プロトコルは `steering 6ch` / `arm 4ch` / `gripper 1ch` で BOM と不一致。軸数は `meister_config.h` の定数から導出する方針（R7）。
+> The current protocol uses `steering 6ch` / `arm 4ch` / `gripper 1ch`, which mismatches the BOM. Axis counts are derived from constants in `meister_config.h` (R7).
 
-## 8. 未確認値（推測で埋めていない）
+## 8. Unverified Values (Not Filled In by Guesswork)
 
-| 項目 | 現在の値 | 状態 |
+| Item | Current Value | Status |
 |---|---|---|
-| `MSTE_BUS_RESP_TIMEOUT_US` | 3000 µs | データシート未取得 |
-| `MSTE_BUS_INTER_FRAME_GAP_US` | 200 µs | データシート未取得 |
-| `reg::eprom::*` / `reg::sram::*` アドレス | 各表の値 | 未照合 |
-| `reg::kStepsPerRev` | 4096 | 未照合（360° 型かどうか） |
+| `MSTE_BUS_RESP_TIMEOUT_US` | 3000 µs | Datasheet not yet obtained |
+| `MSTE_BUS_INTER_FRAME_GAP_US` | 200 µs | Datasheet not yet obtained |
+| `reg::eprom::*` / `reg::sram::*` addresses | Values in respective tables | Unverified against datasheet |
+| `reg::kStepsPerRev` | 4096 | Unverified (whether 360° type) |
 
-一次情報（Feetech 公式 Python SDK 1.0.0）で確定できたのは命令コード・フレーム構造・チェックサム `~(sum(tx[2..L-2])) & 0xFF`・エラービット・ID 範囲のみ。STS3215 のデータシートで照合すること。
+Primary sources (Feetech official Python SDK 1.0.0) only confirm instruction codes, frame structure, checksum `~(sum(tx[2..L-2])) & 0xFF`, error bits, and ID range. Cross-check against the STS3215 datasheet.
 
-## 9. 設定変更時のチェックリスト
+## 9. Checklist for Configuration Changes
 
-- `platformio.ini` の `MSTE_*` を変える → `meister_config.h` のフォールバックも変える（`ros/src/` はマクロを直接参照しない）
-- プロトコルの軸数を変える → firmware の `generated_config.h` と、firmware / PC 両方のテストの期待値を変える
-- ピン番号を変える → `pio run -e esp32dev -e esp32dev_usbuart`（両 env）と実機 `comm_check`
-- PC の C++ 変更 → `colcon test --packages-select umeonigiri_serial_bridge`。firmware の変更 → `pio test -e native`
-- 実機挙動を変更 → `comm_check` 3 手順（uplink / downlink / err_flag）
+- Changing `MSTE_*` in `platformio.ini` → also update the fallback in `meister_config.h` (`ros/src/` must not reference macros directly).
+- Changing protocol axis counts → update `generated_config.h` in firmware and expected values in both firmware and PC tests.
+- Changing pin numbers → build `pio run -e esp32dev -e esp32dev_usbuart` (both envs) and run hardware `comm_check`.
+- Changing PC C++ code → `colcon test --packages-select umeonigiri_serial_bridge`. Changing firmware → `pio test -e native`.
+- Changing physical robot behavior → run all 3 `comm_check` steps (`uplink` / `downlink` / `err_flag`).
 
-詳細コマンドは [docs/commands.md](commands.md)。罠は [docs/pitfalls.md](pitfalls.md)。
+For detailed commands, see [docs/commands.md](commands.md). For pitfalls, see [docs/pitfalls.md](pitfalls.md).
