@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: MIT
-/// Python 版 (nav2_simple_commander) の blocking 呼び出しは内部で
-/// rclpy.spin_until_future_complete を回し、自分のノードを自分で spin する。同じ
-/// ノードを複数スレッドから同時に扱うと壊れるので、ナビゲータを触るのはこのスレッド
-/// だけに限り、他のスレッドは mutex で守られた status と queue にしか触らない。
-/// C++ 版も同じ構造で、rclcpp::spin_until_future_complete を worker スレッドから
-/// 呼ぶ（node_ は他の Executor に追加しない）。
+// Single-thread node ownership: only worker thread_ spins node_ via spin_until_future_complete.
 #ifndef UMEONIGIRI_WEBNAV_NAV_WORKER_HPP_
 #define UMEONIGIRI_WEBNAV_NAV_WORKER_HPP_
 
@@ -37,8 +32,6 @@ class NavWorker : public NavSink {
   NavWorker& operator=(const NavWorker&) = delete;
 
   void Start();
-  /// queue を閉じて worker スレッドを join する。停止要求は待ちループにも伝わる
-  /// ので、最長でも action server の 1 回分の timeout で戻る。
   void Stop();
 
   nlohmann::json Status() const override;
@@ -54,7 +47,6 @@ class NavWorker : public NavSink {
   Outcome GoToPose(const Waypoint& waypoint);
   geometry_msgs::msg::PoseStamped ToPoseStamped(const Waypoint& waypoint) const;
   void SetStatus(const nlohmann::json& patch);
-  /// 停止要求が来たら false を返して早く抜ける。
   bool WaitFor(std::chrono::milliseconds timeout);
 
   mutable std::mutex lock_;
@@ -68,7 +60,7 @@ class NavWorker : public NavSink {
                                           {"current_waypoint", nullptr},
                                           {"message", "ナビゲータを初期化しています..."}};
 
-  // 以下は worker スレッドだけが触る。
+  // Accessed only by worker thread_.
   std::thread thread_;
   rclcpp::Node::SharedPtr node_;
   rclcpp_action::Client<nav2_msgs::action::NavigateToPose>::SharedPtr nav_client_;

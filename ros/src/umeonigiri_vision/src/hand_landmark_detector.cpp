@@ -30,7 +30,7 @@ std::vector<std::string> HandCandidatePaths() {
                       "umeonigiri_vision") +
                   "/models/" + kHandModelFile);
   } catch (const std::exception&) {
-    // 未インストール（テスト中のソース実行）では共有ディレクトリが無い。
+    // Package share directory may not exist when running uninstalled tests.
   }
   out.push_back(std::string(kSourceDir) + "/models/" + kHandModelFile);
   return out;
@@ -74,8 +74,7 @@ std::optional<HandLandmarks> DecodeHandLandmarks(const std::vector<float>& outpu
                              "）。[x, y, score] を landmark ごとに並べた形のみ対応");
   }
 
-  // landmark ごとに score を持つ形なので、最も低い点で hand 全体の信頼性を
-  // 決める。平均だと 1 点だけ崩れた landmark を隠す。
+  // Use min landmark score as overall confidence so a single failed keypoint is not masked.
   float confidence = 1.0f;
   for (int k = 0; k < num_landmarks; ++k) {
     confidence = std::min(confidence, output[static_cast<size_t>(k) * 3 + 2]);
@@ -142,11 +141,7 @@ std::optional<HandLandmarks> HandLandmarkDetector::Detect(
   const LetterboxResult lb =
       LetterboxInto(image_bgr, letterbox_canvas, input_size_, kYoloPadColor);
 
-  // 旧実装の C++ 3重スプローループ (y * x * c) を廃止し、OpenCV の SIMD ベクトル化変換と
-  // RunInto ポインタ渡しでゼロコピー推論を実行
-  //
-  // keypoint モデルは RGB で学習されている前提。入力名で分岐する手法は、
-  // 名前が違う書き出しで静かに外れるので採らない。
+  // Model expects RGB input.
   if (layout_ == TensorLayout::kNchw) {
     cv::dnn::blobFromImage(lb.padded, blob_or_rgb, 1.0 / 255.0,
                            cv::Size(input_size_, input_size_), cv::Scalar(),

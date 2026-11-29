@@ -123,8 +123,8 @@ TEST(YoloPostprocess, KeepsOverlappingBoxesOfDifferentClasses) {
 
 TEST(YoloPostprocess, DropsDegenerateBoxesAfterClamp) {
   std::vector<float> out = MakeOutput();
-  SetCell(out, 30, -50.0, -50.0, 10.0, 10.0, 0, 0.95f);  // 完全に画像外
-  SetCell(out, 31, 200.0, 200.0, 0.0, 20.0, 0, 0.95f);   // 幅 0
+  SetCell(out, 30, -50.0, -50.0, 10.0, 10.0, 0, 0.95f);  // out of bounds
+  SetCell(out, 31, 200.0, 200.0, 0.0, 20.0, 0, 0.95f);   // zero width
   EXPECT_TRUE(Decode(out).empty());
 }
 

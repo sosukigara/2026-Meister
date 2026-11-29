@@ -8,8 +8,7 @@
 namespace umeonigiri_vision
 {
 
-/// アーム停止時のオンデマンド把持用 FastSAM (RKNN) クラス非依存セグメンテーション。
-/// COCO 80 クラス外の未知物体でも、指定 ROI（または中央）の前景マスクを 1 ショットで抽出する。
+// On-demand class-agnostic FastSAM (RKNN) segmentation for stationary arm grasping.
 class RknnFastSam
 {
 public:
@@ -22,8 +21,7 @@ public:
   bool ok() const {return ok_;}
   int input_size() const {return input_size_;}
 
-  /// image_bgr に対して 1 ショット推論し、roi（空なら画像中央）に最も重なる
-  /// クラス非依存オブジェクトの二値マスク（CV_8UC1, 0/255, 元画像サイズ）を返す。
+  // Segments best foreground mask (CV_8UC1, 0/255) overlapping roi (or image center if empty).
   bool SegmentBestMask(
     const cv::Mat & image_bgr, const cv::Rect & roi, cv::Mat & mask_out,
     float conf_thres = 0.35F);

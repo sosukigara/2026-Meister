@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-/// map_store の単体テスト。実ファイルは一時ディレクトリだけを使う。
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -43,7 +42,6 @@ TEST(MapStore, DefaultNameCombinesWorldAndTimestamp) {
 }
 
 TEST(MapStore, DefaultNameFallsBackWhenWorldIsUnusable) {
-  // world がファイル名に使えない場合は map に落とす。空名は作らない。
   EXPECT_EQ(DefaultMapName("my world", "20261118-110000"), "map_20261118-110000");
   EXPECT_EQ(DefaultMapName("", "20261118-110000"), "map_20261118-110000");
 }
@@ -71,8 +69,6 @@ TEST(MapStore, NameOrDefaultKeepsRequestedName) {
 }
 
 TEST(MapStore, NameOrDefaultFillsTheEmptyCase) {
-  // UI の「地図名（空なら自動）」。空のまま map_saver へ渡すと保存先が
-  // ディレクトリになり、一覧に出ない地図ができていた。
   EXPECT_EQ(MapNameOrDefault("", "warehouse", "20261118-110000"),
             "warehouse_20261118-110000");
   EXPECT_EQ(MapNameOrDefault("", "", "20261118-110000"), "map_20261118-110000");
@@ -90,13 +86,10 @@ TEST(MapStore, DeleteRemovesYamlAndBothImageFormats) {
 
   EXPECT_EQ(DeleteMapFiles(dir.string(), "warehouse"), "");
   EXPECT_FALSE(std::filesystem::exists(dir / "warehouse.yaml"));
-  // map_saver は image_format 次第で .png も .pgm も書く。yaml だけ消すと
-  // 画像が maps に溜まり続ける。
   EXPECT_FALSE(std::filesystem::exists(dir / "warehouse.png"));
   EXPECT_FALSE(std::filesystem::exists(dir / "warehouse.pgm"));
   EXPECT_TRUE(std::filesystem::exists(dir / "keep.yaml"));
 
-  // 2 回目以降も成功 (ボタンを二度押しても同じ結果)。
   EXPECT_EQ(DeleteMapFiles(dir.string(), "warehouse"), "");
 
   std::filesystem::remove_all(dir);

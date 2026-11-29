@@ -14,8 +14,7 @@
 
 namespace umeonigiri_serial_bridge {
 
-/// 指令速度・エンコーダFB・IMU ヨーの受信と出版を 1 つの mutex で直列化する。ROS 非依存の
-/// `AckermannImuOdometry` を内包し、ノードはタイマーから StepAndPublish を呼ぶだけ。
+/// Thread-safe ROS wrapper around AckermannImuOdometry.
 class OdometryPublisher {
  public:
   OdometryPublisher(rclcpp::Node& node, const OdometryConfig& config, bool publish_odom,
@@ -26,7 +25,7 @@ class OdometryPublisher {
   void UpdateWheelFeedback(const Feedback& fb, double now_s);
   void UpdateImuReport(const ImuReport& imu, double now_s);
 
-  /// 1 周期分を積分して出版する。now_s は単調時計 [秒]。
+  /// Integrate one step and publish /odom and /tf; now_s is monotonic [s].
   void StepAndPublish(double now_s);
 
  private:

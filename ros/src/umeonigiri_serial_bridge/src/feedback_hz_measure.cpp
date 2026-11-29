@@ -29,13 +29,13 @@ Measurement MeasureFeedbackHz(const std::string& port, int baud, double duration
     throw CommError("serial open failed: " + port);
   }
 
-  // DTR = IO0。assert のままだとブートローダで止まる。
+  // Deassert DTR (IO0) so ESP32 does not enter ROM bootloader.
   link->SetDtr(false);
   if (reset) {
     link->SetRts(true);
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     link->SetRts(false);
-    // 起動待ち（ROM バナーと初期化の安定化）
+    // Wait for ESP32 boot banner and init
     std::this_thread::sleep_for(std::chrono::milliseconds(1000));
   }
   link->ResetInputBuffer();

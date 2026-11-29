@@ -26,11 +26,7 @@ void WriteAll(SerialIo& link, const std::vector<std::vector<uint8_t>>& frames) {
   link.Flush();
 }
 
-/// EN 線 (RTS) をパルスして ESP32 を再起動する。
-///
-/// 標準オートプログラム回路はエミッタ接地（active-LOW）なので RTS=1 で
-/// EN=Low になってリセットし、RTS=0 で通常起動する。IO0 (DTR) が Low のままだと
-/// ROM ダウンロードモードで落ちるので、トグルする前に DTR を解放する（呼出側が行う）。
+/// Pulse EN (RTS) to reset ESP32 (active-LOW); caller must deassert DTR (IO0) first.
 void ResetEsp32(SerialIo& link) {
   link.SetRts(true);
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -38,7 +34,6 @@ void ResetEsp32(SerialIo& link) {
   std::this_thread::sleep_for(std::chrono::milliseconds(500));
 }
 
-/// deadline まで FB_STATE を最大 want 個読む。他種別は無視する。
 std::vector<Feedback> CollectFeedback(SerialIo& link, StreamFrameParser& parser,
                                        double deadline, std::size_t want) {
   std::vector<Feedback> found;
@@ -106,7 +101,7 @@ CheckResult RunCommCheck(const std::string& port, int baud, double timeout_s, bo
     throw CommError("serial open failed: " + port);
   }
 
-  // DTR = IO0。assert のままだとブートローダで止まるので必ず解放してから触る。
+  // Deassert DTR (IO0) so ESP32 does not enter ROM bootloader.
   link->SetDtr(false);
   if (reset) {
     ResetEsp32(*link);
@@ -130,12 +125,9 @@ CheckResult RunCommCheck(const std::string& port, int baud, double timeout_s, bo
         "このフラグは再起動でしか消えないため、--reset（既定）付きで再実行してください。");
   }
 
-  // FB_STATE はコマンドへの応答ではなく 10 Hz 周期送信なので、4 種を送った直後の
-  // 最初の FB_STATE がそれに対する応答になる。フラグが立たなければ ESP32 側は
-  // 全フレームを正常に受理している。
   const std::string names =
       "CMD_MOTOR_VELOCITY, CMD_STEERING_ANGLE, CMD_ARM_ANGLE, CMD_GRIPPER";
-  // 手順 1 の時点で飛んでいる FB_STATE を、指令への応答と誤認しない。
+  // Flush stale 10 Hz FB_STATE before sending neutral commands.
   link->ResetInputBuffer();
   parser.Clear();
   WriteAll(*link, NeutralCommandFrames());
@@ -150,7 +142,7 @@ CheckResult RunCommCheck(const std::string& port, int baud, double timeout_s, bo
   }
   result.steps.push_back({"downlink", names + " -> " + reply[0].Describe()});
 
-  // チェックサムを壊したフレームを送り、フラグが立つことを確認する。
+  // Send corrupted checksum frame to verify err_flag latches.
   uint8_t broken[proto::kMaxFrameSize];
   const std::size_t good_n = EncodeVelocity(broken, sizeof(broken), Uniform<VelocityArray>(0));
   broken[good_n - 1] ^= 0xFF;
@@ -170,8 +162,7 @@ CheckResult RunCommCheck(const std::string& port, int baud, double timeout_s, bo
   result.steps.push_back(
       {"err_flag", std::string("corrupt frame -> error_flags |= ") + flags});
 
-  // firmware の rxErrorCount_ は再起動まで減らない。ここで終わると、直後の
-  // hz_measure が protocol error を検出して NG になる。
+  // rxErrorCount_ persists until reboot; reset so subsequent hz_measure starts clean.
   if (reset) {
     ResetEsp32(*link);
     link->ResetInputBuffer();

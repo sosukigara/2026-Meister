@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-/// /detections の配信レート上限。時刻を引数で受け、テストを決定的にする。
 #ifndef MEISTER_VISION_PUBLISH_RATE_GATE_HPP_
 #define MEISTER_VISION_PUBLISH_RATE_GATE_HPP_
 

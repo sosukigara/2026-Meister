@@ -46,7 +46,6 @@ void RegisterParamRoutes(httplib::Server& server, ParamSource& param_source) {
                std::vector<Parameter> parameters;
                const std::string error = param_source.List(node, &parameters);
                if (!error.empty()) {
-                 // サービス未起動/ノード不在は操作の失敗。理由をそのまま出す。
                  SendJson(res, json{{"error", error}}, 409);
                  return;
                }
@@ -82,7 +81,6 @@ void RegisterParamRoutes(httplib::Server& server, ParamSource& param_source) {
                 const std::string error =
                     param_source.Set(node, name, body["value"], &actual);
                 if (!error.empty()) {
-                  // ノードの拒否理由を捨てると「押したのに変わらない」だけが残る。
                   SendJson(res, json{{"error", error}}, 409);
                   return;
                 }

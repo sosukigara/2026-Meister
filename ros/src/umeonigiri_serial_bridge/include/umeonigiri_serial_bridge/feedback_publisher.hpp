@@ -9,7 +9,6 @@
 
 namespace umeonigiri_serial_bridge {
 
-/// `/esp32/state` と `/imu/data` の出版だけを持つ薄いクラス。
 class FeedbackPublisher {
  public:
   explicit FeedbackPublisher(rclcpp::Node& node);

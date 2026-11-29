@@ -54,7 +54,7 @@ std::vector<std::string> YoloCandidatePaths() {
                       "umeonigiri_vision") +
                   "/models/" + kModelFile);
   } catch (const std::exception&) {
-    // 未インストール（テスト中のソース実行）では共有ディレクトリが無い。
+    // Package share directory may not exist when running uninstalled tests.
   }
   out.push_back(std::string(kSourceDir) + "/models/" + kModelFile);
   return out;
@@ -75,8 +75,7 @@ std::string JoinTried(const std::vector<std::string>& paths) {
   return out;
 }
 
-// 整数 cv::Rect への丸め誤差と異クラス間の誤抑制（例: person 上の backpack）を防ぐため、
-// float 座標のままクラス別 NMS を実行する（NPU 版 RknnYolo::Nms と同じ契約）。
+// Class-aware float NMS (matches RknnYolo::Nms; avoids int rounding and cross-class suppression).
 std::vector<Detection> ClassAwareNms(std::vector<Detection>& candidates,
                                      float iou_threshold) {
   const size_t n = candidates.size();
@@ -159,8 +158,7 @@ std::vector<Detection> YoloPostprocess(const std::vector<float>& output,
     throw std::invalid_argument("letterbox の縮尺が 0 以下です");
   }
 
-  // 80 クラス × stride の大半は閾値未満なので、16 要素ブロックの最大値を
-  // 読み取り専用で SIMD リダクションし、閾値を超えたセルのみ記録する。
+  // 16-wide block max pre-scan for SIMD reduction before recording active cells.
   thread_local std::vector<float> max_scores;
   thread_local std::vector<uint8_t> best_classes;
   thread_local std::vector<uint8_t> active_flags;
@@ -241,7 +239,6 @@ std::vector<Detection> YoloPostprocess(const std::vector<float>& output,
     const float y1 = static_cast<float>(std::clamp((cy - half_h - pad_h) * inv_ratio, 0.0, max_h));
     const float x2 = static_cast<float>(std::clamp((cx + half_w - pad_w) * inv_ratio, 0.0, max_w));
     const float y2 = static_cast<float>(std::clamp((cy + half_h - pad_h) * inv_ratio, 0.0, max_h));
-    // クランプ後に幅または高さが 0 になる退化枠は中心や IoU が定まらないため除く。
     if (x2 <= x1 || y2 <= y1) {
       continue;
     }
@@ -315,7 +312,7 @@ std::vector<Detection> YoloDetector::Detect(const cv::Mat& image_bgr) const {
   const LetterboxResult lb =
       LetterboxInto(image_bgr, letterbox_canvas, input_size_, kYoloPadColor);
 
-  // Ultralytics モデルは RGB 学習のため swapRB=true を固定する。
+  // Ultralytics models expect RGB input.
   cv::dnn::blobFromImage(lb.padded, blob_mat, 1.0 / 255.0,
                          cv::Size(input_size_, input_size_), cv::Scalar(),
                          /*swapRB=*/true, /*crop=*/false, CV_32F);

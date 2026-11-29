@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// 航行状態。サーバーの文字列 (state) を日本語ラベルと色に写すだけで、判断は持たない。
 'use strict';
 
 import { getJson } from './api.js';
@@ -42,7 +41,6 @@ export function createNavStatus({ badgeEl, messageEl, onState, onSignal }) {
 
   function describe(status) {
     const text = status.message || STATE_LABELS[status.state] || status.state;
-    // サーバーの文言がすでに「地点 1 へ移動中」と番号を言っているなら重ねない。
     const hasIndex = /地点\s*\d+/.test(text);
     if (
       !hasIndex &&
@@ -61,8 +59,7 @@ export function createNavStatus({ badgeEl, messageEl, onState, onSignal }) {
     badgeEl.dataset.tone = STATE_TONES[status.state] ?? 'idle';
     messageEl.textContent = detail;
     messageEl.title = detail;
-    // 記章と同じ文言のときは視覚的には隠す。role=status の要素としては残すので、
-    // 読み上げには状態の変化が届く (「待機中」を 2 回並べない)。
+    // Keep role=status node in DOM for screen readers when label matches.
     messageEl.classList.toggle('visually-hidden', detail === label);
     onSignal(status);
   }
@@ -73,13 +70,12 @@ export function createNavStatus({ badgeEl, messageEl, onState, onSignal }) {
     try {
       const status = await getJson('/api/status');
       render(status);
-      // 変化した時だけ知らせる。1 秒ごとの同じ文言をイベント欄に積まない。
+      // Notify only on state/message transitions.
       if (!current || current.state !== status.state || current.message !== status.message) {
         onState(status, current);
       }
       current = status;
     } catch (error) {
-      // 取得できない間は最後の状態を出したままにする (api.js が接続断を知らせる)。
     } finally {
       polling = false;
     }

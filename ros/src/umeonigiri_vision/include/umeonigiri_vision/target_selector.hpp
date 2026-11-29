@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
-/// アーム先端カメラの視覚サーボでは、毎フレーム別の物体を掴むと制御が
-/// 振動する。前フレームの対象が近くに残っている間は等速運動予測（α-βフィルタ）に
-/// 基づいて追跡し続け、見失ったときだけ画像中心に最も近いものへ乗り換える。
+// Visual-servo target selector using alpha-beta constant-velocity prediction to prevent target switching oscillation.
 #ifndef MEISTER_VISION_TARGET_SELECTOR_HPP_
 #define MEISTER_VISION_TARGET_SELECTOR_HPP_
 
@@ -11,30 +9,24 @@
 
 namespace umeonigiri_vision {
 
-/// 画像中心へ寄せる制御に使う 1 個の対象。
 struct Target {
   bool valid = false;
   Detection detection;
-  /// 画像中心からの正規化オフセット。右と下が正で [-1, 1]。
+  // Normalized offset from image center in [-1, 1] (+right, +down).
   float offset_x = 0.0f;
   float offset_y = 0.0f;
-  /// 前フレームから継続して追えているか。乗り換えた直後は false。
   bool locked = false;
 };
 
 struct TargetSelectorOptions {
-  /// -1 ならクラス指定なし。指定時はそのクラスだけを対象にする。
-  int target_class = -1;
-  /// これ未満の信頼度は対象にしない。
+  int target_class = -1;  // -1 disables class filter
   float min_confidence = 0.25f;
-  /// 前フレームの予測中心からこの距離 [px] 以内なら同じ物体とみなす。
   float lock_radius_px = 120.0f;
-  /// 見失ってから乗り換えるまでの猶予フレーム数。検出の瞬断で
-  /// 別の物体へ飛ぶとアームが振動するため、数フレームは保持する。
+  // Grace frames before switching targets on brief detection dropout.
   int lock_grace_frames = 3;
-  /// α-β (Kalman) フィルタの位置更新ゲイン (1.0 = 生観測値そのまま)。
+  // Alpha-beta position gain (1.0 = raw measurement).
   float alpha_pos = 1.0f;
-  /// α-β (Kalman) フィルタの速度更新ゲイン (0.0 = 速度予測無効、>0 で等速予測有効)。
+  // Alpha-beta velocity gain (0.0 = disable velocity prediction).
   float beta_vel = 0.0f;
 };
 
@@ -42,7 +34,6 @@ class TargetSelector {
  public:
   explicit TargetSelector(TargetSelectorOptions options);
 
-  /// 候補から 1 個選ぶ。該当なしなら valid=false を返し追跡を解除する。
   Target Select(const std::vector<Detection>& detections, int image_width,
                 int image_height);
 

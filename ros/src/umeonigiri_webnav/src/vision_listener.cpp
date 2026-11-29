@@ -15,7 +15,7 @@ constexpr std::chrono::seconds kIdleSuspendTimeout{10};
 }  // namespace
 
 VisionListener::VisionListener() : rclcpp::Node(kNodeName) {
-  // 既定 ON。executor に載る前なので constructor で作ってよい。
+  // Default ON; safe to create subscriptions before executor starts.
   TouchClientActivity();
   ApplyEnabled();
   reconcile_timer_ = create_wall_timer(kReconcilePeriod, [this] { ApplyEnabled(); });
@@ -44,8 +44,7 @@ void VisionListener::ApplyEnabled() {
     return;
   }
   if (want) {
-    // best_effort + depth 1: 表示に要るのは最新フレームだけ。921KB 画像を
-    // reliable にすると ACK 待ちで publisher 側が止まる (実測で 9Hz / 24s stale)。
+    // SensorDataQoS (best_effort, depth 1): reliable QoS on 921 KB images stalls publisher ACKs.
     const rclcpp::QoS image_qos = rclcpp::SensorDataQoS();
     image_sub_ = create_subscription<sensor_msgs::msg::Image>(
         kImageTopic, image_qos,
@@ -70,8 +69,7 @@ nlohmann::json VisionListener::Status() {
   TouchClientActivity();
   nlohmann::json payload = cache_.Status();
   payload["monitor"] = enabled_.load(std::memory_order_relaxed);
-  // 配信側が生きているかを見る。監視 OFF のときに「トピック自体は流れている」と
-  // 分かるようにするため。
+  // Include publisher counts so UI can distinguish monitor-off from missing publishers.
   payload["publishers"] = {{"detection_image", count_publishers(kImageTopic)},
                            {"detections", count_publishers(kDetectionsTopic)}};
   return payload;

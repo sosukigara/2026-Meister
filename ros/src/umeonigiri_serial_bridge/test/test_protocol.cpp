@@ -39,10 +39,6 @@ std::vector<int16_t> ReadChannels(const proto::Frame& f, std::size_t count) {
 
 }  // namespace
 
-// ヘッダと種別、ペイロード、チェックサムの配置とリトルエンディアンを検証する。
-// Python 版 test_protocol.py からの移植。Python 側は Python 実装を使っていたが、
-// 現在は firmware の encoder を直接使うので、このテストが「PC と firmware の
-// バイト一致」の担保になる。
 TEST(Frames, MotorVelocityLayout) {
   const auto frame = VelocityFrame({1000, 500, 0, -500, -1000, 321});
   EXPECT_EQ(frame.size(), 15u);
@@ -89,8 +85,6 @@ TEST(Frames, ArmAndGripperLayout) {
 }
 
 TEST(Frames, ArmClampsToJointRange) {
-  // CMD_ARM_ANGLE は Arm::setAngles とサーボチャネルの kMinArmAngle/kMaxArmAngle で
-  // 丸められる。PC 側も同じ表で丸めないと int16 を折り返して別の角度が送られる。
   msb::ArmArray arm{0, 900, 1800, 2500};
   uint8_t buf[proto::kMaxFrameSize];
   msb::EncodeArm(buf, sizeof(buf), arm);
@@ -195,7 +189,6 @@ TEST(Feedback, IgnoresNonImuFrame) {
 }
 
 TEST(Imu, YawTenthsToQuat) {
-  // 0° → 単位クォータニオン、90° → z=sin45°/w=cos45°
   const auto q0 = msb::YawTenthsToQuat(0);
   EXPECT_DOUBLE_EQ(q0.z, 0.0);
   EXPECT_DOUBLE_EQ(q0.w, 1.0);

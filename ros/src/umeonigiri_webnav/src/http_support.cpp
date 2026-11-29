@@ -12,8 +12,7 @@
 namespace umeonigiri_webnav {
 namespace {
 
-/// キャッシュする静的ファイルの上限。webui は 15 本程度なので、これは
-/// 「壊れたクライアントが無限に別パスを要求してもメモリが増えない」ための蓋。
+// Bounds memory if a client requests arbitrary paths.
 constexpr std::size_t kMaxCachedFiles = 64;
 
 std::string Trim(std::string value) {
@@ -23,11 +22,7 @@ std::string Trim(std::string value) {
   return value;
 }
 
-/// If-None-Match の 1 要素から、比較に使う中身だけ取り出す。
-///
-/// nullopt は「読めない要素」で比較対象外。weakness marker は ABNF の大文字小文字
-/// 非区別 (RFC 5234 2.3) に従い w/ も受ける。引用符が無い値は旧形式としてそのまま
-/// 返す（受容の理由は EtagMatches）。
+// Extracts opaque-tag; strips case-insensitive W/ and quotes, keeping unquoted legacy tags.
 std::optional<std::string> OpaqueTag(std::string candidate) {
   candidate = Trim(std::move(candidate));
   if (candidate.size() >= 2 &&
@@ -68,7 +63,6 @@ std::string MimeTypeOf(const std::filesystem::path& path) {
   return found == kTypes.end() ? "application/octet-stream" : found->second;
 }
 
-// target が root の中にあるか。root 自身は「ファイルではない」ので false。
 bool IsInside(const std::filesystem::path& root, const std::filesystem::path& target) {
   if (target == root) {
     return false;
@@ -83,15 +77,7 @@ bool IsInside(const std::filesystem::path& root, const std::filesystem::path& ta
 std::string EntityTag(const std::string& version) { return '"' + version + '"'; }
 
 bool EtagMatches(const std::optional<std::string>& header, const std::string& etag) {
-  /// RFC 9110 13.1.2 は If-None-Match に weak 比較（opaque-tag だけ見比べる）を
-  /// 要求するので、weak なタグは strong な同じ値に一致する。entity-tag 全体の文字列で
-  /// 比べると weakness marker が差として残り、weak なクライアントを取りこぼす。
-  ///
-  /// 引用符無しの値も比較対象に残す: 旧サーバーは引用符なしで ETag を送っていたので、
-  /// サーバーだけを更新してブラウザの HTTP キャッシュは古いままという隙間では旧形式が
-  /// そのまま If-None-Match で戻ってくる。無視すると更新直後の 1 リクエストだけ地図を
-  /// 全バイト再送し、304 で削りたかったコストを同じ手で戻す。値は地図内容そのものの
-  /// hash なので、形式が不正でも一致判定は正しい。
+  // RFC 9110 13.1.2 weak comparison; also accepts unquoted legacy ETags.
   if (!header || header->empty()) {
     return false;
   }
@@ -142,11 +128,7 @@ void StaticFiles::Serve(httplib::Response& res, const std::string& request_path,
     res.status = 404;
     return;
   }
-  // 脱出判定は要求文字列の lexical 正規化だけで行う。weakly_canonical で
-  // 解決してから比較すると、--symlink-install の webui (share 配下の各ファイルが
-  // ソースツリーを指すシンボリックリンク) が全部 root の外と判定され、
-  // /js/*.js が 404 になる。webui にリンクを置けるのは install だけなので、
-  // 要求パスの ".." を潰せば外へは出られない。
+  // Lexical check only so --symlink-install symlinks under webui_dir remain servable.
   const std::filesystem::path relative =
       std::filesystem::path(request_path.substr(1)).lexically_normal();
   if (relative.empty() || relative.is_absolute()) {
@@ -164,7 +146,6 @@ void StaticFiles::Serve(httplib::Response& res, const std::string& request_path,
     return;
   }
   res.set_header("ETag", entry->etag);
-  // no-cache は「保存してよいが必ず再検証せよ」。地図と同じ扱い。
   res.set_header("Cache-Control", "no-cache");
   if (EtagMatches(if_none_match, entry->etag)) {
     res.status = 304;
@@ -197,8 +178,7 @@ std::optional<StaticFiles::Entry> StaticFiles::Load(const std::filesystem::path&
   if (!file) {
     return std::nullopt;
   }
-  // 版は (mtime, size)。opaque-tag は「同じ中身なら同じ」だけでよく、内容の
-  // hash を取るために毎回ファイルを読む必要はない。
+  // ETag uses (mtime, size) to avoid hashing file contents on every check.
   Entry entry;
   entry.mtime = mtime;
   entry.size = size;

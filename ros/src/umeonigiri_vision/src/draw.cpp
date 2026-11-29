@@ -9,7 +9,7 @@
 namespace umeonigiri_vision {
 namespace {
 
-const cv::Scalar kBoxColor(0, 255, 0);  // BGR の緑
+const cv::Scalar kBoxColor(0, 255, 0);
 const cv::Scalar kTextColor(255, 255, 255);
 const cv::Scalar kTextBg(0, 0, 0);
 constexpr int kTextThickness = 1;
@@ -45,8 +45,7 @@ cv::Mat DrawDetections(const cv::Mat& bgr,
     const cv::Size text_size =
         cv::getTextSize(label, cv::FONT_HERSHEY_SIMPLEX, kLabelScale,
                         kTextThickness, &baseline);
-    // ラベルを枠の上へ置く。画像上端を越える枠 (y1 が小さい) では
-    // 枠の内側へ落とす。上に押し戻すと負の y になり描画されない。
+    // Place label inside box if placing above y1 would clip past top edge.
     const int label_h = text_size.height + baseline + 2 * kLabelPadX;
     int label_top = y1 - label_h;
     if (label_top < 0) {

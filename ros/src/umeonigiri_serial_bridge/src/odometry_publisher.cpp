@@ -79,8 +79,7 @@ void OdometryPublisher::StepAndPublish(double now_s) {
     odom->pose.pose.orientation.y = 0.0;
     odom->pose.pose.orientation.z = st.qz;
     odom->pose.pose.orientation.w = st.qw;
-    // エンコーダ未接続（オープンループ指令推定）時は共分散を広めに出し、
-    // LiDAR 側（SLAM/AMCL）の重みが適切に効くようにする。
+    // Inflate covariance during open-loop fallback so LiDAR SLAM/AMCL dominates.
     const double cov_scale = st.using_encoder_feedback ? 1.0 : 4.0;
     odom->pose.covariance[0] = cfg.pose_cov_xy * cov_scale;
     odom->pose.covariance[7] = cfg.pose_cov_xy * cov_scale;

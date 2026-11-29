@@ -12,8 +12,6 @@ void ClampAll(std::array<int16_t, N>* values, int16_t lo, int16_t hi) {
   }
 }
 
-/// firmware の Encode* は C 配列の参照を取る。軸数を変えたときに初期化子の
-/// 個数で壊れないよう、配列長はプロトコル定数から取る。
 template <std::size_t N>
 void CopyChannels(const std::array<int16_t, N>& src, int16_t (&dst)[N]) {
   std::copy(src.begin(), src.end(), dst);
@@ -39,9 +37,7 @@ size_t EncodeVelocity(uint8_t* buf, std::size_t cap, const VelocityArray& permil
 
 size_t EncodeArm(uint8_t* buf, std::size_t cap, const ArmArray& tenths) {
   ArmArray clamped = tenths;
-  // CMD_ARM_ANGLE は Arm::setAngles -> PwmServoChannel::setAngleTenths の経路で
-  // kMinArmAngle/kMaxArmAngle に丸められる。ClampArm（kMinJoint/kMaxJoint）は
-  // 別経路の表であり、ここで使うと PC 側だけ先に効いて食い違う。
+  // Use kMinArmAngle/kMaxArmAngle to match PwmServoChannel::setAngleTenths in firmware.
   ClampAll(&clamped, meister::config::kMinArmAngle, meister::config::kMaxArmAngle);
   int16_t channels[kArmChannels];
   CopyChannels(clamped, channels);

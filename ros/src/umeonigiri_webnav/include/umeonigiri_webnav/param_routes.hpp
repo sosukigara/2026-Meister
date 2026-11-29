@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: MIT
-/// ROS パラメータの HTTP 経路。
-///
-/// 一覧・取得・設定だけを扱い、ROS 型は ParamSource の向こうに閉じ込める。
-/// 登録は http_app の静的配信 (.*) より前に行うこと。httplib は登録順に
-/// 最初に一致した経路を使うため、後ろに置くと /api/params が静的配信に食われる。
+// Register before static catch-all (/.*) in http_app so /api/params is not shadowed.
 #ifndef UMEONIGIRI_WEBNAV_PARAM_ROUTES_HPP_
 #define UMEONIGIRI_WEBNAV_PARAM_ROUTES_HPP_
 
