@@ -22,7 +22,6 @@ class YoloPostprocessTest {
     @Test
     fun singleDetection_coordinatesRestored() {
         val out = blankOutput(2)
-        // cell0: 中心 (320,320) 100x100、class0=0.9
         out[0][0] = 320f
         out[1][0] = 320f
         out[2][0] = 100f

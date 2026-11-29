@@ -1,6 +1,6 @@
 #!/bin/bash
-# オフライン音声指令プロトタイプを「起動 → ブラウザを開く → 終了時に後始末」まで一括で行う。
-# 使い方: ./tools/voice_cmd_proto/launch.sh [port]   (既定: 8000、使用中なら後続の空きポート)
+# Launch offline voice command prototype server, open browser, and clean up on exit.
+# Usage: ./tools/voice_cmd_proto/launch.sh [port]  (default: 8000, probes next 20 ports)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -21,7 +21,6 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# 指定ポートから順に空きを探し、起動して応答を確認する。
 PORT=""
 for offset in $(seq 0 $((MAX_TRIES - 1))); do
   candidate=$((REQUESTED_PORT + offset))

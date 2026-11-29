@@ -12,10 +12,7 @@ namespace msb = umeonigiri_serial_bridge;
 
 namespace {
 
-/// テスト専用の pty。実 UART を使わずに libserial 実装の読み書きを検証する。
-///
-/// master だけを開いた状態では slave の tty が消える環境があるため、
-/// slave も O_NOCTTY で保持する。libserial 側が別 fd で開くのは従来どおり。
+/// Test pty pair; holds slave fd open with O_NOCTTY so the tty persists before libserial opens it.
 class PtyPair {
  public:
   PtyPair() = default;
@@ -56,7 +53,6 @@ class PtyPair {
   std::string slave_name_;
 };
 
-/// pty の書き込みが slave 側の受信バッファに載るのを待つ。
 void WaitForUart() { usleep(50 * 1000); }
 
 }  // namespace
@@ -112,8 +108,6 @@ TEST(SerialLink, RejectsUnsupportedBaud) {
   EXPECT_THROW(msb::OpenSerialPort(pty.slave(), 12345), std::exception);
 }
 
-// pty は DTR/RTS を持たない。既定（modem control あり）で黙って開くと、
-// 実機で配線が効かないときに起動だけ成功して原因が見えなくなる。
 TEST(SerialLink, DoesNotSwallowModemControlFailureByDefault) {
   PtyPair pty;
   ASSERT_TRUE(pty.Open());

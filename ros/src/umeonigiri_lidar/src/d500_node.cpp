@@ -132,7 +132,7 @@ public:
       range_min_
     );
 
-    // 500Hz タイマーポーリングをやめ、poll() ブロッキング待機スレッドで受信する。
+    // Use a blocking poll() RX thread instead of 500 Hz timer polling.
     rx_stop_.store(false, std::memory_order_relaxed);
     rx_thread_ = std::thread([this] { pollLoop(); });
   }

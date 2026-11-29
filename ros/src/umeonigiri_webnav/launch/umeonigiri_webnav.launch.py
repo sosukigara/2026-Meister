@@ -6,10 +6,8 @@ from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-
 def generate_launch_description():
-    # name を付けないこと。付けると __node:= リマップになり、プロセス内の
-    # 3 ノード (map_listener / vision_listener / commander) が全て同名で上書きされる。
+    # Do not set 'name': __node:= remapping would overwrite all 3 nodes in this process.
     use_sim_time = LaunchConfiguration('use_sim_time')
     world = LaunchConfiguration('world')
     node_prefix = LaunchConfiguration('node_prefix')

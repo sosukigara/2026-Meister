@@ -10,10 +10,9 @@ def generate_launch_description():
     
     xacro_file = os.path.join(pkg_description, 'urdf', 'robot.urdf.xacro')
     
-    # センサの重さ。ソフトウェア描画 (llvmpipe) では lite にしないと
-    # シミュレーションが実時間の数 % しか進まない。
+    # Sensor profile; use 'lite' under llvmpipe software rendering.
     sensor_profile = LaunchConfiguration('sensor_profile', default='full')
-    # 空文字なら各 Xacro 側の既定値を使う (R2: 設定は 1 箇所)。
+    # Empty string uses Xacro defaults.
     arm_camera_rate = LaunchConfiguration('arm_camera_rate', default='')
     arm_camera_width = LaunchConfiguration('arm_camera_width', default='')
     arm_camera_height = LaunchConfiguration('arm_camera_height', default='')

@@ -18,7 +18,7 @@ void Feedback::tick(uint8_t errorFlags) {
   }
   lastSendMs_ = now;
 
-  // エンコーダ値はプレースホルダ（将来は実エンコーダから読む）
+  // TODO: replace placeholder encoder values with real encoder readings.
   int16_t encoders[proto::kNumDriveMotors];
   for (size_t i = 0; i < proto::kNumDriveMotors; ++i) {
     encoders[i] = static_cast<int16_t>(((now / 100) * 3 + i * 137) % 2000 - 1000);

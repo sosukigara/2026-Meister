@@ -32,8 +32,6 @@ int main(int argc, char** argv) {
 
   const std::string pgm = out_dir + "/nav_world.pgm";
   const std::string yaml = out_dir + "/nav_world.yaml";
-  // 書けなかったのに "map written" と出して 0 で終わると、地図が無いまま
-  // 成功したように見える。1 つでも失敗したら非 0 で止める。
   if (!umeonigiri_autonomy::WritePgm(pgm, spec, grid)) {
     std::fprintf(stderr, "ERROR: cannot write %s\n", pgm.c_str());
     return 1;

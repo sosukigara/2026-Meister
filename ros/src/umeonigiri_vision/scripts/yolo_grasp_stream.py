@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""yolov8n (RKNN, NPU) で物体名と枠を出し、枠の中を OpenCV で輪郭解析して
-把持候補の中心・角度・幅を求める。結果を /grasp_image に配信して RViz で見る。
-
-  tools/grasp/yolo_grasp_stream.py --model tools/rknn/models/yolov8n-zoo.rknn
-
-推論は NPU（実測 20.7 ms / 48 fps）。表示はカメラレートで回し、
-推論結果は最新のものを使う（古いフレームは捨てる）。
-"""
+"""RKNN YOLOv8n + OpenCV contour grasp stream node."""
 from __future__ import annotations
 
 import argparse
@@ -25,8 +18,8 @@ from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Image
 from vision_msgs.msg import Detection2D, Detection2DArray, ObjectHypothesisWithPose
 
-IMG_SIZE = (640, 640)          # モデル入力 (w, h)
-OBJ_THRES = 0.45          # 既定。--conf で変えられる
+IMG_SIZE = (640, 640)          # (w, h)
+OBJ_THRES = 0.45
 NMS_THRES = 0.45
 MAX_DET = 30
 
@@ -41,13 +34,8 @@ def sigmoid(x: np.ndarray) -> np.ndarray:
 
 
 def anchor_decode(reg: np.ndarray, cls: np.ndarray, logit_thres: float):
-    """スコアで足切りしてから DFL を計算する。
-
-    全アンカー（80x80+40x40+20x20 = 8400 本）で DFL を回すと、exp と softmax だけで
-    数十 ms かかる。sigmoid は単調なので生ロジットで先に足切りすれば、
-    実際に DFL が要るのは数〜数十本になる。
-    """
-    score_map = cls[0].max(axis=0)                 # (h, w) 生ロジット
+    """Filter anchors by raw logit before DFL exp/softmax decoding."""
+    score_map = cls[0].max(axis=0)                 # (h, w) raw logits
     ys, xs = np.nonzero(score_map > logit_thres)
     if len(ys) == 0:
         return None
@@ -76,7 +64,6 @@ def anchor_decode(reg: np.ndarray, cls: np.ndarray, logit_thres: float):
 
 
 def post_process(outputs: List[np.ndarray], obj_thres: float):
-    """3 スケール (reg, cls, sum) をまとめて [N,4], [N], [N] にする。"""
     # sigmoid(x) > t  <=>  x > log(t/(1-t))
     logit_thres = math.log(obj_thres / (1.0 - obj_thres))
     boxes, class_ids, scores = [], [], []
@@ -104,8 +91,6 @@ def post_process(outputs: List[np.ndarray], obj_thres: float):
 
 
 class GraspTarget:
-    """枠の内側を二値化して輪郭から中心・角度・幅を出す（1 ms 程度）。"""
-
     def __init__(self, min_area_ratio: float = 0.15) -> None:
         self.min_area_ratio = min_area_ratio
 
@@ -128,7 +113,7 @@ class GraspTarget:
         best = None
         for contour in contours:
             area = cv2.contourArea(contour)
-            # 枠いっぱいの背景と、小さすぎるノイズを落とす
+            # Filter out full-frame background and tiny noise contours.
             if area < roi_area * self.min_area_ratio or area > roi_area * 0.95:
                 continue
             if best is None or area > best[0]:
@@ -137,7 +122,7 @@ class GraspTarget:
             return None
         rect = cv2.minAreaRect(best[1])
         (cx, cy), (w, h), angle = rect
-        # OpenCV の角度は (-90, 0]。長辺を「指を開く向き」に揃える。
+        # Align gripper opening along major axis; cv2.minAreaRect angle is in (-90, 0].
         if w < h:
             w, h = h, w
             angle += 90.0
@@ -162,12 +147,11 @@ class GraspNode(Node):
         self._conf = conf
         self._display_period = 1.0 / display_fps if display_fps > 0 else 0.0
         self._grasp = GraspTarget()
-        # 既存の Web UI とアーム制御はこの 2 本を見ている。NPU 実装でも同じ名前に
-        # 出すことで、ONNX 版と差し替え可能にする。
+        # Keep topic names compatible with Web UI and arm controller.
         self._pub = self.create_publisher(Image, topic, 1)
         self._pub_detections = self.create_publisher(Detection2DArray, "detections", 10)
         self._pub_image = self.create_publisher(Image, "detection_image", 10)
-        # アームは最新の 1 件だけ見る。depth=1 で古い指令を捨てる。
+        # depth=1 drops stale targets for arm control.
         self._pub_target = self.create_publisher(
             Detection2DArray, "target",
             QoSProfile(depth=1, history=HistoryPolicy.KEEP_LAST,
@@ -236,7 +220,7 @@ class GraspNode(Node):
                 self._has_frame = True
             now = time.monotonic()
             if now - self._last_publish < self._display_period:
-                continue  # 配信は上限レートに抑える（カメラは読み続けて最新を保つ）
+                continue  # Rate-limit publishing while draining camera frames.
             self._last_publish = now
             canvas = self._compose(frame)
             stamp = self.get_clock().now().to_msg()
@@ -269,7 +253,7 @@ class GraspNode(Node):
                 self._detections = detections
 
     def _detect(self, frame: np.ndarray) -> List[dict]:
-        # 縦横比を保って 640x640 に収める（潰すと精度が落ちる）
+        # Letterbox to 640x640 preserving aspect ratio.
         h, w = frame.shape[:2]
         scale = min(IMG_SIZE[0] / w, IMG_SIZE[1] / h)
         nw, nh = int(w * scale), int(h * scale)
@@ -283,7 +267,6 @@ class GraspNode(Node):
 
         results = []
         for box, cid, score in zip(boxes, class_ids, scores):
-            # パディングを外して元画像座標へ
             x0 = int((box[0] - dx) / scale)
             y0 = int((box[1] - dy) / scale)
             x1 = int((box[2] - dx) / scale)
@@ -299,7 +282,7 @@ class GraspNode(Node):
                 "box": (x0, y0, x1, y1),
                 "grasp": grasp,
             })
-        # 枠が大きいものほど手前にあるとみなして把持候補の先頭に置く
+        # Sort largest box first as primary grasp target.
         results.sort(key=lambda r: (r["box"][2] - r["box"][0]) * (r["box"][3] - r["box"][1]),
                      reverse=True)
         return results
@@ -352,7 +335,6 @@ class GraspNode(Node):
             box.results.append(hypothesis)
             message.detections.append(box)
         self._pub_detections.publish(message)
-        # 先頭（最も手前）だけをアーム向けに流す
         if detections:
             target = Detection2DArray()
             target.header = message.header
@@ -389,8 +371,7 @@ def main() -> int:
                         help="信頼度しきい値。誤検出が多いときは上げる")
     parser.add_argument("--display-fps", type=float, default=15.0,
                         help="配信レート上限。CPU を下げたいときは下げる")
-    # launch から起動されると --ros-args -r __node:=... が後ろに付く。
-    # 自前の引数だけ解釈し、ROS 用は rclpy.init に渡す。
+    # Parse known args so ROS --ros-args pass through to rclpy.init.
     args, ros_args = parser.parse_known_args()
 
     rclpy.init(args=[sys.argv[0], *ros_args])
@@ -402,13 +383,13 @@ def main() -> int:
         node.run()
     except KeyboardInterrupt:
         pass
-    except Exception as exc:  # noqa: BLE001 - 起動失敗はそのまま出して終わる
+    except Exception as exc:  # noqa: BLE001
         print(f"起動に失敗: {exc}")
         return 1
     finally:
         if node is not None:
             node.stop()
-        # SIGTERM では rclpy 側が先に shutdown している。二重に呼ぶと例外になる。
+        # rclpy may already be shut down on SIGTERM.
         if rclpy.ok():
             rclpy.shutdown()
     return 0

@@ -21,11 +21,9 @@ namespace {
 constexpr uint64_t kFnvOffset = 14695981039346656037ULL;
 constexpr uint64_t kFnvPrime = 1099511628211ULL;
 
-/// 未知セルのグレー値。Python 版 (PIL) と同じ 205。
 constexpr uint8_t kUnknownGray = 205;
 
-/// OccupancyGrid の int8_t 値 (-128..127) を O(1) でグレースケール uint8_t に変換する
-/// コンパイル時ルックアップテーブル（1200x1200 セル走査時の浮動小数点除算を完全排除）。
+// Compile-time LUT mapping int8_t occupancy (-128..127) to grayscale.
 constexpr std::array<uint8_t, 256> BuildOccupancyGrayTable() noexcept {
   std::array<uint8_t, 256> table{};
   for (int i = 0; i < 256; ++i) {
@@ -56,10 +54,7 @@ void HashValue(uint64_t& h, const T& value) {
   HashBytes(h, &value, sizeof(T));
 }
 
-/// セル内容のハッシュを version（entity-tag の中身）にする。
-///
-/// メッセージの連番ではなく内容でハッシュする: 同じ地図を再送する publisher が
-/// 連番を進めると If-None-Match が一致せず、毎回 200 が返って 304 の効果が消える。
+// Hash grid content (not seq) so identical republishes keep the same ETag.
 std::string VersionOf(const nav_msgs::msg::OccupancyGrid& grid) {
   uint64_t h = kFnvOffset;
   HashBytes(h, grid.data.data(), grid.data.size());
@@ -106,12 +101,9 @@ void MapCache::SetGrid(nav_msgs::msg::OccupancyGrid::ConstSharedPtr grid) {
     bounds_.reset();
     return;
   }
-  // ハッシュも crop も data 全体を走査するので state_lock の外で計算する。
-  // ここは ROS の購読スレッド。/map は 1 Hz 程度なので、この場で crop まで済ませる。
-  // 要求時に回すと、PNG を作り直している間 /api/map まで待たされる。
+  // Compute hash and crop bounds outside state_lock_; skip crop on identical content.
   const std::string version = VersionOf(*grid);
   {
-    // 同一内容の再送 (SLAM は同じ地図を何度も流す) では crop をやり直さない。
     std::lock_guard<std::mutex> state(state_lock_);
     if (version == version_) {
       grid_ = std::move(grid);
@@ -138,7 +130,6 @@ std::optional<CropBounds> MapCache::CropBoundsOf(
     return std::nullopt;
   }
   if (grid.data.size() < static_cast<std::size_t>(width) * height) {
-    // 壊れた grid（data が宣言サイズより短い）で範囲外を読まない。
     return std::nullopt;
   }
   int min_r = height;
@@ -149,7 +140,7 @@ std::optional<CropBounds> MapCache::CropBoundsOf(
     const int8_t* row = grid.data.data() + static_cast<std::size_t>(r) * width;
     for (int c = 0; c < width; ++c) {
       if (row[c] < 0) {
-        continue;  // 未知セルは探索済みではない
+        continue;
       }
       min_r = std::min(min_r, r);
       max_r = std::max(max_r, r);
@@ -164,7 +155,7 @@ std::optional<CropBounds> MapCache::CropBoundsOf(
   int r1 = max_r + 1;
   int c0 = min_c;
   int c1 = max_c + 1;
-  // 端のマーカーが欠けないよう 5% の余白を取る。
+  // 5% margin prevents edge markers from clipping.
   const int pad = std::max(2, static_cast<int>(0.05 * std::min(r1 - r0, c1 - c0)));
   r0 = std::max(0, r0 - pad);
   r1 = std::min(height, r1 + pad);
@@ -191,16 +182,14 @@ std::shared_ptr<const std::string> MapCache::EncodePng(
   cv::Mat gray(r1 - r0, crop_w, CV_8UC1);
   for (int r = r0; r < r1; ++r) {
     const int8_t* row = grid.data.data() + static_cast<std::size_t>(r) * width + c0;
-    // OccupancyGrid の row 0 は地図の下端、画像の row 0 は上端。
+    // OccupancyGrid row 0 is bottom; image row 0 is top.
     uint8_t* out = gray.ptr<uint8_t>(r1 - 1 - r);
     for (int x = 0; x < crop_w; ++x) {
       out[x] = kOccupancyGrayTable[static_cast<uint8_t>(row[x])];
     }
   }
   std::vector<uint8_t> encoded;
-  // 圧縮レベル 0 (無圧縮ブロック)。配信先は同じホストのブラウザだけで、転送は
-  // loopback なのでバイト数はほぼ無料。既定 (レベル 3) の 62 ms が 18 ms になり、
-  // 地図が動いている間の HTTP スレッド占有が減る (1000x1000 の実測)。
+  // Compression level 0: loopback-only traffic; cuts 1000x1000 encode from 62 ms to 18 ms.
   if (!cv::imencode(".png", gray, encoded, {cv::IMWRITE_PNG_COMPRESSION, 0})) {
     throw std::runtime_error("PNG の encode に失敗した");
   }
@@ -224,12 +213,11 @@ std::optional<MapImage> MapCache::RenderPng() {
     version = version_;
     bounds = bounds_;
     if (version == png_version_ && png_) {
-      // 変わっていない地図。encode も鍵待ちもしない。
       return MapImage{png_, version};
     }
   }
 
-  // encode は 1 本に絞る。待っている間に別の要求が先に作り終えたら、それを配る。
+  // Serialize PNG encoding; reuse if another thread finished while waiting.
   std::lock_guard<std::mutex> encode(encode_lock_);
   {
     std::lock_guard<std::mutex> state(state_lock_);

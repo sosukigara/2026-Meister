@@ -7,15 +7,12 @@
 
 #include "meister_config.h"
 
-// レジスタ表と単位・復帰待ちの根拠は docs/migrated-comment-knowledge.md §5。
-// すべて ★要確認★（Bosch BNO055 datasheet v1.4 未照合）。実機ベンチで
-// chip ID と heading 変化を確認するまで値を信じない（R4）。
-
 namespace meister {
 namespace hal {
 namespace imu_bno055 {
 namespace {
 
+// TODO: verify register addresses and reset delays against Bosch BNO055 datasheet v1.4.
 constexpr uint8_t kRegChipId = 0x00;
 constexpr uint8_t kExpectedChipId = 0xA0;
 constexpr uint8_t kRegEulerHeading = 0x1A;
@@ -61,7 +58,7 @@ bool begin(uint8_t sda, uint8_t scl, uint8_t addr) {
   gReady = false;
   Wire.begin(static_cast<int>(sda), static_cast<int>(scl));
   if (!writeReg(kRegSysTrigger, kSysTriggerReset)) {
-    return false;  // 未接続（NACK）。650ms 待たずに抜ける。
+    return false;  // bail immediately if BNO055 is absent (avoids 650 ms delay)
   }
   delay(650);
   if (!writeReg(kRegPageId, 0)) {
@@ -97,6 +94,7 @@ bool readYaw(int16_t* yawTenths, uint8_t* calib) {
   const int16_t heading =
       static_cast<int16_t>(static_cast<uint16_t>(raw[0]) |
                            (static_cast<uint16_t>(raw[1]) << 8));
+  // BNO055 heading LSB = 1/16 deg; convert to 0.1 deg (10/16 = 5/8) with rounding.
   *yawTenths = static_cast<int16_t>((static_cast<int32_t>(heading) * 5 + 4) / 8);
   if (!readRegs(kRegCalibStat, calib, 1)) {
     gReady = false;

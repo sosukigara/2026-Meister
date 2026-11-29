@@ -1,8 +1,4 @@
 // SPDX-License-Identifier: MIT
-/// パラメータ経路の test 用 stub。HTTP 面だけを見るので ROS は起動しない。
-///
-/// 一覧・設定の戻り値と、最後に渡された値を差し替えられるようにしておく。
-/// 「成功したように見えるが値が渡っていない」を test で捕まえるため。
 #ifndef UMEONIGIRI_WEBNAV_TEST_STUB_PARAM_SOURCE_HPP_
 #define UMEONIGIRI_WEBNAV_TEST_STUB_PARAM_SOURCE_HPP_
 

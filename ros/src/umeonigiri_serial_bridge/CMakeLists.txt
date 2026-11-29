@@ -18,11 +18,7 @@ find_package(tf2_msgs REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SERIAL REQUIRED IMPORTED_TARGET libserial)
 
-# firmware は PlatformIO 専用のツリーで ament パッケージではない。
-# プロトコルの二重定義（Python と firmware の両方に実装を持っていた state）を
-# 消したいため、ソースをインクルードするだけに留めて firmware は変更しない
-# （AGENTS.md §0 で firmware は変更対象外）。
-# 参照するのは Arduino 非依存の 2 ファイルだけ。
+# Include firmware protocol headers directly (firmware is a PlatformIO tree, not an ament package).
 set(FIRMWARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../firmware/main_board")
 
 add_library(meister_proto STATIC
@@ -82,8 +78,7 @@ if(BUILD_TESTING)
   target_link_libraries(test_serial_link umeonigiri_serial_bridge_core)
   ament_add_gtest(test_odometry test/test_odometry.cpp)
   target_link_libraries(test_odometry umeonigiri_serial_bridge_core)
-  # header-only なので本体は要らないが、include ディレクトリは core から借りる。
-  # main を抜ける処理を見るので death test を含む。
+  # Header-only target; includes death tests for main() exit paths.
   ament_add_gtest(test_cli_number test/test_cli_number.cpp)
   target_link_libraries(test_cli_number umeonigiri_serial_bridge_core)
 endif()

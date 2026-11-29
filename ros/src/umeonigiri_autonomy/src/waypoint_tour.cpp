@@ -4,7 +4,6 @@
 namespace umeonigiri_autonomy {
 namespace {
 
-// action_msgs/msg/GoalStatus の定数。ROS 型に依存させないため整数で持つ。
 constexpr int kStatusSucceeded = 4;
 constexpr int kStatusCanceled = 5;
 
@@ -26,17 +25,13 @@ const std::vector<TourWaypoint>& TourWaypoints() {
 }
 
 TourAction ActionForResult(int result_code) {
-  // 値は action_msgs/msg/GoalStatus の定数そのもの。rclcpp_action::ResultCode は
-  // この値へ直接対応する (client_goal_handle.hpp)。
-  //   UNKNOWN=0 ACCEPTED=1 EXECUTING=2 CANCELING=3 SUCCEEDED=4 CANCELED=5 ABORTED=6
-  // 以前は 1/2/3 で判定していたため、成功 (4) が default に落ちて「失敗」と
-  // 表示されていた (実測: Nav2 は "Goal succeeded" なのに Failed to reach)。
+  // action_msgs/msg/GoalStatus: UNKNOWN=0, ACCEPTED=1, EXECUTING=2, CANCELING=3, SUCCEEDED=4, CANCELED=5, ABORTED=6
   switch (result_code) {
     case kStatusSucceeded:
       return TourAction::kNext;
     case kStatusCanceled:
       return TourAction::kStop;
-    default:  // UNKNOWN / ABORTED / その他は この地点だけ飛ばす
+    default:
       return TourAction::kSkip;
   }
 }

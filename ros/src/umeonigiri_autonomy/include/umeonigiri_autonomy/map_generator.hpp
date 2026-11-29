@@ -7,14 +7,13 @@
 
 namespace umeonigiri_autonomy {
 
-/// PGM のピクセル値。
 inline constexpr uint8_t kFreePixel = 254;
 inline constexpr uint8_t kOccupiedPixel = 0;
 inline constexpr uint8_t kUnknownPixel = 205;
 
 struct MapSpec {
   double resolution{0.05};  // [m/px]
-  double origin_x{-6.0};    // 左下のワールド座標
+  double origin_x{-6.0};    // Bottom-left world coordinate [m]
   double origin_y{-6.0};
   double width_m{12.0};
   double height_m{12.0};
@@ -23,17 +22,16 @@ struct MapSpec {
   int height() const { return static_cast<int>(height_m / resolution); }
 };
 
-/// グリッドは row-major で、row 0 が最小 y。PGM へ書くときは上下を反転する。
+/// Row-major grid with row 0 at min y (flipped vertically when writing PGM).
 std::vector<uint8_t> BuildNavWorldGrid(const MapSpec& spec = MapSpec{});
 
-/// Python 版と同じ表記で小数を書く（-6.0 を -6 にしない）。
 std::string FormatDouble(double value);
 
-/// P5 (binary) PGM を書く。書けなければ false。
+/// Write binary P5 PGM; returns false on I/O failure.
 bool WritePgm(const std::string& path, const MapSpec& spec,
               const std::vector<uint8_t>& grid);
 
-/// nav2_map_server が読む YAML を書く。image はファイル名だけを持つ。書けなければ false。
+/// Write nav2_map_server YAML (image field is basename only); returns false on I/O failure.
 bool WriteMapYaml(const std::string& path, const MapSpec& spec,
                   const std::string& image_name);
 

@@ -39,7 +39,6 @@ bool TargetSelector::IsCandidate(const Detection& det) const {
   if (options_.target_class >= 0 && det.class_id != options_.target_class) {
     return false;
   }
-  // 幅か高さが 0 の枠は中心が定まらないので除く。
   return det.x2 > det.x1 && det.y2 > det.y1;
 }
 
@@ -57,11 +56,10 @@ Target TargetSelector::Select(const std::vector<Detection>& detections,
   int chosen = -1;
   bool kept_lock = false;
 
-  // α-β カルマン等速予測に基づく次フレーム期待中心位置
+  // Alpha-beta constant-velocity prediction.
   const float pred_x = last_center_x_ + vel_x_;
   const float pred_y = last_center_y_ + vel_y_;
 
-  // 1) 前フレームの対象が予測位置の近くに残っているならそれを追い続ける。
   if (has_lock_) {
     const float lock_radius_sq = options_.lock_radius_px * options_.lock_radius_px;
     float best_dist = std::numeric_limits<float>::max();
@@ -79,8 +77,7 @@ Target TargetSelector::Select(const std::vector<Detection>& detections,
     kept_lock = chosen >= 0;
   }
 
-  // 直前まで追っていた対象を見失った直後は、すぐ別の物体へ乗り換えず
-  // 数フレーム保持する（検出の瞬断でアームが飛ばないように）。
+  // Hold lock through brief dropouts before switching targets.
   if (has_lock_ && chosen < 0) {
     if (miss_count_ + 1 < options_.lock_grace_frames) {
       ++miss_count_;
@@ -93,7 +90,6 @@ Target TargetSelector::Select(const std::vector<Detection>& detections,
     Reset();
   }
 
-  // 2) 追えていないときは画像中心に最も近いものへ乗り換える。
   if (chosen < 0) {
     float best_dist = std::numeric_limits<float>::max();
     for (std::size_t i = 0; i < detections.size(); ++i) {
@@ -102,7 +98,6 @@ Target TargetSelector::Select(const std::vector<Detection>& detections,
         continue;
       }
       const float dist = DistSq(CenterX(det), CenterY(det), center_x, center_y);
-      // 同じ距離なら信頼度が高い方を優先する。
       const bool better =
           dist < best_dist ||
           (dist == best_dist && chosen >= 0 &&

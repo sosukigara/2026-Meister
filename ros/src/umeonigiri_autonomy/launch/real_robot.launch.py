@@ -101,7 +101,7 @@ def generate_launch_description():
     use_rpp = IfCondition(PythonExpression(["'", controller_profile, "' == 'rpp'"]))
     use_mppi = IfCondition(PythonExpression(["'", controller_profile, "' != 'rpp'"]))
 
-    # RK3588: CPU 0-3 = Cortex-A55 (小コア), CPU 4-7 = Cortex-A76 (大コア)
+    # RK3588: CPU 0-3 = Cortex-A55, CPU 4-7 = Cortex-A76
     big_core_prefix = PythonExpression([
         "'taskset -c 4-7' if '", rk3588_affinity, "' == 'true' else ''"
     ])
@@ -130,7 +130,7 @@ def generate_launch_description():
     with open(urdf_file, 'r') as f:
         robot_description = f.read()
 
-    # OpenMP / BLAS が全 8 コアを無制限に消費してリアルタイムノードを圧迫するのを防ぐ
+    # Cap OpenMP/BLAS threads to avoid starving real-time nodes
     omp_env = SetEnvironmentVariable('OMP_NUM_THREADS', '2')
     openblas_env = SetEnvironmentVariable('OPENBLAS_NUM_THREADS', '2')
 
@@ -143,7 +143,7 @@ def generate_launch_description():
         output='screen'
     )
 
-    # --- Mode A: SLAM Toolbox (Mapping) ---
+    # Mode A: SLAM Toolbox (Mapping)
     slam_toolbox_mapping = LifecycleNode(
         package='slam_toolbox',
         executable='async_slam_toolbox_node',
@@ -183,7 +183,7 @@ def generate_launch_description():
         condition=is_mapping,
     )
 
-    # --- Mode B1: SLAM Toolbox (Localization) ---
+    # Mode B1: SLAM Toolbox (Localization)
     slam_toolbox_loc = LifecycleNode(
         package='slam_toolbox',
         executable='localization_slam_toolbox_node',
@@ -223,7 +223,7 @@ def generate_launch_description():
         condition=is_slam_loc,
     )
 
-    # --- Mode B2: Map Server + AMCL (Localization) ---
+    # Mode B2: Map Server + AMCL (Localization)
     map_server = Node(
         package='nav2_map_server',
         executable='map_server',
@@ -259,7 +259,7 @@ def generate_launch_description():
         }],
     )
 
-    # /cmd_vel -> ESP32 UART (ステアリング舵角 + モータ PWM フレーム)
+    # /cmd_vel -> ESP32 UART (steering angle + motor PWM frames)
     serial_bridge = Node(
         package='umeonigiri_serial_bridge',
         executable='umeonigiri_serial_bridge',

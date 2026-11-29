@@ -29,10 +29,10 @@ void expectArg(const char* line, foc::Command want, float want_arg) {
 
 void test_no_arg_commands() {
   expectNoArg("C", foc::Command::kCalibrate);
-  expectNoArg("D", foc::Command::kDiagnose);  // TEMP
+  expectNoArg("D", foc::Command::kDiagnose);
   expectNoArg("S", foc::Command::kStop);
   expectNoArg("?", foc::Command::kHelp);
-  expectNoArg("c", foc::Command::kError);  // verbs are case sensitive
+  expectNoArg("c", foc::Command::kError);
 }
 
 void test_arg_commands() {
@@ -59,22 +59,22 @@ void test_empty_line_is_not_an_error() {
 void test_unknown_and_malformed() {
   expect("X", foc::Command::kError);
   expect("HELLO", foc::Command::kError);
-  expect("T", foc::Command::kError);       // missing argument
+  expect("T", foc::Command::kError);
   expect("L", foc::Command::kError);
   expect("O", foc::Command::kError);
   expect("P", foc::Command::kError);
   expect("V", foc::Command::kError);
   expect("M", foc::Command::kError);
-  expect("N", foc::Command::kError);  // removed TEMP sine command
-  expect("G", foc::Command::kError);  // removed TEMP angle command
+  expect("N", foc::Command::kError);
+  expect("G", foc::Command::kError);
   expect("N 2", foc::Command::kError);
   expect("G 3.14", foc::Command::kError);
   expect("W abc", foc::Command::kError);
-  expect("T 1.0 junk", foc::Command::kError);  // trailing garbage
-  expect("S now", foc::Command::kError);       // trailing garbage on a no-arg verb
+  expect("T 1.0 junk", foc::Command::kError);
+  expect("S now", foc::Command::kError);
   expect("? 5", foc::Command::kError);
   expect("T nan", foc::Command::kError);
-  expect("T 1e999", foc::Command::kError);  // parses as infinity
+  expect("T 1e999", foc::Command::kError);
   TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(foc::Command::kError),
                           static_cast<uint8_t>(foc::classify(nullptr).cmd));
 }
@@ -93,7 +93,6 @@ void test_csv_row_truncates_without_overflow() {
   std::memset(guarded, 0x5A, sizeof(guarded));
   const size_t n =
       foc::formatCsvRow(guarded, 5, 1.0f, 0, 2.0f, 3.0f, 4.0f, 2, 5.0f, 6.0f, 7.0f);
-  // snprintf reports the length it wanted, which lets the caller notice the truncation.
   TEST_ASSERT_TRUE(n > 5);
   TEST_ASSERT_EQUAL_UINT8('\0', static_cast<uint8_t>(guarded[4]));
   for (size_t i = 5; i < sizeof(guarded); ++i) {
@@ -107,7 +106,6 @@ void test_csv_header_field_count_matches_row() {
       foc::formatCsvRow(row, sizeof(row), 0.0f, 0, 0.0f, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.0f);
   const size_t hn = std::strlen(foc::kCsvHeader);
   TEST_ASSERT_EQUAL_UINT8('\0', static_cast<uint8_t>(foc::kCsvHeader[hn]));
-  // The '#' on the header is not a separator, so the counts must line up.
   TEST_ASSERT_EQUAL_size_t(foc::csvFieldCount(foc::kCsvHeader, hn),
                            foc::csvFieldCount(row, n));
   TEST_ASSERT_EQUAL_size_t(kExpectedCsvFields, foc::csvFieldCount(foc::kCsvHeader, hn));

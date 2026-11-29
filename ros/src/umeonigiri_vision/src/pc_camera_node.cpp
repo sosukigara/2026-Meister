@@ -32,9 +32,7 @@ class PcCameraNode final : public rclcpp::Node {
         frame_id_(declare_parameter<std::string>("frame_id", "camera_link")),
         pixel_format_(declare_parameter<std::string>("pixel_format", "MJPEG")) {
     pub_ = create_publisher<sensor_msgs::msg::Image>(kTopic, 10);
-    // 取得は専用スレッドで回す。タイマー + ブロッキング read だと
-    // 「待ち時間 + 次のフレーム待ち」で周期が倍になり、30fps 指定でも
-    // 15Hz しか出ない。
+    // Capture on a dedicated thread; timer + blocking read halves effective rate (e.g. 30fps -> 15Hz).
     capture_thread_ = std::thread([this]() { CaptureLoop(); });
   }
 
@@ -54,12 +52,11 @@ class PcCameraNode final : public rclcpp::Node {
   }
 
   bool OpenDevice() {
-    // VideoCapture は数値インデックスとデバイスパスの両方を受け付ける。
-    // 数字だけの文字列は整数に寄せて、バックエンド選択の誤動作を避ける。
+    // Pass integer index when device_ is all digits so V4L2 backend selects correctly.
     const bool numeric = !device_.empty() &&
                          device_.find_first_not_of("0123456789") ==
                              std::string::npos;
-    // capture_ に直接開く (std::move が VideoCapture を正しく移動しない環境対策)。
+    // Open directly into capture_ (avoids cv::VideoCapture move issues on some platforms).
     if (numeric) {
       capture_.open(std::stoi(device_), cv::CAP_V4L2);
     } else {
@@ -69,8 +66,7 @@ class PcCameraNode final : public rclcpp::Node {
       RCLCPP_ERROR(get_logger(), "open failed (backend=%d)", cv::CAP_V4L2);
       return false;
     }
-    // YUYV だと USB2 の帯域で 640x480 が 10〜15fps 頭打ちになる。
-    // MJPEG 要求で 30fps まで出る (デコードは OpenCV 側)。空文字は要求なし。
+    // Request MJPEG for 30fps over USB 2.0 (YUYV caps 640x480 at 10-15fps).
     if (pixel_format_ == "MJPEG") {
       capture_.set(cv::CAP_PROP_FOURCC,
                    cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
@@ -80,10 +76,7 @@ class PcCameraNode final : public rclcpp::Node {
     if (fps_ > 0.0) {
       capture_.set(cv::CAP_PROP_FPS, fps_);
     }
-    // V4L2 の既定キューは 4 枚。古いフレームを返さないよう減らしたいが、
-    // 1 枚にするとドライバが空きバッファ待ちで取りこぼし、OpenCV の取得
-    // レートが半分 (30fps 機で 15.6fps) になる。2 枚なら等倍で出て、
-    // 待ちも 1 フレーム分に収まる。
+    // BUFFERSIZE=2 avoids stale frames while preventing the half-rate (15.6fps) drop seen with BUFFERSIZE=1.
     capture_.set(cv::CAP_PROP_BUFFERSIZE, 2);
     return true;
   }
@@ -91,7 +84,7 @@ class PcCameraNode final : public rclcpp::Node {
   void CaptureLoop() {
     while (running_) {
       if (!capture_.isOpened()) {
-        // 起動時や切断時にデバイスが不在でも落とさず、周期ごとに開き直す。
+        // Retry periodically if camera is disconnected.
         OpenDevice();
         if (!capture_.isOpened()) {
           std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -105,24 +98,21 @@ class PcCameraNode final : public rclcpp::Node {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         continue;
       }
-      // レート制限はデバイス側 (CAP_PROP_FPS) に任せる。ソフト側で
-      // 「前回 + 1/fps まで捨てる」と、実フレーム周期との位相ズレで
-      // 半分のフレームを捨ててしまう。
+      // Rely on CAP_PROP_FPS for pacing; software drop loops beat against camera phase and halve FPS.
       PublishFrame(frame);
     }
   }
 
   void PublishFrame(const cv::Mat& frame) {
     sensor_msgs::msg::Image msg = ImageMsgFromBgr(frame);
-    // V4L2 のバッファタイムスタンプ (単調時計) から撮像時刻を復元する。
-    // 取得時刻をそのまま入れると下流の遅延が実際より小さく出る。
+    // Reconstruct capture time from V4L2 monotonic buffer timestamp.
     double age_s = 0.0;
     const double pos_ms = capture_.get(cv::CAP_PROP_POS_MSEC);
     if (pos_ms > 0.0) {
       const double mono_ms = std::chrono::duration<double, std::milli>(
           std::chrono::steady_clock::now().time_since_epoch()).count();
       const double candidate = (mono_ms - pos_ms) / 1000.0;
-      // 単調時計でないバックエンドでは巨大な値になる。妥当域だけ採用する。
+      // Clamp to [0, 0.5]s to ignore non-monotonic backend timestamps.
       if (candidate >= 0.0 && candidate <= 0.5) {
         age_s = candidate;
       }

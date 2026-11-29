@@ -1,10 +1,3 @@
-/*
- * ★呼び出し側の禁止★ config/meister_robot.yaml の
- * kinematics.geometry_filled が false の間、Solve() は必ず kGeometryNotFilled を
- * 返し、指令を一切出力しない。値を確定したら YAML の 1 行を true にするだけで
- * 動き出す。推測値で動かすと、comm_check の 3 手順は PASS したままで配線を誤る。
- * geometry_filled を false のままにして製造しないこと。
- */
 #include "kinematics.h"
 
 #include <math.h>
@@ -19,18 +12,15 @@ constexpr float kTenthsToDeg = 0.1f;
 
 constexpr float kDegToTenths = 10.0f;
 
-/// 返り値: 収まるなら true。収まらないなら false（その行では解けない）。
+// Wheel steering is relative to the bogie angle (e.g. 30 deg bogie -> 30 +/- 90 deg).
 bool WheelWithinLimits(float heading_deg, float rocker_deg,
                         int16_t min_steer, int16_t max_steer) {
-  // 舵角はボギー軸の角度を基準に取る。ボギーが 30° 傾いていれば、
-  // 車輪が振れる範囲は 30°±90° になる。
   const float relative = heading_deg - rocker_deg;
   const float lo = static_cast<float>(min_steer) * kTenthsToDeg;
   const float hi = static_cast<float>(max_steer) * kTenthsToDeg;
   return relative >= lo - 0.01f && relative <= hi + 0.01f;
 }
 
-/// ボギー軸の角度を 0.1 度単位で返す。group は 0=前 / 1=後。
 int16_t RockerDegForGroup(const RockerPosition& row, uint8_t group) {
   if (group < 2) {
     return row.servo_angle[group];
@@ -41,8 +31,6 @@ int16_t RockerDegForGroup(const RockerPosition& row, uint8_t group) {
 }  // namespace
 
 bool TwistIsSupported(const TwistCommand& twist) {
-  // 幾何が確定しているかどうかは Solve() の管轄。ここでは指令の
-  // 内容だけを見る。両者を混ぜると 2 つの理由が 1 つの判定に戻る。
   return twist.vy == 0;
 }
 
@@ -61,16 +49,11 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
   if (out == nullptr) {
     return SolveStatus::kGeometryNotFilled;
   }
-  // 解を出す前に out を未確定な状態で残さない。row=-1 が「解なし」を表す。
   *out = DriveSetpoint{};
   if (twist.vy != 0) {
-    // 黙って前方速度だけ適用すると、PC 側のモデルと実挙動が食い違い、
-    // Nav2 側が「なぜ進まないか」を診断できなくなる。
     return SolveStatus::kLateralUnsupported;
   }
   if (!geometry_filled) {
-    // 拘束を解く前に確定させる。推測値で解くと、機構に合う数値に
-    // 見えるので誤った舵角が実際に出る。
     return SolveStatus::kGeometryNotFilled;
   }
   if (table == nullptr || table_size == 0) {
@@ -84,7 +67,7 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
     return SolveStatus::kNoSolution;
   }
 
-  // 表の行は「優先順」。最初に解けた行を使う。
+  // Table rows are ordered by priority; pick the first feasible row.
   for (size_t r = 0; r < table_size; ++r) {
     const RockerPosition& row = table[r];
     bool feasible = true;
@@ -93,24 +76,20 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
 
     for (uint8_t i = 0; i < config::kNumDriveMotors && feasible; ++i) {
       const WheelGeometry& w = geo.wheels[i];
-      // 車体中心から見た接地点の速度。回転が外側/内側に差を出す。
       const float vix = vx - wz * w.y;
       const float viy = wz * w.x;
       const float rocker =
           static_cast<float>(RockerDegForGroup(row, w.rocker_group)) * kTenthsToDeg;
 
       if (w.steerable) {
-        // no-slip 条件: 車輪は接地点の速度方向にを向く。
         heading[i] = atan2f(viy, vix) * 180.0f / (float)M_PI;
         speed[i] = sqrtf(vix * vix + viy * viy);
         if (!WheelWithinLimits(heading[i], rocker, config::kMinSteering,
                                config::kMaxSteering)) {
-          // 舵角の範囲外。この行では解けない。次の行を試す。
           feasible = false;
         }
       } else {
-        // 舵角が固定された輪は向きを動かせない。固定方向に射影した
-        // 速度だけ取出、横成分は滑る（避けられない）。
+        // Non-steerable wheels project onto the fixed bogie heading.
         const float rad = rocker * (float)M_PI / 180.0f;
         heading[i] = rocker;
         speed[i] = vix * cosf(rad) + viy * sinf(rad);
@@ -141,7 +120,6 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
     return SolveStatus::kOk;
   }
 
-  // どの行も舵角の範囲に収まらなかった。
   out->rocker_row = -1;
   return SolveStatus::kNoSolution;
 }
@@ -184,7 +162,6 @@ SolveStatus SolveInverseWithGeometry(const int16_t* wheel_velocity,
   }
   const float det = scc * spp - scp * scp;
   if (fabsf(det) < 1e-6f) {
-    // 幾何が退化（全輪が 1 軸に乗る等）すると解が定まらない。
     return SolveStatus::kNoSolution;
   }
   const float vx = (scu * spp - spu * scp) / det;
@@ -194,7 +171,7 @@ SolveStatus SolveInverseWithGeometry(const int16_t* wheel_velocity,
   if (max_speed <= 0.0f) {
     return SolveStatus::kNoSolution;
   }
-  // 入力 wheel_velocity は per mille なので、mm/s へ戻す。
+  // Convert per-mille wheel_velocity back to mm/s.
   const float to_mm_per_sec = config::kMaxLinearMmPerSec / 1000.0f;
   out->vx = static_cast<int16_t>(vx * to_mm_per_sec);
   out->vy = 0;

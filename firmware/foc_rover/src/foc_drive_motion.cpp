@@ -25,22 +25,18 @@ bool FocDrive::prepareClosedLoop(MotionControlType type) {
     Serial.println(F("ERR stop open loop first"));
     return false;
   }
-  // The runtime health check only runs while enabled. Probe before raising the gate so a
-  // sensor that died while the drive was idle cannot be used for the first FOC cycles.
+  // Probe AS5600 before enabling so a sensor lost while idle is caught immediately.
   if (!board_.as5600Alive()) {
     ready_ = false;
     printPrefix();
     Serial.println(F("ERR AS5600 not responding, recalibrate with C"));
-    // A mode switch can reach this while the old controller is still enabled. Do not keep
-    // driving on the sensor's constant 0xFFF angle with the guards now bypassed.
     if (motor_.enabled) emergencyStop();
     return false;
   }
   motor_.controller = type;
   motor_.current_limit = user_current_limit_;
   motor_.voltage_limit = foc_cfg::kVoltageLimitVolts;
-  // Only the transition resets the integrator. Resetting on every deadman resend would
-  // turn the velocity PI into a P controller and pulse the PWM at the command rate.
+  // Reset integrator only on mode entry; resetting on deadman resends pulses PWM.
   if (type == MotionControlType::velocity) resetVelocityPid();
   motor_.enable();
   return true;
@@ -101,15 +97,13 @@ bool FocDrive::commandOpenLoopVelocity(float vel_rps) {
   if (!motionAllowed()) return false;
   const float target =
       applyInvert(foc::clampSpeedRps(vel_rps, foc::kOpenLoopMaxRps)) * _2PI;
-  // A resend while the session is running only moves the target. It must not restart the
-  // 10 s timeout, re-enable the driver, or reset the session.
   if (openLoopActive() && motor_.enabled) {
     if (motor_.controller != MotionControlType::velocity_openloop) {
       printPrefix();
       Serial.println(F("ERR stop the current open loop first"));
       return false;
     }
-    target_ = target;
+    target_ = target;  // retarget without resetting the 10 s timeout
     return true;
   }
   return startOpenLoop(target);
@@ -147,8 +141,7 @@ bool FocDrive::diagnose() {
     const float cc = fabsf(c.a + c.b);
     float peak = ca > cb ? ca : cb;
     if (cc > peak) peak = cc;
-    // This loop blocks poll(), so the normal 4 A / full-scale trips cannot run. Check
-    // every sample and abort a shorted winding immediately.
+    // Blocking loop bypasses poll(), so check OC per sample.
     if (peak >= foc_cfg::kOpenLoopOcTripAmps ||
         peak >= foc_cfg::kCurrentSenseFullScaleAmps * 0.98f) {
       emergencyStop();

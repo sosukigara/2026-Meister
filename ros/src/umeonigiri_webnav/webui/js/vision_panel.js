@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// 認識モニター。画像は MJPEG を <img> に張って受ける (JS で毎フレーム描き直さない)。
-// 数値と検出一覧は /api/vision を 0.5 秒ごとに読む。
 'use strict';
 
 import { getJson, postJson } from './api.js';
@@ -8,9 +6,6 @@ import { age, percent, pixels } from './format.js';
 
 const STREAM_URL = '/api/vision.mjpg';
 const RETRY_MS = 3000;
-// <img> は MJPEG の接続断で error を出さないことがある。最初のフレームが
-// 来ないまま一定時間経ったら、新しい URL で張り直す (途中で固まるケースは
-// error に頼る)。
 const STALL_MS = 4000;
 const STALL_MAX_MS = 30000;
 
@@ -38,9 +33,7 @@ export function createVisionPanel({
   let streamStartedAt = 0;
   let stallRetryMs = STALL_MS;
   let stallNotified = false;
-  // MJPEG は終わらない応答なので、読み込み中に張ると load イベントが永久に完了せず、
-  // タブが「読み込み中」のままになる (ヘッドレスブラウザの --screenshot も返ってこない)。
-  // 読み込みが終わってから stream を張る。
+  // Wait for window load before attaching MJPEG stream so page load completes.
   let pageLoaded = document.readyState === 'complete';
   if (!pageLoaded) {
     window.addEventListener('load', () => {
@@ -51,8 +44,7 @@ export function createVisionPanel({
 
   function ensureStream(shouldStream) {
     if (!pageLoaded) return;
-    if (retryTimer !== null) return; // 失敗直後は次の試行まで待つ
-    // フレームが来ていれば正常。次に詰まったときは短い間隔からやり直す。
+    if (retryTimer !== null) return;
     if (imageEl.naturalWidth > 0) {
       stallRetryMs = STALL_MS;
       stallNotified = false;
@@ -68,14 +60,13 @@ export function createVisionPanel({
         stallNotified = true;
       }
       stallRetryMs = Math.min(stallRetryMs * 2, STALL_MAX_MS);
-      streaming = false; // フレームが来ない。下で新しい URL を張る
+      streaming = false;
     }
     if (shouldStream === streaming) return;
     streaming = shouldStream;
     if (shouldStream) {
       imageEl.hidden = false;
-      // サーバー再起動後に同じ URL を張り直すと、ブラウザが失敗した画像を
-      // 再利用して再接続しないことがある。取得のたびに URL を変える。
+      // Append timestamp to bypass browser cache of failed stream URLs.
       streamStartedAt = Date.now();
       imageEl.src = `${STREAM_URL}?t=${streamStartedAt}`;
     } else {
@@ -85,7 +76,6 @@ export function createVisionPanel({
   }
 
   imageEl.addEventListener('error', () => {
-    // サーバー再起動などで切れた。張り直しを繰り返すとログが埋まるので間を置く。
     streaming = false;
     imageEl.hidden = true;
     imageEl.removeAttribute('src');
@@ -96,7 +86,7 @@ export function createVisionPanel({
     }
   });
 
-  // 見えていないタブのために MJPEG を流し続けない。復帰時は poll が張り直す。
+  // Detach stream while tab is hidden.
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
     streaming = false;
@@ -106,7 +96,6 @@ export function createVisionPanel({
 
   function renderDetections(status) {
     const detections = status.detections ?? [];
-    // 1 秒ごとに同じ一覧を作り直さない。表示に使う値だけで同一性を見る。
     const key = `${Boolean(status.monitor)}|${detections
       .map((d) => `${d.label},${percent(d.score)},${pixels(d.width)},${pixels(d.height)}`)
       .join(';')}`;
@@ -174,8 +163,6 @@ export function createVisionPanel({
     }
     sourceEl.textContent = source.join(' / ');
 
-    // has_frame は「最後のフレームがあるか」で、監視中かどうかとは別。
-    // 監視 OFF のときは画像を隠して「停止中」を出す。
     emptyEl.hidden = hasFrame && monitor;
     emptyTitleEl.textContent = monitor ? '認識画像を待っています…' : 'モニターを停止しています';
     emptyDetailEl.textContent = monitor
@@ -186,7 +173,6 @@ export function createVisionPanel({
     ensureStream(monitor && hasFrame);
     imageEl.classList.toggle('is-stale', stale || !monitor);
 
-    // 文字を状態で変えず、つまみの位置 (aria-checked) で言う。
     toggleEl.setAttribute('aria-checked', String(monitor));
     toggleEl.title = monitor
       ? '推論を止めて CPU を空けます'
@@ -201,7 +187,6 @@ export function createVisionPanel({
     try {
       render(await getJson('/api/vision'));
     } catch (error) {
-      // 取得できない間は最後の表示のまま (api.js が接続断を出す)。
     } finally {
       polling = false;
     }

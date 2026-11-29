@@ -15,7 +15,6 @@ import {
 export function normalizeText(raw) {
   if (typeof raw !== 'string') return '';
   let text = raw.trim();
-  // Convert full-width ASCII alphanumerics and decimal point to half-width.
   text = text.replace(/[０-９Ａ-Ｚａ-ｚ．]/g, (ch) =>
     String.fromCharCode(ch.charCodeAt(0) - 0xfee0)
   );
@@ -142,7 +141,6 @@ function clampMetric(value, maxVal) {
   return { value, clamped: false };
 }
 
-// Extract numeric token (Arabic, Kanji, or Kana) immediately preceding a unit regex.
 function matchNumberBeforeUnit(text, unitRegexSrc) {
   const numSrc =
     '(\\d+(?:\\.\\d+)?|[〇零一二三四五六七八九十百千]+(?:[点・.]?[〇零一二三四五六七八九]+)?|[ぁ-んゼロ]+|半)';

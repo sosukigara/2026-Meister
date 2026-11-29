@@ -39,7 +39,7 @@ const char* ImuTypeName(m5::imu_t type) {
   }
 }
 
-// 送信を描画ループから分離し、画面更新が重くても 50 Hz を維持する。
+// Dedicated TX task keeps 50 Hz serial output decoupled from UI draw latency.
 void TxTask(void*) {
   TickType_t wake = xTaskGetTickCount();
   for (;;) {
@@ -74,7 +74,6 @@ void setup() {
   cfg.external_imu = false;
   M5.begin(cfg);
 
-  // M5Unified のジャイロ較正も動かし、静止時の零点ずれを抑える。
   M5.Imu.setCalibration(0, 64, 0);
   Serial.begin(meister_imu::config::kSerialBaud);
   g_boot_ms = millis();
@@ -124,7 +123,6 @@ void loop() {
       (now - g_last_fresh_ms) <= meister_imu::config::kImuFreshTimeoutMs;
   const bool need_draw = (now - g_last_draw_ms) >= meister_imu::config::kDrawIntervalMs;
 
-  // 新規サンプル到着時・タイムアウト変化時・描画タイミング時のみ固定小数点変換を実行する。
   if (imu_updated || !is_fresh || need_draw) {
     meister_imu::RawImu raw = g_latest;
     raw.present = is_fresh;

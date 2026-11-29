@@ -1,7 +1,6 @@
 #!/bin/bash
-# 手骨格モデルを取得して assets に置く。モデルは git 管理外 (*.task)。
-# 使い方: ./tools/fetch_model.sh
-# 出典: MediaPipe 公式配布 (https://storage.googleapis.com/mediapipe-models/...)。2026-11-11 に HEAD で到達確認済み。
+# Download MediaPipe hand_landmarker.task into assets/ (gitignored).
+# Usage: ./tools/fetch_model.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

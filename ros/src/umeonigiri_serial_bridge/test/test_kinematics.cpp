@@ -56,7 +56,6 @@ TEST(TwistToActuators, SteeringClampsToMax) {
 }
 
 TEST(TwistToActuators, NearZeroVxGivesFullDeflectionNoDrive) {
-  // アッカーマンはその場旋回できないので、停止中の旋回指示は最大舵角と前進 0。
   const auto k = Default();
   auto cmd = msb::TwistToActuators(0.0, 1.0, k);
   EXPECT_EQ(cmd.steering_tenths, 300);
@@ -101,11 +100,10 @@ TEST(TwistToActuators, RejectsNonPositiveLimits) {
   EXPECT_THROW(msb::TwistToActuators(0.1, 0.0, k), std::invalid_argument);
 }
 
-// Python 版は round()（偶数側）を使っていた。0.5 の境界で C++ の round と
-// 結果が変わると UART に 1 クロック違う指令が流れるので、期待値を固定する。
+// Half-to-even rounding must match Python round() at 0.5 boundaries.
 TEST(TwistToActuators, RoundsHalfToEvenLikePythonRound) {
   auto k = Default();
-  k.max_linear_vel_mps = 4.0;  // vx=0.002 -> 0.5 千分率
+  k.max_linear_vel_mps = 4.0;  // vx=0.002 -> 0.5 permille
   EXPECT_EQ(msb::TwistToActuators(0.002, 0.0, k).velocity_permille, 0);
 
   k.max_linear_vel_mps = 3.0;  // vx=0.005 -> 1.666... -> 2
@@ -143,8 +141,7 @@ TEST(AckermannImuOdometry, ExactArcIntegrationMatchesAnalyticSemicircle) {
   cfg.cmd_timeout_s = 10.0;
   msb::AckermannImuOdometry odom(cfg);
 
-  // 半径 R = 1.0 m の半円を大きなステップ (dt = 0.5 s, dyaw = pi/2) で 2 回積分しても
-  // 厳密円弧積分なら (0, 2R) に一致する（中点法では 10% 以上の誤差が出る）。
+  // R = 1.0 m semicircle in two large steps (dt=0.5s, dyaw=pi/2) hits (0, 2R) with exact arc integration.
   const double vx = M_PI / 2.0;
   const double wz = M_PI / 2.0;
   odom.Step(0.0);
@@ -172,18 +169,14 @@ TEST(TwistToSixWheelActuators, LeftTurnCounterSteersWithAckermannAndDifferential
   k.max_steering_deg = 30.0;
   k.use_4ws_ackermann = true;
 
-  // vx = 0.20 m/s, wz = 0.20 rad/s -> R = 1.0 m 左旋回
   const auto sw = msb::TwistToSixWheelActuators(0.20, 0.20, k);
-  // 前輪は正、後輪は負の逆位相、中間2輪は固定 0
   EXPECT_GT(sw.steering_tenths[0], 0);
   EXPECT_GT(sw.steering_tenths[1], 0);
   EXPECT_EQ(sw.steering_tenths[2], 0);
   EXPECT_EQ(sw.steering_tenths[3], 0);
   EXPECT_LT(sw.steering_tenths[4], 0);
   EXPECT_LT(sw.steering_tenths[5], 0);
-  // アッカーマン内外輪差: 内側(FL) の舵角 > 外側(FR) の舵角
   EXPECT_GT(sw.steering_tenths[0], sw.steering_tenths[1]);
-  // 左右差速: 外側(FR/MR/RR) > 内側(FL/ML/RL)
   EXPECT_GT(sw.velocity_permille[1], sw.velocity_permille[0]);
   EXPECT_GT(sw.velocity_permille[3], sw.velocity_permille[2]);
   EXPECT_GT(sw.velocity_permille[5], sw.velocity_permille[4]);
@@ -198,7 +191,6 @@ TEST(TwistToSixWheelActuators, ScalesAllSixWheelsProportionallyWhenOuterWheelSat
   k.use_4ws_ackermann = true;
 
   const auto sw = msb::TwistToSixWheelActuators(0.25, 0.25, k);
-  // 外輪が 1000 に飽和しても、内輪は等比スケールされて外輪より確実に遅い
   EXPECT_EQ(sw.velocity_permille[1], 1000);
   EXPECT_LT(sw.velocity_permille[0], 700);
 }

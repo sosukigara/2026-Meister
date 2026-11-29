@@ -95,7 +95,7 @@ bool RknnFastSam::QueryShapes()
     : static_cast<int>(in_attr.dims[1]);
   input_buffer_.resize(static_cast<size_t>(input_size_) * input_size_ * 3);
 
-  // YOLOv8-seg / FastSAM の最後尾プロトタイプマスク出力 [1, 32, H/4, W/4] を検出する
+  // Locate prototype mask tensor [1, 32, H/4, W/4].
   for (int i = n_output_ - 1; i >= 0; --i) {
     rknn_tensor_attr out{};
     out.index = static_cast<uint32_t>(i);
@@ -159,7 +159,7 @@ bool RknnFastSam::SegmentBestMask(
     return false;
   }
 
-  // プロトタイプマスク群から ROI 中心の応答が最も強いチャネルを合成して前景マスクを生成する。
+  // Synthesize foreground mask weighted by prototype activations at ROI center.
   const auto * proto = static_cast<const int8_t *>(outputs[static_cast<size_t>(proto_idx_)].buf);
   const size_t plane = static_cast<size_t>(proto_h_) * static_cast<size_t>(proto_w_);
 
@@ -196,7 +196,6 @@ bool RknnFastSam::SegmentBestMask(
 
   rknn_outputs_release(*ctx, static_cast<uint32_t>(n_output_), outputs.data());
 
-  // letterbox 領域をクロップして元画像サイズへ戻す
   cv::Mat full_in;
   cv::resize(proto_mask, full_in, cv::Size(input_size_, input_size_), 0, 0, cv::INTER_NEAREST);
   const cv::Mat unpadded = full_in(cv::Rect(pad_x, pad_y, new_w, new_h));

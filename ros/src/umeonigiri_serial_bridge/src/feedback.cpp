@@ -38,7 +38,7 @@ ImuReport DecodeImuFrame(const meister::proto::Frame& frame) {
 }
 
 YawQuat YawTenthsToQuat(int16_t yaw_tenths) {
-  // 0.1° → rad。yaw のみの回転なので x=y=0。
+  // 0.1 deg -> rad, half-angle for yaw-only quaternion
   const double half = static_cast<double>(yaw_tenths) * M_PI / 3600.0;
   return YawQuat{std::sin(half), std::cos(half)};
 }

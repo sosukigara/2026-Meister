@@ -14,7 +14,6 @@ namespace proto = meister::proto;
 
 namespace {
 
-/// あらかじめ用意したバイト列を返すだけのテストダブル。
 class ScriptedEsp32 final : public msb::SerialIo {
  public:
   explicit ScriptedEsp32(std::vector<std::vector<uint8_t>> chunks)
@@ -102,8 +101,6 @@ TEST(FeedbackHz, CountsProtocolErrorFlagFrames) {
 }
 
 TEST(FeedbackHz, DetectsFrameDroppedOnTheWire) {
-  // 壊れた（または UART 側で失われた）フレームはバイト数だけ増えて復号数が
-  // 増えないので、欠落として検出できる。
   auto corrupt = StateFrame(0);
   corrupt.back() ^= 0xFF;
   auto stream = Repeat(StateFrame(0), 10);
@@ -143,8 +140,6 @@ TEST(FeedbackHz, ReportsGapStatistics) {
   EXPECT_GE(m.p95_ms, m.mean_ms);
 }
 
-// firmware は FB_IMU を 20 Hz で送る。全バイトを 17 バイトの FB_STATE と
-// みなすと、IMU 有効の実機で毎秒数フレームの偽の欠落になる。
 TEST(FeedbackHz, DoesNotCountImuFramesAsLost) {
   auto stream = Repeat(StateFrame(0), 10);
   const auto imu = ImuFrame(900);

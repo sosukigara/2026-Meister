@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: MIT
-// 地図モードと保存。判断は持たず、サーバーの答えを表示するだけ。
-// 切替に失敗したときは "切替済み" を出さない（握り潰すと以後の操作が全部嘘になる）。
 'use strict';
 
 import { getJson, postJson } from './api.js';
 
-/// 切替は lifecycle 遷移を 2 回挟むので、サーバー側は最大 40 秒待つ。
 const SWITCH_TIMEOUT_MS = 45000;
 const SAVE_TIMEOUT_MS = 30000;
-// サーバーが受け付ける地図名。ここで先に弾いて、英語の 400 をそのまま出さない。
 const MAP_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 const MODE_LABELS = {
@@ -25,11 +21,7 @@ const MODE_TONES = {
 
 export function createModePanel({ badgeEl, switchEl, saveEl, nameEl, onNotice }) {
   let mode = 'unknown';
-  // 応答を待つ間に次の要求を積まない。積むと待ち行列が伸びて、同じ画面の
-  // 地図や姿勢の要求まで詰まらせる。
   let polling = false;
-  // 切替の往復中と、航行中は切り替えさせない。航行中に lifecycle を動かすと
-  // 走っているルートの足元が変わる。
   let switching = false;
   let locked = false;
 
@@ -42,7 +34,6 @@ export function createModePanel({ badgeEl, switchEl, saveEl, nameEl, onNotice })
     mode = next;
     badgeEl.textContent = MODE_LABELS[next] ?? next;
     badgeEl.dataset.tone = MODE_TONES[next] ?? 'warn';
-    // 双方向に切り替えられる。今と反対のモードを行き先としてボタンに出す。
     const target = next === 'mapping' ? 'localization' : 'mapping';
     switchEl.textContent = target === 'localization' ? '保存地図ナビへ' : '地図生成へ戻す';
     switchEl.hidden = next !== 'mapping' && next !== 'localization';
@@ -65,7 +56,6 @@ export function createModePanel({ badgeEl, switchEl, saveEl, nameEl, onNotice })
   switchEl.addEventListener('click', async () => {
     switching = true;
     syncSwitch();
-    // 押した時点のモードから行き先を決める（応答待ちの間に表示が変わっても追従しない）。
     const target = mode === 'mapping' ? 'localization' : 'mapping';
     try {
       const payload = await postJson('/api/mode', { mode: target }, SWITCH_TIMEOUT_MS);
@@ -87,7 +77,7 @@ export function createModePanel({ badgeEl, switchEl, saveEl, nameEl, onNotice })
   nameEl.addEventListener('input', () => nameEl.removeAttribute('aria-invalid'));
   nameEl.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
-    // 日本語入力の変換確定 Enter で保存しない。
+    // Ignore Enter during IME composition.
     if (event.isComposing) return;
     event.preventDefault();
     saveEl.click();

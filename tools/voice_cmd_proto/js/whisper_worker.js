@@ -1,5 +1,4 @@
-// Web Worker running @huggingface/transformers Whisper strictly from local offline assets.
-// Zero external network requests: allowRemoteModels=false and wasmPaths pinned to ../assets/ort/.
+// Web Worker for offline Whisper via @huggingface/transformers (no remote requests).
 
 let pipelineFn = null;
 let transcriber = null;

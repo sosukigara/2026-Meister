@@ -144,7 +144,7 @@ bool RknnYolo::QueryShapes()
   input_buffer_.resize(static_cast<size_t>(input_size_) * input_size_ * 3);
 
 #ifdef HAVE_RKNN_MEM_SYNC
-  // RK3588 NPU 向け DMA ゼロコピー入力（librknnrt 2.x の rknn_mem_sync 対応環境のみ有効）。
+  // DMA zero-copy input via rknn_mem_sync (librknnrt 2.x).
   attr.type = RKNN_TENSOR_UINT8;
   attr.fmt = RKNN_TENSOR_NHWC;
   rknn_tensor_mem * mem = rknn_create_mem(*ctx, attr.size_with_stride);
@@ -213,9 +213,7 @@ void RknnYolo::DecodeScale(
   }
   active_cells.clear();
 
-  // Rockchip 9出力モデルの score_sum テンソル (1x1xHxW) があれば、
-  // 全クラス総和が閾値未満の空セルを O(cells) で枝刈りし、該当セルのみクラス走査する。
-  // COCO-80 で約 25〜48 倍、OIV7-601 で 100 倍以上の後処理高速化になる。
+  // Prune empty cells in O(cells) using 9-output score_sum tensor (1x1xHxW) before scanning classes.
   const bool use_score_sum =
     score_sum != nullptr && score_sum_data != nullptr &&
     score_sum->channels == 1 && score_sum->height == grid_h &&

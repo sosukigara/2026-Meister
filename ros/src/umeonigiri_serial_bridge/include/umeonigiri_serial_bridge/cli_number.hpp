@@ -11,12 +11,7 @@
 
 namespace umeonigiri_serial_bridge {
 
-/// std::stoi / std::stod は例外を投げる。main の外へ抜けると std::terminate に
-/// なり、"terminate called after throwing ... what(): stod" だけを残して core を
-/// 吐く（実測）。利用者には何が悪いのか分からないので、ここで受けて終了する。
-///
-/// 有限値だけを受けるのは、NaN / 無限大がそのまま周期計算に入ると
-/// 測定が無意味な値になるため。
+/// Exit with code 2 on non-numeric or non-finite CLI arguments instead of throwing.
 inline void ExitOnBadNumber(const char* name, const char* text) {
   std::fprintf(stderr, "ERROR: %s の値が数値ではありません: %s\n", name, text);
   std::exit(2);

@@ -1,19 +1,12 @@
 #!/usr/bin/env python3
-"""ros/config/meister_robot.yaml から C++ ヘッダを生成する。
+"""Generate C++ header from ros/config/meister_robot.yaml.
 
-生成するものは **Arduino 非依存の constexpr 値だけ**。Arduino の呼び出し
-（Serial.begin など）は生成せず、手書きの HAL に残す。生成ヘッダが
-Arduino に依存すると `pio test -e native` や `g++ -fsyntax-only` の
-単体検査ができなくなるため。
+Emits only Arduino-independent constexpr values so `pio test -e native` and
+`g++ -fsyntax-only` work without Arduino headers.
 
-Python モジュールは生成しない。PC 側の ROS ノードは 2026-10-05 に
-C++ へ移行し、`firmware/main_board/include/hal/generated_config.h` と
-`firmware/main_board/include/meister_protocol.h` を直接インクルードするようになった。
-以前ここへ出力していた `generated_config.py` は import 箇所が 1 つもなかった。
-
-使い方:
-    python3 tools/gen_config.py           # 生成する
-    python3 tools/gen_config.py --check   # 生成して差分を見るだけ（CI 用）
+Usage:
+    python3 tools/gen_config.py
+    python3 tools/gen_config.py --check
 """
 from __future__ import annotations
 

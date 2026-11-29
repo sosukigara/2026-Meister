@@ -12,7 +12,7 @@ namespace {
 
 constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
 
-/// 0.5 の丸めを Python の round() と揃える（偶数丸め）。
+/// Round half-to-even to match Python round().
 int RoundHalfToEven(double v) {
   return static_cast<int>(std::nearbyint(v));
 }
@@ -75,7 +75,7 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
   const double half_l = 0.5 * std::max(kin.wheelbase_m, 1e-3);
   const double half_w = 0.5 * std::max(kin.track_width_m, 0.0);
 
-  // 順序: [0]FL, [1]FR, [2]ML(固定), [3]MR(固定), [4]RL, [5]RR
+  // Order: [0]FL, [1]FR, [2]ML(fixed), [3]MR(fixed), [4]RL, [5]RR
   const std::array<WheelGeom, 6> wheels = {{
       {+half_l, +half_w, true},
       {+half_l, -half_w, true},
@@ -85,7 +85,7 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
       {-half_l, -half_w, true},
   }};
 
-  // ほぼ停止時の旋回要求: 駆動 0、前後 4 輪を逆位相最大舵角へ予角する
+  // Stationary turn request: zero drive, pre-steer 4WS wheels to counter-phase max
   if (std::fabs(vx) < kEpsilonVx) {
     if (std::fabs(wz) > 1e-6) {
       const int sign = wz > 0.0 ? 1 : -1;
@@ -104,7 +104,7 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
     return out;
   }
 
-  // 直進（曲率ほぼゼロ）: 全輪 0 度・等速
+  // Straight motion
   if (std::fabs(wz) < 1e-6) {
     int vel = RoundHalfToEven(vx / kin.max_linear_vel_mps * 1000.0);
     vel = std::clamp<int>(vel, meister::proto::kMinVelocity, meister::proto::kMaxVelocity);
@@ -115,8 +115,7 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
     return out;
   }
 
-  // 瞬間旋回中心 ICR = (0, R), R = vx / wz
-  // ICR が車体トレッド内に入ると内輪が反転するため最小旋回半径でガードする。
+  // ICR = (0, R), R = vx / wz; clamp |R| outside track width to prevent inner wheel reversal
   double R = vx / wz;
   const double min_r = half_w + 0.05;
   if (std::fabs(R) < min_r) {
@@ -128,10 +127,9 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
 
   for (std::size_t i = 0; i < 6; ++i) {
     const double dx = wheels[i].x;
-    const double dy = R - wheels[i].y;  // ICR から車輪までの横距離（符号付き）
+    const double dy = R - wheels[i].y;  // Signed lateral distance from ICR to wheel
 
-    // 前輪 (dx > 0) と後輪 (dx < 0) で自動的に逆位相・内外輪差（アッカーマン角）になる。
-    // std::atan(dx / dy) は前進・後退・左右旋回すべてで [-90, +90] 度に連続収束する。
+    // Front (dx > 0) and rear (dx < 0) naturally steer counter-phase with Ackermann geometry
     if (wheels[i].steerable && i < kSteerChannels) {
       const double delta_rad = std::atan(dx / dy);
       int tenths = RoundHalfToEven(delta_rad * kRadToDeg * 10.0);
@@ -142,13 +140,13 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
       out.steering_tenths[i] = static_cast<int16_t>(tenths);
     }
 
-    // 厳密転がり速度: v_i = vx * hypot(dx, dy) / |R|
+    // Exact rolling speed: v_i = vx * hypot(dx, dy) / |R|
     const double v_i = vx * (std::hypot(dx, dy) / std::fabs(R));
     wheel_v[i] = v_i;
     peak_v = std::max(peak_v, std::fabs(v_i));
   }
 
-  // いずれかの外輪が上限を超える場合、全 6 輪を等比スケールして旋回曲率を維持する
+  // Uniformly scale all 6 wheel speeds if outer wheel exceeds max_linear_vel_mps
   const double scale = (peak_v > kin.max_linear_vel_mps)
                            ? (kin.max_linear_vel_mps / peak_v)
                            : 1.0;

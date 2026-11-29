@@ -45,7 +45,7 @@ def main(argv=None):
                         help="ゴール間の待ち時間 [s]")
     args = parser.parse_args(argv)
     base = args.base.rstrip("/")
-    # 既定 GOALS は 2 要素、--goals ファイルは 2 または 3 要素なのでここで揃える。
+    # Normalize 2-tuple (x, y) and 3-tuple (x, y, yaw) goals.
     goals = [(goal[0], goal[1], 0.0) for goal in GOALS]
     if args.goals:
         with open(args.goals, encoding="utf-8") as handle:
@@ -98,8 +98,7 @@ def main(argv=None):
 
     ok = sum(1 for r in results if r["state"] == "succeeded")
     errs = [r["err_m"] for r in results if r["err_m"] is not None]
-    # 姿勢が 1 度も取れないと errs は空になる。max([]) と 0 除算で落ちると、
-    # 走らせた全部の結果を書く前に落ちて JSON が残らない。
+    # Guard against empty errs when no pose was sampled so JSON output is still written.
     summary = "err 不明 (姿勢が一度も取れませんでした)"
     if errs:
         summary = f"err max {max(errs):.3f} m  mean {sum(errs) / len(errs):.3f} m"
@@ -110,5 +109,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    # 以前は常に 0 で終わっていたため、失敗しても呼び出し側から見えなかった。
     sys.exit(main())

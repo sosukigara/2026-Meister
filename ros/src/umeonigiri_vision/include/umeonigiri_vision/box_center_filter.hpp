@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-// 80x60 では DFL の量子化で中心が数 px 揺れる。揺れだけを抑えるため、
-// 既存 TargetSelector の α-β と同じ発想を全検出へ適用する。
+// EMA center filter to damp multi-pixel DFL quantization jitter at low resolution (e.g. 80x60).
 #ifndef MEISTER_VISION_BOX_CENTER_FILTER_HPP_
 #define MEISTER_VISION_BOX_CENTER_FILTER_HPP_
 
@@ -24,7 +23,7 @@ class BoxCenterFilter {
   explicit BoxCenterFilter(double alpha = 0.25, double max_jump_px = 12.0)
       : alpha_(std::clamp(alpha, 0.05, 1.0)), max_jump_px_(max_jump_px) {}
 
-  /// 同じクラスの直前中心が近ければ EMA、遠ければ今回値でリセットする。
+  // Applies EMA if the previous same-class center is within max_jump_px_; otherwise resets.
   SmoothedBox Update(const SmoothedBox & measured) {
     SmoothedBox result = measured;
     const double cx = (measured.x0 + measured.x1) * 0.5;

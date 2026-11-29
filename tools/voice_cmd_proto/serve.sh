@@ -1,7 +1,6 @@
 #!/bin/bash
-# localhost で簡易HTTPサーバーを起動し、マイク権限 (secure context) と
-# マルチスレッドWASM用ヘッダ (COOP/COEP) を付与して静的配信する。
-# 使い方: ./tools/voice_cmd_proto/serve.sh [port]
+# Serve static files on localhost with COOP/COEP headers for multi-threaded WASM and mic access.
+# Usage: ./tools/voice_cmd_proto/serve.sh [port]
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

@@ -23,8 +23,6 @@ TEST(CliNumber, ParsesValidDoubles) {
 }
 
 TEST(CliNumber, RejectsNonNumeric) {
-  // 以前は std::stoi / std::stod の例外が main を抜けて std::terminate になり、
-  // "terminate called after throwing ... what(): stoi" だけを残して core を吐いた。
   EXPECT_EXIT(ParseIntArgument("abc", "--baud"), ::testing::ExitedWithCode(2), "");
   EXPECT_EXIT(ParseDoubleArgument("abc", "--timeout"), ::testing::ExitedWithCode(2), "");
 }
@@ -35,7 +33,6 @@ TEST(CliNumber, RejectsTrailingGarbage) {
 }
 
 TEST(CliNumber, RejectsNonFinite) {
-  // std::stod は "nan" / "inf" を通す。周期計算にそのまま入ると測定値が壊れる。
   EXPECT_EXIT(ParseDoubleArgument("nan", "--expect-hz"), ::testing::ExitedWithCode(2), "");
   EXPECT_EXIT(ParseDoubleArgument("inf", "--expect-hz"), ::testing::ExitedWithCode(2), "");
   EXPECT_EXIT(ParseDoubleArgument("1e999", "--expect-hz"), ::testing::ExitedWithCode(2), "");

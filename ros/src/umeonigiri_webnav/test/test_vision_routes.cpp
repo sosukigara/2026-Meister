@@ -1,9 +1,4 @@
 // SPDX-License-Identifier: MIT
-/// 認識モニターの経路のテスト。実サーバーを ephemeral port で立て、実クライアントで
-/// 流す (test_http_app.cpp と同じ流儀)。
-///
-/// 経路は RegisterRoutes 経由で登録する。視覚の経路は /.* の静的配信より前に
-/// 登録する必要があり、順序を間違えると 404 になる。ここで実地に確かめる。
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -26,13 +21,12 @@ namespace {
 
 using json = nlohmann::json;
 
-/// 認識画像だけを差し替えられる stub。地図と航行は空で足りる。
 class StubVisionSource : public VisionSource {
  public:
   json Status() override { return status_; }
   std::optional<VisionFrame> Latest(long after_seq, double) override {
     if (!has_frame_ || after_seq >= seq_) {
-      // 実装は 1 秒待つ。stub が即座に返すと httplib の応答ループが空転する。
+      // Brief sleep avoids spinning httplib's chunked loop.
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
       return std::nullopt;
     }
@@ -91,7 +85,6 @@ Reply ToReply(const httplib::Result& result) {
   return Reply{result->status, result->body, result->headers};
 }
 
-/// この test の関心は認識の経路なので、モード系は何もしない。
 class StubModeSink : public ModeSink {
  public:
   std::string Mode() override { return "mapping"; }
@@ -128,7 +121,6 @@ class HttpServer {
   Reply Post(const std::string& path, const std::string& body) {
     return ToReply(client_->Post(path, body, "application/json"));
   }
-  /// ストリームは終わらないので、必要なバイトが来た時点で受信を打ち切る。
   std::string ReadStreamUntil(const std::string& path, const std::string& needle) {
     std::string received;
     client_->Get(path, [&received, &needle](const char* data, std::size_t length) {
@@ -172,7 +164,6 @@ TEST(VisionRoutesFrame, ServesJpegWithNoStore) {
 
   ASSERT_EQ(reply.status, 200);
   EXPECT_EQ(reply.Header("Content-Type"), "image/jpeg");
-  // 1 枚ごとに別の絵なので保存させない。
   EXPECT_EQ(reply.Header("Cache-Control"), "no-store");
   EXPECT_EQ(reply.body, jpeg);
 }
@@ -204,7 +195,7 @@ TEST(VisionRoutesToggle, RejectsNonBoolean) {
 
   EXPECT_EQ(reply.status, 400);
   EXPECT_TRUE(json::parse(reply.body).contains("error"));
-  EXPECT_TRUE(server.vision().enabled());  // 触らない
+  EXPECT_TRUE(server.vision().enabled());
 }
 
 TEST(VisionRoutesToggle, RejectsEmptyBody) {

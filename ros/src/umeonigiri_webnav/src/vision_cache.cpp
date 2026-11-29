@@ -44,7 +44,7 @@ bool ToBgrOwned(const sensor_msgs::msg::Image& msg, cv::Mat& bgr) {
   const cv::Mat view(static_cast<int>(msg.height), static_cast<int>(msg.width), type,
                      const_cast<unsigned char*>(msg.data.data()), msg.step);
   if (msg.encoding == "bgr8") {
-    // msg の寿命が尽きても安全に遅延 JPEG エンコードできるよう独立バッファへコピーする
+    // Clone bgr8 so lazy JPEG encoding remains safe after msg is freed.
     bgr = view.clone();
   } else if (msg.encoding == "rgb8") {
     cv::cvtColor(view, bgr, cv::COLOR_RGB2BGR);
@@ -184,7 +184,7 @@ std::optional<VisionFrame> VisionCache::Latest(long after_seq, double timeout_s)
     if (jpeg_seq_ == seq_) {
       return VisionFrame{seq_, jpeg_};
     }
-    // 参照カウント共有のままロック外で JPEG エンコードし、受信スレッドを止めない
+    // Encode outside mutex_ using cv::Mat refcounting so image callbacks are not blocked.
     bgr_to_encode = latest_bgr_;
     target_seq = seq_;
   }

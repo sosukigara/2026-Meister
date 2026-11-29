@@ -121,7 +121,7 @@ ParseResult ParseFrame(const uint8_t* data, size_t len, Frame* out) {
   if (payloadSize == 0) {
     return ParseResult::kUnknownType;
   }
-  const size_t frameSize = FrameSize(type);  // = 2 + payloadSize + 1
+  const size_t frameSize = FrameSize(type);
   if (len < frameSize) {
     return ParseResult::kNeedMore;
   }

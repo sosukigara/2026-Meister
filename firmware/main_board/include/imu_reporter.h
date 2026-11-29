@@ -1,20 +1,16 @@
-// Feedback（FB_STATE）とは別クラスにする。周期（20Hz）と失敗時の振る舞いが違うため。
 #pragma once
 
 #include <stdint.h>
 
 namespace meister {
 
+// Separate from Feedback because IMU runs at 20 Hz and suppresses frames on I2C failure.
 class ImuReporter {
  public:
-  /// MSTE_ENABLE_IMU=0 なら何もしない。BNO055 の reset 待ちで最大 ~700ms 止まる。
+  // Blocks up to ~700 ms for BNO055 reset when MSTE_ENABLE_IMU=1.
   void begin();
 
-  /// 周期が過ぎていれば BNO055 を読んで FB_IMU を 1 フレーム送る。
-  /// 読取失敗時は送らず ok() が false になる（ゴミを送らない）。
   void tick();
-
-  /// IMU 生存。false の間 main が FB_STATE の sensor ビットを立てる。
   bool ok() const;
 
  private:

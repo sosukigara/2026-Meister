@@ -18,7 +18,6 @@ TEST(AckermannImuOdometryTest, RejectsMagneticYawJumpInDifferentialMode) {
   odom.UpdateTwistCommand(0.20, 0.0, 1.00);
   odom.UpdateImuReport(ImuReport{0, 0x33}, 1.00);
 
-  // 20 ms で 30 度（~26 rad/s）の磁気ジャンプを注入しても yaw は暴走しない
   odom.UpdateImuReport(ImuReport{300, 0x33}, 1.02);
   const auto& st = odom.Step(1.02);
 
@@ -38,7 +37,7 @@ TEST(AckermannImuOdometryTest, PrefersEncoderFeedbackAndFallsBackOnTimeout) {
   odom.UpdateTwistCommand(0.25, 0.0, 1.0);
 
   Feedback fb{};
-  fb.encoders.fill(180);  // 実測 0.18 m/s
+  fb.encoders.fill(180);  // 0.18 m/s
   odom.UpdateWheelFeedback(fb, 1.0);
 
   const auto& st1 = odom.Step(1.1);
@@ -46,7 +45,6 @@ TEST(AckermannImuOdometryTest, PrefersEncoderFeedbackAndFallsBackOnTimeout) {
   EXPECT_NEAR(st1.vx, 0.18, 1e-6);
   EXPECT_NEAR(st1.x, 0.018, 1e-5);
 
-  // エンコーダがタイムアウトしたら指令値にフォールバック
   odom.UpdateTwistCommand(0.25, 0.0, 1.35);
   const auto& st2 = odom.Step(1.4);
   EXPECT_FALSE(st2.using_encoder_feedback);
@@ -65,7 +63,7 @@ TEST(AckermannImuOdometryTest, DifferentialImuFusesSmoothTurnRate) {
   odom.UpdateTwistCommand(0.25, 0.20, 1.00);
   odom.UpdateImuReport(ImuReport{0, 0x33}, 1.00);
 
-  // 0.10 s で 1.15 deg (~0.20 rad/s) 回転
+  // 1.15 deg in 0.10 s (~0.20 rad/s)
   odom.UpdateImuReport(ImuReport{12, 0x33}, 1.10);
   const auto& st = odom.Step(1.10);
 

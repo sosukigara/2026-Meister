@@ -28,10 +28,8 @@ const log = createEventLog({
 });
 const signals = createSignalStrip();
 let busy = false;
-// Nav2 が受け付けられる状態か。準備前に送信ボタンを押させない。
 let navReady = false;
-// 応答が遅いときに interval が要求を積み上げないようにする。古い応答が
-// 新しい値を上書きするのも防げる。
+// Prevent overlapping polls from piling up or overwriting newer state.
 let mapBusy = false;
 let poseBusy = false;
 
@@ -42,17 +40,13 @@ const mapView = createMapView({
   stage: el('map-stage'),
   onCursor: readout.update,
   onPlace: (point, yaw) => {
-    // 航行中に足すと、画面のルートと実際に走っているルートが別物になる。
     if (busy) {
       log.warn('航行中は目的地を追加できません');
       return;
     }
     waypoints.add({ x: point.x, y: point.y, yaw });
-    // 履歴の 1 行は狭い列で折り返さない長さにする。向きは一覧と地図の矢印で読める。
     log.info(`目的地 ${waypoints.count()}: ${position(point.x, point.y)} m`);
   },
-  // 保存地図ナビへ切り替えると AMCL は初期位置を待つ。RViz を開かずに済むよう、
-  // 地図の上で Shift+クリック (ドラッグで向き) した点をそのまま初期位置にする。
   onPose: async (point, yaw) => {
     if (busy) {
       log.warn('航行中は初期位置を設定できません');
@@ -78,7 +72,6 @@ const waypoints = createWaypointPanel({
     mapView.setWaypoints(waypoints.list());
     refreshActions();
   },
-  // 座標の直接入力。地図クリックの代替として、ロボットの現在位置を初期値にする。
   defaults: () => mapView.getRobot(),
   isInside: (x, y) => mapView.contains(x, y),
   onNotice: (text) => log.info(text),
@@ -112,8 +105,6 @@ const vision = createVisionPanel({
   toggleEl: el('btn-vision-toggle'),
   onNotice: (message, kind) => (kind === 'error' ? log.error(message) : log.info(message)),
   onState: (status) => {
-    // 計器は「信用できるか」だけを言い、件数はパネルに任せる。同じ数字を 2 か所に
-    // 出すと、片方だけ古い瞬間に矛盾して見える (実測: 計器 0 件 / パネル 2 件)。
     let note = '受信中';
     let tone = 'ok';
     if (!status.monitor) {
@@ -169,7 +160,6 @@ const nav = createNavStatus({
       navReady = ready;
       refreshActions();
     }
-    // 巡回中の 1 点を地図とリストで共有する。busy でないときは何も光らせない。
     const current =
       (status.state === 'navigating' || status.state === 'sending') &&
       Number.isInteger(status.current_waypoint)
@@ -190,8 +180,6 @@ function refreshActions() {
   const count = waypoints.count();
   const send = el('btn-send');
   send.disabled = count === 0 || busy || !navReady;
-  // スマホでは計器の注記を隠している。無効の理由が画面に出ないと
-  // 「押せないボタン」に見えるので、ラベル自体で待ち状態を言う。
   send.textContent = navReady ? 'ルート送信' : 'Nav2 待ち';
   send.title = !navReady
     ? 'Nav2 の準備を待っています'
@@ -204,13 +192,11 @@ function refreshActions() {
   const addCoord = el('btn-add-coord');
   addCoord.disabled = busy;
   addCoord.title = busy ? '航行中は目的地を追加できません' : '座標から目的地を追加';
-  // 航行中はリストとモード切替を凍結する。地図の追加は onPlace で止める。
   waypoints.setLocked(busy);
   mode.setLocked(busy);
 }
 
 async function loadMap() {
-  // 見えていない画面のために地図を運ばない。遅い応答が重ならないように 1 本に絞る。
   if (document.hidden || mapBusy) return;
   mapBusy = true;
   try {
@@ -220,7 +206,7 @@ async function loadMap() {
       el('map-empty').hidden = false;
       return;
     }
-    // 地図の縦横比を CSS に渡す。横長の地図で高さを余らせないための 1 点。
+    // Sync map aspect ratio to CSS.
     document.documentElement.style.setProperty('--map-aspect', (meta.width / meta.height).toFixed(4));
     mapView.setMapMeta(meta);
     el('map-empty').hidden = true;
@@ -235,9 +221,7 @@ async function loadMap() {
     const image = new Image();
     image.onload = () => mapView.setImage(image);
     image.onerror = () => log.warn('地図画像を読み込めませんでした');
-    // クエリを付けると URL が毎回変わり、ETag の条件付きリクエストが成立しない。
-    // サーバーは毎回 ETag と no-cache を返すので、地図が変わっていなければ
-    // ブラウザは 304 を受け取り、本文は転送されない。
+    // Omit cache-busting query params so ETag / 304 works.
     image.src = meta.image_url;
   } catch (error) {
     signals.setMap({ value: '—', note: '未接続', tone: 'bad' });
@@ -285,7 +269,6 @@ async function cancelTour() {
   }
 }
 
-/// 全消去は取り消せるようにする。10 地点のルートを 1 クリックで失わせない。
 function clearRoute() {
   if (busy || waypoints.count() === 0) return;
   const snapshot = waypoints.list();
@@ -304,7 +287,6 @@ function clearRoute() {
   });
 }
 
-/// 1 つ戻す。ボタンと Z キーの両方から呼ぶ。
 function undoLast() {
   if (busy || waypoints.count() === 0) return;
   waypoints.undo();
@@ -324,7 +306,6 @@ el('btn-clear-trail').addEventListener('click', () => {
   log.info('軌跡を消しました');
 });
 
-// タッチで地図をずらすモード。マウスでは右/Alt ドラッグがあるのでボタンは隠す。
 let panMode = false;
 const panButton = el('btn-pan');
 panButton.addEventListener('click', () => {
@@ -374,17 +355,10 @@ refreshActions();
 waypoints.render();
 log.info('画面を初期化しました');
 refreshAll();
-// 位置と航行状態は 10 Hz。サーバ側は /tf (20〜50 Hz) から姿勢を合成して
-// キャッシュしているだけなので、ポーリングを上げれば素直に追従する。
-// 各 poll は busy フラグで多重要求を防ぐので、応答が遅いときは自然に間引かれる。
 const POSE_PERIOD_MS = 100;
 const STATUS_PERIOD_MS = 100;
-// 認識は検出一覧の JSON を組み立てる分だけ重い。MJPEG 自体はカメラレートで
-// 流れているので、数値の更新は 2 Hz で足りる。
 const VISION_PERIOD_MS = 500;
-// /map は SLAM が 1 Hz で配る。2 秒に 1 回引けばその 1 枚を取りこぼさない。
-// 変わっていないときは ETag 一致で 304（本文なし）なので、通信も PNG 生成も
-// 走らない。地図生成中に地図が育つのが見えるようになる。
+// 0.5 Hz map poll; unchanged maps hit 304 via ETag.
 const MAP_PERIOD_MS = 2000;
 setInterval(loadMap, MAP_PERIOD_MS);
 setInterval(pollPose, POSE_PERIOD_MS);
@@ -401,6 +375,5 @@ setInterval(() => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
-  // 隠れている間は取得を止めている。戻った瞬間に古い表示を更新する。
   refreshAll();
 });

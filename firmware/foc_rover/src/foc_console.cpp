@@ -37,9 +37,7 @@ void FocConsole::poll() {
 }
 
 void FocConsole::stopBoth(bool clear_fault) {
-  // Disarm before any blocking call (calibrate/initFOC takes seconds). An armed guard
-  // would drop the shared ENABLE mid-alignment and can leave a bogus zero_electric_angle
-  // that still returns success.
+  // Disarm before blocking calibration/initFOC so the guard doesn't drop ENABLE mid-align.
   guard_.disarm();
   if (clear_fault) {
     drive0_.clearFault();
@@ -57,10 +55,7 @@ bool FocConsole::prepareMotion(uint8_t ch) {
     return false;
   }
   if (other.enabled()) {
-    // M0/M1 share ENABLE, and stop() drives that pin low. Stopping the sibling while
-    // leaving the selected channel "enabled" would silently cut the selected channel's
-    // gate; the next deadman resend would then skip enable() and the motor would stop.
-    // Stop both so the selected command re-enables from a known-off state.
+    // M0/M1 share ENABLE; stop both so the active command re-enables from a known-off state.
     stopBoth(false);
   }
   return true;
@@ -82,7 +77,6 @@ void FocConsole::dispatch(const foc::Request& req) {
       Serial.println(F("#STOP both"));
       return;
     case foc::Command::kCalibrate:
-      // calibrate() reports its own CAL_OK / CAL_FAIL, so nothing is printed here.
       stopBoth(false);
       drive(selected_).calibrate();
       return;
@@ -128,8 +122,6 @@ void FocConsole::dispatch(const foc::Request& req) {
       ok = drive(selected_).setAlignVoltage(req.arg);
       break;
     case foc::Command::kSetPolePairs:
-      // Range-check the float before the int cast: finite 1e10 is integral but outside
-      // int range, and casting it would be undefined behavior.
       if (!foc::validPolePairsArg(req.arg)) {
         Serial.println(F("#ERR P needs an integer 1-50"));
         return;
@@ -164,9 +156,7 @@ void FocConsole::dispatch(const foc::Request& req) {
       break;
   }
 
-  // ready_ is false whenever the closed loop is gated (no encoder, no P, or no C), so the
-  // generic line must only cover commands that actually need it. Open-loop commands report
-  // their own reason and would get misleading noise here.
+  // Only emit the generic gated error for closed-loop commands; open-loop prints its own.
   const bool needs_closed_loop =
       req.cmd == foc::Command::kTorque || req.cmd == foc::Command::kVelocity ||
       req.cmd == foc::Command::kAngle || req.cmd == foc::Command::kSetAlignVoltage ||
@@ -179,8 +169,6 @@ void FocConsole::dispatch(const foc::Request& req) {
 }
 
 void FocConsole::printHelp() {
-  // Help is one-shot output: every line starts with '#' so a CSV reader never sees a bare
-  // line with commas.
   Serial.println(F("#HELP M <0|1>   select channel (0 = M0/left, 1 = M1/right)"));
   Serial.println(F("#HELP C         recalibrate selected channel (needs AS5600; P=20 preset)"));
   Serial.println(F("#HELP L <amps>  closed-loop current limit, 0.1-4.0, default 3.0"));
@@ -238,8 +226,7 @@ void FocConsole::serviceTelemetry() {
 
   const uint32_t now = millis();
 
-  // While an open loop runs, expose the measured phase current at 2 Hz. There is no active
-  // current limit in open loop, so this is how the operator watches the winding draw.
+  // 2 Hz phase current monitor during open-loop runs (no active current limit).
   if (static_cast<int32_t>(now - next_iol_ms_) >= 0) {
     next_iol_ms_ = now + 500;
     if (drive0_.openLoopActive() && drive0_.enabled()) {

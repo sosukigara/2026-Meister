@@ -1,5 +1,3 @@
-// Japanese NLU dictionaries: ASR misrecognition fixes, kana/kanji numerals, and intent patterns.
-
 export const KANJI_DIGITS = Object.freeze({
   〇: 0, 零: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
 });
@@ -8,7 +6,7 @@ export const KANJI_SMALL_UNITS = Object.freeze({
   十: 10, 百: 100, 千: 1000,
 });
 
-// Kana-to-digit/unit tokens ordered longest-first for greedy kana numeral parsing.
+// Ordered longest-first for greedy kana numeral parsing.
 export const KANA_NUM_TOKENS = Object.freeze([
   ['きゅうひゃく', 900], ['はっぴゃく', 800], ['ななひゃく', 700], ['ろっぴゃく', 600],
   ['ごひゃく', 500], ['よんひゃく', 400], ['さんびゃく', 300], ['にひゃく', 200], ['ひゃく', 100],
@@ -60,7 +58,6 @@ export const ASR_REPLACEMENTS = Object.freeze([
   [/ど(?=\b|$|回|曲|旋)/g, '度'],
 ]);
 
-// Conversational fillers stripped after safety-stop check so "ちょっと待って" still triggers stop.
 export const FILLER_PATTERNS = Object.freeze([
   /^(?:えーと|えっと|あのー|あの|そのー|うーん|ロボット(?:さん)?|ねえ|おい)[、,。.\s]*/g,
   /(?:お願い(?:します|いたします)?|してください|してくれ|ください|なさい|ね|よ)[。.!！?？]*$/g,

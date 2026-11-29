@@ -10,12 +10,11 @@ namespace meister {
 namespace hal {
 namespace ledc {
 
-// attach した数と失敗した数。失敗を黙って流さないために数える。
 uint16_t attached = 0;
 uint16_t failed = 0;
 
 #if ESP_ARDUINO_VERSION_MAJOR < 3
-int8_t sChannelOfPin[40];  // pin → LEDC チャネル（-1 = 未使用）
+int8_t sChannelOfPin[40];  // -1 = unattached
 uint8_t sNextChannel = 0;
 #endif
 
@@ -35,7 +34,6 @@ bool attach(uint8_t pin, uint32_t freq, uint8_t resolutionBits) {
   if (ok) {
     ++attached;
   } else {
-    // ここで黙って返ると、そのピンのサーボ/モータだけが動かないまま気づけない。
     ++failed;
     MSTE_LOG("[ledc] attach FAILED pin=%u freq=%u\n", pin, freq);
   }

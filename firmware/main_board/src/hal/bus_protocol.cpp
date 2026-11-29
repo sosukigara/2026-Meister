@@ -1,6 +1,3 @@
-// 出典: Feetech 公式 Python SDK `feetech-servo-sdk` 1.0.0
-//       scservo_def.py / protocol_packet_handler.py
-// チェックサムは XOR ではなく bit 否定の単純和。
 #include "hal/bus_protocol.h"
 
 #include <string.h>
@@ -11,12 +8,10 @@ namespace meister {
 namespace bus {
 namespace {
 
-/// 応答として現れてよい ID（一斉送信の 0xFE は応答しない）
 bool IsValidId(uint8_t id) {
   return id >= feetech::kIdMin && id <= feetech::kIdMax;
 }
 
-/// 1 フレームの総バイト数（length フィールドが不正なときは 0）
 size_t PacketSize(const uint8_t* buf) {
   const size_t size =
       static_cast<size_t>(buf[feetech::kOffsetLength]) +
@@ -27,7 +22,6 @@ size_t PacketSize(const uint8_t* buf) {
   return size;
 }
 
-/// length フィールド = instruction(1) + parameters + checksum(1)
 size_t Finalize(uint8_t* buf, uint8_t id, uint8_t length, size_t total) {
   buf[0] = feetech::kHeader0;
   buf[1] = feetech::kHeader1;
@@ -38,11 +32,11 @@ size_t Finalize(uint8_t* buf, uint8_t id, uint8_t length, size_t total) {
   return total;
 }
 
-/// length フィールド = instruction(1) + parameters + checksum(1)
+// length field = instruction(1) + params + checksum(1)
 constexpr size_t kLengthFieldOverhead = 2;
 
-constexpr uint8_t kSyncWriteDataLen = 2;   ///< SYNC_WRITE の 1 要素のバイト数
-constexpr size_t kSyncWriteEntrySize = 3;  ///< id + 下位 + 上位
+constexpr uint8_t kSyncWriteDataLen = 2;
+constexpr size_t kSyncWriteEntrySize = 3;  // id + low + high
 
 }  // namespace
 
@@ -93,7 +87,6 @@ size_t BuildPing(uint8_t* buf, size_t cap, uint8_t id) {
 
 size_t BuildRead(uint8_t* buf, size_t cap, uint8_t id,
                  uint8_t address, uint8_t length) {
-  // READ のパラメータは address + length（WRITE と違い length バイトがある）
   const size_t total = feetech::kLengthFieldSize + kLengthFieldOverhead + 2;
   if (buf == nullptr || !IsValidId(id) || cap < total) {
     return 0;
@@ -107,7 +100,7 @@ size_t BuildRead(uint8_t* buf, size_t cap, uint8_t id,
 size_t BuildWrite(uint8_t* buf, size_t cap, uint8_t id,
                   uint8_t address, const uint8_t* data, uint8_t length,
                   Endianness endianness) {
-  // WRITE には length バイトが無い。パラメータは address + data だけ
+  // WRITE omits the length byte; params are [address, data...].
   const size_t param_size = 1 + static_cast<size_t>(length);
   const size_t total = feetech::kLengthFieldSize + kLengthFieldOverhead + param_size;
   if (buf == nullptr || !IsValidId(id) || cap < total ||
@@ -121,8 +114,6 @@ size_t BuildWrite(uint8_t* buf, size_t cap, uint8_t id,
   buf[feetech::kOffsetParam0] = address;
   if (length > 0) {
     memcpy(&buf[feetech::kOffsetParam0 + 1], data, length);
-    // ビッグエンディ指定時は 16 ビット語ごとにバイトを交換する
-    // （呼び出し側がホスト順に 16 ビット値を持つ場合の変換用）
     if (endianness == Endianness::kBig && (length % 2) == 0) {
       for (size_t i = feetech::kOffsetParam0 + 1; i + 1 < total - 1; i += 2) {
         const uint8_t tmp = buf[i];
@@ -140,7 +131,6 @@ size_t BuildSyncWrite(uint8_t* buf, size_t cap, uint8_t address,
   if (buf == nullptr || ids == nullptr || values == nullptr || count == 0) {
     return 0;
   }
-  // パラメータ = address + data_len + count * (id + 2 バイト)
   const size_t param_size = 2 + count * kSyncWriteEntrySize;
   const size_t total = feetech::kLengthFieldSize + kLengthFieldOverhead + param_size;
   if (total > feetech::kMaxPacketSize) {
@@ -196,7 +186,6 @@ bool ParseStatus(const uint8_t* buf, size_t len, Status* out) {
   out->id = buf[feetech::kOffsetId];
   out->error = buf[feetech::kOffsetCmd];
   out->data_length = static_cast<uint8_t>(size - feetech::kOffsetParam0 - 1);
-  // データ 0 バイトの応答は data を指さない
   out->data = (out->data_length > 0) ? (buf + feetech::kOffsetParam0) : nullptr;
   return true;
 }
@@ -225,13 +214,11 @@ void StatusParser::feed(const uint8_t* data, size_t len) {
     return;
   }
   if (len >= kCapacity) {
-    // 追加では収まらないので最新 kCapacity バイトだけ残す
     memcpy(buffer_, data + (len - kCapacity), kCapacity);
     buffer_length_ = kCapacity;
     return;
   }
   if (buffer_length_ + len > kCapacity) {
-    // 容量超過。先頭から捨てる
     const size_t drop = buffer_length_ + len - kCapacity;
     memmove(buffer_, buffer_ + drop, buffer_length_ - drop);
     buffer_length_ -= drop;
@@ -254,7 +241,7 @@ size_t StatusParser::drain(Status* out, size_t max_items) {
       ++head;
     }
     if (head + 1 >= buffer_length_) {
-      // フレームの頭がない。末尾が 0xFF なら次の feed と繋がりうるので残す
+      // Keep a trailing 0xFF in case it begins the next frame.
       if (buffer_length_ > 0 &&
           buffer_[buffer_length_ - 1] == feetech::kHeader0) {
         pos = buffer_length_ - 1;
@@ -263,21 +250,19 @@ size_t StatusParser::drain(Status* out, size_t max_items) {
       }
       break;
     }
-    // 間にあったノイズを捨ててヘッダへジャンプする（ノイズ自体は数えない）
     pos = head;
 
     if (buffer_length_ - pos < feetech::kMinPacketSize) {
-      break;  // 短すぎ。保持して次の feed を待つ
+      break;
     }
     const size_t size = PacketSize(&buffer_[pos]);
     if (size == 0) {
-      // length が範囲外 → 破棄したフレーム候補として数える
       ++dropped_;
       ++pos;
       continue;
     }
     if (buffer_length_ - pos < size) {
-      break;  // 未達。保持して次の feed を待つ
+      break;
     }
     Status status;
     if (!ParseStatus(&buffer_[pos], size, &status)) {
@@ -285,7 +270,6 @@ size_t StatusParser::drain(Status* out, size_t max_items) {
       pos += size;
       continue;
     }
-    // Status::data は内部バッファを指す。呼び出し側でコピーすること
     out[count++] = status;
     pos += size;
   }
@@ -297,7 +281,7 @@ size_t StatusParser::drain(Status* out, size_t max_items) {
 }
 
 void StatusParser::clear() {
-  buffer_length_ = 0;  // dropped_ は健全性の記録なので残す
+  buffer_length_ = 0;  // preserve dropped_ counter
 }
 
 }  // namespace bus

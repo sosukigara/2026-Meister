@@ -27,14 +27,14 @@ def test_iou_and_evaluation_are_independent_of_model_output():
     assert result["false_positive_count"] == 0
     wrong = helper.evaluate([dict(a, class_id=1, score=0.9)], gt, ["person", "bus"])
     assert wrong["class_accuracy"] == 0.0
-    assert wrong["matched_count"] == 1  # IoU だけ独立に見る
+    assert wrong["matched_count"] == 1
 
 
 def test_static_accuracy_evidence_declares_known_object_regression():
     helper = load(REPO / "docs" / "perf" / "measure_static_accuracy.py", "static_accuracy")
     assert "Known-object regression" in helper.GROUND_TRUTH or \
         "KNOWN-OBJECT REGRESSION" in helper.__doc__
-    assert len(helper.GROUND_TRUTH["bus.jpg"]) >= 2  # person と bus
+    assert len(helper.GROUND_TRUTH["bus.jpg"]) >= 2
     assert {gt[0] for gt in helper.GROUND_TRUTH["bus.jpg"]} >= {"person", "bus"}
 
 
@@ -95,6 +95,6 @@ def test_nav_override_is_scoped_and_does_not_change_default_params():
     stable = (PKG / "launch" / "stable_drive_vision.launch.py").read_text(encoding="utf-8")
     assert "stable_drive_nav_overlay.yaml" in stable
     assert "nav_overlay" in stable
-    assert "use_smoother_path" in stable  # controller 出力を smoother へ回す
+    assert "use_smoother_path" in stable
     assert "'use_smoother_path', default_value='false'" in (
         (PKG / "launch" / "navigation.launch.py").read_text(encoding="utf-8"))

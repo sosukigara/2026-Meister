@@ -14,7 +14,6 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
-// toRgbBitmap は同パッケージ (ImageUtil.kt) の拡張関数。
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import com.meister.vision.databinding.ActivityMainBinding
@@ -24,25 +23,22 @@ import java.util.concurrent.TimeUnit
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        // ADB 取得用タグ。`adb logcat -d MeisterVision:I *:S` で抜く。
         const val LOG_TAG = "MeisterVision"
-        // HUD 要約ログの間隔。1Hz で十分かつ安い。
         const val LOG_INTERVAL_NS = 1_000_000_000L
-        // 前処理は letterbox 320 用。フル解像度で受けると縮小が無駄に重い。
+        // Avoid full-res YUV->JPEG->Bitmap overhead before 320x320 letterbox.
         const val ANALYSIS_WIDTH = 640
         const val ANALYSIS_HEIGHT = 480
     }
 
     private lateinit var binding: ActivityMainBinding
-    // 準備できるまで null。その間 analyze はフレームを捨てる (プレビューは動く)。
+    // Null until init finishes; analyze drops frames while preview stays live.
     @Volatile private var detector: Detector? = null
-    // どれが動いているか (YOLO/FAKE) と fallback 理由。謎検出の切り分け用。
     private var detectorStatus = "loading..."
     private var lensFacing = CameraSelector.LENS_FACING_BACK
     private val counter = FpsCounter()
     private val cpu = CpuMonitor()
     private val analysisExecutor = Executors.newSingleThreadExecutor()
-    // 幻の person 報告があるため端末既定は 0.5 に上げた (PC 側は 0.25 のまま)。スライダーで変えられる。
+    // Raised default threshold to 0.5 on device (PC uses 0.25) to suppress phantom person detections.
     @Volatile private var threshold = 0.5f
     private var lastLogNs = 0L
     @Volatile private var lastCpu = Float.NaN
@@ -60,7 +56,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         binding.hudDet.text = detectorStatus
-        // 重い初期化+疎通確認は裏でやる。表でやると低端末で ANR になる。
+        // Run heavy model init off the main thread to avoid ANR on low-end devices.
         analysisExecutor.execute { initDetector() }
 
         binding.thresholdBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -112,7 +108,6 @@ class MainActivity : AppCompatActivity() {
                 it.setSurfaceProvider(binding.previewView.surfaceProvider)
             }
             val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
-            // 最新フレーム優先で捨てる。溜めると遅延が発散する。
             val analysis = ImageAnalysis.Builder()
                 .setResolutionSelector(
                     ResolutionSelector.Builder().setResolutionStrategy(
@@ -126,23 +121,19 @@ class MainActivity : AppCompatActivity() {
                 .build()
                 .also { it.setAnalyzer(analysisExecutor, ::analyze) }
             provider.unbindAll()
-            // フロントカメラのプレビューは左右反転するので枠も反転させる。
             binding.overlay.setMirror(lensFacing == CameraSelector.LENS_FACING_FRONT)
             provider.bindToLifecycle(this, selector, preview, analysis)
         }, ContextCompat.getMainExecutor(this))
     }
 
     private fun analyze(image: ImageProxy) {
-        // 受信→推論完了の端to端。
         val t0 = System.nanoTime()
         try {
-            // 準備前は捨てる。Detector が null のまま推論はしない。
             val active = detector ?: return
             val tJpeg0 = System.nanoTime()
             val bitmap = image.toRgbBitmap()
             val tJpeg = (System.nanoTime() - tJpeg0) / 1_000_000
             try {
-                // letterbox は Detector 側 (YoloDetector) がやる。ここでは縮小しない。
                 val results = active.detect(bitmap, threshold)
                 val ms = (System.nanoTime() - t0) / 1_000_000
                 lastLatMs = ms
@@ -150,7 +141,6 @@ class MainActivity : AppCompatActivity() {
                 val yolo = active as? YoloDetector
                 val tPre = yolo?.lastPreMs ?: -1
                 val tInfer = yolo?.lastInferMs ?: -1
-                // ADB デバッグ用に 1Hz で要約を出す。画面 HUD と同じ値。
                 val now = System.nanoTime()
                 if (now - lastLogNs >= LOG_INTERVAL_NS) {
                     lastLogNs = now
@@ -181,12 +171,11 @@ class MainActivity : AppCompatActivity() {
                     binding.hudLat.text = "%d ms lat".format(lastLatMs)
                 }
             } finally {
-                // フレーム毎の Bitmap は必ず捨てる。溜めると 10 分回した時に落ちる。
+                // Recycle per-frame bitmaps explicitly to prevent OOM during long runs.
                 bitmap.recycle()
             }
         } catch (e: Exception) {
-            // 解析失敗は 1 フレーム捨てて継続する。落とさない。
-            // 連続失敗の切り分け用に初回と30回毎だけ出す。
+            // Drop failed frames without crashing; throttle error logs after the first.
             errorCount++
             if (errorCount == 1 || errorCount % 30 == 0) {
                 Log.e(LOG_TAG, "analyze failed x$errorCount", e)
@@ -197,7 +186,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        // 飛行中の analyze が session を触り終わってから閉じる。逆だと native 側で落ちる。
+        // Wait for in-flight analyze() to finish before closing native ORT session.
         analysisExecutor.shutdown()
         try {
             analysisExecutor.awaitTermination(5, TimeUnit.SECONDS)
