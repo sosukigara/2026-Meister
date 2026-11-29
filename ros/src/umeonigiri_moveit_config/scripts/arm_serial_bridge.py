@@ -17,6 +17,24 @@ class ServoAxisMap:
     max_tenths: int = 1800
 
 
+def build_axis_maps(
+    centers_deg: Sequence[float],
+    signs: Sequence[float],
+    min_tenths: Sequence[int],
+    max_tenths: Sequence[int],
+    count: int = 4,
+) -> List[ServoAxisMap]:
+    """Build per-axis ServoAxisMap instances from parameter sequences."""
+    maps: List[ServoAxisMap] = []
+    for idx in range(count):
+        center = float(centers_deg[idx]) if idx < len(centers_deg) else 90.0
+        sign = float(signs[idx]) if idx < len(signs) else 1.0
+        lo = int(min_tenths[idx]) if idx < len(min_tenths) else 0
+        hi = int(max_tenths[idx]) if idx < len(max_tenths) else 1800
+        maps.append(ServoAxisMap(center_deg=center, sign=sign, min_tenths=lo, max_tenths=hi))
+    return maps
+
+
 def rad_to_servo_tenths(rad: float, axis: ServoAxisMap = ServoAxisMap()) -> int:
     """Convert joint angle in radians to clamped 0.1-degree servo units."""
     deg = axis.center_deg + axis.sign * math.degrees(rad)
@@ -82,7 +100,22 @@ def _run_ros_node() -> None:
             ]
             self.gripper_joint = 'virtual_gripper_joint'
             self.rate_hz = float(self.declare_parameter('control_rate_hz', 50.0).value)
-            self.axis_maps = [ServoAxisMap() for _ in range(4)]
+            centers = self.declare_parameter(
+                'servo_center_deg', [90.0, 90.0, 90.0, 90.0]
+            ).value
+            signs = self.declare_parameter(
+                'servo_sign', [1.0, 1.0, 1.0, 1.0]
+            ).value
+            mins = self.declare_parameter(
+                'servo_min_tenths', [0, 0, 0, 0]
+            ).value
+            maxs = self.declare_parameter(
+                'servo_max_tenths', [1800, 1800, 1800, 1800]
+            ).value
+            self.gripper_close_threshold_m = float(
+                self.declare_parameter('gripper_close_threshold_m', 0.015).value
+            )
+            self.axis_maps = build_axis_maps(centers, signs, mins, maxs, count=4)
             self.current_pos = [0.0, 0.0, 0.0, 0.0]
             self.gripper_pos = 0.0
 
@@ -162,7 +195,7 @@ def _run_ros_node() -> None:
 
         def _execute_gripper(self, goal_handle) -> GripperCommand.Result:
             target = float(goal_handle.request.command.position)
-            cmd = gripper_pos_to_cmd(target)
+            cmd = gripper_pos_to_cmd(target, self.gripper_close_threshold_m)
             msg = UInt8()
             msg.data = cmd
             self.grip_pub.publish(msg)

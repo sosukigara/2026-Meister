@@ -1,0 +1,437 @@
+"""Unified Sim/Real launch for vision-guided MoveIt 2 autonomous grasping."""
+
+# Simulation (Gazebo + Vision + MoveIt 2 + RViz):
+#     ros2 launch umeonigiri_moveit_config auto_grasp.launch.py mode:=sim
+#
+# Real robot (Orange Pi 5 Max + ESP32 + USB camera + MoveIt 2):
+#     ros2 launch umeonigiri_moveit_config auto_grasp.launch.py mode:=real
+
+import os
+import platform
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    IncludeLaunchDescription,
+    LogInfo,
+    OpaqueFunction,
+    SetEnvironmentVariable,
+)
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+from moveit_configs_utils import MoveItConfigsBuilder
+
+
+def _resolve_rknn_model(vision_share: str) -> str:
+    """Find the best available RKNN model in umeonigiri_vision/models."""
+    candidates = (
+        'yolo11m-zoo.rknn',
+        'yolov8m-zoo.rknn',
+        'yolo11s-zoo.rknn',
+        'yolov8s-zoo.rknn',
+        'yolov8n-zoo.rknn',
+    )
+    for name in candidates:
+        path = os.path.join(vision_share, 'models', name)
+        if os.path.isfile(path):
+            return path
+    return ''
+
+
+def _build_vision_actions(
+    mode: str,
+    backend: str,
+    camera_device: str,
+    use_sim_time: bool,
+):
+    """Create vision launch/node actions matching sim topic or real camera."""
+    vision_share = get_package_share_directory('umeonigiri_vision')
+    if mode == 'real':
+        return [
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    os.path.join(vision_share, 'launch', 'pc_vision.launch.py')
+                ),
+                launch_arguments={
+                    'backend': backend,
+                    'device': camera_device,
+                    'use_pc_camera': 'true',
+                }.items(),
+            )
+        ]
+
+    # Simulation mode subscribes to Gazebo's /arm_camera/image_raw topic.
+    onnx_actions = [
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(
+                os.path.join(vision_share, 'launch', 'pc_vision.launch.py')
+            ),
+            launch_arguments={
+                'backend': 'onnx',
+                'image_topic': '/arm_camera/image_raw',
+                'use_pc_camera': 'false',
+            }.items(),
+        )
+    ]
+    if backend == 'npu':
+        model = _resolve_rknn_model(vision_share)
+        if model:
+            return [
+                Node(
+                    package='umeonigiri_vision',
+                    executable='yolo_grasp_node',
+                    name='yolo_grasp',
+                    output='screen',
+                    parameters=[
+                        {
+                            'model': model,
+                            'labels': os.path.join(
+                                vision_share, 'config', 'coco_labels.txt'
+                            ),
+                            'device': camera_device,
+                            'image_topic': '/arm_camera/image_raw',
+                            'use_topic_input': True,
+                            'detection_fps': 0.0,
+                            'display_fps': 15.0,
+                            'frame_id': 'arm_camera_link',
+                            'conf': 0.35,
+                            'iou': 0.45,
+                            'use_sim_time': use_sim_time,
+                        }
+                    ],
+                )
+            ]
+        return [
+            LogInfo(
+                msg='[auto_grasp] RKNN model not found; falling back to ONNX.'
+            ),
+            *onnx_actions,
+        ]
+    return onnx_actions
+
+
+def launch_setup(context, *args, **kwargs):
+    """Assemble Gazebo/real hardware, vision, MoveIt 2, and auto_grasp_node."""
+    mode = LaunchConfiguration('mode').perform(context).lower()
+    if mode not in ('sim', 'real'):
+        raise RuntimeError(f'Invalid mode "{mode}": expected "sim" or "real".')
+
+    is_sim = mode == 'sim'
+    with_gazebo = (
+        is_sim
+        and LaunchConfiguration('with_gazebo').perform(context).lower() == 'true'
+    )
+    use_sim_time = with_gazebo
+    use_affinity = (
+        LaunchConfiguration('rk3588_affinity').perform(context).lower() == 'true'
+    )
+    big_prefix = 'taskset -c 4-7' if use_affinity else ''
+    little_prefix = 'taskset -c 0-3' if use_affinity else ''
+
+    moveit_share = get_package_share_directory('umeonigiri_moveit_config')
+    config_dir = os.path.join(moveit_share, 'config')
+    config_override = LaunchConfiguration('config_file').perform(context).strip()
+    profile_yaml = config_override or os.path.join(
+        config_dir,
+        'auto_grasp_sim.yaml' if is_sim else 'auto_grasp_real.yaml',
+    )
+
+    urdf_file = LaunchConfiguration('urdf_file').perform(context)
+    urdf_path = os.path.join(
+        get_package_share_directory('umeonigiri_description'), 'urdf', urdf_file
+    )
+    base_link = LaunchConfiguration('base_link').perform(context)
+
+    moveit_config = (
+        MoveItConfigsBuilder('virtual_arm', package_name='umeonigiri_moveit_config')
+        .robot_description(file_path=urdf_path)
+        .robot_description_semantic(file_path='config/virtual_arm.srdf')
+        .robot_description_kinematics(file_path='config/kinematics.yaml')
+        .joint_limits(file_path='config/joint_limits.yaml')
+        .trajectory_execution(file_path='config/moveit_controllers.yaml')
+        .planning_pipelines(
+            pipelines=['ompl', 'pilz_industrial_motion_planner'],
+            default_planning_pipeline='ompl',
+        )
+        .pilz_cartesian_limits(file_path='config/pilz_cartesian_limits.yaml')
+        .planning_scene_monitor(
+            publish_robot_description=True,
+            publish_robot_description_semantic=True,
+            publish_planning_scene=True,
+            publish_geometry_updates=False,
+            publish_state_updates=True,
+            publish_transforms_updates=False,
+        )
+        .to_moveit_configs()
+    )
+
+    # Isolate arm robot_description topic when Gazebo publishes rover URDF on /robot_description.
+    arm_desc_topic = '/arm_robot_description' if with_gazebo else '/robot_description'
+    arm_desc_remap = (
+        [('robot_description', arm_desc_topic)] if with_gazebo else []
+    )
+
+    actions = [
+        SetEnvironmentVariable('OMP_NUM_THREADS', '2'),
+        SetEnvironmentVariable('OPENBLAS_NUM_THREADS', '2'),
+    ]
+
+    if with_gazebo:
+        autonomy_share = get_package_share_directory('umeonigiri_autonomy')
+        actions.append(
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    os.path.join(
+                        autonomy_share, 'launch', 'robot_state_publisher.launch.py'
+                    )
+                ),
+                launch_arguments={
+                    'sensor_profile': 'lite',
+                    'arm_camera_rate': '20',
+                    'arm_camera_width': '320',
+                    'arm_camera_height': '240',
+                    'base_camera_rate': '1',
+                }.items(),
+            )
+        )
+        actions.append(
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    os.path.join(autonomy_share, 'launch', 'simulation.launch.py')
+                ),
+                launch_arguments={
+                    'world': LaunchConfiguration('world'),
+                    'gui': LaunchConfiguration('gz_gui'),
+                    'physics_step': '0.01',
+                    'vision_target': LaunchConfiguration('vision_target'),
+                }.items(),
+            )
+        )
+
+    if not is_sim:
+        serial_share = get_package_share_directory('umeonigiri_serial_bridge')
+        actions.append(
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    os.path.join(
+                        serial_share,
+                        'launch',
+                        'umeonigiri_serial_bridge.launch.py',
+                    )
+                ),
+                launch_arguments={
+                    'serial_port': LaunchConfiguration('serial_port'),
+                    'baud': LaunchConfiguration('baud'),
+                }.items(),
+            )
+        )
+
+    vision_backend = LaunchConfiguration('vision_backend').perform(context).lower()
+    camera_device = LaunchConfiguration('camera_device').perform(context)
+    actions.extend(
+        _build_vision_actions(mode, vision_backend, camera_device, use_sim_time)
+    )
+
+    actions.append(
+        Node(
+            package='tf2_ros',
+            executable='static_transform_publisher',
+            name='arm_world_tf',
+            prefix=little_prefix,
+            arguments=['0', '0', '0', '0', '0', '0', 'world', base_link],
+            parameters=[{'use_sim_time': use_sim_time}],
+        )
+    )
+
+    actions.append(
+        Node(
+            package='robot_state_publisher',
+            executable='robot_state_publisher',
+            name='arm_robot_state_publisher',
+            prefix=little_prefix,
+            output='screen',
+            remappings=arm_desc_remap,
+            parameters=[
+                moveit_config.robot_description,
+                {'use_sim_time': use_sim_time},
+            ],
+        )
+    )
+
+    move_group_params = moveit_config.to_dict()
+    move_group_params['use_sim_time'] = use_sim_time
+    actions.append(
+        Node(
+            package='moveit_ros_move_group',
+            executable='move_group',
+            prefix=big_prefix,
+            output='screen',
+            remappings=arm_desc_remap,
+            parameters=[move_group_params],
+        )
+    )
+
+    if is_sim:
+        actions.append(
+            Node(
+                package='controller_manager',
+                executable='ros2_control_node',
+                prefix=little_prefix,
+                parameters=[
+                    os.path.join(config_dir, 'ros2_controllers.yaml'),
+                    {'use_sim_time': use_sim_time},
+                ],
+                remappings=[
+                    ('/controller_manager/robot_description', arm_desc_topic)
+                ],
+                output='screen',
+            )
+        )
+        for ctrl in (
+            'joint_state_broadcaster',
+            'virtual_arm_controller',
+            'virtual_gripper_controller',
+        ):
+            actions.append(
+                Node(
+                    package='controller_manager',
+                    executable='spawner',
+                    arguments=[ctrl, '-c', '/controller_manager'],
+                    output='screen',
+                )
+            )
+    else:
+        actions.append(
+            Node(
+                package='umeonigiri_moveit_config',
+                executable='arm_serial_bridge.py',
+                name='arm_serial_bridge',
+                prefix=little_prefix,
+                output='screen',
+                parameters=[profile_yaml],
+            )
+        )
+
+    auto_start_arg = LaunchConfiguration('auto_start').perform(context).strip().lower()
+    grasp_overrides = {'use_sim_time': use_sim_time}
+    if auto_start_arg in ('true', 'false'):
+        grasp_overrides['auto_start'] = auto_start_arg == 'true'
+
+    actions.append(
+        Node(
+            package='umeonigiri_moveit_config',
+            executable='auto_grasp_node.py',
+            name='auto_grasp_node',
+            prefix=little_prefix,
+            output='screen',
+            parameters=[profile_yaml, grasp_overrides],
+        )
+    )
+
+    actions.append(
+        Node(
+            package='rviz2',
+            executable='rviz2',
+            condition=IfCondition(LaunchConfiguration('use_rviz')),
+            arguments=['-d', os.path.join(config_dir, 'auto_grasp.rviz')],
+            remappings=arm_desc_remap,
+            parameters=[
+                moveit_config.robot_description,
+                moveit_config.robot_description_semantic,
+                moveit_config.planning_pipelines,
+                moveit_config.robot_description_kinematics,
+                moveit_config.joint_limits,
+                {'use_sim_time': use_sim_time},
+            ],
+        )
+    )
+
+    return actions
+
+
+def generate_launch_description():
+    """Declare Sim/Real switch and optional override arguments."""
+    is_arm64 = platform.machine().lower() in ('aarch64', 'arm64')
+    return LaunchDescription(
+        [
+            DeclareLaunchArgument(
+                'mode',
+                default_value='sim',
+                description='Execution target: "sim" (Gazebo+mock) or "real" (ESP32+camera).',
+            ),
+            DeclareLaunchArgument(
+                'with_gazebo',
+                default_value='true',
+                description='Launch Gazebo rover/camera simulation when mode:=sim.',
+            ),
+            DeclareLaunchArgument(
+                'world',
+                default_value='maze',
+                description='Gazebo world name (maze supports vision_target:=true).',
+            ),
+            DeclareLaunchArgument(
+                'vision_target',
+                default_value='true',
+                description='Inject textured target in Gazebo maze world for vision tests.',
+            ),
+            DeclareLaunchArgument(
+                'gz_gui',
+                default_value='false',
+                description='Show Gazebo GUI window (false saves CPU in headless/RViz mode).',
+            ),
+            DeclareLaunchArgument(
+                'use_rviz',
+                default_value='false' if is_arm64 else 'true',
+                description='Launch RViz2 with MoveIt + /auto_grasp/markers + /detection_image.',
+            ),
+            DeclareLaunchArgument(
+                'vision_backend',
+                default_value='npu' if is_arm64 else 'onnx',
+                description='Vision backend: "npu" (RK3588 RKNN) or "onnx" (CPU).',
+            ),
+            DeclareLaunchArgument(
+                'camera_device',
+                default_value='/dev/video0',
+                description='V4L2 camera device path used in mode:=real.',
+            ),
+            DeclareLaunchArgument(
+                'serial_port',
+                default_value='/dev/ttyUSB0',
+                description='ESP32 serial device used in mode:=real.',
+            ),
+            DeclareLaunchArgument(
+                'baud',
+                default_value='115200',
+                description='ESP32 serial baud rate used in mode:=real.',
+            ),
+            DeclareLaunchArgument(
+                'auto_start',
+                default_value='',
+                description='Override YAML auto_start ("true" or "false"); empty uses YAML.',
+            ),
+            DeclareLaunchArgument(
+                'config_file',
+                default_value='',
+                description='Optional custom YAML path overriding sim/real profile.',
+            ),
+            DeclareLaunchArgument(
+                'urdf_file',
+                default_value='virtual_arm.urdf.xacro',
+                description='Arm URDF filename in umeonigiri_description/urdf/.',
+            ),
+            DeclareLaunchArgument(
+                'base_link',
+                default_value='virtual_arm_base_link',
+                description='Root link of the arm attached to world frame.',
+            ),
+            DeclareLaunchArgument(
+                'rk3588_affinity',
+                default_value='true' if is_arm64 else 'false',
+                description='Pin move_group to A76 cores and control/TF to A55 cores.',
+            ),
+            OpaqueFunction(function=launch_setup),
+        ]
+    )
