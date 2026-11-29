@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>2026-Meister オフライン音声指令プロトタイプ (Phase 1)</title>
+  <title>2026-Meister オフライン Whisper 音声指令プロトタイプ (Phase 1)</title>
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
   <main class="container">
     <header class="header">
       <div>
-        <h1>2026-Meister 音声認識＆指令変換プロトタイプ</h1>
-        <p class="subtitle">Phase 1: 完全オフライン ブラウザ単体動作検証（音声／テキスト入力・外部通信ゼロ）</p>
+        <h1>2026-Meister Whisper 音声認識＆指令変換プロトタイプ</h1>
+        <p class="subtitle">Phase 1: 完全オフライン ブラウザ単体動作検証（Whisper ONNX WASM・音声／テキスト入力・語彙制限なし）</p>
       </div>
       <div class="status-bar">
         <span id="status-badge" class="status-badge" data-state="loading">読込中</span>
@@ -23,8 +23,8 @@
     <section class="panel ptt-panel">
       <div class="controls-row">
         <label class="toggle-control">
-          <input id="grammar-toggle" type="checkbox" checked>
-          <span>ロボット語彙制約モード（高精度・高速）</span>
+          <span>Whisper モデル</span>
+          <select id="model-select" class="model-select"></select>
         </label>
         <label class="gain-control">
           <span>マイクゲイン</span>
@@ -107,8 +107,6 @@
     </section>
   </main>
 
-  <!-- Local offline vosk-browser bundle fetched via ./fetch_assets.sh -->
-  <script src="./assets/vosk.js"></script>
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>

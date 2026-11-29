@@ -293,3 +293,12 @@ h2 { margin: 0; font-size: 1rem; }
   color: #cbd5e1;
   word-break: break-all;
 }
+
+.model-select {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 0.84rem;
+}

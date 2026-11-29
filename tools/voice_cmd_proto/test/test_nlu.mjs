@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { buildGrammarJson, ROBOT_GRAMMAR_TOKENS } from '../js/grammar.js';
 import { normalizeText, parseCommand, parseJapaneseNumber, parseKanaNumber } from '../js/nlu.js';
 
 const cases = [
@@ -17,7 +16,7 @@ const cases = [
     },
   },
   {
-    name: '受け入れ基準1 (Vosk分かち書き + 漢数字): 二 メートル 前 に 進ん で',
+    name: '受け入れ基準1 (分かち書き + 漢数字): 二 メートル 前 に 進ん で',
     input: '二 メートル 前 に 進ん で',
     check(res) {
       assert.equal(res.intent, 'move');
@@ -162,7 +161,7 @@ const cases = [
     },
   },
   {
-    name: '受け入れ基準2 (Vosk分かち書き + 誤変換 撮って): あそこ に ある もの 撮っ て',
+    name: '受け入れ基準2 (誤変換 撮って): あそこ に ある もの 撮っ て',
     input: 'あそこ に ある もの 撮っ て',
     check(res) {
       assert.equal(res.intent, 'work');
@@ -188,6 +187,15 @@ const cases = [
       assert.equal(res.command.action, 'grasp');
       assert.equal(res.command.target_region, 'front');
       assert.equal(res.command.target_label, 'box');
+    },
+  },
+  {
+    name: '作業指令 (自由発話の未知物体名): 赤いドライバーを取って',
+    input: '赤いドライバーを取って',
+    check(res) {
+      assert.equal(res.intent, 'work');
+      assert.equal(res.command.action, 'grasp');
+      assert.equal(res.command.target_text, '赤いドライバー');
     },
   },
   {
@@ -265,19 +273,12 @@ const cases = [
   },
 ];
 
-// Helper unit assertions
 assert.equal(parseJapaneseNumber('二百五十'), 250);
 assert.equal(parseJapaneseNumber('一点五'), 1.5);
 assert.equal(parseJapaneseNumber('半'), 0.5);
 assert.equal(parseKanaNumber('さんじゅうご'), 35);
 assert.equal(parseKanaNumber('いってんご'), 1.5);
 assert.equal(normalizeText('二 メートル 前 に 進ん で'), '二メートル前に進んで');
-
-// Grammar JSON integrity assertions
-const parsedGrammar = JSON.parse(buildGrammarJson());
-assert.ok(Array.isArray(parsedGrammar) && parsedGrammar.length > 100);
-assert.equal(parsedGrammar.at(-1), '[unk]');
-assert.equal(new Set(ROBOT_GRAMMAR_TOKENS).size, ROBOT_GRAMMAR_TOKENS.length, 'duplicate grammar token found');
 
 let passed = 0;
 for (const tc of cases) {
@@ -286,4 +287,4 @@ for (const tc of cases) {
   passed += 1;
 }
 
-console.log(`PASS: ${passed}/${cases.length} NLU & grammar test cases succeeded.`);
+console.log(`PASS: ${passed}/${cases.length} NLU test cases succeeded.`);
