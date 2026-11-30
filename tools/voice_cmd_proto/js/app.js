@@ -63,7 +63,7 @@ const engine = new OfflineSttEngine({
 
 function updateMicLevel(rms) {
   const pct = Math.min(100, Math.round(Math.min(1, rms * 3.2) * 100));
-  el.levelFill.style.width = `${pct}%`;
+  el.levelFill.style.transform = `scaleX(${pct / 100})`;
   el.levelFill.dataset.hot = pct > 80 ? 'high' : pct > 35 ? 'mid' : 'low';
 }
 
@@ -88,8 +88,8 @@ function setStatus(state, message) {
     state === 'listening'
       ? 'ボタンを離すと確定します'
       : canRecord
-        ? '押している間だけ録音（Spaceキー長押し対応）'
-        : 'モデル読込完了後に利用できます';
+        ? '押している間だけ録音 / Space キー長押し対応'
+        : 'モデルの読込が完了すると使えます';
 }
 
 function handleUtterance(rawText, source) {
@@ -120,7 +120,7 @@ function renderHistory() {
   if (historyItems.length === 0) {
     const empty = document.createElement('li');
     empty.className = 'history-empty';
-    empty.textContent = 'まだ変換履歴はありません。';
+    empty.textContent = '履歴はまだありません';
     el.historyList.appendChild(empty);
     return;
   }
@@ -251,7 +251,7 @@ function bindEvents() {
       await navigator.clipboard.writeText(lastJsonString);
       el.copyBtn.textContent = 'コピーしました';
       window.setTimeout(() => {
-        el.copyBtn.textContent = 'JSONをコピー';
+        el.copyBtn.textContent = 'コピー';
       }, 1500);
     } catch (_) {
       el.copyBtn.textContent = 'コピー失敗';
