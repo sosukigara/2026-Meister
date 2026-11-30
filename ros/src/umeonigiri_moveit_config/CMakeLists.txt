@@ -14,15 +14,18 @@ if(BUILD_TESTING)
   ament_lint_auto_find_test_dependencies()
 endif()
 
-install(DIRECTORY config launch scripts
+install(DIRECTORY config launch scripts worlds
   DESTINATION share/${PROJECT_NAME}
 )
 
 install(PROGRAMS
+  scripts/arm_gazebo_bridge.py
   scripts/arm_ik_4dof.py
   scripts/arm_serial_bridge.py
   scripts/auto_grasp_node.py
+  scripts/eye_in_hand_kinematics.py
   scripts/planning_smoke.py
+  scripts/sim_target_detector.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
