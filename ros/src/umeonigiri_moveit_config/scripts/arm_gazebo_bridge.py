@@ -144,6 +144,7 @@ def evaluate_grasp_capture(
 
 def _run_ros_node() -> None:
     from control_msgs.action import FollowJointTrajectory, GripperCommand
+    from geometry_msgs.msg import PoseStamped
     import rclpy
     from rclpy.action import ActionServer, CancelResponse, GoalResponse
     from rclpy.callback_groups import ReentrantCallbackGroup
@@ -233,6 +234,20 @@ def _run_ros_node() -> None:
                 10,
                 callback_group=self._cb_group,
             )
+            # Direct per-model PoseStamped subscriptions avoid ros_gz_bridge's empty
+            # child_frame_id bug on /world/<w>/pose/info -> TFMessage (ros_gz#172).
+            for model in self.graspable_models:
+                self.create_subscription(
+                    PoseStamped,
+                    f'/gz/model/{model}/pose',
+                    lambda msg, m=model: self._on_model_pose(m, msg),
+                    10,
+                    callback_group=self._cb_group,
+                )
+            self._all_joint_names = list(ARM_JOINTS + GRIPPER_JOINTS)
+            self._cmd_msgs = {j: Float64() for j in self._all_joint_names}
+            self._js_msg = JointState()
+            self._js_msg.name = self._all_joint_names
             self.create_subscription(
                 String,
                 '/auto_grasp/active_target',
@@ -284,6 +299,11 @@ def _run_ros_node() -> None:
                             self._gz_vel[name] = float(msg.velocity[idx])
                 self._gz_received = True
 
+        def _on_model_pose(self, model: str, msg: PoseStamped) -> None:
+            pos = msg.pose.position
+            with self._lock:
+                self._model_poses[model] = (float(pos.x), float(pos.y), float(pos.z))
+
         def _on_world_poses(self, msg: TFMessage) -> None:
             with self._lock:
                 for tf in msg.transforms:
@@ -299,22 +319,22 @@ def _run_ros_node() -> None:
                 self._active_target_label = msg.data.strip()
 
         def _publish_loop(self) -> None:
+            names = self._all_joint_names
             with self._lock:
-                cmd_copy = dict(self._cmd_pos)
+                cmds = [self._cmd_pos[j] for j in names]
                 pos_src = self._gz_pos if self._gz_received else self._cmd_pos
-                vel_copy = dict(self._gz_vel)
-                pos_copy = dict(pos_src)
+                positions = [pos_src[j] for j in names]
+                velocities = [self._gz_vel[j] for j in names]
 
-            for name, val in cmd_copy.items():
-                msg = Float64()
+            for name, val in zip(names, cmds):
+                msg = self._cmd_msgs[name]
                 msg.data = float(val)
                 self._cmd_pubs[name].publish(msg)
 
-            js = JointState()
+            js = self._js_msg
             js.header.stamp = self.get_clock().now().to_msg()
-            js.name = list(ARM_JOINTS + GRIPPER_JOINTS)
-            js.position = [pos_copy[j] for j in js.name]
-            js.velocity = [vel_copy[j] for j in js.name]
+            js.position = positions
+            js.velocity = velocities
             self._js_pub.publish(js)
 
         def _execute_arm_trajectory(self, goal_handle):
