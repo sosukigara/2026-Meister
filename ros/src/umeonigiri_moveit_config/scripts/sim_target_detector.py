@@ -58,60 +58,117 @@ DEFAULT_COLOR_PROFILES: Tuple[ColorProfile, ...] = (
     ),
 )
 
+_MORPH_KERNEL_3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+
 
 def detect_color_targets(
     bgr_image: np.ndarray,
     profiles: Sequence[ColorProfile] = DEFAULT_COLOR_PROFILES,
     min_area_px: float = 250.0,
     max_area_ratio: float = 0.35,
+    downsample: int = 2,
 ) -> List[ColorDetection]:
-    """Detect colored graspable objects in a BGR image."""
+    """
+    Detect colored graspable objects with fast downsampled HSV + contour merging.
+
+    Merges adjacent same-color contours split by decorative stripes/bands (such as
+    the white band on grasp_red_can or the dark equator stripe on grasp_orange_ball)
+    so the reported centroid matches the true 3D geometric center instead of one half.
+    """
     if bgr_image is None or bgr_image.size == 0:
         return []
 
     img_h, img_w = bgr_image.shape[:2]
-    max_area = float(img_h * img_w) * max_area_ratio
-    hsv = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2HSV)
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    scale = max(1, int(downsample))
+    if scale > 1 and img_w >= 320 and img_h >= 240:
+        work = bgr_image[::scale, ::scale]
+    else:
+        scale = 1
+        work = bgr_image
+
+    scale_f = float(scale)
+    scale_area = scale_f * scale_f
+    min_area_s = min_area_px / scale_area
+    max_area_s = float(work.shape[0] * work.shape[1]) * max_area_ratio
+    hsv = cv2.cvtColor(work, cv2.COLOR_BGR2HSV)
 
     detections: List[ColorDetection] = []
     for prof in profiles:
-        mask = np.zeros((img_h, img_w), dtype=np.uint8)
+        mask = None
         for lo, hi in prof.hsv_ranges:
-            part = cv2.inRange(hsv, np.array(lo, dtype=np.uint8), np.array(hi, dtype=np.uint8))
-            mask = cv2.bitwise_or(mask, part)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+            part = cv2.inRange(
+                hsv,
+                np.array(lo, dtype=np.uint8),
+                np.array(hi, dtype=np.uint8),
+            )
+            mask = part if mask is None else cv2.bitwise_or(mask, part)
+        if mask is None:
+            continue
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, _MORPH_KERNEL_3)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, _MORPH_KERNEL_3)
 
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         if not contours:
             continue
-        largest = max(contours, key=cv2.contourArea)
-        area = float(cv2.contourArea(largest))
-        if area < min_area_px or area > max_area:
+
+        # Sort contours by area descending and merge parts belonging to the same object
+        # (e.g. upper and lower halves split by a horizontal stripe/band).
+        scored = []
+        for cnt in contours:
+            a = float(cv2.contourArea(cnt))
+            if a >= max(12.0, min_area_s * 0.12):
+                x, y, w, h = cv2.boundingRect(cnt)
+                scored.append((a, x, y, x + w, y + h, cnt))
+        if not scored:
+            continue
+        scored.sort(key=lambda item: item[0], reverse=True)
+
+        a0, x1, y1, x2, y2, c0 = scored[0]
+        merged_area = a0
+        merged_cnts = [c0]
+        # Allow vertical/horizontal merge gap proportional to primary fragment size.
+        gap_x = max(10.0, (x2 - x1) * 0.45)
+        gap_y = max(16.0, max(x2 - x1, y2 - y1) * 0.85)
+        for a, bx1, by1, bx2, by2, cnt in scored[1:]:
+            if bx1 <= x2 + gap_x and bx2 >= x1 - gap_x and by1 <= y2 + gap_y and by2 >= y1 - gap_y:
+                x1 = min(x1, bx1)
+                y1 = min(y1, by1)
+                x2 = max(x2, bx2)
+                y2 = max(y2, by2)
+                merged_area += a
+                merged_cnts.append(cnt)
+
+        if merged_area < min_area_s or merged_area > max_area_s:
             continue
 
-        x, y, w, h = cv2.boundingRect(largest)
-        moments = cv2.moments(largest)
-        if moments['m00'] > 1e-6:
-            cx = moments['m10'] / moments['m00']
-            cy = moments['m01'] / moments['m00']
+        w_s = float(x2 - x1)
+        h_s = float(y2 - y1)
+        if len(merged_cnts) == 1:
+            moments = cv2.moments(merged_cnts[0])
+            if moments['m00'] > 1e-6:
+                cx_s = moments['m10'] / moments['m00']
+                cy_s = moments['m01'] / moments['m00']
+            else:
+                cx_s = x1 + w_s * 0.5
+                cy_s = y1 + h_s * 0.5
         else:
-            cx = x + w * 0.5
-            cy = y + h * 0.5
+            # For banded/striped objects split into two halves, the unified bounding-box
+            # center is unbiased even when the stripe sits off-center (like the red can).
+            cx_s = (x1 + x2) * 0.5
+            cy_s = (y1 + y2) * 0.5
 
-        fill_ratio = area / max(1.0, float(w * h))
+        fill_ratio = min(1.0, merged_area / max(1.0, w_s * h_s))
         score = min(0.98, max(0.55, 0.55 + 0.40 * fill_ratio))
         detections.append(
             ColorDetection(
                 label=prof.label,
                 class_id=prof.class_id,
                 score=float(score),
-                cx=float(cx),
-                cy=float(cy),
-                width=float(w),
-                height=float(h),
-                area=area,
+                cx=float(cx_s * scale_f),
+                cy=float(cy_s * scale_f),
+                width=float(w_s * scale_f),
+                height=float(h_s * scale_f),
+                area=float(merged_area * scale_area),
             )
         )
 
@@ -306,23 +363,25 @@ def _run_ros_node() -> None:
             )
             if use_yolo and self._latest_yolo is not None:
                 self.det_pub.publish(self._latest_yolo)
-                yolo_items = [
-                    ColorDetection(
-                        label=d.id or (d.results[0].hypothesis.class_id if d.results else 'obj'),
-                        class_id=d.results[0].hypothesis.class_id if d.results else '',
-                        score=float(d.results[0].hypothesis.score) if d.results else 0.0,
-                        cx=float(d.bbox.center.position.x),
-                        cy=float(d.bbox.center.position.y),
-                        width=float(d.bbox.size_x),
-                        height=float(d.bbox.size_y),
-                        area=float(d.bbox.size_x * d.bbox.size_y),
+                if self.img_pub.get_subscription_count() > 0:
+                    yolo_items = [
+                        ColorDetection(
+                            label=d.id
+                            or (d.results[0].hypothesis.class_id if d.results else 'obj'),
+                            class_id=d.results[0].hypothesis.class_id if d.results else '',
+                            score=float(d.results[0].hypothesis.score) if d.results else 0.0,
+                            cx=float(d.bbox.center.position.x),
+                            cy=float(d.bbox.center.position.y),
+                            width=float(d.bbox.size_x),
+                            height=float(d.bbox.size_y),
+                            area=float(d.bbox.size_x * d.bbox.size_y),
+                        )
+                        for d in self._latest_yolo.detections
+                    ]
+                    vis = draw_detections(
+                        bgr, yolo_items, source_tag='yolo', telemetry=self._telemetry
                     )
-                    for d in self._latest_yolo.detections
-                ]
-                vis = draw_detections(
-                    bgr, yolo_items, source_tag='yolo', telemetry=self._telemetry
-                )
-                self._publish_vis(vis, msg.header)
+                    self._publish_vis(vis, msg.header)
                 return
 
             dets = detect_color_targets(bgr, min_area_px=self.min_area_px)
@@ -343,14 +402,13 @@ def _run_ros_node() -> None:
                 arr.detections.append(d2d)
             self.det_pub.publish(arr)
 
-            vis = draw_detections(
-                bgr, dets, source_tag='sim_color', telemetry=self._telemetry
-            )
-            self._publish_vis(vis, msg.header)
+            if self.img_pub.get_subscription_count() > 0:
+                vis = draw_detections(
+                    bgr, dets, source_tag='sim_color', telemetry=self._telemetry
+                )
+                self._publish_vis(vis, msg.header)
 
         def _publish_vis(self, bgr: np.ndarray, header) -> None:
-            if self.img_pub.get_subscription_count() == 0:
-                return
             out = Image()
             out.header = header
             out.height, out.width = bgr.shape[:2]

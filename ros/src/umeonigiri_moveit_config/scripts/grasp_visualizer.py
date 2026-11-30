@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Rich RViz MarkerArray and Path builder for eye-in-hand autonomous grasping."""
+"""Rich RViz MarkerArray, Path, and start/end RobotState builders for grasping."""
 
 import math
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from arm_ik_4dof import ArmGeometry, forward_kinematics_4dof
+from arm_ik_4dof import (
+    ArmGeometry,
+    forward_kinematics_4dof,
+    forward_kinematics_4dof_batch,
+)
 from eye_in_hand_kinematics import (
     CameraIntrinsics,
     eye_in_hand_camera_pose,
     EyeInHandMount,
     pixel_to_base_3d,
 )
+import numpy as np
 
 
 def compute_camera_frustum_corners(
@@ -41,21 +46,69 @@ def sample_joint_trajectory_tcp(
     geom: ArmGeometry,
     steps_per_segment: int = 12,
 ) -> List[Tuple[float, float, float]]:
-    """Interpolate joint waypoints into a smooth 3D TCP polyline for RViz Path display."""
+    """Interpolate joint waypoints into a smooth 3D TCP polyline using vectorized FK."""
     if not joint_waypoints:
         return []
-    pts: List[Tuple[float, float, float]] = []
-    for seg in range(len(joint_waypoints) - 1):
-        q0 = joint_waypoints[seg]
-        q1 = joint_waypoints[seg + 1]
-        for s in range(steps_per_segment):
-            a = s / float(steps_per_segment)
-            q = tuple(q0[i] + a * (q1[i] - q0[i]) for i in range(4))
-            x, y, z, _ = forward_kinematics_4dof(q, geom)  # type: ignore[arg-type]
-            pts.append((x, y, z))
-    x, y, z, _ = forward_kinematics_4dof(joint_waypoints[-1], geom)
-    pts.append((x, y, z))
-    return pts
+    n_wp = len(joint_waypoints)
+    if n_wp == 1:
+        x, y, z, _ = forward_kinematics_4dof(joint_waypoints[0], geom)
+        return [(x, y, z)]
+
+    wps = np.asarray(joint_waypoints, dtype=np.float64)
+    n_seg = n_wp - 1
+    alphas = np.linspace(0.0, 1.0, steps_per_segment, endpoint=False)[:, None]
+    q_all = np.empty((n_seg * steps_per_segment + 1, 4), dtype=np.float64)
+    for seg in range(n_seg):
+        q0 = wps[seg]
+        dq = wps[seg + 1] - q0
+        q_all[seg * steps_per_segment:(seg + 1) * steps_per_segment] = q0 + alphas * dq
+    q_all[-1] = wps[-1]
+
+    fk = forward_kinematics_4dof_batch(q_all, geom)
+    return [(float(row[0]), float(row[1]), float(row[2])) for row in fk]
+
+
+def build_display_robot_state(
+    joint_names: Sequence[str],
+    joints: Sequence[float],
+    gripper_pos_m: float = 0.04,
+    stamp=None,
+    rgba: Tuple[float, float, float, float] = (0.15, 0.85, 0.45, 0.55),
+    link_names: Sequence[str] = (
+        'virtual_arm_base_link',
+        'virtual_arm_shoulder_link',
+        'virtual_arm_upper_link',
+        'virtual_arm_forearm_link',
+        'virtual_arm_wrist_link',
+        'virtual_arm_tcp_link',
+        'virtual_arm_right_finger_link',
+        'virtual_arm_camera_link',
+    ),
+):
+    """Build a moveit_msgs/DisplayRobotState for clean start/end URDF pose rendering."""
+    from moveit_msgs.msg import DisplayRobotState, ObjectColor
+
+    msg = DisplayRobotState()
+    if stamp is not None:
+        msg.state.joint_state.header.stamp = stamp
+    msg.state.joint_state.name = list(joint_names) + [
+        'virtual_gripper_joint',
+        'virtual_gripper_right_joint',
+    ]
+    msg.state.joint_state.position = [float(v) for v in joints[:4]] + [
+        float(gripper_pos_m),
+        float(gripper_pos_m),
+    ]
+    r, g, b, a = rgba
+    for link in link_names:
+        oc = ObjectColor()
+        oc.id = link
+        oc.color.r = float(r)
+        oc.color.g = float(g)
+        oc.color.b = float(b)
+        oc.color.a = float(a)
+        msg.highlight_links.append(oc)
+    return msg
 
 
 def build_rviz_markers(

@@ -15,12 +15,12 @@ auto_grasp_node:
     arm_group_name: "virtual_arm"
     gripper_group_name: "gripper"
     planning_pipeline_transit: "ompl"
-    planner_id_transit: "RRTConnectkConfigDefault"
+    planner_id_transit: "RRTConnect"
     planning_pipeline_linear: "pilz_industrial_motion_planner"
     planner_id_linear: "LIN"
     use_pilz_lin: true
-    velocity_scaling: 0.45
-    acceleration_scaling: 0.45
+    velocity_scaling: 0.85
+    acceleration_scaling: 0.85
 
     # Eye-in-hand camera intrinsics and wrist extrinsics (matches virtual_arm.urdf.xacro).
     eye_in_hand: true
@@ -32,19 +32,20 @@ auto_grasp_node:
     camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
 
     # Target picking plane & vertical clearance [m] in virtual_arm_base_link.
-    grasp_plane_z: 0.046
+    grasp_plane_z: 0.045
     approach_height_m: 0.12
+    inspect_height_m: 0.16
     lift_height_m: 0.17
     tip_pitch_rad: 3.14159265
     pitch_search_deg: 25.0
-    workspace_min_r: 0.16
-    workspace_max_r: 0.35
+    workspace_min_r: 0.15
+    workspace_max_r: 0.36
 
     # Stage-2 eye-in-hand visual re-centering above target before vertical descent.
     visual_align_enabled: true
-    align_tolerance_m: 0.010
+    align_tolerance_m: 0.005
     max_align_iters: 2
-    align_settle_sec: 0.45
+    align_settle_sec: 0.15
 
     # Virtual arm 4-DOF link lengths [m] (matches virtual_arm.urdf.xacro).
     arm_z0_m: 0.13
@@ -67,9 +68,9 @@ auto_grasp_node:
       - "orange"
     min_confidence: 0.35
     max_box_width_ratio: 0.65
-    confirm_frames: 4
+    confirm_frames: 2
     max_pixel_jump: 35.0
-    cooldown_sec: 1.8
+    cooldown_sec: 0.35
 
     # Gripper opening [m] (matches virtual_arm.srdf).
     gripper_open_m: 0.04
@@ -83,7 +84,10 @@ auto_grasp_node:
 arm_gazebo_bridge:
   ros__parameters:
     use_sim_time: true
-    control_rate_hz: 50.0
+    control_rate_hz: 100.0
+    settle_timeout_sec: 1.2
+    settle_tolerance_rad: 0.025
+    gripper_settle_sec: 0.20
     gripper_close_threshold_m: 0.015
     grasp_xy_tolerance_m: 0.042
     grasp_z_tolerance_m: 0.055

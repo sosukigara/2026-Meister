@@ -12,33 +12,40 @@ from typing import Deque, Dict, List, Optional, Sequence, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from arm_ik_4dof import ArmGeometry, forward_kinematics_4dof  # noqa: E402
-from eye_in_hand_kinematics import (  # noqa: E402
-    CameraIntrinsics,
-    EyeInHandMount,
-    pixel_to_base_3d,
-)
 from grasp_core import (  # noqa: E402
     build_grasp_plan,
     CameraConfig,
     DetectionItem,
     GraspConfig,
     GraspPlan,
-    pixel_to_arm_base_3d,
+    JointStateInterpolator,
+    project_detection_with_weight,
     resolve_target_grasp_z,
     select_grasp_candidate,
     StabilityGate,
+    TargetPoseEstimator,
 )
 from grasp_visualizer import (  # noqa: E402
+    build_display_robot_state,
     build_rviz_markers,
     sample_joint_trajectory_tcp,
 )
+
+
+def _stamp_to_sec(stamp) -> float:
+    return float(stamp.sec) + float(stamp.nanosec) * 1e-9
 
 
 def _run_ros_node() -> None:
     from control_msgs.action import GripperCommand
     from geometry_msgs.msg import PoseStamped
     from moveit_msgs.action import MoveGroup
-    from moveit_msgs.msg import Constraints, JointConstraint, MotionPlanRequest
+    from moveit_msgs.msg import (
+        Constraints,
+        DisplayRobotState,
+        JointConstraint,
+        MotionPlanRequest,
+    )
     from nav_msgs.msg import Path
     import rclpy
     from rclpy.action import ActionClient
@@ -76,9 +83,14 @@ def _run_ros_node() -> None:
                 Tuple[str, float, Tuple[float, float, float], bool]
             ] = []
             self._latest_det_stamp = 0.0
+            self._latest_det_ros_sec = 0.0
             self._current_joints: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
             self._gripper_pos_m = 0.04
             self._joints_ready = False
+            self._joint_interp = JointStateInterpolator(max_samples=256)
+            self._pose_estimator = TargetPoseEstimator(
+                window_size=12, huber_delta_m=0.008, outlier_gate_m=0.045
+            )
 
             self._picked_models: List[str] = []
             self._planned_waypoints: List[Tuple[str, Tuple[float, float, float]]] = []
@@ -107,9 +119,7 @@ def _run_ros_node() -> None:
                 self.declare_parameter('planning_pipeline_transit', 'ompl').value
             )
             self.planner_transit = str(
-                self.declare_parameter(
-                    'planner_id_transit', 'RRTConnectkConfigDefault'
-                ).value
+                self.declare_parameter('planner_id_transit', 'RRTConnect').value
             )
             self.pipeline_linear = str(
                 self.declare_parameter(
@@ -120,9 +130,9 @@ def _run_ros_node() -> None:
                 self.declare_parameter('planner_id_linear', 'LIN').value
             )
             self.use_pilz_lin = bool(self.declare_parameter('use_pilz_lin', True).value)
-            self.vel_scale = float(self.declare_parameter('velocity_scaling', 0.45).value)
+            self.vel_scale = float(self.declare_parameter('velocity_scaling', 0.85).value)
             self.acc_scale = float(
-                self.declare_parameter('acceleration_scaling', 0.45).value
+                self.declare_parameter('acceleration_scaling', 0.85).value
             )
             self.geometry_verified = bool(
                 self.declare_parameter('geometry_verified', False).value
@@ -146,6 +156,9 @@ def _run_ros_node() -> None:
                 xyz=tuple(float(v) for v in cam_xyz[:3]),
                 pitch_rad=float(self.declare_parameter('camera_pitch_rad', 0.45).value),
             )
+            self._cam_intr = self.cam_cfg.to_intrinsics()
+            self._cam_mount = self.cam_cfg.to_mount()
+
             self.arm_geom = ArmGeometry(
                 z0=float(self.declare_parameter('arm_z0_m', 0.13).value),
                 l1=float(self.declare_parameter('arm_l1_m', 0.20).value),
@@ -162,9 +175,12 @@ def _run_ros_node() -> None:
                 'stow_joints', [0.0, -0.80, 1.50, 0.90]
             ).value
             self.grasp_cfg = GraspConfig(
-                grasp_plane_z=float(self.declare_parameter('grasp_plane_z', 0.046).value),
+                grasp_plane_z=float(self.declare_parameter('grasp_plane_z', 0.045).value),
                 approach_height_m=float(
                     self.declare_parameter('approach_height_m', 0.12).value
+                ),
+                inspect_height_m=float(
+                    self.declare_parameter('inspect_height_m', 0.16).value
                 ),
                 lift_height_m=float(self.declare_parameter('lift_height_m', 0.17).value),
                 tip_pitch_rad=float(
@@ -174,10 +190,10 @@ def _run_ros_node() -> None:
                     self.declare_parameter('pitch_search_deg', 25.0).value
                 ),
                 workspace_min_r=float(
-                    self.declare_parameter('workspace_min_r', 0.16).value
+                    self.declare_parameter('workspace_min_r', 0.15).value
                 ),
                 workspace_max_r=float(
-                    self.declare_parameter('workspace_max_r', 0.35).value
+                    self.declare_parameter('workspace_max_r', 0.36).value
                 ),
                 gripper_open_m=float(
                     self.declare_parameter('gripper_open_m', 0.04).value
@@ -189,11 +205,11 @@ def _run_ros_node() -> None:
                     self.declare_parameter('visual_align_enabled', True).value
                 ),
                 align_tolerance_m=float(
-                    self.declare_parameter('align_tolerance_m', 0.010).value
+                    self.declare_parameter('align_tolerance_m', 0.005).value
                 ),
                 max_align_iters=int(self.declare_parameter('max_align_iters', 2).value),
                 align_settle_sec=float(
-                    self.declare_parameter('align_settle_sec', 0.45).value
+                    self.declare_parameter('align_settle_sec', 0.15).value
                 ),
                 mission_target_count=int(
                     self.declare_parameter('mission_target_count', 3).value
@@ -225,9 +241,9 @@ def _run_ros_node() -> None:
             self.max_width_ratio = float(
                 self.declare_parameter('max_box_width_ratio', 0.65).value
             )
-            self.cooldown_sec = float(self.declare_parameter('cooldown_sec', 1.8).value)
+            self.cooldown_sec = float(self.declare_parameter('cooldown_sec', 0.35).value)
             self.gate = StabilityGate(
-                required_frames=int(self.declare_parameter('confirm_frames', 4).value),
+                required_frames=int(self.declare_parameter('confirm_frames', 2).value),
                 max_pixel_jump=float(self.declare_parameter('max_pixel_jump', 35.0).value),
             )
 
@@ -244,6 +260,12 @@ def _run_ros_node() -> None:
             self.tcp_path_pub = self.create_publisher(Path, '/auto_grasp/tcp_path', 10)
             self.planned_path_pub = self.create_publisher(
                 Path, '/auto_grasp/planned_path', 10
+            )
+            self.start_state_pub = self.create_publisher(
+                DisplayRobotState, '/auto_grasp/start_robot_state', 10
+            )
+            self.goal_state_pub = self.create_publisher(
+                DisplayRobotState, '/auto_grasp/goal_robot_state', 10
             )
             self.state_pub = self.create_publisher(String, '/auto_grasp/state', 10)
             self.telemetry_pub = self.create_publisher(
@@ -308,12 +330,44 @@ def _run_ros_node() -> None:
                 self._gate_warned = True
             return False
 
+        def _publish_endpoint_states(
+            self,
+            start_joints: Sequence[float],
+            goal_joints: Sequence[float],
+            gripper_open_m: Optional[float] = None,
+        ) -> None:
+            """Publish only start and goal URDF poses to RViz (no continuous blue trail)."""
+            now = self.get_clock().now().to_msg()
+            g_pos = (
+                self.grasp_cfg.gripper_open_m
+                if gripper_open_m is None
+                else float(gripper_open_m)
+            )
+            self.start_state_pub.publish(
+                build_display_robot_state(
+                    self.JOINT_NAMES,
+                    start_joints,
+                    gripper_pos_m=g_pos,
+                    stamp=now,
+                    rgba=(0.12, 0.90, 0.45, 0.45),
+                )
+            )
+            self.goal_state_pub.publish(
+                build_display_robot_state(
+                    self.JOINT_NAMES,
+                    goal_joints,
+                    gripper_pos_m=self.grasp_cfg.gripper_close_m,
+                    stamp=now,
+                    rgba=(0.98, 0.62, 0.12, 0.55),
+                )
+            )
+
         def _startup_sequence(self) -> None:
             try:
                 if not self.move_client.wait_for_server(timeout_sec=30.0):
                     self.get_logger().error('Timed out waiting for /move_action server.')
                     return
-                time.sleep(1.5)
+                time.sleep(0.8)
                 if self.init_look_floor and self._geometry_ok():
                     self._set_state('INIT_SCAN')
                     self._command_gripper(self.grasp_cfg.gripper_open_m)
@@ -338,6 +392,7 @@ def _run_ros_node() -> None:
                 if gi < len(msg.position):
                     g_pos = float(msg.position[gi])
 
+            stamp_s = _stamp_to_sec(msg.header.stamp)
             tcp = forward_kinematics_4dof(
                 joints, self.arm_geom
             )  # type: ignore[arg-type]
@@ -346,6 +401,8 @@ def _run_ros_node() -> None:
                 self._current_joints = joints  # type: ignore[assignment]
                 self._gripper_pos_m = g_pos
                 self._joints_ready = True
+                if stamp_s > 0.0:
+                    self._joint_interp.push(stamp_s, joints)  # type: ignore[arg-type]
                 if not self._tcp_trail or math.dist(self._tcp_trail[-1], (tx, ty, tz)) > 0.004:
                     self._tcp_trail.append((tx, ty, tz))
 
@@ -406,14 +463,6 @@ def _run_ros_node() -> None:
                 busy = self._busy
                 state = self._state
 
-            intr = CameraIntrinsics(
-                width=self.cam_cfg.width,
-                height=self.cam_cfg.height,
-                hfov_rad=self.cam_cfg.hfov_rad,
-            )
-            mount = EyeInHandMount(
-                xyz_wrist=self.cam_cfg.wrist_xyz, rpy_wrist=self.cam_cfg.wrist_rpy
-            )
             markers = build_rviz_markers(
                 base_frame=self.base_frame,
                 stamp=now,
@@ -421,8 +470,8 @@ def _run_ros_node() -> None:
                 joints=joints,
                 gripper_pos_m=g_pos,
                 geom=self.arm_geom,
-                intrinsics=intr,
-                mount=mount,
+                intrinsics=self._cam_intr,
+                mount=self._cam_mount,
                 workspace_min_r=self.grasp_cfg.workspace_min_r,
                 workspace_max_r=self.grasp_cfg.workspace_max_r,
                 grasp_plane_z=self.grasp_cfg.grasp_plane_z,
@@ -479,10 +528,12 @@ def _run_ros_node() -> None:
                     )
                 )
 
+            det_ros_sec = _stamp_to_sec(msg.header.stamp)
             with self._lock:
                 self._latest_detections = items
                 self._latest_det_stamp = time.monotonic()
-                joints = self._current_joints
+                self._latest_det_ros_sec = det_ros_sec
+                joints = self._joint_interp.lookup(det_ros_sec, self._current_joints)
                 joints_ready = self._joints_ready
                 busy = self._busy
                 picked_set = set(self._picked_models)
@@ -490,28 +541,32 @@ def _run_ros_node() -> None:
             if self.cam_cfg.eye_in_hand and not joints_ready:
                 return
 
-            # Show operators why a detection is out of reach before it can lock a grasp.
             det_3d_list: List[Tuple[str, float, Tuple[float, float, float], bool]] = []
+            projected_map: Dict[str, Tuple[Tuple[float, float, float], float, bool]] = {}
             for item in items:
                 gz_z = resolve_target_grasp_z(item.label, self.grasp_cfg.grasp_plane_z)
-                pt = pixel_to_arm_base_3d(
-                    item.cx,
-                    item.cy,
+                proj = project_detection_with_weight(
+                    item,
                     self.cam_cfg,
                     gz_z,
-                    self.grasp_cfg.workspace_min_r,
-                    self.grasp_cfg.workspace_max_r,
-                    joints=joints,
+                    joints,
                     geom=self.arm_geom,
-                    clamp_to_workspace=False,
+                    intrinsics=self._cam_intr,
+                    mount=self._cam_mount,
+                    min_r=self.grasp_cfg.workspace_min_r,
+                    max_r=self.grasp_cfg.workspace_max_r,
                 )
-                if pt is not None:
-                    r_pt = math.hypot(pt[0], pt[1])
-                    in_ws = (
-                        self.grasp_cfg.workspace_min_r <= r_pt <= self.grasp_cfg.workspace_max_r
-                        and item.label not in picked_set
-                    )
-                    det_3d_list.append((item.label, item.score, pt, in_ws))
+                if proj is not None:
+                    pt, weight, is_clean = proj
+                    projected_map[item.label.strip().lower()] = (pt, weight, is_clean)
+                    in_ws = item.label not in picked_set
+                    if in_ws:
+                        fused = self._pose_estimator.add_observation(
+                            item.label, pt, weight=weight
+                        )
+                        det_3d_list.append((item.label, item.score, fused, in_ws))
+                    else:
+                        det_3d_list.append((item.label, item.score, pt, in_ws))
             with self._lock:
                 self._latest_detected_3d = det_3d_list
 
@@ -530,21 +585,11 @@ def _run_ros_node() -> None:
                 self.gate.reset()
                 return
 
-            obj_z = resolve_target_grasp_z(candidate.label, self.grasp_cfg.grasp_plane_z)
-            xyz = pixel_to_arm_base_3d(
-                candidate.cx,
-                candidate.cy,
-                self.cam_cfg,
-                obj_z,
-                self.grasp_cfg.workspace_min_r,
-                self.grasp_cfg.workspace_max_r,
-                joints=joints,
-                geom=self.arm_geom,
-                clamp_to_workspace=False,
-            )
-            if xyz is None:
+            cand_key = candidate.label.strip().lower()
+            if cand_key not in projected_map:
                 self.gate.reset()
                 return
+            xyz = self._pose_estimator.estimate(candidate.label) or projected_map[cand_key][0]
 
             self._latest_target_xyz = xyz
             self._latest_label = candidate.label
@@ -582,6 +627,7 @@ def _run_ros_node() -> None:
                 self._tcp_trail.clear()
                 self._planned_waypoints.clear()
                 self._planned_tcp_pts.clear()
+                self._pose_estimator.clear()
                 self._last_grasp_summary = 'RESET'
             threading.Thread(
                 target=self._move_to_joints,
@@ -618,13 +664,17 @@ def _run_ros_node() -> None:
                 self.get_logger().error('MoveGroup action server unavailable.')
                 return False
 
+            with self._lock:
+                start_q = self._current_joints
+            self._publish_endpoint_states(start_q, joints)
+
             def _send(pipeline: str, planner: str) -> bool:
                 req = MotionPlanRequest()
                 req.group_name = self.arm_group
                 req.pipeline_id = pipeline
                 req.planner_id = planner
-                req.num_planning_attempts = 5
-                req.allowed_planning_time = 2.0
+                req.num_planning_attempts = 3
+                req.allowed_planning_time = 1.5
                 req.max_velocity_scaling_factor = self.vel_scale
                 req.max_acceleration_scaling_factor = self.acc_scale
 
@@ -633,8 +683,8 @@ def _run_ros_node() -> None:
                     jc = JointConstraint()
                     jc.joint_name = name
                     jc.position = float(val)
-                    jc.tolerance_above = 0.02
-                    jc.tolerance_below = 0.02
+                    jc.tolerance_above = 0.015
+                    jc.tolerance_below = 0.015
                     jc.weight = 1.0
                     constraints.joint_constraints.append(jc)
                 req.goal_constraints.append(constraints)
@@ -713,6 +763,7 @@ def _run_ros_node() -> None:
                     ],
                     self.arm_geom,
                 )
+            self._publish_endpoint_states(start_q, plan.grasp_joints)
 
         def _refine_target_eye_in_hand(
             self,
@@ -724,69 +775,87 @@ def _run_ros_node() -> None:
 
             refined = current_target
             obj_z = current_target[2]
+            local_est = TargetPoseEstimator(
+                window_size=6, huber_delta_m=0.005, outlier_gate_m=0.035
+            )
+            local_est.add_observation(label, current_target, weight=0.5)
+
             for iteration in range(self.grasp_cfg.max_align_iters):
                 time.sleep(self.grasp_cfg.align_settle_sec)
-                with self._lock:
-                    items = list(self._latest_detections)
-                    stamp = self._latest_det_stamp
-                    joints = self._current_joints
-                if time.monotonic() - stamp > 1.0:
-                    break
+                # Collect up to 3 clean frames for robust sub-mm refinement.
+                clean_hits = 0
+                for _ in range(3):
+                    with self._lock:
+                        items = list(self._latest_detections)
+                        stamp = self._latest_det_stamp
+                        det_ros = self._latest_det_ros_sec
+                        joints = self._joint_interp.lookup(det_ros, self._current_joints)
+                    if time.monotonic() - stamp > 0.8:
+                        break
+                    # Strictly lock onto the intended target label (never hijack another object).
+                    cand = select_grasp_candidate(
+                        items,
+                        self.target_classes,
+                        self.min_conf,
+                        self.max_width_ratio,
+                        self.cam_cfg.width,
+                        preferred_label=label,
+                        require_preferred=True,
+                    )
+                    if cand is None:
+                        time.sleep(0.05)
+                        continue
+                    proj = project_detection_with_weight(
+                        cand,
+                        self.cam_cfg,
+                        obj_z,
+                        joints,
+                        geom=self.arm_geom,
+                        intrinsics=self._cam_intr,
+                        mount=self._cam_mount,
+                        min_r=self.grasp_cfg.workspace_min_r,
+                        max_r=self.grasp_cfg.workspace_max_r,
+                    )
+                    if proj is None:
+                        time.sleep(0.05)
+                        continue
+                    pt, weight, is_clean = proj
+                    if is_clean or clean_hits == 0:
+                        local_est.add_observation(label, pt, weight=weight * 2.0)
+                        clean_hits += 1
+                    time.sleep(0.04)
 
-                cand = select_grasp_candidate(
-                    items,
-                    self.target_classes,
-                    self.min_conf,
-                    self.max_width_ratio,
-                    self.cam_cfg.width,
-                    preferred_label=label,
-                )
-                if cand is None:
-                    break
-
-                measured = pixel_to_base_3d(
-                    cand.cx,
-                    cand.cy,
-                    joints,
-                    obj_z,
-                    CameraIntrinsics(
-                        width=self.cam_cfg.width,
-                        height=self.cam_cfg.height,
-                        hfov_rad=self.cam_cfg.hfov_rad,
-                    ),
-                    self.arm_geom,
-                    EyeInHandMount(
-                        xyz_wrist=self.cam_cfg.wrist_xyz,
-                        rpy_wrist=self.cam_cfg.wrist_rpy,
-                    ),
-                )
-                if measured is None:
+                measured = local_est.estimate(label)
+                if measured is None or clean_hits == 0:
                     break
 
                 err = math.hypot(measured[0] - refined[0], measured[1] - refined[1])
-                r_meas = math.hypot(measured[0], measured[1])
-                if (
-                    r_meas < self.grasp_cfg.workspace_min_r
-                    or r_meas > self.grasp_cfg.workspace_max_r
-                ):
-                    break
-
                 with self._lock:
                     self._last_align_err_mm = round(err * 1000.0, 2)
                 self.get_logger().info(
                     f'Eye-in-hand align iter {iteration + 1}: '
-                    f'err={err * 1000.0:.1f} mm -> ({measured[0]:.3f}, {measured[1]:.3f})'
+                    f'err={err * 1000.0:.1f} mm ({clean_hits} hits) -> '
+                    f'({measured[0]:.3f}, {measured[1]:.3f})'
                 )
                 refined = measured
                 self._latest_target_xyz = refined
                 if err <= self.grasp_cfg.align_tolerance_m:
                     break
 
-                hover_plan = build_grasp_plan(refined, self.grasp_cfg, self.arm_geom)
+                with self._lock:
+                    cur_q = self._current_joints
+                hover_plan = build_grasp_plan(
+                    refined,
+                    self.grasp_cfg,
+                    self.arm_geom,
+                    ref_joints=cur_q,
+                    mount=self._cam_mount,
+                )
                 if hover_plan is None:
                     break
                 self._update_planned_visuals(hover_plan)
-                if not self._move_to_joints(hover_plan.pre_grasp_joints, linear=True):
+                hover_q = hover_plan.inspect_joints or hover_plan.pre_grasp_joints
+                if not self._move_to_joints(hover_q, linear=True):
                     break
 
             return refined
@@ -796,7 +865,15 @@ def _run_ros_node() -> None:
         ) -> None:
             mission_done = False
             try:
-                plan = build_grasp_plan(target_xyz, self.grasp_cfg, self.arm_geom)
+                with self._lock:
+                    cur_q = self._current_joints
+                plan = build_grasp_plan(
+                    target_xyz,
+                    self.grasp_cfg,
+                    self.arm_geom,
+                    ref_joints=cur_q,
+                    mount=self._cam_mount,
+                )
                 if plan is None:
                     self.get_logger().warn(
                         f'Target {label} at {target_xyz} is unreachable by 4-DOF IK.'
@@ -815,22 +892,44 @@ def _run_ros_node() -> None:
                 )
                 self._set_state('PRE_GRASP')
                 self._command_gripper(self.grasp_cfg.gripper_open_m)
-                if not self._move_to_joints(plan.pre_grasp_joints, linear=False):
+
+                # Move to camera-centered inspection hover so target sits at image center
+                # with zero border clipping or gripper occlusion before vertical descent.
+                stage1_joints = (
+                    plan.inspect_joints
+                    if (self.grasp_cfg.visual_align_enabled and plan.inspect_joints is not None)
+                    else plan.pre_grasp_joints
+                )
+                if not self._move_to_joints(stage1_joints, linear=False):
                     return
 
                 self._set_state('VISUAL_ALIGN')
                 refined_xyz = self._refine_target_eye_in_hand(target_xyz, label)
+                with self._lock:
+                    cur_q = self._current_joints
                 final_plan = (
-                    build_grasp_plan(refined_xyz, self.grasp_cfg, self.arm_geom) or plan
+                    build_grasp_plan(
+                        refined_xyz,
+                        self.grasp_cfg,
+                        self.arm_geom,
+                        ref_joints=cur_q,
+                        mount=self._cam_mount,
+                    )
+                    or plan
                 )
                 self._update_planned_visuals(final_plan)
+
+                # Align TCP directly over refined target before vertical descent.
+                if plan.inspect_joints is not None:
+                    if not self._move_to_joints(final_plan.pre_grasp_joints, linear=True):
+                        return
 
                 self._set_state('GRASPING')
                 if not self._move_to_joints(final_plan.grasp_joints, linear=True):
                     return
                 close_t = time.monotonic()
                 self._command_gripper(self.grasp_cfg.gripper_close_m)
-                time.sleep(0.35)
+                time.sleep(0.20)
 
                 # Lifting without a fresh attached=true result risks dropping an ungrasped object.
                 if self.verify_grasp:
@@ -842,6 +941,7 @@ def _run_ros_node() -> None:
                             f'Grasp verification failed for {label}: {res}; aborting lift.'
                         )
                         self._set_state('GRASP_MISSED')
+                        self._pose_estimator.clear(label)
                         self._command_gripper(self.grasp_cfg.gripper_open_m)
                         self._move_to_joints(final_plan.pre_grasp_joints, linear=True)
                         self._move_to_joints(self.grasp_cfg.look_floor_joints, linear=False)
@@ -855,11 +955,12 @@ def _run_ros_node() -> None:
                 if not self._move_to_joints(final_plan.drop_joints, linear=False):
                     return
                 self._command_gripper(self.grasp_cfg.gripper_open_m)
-                time.sleep(0.35)
+                time.sleep(0.20)
 
                 with self._lock:
                     if label not in self._picked_models:
                         self._picked_models.append(label)
+                    self._pose_estimator.clear(label)
                     mission_done = (
                         len(self._picked_models) >= self.grasp_cfg.mission_target_count
                     )
