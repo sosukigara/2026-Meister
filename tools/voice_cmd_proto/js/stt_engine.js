@@ -77,6 +77,15 @@ export class OfflineSttEngine {
     this.lastPartialSampleCount = 0;
     this.requestSeq = 0;
     this.pendingFinalSamples = 0;
+    this.loadMs = 0;
+    this.wasmThreads = 1;
+    this.audioChunks = 0;
+    this.rmsSum = 0;
+    this.rmsTotalSamples = 0;
+    this.clippedChunks = 0;
+    this.partialCount = 0;
+    this.firstPartialMs = 0;
+    this.recordStartedAt = 0;
     this.activeFinalRequestId = null;
   }
 
@@ -138,6 +147,8 @@ export class OfflineSttEngine {
     if (msg.type === 'ready') {
       this.isReady = true;
       this.threadedWasm = Boolean(msg.threaded);
+      this.loadMs = Number(msg.loadMs) || 0;
+      this.wasmThreads = Number(msg.threads) || 1;
       const modeText = this.threadedWasm ? 'マルチスレッドWASM' : 'シングルスレッドWASM';
       this.onStatus('ready', `準備完了（${msg.modelId} / ${modeText}・完全オフライン）`);
       if (this._loadResolve) {
@@ -150,6 +161,10 @@ export class OfflineSttEngine {
     if (msg.type === 'partial') {
       this.workerBusy = false;
       if (this.isListening && msg.text) {
+        this.partialCount += 1;
+        if (!this.firstPartialMs) {
+          this.firstPartialMs = Math.round(performance.now() - this.recordStartedAt);
+        }
         this.onPartial(msg.text, msg.elapsedMs);
       }
       this._flushPendingFinal();
@@ -223,6 +238,10 @@ export class OfflineSttEngine {
     if (this.totalSamples < maxSamples) {
       this.chunks.push(samples);
       this.totalSamples += samples.length;
+      this.audioChunks += 1;
+      this.rmsSum += rms * samples.length;
+      this.rmsTotalSamples += samples.length;
+      if (rms >= 0.95) this.clippedChunks += 1;
     }
     this.onLevel(rms);
   }
@@ -280,6 +299,13 @@ export class OfflineSttEngine {
     this.totalSamples = 0;
     this.lastPartialSampleCount = 0;
     this.pendingFinalAudio = null;
+    this.audioChunks = 0;
+    this.rmsSum = 0;
+    this.rmsTotalSamples = 0;
+    this.clippedChunks = 0;
+    this.partialCount = 0;
+    this.firstPartialMs = 0;
+    this.recordStartedAt = performance.now();
 
     this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
     this.zeroGainNode = this.audioContext.createGain();

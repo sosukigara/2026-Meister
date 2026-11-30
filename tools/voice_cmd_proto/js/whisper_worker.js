@@ -3,6 +3,7 @@
 let pipelineFn = null;
 let transcriber = null;
 let loadedModelId = null;
+let transformerEnv = null;
 
 // Known Whisper Japanese hallucinations emitted on near-silent audio.
 const SILENCE_HALLUCINATIONS = new Set([
@@ -29,6 +30,7 @@ async function ensureTransformersLoaded() {
   }
 
   const { env, pipeline } = mod;
+  transformerEnv = env;
   env.allowRemoteModels = false;
   env.allowLocalModels = true;
   // Avoid stale Cache API errors when switching local offline model directories.
@@ -51,11 +53,14 @@ async function ensureTransformersLoaded() {
 
 async function loadModel(modelId) {
   await ensureTransformersLoaded();
+  const loadStartedAt = performance.now();
   if (transcriber && loadedModelId === modelId) {
     self.postMessage({
       type: 'ready',
       modelId,
       threaded: Boolean(self.crossOriginIsolated),
+      loadMs: Math.round(performance.now() - loadStartedAt),
+      threads: transformerEnv?.backends?.onnx?.wasm?.numThreads ?? 1,
     });
     return;
   }
@@ -89,6 +94,8 @@ async function loadModel(modelId) {
     type: 'ready',
     modelId,
     threaded: Boolean(self.crossOriginIsolated),
+    loadMs: Math.round(performance.now() - loadStartedAt),
+    threads: transformerEnv?.backends?.onnx?.wasm?.numThreads ?? 1,
   });
 }
 
