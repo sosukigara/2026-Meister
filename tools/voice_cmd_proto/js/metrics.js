@@ -48,3 +48,19 @@ export function describeFlags(command) {
   if (command.clamped) flags.push('クランプ');
   return flags.length > 0 ? flags.join('・') : 'なし';
 }
+
+// 詳細パネルは「最新の1回」だけを表示する。音声の計測値を手入力の行に
+// 引き継ぐと、判定と計測が別の変換から混ざって読めてしまう。
+export function buildReadout(item, session) {
+  if (!item) {
+    return { elapsedMs: 0, partialMs: 0, requestSeq: 0, sampleCount: 0, rms: 0, result: null };
+  }
+  return {
+    elapsedMs: Number(item.elapsedMs) || 0,
+    partialMs: item.source === 'voice' ? (Number(session?.lastPartialMs) || 0) : 0,
+    requestSeq: Number(item.requestSeq) || 0,
+    sampleCount: Number(item.sampleCount) || 0,
+    rms: Number(item.rms) || 0,
+    result: item.result ?? null,
+  };
+}

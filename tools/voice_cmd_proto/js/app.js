@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 import { parseCommand } from './nlu.js';
 import { OfflineSttEngine } from './stt_engine.js';
-import { summarizeHistory, formatMs, formatCount, formatPercent, describeFlags } from './metrics.js';
+import { summarizeHistory, formatMs, formatCount, formatPercent, describeFlags, buildReadout } from './metrics.js';
 
 const el = {
   statusBadge: document.getElementById('status-badge'),
@@ -51,6 +51,7 @@ const metrics = {
   requestSeq: 0,
   peakRms: 0,
 };
+let emptyReadout = null;
 
 const historyItems = [];
 const SOURCE_LABELS = Object.freeze({ voice: '音声', text: 'テキスト' });
@@ -82,10 +83,17 @@ const engine = new OfflineSttEngine({
     el.partialPreview.dataset.intent = 'unknown';
     if (!confirmedText) {
       el.finalText.textContent = '（音声が検出されませんでした）';
+      emptyReadout = {
+        source: 'voice', elapsedMs: 0, partialMs: 0, requestSeq: 0,
+        sampleCount: 0, rms: 0, result: null,
+      };
+      renderDetail();
       return;
     }
     handleUtterance(confirmedText, 'voice', {
       elapsedMs: metrics.lastFinalMs,
+      partialMs: metrics.lastPartialMs,
+      requestSeq: engine.requestSeq,
       sampleCount: metrics.lastSamples,
       rms: metrics.peakRms,
     });
@@ -134,9 +142,12 @@ function handleUtterance(rawText, source, timing = {}) {
   lastJsonString = formatted;
   const measured = {
     elapsedMs: Number.isFinite(timing.elapsedMs) ? timing.elapsedMs : 0,
+    partialMs: Number.isFinite(timing.partialMs) ? timing.partialMs : 0,
+    requestSeq: Number.isFinite(timing.requestSeq) ? timing.requestSeq : 0,
     sampleCount: Number.isFinite(timing.sampleCount) ? timing.sampleCount : 0,
     rms: Number.isFinite(timing.rms) ? timing.rms : 0,
   };
+  emptyReadout = null;
 
   el.finalText.textContent = result.raw_text || '—';
   el.normalizedText.textContent = result.normalized_text || '—';
@@ -308,6 +319,7 @@ function bindEvents() {
 
   el.clearHistoryBtn.addEventListener('click', () => {
     historyItems.length = 0;
+    emptyReadout = null;
     Object.assign(metrics, { lastFinalMs: 0, lastPartialMs: 0, lastSamples: 0, requestSeq: 0, peakRms: 0 });
     renderHistory();
     renderDetail();
@@ -320,23 +332,28 @@ function bindEvents() {
 async function initEngine(modelId = CONFIG.defaultModelId) {
   try {
     await engine.init(modelId);
+    renderDetail();
   } catch (err) {
     setStatus('error', err.message || String(err));
+    renderDetail();
   }
 }
 
 function renderDetail() {
   const stats = summarizeHistory(historyItems);
-  const latest = historyItems[0]?.result ?? null;
+  const readout = buildReadout(historyItems[0] ?? emptyReadout, {
+    lastPartialMs: metrics.lastPartialMs,
+  });
+  const latest = readout.result;
 
-  el.detailFinalMs.textContent = formatMs(metrics.lastFinalMs);
-  el.detailPartialMs.textContent = formatMs(metrics.lastPartialMs);
-  el.detailRequest.textContent = formatCount(metrics.requestSeq);
-  el.detailDuration.textContent = metrics.lastSamples > 0
-    ? `${(metrics.lastSamples / CONFIG.targetSampleRate).toFixed(2)} s`
+  el.detailFinalMs.textContent = formatMs(readout.elapsedMs);
+  el.detailPartialMs.textContent = formatMs(readout.partialMs);
+  el.detailRequest.textContent = formatCount(readout.requestSeq);
+  el.detailDuration.textContent = readout.sampleCount > 0
+    ? `${(readout.sampleCount / CONFIG.targetSampleRate).toFixed(2)} s`
     : '—';
-  el.detailSamples.textContent = formatCount(metrics.lastSamples);
-  el.detailPeakRms.textContent = metrics.peakRms > 0 ? metrics.peakRms.toFixed(4) : '—';
+  el.detailSamples.textContent = formatCount(readout.sampleCount);
+  el.detailPeakRms.textContent = readout.rms > 0 ? readout.rms.toFixed(4) : '—';
   el.detailConfidence.textContent = latest ? formatPercent(latest.confidence * 100) : '—';
   el.detailIntent.textContent = latest ? latest.intent.toUpperCase() : '—';
   el.detailReason.textContent = latest?.reason ?? '—';
