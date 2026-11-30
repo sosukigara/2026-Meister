@@ -150,6 +150,18 @@
           <material><ambient>0.92 0.92 0.94 1</ambient><diffuse>0.96 0.96 0.98 1</diffuse></material>
         </visual>
       </link>
+      <plugin filename="gz-sim-pose-publisher-system"
+              name="gz::sim::systems::PosePublisher">
+        <publish_link_pose>false</publish_link_pose>
+        <publish_visual_pose>false</publish_visual_pose>
+        <publish_collision_pose>false</publish_collision_pose>
+        <publish_sensor_pose>false</publish_sensor_pose>
+        <publish_model_pose>true</publish_model_pose>
+        <publish_nested_model_pose>true</publish_nested_model_pose>
+        <use_pose_vector_msg>false</use_pose_vector_msg>
+        <update_frequency>60</update_frequency>
+        <topic>/gz/model/grasp_red_can/pose</topic>
+      </plugin>
     </model>
 
     <!-- Target 2: emerald green bottle with neck and cap (center z = 0.050) -->
@@ -194,6 +206,18 @@
           <material><ambient>0.90 0.92 0.95 1</ambient><diffuse>0.96 0.97 0.99 1</diffuse></material>
         </visual>
       </link>
+      <plugin filename="gz-sim-pose-publisher-system"
+              name="gz::sim::systems::PosePublisher">
+        <publish_link_pose>false</publish_link_pose>
+        <publish_visual_pose>false</publish_visual_pose>
+        <publish_collision_pose>false</publish_collision_pose>
+        <publish_sensor_pose>false</publish_sensor_pose>
+        <publish_model_pose>true</publish_model_pose>
+        <publish_nested_model_pose>true</publish_nested_model_pose>
+        <use_pose_vector_msg>false</use_pose_vector_msg>
+        <update_frequency>60</update_frequency>
+        <topic>/gz/model/grasp_green_bottle/pose</topic>
+      </plugin>
     </model>
 
     <!-- Target 3: glossy orange ball with equator stripe (center z = 0.028) -->
@@ -210,7 +234,10 @@
         <collision name="collision">
           <geometry><sphere><radius>0.028</radius></sphere></geometry>
           <surface>
-            <friction><ode><mu>1.5</mu><mu2>1.5</mu2></ode></friction>
+            <friction>
+              <ode><mu>1.5</mu><mu2>1.5</mu2></ode>
+              <torsional><coefficient>0.5</coefficient><surface_radius>0.015</surface_radius></torsional>
+            </friction>
           </surface>
         </collision>
         <visual name="ball_core">
@@ -226,6 +253,18 @@
           <material><ambient>0.15 0.15 0.18 1</ambient><diffuse>0.20 0.20 0.24 1</diffuse></material>
         </visual>
       </link>
+      <plugin filename="gz-sim-pose-publisher-system"
+              name="gz::sim::systems::PosePublisher">
+        <publish_link_pose>false</publish_link_pose>
+        <publish_visual_pose>false</publish_visual_pose>
+        <publish_collision_pose>false</publish_collision_pose>
+        <publish_sensor_pose>false</publish_sensor_pose>
+        <publish_model_pose>true</publish_model_pose>
+        <publish_nested_model_pose>true</publish_nested_model_pose>
+        <use_pose_vector_msg>false</use_pose_vector_msg>
+        <update_frequency>60</update_frequency>
+        <topic>/gz/model/grasp_orange_ball/pose</topic>
+      </plugin>
     </model>
 
     <!-- Industrial framed drop basket aligned with drop_joints at (0.00, 0.26) -->

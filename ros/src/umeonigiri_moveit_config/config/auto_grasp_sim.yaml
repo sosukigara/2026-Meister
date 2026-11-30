@@ -21,12 +21,15 @@ auto_grasp_node:
     use_pilz_lin: true
     velocity_scaling: 0.85
     acceleration_scaling: 0.85
+    linear_velocity_scaling: 0.60
+    linear_acceleration_scaling: 0.50
+    rviz_publish_rate_hz: 60.0
 
     # Eye-in-hand camera intrinsics and wrist extrinsics (matches virtual_arm.urdf.xacro).
     eye_in_hand: true
     image_width: 640
     image_height: 480
-    camera_rate_hz: 20
+    camera_rate_hz: 30
     horizontal_fov_rad: 1.047
     camera_wrist_xyz: [-0.045, 0.0, 0.030]
     camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
@@ -43,9 +46,9 @@ auto_grasp_node:
 
     # Stage-2 eye-in-hand visual re-centering above target before vertical descent.
     visual_align_enabled: true
-    align_tolerance_m: 0.005
-    max_align_iters: 2
-    align_settle_sec: 0.15
+    align_tolerance_m: 0.0005
+    max_align_iters: 3
+    align_settle_sec: 0.12
 
     # Virtual arm 4-DOF link lengths [m] (matches virtual_arm.urdf.xacro).
     arm_z0_m: 0.13
@@ -85,8 +88,8 @@ arm_gazebo_bridge:
   ros__parameters:
     use_sim_time: true
     control_rate_hz: 100.0
-    settle_timeout_sec: 1.2
-    settle_tolerance_rad: 0.025
+    settle_timeout_sec: 1.0
+    settle_tolerance_rad: 0.003
     gripper_settle_sec: 0.20
     gripper_close_threshold_m: 0.015
     grasp_xy_tolerance_m: 0.042

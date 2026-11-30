@@ -136,7 +136,7 @@ def _build_vision_actions(
                             'image_topic': '/arm_camera/image_raw',
                             'use_topic_input': True,
                             'detection_fps': 0.0,
-                            'display_fps': 15.0,
+                            'display_fps': 60.0,
                             'frame_id': 'virtual_arm_camera_link',
                             'conf': 0.35,
                             'iou': 0.45,
@@ -348,6 +348,9 @@ def launch_setup(context, *args, **kwargs):
             )
         for model in graspable_models:
             bridge_args.append(
+                f'/gz/model/{model}/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose'
+            )
+            bridge_args.append(
                 f'/gz/arm/attach/{model}@std_msgs/msg/Empty]gz.msgs.Empty'
             )
             bridge_args.append(
@@ -421,7 +424,7 @@ def launch_setup(context, *args, **kwargs):
             output='screen',
             parameters=[
                 moveit_config.robot_description,
-                {'use_sim_time': use_sim_time},
+                {'use_sim_time': use_sim_time, 'publish_frequency': 60.0},
             ],
         )
     )

@@ -1,5 +1,5 @@
 cartesian_limits:
   max_trans_vel: 0.25
-  max_trans_acc: 0.60
-  max_trans_dec: -0.80
+  max_trans_acc: 0.45
+  max_trans_dec: -0.50
   max_rot_vel: 1.20

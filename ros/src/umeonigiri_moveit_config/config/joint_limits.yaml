@@ -2,24 +2,24 @@
 joint_limits:
   virtual_joint1:
     has_velocity_limits: true
-    max_velocity: 1.0
+    max_velocity: 1.5
     has_acceleration_limits: true
-    max_acceleration: 2.0
+    max_acceleration: 4.5
   virtual_joint2:
     has_velocity_limits: true
-    max_velocity: 1.0
+    max_velocity: 1.5
     has_acceleration_limits: true
-    max_acceleration: 2.0
+    max_acceleration: 4.5
   virtual_joint3:
     has_velocity_limits: true
-    max_velocity: 1.0
+    max_velocity: 1.5
     has_acceleration_limits: true
-    max_acceleration: 2.0
+    max_acceleration: 4.5
   virtual_joint4:
     has_velocity_limits: true
-    max_velocity: 1.0
+    max_velocity: 1.5
     has_acceleration_limits: true
-    max_acceleration: 2.0
+    max_acceleration: 4.5
   virtual_gripper_joint:
     has_velocity_limits: true
     max_velocity: 0.05
