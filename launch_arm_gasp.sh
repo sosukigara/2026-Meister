@@ -101,8 +101,8 @@ if [ "${MEISTER_GL:-hardware}" = "software" ]; then
     export GALLIUM_DRIVER=llvmpipe
 fi
 
-BAG_DIR="$SCRIPT_DIR/log/arm_gasp_bag_$(date +%Y%m%d_%H%M%S)"
-mkdir -p "$SCRIPT_DIR/log"
+BAG_DIR="$SCRIPT_DIR/rosbag/arm_gasp_bag_$(date +%Y%m%d_%H%M%S)"
+mkdir -p "$SCRIPT_DIR/rosbag"
 
 stop_pid() {
     local pid="${1:-}"
