@@ -270,7 +270,7 @@ def build_rviz_markers(
     color_by_label: Dict[str, Tuple[float, float, float]] = {
         'grasp_red_can': (0.95, 0.22, 0.22),
         'grasp_green_bottle': (0.18, 0.88, 0.35),
-        'grasp_orange_ball': (0.98, 0.58, 0.10),
+        'grasp_orange_box': (0.98, 0.58, 0.10),
     }
     for slot in range(6):
         body = Marker()
@@ -290,11 +290,12 @@ def build_rviz_markers(
             is_active = name == active_label and busy
             r, g, b = color_by_label.get(name, (0.85, 0.85, 0.25))
             body.action = Marker.ADD
-            body.type = Marker.SPHERE if 'ball' in name else Marker.CYLINDER
+            is_box = 'box' in name
+            body.type = Marker.CUBE if is_box else Marker.CYLINDER
             body.pose.position.x, body.pose.position.y, body.pose.position.z = xyz
-            body.scale.x = 0.052
-            body.scale.y = 0.052
-            body.scale.z = 0.052 if 'ball' in name else 0.090
+            body.scale.x = 0.046 if is_box else 0.050
+            body.scale.y = 0.046 if is_box else 0.050
+            body.scale.z = 0.064 if is_box else 0.090
             body.color.r, body.color.g, body.color.b = r, g, b
             body.color.a = 0.92 if is_active else (0.65 if in_ws else 0.25)
 

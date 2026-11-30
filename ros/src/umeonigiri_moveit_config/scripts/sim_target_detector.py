@@ -51,8 +51,8 @@ DEFAULT_COLOR_PROFILES: Tuple[ColorProfile, ...] = (
         bgr_color=(55, 220, 80),
     ),
     ColorProfile(
-        label='grasp_orange_ball',
-        class_id='sports ball',
+        label='grasp_orange_box',
+        class_id='book',
         hsv_ranges=(((10, 120, 90), (26, 255, 255)),),
         bgr_color=(20, 150, 255),
     ),

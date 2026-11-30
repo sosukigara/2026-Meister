@@ -71,9 +71,6 @@ auto_grasp_node:
       - "remote"
       - "toothbrush"
       - "scissors"
-      - "sports ball"
-      - "apple"
-      - "orange"
     min_confidence: 0.45
     max_box_width_ratio: 0.60
     confirm_frames: 5
