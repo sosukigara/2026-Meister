@@ -3,108 +3,144 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>2026-Meister オフライン Whisper 音声指令プロトタイプ (Phase 1)</title>
+  <title>音声指令プロトタイプ — 2026-Meister</title>
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <main class="container">
-    <header class="header">
-      <div>
-        <h1>2026-Meister Whisper 音声認識＆指令変換プロトタイプ</h1>
-        <p class="subtitle">Phase 1: 完全オフライン ブラウザ単体動作検証（Whisper ONNX WASM・音声／テキスト入力・語彙制限なし）</p>
+  <main class="page">
+    <header class="page-header">
+      <div class="header-copy">
+        <p class="eyebrow">2026-Meister / Phase 1</p>
+        <h1>音声指令プロトタイプ</h1>
+        <p class="lede">ブラウザだけで Whisper の文字起こしから指令 JSON までを確認します。ネットワークとサーバーは使いません。</p>
       </div>
-      <div class="status-bar">
-        <span id="status-badge" class="status-badge" data-state="loading">読込中</span>
-        <span id="status-message" class="status-message">初期化中...</span>
-        <button id="reload-btn" class="btn-secondary" type="button" hidden>再読込</button>
+      <div class="header-status">
+        <span class="field-label">状態</span>
+        <div class="status-line">
+          <span id="status-badge" class="status-badge" data-state="loading">読込中</span>
+          <span id="status-message" class="status-message">ローカルモデルを読み込み中</span>
+          <button id="reload-btn" class="text-button" type="button" hidden>再読込</button>
+        </div>
       </div>
     </header>
 
-    <section class="panel ptt-panel">
-      <div class="controls-row">
-        <label class="toggle-control">
-          <span>Whisper モデル</span>
-          <select id="model-select" class="model-select"></select>
-        </label>
-        <label class="gain-control">
-          <span>マイクゲイン</span>
-          <input id="gain-slider" type="range" step="0.1" value="1.5">
-          <span id="gain-value" class="gain-value">1.5x</span>
-        </label>
-      </div>
-
-      <div class="level-bar" aria-label="マイク入力レベル">
-        <div id="level-fill" class="level-fill" data-hot="low"></div>
-      </div>
-
-      <button id="ptt-btn" class="ptt-btn" type="button" disabled>
-        <span class="ptt-icon" aria-hidden="true">●</span>
-        <span class="ptt-label">押している間 話す（Push-to-Talk）</span>
-        <span id="ptt-subtext" class="ptt-subtext">モデル読込完了後に利用できます</span>
-      </button>
-
-      <div class="transcript-grid">
-        <div class="transcript-box">
-          <div class="field-header">
-            <span class="field-label">認識中（部分結果）</span>
-            <span id="partial-preview" class="intent-pill" data-intent="unknown">待機</span>
+    <div class="workbench">
+      <div class="column column-primary">
+        <section class="section" aria-labelledby="voice-title">
+          <div class="section-head">
+            <span class="section-index">01</span>
+            <h2 id="voice-title">音声入力</h2>
           </div>
-          <div id="partial-text" class="transcript-value is-partial">—</div>
-        </div>
-        <div class="transcript-box">
-          <div class="field-label">確定テキスト</div>
-          <div id="final-text" class="transcript-value">—</div>
-          <div class="normalized-row">
-            <span class="field-label-inline">正規化後:</span>
-            <span id="normalized-text" class="normalized-value">—</span>
+
+          <button id="ptt-btn" class="ptt-btn" type="button" disabled>
+            <span class="ptt-indicator" aria-hidden="true"></span>
+            <span class="ptt-copy">
+              <span class="ptt-label">押している間、話す</span>
+              <span id="ptt-subtext" class="ptt-subtext">モデルの読込が完了すると使えます</span>
+            </span>
+            <span class="ptt-key" aria-hidden="true">Space</span>
+          </button>
+
+          <div class="transcript">
+            <div class="transcript-row">
+              <span class="field-label">認識中</span>
+              <span id="partial-preview" class="intent-pill" data-intent="unknown">待機</span>
+            </div>
+            <p id="partial-text" class="transcript-partial">—</p>
+
+            <div class="transcript-row transcript-row-border">
+              <span class="field-label">確定テキスト</span>
+            </div>
+            <p id="final-text" class="transcript-final">—</p>
+
+            <div class="transcript-row transcript-row-border">
+              <span class="field-label">正規化後</span>
+            </div>
+            <p id="normalized-text" class="transcript-normalized">—</p>
           </div>
-        </div>
-      </div>
-    </section>
+        </section>
 
-    <section class="panel test-panel">
-      <h2>テキスト入力（マイクなしでも指令変換）</h2>
-      <form id="manual-form" class="manual-form">
-        <input
-          id="manual-input"
-          class="manual-input"
-          type="text"
-          placeholder="例: 2メートル前に進んで / あそこにあるもの取って / ストップ"
-          autocomplete="off"
-        >
-        <button class="btn-primary" type="submit">変換</button>
-      </form>
-      <p class="field-label">Enter で変換。音声と同じ履歴・JSON に反映されます。</p>
-      <div id="preset-buttons" class="preset-buttons">
-        <button type="button" class="btn-chip" data-phrase="2メートル前に進んで">2メートル前に進んで</button>
-        <button type="button" class="btn-chip" data-phrase="あそこにあるもの取って">あそこにあるもの取って</button>
-        <button type="button" class="btn-chip" data-phrase="ストップ">ストップ</button>
-        <button type="button" class="btn-chip" data-phrase="二 名取る 前 に 住ん で">誤変換: 二 名取る 前 に 住ん で</button>
-        <button type="button" class="btn-chip" data-phrase="さんじゅうごセンチ後ろに下がって">かな数字: さんじゅうごセンチ後ろに下がって</button>
-        <button type="button" class="btn-chip" data-phrase="えーとあそこにあるもの撮ってお願いします">口語+誤変換: あそこにあるもの撮って</button>
-      </div>
-    </section>
+        <section class="section" aria-labelledby="text-title">
+          <div class="section-head">
+            <span class="section-index">02</span>
+            <h2 id="text-title">テキスト入力</h2>
+          </div>
 
-    <section class="panel json-panel">
-      <div class="panel-header">
-        <div class="panel-title-group">
-          <h2>ロボット向け指令 JSON</h2>
-          <span id="intent-badge" class="intent-pill" data-intent="unknown">待機中</span>
-        </div>
-        <button id="copy-btn" class="btn-secondary" type="button" disabled>JSONをコピー</button>
+          <form id="manual-form" class="manual-form">
+            <input
+              id="manual-input"
+              class="manual-input"
+              type="text"
+              placeholder="2メートル前に進んで"
+              autocomplete="off"
+            >
+            <button class="btn-primary" type="submit">変換</button>
+          </form>
+          <p class="section-note">マイクを使わずに指令 JSON を確認できます。Enter でも変換します。</p>
+
+          <div id="preset-buttons" class="preset-buttons" aria-label="入力例">
+            <button type="button" class="btn-chip" data-phrase="2メートル前に進んで">前に進む</button>
+            <button type="button" class="btn-chip" data-phrase="あそこにあるもの取って">物体を取る</button>
+            <button type="button" class="btn-chip" data-phrase="ストップ">停止</button>
+            <button type="button" class="btn-chip" data-phrase="二 名取る 前 に 住ん で">誤変換の例</button>
+            <button type="button" class="btn-chip" data-phrase="さんじゅうごセンチ後ろに下がって">かな数字</button>
+            <button type="button" class="btn-chip" data-phrase="えーとあそこにあるもの撮ってお願いします">口語と誤変換</button>
+          </div>
+        </section>
       </div>
-      <pre id="json-output" class="json-output">{
-  "status": "音声入力またはテキスト入力で指令JSONが表示されます"
+
+      <div class="column column-secondary">
+        <section class="section" aria-labelledby="settings-title">
+          <div class="section-head">
+            <span class="section-index">03</span>
+            <h2 id="settings-title">入力設定</h2>
+          </div>
+
+          <div class="field">
+            <label class="field-heading" for="model-select">
+              <span class="field-label">Whisper モデル</span>
+            </label>
+            <select id="model-select" class="model-select"></select>
+          </div>
+
+          <div class="field">
+            <div class="field-heading">
+              <label class="field-label" for="gain-slider">マイクゲイン</label>
+              <span id="gain-value" class="gain-value">1.5x</span>
+            </div>
+            <input id="gain-slider" type="range" step="0.1" value="1.5">
+          </div>
+
+          <div class="field">
+            <span class="field-label">入力レベル</span>
+            <div class="level-bar" aria-label="マイク入力レベル">
+              <div id="level-fill" class="level-fill" data-hot="low"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" aria-labelledby="json-title">
+          <div class="section-head">
+            <span class="section-index">04</span>
+            <h2 id="json-title">指令 JSON</h2>
+            <span id="intent-badge" class="intent-pill" data-intent="unknown">待機中</span>
+            <button id="copy-btn" class="text-button" type="button" disabled>コピー</button>
+          </div>
+          <pre id="json-output" class="json-output">{
+  "status": "入力待ち"
 }</pre>
-    </section>
+        </section>
 
-    <section class="panel history-panel">
-      <div class="panel-header">
-        <h2>変換履歴</h2>
-        <button id="clear-history-btn" class="btn-secondary" type="button">履歴クリア</button>
+        <section class="section" aria-labelledby="history-title">
+          <div class="section-head">
+            <span class="section-index">05</span>
+            <h2 id="history-title">変換履歴</h2>
+            <button id="clear-history-btn" class="text-button" type="button">クリア</button>
+          </div>
+          <ul id="history-list" class="history-list"></ul>
+        </section>
       </div>
-      <ul id="history-list" class="history-list"></ul>
-    </section>
+    </div>
   </main>
 
   <script type="module" src="./js/app.js"></script>
