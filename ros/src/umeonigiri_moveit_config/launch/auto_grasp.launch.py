@@ -1,9 +1,9 @@
-"""Unified Sim/Real launch for vision-guided MoveIt 2 autonomous grasping."""
+"""Unified Sim/Real launch for eye-in-hand MoveIt 2 autonomous grasping."""
 
-# Simulation (Gazebo + Vision + MoveIt 2 + RViz):
+# Simulation (Gazebo Harmonic + articulated eye-in-hand arm + MoveIt 2 + Vision + RViz):
 #     ros2 launch umeonigiri_moveit_config auto_grasp.launch.py mode:=sim
 #
-# Real robot (Orange Pi 5 Max + ESP32 + USB camera + MoveIt 2):
+# Real robot (Orange Pi 5 Max + ESP32 + USB eye-in-hand camera + MoveIt 2):
 #     ros2 launch umeonigiri_moveit_config auto_grasp.launch.py mode:=real
 
 import os
@@ -25,6 +25,21 @@ from launch_ros.actions import Node
 from moveit_configs_utils import MoveItConfigsBuilder
 
 
+ARM_GZ_JOINTS = (
+    'virtual_joint1',
+    'virtual_joint2',
+    'virtual_joint3',
+    'virtual_joint4',
+    'virtual_gripper_joint',
+    'virtual_gripper_right_joint',
+)
+GRASPABLE_MODELS = (
+    'grasp_red_can',
+    'grasp_green_bottle',
+    'grasp_orange_ball',
+)
+
+
 def _resolve_rknn_model(vision_share: str) -> str:
     """Find the best available RKNN model in umeonigiri_vision/models."""
     candidates = (
@@ -43,11 +58,12 @@ def _resolve_rknn_model(vision_share: str) -> str:
 
 def _build_vision_actions(
     mode: str,
+    detector: str,
     backend: str,
     camera_device: str,
     use_sim_time: bool,
 ):
-    """Create vision launch/node actions matching sim topic or real camera."""
+    """Create vision nodes for real camera, YOLO-only, color-only, or YOLO-hybrid sim."""
     vision_share = get_package_share_directory('umeonigiri_vision')
     if mode == 'real':
         return [
@@ -63,28 +79,42 @@ def _build_vision_actions(
             )
         ]
 
-    # Simulation mode subscribes to Gazebo's /arm_camera/image_raw topic.
-    onnx_actions = [
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(
-                os.path.join(vision_share, 'launch', 'pc_vision.launch.py')
-            ),
-            launch_arguments={
-                'backend': 'onnx',
-                'image_topic': '/arm_camera/image_raw',
-                'use_pc_camera': 'false',
-            }.items(),
-        )
-    ]
+    if detector == 'color':
+        return [
+            Node(
+                package='umeonigiri_moveit_config',
+                executable='sim_target_detector.py',
+                name='sim_target_detector',
+                output='screen',
+                parameters=[
+                    {
+                        'detector_mode': 'color',
+                        'image_topic': '/arm_camera/image_raw',
+                        'use_sim_time': use_sim_time,
+                    }
+                ],
+            )
+        ]
+
+    # In hybrid mode, YOLO publishes to /yolo/detections so sim_target_detector can
+    # forward YOLO hits and fall back to color segmentation on synthetic Gazebo meshes.
+    yolo_remaps = (
+        [('detections', '/yolo/detections'), ('detection_image', '/yolo/detection_image')]
+        if detector == 'hybrid'
+        else []
+    )
+
+    actions = []
     if backend == 'npu':
         model = _resolve_rknn_model(vision_share)
         if model:
-            return [
+            actions.append(
                 Node(
                     package='umeonigiri_vision',
                     executable='yolo_grasp_node',
                     name='yolo_grasp',
                     output='screen',
+                    remappings=yolo_remaps,
                     parameters=[
                         {
                             'model': model,
@@ -96,25 +126,100 @@ def _build_vision_actions(
                             'use_topic_input': True,
                             'detection_fps': 0.0,
                             'display_fps': 15.0,
-                            'frame_id': 'arm_camera_link',
+                            'frame_id': 'virtual_arm_camera_link',
                             'conf': 0.35,
                             'iou': 0.45,
                             'use_sim_time': use_sim_time,
                         }
                     ],
                 )
-            ]
-        return [
-            LogInfo(
-                msg='[auto_grasp] RKNN model not found; falling back to ONNX.'
-            ),
-            *onnx_actions,
-        ]
-    return onnx_actions
+            )
+        else:
+            actions.append(
+                LogInfo(msg='[auto_grasp] RKNN model not found; falling back to ONNX.')
+            )
+            actions.append(
+                Node(
+                    package='umeonigiri_vision',
+                    executable='detection_node',
+                    name='umeonigiri_vision',
+                    output='screen',
+                    remappings=yolo_remaps,
+                    parameters=[
+                        {
+                            'image_topic': '/arm_camera/image_raw',
+                            'conf_threshold': 0.35,
+                            'iou_threshold': 0.45,
+                            'rate': 15.0,
+                            'inference_threads': 2,
+                            'use_sim_time': use_sim_time,
+                        }
+                    ],
+                )
+            )
+    else:
+        actions.append(
+            Node(
+                package='umeonigiri_vision',
+                executable='detection_node',
+                name='umeonigiri_vision',
+                output='screen',
+                remappings=yolo_remaps,
+                parameters=[
+                    {
+                        'image_topic': '/arm_camera/image_raw',
+                        'conf_threshold': 0.35,
+                        'iou_threshold': 0.45,
+                        'rate': 15.0,
+                        'inference_threads': 2,
+                        'use_sim_time': use_sim_time,
+                    }
+                ],
+            )
+        )
+
+    if detector == 'hybrid':
+        actions.append(
+            Node(
+                package='umeonigiri_moveit_config',
+                executable='sim_target_detector.py',
+                name='sim_target_detector',
+                output='screen',
+                parameters=[
+                    {
+                        'detector_mode': 'hybrid',
+                        'image_topic': '/arm_camera/image_raw',
+                        'yolo_topic': '/yolo/detections',
+                        'use_sim_time': use_sim_time,
+                    }
+                ],
+            )
+        )
+    return actions
+
+
+def _resolve_world_sdf(world_key: str, moveit_share: str):
+    if world_key == 'grasp':
+        return (
+            os.path.join(moveit_share, 'worlds', 'arm_grasp_world.sdf'),
+            'arm_grasp_world',
+        )
+    autonomy_share = get_package_share_directory('umeonigiri_autonomy')
+    world_map = {
+        'empty': ('empty.sdf', 'empty'),
+        'maze': ('maze.sdf', 'maze'),
+        'warehouse': ('warehouse.sdf', 'warehouse'),
+    }
+    if world_key not in world_map:
+        raise RuntimeError(
+            f'Invalid world "{world_key}": expected grasp, empty, maze, or warehouse.'
+        )
+    sdf_name, gz_world_name = world_map[world_key]
+    return os.path.join(autonomy_share, 'worlds', sdf_name), gz_world_name
 
 
 def launch_setup(context, *args, **kwargs):
-    """Assemble Gazebo/real hardware, vision, MoveIt 2, and auto_grasp_node."""
+    """Assemble Gazebo/real hardware, eye-in-hand vision, MoveIt 2, and auto_grasp_node."""
     mode = LaunchConfiguration('mode').perform(context).lower()
     if mode not in ('sim', 'real'):
         raise RuntimeError(f'Invalid mode "{mode}": expected "sim" or "real".')
@@ -145,9 +250,15 @@ def launch_setup(context, *args, **kwargs):
     )
     base_link = LaunchConfiguration('base_link').perform(context)
 
+    xacro_mappings = {
+        'use_gazebo': 'true' if with_gazebo else 'false',
+        'arm_camera_width': '640',
+        'arm_camera_height': '480',
+        'arm_camera_rate': '20',
+    }
     moveit_config = (
         MoveItConfigsBuilder('virtual_arm', package_name='umeonigiri_moveit_config')
-        .robot_description(file_path=urdf_path)
+        .robot_description(file_path=urdf_path, mappings=xacro_mappings)
         .robot_description_semantic(file_path='config/virtual_arm.srdf')
         .robot_description_kinematics(file_path='config/kinematics.yaml')
         .joint_limits(file_path='config/joint_limits.yaml')
@@ -168,46 +279,71 @@ def launch_setup(context, *args, **kwargs):
         .to_moveit_configs()
     )
 
-    # Isolate arm robot_description topic when Gazebo publishes rover URDF on /robot_description.
-    arm_desc_topic = '/arm_robot_description' if with_gazebo else '/robot_description'
-    arm_desc_remap = (
-        [('robot_description', arm_desc_topic)] if with_gazebo else []
-    )
-
     actions = [
         SetEnvironmentVariable('OMP_NUM_THREADS', '2'),
         SetEnvironmentVariable('OPENBLAS_NUM_THREADS', '2'),
     ]
 
     if with_gazebo:
-        autonomy_share = get_package_share_directory('umeonigiri_autonomy')
+        world_key = LaunchConfiguration('world').perform(context).lower()
+        gz_gui = LaunchConfiguration('gz_gui').perform(context).lower() == 'true'
+        world_sdf, gz_world_name = _resolve_world_sdf(world_key, moveit_share)
+        gz_args = f'-r {world_sdf}' if gz_gui else f'-s -r {world_sdf}'
+        clock_topic = f'/world/{gz_world_name}/clock'
+
         actions.append(
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(
                     os.path.join(
-                        autonomy_share, 'launch', 'robot_state_publisher.launch.py'
+                        get_package_share_directory('ros_gz_sim'),
+                        'launch',
+                        'gz_sim.launch.py',
                     )
                 ),
-                launch_arguments={
-                    'sensor_profile': 'lite',
-                    'arm_camera_rate': '20',
-                    'arm_camera_width': '320',
-                    'arm_camera_height': '240',
-                    'base_camera_rate': '1',
-                }.items(),
+                launch_arguments={'gz_args': gz_args}.items(),
             )
         )
         actions.append(
-            IncludeLaunchDescription(
-                PythonLaunchDescriptionSource(
-                    os.path.join(autonomy_share, 'launch', 'simulation.launch.py')
-                ),
-                launch_arguments={
-                    'world': LaunchConfiguration('world'),
-                    'gui': LaunchConfiguration('gz_gui'),
-                    'physics_step': '0.01',
-                    'vision_target': LaunchConfiguration('vision_target'),
-                }.items(),
+            Node(
+                package='ros_gz_sim',
+                executable='create',
+                arguments=[
+                    '-name', 'virtual_arm',
+                    '-topic', '/robot_description',
+                    '-x', '0.0', '-y', '0.0', '-z', '0.0',
+                ],
+                output='screen',
+            )
+        )
+
+        bridge_args = [
+            f'{clock_topic}@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
+            '/arm_camera_image@sensor_msgs/msg/Image[gz.msgs.Image',
+            '/gz/arm/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
+        ]
+        for joint in ARM_GZ_JOINTS:
+            bridge_args.append(
+                f'/gz/arm/{joint}/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double'
+            )
+        for model in GRASPABLE_MODELS:
+            bridge_args.append(
+                f'/gz/arm/attach/{model}@std_msgs/msg/Empty]gz.msgs.Empty'
+            )
+            bridge_args.append(
+                f'/gz/arm/detach/{model}@std_msgs/msg/Empty]gz.msgs.Empty'
+            )
+
+        actions.append(
+            Node(
+                package='ros_gz_bridge',
+                executable='parameter_bridge',
+                arguments=bridge_args,
+                remappings=[
+                    (clock_topic, '/clock'),
+                    ('/arm_camera_image', '/arm_camera/image_raw'),
+                ],
+                parameters=[{'use_sim_time': True}],
+                output='screen',
             )
         )
 
@@ -229,22 +365,26 @@ def launch_setup(context, *args, **kwargs):
             )
         )
 
+    detector = LaunchConfiguration('detector').perform(context).lower()
+    if detector == 'auto':
+        detector = 'hybrid' if is_sim else 'yolo'
     vision_backend = LaunchConfiguration('vision_backend').perform(context).lower()
     camera_device = LaunchConfiguration('camera_device').perform(context)
     actions.extend(
-        _build_vision_actions(mode, vision_backend, camera_device, use_sim_time)
+        _build_vision_actions(mode, detector, vision_backend, camera_device, use_sim_time)
     )
 
-    actions.append(
-        Node(
-            package='tf2_ros',
-            executable='static_transform_publisher',
-            name='arm_world_tf',
-            prefix=little_prefix,
-            arguments=['0', '0', '0', '0', '0', '0', 'world', base_link],
-            parameters=[{'use_sim_time': use_sim_time}],
+    if not with_gazebo:
+        actions.append(
+            Node(
+                package='tf2_ros',
+                executable='static_transform_publisher',
+                name='arm_world_tf',
+                prefix=little_prefix,
+                arguments=['0', '0', '0', '0', '0', '0', 'world', base_link],
+                parameters=[{'use_sim_time': use_sim_time}],
+            )
         )
-    )
 
     actions.append(
         Node(
@@ -253,7 +393,6 @@ def launch_setup(context, *args, **kwargs):
             name='arm_robot_state_publisher',
             prefix=little_prefix,
             output='screen',
-            remappings=arm_desc_remap,
             parameters=[
                 moveit_config.robot_description,
                 {'use_sim_time': use_sim_time},
@@ -269,12 +408,22 @@ def launch_setup(context, *args, **kwargs):
             executable='move_group',
             prefix=big_prefix,
             output='screen',
-            remappings=arm_desc_remap,
             parameters=[move_group_params],
         )
     )
 
-    if is_sim:
+    if is_sim and with_gazebo:
+        actions.append(
+            Node(
+                package='umeonigiri_moveit_config',
+                executable='arm_gazebo_bridge.py',
+                name='arm_gazebo_bridge',
+                prefix=little_prefix,
+                output='screen',
+                parameters=[profile_yaml, {'use_sim_time': use_sim_time}],
+            )
+        )
+    elif is_sim:
         actions.append(
             Node(
                 package='controller_manager',
@@ -282,11 +431,8 @@ def launch_setup(context, *args, **kwargs):
                 prefix=little_prefix,
                 parameters=[
                     os.path.join(config_dir, 'ros2_controllers.yaml'),
-                    {'use_sim_time': use_sim_time},
+                    {'use_sim_time': False},
                 ],
-                # Gazebo publishes the rover URDF on /robot_description; ros2_control_node
-                # must read the arm URDF instead or controllers never spawn.
-                remappings=[('robot_description', arm_desc_topic)],
                 output='screen',
             )
         )
@@ -337,7 +483,6 @@ def launch_setup(context, *args, **kwargs):
             executable='rviz2',
             condition=IfCondition(LaunchConfiguration('use_rviz')),
             arguments=['-d', os.path.join(config_dir, 'auto_grasp.rviz')],
-            remappings=arm_desc_remap,
             parameters=[
                 moveit_config.robot_description,
                 moveit_config.robot_description_semantic,
@@ -360,27 +505,30 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 'mode',
                 default_value='sim',
-                description='Execution target: "sim" (Gazebo+mock) or "real" (ESP32+camera).',
+                description='Execution target: "sim" (Gazebo/mock) or "real" (ESP32+camera).',
             ),
             DeclareLaunchArgument(
                 'with_gazebo',
                 default_value='true',
-                description='Launch Gazebo rover/camera simulation when mode:=sim.',
+                description='Launch Gazebo Harmonic articulated arm simulation when mode:=sim.',
             ),
             DeclareLaunchArgument(
                 'world',
-                default_value='maze',
-                description='Gazebo world name (maze supports vision_target:=true).',
+                default_value='grasp',
+                description='Gazebo world: grasp (workbench), empty, maze, or warehouse.',
             ),
             DeclareLaunchArgument(
-                'vision_target',
-                default_value='true',
-                description='Inject textured target in Gazebo maze world for vision tests.',
+                'detector',
+                default_value='auto',
+                description=(
+                    'Target detector: auto (hybrid in sim, yolo in real), '
+                    'hybrid, yolo, or color.'
+                ),
             ),
             DeclareLaunchArgument(
                 'gz_gui',
-                default_value='false',
-                description='Show Gazebo GUI window (false saves CPU in headless/RViz mode).',
+                default_value='true',
+                description='Show Gazebo GUI window (false runs headless server).',
             ),
             DeclareLaunchArgument(
                 'use_rviz',
@@ -390,7 +538,7 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 'vision_backend',
                 default_value='npu' if is_arm64 else 'onnx',
-                description='Vision backend: "npu" (RK3588 RKNN) or "onnx" (CPU).',
+                description='YOLO backend: "npu" (RK3588 RKNN) or "onnx" (CPU).',
             ),
             DeclareLaunchArgument(
                 'camera_device',
