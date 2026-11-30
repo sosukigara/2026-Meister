@@ -1,36 +1,94 @@
 cmake_minimum_required(VERSION 3.8)
 project(umeonigiri_moveit_config)
 
+if(NOT CMAKE_CXX_STANDARD)
+  set(CMAKE_CXX_STANDARD 17)
+endif()
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-  add_compile_options(-Wall -Wextra -Wpedantic)
+  add_compile_options(-Wall -Wextra -Wpedantic -O3)
 endif()
 
 find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(rclcpp_action REQUIRED)
+find_package(control_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(moveit_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
+find_package(tf2_msgs REQUIRED)
+find_package(trajectory_msgs REQUIRED)
+find_package(vision_msgs REQUIRED)
+find_package(visualization_msgs REQUIRED)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc)
+
+# 1. C++ Gazebo Harmonic bridge + strict 3D grasp verifier
+add_executable(arm_gazebo_bridge src/arm_gazebo_bridge.cpp)
+target_include_directories(arm_gazebo_bridge PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+ament_target_dependencies(arm_gazebo_bridge
+  rclcpp rclcpp_action control_msgs geometry_msgs sensor_msgs std_msgs tf2_msgs)
+
+# 2. C++ ESP32 serial bridge (mode:=real)
+add_executable(arm_serial_bridge src/arm_serial_bridge.cpp)
+target_include_directories(arm_serial_bridge PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+ament_target_dependencies(arm_serial_bridge
+  rclcpp rclcpp_action control_msgs sensor_msgs std_msgs)
+
+# 3. C++ OpenCV coarse-to-fine sub-pixel HSV + YOLO-hybrid detector
+add_executable(sim_target_detector src/sim_target_detector.cpp)
+target_include_directories(sim_target_detector PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+  ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(sim_target_detector ${OpenCV_LIBS})
+ament_target_dependencies(sim_target_detector
+  rclcpp sensor_msgs std_msgs vision_msgs)
+
+# 4. C++ eye-in-hand autonomous pick-and-place orchestrator (60 Hz RViz + analytical IK/LIN)
+add_executable(auto_grasp_node src/auto_grasp_node.cpp)
+target_include_directories(auto_grasp_node PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+ament_target_dependencies(auto_grasp_node
+  rclcpp rclcpp_action control_msgs geometry_msgs moveit_msgs nav_msgs
+  sensor_msgs std_msgs std_srvs trajectory_msgs vision_msgs visualization_msgs)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
-  find_package(ament_cmake_pytest REQUIRED)
+  find_package(ament_cmake_gtest REQUIRED)
   set(ament_cmake_copyright_FOUND TRUE)
   set(ament_cmake_cpplint_FOUND TRUE)
   ament_lint_auto_find_test_dependencies()
-  ament_add_pytest_test(test_eye_in_hand_grasp test/test_eye_in_hand_grasp.py)
+
+  ament_add_gtest(test_grasp_core test/test_grasp_core.cpp)
+  if(TARGET test_grasp_core)
+    target_include_directories(test_grasp_core PUBLIC
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+  endif()
 endif()
 
-install(DIRECTORY config launch scripts worlds
-  DESTINATION share/${PROJECT_NAME}
+install(TARGETS
+  arm_gazebo_bridge
+  arm_serial_bridge
+  sim_target_detector
+  auto_grasp_node
+  DESTINATION lib/${PROJECT_NAME}
 )
 
-install(PROGRAMS
-  scripts/arm_gazebo_bridge.py
-  scripts/arm_ik_4dof.py
-  scripts/arm_serial_bridge.py
-  scripts/auto_grasp_node.py
-  scripts/eye_in_hand_kinematics.py
-  scripts/grasp_core.py
-  scripts/grasp_visualizer.py
-  scripts/planning_smoke.py
-  scripts/sim_target_detector.py
-  DESTINATION lib/${PROJECT_NAME}
+install(DIRECTORY include/
+  DESTINATION include
+)
+
+install(DIRECTORY config launch worlds
+  DESTINATION share/${PROJECT_NAME}
 )
 
 install(FILES .setup_assistant
