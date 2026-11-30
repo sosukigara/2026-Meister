@@ -71,13 +71,24 @@ source "$ROS_SETUP"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/ros/install/setup.bash"
 
+# Report missing prerequisites here instead of failing deep inside ros2 launch.
+if ! ros2 pkg prefix umeonigiri_moveit_config >/dev/null 2>&1; then
+    echo "ERROR: umeonigiri_moveit_config is not built. Run ./build.sh first." >&2
+    exit 1
+fi
+if ! ros2 pkg prefix moveit_configs_utils >/dev/null 2>&1; then
+    echo "ERROR: MoveIt 2 is missing. Run: sudo apt install -y ros-jazzy-moveit ros-jazzy-moveit-configs-utils" >&2
+    exit 1
+fi
+
 # Keep this launcher independent of launch.sh: that script also starts rover SLAM/Nav2.
 export GZ_IP=127.0.0.1
 export ROS_LOCALHOST_ONLY=1
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
 
-# llvmpipe provides GL 4.5; Panfrost GL 3.3 breaks Ogre2/Gazebo lidar on this machine.
-if [ "${MEISTER_GL:-software}" = "software" ]; then
+# This machine exposes GL 4.6 via radeonsi; forcing llvmpipe makes gz rendering segfault
+# (measured 2026-11-30). Keep software rendering opt-in for machines lacking a real GPU.
+if [ "${MEISTER_GL:-hardware}" = "software" ]; then
     export LIBGL_ALWAYS_SOFTWARE=1
     export GALLIUM_DRIVER=llvmpipe
 fi
