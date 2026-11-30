@@ -39,16 +39,13 @@ def map_label_to_model(
     for model in known_models:
         if key == model.lower():
             return model
-    # Match partial color/object keywords from hybrid or YOLO detectors.
+    # Generic COCO class ids such as "bottle" are ambiguous on the workbench:
+    # the red can and the green bottle share that class. Only explicit sim
+    # labels and unambiguous color words are safe DetachableJoint attach keys.
     keyword_map = (
         ('red', 'grasp_red_can'),
-        ('can', 'grasp_red_can'),
-        ('cup', 'grasp_red_can'),
         ('green', 'grasp_green_bottle'),
-        ('bottle', 'grasp_green_bottle'),
-        ('orange', 'grasp_orange_ball'),
-        ('ball', 'grasp_orange_ball'),
-        ('apple', 'grasp_orange_ball'),
+        ('orange ball', 'grasp_orange_ball'),
     )
     for token, model in keyword_map:
         if token in key and model in known_models:
@@ -82,6 +79,9 @@ def _run_ros_node() -> None:
             )
             self.gripper_close_threshold = float(
                 self.declare_parameter('gripper_close_threshold_m', 0.015).value
+            )
+            self.settle_timeout_sec = float(
+                self.declare_parameter('settle_timeout_sec', 0.6).value
             )
 
             self._cmd_pos: Dict[str, float] = {j: 0.0 for j in ARM_JOINTS + GRIPPER_JOINTS}
@@ -226,18 +226,42 @@ def _run_ros_node() -> None:
                     break
                 time.sleep(dt)
 
-            # Brief settle window so Gazebo PD controllers converge to final waypoint.
-            settle_deadline = time.monotonic() + 0.6
+            # Without Gazebo feedback the published /joint_states only echoes our
+            # own commands, so reporting success would be unverified (R10).
+            if not self._gz_received:
+                self.get_logger().error(
+                    'No /gz/arm/joint_states feedback; aborting unverified trajectory.'
+                )
+                result.error_code = (
+                    FollowJointTrajectory.Result.GOAL_TOLERANCE_VIOLATED
+                )
+                goal_handle.abort()
+                return result
+
+            settle_deadline = time.monotonic() + self.settle_timeout_sec
             final_target = positions[-1]
+            converged = False
             while time.monotonic() < settle_deadline:
                 with self._lock:
                     err = max(
                         abs(self._gz_pos[j] - target)
                         for j, target in zip(ARM_JOINTS, final_target)
                     )
-                if not self._gz_received or err < 0.03:
+                if err < 0.03:
+                    converged = True
                     break
                 time.sleep(0.02)
+
+            if not converged:
+                self.get_logger().error(
+                    'Gazebo joints did not converge to the final waypoint; '
+                    'aborting instead of claiming success.'
+                )
+                result.error_code = (
+                    FollowJointTrajectory.Result.GOAL_TOLERANCE_VIOLATED
+                )
+                goal_handle.abort()
+                return result
 
             result.error_code = FollowJointTrajectory.Result.SUCCESSFUL
             goal_handle.succeed()

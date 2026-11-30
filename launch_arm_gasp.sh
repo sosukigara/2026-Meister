@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-shot launcher for the articulated eye-in-hand arm grasp simulation in Gazebo Harmonic.
-# Usage: ./launch_arm_gasp.sh [--world grasp|empty|maze|warehouse] [--detector hybrid|color|yolo] [--no-gz-gui] [--no-rviz] [-- <extra ros2 args>]
+# Usage: ./launch_arm_gasp.sh [--world grasp] [--detector auto|hybrid|color|yolo] [--no-gz-gui] [--no-rviz] [-- <extra ros2 args>]
 set -eo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -11,7 +11,7 @@ USE_RVIZ=true
 EXTRA=()
 
 usage() {
-    echo "Usage: $0 [--world grasp|empty|maze|warehouse] [--detector hybrid|color|yolo] [--no-gz-gui] [--no-rviz] [-- <extra ros2 args>]"
+    echo "Usage: $0 [--world grasp] [--detector auto|hybrid|color|yolo] [--no-gz-gui] [--no-rviz] [-- <extra ros2 args>]"
 }
 
 while [ $# -gt 0 ]; do
@@ -50,8 +50,10 @@ while [ $# -gt 0 ]; do
 done
 
 case "$WORLD" in
-    grasp|empty|maze|warehouse) ;;
-    *) echo "Invalid world: $WORLD (expected grasp, empty, maze, or warehouse)" >&2; exit 1 ;;
+    # Only the grasp world contains the color-coded workbench targets; the other
+    # launch worlds have no graspable objects and would silently do nothing.
+    grasp) ;;
+    *) echo "Invalid world: $WORLD (expected grasp workbench world)" >&2; exit 1 ;;
 esac
 
 case "$DETECTOR" in

@@ -9,9 +9,11 @@ find_package(ament_cmake REQUIRED)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
+  find_package(ament_cmake_pytest REQUIRED)
   set(ament_cmake_copyright_FOUND TRUE)
   set(ament_cmake_cpplint_FOUND TRUE)
   ament_lint_auto_find_test_dependencies()
+  ament_add_pytest_test(test_eye_in_hand_grasp test/test_eye_in_hand_grasp.py)
 endif()
 
 install(DIRECTORY config launch scripts worlds
@@ -24,6 +26,8 @@ install(PROGRAMS
   scripts/arm_serial_bridge.py
   scripts/auto_grasp_node.py
   scripts/eye_in_hand_kinematics.py
+  scripts/grasp_core.py
+  scripts/grasp_markers.py
   scripts/planning_smoke.py
   scripts/sim_target_detector.py
   DESTINATION lib/${PROJECT_NAME}
