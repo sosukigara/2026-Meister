@@ -101,12 +101,48 @@ if [ "${MEISTER_GL:-hardware}" = "software" ]; then
     export GALLIUM_DRIVER=llvmpipe
 fi
 
+BAG_DIR="$SCRIPT_DIR/log/arm_gasp_bag_$(date +%Y%m%d_%H%M%S)"
+mkdir -p "$SCRIPT_DIR/log"
+
+stop_pid() {
+    local pid="${1:-}"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        kill -TERM "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+}
+
+cleanup() {
+    trap - INT TERM EXIT
+    echo ""
+    echo "=== 終了処理: rosbag を停止します ==="
+    # Background jobs inherit SIGINT as ignored from the non-interactive shell; both
+    # ros2 launch and rosbag2 handle SIGTERM and flush their state on shutdown.
+    stop_pid "${LAUNCH_PID:-}"
+    stop_pid "${BAG_PID:-}"
+    echo "=== rosbag 保存先: $BAG_DIR ==="
+}
+trap cleanup INT TERM EXIT
+
+echo "=== rosbag: 全トピック/サービスを保存 -> $BAG_DIR ==="
+ros2 bag record -a -s sqlite3 -o "$BAG_DIR" &
+BAG_PID=$!
+# Subscriptions attach asynchronously; give the recorder time before nodes start publishing.
+sleep 2
+if ! kill -0 "$BAG_PID" 2>/dev/null; then
+    echo "ERROR: ros2 bag record failed to start" >&2
+    exit 1
+fi
+
 echo "=== Eye-in-hand arm grasp sim: world=$WORLD detector=$DETECTOR gz_gui=$GZ_GUI rviz=$USE_RVIZ ==="
-exec ros2 launch umeonigiri_moveit_config auto_grasp.launch.py \
+ros2 launch umeonigiri_moveit_config auto_grasp.launch.py \
     mode:=sim \
     with_gazebo:=true \
     world:="$WORLD" \
     detector:="$DETECTOR" \
     gz_gui:="$GZ_GUI" \
     use_rviz:="$USE_RVIZ" \
-    "${EXTRA[@]}"
+    "${EXTRA[@]}" &
+LAUNCH_PID=$!
+
+wait "$LAUNCH_PID"
