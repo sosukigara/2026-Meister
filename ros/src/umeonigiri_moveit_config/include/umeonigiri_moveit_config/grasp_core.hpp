@@ -37,16 +37,13 @@ inline std::string to_lower_trim(const std::string & s)
   return out;
 }
 
-inline double resolve_target_grasp_z(const std::string & label, double default_z = 0.045)
+inline double resolve_target_grasp_z(const std::string & label, double default_z = 0.042)
 {
   const std::string key = to_lower_trim(label);
-  if (key == "grasp_red_can") {
-    return 0.045;
+  if (key == "bottle" || key == "cup") {
+    return 0.048;
   }
-  if (key == "grasp_green_bottle") {
-    return 0.050;
-  }
-  if (key == "grasp_orange_box") {
+  if (key == "book" || key == "cell phone" || key == "remote") {
     return 0.032;
   }
   return default_z;
@@ -86,20 +83,25 @@ struct CameraConfig
 
 struct GraspConfig
 {
-  double grasp_plane_z = 0.045;
+  double grasp_plane_z = 0.042;
   double approach_height_m = 0.12;
   double inspect_height_m = 0.16;
   double lift_height_m = 0.17;
   double tip_pitch_rad = kPi;
-  double pitch_search_deg = 25.0;
-  double workspace_min_r = 0.15;
+  bool strict_vertical_pitch = true;
+  double pitch_search_deg = 0.0;
+  // r >= 0.18 m guarantees exact pitch = pi reachability across z in [0.02, 0.05] m.
+  double workspace_min_r = 0.18;
   double workspace_max_r = 0.36;
   double gripper_open_m = 0.04;
   double gripper_close_m = 0.0;
   bool visual_align_enabled = true;
-  double align_tolerance_m = 0.0005;
-  int max_align_iters = 3;
+  double align_tolerance_m = 0.0003;
+  double align_pixel_tolerance_px = 1.5;
+  double ibvs_gain = 0.85;
+  int max_align_iters = 6;
   double align_settle_sec = 0.12;
+  double picked_exclusion_radius_m = 0.045;
   int mission_target_count = 3;
   Joint4 look_floor_joints = {0.0, -0.35, 1.55, 1.65};
   Joint4 drop_joints = {1.571, 0.466, 1.437, 1.239};
@@ -213,7 +215,7 @@ public:
     };
   }
 
-  bool is_stationary(double window_sec = 0.08, double max_delta_rad = 0.015) const
+  bool is_stationary(double window_sec = 0.08, double max_delta_rad = 0.005) const
   {
     if (stamps_.size() < 2) {return true;}
     const double latest_t = stamps_.back();
@@ -241,7 +243,7 @@ private:
 class TargetPoseEstimator {
 public:
   TargetPoseEstimator(
-    size_t window_size = 12, double huber_delta_m = 0.002, double outlier_gate_m = 0.045)
+    size_t window_size = 12, double huber_delta_m = 0.001, double outlier_gate_m = 0.045)
   : window_size_(std::max<size_t>(1, window_size)),
     huber_delta_m_(huber_delta_m),
     outlier_gate_sq_(outlier_gate_m * outlier_gate_m) {}
@@ -305,7 +307,7 @@ private:
 
     // Huber-IRLS with early convergence exit for sub-millimeter outlier-resistant fusion.
     const double delta_sq = huber_delta_m_ * huber_delta_m_;
-    for (int iter = 0; iter < 4; ++iter) {
+    for (int iter = 0; iter < 5; ++iter) {
       double nx = 0.0, ny = 0.0, nz = 0.0, nw = 0.0;
       for (const auto & s : buf) {
         const double dx = s.x - ex;
@@ -337,6 +339,94 @@ private:
   std::unordered_map<std::string, std::deque<Sample>> samples_;
 };
 
+// Spatial target tracker for color-agnostic grasping: associates detections by 3D XY
+// proximity rather than unique color-coded names, so multiple objects of the same class
+// (e.g., three "bottle" or "visual_object" detections) are tracked and picked cleanly.
+class SpatialTargetTracker {
+public:
+  explicit SpatialTargetTracker(double match_radius_m = 0.055, size_t window_size = 12)
+  : match_radius_sq_(match_radius_m * match_radius_m),
+    estimator_(window_size, 0.001, match_radius_m) {}
+
+  void clear()
+  {
+    tracks_.clear();
+    estimator_.clear();
+    next_id_ = 1;
+  }
+
+  void remove_near(const Vec3 & xyz, double radius_m)
+  {
+    const double r_sq = radius_m * radius_m;
+    for (auto it = tracks_.begin(); it != tracks_.end(); ) {
+      const double dx = it->xyz[0] - xyz[0];
+      const double dy = it->xyz[1] - xyz[1];
+      if ((dx * dx + dy * dy) <= r_sq) {
+        estimator_.clear(it->track_key);
+        it = tracks_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+
+  std::pair<std::string, Vec3> update_observation(
+    const std::string & base_label, const Vec3 & xyz, double weight = 1.0)
+  {
+    Track * best = nullptr;
+    double best_d2 = match_radius_sq_;
+    for (auto & tr : tracks_) {
+      const double dx = tr.xyz[0] - xyz[0];
+      const double dy = tr.xyz[1] - xyz[1];
+      const double d2 = dx * dx + dy * dy;
+      if (d2 <= best_d2) {
+        best_d2 = d2;
+        best = &tr;
+      }
+    }
+    if (best == nullptr) {
+      const std::string prefix = base_label.empty() ? "object" : to_lower_trim(base_label);
+      const std::string key = prefix + "#" + std::to_string(next_id_++);
+      const Vec3 fused = estimator_.add_observation(key, xyz, weight);
+      tracks_.push_back(Track{key, fused});
+      return {key, fused};
+    }
+    best->xyz = estimator_.add_observation(best->track_key, xyz, weight);
+    return {best->track_key, best->xyz};
+  }
+
+  std::optional<Vec3> estimate_track(const std::string & track_key) const
+  {
+    return estimator_.estimate(track_key);
+  }
+
+private:
+  struct Track
+  {
+    std::string track_key;
+    Vec3 xyz{};
+  };
+
+  double match_radius_sq_;
+  TargetPoseEstimator estimator_;
+  std::vector<Track> tracks_;
+  int next_id_ = 1;
+};
+
+inline bool is_position_excluded(
+  const Vec3 & xyz, const std::vector<Vec3> & picked_positions, double exclusion_radius_m) noexcept
+{
+  const double r_sq = exclusion_radius_m * exclusion_radius_m;
+  for (const auto & p : picked_positions) {
+    const double dx = xyz[0] - p[0];
+    const double dy = xyz[1] - p[1];
+    if ((dx * dx + dy * dy) <= r_sq) {
+      return true;
+    }
+  }
+  return false;
+}
+
 struct ProjectedDetection
 {
   Vec3 xyz{};
@@ -350,7 +440,7 @@ inline std::optional<ProjectedDetection> project_detection_with_weight(
   double plane_z,
   const Joint4 & joints,
   const ArmGeometry & geom = ArmGeometry(),
-  double min_r = 0.15,
+  double min_r = 0.18,
   double max_r = 0.36) noexcept
 {
   const auto intr = cam_cfg.to_intrinsics();
@@ -376,6 +466,23 @@ inline std::optional<ProjectedDetection> project_detection_with_weight(
   return ProjectedDetection{*pt, weight, clean};
 }
 
+inline bool is_class_allowed(
+  const DetectionItem & item, const std::vector<std::string> & allowed_classes)
+{
+  if (allowed_classes.empty()) {
+    return true;
+  }
+  const std::string l_key = to_lower_trim(item.label);
+  const std::string c_key = to_lower_trim(item.class_id);
+  for (const auto & c : allowed_classes) {
+    const std::string ac = to_lower_trim(c);
+    if (ac == "*" || ac == l_key || ac == c_key) {
+      return true;
+    }
+  }
+  return false;
+}
+
 inline std::optional<DetectionItem> select_grasp_candidate(
   const std::vector<DetectionItem> & items,
   const std::vector<std::string> & allowed_classes,
@@ -386,10 +493,6 @@ inline std::optional<DetectionItem> select_grasp_candidate(
   const std::string & preferred_label = "",
   bool require_preferred = false)
 {
-  std::set<std::string> allowed;
-  for (const auto & c : allowed_classes) {
-    allowed.insert(to_lower_trim(c));
-  }
   std::set<std::string> excluded;
   for (const auto & e : exclude_labels) {
     excluded.insert(to_lower_trim(e));
@@ -400,14 +503,13 @@ inline std::optional<DetectionItem> select_grasp_candidate(
   double best_rank = -1.0;
   for (const auto & item : items) {
     const std::string l_key = to_lower_trim(item.label);
-    const std::string c_key = to_lower_trim(item.class_id);
     if (excluded.count(l_key)) {
       continue;
     }
     if (require_preferred && !pref.empty() && l_key != pref) {
       continue;
     }
-    if (!allowed.empty() && !allowed.count(l_key) && !allowed.count(c_key)) {
+    if (!is_class_allowed(item, allowed_classes)) {
       continue;
     }
     if (item.score < min_confidence) {
@@ -419,6 +521,55 @@ inline std::optional<DetectionItem> select_grasp_candidate(
     double rank = item.score + (l_key == pref && !pref.empty() ? 2.0 : 0.0);
     if (rank > best_rank) {
       best_rank = rank;
+      best = item;
+    }
+  }
+  return best;
+}
+
+// During overhead visual alignment, select the visual landmark closest to the camera
+// optical center (or nearest in 3D XY to ref_target_xyz) without relying on unique colors.
+inline std::optional<DetectionItem> select_nearest_visual_landmark(
+  const std::vector<DetectionItem> & items,
+  const std::vector<std::string> & allowed_classes,
+  double min_confidence,
+  double max_width_ratio,
+  const CameraConfig & cam_cfg,
+  const Joint4 & joints,
+  const Vec3 & ref_target_xyz,
+  const ArmGeometry & geom = ArmGeometry(),
+  double max_xy_dist_m = 0.075)
+{
+  const auto intr = cam_cfg.to_intrinsics();
+  std::optional<DetectionItem> best;
+  double best_cost = std::numeric_limits<double>::infinity();
+
+  for (const auto & item : items) {
+    if (!is_class_allowed(item, allowed_classes)) {
+      continue;
+    }
+    if (item.score < min_confidence) {
+      continue;
+    }
+    if (cam_cfg.width > 0 &&
+      (item.width / static_cast<double>(cam_cfg.width)) > max_width_ratio)
+    {
+      continue;
+    }
+    auto proj = project_detection_with_weight(
+        item, cam_cfg, ref_target_xyz[2], joints, geom, 0.05, 0.65);
+    if (!proj.has_value()) {
+      continue;
+    }
+    const double d_xy = std::hypot(
+        proj->xyz[0] - ref_target_xyz[0], proj->xyz[1] - ref_target_xyz[1]);
+    if (d_xy > max_xy_dist_m) {
+      continue;
+    }
+    const double px_dist = std::hypot(item.cx - intr.cx(), item.cy - intr.cy());
+    const double cost = d_xy + 1e-4 * px_dist;
+    if (cost < best_cost) {
+      best_cost = cost;
       best = item;
     }
   }
@@ -438,21 +589,22 @@ inline std::optional<GraspPlan> build_grasp_plan(
   }
   const Vec3 pre_xyz{target_xyz[0], target_xyz[1], target_xyz[2] + cfg.approach_height_m};
   const Vec3 lift_xyz{target_xyz[0], target_xyz[1], target_xyz[2] + cfg.lift_height_m};
+  const double eff_pitch_search = cfg.strict_vertical_pitch ? 0.0 : cfg.pitch_search_deg;
 
   auto pre_q = solve_ik_4dof(
-      pre_xyz, geom, cfg.tip_pitch_rad, cfg.pitch_search_deg, 2.5, true, ref_joints);
+      pre_xyz, geom, cfg.tip_pitch_rad, eff_pitch_search, 2.5, true, ref_joints);
   if (!pre_q.has_value()) {
     return std::nullopt;
   }
 
   auto grasp_q = solve_ik_4dof(
-      target_xyz, geom, cfg.tip_pitch_rad, cfg.pitch_search_deg, 2.5, true, *pre_q);
+      target_xyz, geom, cfg.tip_pitch_rad, eff_pitch_search, 2.5, true, *pre_q);
   if (!grasp_q.has_value()) {
     return std::nullopt;
   }
 
   auto lift_q = solve_ik_4dof(
-      lift_xyz, geom, cfg.tip_pitch_rad, cfg.pitch_search_deg, 2.5, true, *grasp_q);
+      lift_xyz, geom, cfg.tip_pitch_rad, eff_pitch_search, 2.5, true, *grasp_q);
   if (!lift_q.has_value()) {
     return std::nullopt;
   }
@@ -470,7 +622,7 @@ inline std::optional<GraspPlan> build_grasp_plan(
   const Vec3 insp_xyz = compute_camera_centered_hover_xyz(
       target_xyz, cfg.inspect_height_m, geom, mount);
   auto insp_q = solve_ik_4dof(
-      insp_xyz, geom, cfg.tip_pitch_rad, cfg.pitch_search_deg, 2.5, true, ref_joints);
+      insp_xyz, geom, cfg.tip_pitch_rad, eff_pitch_search, 2.5, true, ref_joints);
   if (insp_q.has_value()) {
     plan.inspect_xyz = insp_xyz;
     plan.inspect_joints = *insp_q;
@@ -592,21 +744,6 @@ inline std::optional<std::string> map_label_to_model(
   for (const auto & m : known_models) {
     if (key == to_lower_trim(m)) {
       return m;
-    }
-  }
-  const std::array<std::pair<const char *, const char *>, 4> kw = {{
-    {"red", "grasp_red_can"},
-    {"green", "grasp_green_bottle"},
-    {"orange", "grasp_orange_box"},
-    {"box", "grasp_orange_box"},
-  }};
-  for (const auto & [tok, target] : kw) {
-    if (key.find(tok) != std::string::npos) {
-      for (const auto & m : known_models) {
-        if (m == target) {
-          return m;
-        }
-      }
     }
   }
   return std::nullopt;

@@ -1,4 +1,5 @@
 // High-speed C++17 Gazebo Harmonic bridge for 4-DOF arm + strict 3D grasp verification.
+// Uses C1 cubic Hermite trajectory playback and sub-millimeter + wrist-pitch settling gates.
 
 #include <algorithm>
 #include <array>
@@ -59,8 +60,10 @@ public:
         "graspable_models",
         std::vector<std::string>{"grasp_red_can", "grasp_green_bottle", "grasp_orange_box"});
     gripper_close_threshold_ = this->declare_parameter<double>("gripper_close_threshold_m", 0.015);
-    settle_timeout_sec_ = this->declare_parameter<double>("settle_timeout_sec", 1.2);
-    settle_tol_rad_ = this->declare_parameter<double>("settle_tolerance_rad", 0.015);
+    settle_timeout_sec_ = this->declare_parameter<double>("settle_timeout_sec", 1.5);
+    settle_tol_rad_ = this->declare_parameter<double>("settle_tolerance_rad", 0.0015);
+    settle_tcp_tol_m_ = this->declare_parameter<double>("settle_tcp_tolerance_m", 0.0004);
+    settle_pitch_tol_rad_ = this->declare_parameter<double>("settle_pitch_tolerance_rad", 0.0025);
     gripper_settle_sec_ = this->declare_parameter<double>("gripper_settle_sec", 0.20);
     grasp_xy_tol_ = this->declare_parameter<double>("grasp_xy_tolerance_m", 0.042);
     grasp_z_tol_ = this->declare_parameter<double>("grasp_z_tolerance_m", 0.055);
@@ -166,10 +169,10 @@ public:
 
     RCLCPP_INFO(
         this->get_logger(),
-        "C++ arm_gazebo_bridge ready (%.0f Hz, strict_3d_tol=xy:%.0fmm/z:%.0fmm)",
+        "C++ arm_gazebo_bridge ready (%.0f Hz Hermite, settle=%.4f rad / %.2f mm)",
         rate_hz_,
-        grasp_xy_tol_ * 1000.0,
-        grasp_z_tol_ * 1000.0);
+        settle_tol_rad_,
+        settle_tcp_tol_m_ * 1000.0);
   }
 
 private:
@@ -270,8 +273,12 @@ private:
 
     std::vector<double> times_s;
     std::vector<umeonigiri_grasp::Joint4> positions;
+    std::vector<umeonigiri_grasp::Joint4> velocities;
     times_s.reserve(traj.points.size());
     positions.reserve(traj.points.size());
+    velocities.reserve(traj.points.size());
+    bool has_all_vel = true;
+
     for (const auto & pt : traj.points) {
       times_s.push_back(
           static_cast<double>(pt.time_from_start.sec) +
@@ -281,6 +288,25 @@ private:
         q[j] = pt.positions[static_cast<size_t>(idx_map[j])];
       }
       positions.push_back(q);
+
+      if (has_all_vel) {
+        umeonigiri_grasp::Joint4 v{};
+        bool ok = true;
+        for (size_t j = 0; j < 4; ++j) {
+          const size_t idx = static_cast<size_t>(idx_map[j]);
+          if (idx >= pt.velocities.size()) {
+            ok = false;
+            break;
+          }
+          v[j] = pt.velocities[idx];
+        }
+        if (ok) {
+          velocities.push_back(v);
+        } else {
+          has_all_vel = false;
+          velocities.clear();
+        }
+      }
     }
 
     const double duration = times_s.back();
@@ -294,8 +320,10 @@ private:
         return;
       }
       const double elapsed = std::max(0.0, now_sec() - start_t);
-      const auto sample =
-        umeonigiri_grasp::interpolate_trajectory(times_s, positions, std::min(elapsed, duration));
+      const double t_query = std::min(elapsed, duration);
+      const auto sample = has_all_vel ?
+        umeonigiri_grasp::interpolate_trajectory_hermite(times_s, positions, velocities, t_query) :
+        umeonigiri_grasp::interpolate_trajectory(times_s, positions, t_query);
       {
         std::lock_guard<std::mutex> lk(mtx_);
         for (size_t j = 0; j < 4; ++j) {
@@ -325,6 +353,7 @@ private:
     const double settle_deadline = now_sec() + settle_timeout_sec_;
     const auto final_target = positions.back();
     const auto target_fk = umeonigiri_grasp::forward_kinematics_4dof(final_target, arm_geom_);
+    const double target_pitch = umeonigiri_grasp::wrist_pitch_rad(final_target);
 
     bool converged = false;
     umeonigiri_grasp::Joint4 last_errs{};
@@ -343,17 +372,19 @@ private:
         last_errs[j] = cur_q[j] - final_target[j];
         max_err = std::max(max_err, std::abs(last_errs[j]));
       }
-      if (max_err < settle_tol_rad_) {
+      const double pitch_err = std::abs(umeonigiri_grasp::wrist_pitch_error_rad(cur_q,
+          target_pitch));
+      if (max_err < settle_tol_rad_ && pitch_err < settle_pitch_tol_rad_ && max_vel < 0.03) {
         converged = true;
         break;
       }
-      if (max_err < 0.025 && max_vel < 0.04) {
+      if (max_err < 0.008 && pitch_err < settle_pitch_tol_rad_ && max_vel < 0.02) {
         const auto cur_fk = umeonigiri_grasp::forward_kinematics_4dof(cur_q, arm_geom_);
         const double tcp_err = std::sqrt(
           (cur_fk.x - target_fk.x) * (cur_fk.x - target_fk.x) +
           (cur_fk.y - target_fk.y) * (cur_fk.y - target_fk.y) +
           (cur_fk.z - target_fk.z) * (cur_fk.z - target_fk.z));
-        if (tcp_err < 0.003) {
+        if (tcp_err < settle_tcp_tol_m_) {
           converged = true;
           break;
         }
@@ -407,6 +438,9 @@ private:
       }
 
       const auto fk = umeonigiri_grasp::forward_kinematics_4dof(joints, arm_geom_);
+      const double pitch_err_deg =
+        std::abs(umeonigiri_grasp::wrist_pitch_error_rad(joints, umeonigiri_grasp::kPi)) *
+        (180.0 / umeonigiri_grasp::kPi);
       const auto pref = umeonigiri_grasp::map_label_to_model(label, graspable_models_);
       const auto cap = umeonigiri_grasp::evaluate_grasp_capture(
           umeonigiri_grasp::Vec3{fk.x, fk.y, fk.z},
@@ -429,19 +463,21 @@ private:
         }
         RCLCPP_INFO(
             this->get_logger(),
-            "GRASP VERIFIED & ATTACHED: %s (err=%.2f mm, dxy=%.2f mm, dz=%.2f mm)",
+            "GRASP VERIFIED & ATTACHED: %s (err=%.2f mm, dxy=%.2f mm, dz=%.2f mm, pitch_err=%.2f deg)",
             cap.model.c_str(),
             cap.error_mm,
             cap.d_xy_mm,
-            cap.d_z_mm);
+            cap.d_z_mm,
+            pitch_err_deg);
       } else {
         RCLCPP_WARN(
             this->get_logger(),
-            "GRASP NOT ATTACHED: %s (nearest=%s, dxy=%.2f mm, dz=%.2f mm)",
+            "GRASP NOT ATTACHED: %s (nearest=%s, dxy=%.2f mm, dz=%.2f mm, pitch_err=%.2f deg)",
             cap.reason.c_str(),
             cap.nearest_model.c_str(),
             cap.d_xy_mm,
-            cap.d_z_mm);
+            cap.d_z_mm,
+            pitch_err_deg);
       }
 
       std::ostringstream oss;
@@ -453,6 +489,7 @@ private:
           << ",\"error_mm\":" << std::setprecision(2) << cap.error_mm
           << ",\"d_xy_mm\":" << cap.d_xy_mm
           << ",\"d_z_mm\":" << cap.d_z_mm
+          << ",\"wrist_pitch_err_deg\":" << std::setprecision(3) << pitch_err_deg
           << ",\"tcp_xyz\":[" << std::setprecision(4)
           << cap.tcp_xyz[0] << "," << cap.tcp_xyz[1] << "," << cap.tcp_xyz[2] << "]}";
       std_msgs::msg::String res_msg;
@@ -487,8 +524,10 @@ private:
   double rate_hz_ = 100.0;
   std::vector<std::string> graspable_models_;
   double gripper_close_threshold_ = 0.015;
-  double settle_timeout_sec_ = 1.2;
-  double settle_tol_rad_ = 0.015;
+  double settle_timeout_sec_ = 1.5;
+  double settle_tol_rad_ = 0.0015;
+  double settle_tcp_tol_m_ = 0.0004;
+  double settle_pitch_tol_rad_ = 0.0025;
   double gripper_settle_sec_ = 0.20;
   double grasp_xy_tol_ = 0.042;
   double grasp_z_tol_ = 0.055;

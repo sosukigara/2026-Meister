@@ -25,6 +25,7 @@ struct CameraIntrinsics
     return static_cast<double>(width) / (2.0 * std::tan(hfov_rad * 0.5));
   }
   double fy() const noexcept {return fx();}
+  // Matches pinhole optical center in both Gazebo OGRE2 and standard OpenCV calibration.
   double cx() const noexcept {return (static_cast<double>(width) - 1.0) * 0.5;}
   double cy() const noexcept {return (static_cast<double>(height) - 1.0) * 0.5;}
 };
@@ -149,6 +150,7 @@ inline std::optional<Vec3> pixel_to_base_3d(
 
 // Compute TCP hover XYZ so the eye-in-hand camera optical center sits directly
 // above target_xyz when the wrist points straight down (pitch = pi).
+// Handles both radial (xyz_wrist[0]) and lateral (xyz_wrist[1]) mount offsets.
 inline Vec3 compute_camera_centered_hover_xyz(
   const Vec3 & target_xyz,
   double hover_height_m,
@@ -159,12 +161,69 @@ inline Vec3 compute_camera_centered_hover_xyz(
   const double inv_r = (r_tgt > 1e-9) ? (1.0 / r_tgt) : 0.0;
   const double ux = (r_tgt > 1e-9) ? (target_xyz[0] * inv_r) : 1.0;
   const double uy = (r_tgt > 1e-9) ? (target_xyz[1] * inv_r) : 0.0;
-  // When wrist pitch = pi, wrist +X points along -radial, so mount.xyz_wrist[0] (-0.045)
-  // places the camera at +0.045 m outward along +radial relative to TCP.
-  // Therefore, to center camera over r_tgt, TCP radial distance is r_tgt + mount.xyz_wrist[0].
+  // At pitch = pi: wrist +X = -radial, wrist +Y = +tangential (-uy, ux).
+  // So cam_xy - tcp_xy = (-mount.x) * radial + (mount.y) * tangential.
   const double r_tcp = std::max(0.08, r_tgt + mount.xyz_wrist[0]);
+  const double tx = r_tcp * ux - mount.xyz_wrist[1] * (-uy);
+  const double ty = r_tcp * uy - mount.xyz_wrist[1] * ux;
   const double z_tcp = target_xyz[2] + hover_height_m;
-  return Vec3{r_tcp * ux, r_tcp * uy, z_tcp};
+  return Vec3{tx, ty, z_tcp};
+}
+
+struct OverheadIbvsResult
+{
+  Vec3 target_xy_est{};
+  double pixel_err = 0.0;
+  double metric_err_m = 0.0;
+  bool valid = false;
+};
+
+// Parallax-free overhead Image-Based Visual Servoing (IBVS) step.
+// When the camera optical axis points straight down (pitch = pi), driving the visual
+// landmark to the optical center (cx, cy) makes the final XY estimate invariant to
+// unknown object height (plane_z error -> 0 mm XY error at convergence).
+inline OverheadIbvsResult compute_overhead_ibvs_step(
+  double u,
+  double v,
+  double est_plane_z,
+  const Vec3 & cam_pos,
+  const Mat3 & r_base_opt,
+  const CameraIntrinsics & intr = CameraIntrinsics(),
+  double gain = 0.85,
+  double max_step_m = 0.06) noexcept
+{
+  OverheadIbvsResult out;
+  const double du = u - intr.cx();
+  const double dv = v - intr.cy();
+  out.pixel_err = std::hypot(du, dv);
+
+  const double h = cam_pos[2] - est_plane_z;
+  if (h <= 0.02 || r_base_opt[2][2] > -0.85) {
+    return out;
+  }
+
+  // Exact ray intersection with est_plane_z gives the full offset from camera nadir.
+  auto hit = pixel_to_base_3d(u, v, est_plane_z, cam_pos, r_base_opt, intr, 0.03, 0.65);
+  if (!hit.has_value()) {
+    return out;
+  }
+  double dx = (*hit)[0] - cam_pos[0];
+  double dy = (*hit)[1] - cam_pos[1];
+  const double full_err = std::hypot(dx, dy);
+  out.metric_err_m = full_err;
+
+  const double damped_gain = std::clamp(gain, 0.1, 1.0);
+  dx *= damped_gain;
+  dy *= damped_gain;
+  const double step = std::hypot(dx, dy);
+  if (step > max_step_m && step > 1e-9) {
+    const double s = max_step_m / step;
+    dx *= s;
+    dy *= s;
+  }
+  out.target_xy_est = Vec3{cam_pos[0] + dx, cam_pos[1] + dy, est_plane_z};
+  out.valid = true;
+  return out;
 }
 
 inline bool is_detection_clean(
@@ -180,7 +239,7 @@ inline bool is_detection_clean(
   const double x2 = cx + 0.5 * w;
   const double y1 = cy - 0.5 * h;
   const double y2 = cy + 0.5 * h;
-  return  x1 >= border_px && y1 >= border_px &&
+  return x1 >= border_px && y1 >= border_px &&
          x2 <= static_cast<double>(img_w) - border_px &&
          y2 <= static_cast<double>(img_h) - border_px;
 }
