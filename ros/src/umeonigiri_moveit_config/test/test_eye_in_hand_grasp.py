@@ -66,8 +66,8 @@ class EyeInHandGraspTests(unittest.TestCase):
             'grasp_green_bottle': (
                 0.24, -0.095, resolve_target_grasp_z('grasp_green_bottle', 0.045)
             ),
-            'grasp_orange_ball': (
-                0.23, 0.095, resolve_target_grasp_z('grasp_orange_ball', 0.045)
+            'grasp_orange_box': (
+                0.23, 0.095, resolve_target_grasp_z('grasp_orange_box', 0.045)
             ),
         }
         q_look = self.cfg.look_floor_joints
@@ -131,7 +131,7 @@ class EyeInHandGraspTests(unittest.TestCase):
         poses = {
             'grasp_red_can': (0.26, 0.00, 0.045),
             'grasp_green_bottle': (0.24, -0.095, 0.050),
-            'grasp_orange_ball': (0.23, 0.095, 0.028),
+            'grasp_orange_box': (0.23, 0.095, 0.032),
         }
         matched, info = evaluate_grasp_capture((0.268, 0.005, 0.050), poses)
         self.assertEqual(matched, 'grasp_red_can')
@@ -163,9 +163,9 @@ class EyeInHandGraspTests(unittest.TestCase):
         dets = [
             DetectionItem('grasp_red_can', 'bottle', 0.92, 320.0, 240.0, 48.0, 72.0),
             DetectionItem('grasp_green_bottle', 'bottle', 0.88, 460.0, 230.0, 44.0, 80.0),
-            DetectionItem('grasp_orange_ball', 'sports ball', 0.85, 180.0, 250.0, 46.0, 46.0),
+            DetectionItem('grasp_orange_box', 'book', 0.85, 180.0, 250.0, 46.0, 64.0),
         ]
-        classes = ['grasp_red_can', 'grasp_green_bottle', 'grasp_orange_ball']
+        classes = ['grasp_red_can', 'grasp_green_bottle', 'grasp_orange_box']
         picked = set()
         order = []
         for _ in range(3):
@@ -174,7 +174,7 @@ class EyeInHandGraspTests(unittest.TestCase):
             assert cand is not None
             order.append(cand.label)
             picked.add(cand.label)
-        self.assertEqual(order, ['grasp_red_can', 'grasp_green_bottle', 'grasp_orange_ball'])
+        self.assertEqual(order, ['grasp_red_can', 'grasp_green_bottle', 'grasp_orange_box'])
         self.assertIsNone(select_grasp_candidate(dets, classes, exclude_labels=picked))
 
         # When preferred_label is occluded, require_preferred=True must return None.
@@ -297,18 +297,18 @@ class EyeInHandGraspTests(unittest.TestCase):
         cv2.rectangle(img, (290, 235), (350, 250), (240, 240, 245), -1)
         # Green bottle.
         cv2.rectangle(img, (440, 200), (490, 285), (30, 205, 35), -1)
-        # Orange ball with dark equator stripe (true center x=170, y=250).
-        cv2.circle(img, (170, 250), 28, (15, 130, 245), -1)
-        cv2.rectangle(img, (142, 248), (198, 252), (40, 40, 45), -1)
+        # Orange box with dark center tape band (true center x=170, y=250).
+        cv2.rectangle(img, (147, 218), (193, 282), (15, 130, 245), -1)
+        cv2.rectangle(img, (147, 246), (193, 254), (40, 40, 45), -1)
 
         dets = detect_color_targets(img)
         by_lbl = {d.label: d for d in dets}
         self.assertEqual(
             set(by_lbl.keys()),
-            {'grasp_red_can', 'grasp_green_bottle', 'grasp_orange_ball'},
+            {'grasp_red_can', 'grasp_green_bottle', 'grasp_orange_box'},
         )
         self.assertAlmostEqual(by_lbl['grasp_red_can'].cy, 250.0, delta=3.0)
-        self.assertAlmostEqual(by_lbl['grasp_orange_ball'].cy, 250.0, delta=3.0)
+        self.assertAlmostEqual(by_lbl['grasp_orange_box'].cy, 250.0, delta=3.0)
         for d in dets:
             self.assertEqual(map_label_to_model(d.label), d.label)
 
@@ -376,14 +376,14 @@ class EyeInHandGraspTests(unittest.TestCase):
         sdf_path = os.path.join(os.path.dirname(__file__), '..', 'worlds', 'arm_grasp_world.sdf')
         with open(sdf_path, encoding='utf-8') as f:
             sdf_txt = f.read()
-        for model in ('grasp_red_can', 'grasp_green_bottle', 'grasp_orange_ball'):
+        for model in ('grasp_red_can', 'grasp_green_bottle', 'grasp_orange_box'):
             self.assertIn(f'<topic>/gz/model/{model}/pose</topic>', sdf_txt)
 
     def test_subpixel_color_detector_and_fast_interpolator(self) -> None:
         """Coarse-to-fine ROI detector achieves <0.5 px centroid error and fast interp matches."""
         img = np.full((480, 640, 3), (60, 62, 66), dtype=np.uint8)
-        cv2.circle(img, (171, 251), 28, (15, 130, 245), -1)
-        cv2.rectangle(img, (143, 249), (199, 253), (40, 40, 45), -1)
+        cv2.rectangle(img, (148, 219), (194, 283), (15, 130, 245), -1)
+        cv2.rectangle(img, (148, 247), (194, 255), (40, 40, 45), -1)
         dets = detect_color_targets(img, downsample=2)
         self.assertEqual(len(dets), 1)
         self.assertAlmostEqual(dets[0].cx, 171.0, delta=0.5)

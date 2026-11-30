@@ -25,7 +25,7 @@ from eye_in_hand_kinematics import (  # noqa: E402
 DEFAULT_TARGET_GRASP_Z: Dict[str, float] = {
     'grasp_red_can': 0.045,
     'grasp_green_bottle': 0.050,
-    'grasp_orange_ball': 0.028,
+    'grasp_orange_box': 0.032,
 }
 
 
