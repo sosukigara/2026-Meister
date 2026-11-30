@@ -346,7 +346,7 @@ function renderDetail() {
   el.detailUnknownRate.textContent = stats.count ? formatPercent(stats.unknownRate) : '—';
   el.detailAvgConfidence.textContent = stats.count ? formatPercent(stats.avgConfidence) : '—';
   el.detailModel.textContent = engine.modelId;
-  el.detailWasm.textContent = engine.threadedWasm ? 'マルチ' : 'シングル';
+  el.detailWasm.textContent = engine.device === 'webgpu' ? 'WebGPU' : (engine.threadedWasm ? 'マルチ' : 'シングル');
   el.detailSchema.textContent = CONFIG.schemaVersion;
   el.detailLoadMs.textContent = formatMs(engine.loadMs);
   el.detailThreads.textContent = String(engine.wasmThreads);
