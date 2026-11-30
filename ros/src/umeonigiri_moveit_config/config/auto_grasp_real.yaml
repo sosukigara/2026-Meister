@@ -22,7 +22,7 @@ auto_grasp_node:
     arm_group_name: "virtual_arm"
     gripper_group_name: "gripper"
     planning_pipeline_transit: "ompl"
-    planner_id_transit: "RRTConnectkConfigDefault"
+    planner_id_transit: "RRTConnect"
     planning_pipeline_linear: "pilz_industrial_motion_planner"
     planner_id_linear: "LIN"
     use_pilz_lin: true
