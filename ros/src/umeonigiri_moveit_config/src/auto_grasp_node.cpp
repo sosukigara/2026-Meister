@@ -31,6 +31,7 @@
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "std_srvs/srv/trigger.hpp"
+#include "trajectory_msgs/msg/joint_trajectory.hpp"
 #include "trajectory_msgs/msg/joint_trajectory_point.hpp"
 #include "vision_msgs/msg/detection2_d_array.hpp"
 #include "visualization_msgs/msg/marker.hpp"
@@ -201,6 +202,8 @@ public:
         "/auto_grasp/start_robot_state", 10);
     goal_state_pub_ = this->create_publisher<moveit_msgs::msg::DisplayRobotState>(
         "/auto_grasp/goal_robot_state", 10);
+    cmd_traj_pub_ = this->create_publisher<trajectory_msgs::msg::JointTrajectory>(
+        "/auto_grasp/commanded_trajectory", 10);
 
     // Action clients directly to arm & gripper controllers (fast, deterministic C++ trajectories)
     arm_client_ = rclcpp_action::create_client<FollowJointTrajectory>(
@@ -566,7 +569,16 @@ private:
 
     publish_endpoint_states(traj.front().positions, traj.back().positions);
 
+    std::string phase_tag;
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      phase_tag = state_;
+    }
     FollowJointTrajectory::Goal goal;
+    // header.stamp stays zero: a non-zero stamp makes the JTC wait until that time
+    // before starting, which would change execution timing. The phase tag rides in
+    // frame_id purely as a rosbag annotation for the mirrored topic below.
+    goal.trajectory.header.frame_id = phase_tag;
     goal.trajectory.joint_names.assign(kJointNames.begin(), kJointNames.end());
     goal.trajectory.points.reserve(traj.size());
     for (const auto & pt : traj) {
@@ -577,6 +589,9 @@ private:
       jpt.accelerations.assign(pt.accelerations.begin(), pt.accelerations.end());
       goal.trajectory.points.push_back(std::move(jpt));
     }
+    // Mirror sent trajectory on a plain topic so rosbag records full waypoints without
+    // requiring rclcpp_action service introspection.
+    cmd_traj_pub_->publish(goal.trajectory);
 
     auto gh_future = arm_client_->async_send_goal(goal);
     if (gh_future.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
@@ -1010,11 +1025,18 @@ cleanup:
     std::string label;
     std::vector<std::string> picked;
     std::optional<double> align_mm;
+    std::optional<Vec3> target_xyz;
+    double gripper_m = 0.04;
+    bool busy = false;
+    bool stationary = false;
     std::string grasp_summary;
 
     {
       std::lock_guard<std::mutex> lk(mtx_);
       joints = current_joints_;
+      gripper_m = gripper_pos_m_;
+      busy = busy_;
+      stationary = joint_interp_.is_stationary(0.05, 0.008);
       trail_pts.assign(tcp_trail_.begin(), tcp_trail_.end());
       planned_pts = planned_tcp_pts_;
       waypoints = planned_waypoints_;
@@ -1023,6 +1045,7 @@ cleanup:
       label = latest_label_;
       picked = picked_models_;
       align_mm = last_align_err_mm_;
+      target_xyz = latest_target_xyz_;
       grasp_summary = last_grasp_summary_;
     }
 
@@ -1140,9 +1163,32 @@ cleanup:
       oss << std::fixed << std::setprecision(1)
           << "{\"state\":\"" << state << "\""
           << ",\"target\":\"" << label << "\""
+          << ",\"busy\":" << (busy ? "true" : "false")
+          << ",\"stationary\":" << (stationary ? "true" : "false")
           << ",\"picked_count\":" << picked.size()
           << ",\"mission_total\":" << grasp_cfg_.mission_target_count
-          << ",\"tcp_mm\":[" << fk.x * 1000.0 << "," << fk.y * 1000.0 << "," << fk.z * 1000.0 << "]"
+          << ",\"picked\":[";
+      for (size_t i = 0; i < picked.size(); ++i) {
+        if (i > 0) {oss << ",";}
+        oss << "\"" << picked[i] << "\"";
+      }
+      oss << "],\"tcp_mm\":[" << fk.x * 1000.0 << "," << fk.y * 1000.0 << "," << fk.z * 1000.0
+          << "],\"target_xyz_mm\":";
+      if (target_xyz.has_value()) {
+        oss << "[" << (*target_xyz)[0] * 1000.0 << "," << (*target_xyz)[1] * 1000.0 << ","
+            << (*target_xyz)[2] * 1000.0 << "]";
+      } else {
+        oss << "null";
+      }
+      oss << ",\"align_err_mm\":";
+      if (align_mm.has_value()) {
+        oss << std::setprecision(2) << *align_mm;
+      } else {
+        oss << "null";
+      }
+      oss << ",\"joints_rad\":[" << std::setprecision(4)
+          << joints[0] << "," << joints[1] << "," << joints[2] << "," << joints[3]
+          << "],\"gripper_m\":" << gripper_m
           << ",\"last_grasp\":\"" << grasp_summary << "\"}";
       std_msgs::msg::String tmsg;
       tmsg.data = oss.str();
@@ -1207,6 +1253,7 @@ cleanup:
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr planned_path_pub_;
   rclcpp::Publisher<moveit_msgs::msg::DisplayRobotState>::SharedPtr start_state_pub_;
   rclcpp::Publisher<moveit_msgs::msg::DisplayRobotState>::SharedPtr goal_state_pub_;
+  rclcpp::Publisher<trajectory_msgs::msg::JointTrajectory>::SharedPtr cmd_traj_pub_;
 
   rclcpp_action::Client<FollowJointTrajectory>::SharedPtr arm_client_;
   rclcpp_action::Client<GripperCommand>::SharedPtr grip_client_;
