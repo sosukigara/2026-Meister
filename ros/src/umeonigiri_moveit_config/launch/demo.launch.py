@@ -122,7 +122,7 @@ def launch_setup(context, *args, **kwargs):
 
     serial_bridge_node = Node(
         package='umeonigiri_moveit_config',
-        executable='arm_serial_bridge.py',
+        executable='arm_serial_bridge',
         name='arm_serial_bridge',
         prefix=little_prefix,
         output='screen',

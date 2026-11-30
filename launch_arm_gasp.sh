@@ -114,7 +114,7 @@ stop_pid() {
 
 kill_stale_nodes() {
     # Prevent duplicate action servers (e.g. arm_gazebo_bridge) from surviving Ctrl-C.
-    pkill -TERM -f 'arm_gazebo_bridge.py|auto_grasp_node.py|sim_target_detector.py' 2>/dev/null || true
+    pkill -TERM -f 'arm_gazebo_bridge|auto_grasp_node|sim_target_detector|arm_serial_bridge' 2>/dev/null || true
 }
 
 cleanup() {

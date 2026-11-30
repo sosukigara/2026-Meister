@@ -21,7 +21,7 @@ The remaining 117 `.SLDPRT` and 11 `.SLDASM` files (including `A0000_2026マイ�
 
 ## URDF / MoveIt Swap Contract
 
-Keep the following link and joint names unchanged when substituting mechanical meshes so MoveIt 2, `auto_grasp_node.py`, and `arm_gazebo_bridge.py` continue working without code changes:
+Keep the following link and joint names unchanged when substituting mechanical meshes so MoveIt 2, `auto_grasp_node`, and `arm_gazebo_bridge` continue working without code changes:
 
 - **Chassis**: `base_footprint` -> `base_link` -> `lidar_link` (`lidar_joint`)
 - **4-DOF Arm**:
