@@ -1,18 +1,42 @@
 <?xml version="1.0"?>
 <robot name="virtual_arm" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
-  <!-- 仮想アーム専用モデル。実機の寸法・可動域は未測定のため、ここでは一切使わない (R4)。
-       数値は MoveIt のプランニングを検証するための合成値であり、実機設定へ流用しない。 -->
+  <!-- Synthetic 4-DOF arm + 2-finger parallel gripper + eye-in-hand camera.
+       Physical arm dimensions remain unmeasured (R4); do not reuse directly on hardware. -->
+  <xacro:arg name="use_gazebo" default="false"/>
+  <xacro:arg name="arm_camera_rate" default="20"/>
+  <xacro:arg name="arm_camera_width" default="640"/>
+  <xacro:arg name="arm_camera_height" default="480"/>
+
+  <xacro:property name="is_gz" value="$(arg use_gazebo)"/>
+  <xacro:property name="cam_rate" value="$(arg arm_camera_rate)"/>
+  <xacro:property name="cam_width" value="$(arg arm_camera_width)"/>
+  <xacro:property name="cam_height" value="$(arg arm_camera_height)"/>
+
+  <xacro:if value="${is_gz}">
+    <link name="world"/>
+    <joint name="world_to_arm_base" type="fixed">
+      <parent link="world"/>
+      <child link="virtual_arm_base_link"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </joint>
+  </xacro:if>
+
   <link name="virtual_arm_base_link">
     <visual>
       <origin xyz="0 0 0.025"/>
-      <geometry><box size="0.10 0.10 0.05"/></geometry>
-      <material name="base_grey"><color rgba="0.4 0.4 0.4 1"/></material>
+      <geometry><box size="0.12 0.12 0.05"/></geometry>
+      <material name="base_grey"><color rgba="0.35 0.35 0.38 1"/></material>
     </visual>
     <collision>
       <origin xyz="0 0 0.025"/>
-      <geometry><box size="0.10 0.10 0.05"/></geometry>
+      <geometry><box size="0.12 0.12 0.05"/></geometry>
     </collision>
+    <inertial>
+      <origin xyz="0 0 0.025"/>
+      <mass value="4.0"/>
+      <inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.015"/>
+    </inertial>
   </link>
 
   <joint name="virtual_joint1" type="revolute">
@@ -20,21 +44,22 @@
     <child link="virtual_arm_shoulder_link"/>
     <origin xyz="0 0 0.05" rpy="0 0 0"/>
     <axis xyz="0 0 1"/>
-    <limit lower="-2.5" upper="2.5" effort="50.0" velocity="1.0"/>
+    <limit lower="-2.5" upper="2.5" effort="50.0" velocity="1.5"/>
+    <dynamics damping="0.8" friction="0.1"/>
   </joint>
   <link name="virtual_arm_shoulder_link">
     <visual>
       <origin xyz="0 0 0.04"/>
-      <geometry><box size="0.06 0.06 0.08"/></geometry>
-      <material name="joint_blue"><color rgba="0.1 0.3 0.8 1"/></material>
+      <geometry><cylinder radius="0.035" length="0.08"/></geometry>
+      <material name="joint_blue"><color rgba="0.12 0.35 0.82 1"/></material>
     </visual>
     <collision>
       <origin xyz="0 0 0.04"/>
-      <geometry><box size="0.06 0.06 0.08"/></geometry>
+      <geometry><cylinder radius="0.035" length="0.08"/></geometry>
     </collision>
     <inertial>
       <origin xyz="0 0 0.04"/>
-      <mass value="0.8"/>
+      <mass value="0.6"/>
       <inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.001"/>
     </inertial>
   </link>
@@ -44,22 +69,23 @@
     <child link="virtual_arm_upper_link"/>
     <origin xyz="0 0 0.08" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
-    <limit lower="-1.5" upper="1.5" effort="50.0" velocity="1.0"/>
+    <limit lower="-1.57" upper="1.57" effort="50.0" velocity="1.5"/>
+    <dynamics damping="0.8" friction="0.1"/>
   </joint>
   <link name="virtual_arm_upper_link">
     <visual>
       <origin xyz="0 0 0.10"/>
-      <geometry><box size="0.05 0.05 0.20"/></geometry>
-      <material name="link_grey"><color rgba="0.6 0.6 0.6 1"/></material>
+      <geometry><box size="0.045 0.045 0.20"/></geometry>
+      <material name="link_grey"><color rgba="0.62 0.64 0.68 1"/></material>
     </visual>
     <collision>
       <origin xyz="0 0 0.10"/>
-      <geometry><box size="0.05 0.05 0.20"/></geometry>
+      <geometry><box size="0.045 0.045 0.20"/></geometry>
     </collision>
     <inertial>
       <origin xyz="0 0 0.10"/>
-      <mass value="1.2"/>
-      <inertia ixx="0.005" ixy="0" ixz="0" iyy="0.005" iyz="0" izz="0.001"/>
+      <mass value="0.5"/>
+      <inertia ixx="0.002" ixy="0" ixz="0" iyy="0.002" iyz="0" izz="0.0005"/>
     </inertial>
   </link>
 
@@ -68,22 +94,23 @@
     <child link="virtual_arm_forearm_link"/>
     <origin xyz="0 0 0.20" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
-    <limit lower="-1.5" upper="1.5" effort="30.0" velocity="1.0"/>
+    <limit lower="-2.2" upper="2.2" effort="35.0" velocity="1.5"/>
+    <dynamics damping="0.6" friction="0.1"/>
   </joint>
   <link name="virtual_arm_forearm_link">
     <visual>
       <origin xyz="0 0 0.09"/>
-      <geometry><box size="0.04 0.04 0.18"/></geometry>
-      <material name="link_grey"><color rgba="0.6 0.6 0.6 1"/></material>
+      <geometry><box size="0.038 0.038 0.18"/></geometry>
+      <material name="link_grey"><color rgba="0.62 0.64 0.68 1"/></material>
     </visual>
     <collision>
       <origin xyz="0 0 0.09"/>
-      <geometry><box size="0.04 0.04 0.18"/></geometry>
+      <geometry><box size="0.038 0.038 0.18"/></geometry>
     </collision>
     <inertial>
       <origin xyz="0 0 0.09"/>
-      <mass value="0.8"/>
-      <inertia ixx="0.003" ixy="0" ixz="0" iyy="0.003" iyz="0" izz="0.001"/>
+      <mass value="0.35"/>
+      <inertia ixx="0.0012" ixy="0" ixz="0" iyy="0.0012" iyz="0" izz="0.0003"/>
     </inertial>
   </link>
 
@@ -92,76 +119,276 @@
     <child link="virtual_arm_wrist_link"/>
     <origin xyz="0 0 0.18" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
-    <limit lower="-1.5" upper="1.5" effort="20.0" velocity="1.0"/>
+    <limit lower="-2.0" upper="2.0" effort="25.0" velocity="1.5"/>
+    <dynamics damping="0.4" friction="0.05"/>
   </joint>
   <link name="virtual_arm_wrist_link">
     <visual>
-      <origin xyz="0 0 0.025"/>
-      <geometry><box size="0.04 0.04 0.05"/></geometry>
-      <material name="joint_blue"><color rgba="0.1 0.3 0.8 1"/></material>
+      <origin xyz="0 0 0.02"/>
+      <geometry><box size="0.04 0.075 0.04"/></geometry>
+      <material name="joint_blue"><color rgba="0.12 0.35 0.82 1"/></material>
     </visual>
     <collision>
-      <origin xyz="0 0 0.025"/>
-      <geometry><box size="0.04 0.04 0.05"/></geometry>
+      <origin xyz="0 0 0.02"/>
+      <geometry><box size="0.04 0.075 0.04"/></geometry>
     </collision>
     <inertial>
-      <origin xyz="0 0 0.025"/>
-      <mass value="0.4"/>
-      <inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.001"/>
+      <origin xyz="0 0 0.02"/>
+      <mass value="0.20"/>
+      <inertia ixx="0.0003" ixy="0" ixz="0" iyy="0.0003" iyz="0" izz="0.0003"/>
     </inertial>
   </link>
 
+  <!-- Grasp TCP reference frame at the center between both finger pads (l3 = 0.09 m). -->
+  <link name="virtual_arm_pinch_center_link"/>
+  <joint name="virtual_arm_pinch_center_joint" type="fixed">
+    <parent link="virtual_arm_wrist_link"/>
+    <child link="virtual_arm_pinch_center_link"/>
+    <origin xyz="0 0 0.09" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Left finger preserves the MoveIt swap-contract joint/link names.
+       Position 0.0 = closed (0.01 m gap), 0.04 = open (0.09 m total jaw span). -->
   <joint name="virtual_gripper_joint" type="prismatic">
     <parent link="virtual_arm_wrist_link"/>
     <child link="virtual_arm_tcp_link"/>
-    <origin xyz="0.03 0 0.03" rpy="0 0 0"/>
-    <axis xyz="1 0 0"/>
-    <limit lower="0.0" upper="0.04" effort="20.0" velocity="0.05"/>
+    <origin xyz="0 0.011 0.075" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="0.0" upper="0.04" effort="25.0" velocity="0.08"/>
+    <dynamics damping="0.5" friction="0.05"/>
   </joint>
   <link name="virtual_arm_tcp_link">
     <visual>
-      <geometry><box size="0.02 0.04 0.02"/></geometry>
-      <material name="tcp_blue"><color rgba="0.0 0.8 0.8 1"/></material>
+      <geometry><box size="0.024 0.012 0.065"/></geometry>
+      <material name="tcp_cyan"><color rgba="0.0 0.8 0.85 1"/></material>
     </visual>
     <collision>
-      <geometry><box size="0.02 0.04 0.02"/></geometry>
+      <geometry><box size="0.024 0.012 0.065"/></geometry>
     </collision>
     <inertial>
-      <mass value="0.1"/>
-      <inertia ixx="0.0001" ixy="0" ixz="0" iyy="0.0001" iyz="0" izz="0.0001"/>
+      <mass value="0.05"/>
+      <inertia ixx="0.00003" ixy="0" ixz="0" iyy="0.00003" iyz="0" izz="0.00001"/>
     </inertial>
   </link>
 
-  <!-- 実機の ESP32 ではなく mock_components を使う。起動確認はハードウェア不要。 -->
-  <ros2_control name="VirtualArmSystem" type="system">
-    <hardware>
-      <plugin>mock_components/GenericSystem</plugin>
-    </hardware>
-    <joint name="virtual_joint1">
-      <command_interface name="position"/>
-      <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
-      <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
-    </joint>
-    <joint name="virtual_joint2">
-      <command_interface name="position"/>
-      <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
-      <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
-    </joint>
-    <joint name="virtual_joint3">
-      <command_interface name="position"/>
-      <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
-      <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
-    </joint>
-    <joint name="virtual_joint4">
-      <command_interface name="position"/>
-      <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
-      <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
-    </joint>
-    <joint name="virtual_gripper_joint">
-      <command_interface name="position"/>
-      <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
-      <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
-    </joint>
-  </ros2_control>
+  <!-- Symmetric right finger coupled to virtual_gripper_joint in Gazebo. -->
+  <joint name="virtual_gripper_right_joint" type="prismatic">
+    <parent link="virtual_arm_wrist_link"/>
+    <child link="virtual_arm_right_finger_link"/>
+    <origin xyz="0 -0.011 0.075" rpy="0 0 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit lower="0.0" upper="0.04" effort="25.0" velocity="0.08"/>
+    <mimic joint="virtual_gripper_joint" multiplier="1.0" offset="0.0"/>
+    <dynamics damping="0.5" friction="0.05"/>
+  </joint>
+  <link name="virtual_arm_right_finger_link">
+    <visual>
+      <geometry><box size="0.024 0.012 0.065"/></geometry>
+      <material name="tcp_cyan"><color rgba="0.0 0.8 0.85 1"/></material>
+    </visual>
+    <collision>
+      <geometry><box size="0.024 0.012 0.065"/></geometry>
+    </collision>
+    <inertial>
+      <mass value="0.05"/>
+      <inertia ixx="0.00003" ixy="0" ixz="0" iyy="0.00003" iyz="0" izz="0.00001"/>
+    </inertial>
+  </link>
+
+  <!-- Eye-in-hand camera mounted on the wrist looking along gripper +Z.
+       rpy=(0, -pi/2, 0) maps Gazebo camera +X onto wrist +Z so top-down hover aligns
+       image-up with +X_arm and image-left with +Y_arm. -->
+  <link name="virtual_arm_camera_link">
+    <visual>
+      <geometry><box size="0.026 0.036 0.022"/></geometry>
+      <material name="cam_silver"><color rgba="0.82 0.84 0.88 1"/></material>
+    </visual>
+    <inertial>
+      <mass value="0.04"/>
+      <inertia ixx="0.00001" ixy="0" ixz="0" iyy="0.00001" iyz="0" izz="0.00001"/>
+    </inertial>
+  </link>
+  <joint name="virtual_arm_camera_joint" type="fixed">
+    <parent link="virtual_arm_wrist_link"/>
+    <child link="virtual_arm_camera_link"/>
+    <origin xyz="-0.045 0.0 0.030" rpy="0 -1.57079632679 0"/>
+  </joint>
+
+  <link name="virtual_arm_camera_optical_frame"/>
+  <joint name="virtual_arm_camera_optical_joint" type="fixed">
+    <parent link="virtual_arm_camera_link"/>
+    <child link="virtual_arm_camera_optical_frame"/>
+    <origin xyz="0 0 0" rpy="-1.57079632679 0 -1.57079632679"/>
+  </joint>
+
+  <!-- Gazebo Harmonic sensors and joint actuation (no extra gz_ros2_control apt package needed). -->
+  <xacro:if value="${is_gz}">
+    <gazebo reference="virtual_arm_tcp_link">
+      <mu1>2.0</mu1>
+      <mu2>2.0</mu2>
+    </gazebo>
+    <gazebo reference="virtual_arm_right_finger_link">
+      <mu1>2.0</mu1>
+      <mu2>2.0</mu2>
+    </gazebo>
+
+    <gazebo reference="virtual_arm_camera_link">
+      <sensor name="arm_camera" type="camera">
+        <topic>/arm_camera_image</topic>
+        <update_rate>${cam_rate}</update_rate>
+        <always_on>1</always_on>
+        <visualize>true</visualize>
+        <camera>
+          <horizontal_fov>1.047</horizontal_fov>
+          <image>
+            <width>${cam_width}</width>
+            <height>${cam_height}</height>
+            <format>R8G8B8</format>
+          </image>
+          <clip>
+            <near>0.02</near>
+            <far>5.0</far>
+          </clip>
+        </camera>
+      </sensor>
+    </gazebo>
+
+    <gazebo>
+      <plugin filename="gz-sim-joint-state-publisher-system"
+              name="gz::sim::systems::JointStatePublisher">
+        <topic>/gz/arm/joint_states</topic>
+        <joint_name>virtual_joint1</joint_name>
+        <joint_name>virtual_joint2</joint_name>
+        <joint_name>virtual_joint3</joint_name>
+        <joint_name>virtual_joint4</joint_name>
+        <joint_name>virtual_gripper_joint</joint_name>
+        <joint_name>virtual_gripper_right_joint</joint_name>
+      </plugin>
+
+      <plugin filename="gz-sim-joint-position-controller-system"
+              name="gz::sim::systems::JointPositionController">
+        <joint_name>virtual_joint1</joint_name>
+        <topic>/gz/arm/virtual_joint1/cmd_pos</topic>
+        <p_gain>45.0</p_gain>
+        <i_gain>0.2</i_gain>
+        <d_gain>4.0</d_gain>
+        <cmd_max>50.0</cmd_max>
+        <cmd_min>-50.0</cmd_min>
+      </plugin>
+      <plugin filename="gz-sim-joint-position-controller-system"
+              name="gz::sim::systems::JointPositionController">
+        <joint_name>virtual_joint2</joint_name>
+        <topic>/gz/arm/virtual_joint2/cmd_pos</topic>
+        <p_gain>60.0</p_gain>
+        <i_gain>0.5</i_gain>
+        <d_gain>6.0</d_gain>
+        <cmd_max>50.0</cmd_max>
+        <cmd_min>-50.0</cmd_min>
+      </plugin>
+      <plugin filename="gz-sim-joint-position-controller-system"
+              name="gz::sim::systems::JointPositionController">
+        <joint_name>virtual_joint3</joint_name>
+        <topic>/gz/arm/virtual_joint3/cmd_pos</topic>
+        <p_gain>45.0</p_gain>
+        <i_gain>0.4</i_gain>
+        <d_gain>4.5</d_gain>
+        <cmd_max>35.0</cmd_max>
+        <cmd_min>-35.0</cmd_min>
+      </plugin>
+      <plugin filename="gz-sim-joint-position-controller-system"
+              name="gz::sim::systems::JointPositionController">
+        <joint_name>virtual_joint4</joint_name>
+        <topic>/gz/arm/virtual_joint4/cmd_pos</topic>
+        <p_gain>30.0</p_gain>
+        <i_gain>0.3</i_gain>
+        <d_gain>3.0</d_gain>
+        <cmd_max>25.0</cmd_max>
+        <cmd_min>-25.0</cmd_min>
+      </plugin>
+      <plugin filename="gz-sim-joint-position-controller-system"
+              name="gz::sim::systems::JointPositionController">
+        <joint_name>virtual_gripper_joint</joint_name>
+        <topic>/gz/arm/virtual_gripper_joint/cmd_pos</topic>
+        <p_gain>80.0</p_gain>
+        <i_gain>0.5</i_gain>
+        <d_gain>5.0</d_gain>
+        <cmd_max>25.0</cmd_max>
+        <cmd_min>-25.0</cmd_min>
+      </plugin>
+      <plugin filename="gz-sim-joint-position-controller-system"
+              name="gz::sim::systems::JointPositionController">
+        <joint_name>virtual_gripper_right_joint</joint_name>
+        <topic>/gz/arm/virtual_gripper_right_joint/cmd_pos</topic>
+        <p_gain>80.0</p_gain>
+        <i_gain>0.5</i_gain>
+        <d_gain>5.0</d_gain>
+        <cmd_max>25.0</cmd_max>
+        <cmd_min>-25.0</cmd_min>
+      </plugin>
+
+      <!-- Deterministic grasp-attach plugins for the workbench objects so lifting never slips. -->
+      <plugin filename="gz-sim-detachable-joint-system"
+              name="gz::sim::systems::DetachableJoint">
+        <parent_link>virtual_arm_wrist_link</parent_link>
+        <child_model>grasp_red_can</child_model>
+        <child_link>body</child_link>
+        <attach_topic>/gz/arm/attach/grasp_red_can</attach_topic>
+        <detach_topic>/gz/arm/detach/grasp_red_can</detach_topic>
+        <suppress_child_warning>true</suppress_child_warning>
+      </plugin>
+      <plugin filename="gz-sim-detachable-joint-system"
+              name="gz::sim::systems::DetachableJoint">
+        <parent_link>virtual_arm_wrist_link</parent_link>
+        <child_model>grasp_green_bottle</child_model>
+        <child_link>body</child_link>
+        <attach_topic>/gz/arm/attach/grasp_green_bottle</attach_topic>
+        <detach_topic>/gz/arm/detach/grasp_green_bottle</detach_topic>
+        <suppress_child_warning>true</suppress_child_warning>
+      </plugin>
+      <plugin filename="gz-sim-detachable-joint-system"
+              name="gz::sim::systems::DetachableJoint">
+        <parent_link>virtual_arm_wrist_link</parent_link>
+        <child_model>grasp_orange_ball</child_model>
+        <child_link>body</child_link>
+        <attach_topic>/gz/arm/attach/grasp_orange_ball</attach_topic>
+        <detach_topic>/gz/arm/detach/grasp_orange_ball</detach_topic>
+        <suppress_child_warning>true</suppress_child_warning>
+      </plugin>
+    </gazebo>
+  </xacro:if>
+
+  <!-- Mock hardware remains default for standalone demo.launch.py verification. -->
+  <xacro:unless value="${is_gz}">
+    <ros2_control name="VirtualArmSystem" type="system">
+      <hardware>
+        <plugin>mock_components/GenericSystem</plugin>
+      </hardware>
+      <joint name="virtual_joint1">
+        <command_interface name="position"/>
+        <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
+        <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
+      </joint>
+      <joint name="virtual_joint2">
+        <command_interface name="position"/>
+        <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
+        <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
+      </joint>
+      <joint name="virtual_joint3">
+        <command_interface name="position"/>
+        <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
+        <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
+      </joint>
+      <joint name="virtual_joint4">
+        <command_interface name="position"/>
+        <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
+        <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
+      </joint>
+      <joint name="virtual_gripper_joint">
+        <command_interface name="position"/>
+        <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
+        <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
+      </joint>
+    </ros2_control>
+  </xacro:unless>
 
 </robot>

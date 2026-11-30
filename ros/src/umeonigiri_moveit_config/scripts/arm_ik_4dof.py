@@ -8,16 +8,16 @@ from typing import List, Optional, Tuple
 
 @dataclass(frozen=True)
 class ArmGeometry:
-    """Link lengths and joint limits for the 4-DOF arm."""
+    """Link lengths and joint limits matching virtual_arm.urdf.xacro."""
 
-    z0: float = 0.13   # base_link -> J2(shoulder pitch) height [m] (0.05 + 0.08)
+    z0: float = 0.13   # base_link -> J2 (shoulder pitch) height [m] (0.05 + 0.08)
     l1: float = 0.20   # upper arm length [m] (J2 -> J3)
     l2: float = 0.18   # forearm length [m] (J3 -> J4)
-    l3: float = 0.05   # wrist -> TCP length [m]
+    l3: float = 0.09   # wrist -> gripper pinch center length [m]
     j1_limits: Tuple[float, float] = (-2.5, 2.5)
-    j2_limits: Tuple[float, float] = (-1.5, 1.5)
-    j3_limits: Tuple[float, float] = (-1.5, 1.5)
-    j4_limits: Tuple[float, float] = (-1.5, 1.5)
+    j2_limits: Tuple[float, float] = (-1.57, 1.57)
+    j3_limits: Tuple[float, float] = (-2.2, 2.2)
+    j4_limits: Tuple[float, float] = (-2.0, 2.0)
 
 
 def _wrap_pi(angle: float) -> float:
@@ -113,9 +113,8 @@ def solve_ik_4dof(
 
 
 if __name__ == '__main__':
-    # Reachable top-down demo target inside virtual_arm joint limits.
     demo_sol = solve_ik_4dof(
-        0.22, 0.05, 0.25, tip_pitch_rad=math.pi, pitch_search_deg=35.0
+        0.26, 0.0, 0.05, tip_pitch_rad=math.pi, pitch_search_deg=25.0
     )
     print('solution:', demo_sol)
     if demo_sol is not None:

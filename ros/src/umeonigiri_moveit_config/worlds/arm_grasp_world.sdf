@@ -1,0 +1,228 @@
+<?xml version="1.0" ?>
+<sdf version="1.8">
+  <world name="arm_grasp_world">
+    <physics name="2ms" type="ignored">
+      <max_step_size>0.002</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin filename="gz-sim-physics-system"
+            name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system"
+            name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system"
+            name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system"
+            name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-contact-system"
+            name="gz::sim::systems::Contact"/>
+
+    <scene>
+      <ambient>0.65 0.65 0.65 1.0</ambient>
+      <background>0.18 0.20 0.24 1.0</background>
+      <shadows>true</shadows>
+    </scene>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0.6 -0.4 2.5 0 0 0</pose>
+      <diffuse>0.95 0.95 0.95 1</diffuse>
+      <specular>0.3 0.3 0.3 1</specular>
+      <direction>-0.3 0.2 -0.9</direction>
+    </light>
+
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>10 10</size>
+            </plane>
+          </geometry>
+          <surface>
+            <friction>
+              <ode>
+                <mu>1.2</mu>
+                <mu2>1.2</mu2>
+              </ode>
+            </friction>
+          </surface>
+        </collision>
+        <visual name="visual">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>10 10</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.78 0.80 0.82 1</ambient>
+            <diffuse>0.82 0.84 0.86 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Matte workspace pad beneath the reachable grasp zone (x in [0.15, 0.36], y in [-0.20, 0.20]). -->
+    <model name="workspace_mat">
+      <static>true</static>
+      <pose>0.25 0.0 0.0005 0 0 0</pose>
+      <link name="link">
+        <visual name="visual">
+          <geometry><box><size>0.30 0.42 0.001</size></box></geometry>
+          <material>
+            <ambient>0.22 0.24 0.27 1</ambient>
+            <diffuse>0.26 0.28 0.32 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Dynamic graspable target 1: red beverage can directly in front of the arm. -->
+    <model name="grasp_red_can">
+      <pose>0.26 0.00 0.046 0 0 0</pose>
+      <link name="body">
+        <inertial>
+          <mass>0.08</mass>
+          <inertia>
+            <ixx>0.00006</ixx><ixy>0</ixy><ixz>0</ixz>
+            <iyy>0.00006</iyy><iyz>0</iyz><izz>0.00003</izz>
+          </inertia>
+        </inertial>
+        <collision name="collision">
+          <geometry><cylinder><radius>0.024</radius><length>0.090</length></cylinder></geometry>
+          <surface>
+            <friction>
+              <ode><mu>1.5</mu><mu2>1.5</mu2></ode>
+            </friction>
+          </surface>
+        </collision>
+        <visual name="visual">
+          <geometry><cylinder><radius>0.024</radius><length>0.090</length></cylinder></geometry>
+          <material>
+            <ambient>0.85 0.12 0.12 1</ambient>
+            <diffuse>0.92 0.15 0.15 1</diffuse>
+            <specular>0.3 0.3 0.3 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Dynamic graspable target 2: green bottle offset to the right (-Y). -->
+    <model name="grasp_green_bottle">
+      <pose>0.24 -0.095 0.051 0 0 0</pose>
+      <link name="body">
+        <inertial>
+          <mass>0.08</mass>
+          <inertia>
+            <ixx>0.00008</ixx><ixy>0</ixy><ixz>0</ixz>
+            <iyy>0.00008</iyy><iyz>0</iyz><izz>0.00003</izz>
+          </inertia>
+        </inertial>
+        <collision name="collision">
+          <geometry><cylinder><radius>0.022</radius><length>0.100</length></cylinder></geometry>
+          <surface>
+            <friction>
+              <ode><mu>1.5</mu><mu2>1.5</mu2></ode>
+            </friction>
+          </surface>
+        </collision>
+        <visual name="visual">
+          <geometry><cylinder><radius>0.022</radius><length>0.100</length></cylinder></geometry>
+          <material>
+            <ambient>0.10 0.72 0.22 1</ambient>
+            <diffuse>0.14 0.82 0.28 1</diffuse>
+            <specular>0.3 0.3 0.3 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Dynamic graspable target 3: orange ball offset to the left (+Y). -->
+    <model name="grasp_orange_ball">
+      <pose>0.23 0.095 0.032 0 0 0</pose>
+      <link name="body">
+        <inertial>
+          <mass>0.06</mass>
+          <inertia>
+            <ixx>0.00002</ixx><ixy>0</ixy><ixz>0</ixz>
+            <iyy>0.00002</iyy><iyz>0</iyz><izz>0.00002</izz>
+          </inertia>
+        </inertial>
+        <collision name="collision">
+          <geometry><sphere><radius>0.028</radius></sphere></geometry>
+          <surface>
+            <friction>
+              <ode><mu>1.5</mu><mu2>1.5</mu2></ode>
+            </friction>
+          </surface>
+        </collision>
+        <visual name="visual">
+          <geometry><sphere><radius>0.028</radius></sphere></geometry>
+          <material>
+            <ambient>0.95 0.48 0.05 1</ambient>
+            <diffuse>0.98 0.55 0.08 1</diffuse>
+            <specular>0.25 0.25 0.25 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Collection basket aligned with drop_joints (j1 = +pi/2 -> x=0.0, y=0.26). -->
+    <model name="drop_basket">
+      <static>true</static>
+      <pose>0.00 0.26 0.0 0 0 0</pose>
+      <link name="link">
+        <collision name="floor">
+          <pose>0 0 0.005 0 0 0</pose>
+          <geometry><box><size>0.16 0.16 0.01</size></box></geometry>
+        </collision>
+        <visual name="floor_vis">
+          <pose>0 0 0.005 0 0 0</pose>
+          <geometry><box><size>0.16 0.16 0.01</size></box></geometry>
+          <material><ambient>0.15 0.35 0.60 1</ambient><diffuse>0.20 0.45 0.75 1</diffuse></material>
+        </visual>
+        <collision name="wall_xp">
+          <pose>0.075 0 0.035 0 0 0</pose>
+          <geometry><box><size>0.01 0.16 0.06</size></box></geometry>
+        </collision>
+        <visual name="wall_xp_vis">
+          <pose>0.075 0 0.035 0 0 0</pose>
+          <geometry><box><size>0.01 0.16 0.06</size></box></geometry>
+          <material><ambient>0.15 0.35 0.60 1</ambient><diffuse>0.20 0.45 0.75 1</diffuse></material>
+        </visual>
+        <collision name="wall_xm">
+          <pose>-0.075 0 0.035 0 0 0</pose>
+          <geometry><box><size>0.01 0.16 0.06</size></box></geometry>
+        </collision>
+        <visual name="wall_xm_vis">
+          <pose>-0.075 0 0.035 0 0 0</pose>
+          <geometry><box><size>0.01 0.16 0.06</size></box></geometry>
+          <material><ambient>0.15 0.35 0.60 1</ambient><diffuse>0.20 0.45 0.75 1</diffuse></material>
+        </visual>
+        <collision name="wall_yp">
+          <pose>0 0.075 0.035 0 0 0</pose>
+          <geometry><box><size>0.16 0.01 0.06</size></box></geometry>
+        </collision>
+        <visual name="wall_yp_vis">
+          <pose>0 0.075 0.035 0 0 0</pose>
+          <geometry><box><size>0.16 0.01 0.06</size></box></geometry>
+          <material><ambient>0.15 0.35 0.60 1</ambient><diffuse>0.20 0.45 0.75 1</diffuse></material>
+        </visual>
+        <collision name="wall_ym">
+          <pose>0 -0.075 0.035 0 0 0</pose>
+          <geometry><box><size>0.16 0.01 0.06</size></box></geometry>
+        </collision>
+        <visual name="wall_ym_vis">
+          <pose>0 -0.075 0.035 0 0 0</pose>
+          <geometry><box><size>0.16 0.01 0.06</size></box></geometry>
+          <material><ambient>0.15 0.35 0.60 1</ambient><diffuse>0.20 0.45 0.75 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>
