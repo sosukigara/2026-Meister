@@ -27,7 +27,7 @@ install(PROGRAMS
   scripts/auto_grasp_node.py
   scripts/eye_in_hand_kinematics.py
   scripts/grasp_core.py
-  scripts/grasp_markers.py
+  scripts/grasp_visualizer.py
   scripts/planning_smoke.py
   scripts/sim_target_detector.py
   DESTINATION lib/${PROJECT_NAME}

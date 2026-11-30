@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Color-segmented and YOLO-hybrid target detector for Gazebo eye-in-hand grasping."""
+"""Color-segmented and YOLO-hybrid target detector with rich HUD overlay."""
 
 from dataclasses import dataclass
+import json
 import time
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -41,19 +42,19 @@ DEFAULT_COLOR_PROFILES: Tuple[ColorProfile, ...] = (
             ((0, 110, 70), (8, 255, 255)),
             ((170, 110, 70), (180, 255, 255)),
         ),
-        bgr_color=(40, 40, 235),
+        bgr_color=(45, 55, 240),
     ),
     ColorProfile(
         label='grasp_green_bottle',
         class_id='bottle',
         hsv_ranges=(((42, 90, 60), (85, 255, 255)),),
-        bgr_color=(50, 210, 70),
+        bgr_color=(55, 220, 80),
     ),
     ColorProfile(
         label='grasp_orange_ball',
         class_id='sports ball',
         hsv_ranges=(((10, 120, 90), (26, 255, 255)),),
-        bgr_color=(20, 145, 255),
+        bgr_color=(20, 150, 255),
     ),
 )
 
@@ -99,7 +100,6 @@ def detect_color_targets(
             cx = x + w * 0.5
             cy = y + h * 0.5
 
-        # Score scales smoothly with contour solidity and visible area.
         fill_ratio = area / max(1.0, float(w * h))
         score = min(0.98, max(0.55, 0.55 + 0.40 * fill_ratio))
         detections.append(
@@ -123,34 +123,75 @@ def draw_detections(
     bgr_image: np.ndarray,
     detections: Sequence[ColorDetection],
     source_tag: str = 'sim_color',
+    telemetry: Optional[Dict[str, object]] = None,
 ) -> np.ndarray:
-    """Draw bounding boxes, target centers, and optical crosshair for RViz."""
+    """Draw bounding boxes, pixel-offset vectors, optical reticle, and telemetry HUD."""
     out = bgr_image.copy()
     h, w = out.shape[:2]
     cx0, cy0 = w // 2, h // 2
-    cv2.line(out, (cx0 - 14, cy0), (cx0 + 14, cy0), (220, 220, 220), 1)
-    cv2.line(out, (cx0, cy0 - 14), (cx0, cy0 + 14), (220, 220, 220), 1)
+
+    # Mark the image center so pixel-offset captions stay interpretable as arm-frame errors.
+    cv2.circle(out, (cx0, cy0), 18, (180, 195, 210), 1, cv2.LINE_AA)
+    cv2.line(out, (cx0 - 26, cy0), (cx0 + 26, cy0), (200, 215, 230), 1)
+    cv2.line(out, (cx0, cy0 - 26), (cx0, cy0 + 26), (200, 215, 230), 1)
 
     color_lookup = {p.label: p.bgr_color for p in DEFAULT_COLOR_PROFILES}
+    active_label = str(telemetry.get('target', '')) if telemetry else ''
+
     for det in detections:
         color = color_lookup.get(det.label, (0, 230, 230))
+        is_active = bool(active_label and det.label == active_label)
+        thickness = 3 if is_active else 2
         x1 = int(det.cx - det.width * 0.5)
         y1 = int(det.cy - det.height * 0.5)
         x2 = int(det.cx + det.width * 0.5)
         y2 = int(det.cy + det.height * 0.5)
-        cv2.rectangle(out, (x1, y1), (x2, y2), color, 2)
+        cv2.rectangle(out, (x1, y1), (x2, y2), color, thickness)
         cv2.circle(out, (int(det.cx), int(det.cy)), 4, color, -1)
-        caption = f'{source_tag}:{det.label} {det.score:.2f}'
+
+        if is_active:
+            cv2.line(out, (cx0, cy0), (int(det.cx), int(det.cy)), (0, 255, 220), 1, cv2.LINE_AA)
+
+        du = int(round(det.cx - cx0))
+        dv = int(round(det.cy - cy0))
+        caption = f'{det.label} {int(det.score * 100)}% ({du:+d},{dv:+d}px)'
         cv2.putText(
             out,
             caption,
-            (max(4, x1), max(16, y1 - 6)),
+            (max(4, x1), max(34, y1 - 6)),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.48,
+            0.44,
             color,
             1,
             cv2.LINE_AA,
         )
+
+    # Dim the text bands so telemetry stays legible over arbitrary camera frames.
+    overlay = out.copy()
+    cv2.rectangle(overlay, (0, 0), (w, 26), (18, 22, 28), -1)
+    cv2.rectangle(overlay, (0, h - 24), (w, h), (18, 22, 28), -1)
+    cv2.addWeighted(overlay, 0.72, out, 0.28, 0.0, out)
+
+    state = str(telemetry.get('state', 'SEARCHING')) if telemetry else 'VISION'
+    picked = int(telemetry.get('picked_count', 0)) if telemetry else 0
+    total = int(telemetry.get('mission_total', 3)) if telemetry else 3
+    top_text = (
+        f'STATE: {state}  |  PICKED: {picked}/{total}  '
+        f'|  SRC: {source_tag} ({len(detections)} dets)'
+    )
+    cv2.putText(
+        out, top_text, (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (235, 245, 255), 1, cv2.LINE_AA
+    )
+
+    if telemetry:
+        tcp = telemetry.get('tcp_mm', [0, 0, 0])
+        grasp = str(telemetry.get('last_grasp', 'IDLE'))
+        bot_text = f'TCP: ({tcp[0]:+.0f},{tcp[1]:+.0f},{tcp[2]:+.0f})mm  |  GRASP: {grasp}'
+    else:
+        bot_text = f'EYE-IN-HAND CAM {w}x{h}'
+    cv2.putText(
+        out, bot_text, (8, h - 7), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (140, 230, 255), 1, cv2.LINE_AA
+    )
     return out
 
 
@@ -186,6 +227,7 @@ def _run_ros_node() -> None:
     from rclpy.node import Node
     from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
     from sensor_msgs.msg import Image
+    from std_msgs.msg import String
     from vision_msgs.msg import (
         Detection2D,
         Detection2DArray,
@@ -193,10 +235,10 @@ def _run_ros_node() -> None:
     )
 
     class SimTargetDetector(Node):
-        """Publish /detections and /detection_image in color or YOLO-hybrid mode."""
+        """Publish /detections and HUD-annotated /detection_image."""
 
         def __init__(self) -> None:
-            """Configure image/YOLO subscriptions and output publishers."""
+            """Configure image/YOLO/telemetry subscriptions and output publishers."""
             super().__init__('sim_target_detector')
             self.detector_mode = str(
                 self.declare_parameter('detector_mode', 'hybrid').value
@@ -214,6 +256,7 @@ def _run_ros_node() -> None:
 
             self._latest_yolo: Optional[Detection2DArray] = None
             self._latest_yolo_time = 0.0
+            self._telemetry: Optional[Dict[str, object]] = None
 
             self.det_pub = self.create_publisher(Detection2DArray, '/detections', 10)
             self.img_pub = self.create_publisher(Image, '/detection_image', 10)
@@ -225,6 +268,9 @@ def _run_ros_node() -> None:
                 durability=DurabilityPolicy.VOLATILE,
             )
             self.create_subscription(Image, image_topic, self._on_image, img_qos)
+            self.create_subscription(
+                String, '/auto_grasp/telemetry', self._on_telemetry, 10
+            )
             if self.detector_mode == 'hybrid':
                 self.create_subscription(
                     Detection2DArray, yolo_topic, self._on_yolo, 10
@@ -232,6 +278,12 @@ def _run_ros_node() -> None:
             self.get_logger().info(
                 f'sim_target_detector ready (mode={self.detector_mode}, image={image_topic})'
             )
+
+        def _on_telemetry(self, msg: String) -> None:
+            try:
+                self._telemetry = json.loads(msg.data)
+            except Exception:
+                pass
 
         def _on_yolo(self, msg: Detection2DArray) -> None:
             if not msg.detections:
@@ -267,7 +319,9 @@ def _run_ros_node() -> None:
                     )
                     for d in self._latest_yolo.detections
                 ]
-                vis = draw_detections(bgr, yolo_items, source_tag='yolo')
+                vis = draw_detections(
+                    bgr, yolo_items, source_tag='yolo', telemetry=self._telemetry
+                )
                 self._publish_vis(vis, msg.header)
                 return
 
@@ -289,7 +343,9 @@ def _run_ros_node() -> None:
                 arr.detections.append(d2d)
             self.det_pub.publish(arr)
 
-            vis = draw_detections(bgr, dets, source_tag='sim_color')
+            vis = draw_detections(
+                bgr, dets, source_tag='sim_color', telemetry=self._telemetry
+            )
             self._publish_vis(vis, msg.header)
 
         def _publish_vis(self, bgr: np.ndarray, header) -> None:

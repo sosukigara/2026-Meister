@@ -28,6 +28,7 @@ export function summarizeHistory(items) {
 
 export function formatMs(value) {
   if (!Number.isFinite(value) || value <= 0) return DASH;
+  if (value < 1) return '<1ms';
   return `${Math.round(value)}ms`;
 }
 
@@ -52,15 +53,25 @@ export function describeFlags(command) {
 // 詳細パネルは「最新の1回」だけを表示する。音声の計測値を手入力の行に
 // 引き継ぐと、判定と計測が別の変換から混ざって読めてしまう。
 export function buildReadout(item, session) {
-  if (!item) {
-    return { elapsedMs: 0, partialMs: 0, requestSeq: 0, sampleCount: 0, rms: 0, result: null };
-  }
+  const zero = {
+    elapsedMs: 0, partialMs: 0, requestSeq: 0, sampleCount: 0, rms: 0,
+    parseMs: 0, e2eMs: 0, audioChunks: 0, avgRms: 0, clippedChunks: 0,
+    partialCount: 0, firstPartialMs: 0, result: null,
+  };
+  if (!item) return zero;
   return {
     elapsedMs: Number(item.elapsedMs) || 0,
     partialMs: item.source === 'voice' ? (Number(session?.lastPartialMs) || 0) : 0,
     requestSeq: Number(item.requestSeq) || 0,
     sampleCount: Number(item.sampleCount) || 0,
     rms: Number(item.rms) || 0,
+    parseMs: Number(item.parseMs) || 0,
+    e2eMs: Number(item.e2eMs) || 0,
+    audioChunks: Number(item.audioChunks) || 0,
+    avgRms: Number(item.avgRms) || 0,
+    clippedChunks: Number(item.clippedChunks) || 0,
+    partialCount: Number(item.partialCount) || 0,
+    firstPartialMs: Number(item.firstPartialMs) || 0,
     result: item.result ?? null,
   };
 }
