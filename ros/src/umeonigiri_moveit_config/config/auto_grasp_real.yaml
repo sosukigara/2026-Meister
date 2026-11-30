@@ -52,9 +52,9 @@ auto_grasp_node:
 
     # Stage-2 eye-in-hand visual re-centering above target before descent.
     visual_align_enabled: true
-    align_tolerance_m: 0.012
-    max_align_iters: 2
-    align_settle_sec: 0.50
+    align_tolerance_m: 0.005
+    max_align_iters: 3
+    align_settle_sec: 0.25
 
     # TODO(calibrate): Real 4-DOF arm link lengths [m] (z0, upper, forearm, wrist->TCP).
     arm_z0_m: 0.13
@@ -89,7 +89,7 @@ auto_grasp_node:
 arm_serial_bridge:
   ros__parameters:
     use_sim_time: false
-    control_rate_hz: 50.0
+    control_rate_hz: 100.0
     # TODO(calibrate): Per-joint servo calibration: center angle [deg], rotation sign (+1/-1),
     # and mechanical clamp limits in 0.1-degree units [0..1800].
     servo_center_deg: [90.0, 90.0, 90.0, 90.0]

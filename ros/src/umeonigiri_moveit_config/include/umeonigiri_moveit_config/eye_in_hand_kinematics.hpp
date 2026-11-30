@@ -83,10 +83,15 @@ inline std::pair<Vec3, Mat3> wrist_pose_in_base(
 {
   const double q23 = q[1] + q[2];
   const double q234 = q23 + q[3];
+  const double c1 = std::cos(q[0]), s1 = std::sin(q[0]);
+  const double cp = std::cos(q234), sp = std::sin(q234);
   const double r_w = geom.l1 * std::sin(q[1]) + geom.l2 * std::sin(q23);
   const double z_w = geom.z0 + geom.l1 * std::cos(q[1]) + geom.l2 * std::cos(q23);
-  const Vec3 pos{r_w * std::cos(q[0]), r_w * std::sin(q[0]), z_w};
-  const Mat3 rot = mat3_mul(rot_z(q[0]), rot_y(q234));
+  const Vec3 pos{r_w * c1, r_w * s1, z_w};
+  // Direct analytic R_z(q0) * R_y(q234) without temporary 3x3 matrix multiply.
+  const Mat3 rot{{{c1 * cp, -s1, c1 * sp},
+    {s1 * cp, c1, s1 * sp},
+    {-sp, 0.0, cp}}};
   return {pos, rot};
 }
 
@@ -105,8 +110,12 @@ inline std::pair<Vec3, Mat3> eye_in_hand_camera_pose(
 
   // Optical frame relative to camera link (URDF rpy = -pi/2, 0, -pi/2):
   // optical X = -cam Y, optical Y = -cam Z, optical Z = +cam X.
-  constexpr Mat3 r_cam_opt = {{{0.0, 0.0, 1.0}, {-1.0, 0.0, 0.0}, {0.0, -1.0, 0.0}}};
-  return {cam_pos, mat3_mul(r_base_cam, r_cam_opt)};
+  const Mat3 r_base_opt{{
+    {-r_base_cam[0][1], -r_base_cam[0][2], r_base_cam[0][0]},
+    {-r_base_cam[1][1], -r_base_cam[1][2], r_base_cam[1][0]},
+    {-r_base_cam[2][1], -r_base_cam[2][2], r_base_cam[2][0]},
+  }};
+  return {cam_pos, r_base_opt};
 }
 
 inline std::optional<Vec3> pixel_to_base_3d(
@@ -119,7 +128,8 @@ inline std::optional<Vec3> pixel_to_base_3d(
   double min_r = 0.05,
   double max_r = 0.55) noexcept
 {
-  const Vec3 ray_opt{(u - intr.cx()) / intr.fx(), (v - intr.cy()) / intr.fy(), 1.0};
+  const double inv_f = 1.0 / intr.fx();
+  const Vec3 ray_opt{(u - intr.cx()) * inv_f, (v - intr.cy()) * inv_f, 1.0};
   const Vec3 ray_base = mat3_vec(r_base_opt, ray_opt);
   if (ray_base[2] >= -1e-4) {
     return std::nullopt;
@@ -130,8 +140,8 @@ inline std::optional<Vec3> pixel_to_base_3d(
   }
   const double x = cam_pos[0] + t * ray_base[0];
   const double y = cam_pos[1] + t * ray_base[1];
-  const double r = std::hypot(x, y);
-  if (r < min_r || r > max_r) {
+  const double r_sq = x * x + y * y;
+  if (r_sq < min_r * min_r || r_sq > max_r * max_r) {
     return std::nullopt;
   }
   return Vec3{x, y, plane_z};
@@ -145,14 +155,16 @@ inline Vec3 compute_camera_centered_hover_xyz(
   const ArmGeometry & /*geom*/ = ArmGeometry(),
   const EyeInHandMount & mount = EyeInHandMount()) noexcept
 {
-  const double r_tgt = std::hypot(target_xyz[0], target_xyz[1]);
-  const double yaw = (r_tgt > 1e-9) ? std::atan2(target_xyz[1], target_xyz[0]) : 0.0;
+  const double r_tgt = std::sqrt(target_xyz[0] * target_xyz[0] + target_xyz[1] * target_xyz[1]);
+  const double inv_r = (r_tgt > 1e-9) ? (1.0 / r_tgt) : 0.0;
+  const double ux = (r_tgt > 1e-9) ? (target_xyz[0] * inv_r) : 1.0;
+  const double uy = (r_tgt > 1e-9) ? (target_xyz[1] * inv_r) : 0.0;
   // When wrist pitch = pi, wrist +X points along -radial, so mount.xyz_wrist[0] (-0.045)
   // places the camera at +0.045 m outward along +radial relative to TCP.
   // Therefore, to center camera over r_tgt, TCP radial distance is r_tgt + mount.xyz_wrist[0].
   const double r_tcp = std::max(0.08, r_tgt + mount.xyz_wrist[0]);
   const double z_tcp = target_xyz[2] + hover_height_m;
-  return Vec3{r_tcp * std::cos(yaw), r_tcp * std::sin(yaw), z_tcp};
+  return Vec3{r_tcp * ux, r_tcp * uy, z_tcp};
 }
 
 inline bool is_detection_clean(

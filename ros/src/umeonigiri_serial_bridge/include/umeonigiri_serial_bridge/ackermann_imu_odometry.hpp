@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -43,14 +44,14 @@ struct OdometryState {
 class AckermannImuOdometry {
  public:
   explicit AckermannImuOdometry(const OdometryConfig& cfg = OdometryConfig{})
-      : cfg_(cfg) {}
+      : cfg_(cfg),
+        max_kappa_(std::tan(cfg.max_steering_deg * (M_PI / 180.0)) /
+                   std::max(cfg.wheelbase_m, 1e-3)) {}
 
   void UpdateTwistCommand(double vx, double wz, double now_s) noexcept {
     cmd_vx_ = vx;
-    const double max_steer_rad = cfg_.max_steering_deg * (M_PI / 180.0);
-    const double max_kappa = std::tan(max_steer_rad) / std::max(cfg_.wheelbase_m, 1e-3);
     if (std::fabs(vx) >= 0.01) {
-      const double max_wz = std::fabs(vx) * max_kappa;
+      const double max_wz = std::fabs(vx) * max_kappa_;
       cmd_wz_ = std::clamp(wz, -max_wz, +max_wz);
     } else {
       // Non-holonomic 4WS (fixed center wheels) cannot turn in place at vx == 0
@@ -59,7 +60,7 @@ class AckermannImuOdometry {
     last_cmd_time_s_ = now_s;
   }
 
-  /// Update linear velocity from FB_STATE 6-wheel encoders (ignored on sensor error or if disabled).
+  /// Update linear velocity from FB_STATE 6-wheel encoders using a slip-resistant trimmed mean.
   void UpdateWheelFeedback(const Feedback& fb, double now_s) noexcept {
     if (!cfg_.use_encoder_feedback) {
       return;
@@ -70,11 +71,29 @@ class AckermannImuOdometry {
     if (fb.encoders.empty()) {
       return;
     }
-    double sum = 0.0;
-    for (int16_t v : fb.encoders) {
-      sum += static_cast<double>(v);
+    const size_t n = fb.encoders.size();
+    double mean_raw = 0.0;
+    if (n >= 4 && n <= 8) {
+      // Drop min and max wheel readings to reject single-wheel slip outliers while
+      // preserving exact symmetry for Ackermann left/right differential pairs.
+      std::array<int16_t, 8> sorted{};
+      for (size_t i = 0; i < n; ++i) {
+        sorted[i] = fb.encoders[i];
+      }
+      std::sort(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(n));
+      double sum = 0.0;
+      for (size_t i = 1; i + 1 < n; ++i) {
+        sum += static_cast<double>(sorted[i]);
+      }
+      mean_raw = sum / static_cast<double>(n - 2);
+    } else {
+      double sum = 0.0;
+      for (int16_t v : fb.encoders) {
+        sum += static_cast<double>(v);
+      }
+      mean_raw = sum / static_cast<double>(n);
     }
-    enc_vx_ = (sum / static_cast<double>(fb.encoders.size())) * cfg_.encoder_units_to_mps;
+    enc_vx_ = mean_raw * cfg_.encoder_units_to_mps;
     has_enc_ = true;
     last_enc_time_s_ = now_s;
   }
@@ -87,8 +106,9 @@ class AckermannImuOdometry {
       }
     }
 
-    const YawQuat q = YawTenthsToQuat(imu.yaw_tenths);
-    const double raw_yaw = 2.0 * std::atan2(q.z, q.w);
+    // Direct 0.1 deg -> rad conversion avoids sin/cos/atan2 round-trip.
+    constexpr double kTenthsDegToRad = M_PI / 1800.0;
+    const double raw_yaw = WrapAngle(static_cast<double>(imu.yaw_tenths) * kTenthsDegToRad);
 
     if (!has_imu_) {
       imu_yaw_offset_ = WrapAngle(raw_yaw - state_.yaw);
@@ -112,7 +132,9 @@ class AckermannImuOdometry {
         last_imu_time_s_ = now_s;
         return;
       }
-      imu_wz_ = 0.5 * imu_wz_ + 0.5 * raw_wz;
+      // Time-constant-aware low-pass filter (tau = 20 ms) stays consistent under UART jitter.
+      const double alpha = std::clamp(dt / (dt + 0.02), 0.15, 0.85);
+      imu_wz_ = (1.0 - alpha) * imu_wz_ + alpha * raw_wz;
     }
 
     last_raw_yaw_ = raw_yaw;
@@ -145,9 +167,7 @@ class AckermannImuOdometry {
     if (enc_fresh) {
       vx = enc_vx_;
       if (cmd_fresh && std::fabs(vx) >= 0.01) {
-        const double max_steer_rad = cfg_.max_steering_deg * (M_PI / 180.0);
-        const double max_kappa = std::tan(max_steer_rad) / std::max(cfg_.wheelbase_m, 1e-3);
-        const double max_wz = std::fabs(vx) * max_kappa;
+        const double max_wz = std::fabs(vx) * max_kappa_;
         wz = std::clamp(cmd_wz_, -max_wz, +max_wz);
       }
     } else if (cmd_fresh) {
@@ -206,6 +226,7 @@ class AckermannImuOdometry {
 
  private:
   OdometryConfig cfg_;
+  double max_kappa_ = 0.0;
   OdometryState state_{};
   bool has_imu_ = false;
   double imu_yaw_offset_ = 0.0;

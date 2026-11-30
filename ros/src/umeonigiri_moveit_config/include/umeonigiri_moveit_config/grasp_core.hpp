@@ -244,7 +244,7 @@ public:
     size_t window_size = 12, double huber_delta_m = 0.002, double outlier_gate_m = 0.045)
   : window_size_(std::max<size_t>(1, window_size)),
     huber_delta_m_(huber_delta_m),
-    outlier_gate_m_(outlier_gate_m) {}
+    outlier_gate_sq_(outlier_gate_m * outlier_gate_m) {}
 
   void clear(const std::optional<std::string> & label = std::nullopt)
   {
@@ -260,19 +260,18 @@ public:
     const std::string key = to_lower_trim(label);
     auto & buf = samples_[key];
     if (buf.size() >= 3) {
-      const auto cur = estimate(label);
-      if (cur.has_value()) {
-        const double d = std::hypot(xyz[0] - (*cur)[0], xyz[1] - (*cur)[1]);
-        if (d > outlier_gate_m_) {
-          return *cur;
-        }
+      const Vec3 cur = estimate_buffer(buf);
+      const double dx = xyz[0] - cur[0];
+      const double dy = xyz[1] - cur[1];
+      if ((dx * dx + dy * dy) > outlier_gate_sq_) {
+        return cur;
       }
     }
     if (buf.size() >= window_size_) {
       buf.pop_front();
     }
     buf.push_back(Sample{xyz[0], xyz[1], xyz[2], std::max(1e-3, weight)});
-    return estimate(label).value_or(xyz);
+    return estimate_buffer(buf);
   }
 
   std::optional<Vec3> estimate(const std::string & label) const
@@ -282,7 +281,17 @@ public:
     if (it == samples_.end() || it->second.empty()) {
       return std::nullopt;
     }
-    const auto & buf = it->second;
+    return estimate_buffer(it->second);
+  }
+
+private:
+  struct Sample
+  {
+    double x, y, z, w;
+  };
+
+  Vec3 estimate_buffer(const std::deque<Sample> & buf) const noexcept
+  {
     double wx = 0.0, wy = 0.0, wz = 0.0, wsum = 0.0;
     for (const auto & s : buf) {
       wx += s.x * s.w;
@@ -294,12 +303,15 @@ public:
     double ey = wy / wsum;
     double ez = wz / wsum;
 
-    // 4 iterations of Huber-IRLS for sub-millimeter outlier-resistant fusion.
+    // Huber-IRLS with early convergence exit for sub-millimeter outlier-resistant fusion.
+    const double delta_sq = huber_delta_m_ * huber_delta_m_;
     for (int iter = 0; iter < 4; ++iter) {
       double nx = 0.0, ny = 0.0, nz = 0.0, nw = 0.0;
       for (const auto & s : buf) {
-        const double r = std::hypot(s.x - ex, s.y - ey);
-        const double hw = (r <= huber_delta_m_) ? 1.0 : (huber_delta_m_ / r);
+        const double dx = s.x - ex;
+        const double dy = s.y - ey;
+        const double r_sq = dx * dx + dy * dy;
+        const double hw = (r_sq <= delta_sq) ? 1.0 : (huber_delta_m_ / std::sqrt(r_sq));
         const double eff = s.w * hw;
         nx += s.x * eff;
         ny += s.y * eff;
@@ -307,21 +319,21 @@ public:
         nw += eff;
       }
       if (nw <= 1e-12) {break;}
-      ex = nx / nw;
-      ey = ny / nw;
-      ez = nz / nw;
+      const double next_x = nx / nw;
+      const double next_y = ny / nw;
+      const double next_z = nz / nw;
+      const double step_sq = (next_x - ex) * (next_x - ex) + (next_y - ey) * (next_y - ey);
+      ex = next_x;
+      ey = next_y;
+      ez = next_z;
+      if (step_sq < 1e-12) {break;}
     }
     return Vec3{ex, ey, ez};
   }
 
-private:
-  struct Sample
-  {
-    double x, y, z, w;
-  };
   size_t window_size_;
   double huber_delta_m_;
-  double outlier_gate_m_;
+  double outlier_gate_sq_;
   std::unordered_map<std::string, std::deque<Sample>> samples_;
 };
 
@@ -420,7 +432,7 @@ inline std::optional<GraspPlan> build_grasp_plan(
   const std::optional<Joint4> & ref_joints = std::nullopt,
   const EyeInHandMount & mount = EyeInHandMount()) noexcept
 {
-  const double r = std::hypot(target_xyz[0], target_xyz[1]);
+  const double r = std::sqrt(target_xyz[0] * target_xyz[0] + target_xyz[1] * target_xyz[1]);
   if (r < cfg.workspace_min_r || r > cfg.workspace_max_r) {
     return std::nullopt;
   }
@@ -496,6 +508,56 @@ inline Joint4 interpolate_trajectory(
     p0[1] + alpha * (p1[1] - p0[1]),
     p0[2] + alpha * (p1[2] - p0[2]),
     p0[3] + alpha * (p1[3] - p0[3]),
+  };
+}
+
+// C1-continuous cubic Hermite interpolation using both waypoint positions and velocities.
+inline Joint4 interpolate_trajectory_hermite(
+  const std::vector<double> & times_s,
+  const std::vector<Joint4> & positions,
+  const std::vector<Joint4> & velocities,
+  double query_t) noexcept
+{
+  if (velocities.size() != positions.size()) {
+    return interpolate_trajectory(times_s, positions, query_t);
+  }
+  if (times_s.empty() || positions.empty()) {
+    return Joint4{};
+  }
+  if (query_t <= times_s.front() || times_s.size() == 1) {
+    return positions.front();
+  }
+  if (query_t >= times_s.back()) {
+    return positions.back();
+  }
+
+  auto it = std::upper_bound(times_s.begin(), times_s.end(), query_t);
+  size_t hi = static_cast<size_t>(std::distance(times_s.begin(), it));
+  if (hi == 0) {
+    return positions.front();
+  }
+  const size_t lo = hi - 1;
+  const double dt = times_s[hi] - times_s[lo];
+  if (dt <= 1e-9) {
+    return positions[hi];
+  }
+  const double u = (query_t - times_s[lo]) / dt;
+  const double u2 = u * u;
+  const double u3 = u2 * u;
+  const double h00 = 2.0 * u3 - 3.0 * u2 + 1.0;
+  const double h10 = (u3 - 2.0 * u2 + u) * dt;
+  const double h01 = -2.0 * u3 + 3.0 * u2;
+  const double h11 = (u3 - u2) * dt;
+
+  const Joint4 & p0 = positions[lo];
+  const Joint4 & p1 = positions[hi];
+  const Joint4 & v0 = velocities[lo];
+  const Joint4 & v1 = velocities[hi];
+  return Joint4{
+    h00 * p0[0] + h10 * v0[0] + h01 * p1[0] + h11 * v1[0],
+    h00 * p0[1] + h10 * v0[1] + h01 * p1[1] + h11 * v1[1],
+    h00 * p0[2] + h10 * v0[2] + h01 * p1[2] + h11 * v1[2],
+    h00 * p0[3] + h10 * v0[3] + h01 * p1[3] + h11 * v1[3],
   };
 }
 
