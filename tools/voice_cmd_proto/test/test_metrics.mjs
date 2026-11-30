@@ -6,6 +6,7 @@ import {
   formatCount,
   formatPercent,
   describeFlags,
+  buildReadout,
 } from '../js/metrics.js';
 
 test('formatMs: 0 と非数は — にし、実測値は ms 付きで返す', () => {
@@ -54,4 +55,30 @@ test('describeFlags: フラグが無いコマンドは なし、推定とクラ�
   assert.equal(describeFlags({ distance_inferred: false }), 'なし');
   assert.equal(describeFlags({ distance_inferred: true, clamped: true }), '推定・クランプ');
   assert.equal(describeFlags({ angle_inferred: true }), '推定');
+});
+
+test('buildReadout: 手入力の行は直前の音声計測値を引き継がない', () => {
+  const session = { lastPartialMs: 300 };
+  const voice = buildReadout({
+    source: 'voice', elapsedMs: 812, partialMs: 300, requestSeq: 7,
+    sampleCount: 16000, rms: 0.12, result: { intent: 'move' },
+  }, session);
+  assert.equal(voice.elapsedMs, 812);
+  assert.equal(voice.partialMs, 300);
+  assert.equal(voice.sampleCount, 16000);
+
+  const text = buildReadout({
+    source: 'text', elapsedMs: 0, partialMs: 0, requestSeq: 0,
+    sampleCount: 0, rms: 0, result: { intent: 'stop' },
+  }, session);
+  assert.equal(text.elapsedMs, 0);
+  assert.equal(text.partialMs, 0);
+  assert.equal(text.sampleCount, 0);
+});
+
+test('buildReadout: 行が無い場合はすべて未計測を返す', () => {
+  const readout = buildReadout(null, { lastPartialMs: 300 });
+  assert.equal(readout.elapsedMs, 0);
+  assert.equal(readout.partialMs, 0);
+  assert.equal(readout.result, null);
 });
