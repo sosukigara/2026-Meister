@@ -3,6 +3,7 @@
 let pipelineFn = null;
 let transcriber = null;
 let loadedModelId = null;
+let transformerEnv = null;
 
 // Known Whisper Japanese hallucinations emitted on near-silent audio.
 const SILENCE_HALLUCINATIONS = new Set([
@@ -29,11 +30,14 @@ async function ensureTransformersLoaded() {
   }
 
   const { env, pipeline } = mod;
+  transformerEnv = env;
   env.allowRemoteModels = false;
   env.allowLocalModels = true;
   // Avoid stale Cache API errors when switching local offline model directories.
   env.useBrowserCache = false;
-  env.localModelPath = new URL('../assets/models/', import.meta.url).href;
+  // 完全 URL にすると transformers.js がローカル存在チェックを飛ばし、
+  // allowRemoteModels=false のまま tokenizer / processor が null になる。
+  env.localModelPath = new URL('../assets/models/', import.meta.url).pathname;
 
   const ortBase = new URL('../assets/ort/', import.meta.url).href;
   env.backends.onnx.wasm.wasmPaths = {
@@ -49,11 +53,14 @@ async function ensureTransformersLoaded() {
 
 async function loadModel(modelId) {
   await ensureTransformersLoaded();
+  const loadStartedAt = performance.now();
   if (transcriber && loadedModelId === modelId) {
     self.postMessage({
       type: 'ready',
       modelId,
       threaded: Boolean(self.crossOriginIsolated),
+      loadMs: Math.round(performance.now() - loadStartedAt),
+      threads: transformerEnv?.backends?.onnx?.wasm?.numThreads ?? 1,
     });
     return;
   }
@@ -87,6 +94,8 @@ async function loadModel(modelId) {
     type: 'ready',
     modelId,
     threaded: Boolean(self.crossOriginIsolated),
+    loadMs: Math.round(performance.now() - loadStartedAt),
+    threads: transformerEnv?.backends?.onnx?.wasm?.numThreads ?? 1,
   });
 }
 
