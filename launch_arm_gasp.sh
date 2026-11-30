@@ -112,6 +112,11 @@ stop_pid() {
     fi
 }
 
+kill_stale_nodes() {
+    # Prevent duplicate action servers (e.g. arm_gazebo_bridge) from surviving Ctrl-C.
+    pkill -TERM -f 'arm_gazebo_bridge.py|auto_grasp_node.py|sim_target_detector.py' 2>/dev/null || true
+}
+
 cleanup() {
     trap - INT TERM EXIT
     echo ""
@@ -120,9 +125,11 @@ cleanup() {
     # ros2 launch and rosbag2 handle SIGTERM and flush their state on shutdown.
     stop_pid "${LAUNCH_PID:-}"
     stop_pid "${BAG_PID:-}"
+    kill_stale_nodes
     echo "=== rosbag 保存先: $BAG_DIR ==="
 }
 trap cleanup INT TERM EXIT
+kill_stale_nodes
 
 echo "=== rosbag: 画像以外のトピック/サービスを保存 -> $BAG_DIR ==="
 # 画像は1フレーム約0.9MBでbagの大半を占め、アーム動作解析には不要なため記録しない。
