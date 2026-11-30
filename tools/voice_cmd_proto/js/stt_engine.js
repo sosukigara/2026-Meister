@@ -1,11 +1,19 @@
 import { CONFIG } from './config.js';
+import { preprocessAudioForAsr } from './audio_preprocess.js';
+
+function fastTanh(x) {
+  if (x >= 3) return 1;
+  if (x <= -3) return -1;
+  const x2 = x * x;
+  return (x * (27 + x2)) / (27 + 9 * x2);
+}
 
 function resampleToTarget(input, srcRate, dstRate, gain) {
   if (Math.abs(srcRate - dstRate) < 1) {
     const out = new Float32Array(input.length);
     let sumSq = 0;
     for (let i = 0; i < input.length; i += 1) {
-      const s = Math.tanh(input[i] * gain);
+      const s = fastTanh(input[i] * gain);
       out[i] = s;
       sumSq += s * s;
     }
@@ -15,35 +23,18 @@ function resampleToTarget(input, srcRate, dstRate, gain) {
   const outLen = Math.max(1, Math.floor(input.length / ratio));
   const out = new Float32Array(outLen);
   let sumSq = 0;
+  const lastIdx = input.length - 1;
   for (let i = 0; i < outLen; i += 1) {
     const pos = i * ratio;
-    const idx = Math.floor(pos);
+    const idx = pos | 0;
     const frac = pos - idx;
     const s0 = input[idx];
-    const s1 = idx + 1 < input.length ? input[idx + 1] : s0;
-    const s = Math.tanh((s0 + (s1 - s0) * frac) * gain);
+    const s1 = idx < lastIdx ? input[idx + 1] : s0;
+    const s = fastTanh((s0 + (s1 - s0) * frac) * gain);
     out[i] = s;
     sumSq += s * s;
   }
   return { samples: out, rms: Math.sqrt(sumSq / outLen) };
-}
-
-function concatChunks(chunks, totalSamples) {
-  const merged = new Float32Array(totalSamples);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return merged;
-}
-
-function computeRms(samples) {
-  let sumSq = 0;
-  for (let i = 0; i < samples.length; i += 1) {
-    sumSq += samples[i] * samples[i];
-  }
-  return Math.sqrt(sumSq / Math.max(1, samples.length));
 }
 
 export class OfflineSttEngine {
@@ -63,18 +54,24 @@ export class OfflineSttEngine {
     this.zeroGainNode = null;
 
     this.modelId = CONFIG.defaultModelId;
+    this.device = 'wasm';
     this.threadedWasm = false;
+    this.promptBiased = false;
     this.micGain = CONFIG.defaultMicGain;
     this.isReady = false;
     this.isListening = false;
     this.sessionSeq = 0;
 
-    this.chunks = [];
+    // Pre-allocated contiguous PCM capture buffer (eliminates per-partial concatChunks copies).
+    this.maxSamples = CONFIG.targetSampleRate * CONFIG.maxRecordingSeconds;
+    this.captureBuffer = new Float32Array(this.maxSamples);
     this.totalSamples = 0;
     this.workerBusy = false;
     this.pendingFinalAudio = null;
     this.partialTimerId = null;
     this.lastPartialSampleCount = 0;
+    this.lastPartialElapsedMs = 0;
+    this.speechSinceLastPartial = false;
     this.requestSeq = 0;
     this.pendingFinalSamples = 0;
     this.loadMs = 0;
@@ -87,6 +84,12 @@ export class OfflineSttEngine {
     this.firstPartialMs = 0;
     this.recordStartedAt = 0;
     this.activeFinalRequestId = null;
+    this.lastVadTrimmedRatio = 0;
+  }
+
+  _backendLabel() {
+    if (this.device === 'webgpu') return 'WebGPU';
+    return this.threadedWasm ? 'マルチスレッドWASM' : 'シングルスレッドWASM';
   }
 
   setMicGain(gain) {
@@ -116,7 +119,12 @@ export class OfflineSttEngine {
       );
     }
     if (!cfgResp || !cfgResp.ok) {
-      const flag = modelId === 'whisper-tiny' ? ' --tiny' : '';
+      const flagMap = {
+        'whisper-tiny': ' --tiny',
+        'whisper-small': ' --small',
+        'kotoba-whisper-v2.2-ONNX': ' --kotoba',
+      };
+      const flag = flagMap[modelId] || '';
       throw new Error(
         `ローカルモデル (${modelId}) が見つかりません。./tools/voice_cmd_proto/fetch_assets.sh${flag} を実行してください。`
       );
@@ -134,7 +142,12 @@ export class OfflineSttEngine {
     await new Promise((resolve, reject) => {
       this._loadResolve = resolve;
       this._loadReject = reject;
-      this.worker.postMessage({ type: 'load', modelId });
+      this.worker.postMessage({
+        type: 'load',
+        modelId,
+        initialPrompt: CONFIG.whisperInitialPrompt,
+        preferWebGpu: CONFIG.preferWebGpu,
+      });
     });
   }
 
@@ -146,11 +159,12 @@ export class OfflineSttEngine {
     }
     if (msg.type === 'ready') {
       this.isReady = true;
+      this.device = msg.device || 'wasm';
       this.threadedWasm = Boolean(msg.threaded);
+      this.promptBiased = Boolean(msg.promptBiased);
       this.loadMs = Number(msg.loadMs) || 0;
       this.wasmThreads = Number(msg.threads) || 1;
-      const modeText = this.threadedWasm ? 'マルチスレッドWASM' : 'シングルスレッドWASM';
-      this.onStatus('ready', `準備完了（${msg.modelId} / ${modeText}・完全オフライン）`);
+      this.onStatus('ready', `準備完了（${msg.modelId} / ${this._backendLabel()}・完全オフライン）`);
       if (this._loadResolve) {
         this._loadResolve();
         this._loadResolve = null;
@@ -160,6 +174,7 @@ export class OfflineSttEngine {
     }
     if (msg.type === 'partial') {
       this.workerBusy = false;
+      this.lastPartialElapsedMs = Number(msg.elapsedMs) || 0;
       if (this.isListening && msg.text) {
         this.partialCount += 1;
         if (!this.firstPartialMs) {
@@ -174,8 +189,9 @@ export class OfflineSttEngine {
       this.workerBusy = false;
       if (msg.requestId === this.activeFinalRequestId) {
         this.activeFinalRequestId = null;
-        const modeText = this.threadedWasm ? 'マルチスレッドWASM' : 'シングルスレッドWASM';
-        this.onStatus('ready', `準備完了（${this.modelId} / ${modeText}・推論 ${msg.elapsedMs}ms）`);
+        const trimPct = Math.round(this.lastVadTrimmedRatio * 100);
+        const trimNote = trimPct > 5 ? `・無音${trimPct}%削減` : '';
+        this.onStatus('ready', `準備完了（${this.modelId} / ${this._backendLabel()}・推論 ${msg.elapsedMs}ms${trimNote}）`);
         const sampleCount = this.pendingFinalSamples;
         this.pendingFinalSamples = 0;
         this.onFinal(msg.text, msg.elapsedMs, sampleCount);
@@ -234,13 +250,18 @@ export class OfflineSttEngine {
   }
 
   _appendAudioChunk(samples, rms) {
-    const maxSamples = CONFIG.targetSampleRate * CONFIG.maxRecordingSeconds;
-    if (this.totalSamples < maxSamples) {
-      this.chunks.push(samples);
-      this.totalSamples += samples.length;
+    const remaining = this.maxSamples - this.totalSamples;
+    if (remaining > 0) {
+      const copyLen = samples.length <= remaining ? samples.length : remaining;
+      this.captureBuffer.set(
+        copyLen === samples.length ? samples : samples.subarray(0, copyLen),
+        this.totalSamples
+      );
+      this.totalSamples += copyLen;
       this.audioChunks += 1;
-      this.rmsSum += rms * samples.length;
-      this.rmsTotalSamples += samples.length;
+      this.rmsSum += rms * copyLen;
+      this.rmsTotalSamples += copyLen;
+      if (rms >= CONFIG.minSpeechRms) this.speechSinceLastPartial = true;
       if (rms >= 0.95) this.clippedChunks += 1;
     }
     this.onLevel(rms);
@@ -248,21 +269,47 @@ export class OfflineSttEngine {
 
   _schedulePartialDecode() {
     this._clearPartialTimer();
+    const minSamples = CONFIG.targetSampleRate * CONFIG.minPartialSeconds;
+    const windowSamples = CONFIG.targetSampleRate * (CONFIG.partialWindowSeconds || 6);
+    const minDeltaSlow = CONFIG.targetSampleRate * 0.5;
+
     this.partialTimerId = window.setInterval(() => {
-      if (!this.isListening || this.workerBusy) return;
-      const minSamples = CONFIG.targetSampleRate * CONFIG.minPartialSeconds;
+      if (!this.isListening || this.workerBusy || !this.speechSinceLastPartial) return;
       if (this.totalSamples < minSamples || this.totalSamples === this.lastPartialSampleCount) {
         return;
       }
-      const snapshot = concatChunks(this.chunks, this.totalSamples);
-      if (computeRms(snapshot) < CONFIG.minSpeechRms) return;
+      // Adaptive throttle: if the last partial decode was slow, wait for >=0.5s of new audio.
+      if (this.lastPartialElapsedMs > 600 && (this.totalSamples - this.lastPartialSampleCount) < minDeltaSlow) {
+        return;
+      }
+
+      const startIdx = this.totalSamples > windowSamples ? this.totalSamples - windowSamples : 0;
+      const view = this.captureBuffer.subarray(startIdx, this.totalSamples);
+      const prepared = preprocessAudioForAsr(view, {
+        sampleRate: CONFIG.targetSampleRate,
+        minSpeechRms: CONFIG.minSpeechRms,
+        highPassHz: CONFIG.vadHighPassHz,
+        prePadMs: CONFIG.vadPrePadMs,
+        postPadMs: CONFIG.vadPostPadMs,
+      });
+      if (!prepared.hasSpeech) {
+        this.speechSinceLastPartial = false;
+        return;
+      }
 
       this.lastPartialSampleCount = this.totalSamples;
+      this.speechSinceLastPartial = false;
       this.workerBusy = true;
       const requestId = ++this.requestSeq;
       this.worker.postMessage(
-        { type: 'transcribe', audio: snapshot, requestId, isPartial: true },
-        [snapshot.buffer]
+        {
+          type: 'transcribe',
+          audio: prepared.samples,
+          requestId,
+          isPartial: true,
+          maxNewTokens: CONFIG.whisperMaxNewTokensPartial,
+        },
+        [prepared.samples.buffer]
       );
     }, CONFIG.partialIntervalMs);
   }
@@ -291,13 +338,14 @@ export class OfflineSttEngine {
     }
 
     if (!this.isListening || this.sessionSeq !== currentSeq) {
-      this.onStatus('ready', `準備完了（${this.modelId}・完全オフライン）`);
+      this.onStatus('ready', `準備完了（${this.modelId} / ${this._backendLabel()}・完全オフライン）`);
       return;
     }
 
-    this.chunks = [];
     this.totalSamples = 0;
     this.lastPartialSampleCount = 0;
+    this.lastPartialElapsedMs = 0;
+    this.speechSinceLastPartial = false;
     this.pendingFinalAudio = null;
     this.audioChunks = 0;
     this.rmsSum = 0;
@@ -305,6 +353,7 @@ export class OfflineSttEngine {
     this.clippedChunks = 0;
     this.partialCount = 0;
     this.firstPartialMs = 0;
+    this.lastVadTrimmedRatio = 0;
     this.recordStartedAt = performance.now();
 
     this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
@@ -363,28 +412,36 @@ export class OfflineSttEngine {
     this._disconnectAudioNodes();
 
     const minFinal = CONFIG.targetSampleRate * CONFIG.minFinalSeconds;
-    if (this.totalSamples < minFinal) {
-      this.onStatus('ready', `準備完了（${this.modelId}・完全オフライン）`);
-      this.pendingFinalSamples = 0;
-      this.onFinal('', 0, this.totalSamples);
-      return;
-    }
-
-    this.pendingFinalSamples = this.totalSamples;
-    const fullAudio = concatChunks(this.chunks, this.totalSamples);
-    this.chunks = [];
+    const rawSamples = this.totalSamples;
     this.totalSamples = 0;
 
-    if (computeRms(fullAudio) < CONFIG.minSpeechRms) {
-      this.onStatus('ready', `準備完了（${this.modelId}・完全オフライン）`);
-      const sampleCount = this.pendingFinalSamples;
+    if (rawSamples < minFinal) {
+      this.onStatus('ready', `準備完了（${this.modelId} / ${this._backendLabel()}・完全オフライン）`);
       this.pendingFinalSamples = 0;
-      this.onFinal('', 0, sampleCount);
+      this.onFinal('', 0, rawSamples);
       return;
     }
 
+    const fullView = this.captureBuffer.subarray(0, rawSamples);
+    const prepared = preprocessAudioForAsr(fullView, {
+      sampleRate: CONFIG.targetSampleRate,
+      minSpeechRms: CONFIG.minSpeechRms,
+      highPassHz: CONFIG.vadHighPassHz,
+      prePadMs: CONFIG.vadPrePadMs,
+      postPadMs: CONFIG.vadPostPadMs,
+    });
+
+    if (!prepared.hasSpeech) {
+      this.onStatus('ready', `準備完了（${this.modelId} / ${this._backendLabel()}・完全オフライン）`);
+      this.pendingFinalSamples = 0;
+      this.onFinal('', 0, rawSamples);
+      return;
+    }
+
+    this.lastVadTrimmedRatio = prepared.trimmedRatio;
+    this.pendingFinalSamples = prepared.samples.length;
     this.onStatus('processing', 'Whisper で文字起こし確定中...');
-    this.pendingFinalAudio = fullAudio;
+    this.pendingFinalAudio = prepared.samples;
     this._flushPendingFinal();
   }
 
@@ -396,7 +453,13 @@ export class OfflineSttEngine {
     const requestId = ++this.requestSeq;
     this.activeFinalRequestId = requestId;
     this.worker.postMessage(
-      { type: 'transcribe', audio, requestId, isPartial: false },
+      {
+        type: 'transcribe',
+        audio,
+        requestId,
+        isPartial: false,
+        maxNewTokens: CONFIG.whisperMaxNewTokensFinal,
+      },
       [audio.buffer]
     );
   }
