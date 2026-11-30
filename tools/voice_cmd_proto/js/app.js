@@ -40,6 +40,21 @@ const el = {
   detailModel: document.getElementById('detail-model'),
   detailWasm: document.getElementById('detail-wasm'),
   detailSchema: document.getElementById('detail-schema'),
+  detailLoadMs: document.getElementById('detail-load-ms'),
+  detailThreads: document.getElementById('detail-threads'),
+  detailChunks: document.getElementById('detail-chunks'),
+  detailAvgRms: document.getElementById('detail-avg-rms'),
+  detailClips: document.getElementById('detail-clips'),
+  detailPartials: document.getElementById('detail-partials'),
+  detailFirstPartial: document.getElementById('detail-first-partial'),
+  detailParseMs: document.getElementById('detail-parse-ms'),
+  detailE2eMs: document.getElementById('detail-e2e-ms'),
+  detailRawLen: document.getElementById('detail-raw-len'),
+  detailNormLen: document.getElementById('detail-norm-len'),
+  detailDistance: document.getElementById('detail-distance'),
+  detailAngle: document.getElementById('detail-angle'),
+  detailGain: document.getElementById('detail-gain'),
+  detailRate: document.getElementById('detail-rate'),
 };
 
 const metrics = {
@@ -48,6 +63,7 @@ const metrics = {
   lastSamples: 0,
   requestSeq: 0,
   peakRms: 0,
+  pttStartedAt: 0,
 };
 let emptyReadout = null;
 
@@ -93,6 +109,12 @@ const engine = new OfflineSttEngine({
       requestSeq: engine.requestSeq,
       sampleCount: metrics.lastSamples,
       rms: metrics.peakRms,
+      inputAt: metrics.pttStartedAt,
+      audioChunks: engine.audioChunks,
+      avgRms: engine.rmsTotalSamples ? engine.rmsSum / engine.rmsTotalSamples : 0,
+      clippedChunks: engine.clippedChunks,
+      partialCount: engine.partialCount,
+      firstPartialMs: engine.firstPartialMs,
     });
   },
   onError: (err) => {
@@ -134,10 +156,20 @@ function setStatus(state, message) {
 }
 
 function handleUtterance(rawText, source, timing = {}) {
+  const parseStartedAt = performance.now();
   const result = parseCommand(rawText);
+  const parseMs = performance.now() - parseStartedAt;
+  const e2eMs = Number.isFinite(timing.inputAt) ? Math.round(performance.now() - timing.inputAt) : 0;
   const formatted = JSON.stringify(result, null, 2);
   lastJsonString = formatted;
   const measured = {
+    parseMs,
+    e2eMs,
+    audioChunks: Number.isFinite(timing.audioChunks) ? timing.audioChunks : 0,
+    avgRms: Number.isFinite(timing.avgRms) ? timing.avgRms : 0,
+    clippedChunks: Number.isFinite(timing.clippedChunks) ? timing.clippedChunks : 0,
+    partialCount: Number.isFinite(timing.partialCount) ? timing.partialCount : 0,
+    firstPartialMs: Number.isFinite(timing.firstPartialMs) ? timing.firstPartialMs : 0,
     elapsedMs: Number.isFinite(timing.elapsedMs) ? timing.elapsedMs : 0,
     partialMs: Number.isFinite(timing.partialMs) ? timing.partialMs : 0,
     requestSeq: Number.isFinite(timing.requestSeq) ? timing.requestSeq : 0,
@@ -165,6 +197,7 @@ async function beginPtt() {
   pttActive = true;
   metrics.peakRms = 0;
   metrics.lastPartialMs = 0;
+  metrics.pttStartedAt = performance.now();
   el.partialText.textContent = '（聞き取り中...）';
   try {
     await engine.startListening();
@@ -248,7 +281,7 @@ function bindEvents() {
     e.preventDefault();
     const text = el.manualInput.value.trim();
     if (!text) return;
-    handleUtterance(text, 'text');
+    handleUtterance(text, 'text', { inputAt: performance.now() });
   });
 
   el.presetContainer.addEventListener('click', (e) => {
@@ -256,7 +289,7 @@ function bindEvents() {
     if (!btn) return;
     const phrase = btn.dataset.phrase;
     el.manualInput.value = phrase;
-    handleUtterance(phrase, 'text');
+    handleUtterance(phrase, 'text', { inputAt: performance.now() });
   });
 
   el.copyBtn.addEventListener('click', async () => {
@@ -315,6 +348,21 @@ function renderDetail() {
   el.detailModel.textContent = engine.modelId;
   el.detailWasm.textContent = engine.threadedWasm ? 'マルチ' : 'シングル';
   el.detailSchema.textContent = CONFIG.schemaVersion;
+  el.detailLoadMs.textContent = formatMs(engine.loadMs);
+  el.detailThreads.textContent = String(engine.wasmThreads);
+  el.detailChunks.textContent = formatCount(readout.audioChunks);
+  el.detailAvgRms.textContent = readout.avgRms > 0 ? readout.avgRms.toFixed(4) : '—';
+  el.detailClips.textContent = readout.clippedChunks > 0 ? String(readout.clippedChunks) : '—';
+  el.detailPartials.textContent = readout.partialCount > 0 ? String(readout.partialCount) : '—';
+  el.detailFirstPartial.textContent = formatMs(readout.firstPartialMs);
+  el.detailParseMs.textContent = formatMs(readout.parseMs);
+  el.detailE2eMs.textContent = formatMs(readout.e2eMs);
+  el.detailRawLen.textContent = latest ? String(latest.raw_text.length) : '—';
+  el.detailNormLen.textContent = latest ? String(latest.normalized_text.length) : '—';
+  el.detailDistance.textContent = latest?.command?.distance_m ?? '—';
+  el.detailAngle.textContent = latest?.command?.angle_deg ?? '—';
+  el.detailGain.textContent = engine.micGain.toFixed(1);
+  el.detailRate.textContent = `${CONFIG.targetSampleRate / 1000} kHz`;
 }
 
 bindEvents();
