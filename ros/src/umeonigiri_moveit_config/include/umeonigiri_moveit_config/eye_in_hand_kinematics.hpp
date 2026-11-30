@@ -173,6 +173,7 @@ inline Vec3 compute_camera_centered_hover_xyz(
 struct OverheadIbvsResult
 {
   Vec3 target_xy_est{};
+  Vec3 raw_target_xy_est{};
   double pixel_err = 0.0;
   double metric_err_m = 0.0;
   bool valid = false;
@@ -207,14 +208,15 @@ inline OverheadIbvsResult compute_overhead_ibvs_step(
   if (!hit.has_value()) {
     return out;
   }
-  double dx = (*hit)[0] - cam_pos[0];
-  double dy = (*hit)[1] - cam_pos[1];
-  const double full_err = std::hypot(dx, dy);
+  const double raw_dx = (*hit)[0] - cam_pos[0];
+  const double raw_dy = (*hit)[1] - cam_pos[1];
+  const double full_err = std::hypot(raw_dx, raw_dy);
   out.metric_err_m = full_err;
+  out.raw_target_xy_est = Vec3{cam_pos[0] + raw_dx, cam_pos[1] + raw_dy, est_plane_z};
 
   const double damped_gain = std::clamp(gain, 0.1, 1.0);
-  dx *= damped_gain;
-  dy *= damped_gain;
+  double dx = raw_dx * damped_gain;
+  double dy = raw_dy * damped_gain;
   const double step = std::hypot(dx, dy);
   if (step > max_step_m && step > 1e-9) {
     const double s = max_step_m / step;
@@ -224,6 +226,57 @@ inline OverheadIbvsResult compute_overhead_ibvs_step(
   out.target_xy_est = Vec3{cam_pos[0] + dx, cam_pos[1] + dy, est_plane_z};
   out.valid = true;
   return out;
+}
+
+// Estimate visible top-surface height Z by intersecting a prior tilted scan ray with the
+// vertical line through the IBVS-locked ground-plane XY coordinate.
+inline std::optional<double> estimate_height_from_oblique_ray(
+  double u_oblique,
+  double v_oblique,
+  const Vec3 & cam_pos_oblique,
+  const Mat3 & r_base_opt_oblique,
+  const Vec3 & locked_xy,
+  const CameraIntrinsics & intr = CameraIntrinsics(),
+  double min_z = 0.024,
+  double max_z = 0.120) noexcept
+{
+  const double inv_f = 1.0 / intr.fx();
+  const Vec3 ray_opt{(u_oblique - intr.cx()) * inv_f, (v_oblique - intr.cy()) * inv_f, 1.0};
+  const Vec3 ray_base = mat3_vec(r_base_opt_oblique, ray_opt);
+  const double horiz_sq = ray_base[0] * ray_base[0] + ray_base[1] * ray_base[1];
+  // Need sufficient oblique parallax angle to resolve Z cleanly.
+  if (horiz_sq < 0.04 || ray_base[2] >= -1e-4) {
+    return std::nullopt;
+  }
+  const double dx = locked_xy[0] - cam_pos_oblique[0];
+  const double dy = locked_xy[1] - cam_pos_oblique[1];
+  const double t = (dx * ray_base[0] + dy * ray_base[1]) / horiz_sq;
+  if (t <= 0.05 || t > 2.0) {
+    return std::nullopt;
+  }
+  // Reject if the oblique ray misses the locked XY column laterally by > 25 mm.
+  const double miss_x = cam_pos_oblique[0] + t * ray_base[0] - locked_xy[0];
+  const double miss_y = cam_pos_oblique[1] + t * ray_base[1] - locked_xy[1];
+  if (std::hypot(miss_x, miss_y) > 0.025) {
+    return std::nullopt;
+  }
+  const double z_est = cam_pos_oblique[2] + t * ray_base[2];
+  if (!std::isfinite(z_est) || z_est < min_z - 0.02 || z_est > max_z + 0.03) {
+    return std::nullopt;
+  }
+  return std::clamp(z_est, min_z, max_z);
+}
+
+// Convert estimated object top-surface height (table at z=0) into a collision-free grasp TCP Z:
+// targets the vertical midpoint (0.5 * z_top) while keeping wrist housing above the object top.
+inline double compute_safe_grasp_z_from_top(
+  double z_top_m,
+  double wrist_clearance_m = 0.036,
+  double min_grasp_z = 0.026,
+  double max_grasp_z = 0.068) noexcept
+{
+  const double desired = std::max(0.5 * z_top_m, z_top_m - wrist_clearance_m);
+  return std::clamp(desired, min_grasp_z, max_grasp_z);
 }
 
 inline bool is_detection_clean(
