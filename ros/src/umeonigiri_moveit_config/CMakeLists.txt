@@ -42,7 +42,7 @@ target_include_directories(arm_serial_bridge PUBLIC
 ament_target_dependencies(arm_serial_bridge
   rclcpp rclcpp_action control_msgs sensor_msgs std_msgs)
 
-# 3. C++ OpenCV coarse-to-fine sub-pixel HSV + YOLO-hybrid detector
+# 3. C++ OpenCV color-agnostic visual landmark & YOLO sub-pixel refiner
 add_executable(sim_target_detector src/sim_target_detector.cpp)
 target_include_directories(sim_target_detector PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

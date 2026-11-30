@@ -42,19 +42,25 @@ auto_grasp_node:
     camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
 
     # TODO(calibrate): Floor/table grasp plane & clearance [m] in arm base frame.
-    grasp_plane_z: 0.05
+    # strict_vertical_pitch: true + pitch_search_deg: 0.0 locks wrist straight down (pitch = pi).
+    grasp_plane_z: 0.045
     approach_height_m: 0.12
+    inspect_height_m: 0.16
     lift_height_m: 0.17
     tip_pitch_rad: 3.14159265
-    pitch_search_deg: 25.0
-    workspace_min_r: 0.16
+    strict_vertical_pitch: true
+    pitch_search_deg: 0.0
+    workspace_min_r: 0.18
     workspace_max_r: 0.35
 
-    # Stage-2 eye-in-hand visual re-centering above target before descent.
+    # Stage-2 parallax-free overhead IBVS optical-center lock before vertical descent.
     visual_align_enabled: true
-    align_tolerance_m: 0.005
-    max_align_iters: 3
+    align_tolerance_m: 0.001
+    align_pixel_tolerance_px: 2.0
+    ibvs_gain: 0.80
+    max_align_iters: 6
     align_settle_sec: 0.25
+    picked_exclusion_radius_m: 0.05
 
     # TODO(calibrate): Real 4-DOF arm link lengths [m] (z0, upper, forearm, wrist->TCP).
     arm_z0_m: 0.13
@@ -62,7 +68,7 @@ auto_grasp_node:
     arm_l2_m: 0.18
     arm_l3_m: 0.09
 
-    # Room-tidying pickable COCO classes.
+    # Room-tidying pickable COCO classes + color-agnostic visual landmarks.
     target_classes:
       - "bottle"
       - "cup"
@@ -71,6 +77,8 @@ auto_grasp_node:
       - "remote"
       - "toothbrush"
       - "scissors"
+      - "visual_object"
+      - "object"
     min_confidence: 0.45
     max_box_width_ratio: 0.60
     confirm_frames: 5
