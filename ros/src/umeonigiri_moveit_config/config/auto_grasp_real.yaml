@@ -28,6 +28,9 @@ auto_grasp_node:
     use_pilz_lin: true
     velocity_scaling: 0.25
     acceleration_scaling: 0.25
+    linear_velocity_scaling: 0.20
+    linear_acceleration_scaling: 0.20
+    rviz_publish_rate_hz: 60.0
 
     # TODO(calibrate): Real USB eye-in-hand webcam resolution, HFOV, and wrist mount pose.
     eye_in_hand: true

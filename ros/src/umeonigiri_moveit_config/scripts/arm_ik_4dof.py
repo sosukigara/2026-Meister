@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Closed-form analytical IK/FK/Jacobian solver for a 4-DOF (Yaw + 3x Pitch) arm."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from typing import Optional, Sequence, Tuple
 
@@ -23,6 +23,35 @@ class ArmGeometry:
     j2_limits: Tuple[float, float] = (-1.57, 1.57)
     j3_limits: Tuple[float, float] = (-2.2, 2.2)
     j4_limits: Tuple[float, float] = (-2.0, 2.0)
+    _l1_sq: float = field(init=False, repr=False, compare=False)
+    _l2_sq: float = field(init=False, repr=False, compare=False)
+    _inv_2l1l2: float = field(init=False, repr=False, compare=False)
+    _min_d2: float = field(init=False, repr=False, compare=False)
+    _max_d2: float = field(init=False, repr=False, compare=False)
+    _j1_lo: float = field(init=False, repr=False, compare=False)
+    _j1_hi: float = field(init=False, repr=False, compare=False)
+    _j2_lo: float = field(init=False, repr=False, compare=False)
+    _j2_hi: float = field(init=False, repr=False, compare=False)
+    _j3_lo: float = field(init=False, repr=False, compare=False)
+    _j3_hi: float = field(init=False, repr=False, compare=False)
+    _j4_lo: float = field(init=False, repr=False, compare=False)
+    _j4_hi: float = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        """Precompute squared link lengths and padded limits once."""
+        object.__setattr__(self, '_l1_sq', self.l1 * self.l1)
+        object.__setattr__(self, '_l2_sq', self.l2 * self.l2)
+        object.__setattr__(self, '_inv_2l1l2', 0.5 / (self.l1 * self.l2))
+        object.__setattr__(self, '_min_d2', (self.l1 - self.l2) ** 2 - 1e-7)
+        object.__setattr__(self, '_max_d2', (self.l1 + self.l2) ** 2 + 1e-7)
+        object.__setattr__(self, '_j1_lo', self.j1_limits[0] - 1e-6)
+        object.__setattr__(self, '_j1_hi', self.j1_limits[1] + 1e-6)
+        object.__setattr__(self, '_j2_lo', self.j2_limits[0] - 1e-6)
+        object.__setattr__(self, '_j2_hi', self.j2_limits[1] + 1e-6)
+        object.__setattr__(self, '_j3_lo', self.j3_limits[0] - 1e-6)
+        object.__setattr__(self, '_j3_hi', self.j3_limits[1] + 1e-6)
+        object.__setattr__(self, '_j4_lo', self.j4_limits[0] - 1e-6)
+        object.__setattr__(self, '_j4_hi', self.j4_limits[1] + 1e-6)
 
 
 def _wrap_pi(angle: float) -> float:
@@ -113,16 +142,16 @@ def _solve_single_pitch(
     l1 = geom.l1
     l2 = geom.l2
     l3 = geom.l3
-    l1_sq = l1 * l1
-    l2_sq = l2 * l2
-    inv_2l1l2 = 0.5 / (l1 * l2)
-    min_d2 = (l1 - l2) * (l1 - l2) - 1e-7
-    max_d2 = (l1 + l2) * (l1 + l2) + 1e-7
+    l1_sq = geom._l1_sq
+    l2_sq = geom._l2_sq
+    inv_2l1l2 = geom._inv_2l1l2
+    min_d2 = geom._min_d2
+    max_d2 = geom._max_d2
 
-    j1_lo, j1_hi = geom.j1_limits[0] - 1e-6, geom.j1_limits[1] + 1e-6
-    j2_lo, j2_hi = geom.j2_limits[0] - 1e-6, geom.j2_limits[1] + 1e-6
-    j3_lo, j3_hi = geom.j3_limits[0] - 1e-6, geom.j3_limits[1] + 1e-6
-    j4_lo, j4_hi = geom.j4_limits[0] - 1e-6, geom.j4_limits[1] + 1e-6
+    j1_lo, j1_hi = geom._j1_lo, geom._j1_hi
+    j2_lo, j2_hi = geom._j2_lo, geom._j2_hi
+    j3_lo, j3_hi = geom._j3_lo, geom._j3_hi
+    j4_lo, j4_hi = geom._j4_lo, geom._j4_hi
 
     s_phi = math.sin(phi)
     c_phi = math.cos(phi)
