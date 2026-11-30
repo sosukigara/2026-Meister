@@ -10,6 +10,9 @@ auto_grasp_node:
     # Safety default on real hardware: wait for ~/trigger_grasp service unless overridden.
     auto_start: false
     init_look_floor: false
+    # ★要確認★ Fail-closed gate: stays false until every TODO(calibrate) value below
+    # is measured on the real machine. False blocks ALL arm and gripper motion.
+    geometry_verified: false
     detection_topic: "/detections"
     base_frame: "virtual_arm_base_link"
     arm_group_name: "virtual_arm"
@@ -26,6 +29,7 @@ auto_grasp_node:
     eye_in_hand: true
     image_width: 640
     image_height: 480
+    camera_rate_hz: 20
     horizontal_fov_rad: 1.047
     camera_wrist_xyz: [-0.045, 0.0, 0.030]
     camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
