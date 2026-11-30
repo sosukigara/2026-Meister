@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import math
 import os
 import sys
-from typing import Optional, Sequence, Tuple
+from typing import Dict, Optional, Sequence, Set, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from arm_ik_4dof import ArmGeometry, solve_ik_4dof  # noqa: E402
@@ -14,6 +14,13 @@ from eye_in_hand_kinematics import (  # noqa: E402
     EyeInHandMount,
     pixel_to_base_3d,
 )
+
+
+DEFAULT_TARGET_GRASP_Z: Dict[str, float] = {
+    'grasp_red_can': 0.046,
+    'grasp_green_bottle': 0.050,
+    'grasp_orange_ball': 0.030,
+}
 
 
 @dataclass(frozen=True)
@@ -48,7 +55,7 @@ class CameraConfig:
 class GraspConfig:
     """Workspace, grasp heights, visual-alignment, and posture targets."""
 
-    grasp_plane_z: float = 0.05
+    grasp_plane_z: float = 0.046
     approach_height_m: float = 0.12
     lift_height_m: float = 0.17
     tip_pitch_rad: float = math.pi
@@ -61,6 +68,7 @@ class GraspConfig:
     align_tolerance_m: float = 0.010
     max_align_iters: int = 2
     align_settle_sec: float = 0.45
+    mission_target_count: int = 3
     look_floor_joints: Tuple[float, float, float, float] = (0.0, -0.35, 1.55, 1.65)
     drop_joints: Tuple[float, float, float, float] = (1.571, 0.466, 1.437, 1.239)
     stow_joints: Tuple[float, float, float, float] = (0.0, -0.80, 1.50, 0.90)
@@ -125,9 +133,11 @@ def select_grasp_candidate(
     max_width_ratio: float = 0.65,
     image_width: int = 640,
     preferred_label: str = '',
+    exclude_labels: Optional[Set[str]] = None,
 ) -> Optional[DetectionItem]:
-    """Select highest-confidence pickable detection within size and class limits."""
+    """Select highest-confidence unpicked detection within size and class limits."""
     allowed = {cls.strip().lower() for cls in target_classes if cls.strip()}
+    excluded = {lbl.strip().lower() for lbl in (exclude_labels or set())}
     pref_key = preferred_label.strip().lower()
     img_w = max(1.0, float(image_width))
     best: Optional[DetectionItem] = None
@@ -139,6 +149,8 @@ def select_grasp_candidate(
             continue
         label_key = det.label.strip().lower()
         id_key = det.class_id.strip().lower()
+        if label_key in excluded:
+            continue
         if allowed and label_key not in allowed and id_key not in allowed:
             continue
         if pref_key and label_key == pref_key:
@@ -146,6 +158,16 @@ def select_grasp_candidate(
         if best is None or det.score > best.score:
             best = det
     return best
+
+
+def resolve_target_grasp_z(
+    label: str,
+    default_z: float,
+    overrides: Optional[Dict[str, float]] = None,
+) -> float:
+    """Return object-specific grasp center height [m] when known."""
+    table = overrides if overrides is not None else DEFAULT_TARGET_GRASP_Z
+    return float(table.get(label.strip().lower(), default_z))
 
 
 def pixel_to_arm_base_3d(
