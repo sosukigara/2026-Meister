@@ -1,12 +1,20 @@
-// Settings for Phase 1 offline Whisper voice command prototype.
+// Settings for ultra-lightweight offline browser Whisper + 2-tier NLU voice command engine.
 
 export const CONFIG = Object.freeze({
-  schemaVersion: '1.0',
+  schemaVersion: '1.2',
   defaultModelId: 'whisper-base',
   availableModels: Object.freeze([
-    { id: 'whisper-base', label: 'whisper-base (高精度・約73MB)' },
-    { id: 'whisper-tiny', label: 'whisper-tiny (高速軽量・約41MB)' },
+    { id: 'whisper-base', label: 'whisper-base (標準・約73MB)' },
+    { id: 'whisper-small', label: 'whisper-small (高精度・約240MB)' },
+    { id: 'kotoba-whisper-v2.2-ONNX', label: 'kotoba-whisper-v2.2 (日本語特化)' },
+    { id: 'whisper-tiny', label: 'whisper-tiny (最軽量・約41MB)' },
   ]),
+  // Domain vocabulary prompt to bias Whisper decoder toward robotics terms.
+  whisperInitialPrompt:
+    '前進、後退、右旋回、左旋回、半回転、横移動、ストップ、緊急停止、メートル、センチ、ミリ、度、取って、掴んで、置いて、離して、目の前、あそこ、ペットボトル、箱、ボール、ゆっくり。',
+  whisperMaxNewTokensFinal: 48,
+  whisperMaxNewTokensPartial: 24,
+  preferWebGpu: true,
   workletUrl: './js/audio_worklet.js',
   workerUrl: './js/whisper_worker.js',
   targetSampleRate: 16000,
@@ -17,11 +25,15 @@ export const CONFIG = Object.freeze({
   minMicGain: 0.5,
   maxMicGain: 3.0,
   partialIntervalMs: 1200,
+  partialWindowSeconds: 6,
   minPartialSeconds: 0.7,
   minFinalSeconds: 0.25,
   maxRecordingSeconds: 20,
-  // Clips below this peak RMS are treated as silence to prevent Whisper silence hallucinations.
+  // Clips below this RMS are treated as silence to prevent Whisper hallucinations.
   minSpeechRms: 0.008,
+  vadHighPassHz: 80,
+  vadPrePadMs: 160,
+  vadPostPadMs: 220,
   defaultDistanceM: 0.5,
   // Safety upper bounds so an ASR numeric glitch cannot emit extreme motion commands.
   maxDistanceM: 10.0,
