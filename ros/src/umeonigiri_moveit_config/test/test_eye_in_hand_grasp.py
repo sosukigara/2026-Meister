@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
 """Unit and closed-loop geometric tests for the eye-in-hand auto-grasp stack."""
 
-import math
 import os
 import sys
 import unittest
-
-import cv2
-import numpy as np
 
 SCRIPTS_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), '..', 'scripts')
@@ -15,22 +11,24 @@ SCRIPTS_DIR = os.path.abspath(
 sys.path.insert(0, SCRIPTS_DIR)
 
 from arm_gazebo_bridge import map_label_to_model  # noqa: E402
-from arm_ik_4dof import ArmGeometry, forward_kinematics_4dof, solve_ik_4dof  # noqa: E402
+from arm_ik_4dof import ArmGeometry, forward_kinematics_4dof  # noqa: E402
 from auto_grasp_node import (  # noqa: E402
+    build_grasp_plan,
     CameraConfig,
     DetectionItem,
     GraspConfig,
-    StabilityGate,
-    build_grasp_plan,
     pixel_to_arm_base_3d,
     select_grasp_candidate,
+    StabilityGate,
 )
+import cv2  # noqa: E402
 from eye_in_hand_kinematics import (  # noqa: E402
     CameraIntrinsics,
     EyeInHandMount,
     pixel_to_base_3d,
     project_base_3d_to_pixel,
 )
+import numpy as np  # noqa: E402
 from sim_target_detector import detect_color_targets  # noqa: E402
 
 
@@ -154,7 +152,7 @@ class EyeInHandGraspTests(unittest.TestCase):
             self.assertEqual(map_label_to_model(d.label), d.label)
 
     def test_stability_gate_and_selector(self) -> None:
-        """StabilityGate locks only after N consistent frames."""
+        """Stability gate locks only after N consistent frames."""
         gate = StabilityGate(required_frames=3, max_pixel_jump=20.0)
         det = DetectionItem('grasp_red_can', 'bottle', 0.88, 320.0, 240.0, 50.0, 70.0)
         sel = select_grasp_candidate([det], ['grasp_red_can', 'bottle'])
