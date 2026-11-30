@@ -59,6 +59,64 @@ DEFAULT_COLOR_PROFILES: Tuple[ColorProfile, ...] = (
 )
 
 _MORPH_KERNEL_3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+_HSV_BOUNDS_CACHE: Dict[
+    Tuple[Tuple[Tuple[int, int, int], Tuple[int, int, int]], ...],
+    Tuple[Tuple[np.ndarray, np.ndarray], ...],
+] = {}
+
+
+def _get_hsv_bounds(
+    hsv_ranges: Tuple[Tuple[Tuple[int, int, int], Tuple[int, int, int]], ...],
+) -> Tuple[Tuple[np.ndarray, np.ndarray], ...]:
+    """Return cached uint8 numpy HSV lower/upper bound arrays."""
+    bounds = _HSV_BOUNDS_CACHE.get(hsv_ranges)
+    if bounds is None:
+        bounds = tuple(
+            (np.array(lo, dtype=np.uint8), np.array(hi, dtype=np.uint8))
+            for lo, hi in hsv_ranges
+        )
+        _HSV_BOUNDS_CACHE[hsv_ranges] = bounds
+    return bounds
+
+
+def _threshold_hsv(
+    hsv: np.ndarray,
+    bounds: Tuple[Tuple[np.ndarray, np.ndarray], ...],
+) -> Optional[np.ndarray]:
+    mask = None
+    for lo_arr, hi_arr in bounds:
+        part = cv2.inRange(hsv, lo_arr, hi_arr)
+        mask = part if mask is None else cv2.bitwise_or(mask, part)
+    return mask
+
+
+def _merge_contours(
+    contours,
+    min_frag_area: float,
+) -> Optional[Tuple[float, int, int, int, int, List[np.ndarray]]]:
+    scored = []
+    for cnt in contours:
+        a = float(cv2.contourArea(cnt))
+        if a >= min_frag_area:
+            x, y, w, h = cv2.boundingRect(cnt)
+            scored.append((a, x, y, x + w, y + h, cnt))
+    if not scored:
+        return None
+    scored.sort(key=lambda item: item[0], reverse=True)
+    a0, x1, y1, x2, y2, c0 = scored[0]
+    merged_area = a0
+    merged_cnts = [c0]
+    gap_x = max(10.0, (x2 - x1) * 0.45)
+    gap_y = max(16.0, max(x2 - x1, y2 - y1) * 0.85)
+    for a, bx1, by1, bx2, by2, cnt in scored[1:]:
+        if bx1 <= x2 + gap_x and bx2 >= x1 - gap_x and by1 <= y2 + gap_y and by2 >= y1 - gap_y:
+            x1 = min(x1, bx1)
+            y1 = min(y1, by1)
+            x2 = max(x2, bx2)
+            y2 = max(y2, by2)
+            merged_area += a
+            merged_cnts.append(cnt)
+    return (merged_area, x1, y1, x2, y2, merged_cnts)
 
 
 def detect_color_targets(
@@ -69,11 +127,11 @@ def detect_color_targets(
     downsample: int = 2,
 ) -> List[ColorDetection]:
     """
-    Detect colored graspable objects with fast downsampled HSV + contour merging.
+    Detect colored graspable objects with coarse-to-fine sub-pixel ROI refinement.
 
-    Merges adjacent same-color contours split by decorative stripes/bands (such as
-    the white band on grasp_red_can or the dark equator stripe on grasp_orange_ball)
-    so the reported centroid matches the true 3D geometric center instead of one half.
+    Runs fast downsampled HSV scan to locate candidate bounding boxes, then refines
+    each candidate at full 1x resolution inside its tight ROI so centroids have zero
+    downsampling quantization error while preserving high frame rates.
     """
     if bgr_image is None or bgr_image.size == 0:
         return []
@@ -90,18 +148,13 @@ def detect_color_targets(
     scale_area = scale_f * scale_f
     min_area_s = min_area_px / scale_area
     max_area_s = float(work.shape[0] * work.shape[1]) * max_area_ratio
+    max_area_full = float(img_h * img_w) * max_area_ratio
     hsv = cv2.cvtColor(work, cv2.COLOR_BGR2HSV)
 
     detections: List[ColorDetection] = []
     for prof in profiles:
-        mask = None
-        for lo, hi in prof.hsv_ranges:
-            part = cv2.inRange(
-                hsv,
-                np.array(lo, dtype=np.uint8),
-                np.array(hi, dtype=np.uint8),
-            )
-            mask = part if mask is None else cv2.bitwise_or(mask, part)
+        bounds = _get_hsv_bounds(prof.hsv_ranges)
+        mask = _threshold_hsv(hsv, bounds)
         if mask is None:
             continue
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, _MORPH_KERNEL_3)
@@ -111,35 +164,60 @@ def detect_color_targets(
         if not contours:
             continue
 
-        # Sort contours by area descending and merge parts belonging to the same object
-        # (e.g. upper and lower halves split by a horizontal stripe/band).
-        scored = []
-        for cnt in contours:
-            a = float(cv2.contourArea(cnt))
-            if a >= max(12.0, min_area_s * 0.12):
-                x, y, w, h = cv2.boundingRect(cnt)
-                scored.append((a, x, y, x + w, y + h, cnt))
-        if not scored:
+        coarse = _merge_contours(contours, max(12.0, min_area_s * 0.12))
+        if coarse is None:
             continue
-        scored.sort(key=lambda item: item[0], reverse=True)
-
-        a0, x1, y1, x2, y2, c0 = scored[0]
-        merged_area = a0
-        merged_cnts = [c0]
-        # Allow vertical/horizontal merge gap proportional to primary fragment size.
-        gap_x = max(10.0, (x2 - x1) * 0.45)
-        gap_y = max(16.0, max(x2 - x1, y2 - y1) * 0.85)
-        for a, bx1, by1, bx2, by2, cnt in scored[1:]:
-            if bx1 <= x2 + gap_x and bx2 >= x1 - gap_x and by1 <= y2 + gap_y and by2 >= y1 - gap_y:
-                x1 = min(x1, bx1)
-                y1 = min(y1, by1)
-                x2 = max(x2, bx2)
-                y2 = max(y2, by2)
-                merged_area += a
-                merged_cnts.append(cnt)
-
+        merged_area, x1, y1, x2, y2, merged_cnts = coarse
         if merged_area < min_area_s or merged_area > max_area_s:
             continue
+
+        # Refine at full 1x resolution inside the tight candidate ROI for sub-pixel accuracy.
+        if scale > 1:
+            pad = 6
+            rx1 = max(0, x1 * scale - pad)
+            ry1 = max(0, y1 * scale - pad)
+            rx2 = min(img_w, x2 * scale + pad)
+            ry2 = min(img_h, y2 * scale + pad)
+            roi_hsv = cv2.cvtColor(bgr_image[ry1:ry2, rx1:rx2], cv2.COLOR_BGR2HSV)
+            roi_mask = _threshold_hsv(roi_hsv, bounds)
+            if roi_mask is not None:
+                roi_mask = cv2.morphologyEx(roi_mask, cv2.MORPH_OPEN, _MORPH_KERNEL_3)
+                roi_mask = cv2.morphologyEx(roi_mask, cv2.MORPH_CLOSE, _MORPH_KERNEL_3)
+                roi_cnts, _ = cv2.findContours(
+                    roi_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+                )
+                fine = _merge_contours(roi_cnts, max(24.0, min_area_px * 0.10))
+                if fine is not None:
+                    f_area, fx1, fy1, fx2, fy2, f_cnts = fine
+                    if min_area_px <= f_area <= max_area_full:
+                        fw = float(fx2 - fx1)
+                        fh = float(fy2 - fy1)
+                        if len(f_cnts) == 1:
+                            moments = cv2.moments(f_cnts[0])
+                            if moments['m00'] > 1e-6:
+                                cx = rx1 + moments['m10'] / moments['m00']
+                                cy = ry1 + moments['m01'] / moments['m00']
+                            else:
+                                cx = rx1 + fx1 + (fw - 1.0) * 0.5
+                                cy = ry1 + fy1 + (fh - 1.0) * 0.5
+                        else:
+                            cx = rx1 + fx1 + (fw - 1.0) * 0.5
+                            cy = ry1 + fy1 + (fh - 1.0) * 0.5
+                        fill_ratio = min(1.0, f_area / max(1.0, fw * fh))
+                        score = min(0.98, max(0.55, 0.55 + 0.40 * fill_ratio))
+                        detections.append(
+                            ColorDetection(
+                                label=prof.label,
+                                class_id=prof.class_id,
+                                score=float(score),
+                                cx=float(cx),
+                                cy=float(cy),
+                                width=float(fw),
+                                height=float(fh),
+                                area=float(f_area),
+                            )
+                        )
+                        continue
 
         w_s = float(x2 - x1)
         h_s = float(y2 - y1)
@@ -149,13 +227,11 @@ def detect_color_targets(
                 cx_s = moments['m10'] / moments['m00']
                 cy_s = moments['m01'] / moments['m00']
             else:
-                cx_s = x1 + w_s * 0.5
-                cy_s = y1 + h_s * 0.5
+                cx_s = x1 + (w_s - 1.0) * 0.5
+                cy_s = y1 + (h_s - 1.0) * 0.5
         else:
-            # For banded/striped objects split into two halves, the unified bounding-box
-            # center is unbiased even when the stripe sits off-center (like the red can).
-            cx_s = (x1 + x2) * 0.5
-            cy_s = (y1 + y2) * 0.5
+            cx_s = x1 + (w_s - 1.0) * 0.5
+            cy_s = y1 + (h_s - 1.0) * 0.5
 
         fill_ratio = min(1.0, merged_area / max(1.0, w_s * h_s))
         score = min(0.98, max(0.55, 0.55 + 0.40 * fill_ratio))
@@ -223,11 +299,13 @@ def draw_detections(
             cv2.LINE_AA,
         )
 
-    # Dim the text bands so telemetry stays legible over arbitrary camera frames.
-    overlay = out.copy()
-    cv2.rectangle(overlay, (0, 0), (w, 26), (18, 22, 28), -1)
-    cv2.rectangle(overlay, (0, h - 24), (w, h), (18, 22, 28), -1)
-    cv2.addWeighted(overlay, 0.72, out, 0.28, 0.0, out)
+    # Dim only the 26px/24px HUD bands in-place (avoids copying the entire 640x480 frame).
+    if h >= 50:
+        band_bg = np.array((18, 22, 28), dtype=np.float32) * 0.72
+        out[:26] = np.clip(out[:26].astype(np.float32) * 0.28 + band_bg, 0, 255).astype(np.uint8)
+        out[h - 24:] = np.clip(
+            out[h - 24:].astype(np.float32) * 0.28 + band_bg, 0, 255
+        ).astype(np.uint8)
 
     state = str(telemetry.get('state', 'SEARCHING')) if telemetry else 'VISION'
     picked = int(telemetry.get('picked_count', 0)) if telemetry else 0

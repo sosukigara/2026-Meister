@@ -342,5 +342,64 @@ class EyeInHandGraspTests(unittest.TestCase):
         self.assertEqual(gate.update(det), (True, 3))
 
 
+    def test_camera_lens_clears_near_clip_and_rviz_60fps(self) -> None:
+        """Verify URDF camera near clip clears lens_glass and RViz configs use 60 fps."""
+        import re
+
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+        urdf_path = os.path.join(
+            repo_root, 'src', 'umeonigiri_description', 'urdf', 'virtual_arm.urdf.xacro'
+        )
+        with open(urdf_path, encoding='utf-8') as f:
+            urdf = f.read()
+        near_m = re.search(r'<near>([0-9.]+)</near>', urdf)
+        self.assertIsNotNone(near_m)
+        assert near_m is not None
+        near_val = float(near_m.group(1))
+        lens_m = re.search(
+            r'<origin xyz="([0-9.eE+-]+) 0\.0 0\.0"[^/]*/>\s*'
+            r'<geometry><cylinder radius="[0-9.]+" length="([0-9.]+)"/></geometry>\s*'
+            r'<material name="lens_glass"/>',
+            urdf,
+        )
+        self.assertIsNotNone(lens_m)
+        assert lens_m is not None
+        lens_x_max = float(lens_m.group(1)) + float(lens_m.group(2)) * 0.5
+        self.assertGreater(near_val, lens_x_max + 0.002)
+
+        for rviz_name in ('auto_grasp.rviz', 'moveit.rviz'):
+            rviz_path = os.path.join(os.path.dirname(__file__), '..', 'config', rviz_name)
+            with open(rviz_path, encoding='utf-8') as f:
+                rviz_txt = f.read()
+            self.assertIn('Frame Rate: 60', rviz_txt, f'{rviz_name} must be 60 fps')
+
+        sdf_path = os.path.join(os.path.dirname(__file__), '..', 'worlds', 'arm_grasp_world.sdf')
+        with open(sdf_path, encoding='utf-8') as f:
+            sdf_txt = f.read()
+        for model in ('grasp_red_can', 'grasp_green_bottle', 'grasp_orange_ball'):
+            self.assertIn(f'<topic>/gz/model/{model}/pose</topic>', sdf_txt)
+
+    def test_subpixel_color_detector_and_fast_interpolator(self) -> None:
+        """Coarse-to-fine ROI detector achieves <0.5 px centroid error and fast interp matches."""
+        img = np.full((480, 640, 3), (60, 62, 66), dtype=np.uint8)
+        cv2.circle(img, (171, 251), 28, (15, 130, 245), -1)
+        cv2.rectangle(img, (143, 249), (199, 253), (40, 40, 45), -1)
+        dets = detect_color_targets(img, downsample=2)
+        self.assertEqual(len(dets), 1)
+        self.assertAlmostEqual(dets[0].cx, 171.0, delta=0.5)
+        self.assertAlmostEqual(dets[0].cy, 251.0, delta=0.5)
+
+        interp = JointStateInterpolator(max_samples=256)
+        for k in range(100):
+            t = float(k) * 0.01
+            interp.push(t, (t, 2.0 * t, -t, 0.5 * t))
+        for query_t in (0.005, 0.423, 0.967, 0.985):
+            q = interp.lookup(query_t, (0.0, 0.0, 0.0, 0.0))
+            self.assertAlmostEqual(q[0], query_t, places=9)
+            self.assertAlmostEqual(q[1], 2.0 * query_t, places=9)
+            self.assertAlmostEqual(q[2], -query_t, places=9)
+            self.assertAlmostEqual(q[3], 0.5 * query_t, places=9)
+
+
 if __name__ == '__main__':
     unittest.main()

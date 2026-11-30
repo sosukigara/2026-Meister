@@ -10,12 +10,32 @@ from arm_ik_4dof import (
     forward_kinematics_4dof_batch,
 )
 from eye_in_hand_kinematics import (
+    _camera_pose_flat,
     CameraIntrinsics,
-    eye_in_hand_camera_pose,
     EyeInHandMount,
-    pixel_to_base_3d,
 )
 import numpy as np
+
+_WORKSPACE_RING_CACHE: Dict[Tuple[float, float], list] = {}
+
+
+def _get_ring_points(radius: float, plane_z: float):
+    """Return cached 49-vertex Point list for a workspace annulus ring."""
+    key = (round(float(radius), 5), round(float(plane_z), 5))
+    pts = _WORKSPACE_RING_CACHE.get(key)
+    if pts is None:
+        from geometry_msgs.msg import Point
+
+        pts = [
+            Point(
+                x=radius * math.cos((2.0 * math.pi * step) / 48.0),
+                y=radius * math.sin((2.0 * math.pi * step) / 48.0),
+                z=plane_z,
+            )
+            for step in range(49)
+        ]
+        _WORKSPACE_RING_CACHE[key] = pts
+    return pts
 
 
 def compute_camera_frustum_corners(
@@ -25,20 +45,29 @@ def compute_camera_frustum_corners(
     geom: ArmGeometry,
     mount: EyeInHandMount,
 ) -> Tuple[Tuple[float, float, float], List[Tuple[float, float, float]]]:
-    """Compute eye-in-hand camera origin and 4 FOV corners projected onto z=plane_z."""
-    p_cam, _ = eye_in_hand_camera_pose(joints, geom, mount)
-    pixel_corners = (
-        (0.0, 0.0),
-        (float(intrinsics.width), 0.0),
-        (float(intrinsics.width), float(intrinsics.height)),
-        (0.0, float(intrinsics.height)),
+    """Compute eye-in-hand camera origin and 4 FOV corners in one FK pass."""
+    px, py, pz, r00, r01, r02, r10, r11, r12, r20, r21, r22 = _camera_pose_flat(
+        joints, geom, mount
     )
+    cx, cy = intrinsics.cx, intrinsics.cy
+    inv_fx, inv_fy = intrinsics.inv_fx, intrinsics.inv_fy
+    w_f = float(intrinsics.width)
+    h_f = float(intrinsics.height)
+    dpz = plane_z - pz
     ground_corners: List[Tuple[float, float, float]] = []
-    for u, v in pixel_corners:
-        hit = pixel_to_base_3d(u, v, joints, plane_z, intrinsics, geom, mount)
-        if hit is not None:
-            ground_corners.append(hit)
-    return p_cam, ground_corners
+    for u, v in ((0.0, 0.0), (w_f, 0.0), (w_f, h_f), (0.0, h_f)):
+        ry = -(u - cx) * inv_fx
+        rz = -(v - cy) * inv_fy
+        dz = r20 + r21 * ry + r22 * rz
+        if dz >= -1e-4:
+            continue
+        t = dpz / dz
+        if t <= 0.0:
+            continue
+        dx = r00 + r01 * ry + r02 * rz
+        dy = r10 + r11 * ry + r12 * rz
+        ground_corners.append((px + t * dx, py + t * dy, plane_z))
+    return (px, py, pz), ground_corners
 
 
 def sample_joint_trajectory_tcp(
@@ -159,11 +188,7 @@ def build_rviz_markers(
         m.action = Marker.ADD
         m.scale.x = 0.004
         m.color.r, m.color.g, m.color.b, m.color.a = rgba
-        for step in range(49):
-            ang = (2.0 * math.pi * step) / 48.0
-            m.points.append(
-                Point(x=radius * math.cos(ang), y=radius * math.sin(ang), z=grasp_plane_z)
-            )
+        m.points = _get_ring_points(radius, grasp_plane_z)
         markers.markers.append(m)
 
     # The basket outline marks where grasped objects are released.
