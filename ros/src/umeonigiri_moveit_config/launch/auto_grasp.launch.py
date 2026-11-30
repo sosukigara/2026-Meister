@@ -216,9 +216,12 @@ def _resolve_world_sdf(world_key: str, moveit_share: str):
             'arm_grasp_world',
         )
     autonomy_share = get_package_share_directory('umeonigiri_autonomy')
+    # gz world names must match the <world name="..."> inside each SDF, not the
+    # file name: maze.sdf declares "my_custom_world", so keying the pose/clock
+    # bridge on "maze" silently yields an unbridged (dead) topic.
     world_map = {
         'empty': ('empty.sdf', 'empty'),
-        'maze': ('maze.sdf', 'maze'),
+        'maze': ('maze.sdf', 'my_custom_world'),
         'warehouse': ('warehouse.sdf', 'warehouse'),
     }
     if world_key not in world_map:
@@ -332,7 +335,7 @@ def launch_setup(context, *args, **kwargs):
             )
         )
 
-        pose_topic = f'/world/{gz_world_name}/dynamic_pose/info'
+        pose_topic = f'/world/{gz_world_name}/pose/info'
         bridge_args = [
             f'{clock_topic}@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
             f'{pose_topic}@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
