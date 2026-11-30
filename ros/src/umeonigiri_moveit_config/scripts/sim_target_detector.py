@@ -175,7 +175,10 @@ def draw_detections(
     state = str(telemetry.get('state', 'SEARCHING')) if telemetry else 'VISION'
     picked = int(telemetry.get('picked_count', 0)) if telemetry else 0
     total = int(telemetry.get('mission_total', 3)) if telemetry else 3
-    top_text = f'STATE: {state}  |  PICKED: {picked}/{total}  |  SRC: {source_tag} ({len(detections)} dets)'
+    top_text = (
+        f'STATE: {state}  |  PICKED: {picked}/{total}  '
+        f'|  SRC: {source_tag} ({len(detections)} dets)'
+    )
     cv2.putText(
         out, top_text, (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (235, 245, 255), 1, cv2.LINE_AA
     )

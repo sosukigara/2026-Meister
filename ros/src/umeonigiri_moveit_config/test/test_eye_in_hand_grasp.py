@@ -5,9 +5,6 @@ import os
 import sys
 import unittest
 
-import cv2
-import numpy as np
-
 SCRIPTS_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), '..', 'scripts')
 )
@@ -15,31 +12,33 @@ sys.path.insert(0, SCRIPTS_DIR)
 
 from arm_gazebo_bridge import evaluate_grasp_capture, map_label_to_model  # noqa: E402
 from arm_ik_4dof import ArmGeometry, forward_kinematics_4dof  # noqa: E402
-from grasp_core import (  # noqa: E402
-    CameraConfig,
-    DetectionItem,
-    GraspConfig,
-    StabilityGate,
-    build_grasp_plan,
-    pixel_to_arm_base_3d,
-    resolve_target_grasp_z,
-    select_grasp_candidate,
-)
+import cv2  # noqa: E402
 from eye_in_hand_kinematics import (  # noqa: E402
     CameraIntrinsics,
     EyeInHandMount,
     pixel_to_base_3d,
     project_base_3d_to_pixel,
 )
+from grasp_core import (  # noqa: E402
+    build_grasp_plan,
+    CameraConfig,
+    DetectionItem,
+    GraspConfig,
+    pixel_to_arm_base_3d,
+    resolve_target_grasp_z,
+    select_grasp_candidate,
+    StabilityGate,
+)
 from grasp_visualizer import (  # noqa: E402
     compute_camera_frustum_corners,
     sample_joint_trajectory_tcp,
 )
+import numpy as np  # noqa: E402
 from sim_target_detector import detect_color_targets, draw_detections  # noqa: E402
 
 
 class EyeInHandGraspTests(unittest.TestCase):
-    """Verify IK, eye-in-hand projection, strict grasp check, 3-object mission, and RViz helpers."""
+    """Verify IK, projection, strict grasp check, mission and RViz helpers."""
 
     def setUp(self) -> None:
         self.geom = ArmGeometry()
@@ -56,7 +55,9 @@ class EyeInHandGraspTests(unittest.TestCase):
         """All 3 objects with individual grasp_z project into FOV and solve full IK."""
         objects = {
             'grasp_red_can': (0.26, 0.00, resolve_target_grasp_z('grasp_red_can', 0.046)),
-            'grasp_green_bottle': (0.24, -0.095, resolve_target_grasp_z('grasp_green_bottle', 0.046)),
+            'grasp_green_bottle': (
+                0.24, -0.095, resolve_target_grasp_z('grasp_green_bottle', 0.046)
+            ),
             'grasp_orange_ball': (0.23, 0.095, resolve_target_grasp_z('grasp_orange_ball', 0.046)),
         }
         q_look = self.cfg.look_floor_joints
@@ -154,7 +155,7 @@ class EyeInHandGraspTests(unittest.TestCase):
         self.assertIsNone(select_grasp_candidate(dets, classes, exclude_labels=picked))
 
     def test_rviz_frustum_and_trajectory_sampling(self) -> None:
-        """Camera frustum projects 4 ground corners and trajectory sampler generates smooth path."""
+        """Frustum corners and sampled trajectory are both usable in RViz."""
         p_cam, corners = compute_camera_frustum_corners(
             self.cfg.look_floor_joints, 0.046, self.intr, self.geom, self.mount
         )
@@ -165,7 +166,12 @@ class EyeInHandGraspTests(unittest.TestCase):
         self.assertIsNotNone(plan)
         assert plan is not None
         pts = sample_joint_trajectory_tcp(
-            [self.cfg.look_floor_joints, plan.pre_grasp_joints, plan.grasp_joints, plan.drop_joints],
+            [
+                self.cfg.look_floor_joints,
+                plan.pre_grasp_joints,
+                plan.grasp_joints,
+                plan.drop_joints,
+            ],
             self.geom,
             steps_per_segment=10,
         )
@@ -209,7 +215,7 @@ class EyeInHandGraspTests(unittest.TestCase):
         self.assertEqual(vis.shape, img.shape)
 
     def test_stability_gate(self) -> None:
-        """StabilityGate locks only after N consistent frames."""
+        """Gate locks only after N consistent frames."""
         gate = StabilityGate(required_frames=3, max_pixel_jump=20.0)
         det = DetectionItem('grasp_red_can', 'bottle', 0.88, 320.0, 240.0, 50.0, 70.0)
         self.assertEqual(gate.update(det), (False, 1))

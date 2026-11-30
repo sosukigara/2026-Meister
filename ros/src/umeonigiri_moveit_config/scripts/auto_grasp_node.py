@@ -338,7 +338,10 @@ def _run_ros_node() -> None:
                 if gi < len(msg.position):
                     g_pos = float(msg.position[gi])
 
-            tx, ty, tz, _ = forward_kinematics_4dof(joints, self.arm_geom)  # type: ignore[arg-type]
+            tcp = forward_kinematics_4dof(
+                joints, self.arm_geom
+            )  # type: ignore[arg-type]
+            tx, ty, tz, _ = tcp
             with self._lock:
                 self._current_joints = joints  # type: ignore[assignment]
                 self._gripper_pos_m = g_pos
@@ -447,7 +450,11 @@ def _run_ros_node() -> None:
                     'picked_count': len(picked),
                     'mission_total': self.grasp_cfg.mission_target_count,
                     'picked': picked,
-                    'tcp_mm': [round(tx * 1000.0, 1), round(ty * 1000.0, 1), round(tz * 1000.0, 1)],
+                    'tcp_mm': [
+                        round(tx * 1000.0, 1),
+                        round(ty * 1000.0, 1),
+                        round(tz * 1000.0, 1),
+                    ],
                     'align_err_mm': align_mm,
                     'last_grasp': grasp_summary,
                 }
@@ -802,7 +809,8 @@ def _run_ros_node() -> None:
                 self.target_pub.publish(target_msg)
 
                 self.get_logger().info(
-                    f'Picking [{len(self._picked_models) + 1}/{self.grasp_cfg.mission_target_count}] '
+                    f'Picking [{len(self._picked_models) + 1}/'
+                    f'{self.grasp_cfg.mission_target_count}] '
                     f'{label} at ({target_xyz[0]:.3f}, {target_xyz[1]:.3f}, {target_xyz[2]:.3f})'
                 )
                 self._set_state('PRE_GRASP')

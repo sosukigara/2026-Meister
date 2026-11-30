@@ -543,7 +543,10 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 'detector',
                 default_value='auto',
-                description='Target detector: auto (hybrid in sim, yolo in real), hybrid, yolo, or color.',
+                description=(
+                    'Target detector: auto (hybrid in sim, yolo in real), '
+                    'hybrid, yolo, or color.'
+                ),
             ),
             DeclareLaunchArgument(
                 'gz_gui',
