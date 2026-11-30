@@ -234,15 +234,12 @@ def _run_ros_node() -> None:
                     [
                         'grasp_red_can',
                         'grasp_green_bottle',
-                        'grasp_orange_ball',
+                        'grasp_orange_box',
                         'bottle',
                         'cup',
                         'book',
                         'cell phone',
                         'remote',
-                        'sports ball',
-                        'apple',
-                        'orange',
                     ],
                 ).value
             )

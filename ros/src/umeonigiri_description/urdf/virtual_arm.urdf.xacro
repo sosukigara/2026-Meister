@@ -551,10 +551,10 @@
       <plugin filename="gz-sim-detachable-joint-system"
               name="gz::sim::systems::DetachableJoint">
         <parent_link>virtual_arm_wrist_link</parent_link>
-        <child_model>grasp_orange_ball</child_model>
+        <child_model>grasp_orange_box</child_model>
         <child_link>body</child_link>
-        <attach_topic>/gz/arm/attach/grasp_orange_ball</attach_topic>
-        <detach_topic>/gz/arm/detach/grasp_orange_ball</detach_topic>
+        <attach_topic>/gz/arm/attach/grasp_orange_box</attach_topic>
+        <detach_topic>/gz/arm/detach/grasp_orange_box</detach_topic>
         <suppress_child_warning>true</suppress_child_warning>
       </plugin>
     </gazebo>
