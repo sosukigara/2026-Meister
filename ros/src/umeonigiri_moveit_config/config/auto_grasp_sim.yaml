@@ -6,6 +6,8 @@ auto_grasp_node:
     use_sim_time: true
     auto_start: true
     init_look_floor: true
+    # Sim geometry is defined by the URDF/world, not measured hardware.
+    geometry_verified: true
     detection_topic: "/detections"
     base_frame: "virtual_arm_base_link"
     arm_group_name: "virtual_arm"
@@ -22,6 +24,7 @@ auto_grasp_node:
     eye_in_hand: true
     image_width: 640
     image_height: 480
+    camera_rate_hz: 20
     horizontal_fov_rad: 1.047
     camera_wrist_xyz: [-0.045, 0.0, 0.030]
     camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
