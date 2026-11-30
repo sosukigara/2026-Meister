@@ -395,17 +395,30 @@ def _run_ros_node() -> None:
 
             settle_deadline = self._now_sec() + self.settle_timeout_sec
             final_target = positions[-1]
+            target_tcp = forward_kinematics_4dof(
+                tuple(final_target), self.arm_geom
+            )[:3]  # type: ignore[arg-type]
             converged = False
             last_errs: Dict[str, float] = {}
             while self._now_sec() < settle_deadline:
                 with self._lock:
-                    last_errs = {
-                        j: self._gz_pos[j] - target
-                        for j, target in zip(ARM_JOINTS, final_target)
-                    }
-                if max(abs(e) for e in last_errs.values()) < self.settle_tol_rad:
+                    cur_q = tuple(self._gz_pos[j] for j in ARM_JOINTS)
+                    cur_vel = max(abs(self._gz_vel[j]) for j in ARM_JOINTS)
+                last_errs = {
+                    j: q - target
+                    for j, q, target in zip(ARM_JOINTS, cur_q, final_target)
+                }
+                max_err = max(abs(e) for e in last_errs.values())
+                if max_err < self.settle_tol_rad:
                     converged = True
                     break
+                if max_err < 0.025 and cur_vel < 0.03:
+                    cur_tcp = forward_kinematics_4dof(
+                        cur_q, self.arm_geom
+                    )[:3]  # type: ignore[arg-type]
+                    if math.dist(cur_tcp, target_tcp) < 0.0025:
+                        converged = True
+                        break
                 time.sleep(0.01)
 
             if not converged:

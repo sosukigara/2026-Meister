@@ -169,25 +169,38 @@ def _build_vision_actions(
                 )
             )
     else:
-        actions.append(
-            Node(
-                package='umeonigiri_vision',
-                executable='detection_node',
-                name='umeonigiri_vision',
-                output='screen',
-                remappings=yolo_remaps,
-                parameters=[
-                    {
-                        'image_topic': '/arm_camera/image_raw',
-                        'conf_threshold': 0.35,
-                        'iou_threshold': 0.45,
-                        'rate': 15.0,
-                        'inference_threads': 2,
-                        'use_sim_time': use_sim_time,
-                    }
-                ],
-            )
+        onnx_candidates = (
+            os.environ.get('MEISTER_VISION_MODEL', ''),
+            os.path.join(vision_share, 'models', 'yolov8n.onnx'),
         )
+        has_onnx = any(p and os.path.isfile(p) for p in onnx_candidates)
+        if has_onnx or detector == 'yolo':
+            actions.append(
+                Node(
+                    package='umeonigiri_vision',
+                    executable='detection_node',
+                    name='umeonigiri_vision',
+                    output='screen',
+                    remappings=yolo_remaps,
+                    parameters=[
+                        {
+                            'image_topic': '/arm_camera/image_raw',
+                            'conf_threshold': 0.35,
+                            'iou_threshold': 0.45,
+                            'rate': 15.0,
+                            'inference_threads': 2,
+                            'use_sim_time': use_sim_time,
+                        }
+                    ],
+                )
+            )
+        else:
+            actions.append(
+                LogInfo(
+                    msg='[auto_grasp] yolov8n.onnx not found; '
+                    'using color segmentation in hybrid sim mode.'
+                )
+            )
 
     if detector == 'hybrid':
         actions.append(
