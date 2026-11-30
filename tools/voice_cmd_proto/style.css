@@ -97,26 +97,12 @@ body {
 
 .header-copy { max-width: 640px; }
 
-.eyebrow {
-  margin: 0 0 var(--s3);
-  font-size: var(--fs-label);
-  color: var(--ink-3);
-}
-
 h1 {
   margin: 0;
   font-size: 28px;
   line-height: 1.25;
   font-weight: 500;
   letter-spacing: -0.01em;
-}
-
-.lede {
-  margin: var(--s3) 0 0;
-  max-width: 560px;
-  font-size: var(--fs-lead);
-  line-height: 1.7;
-  color: var(--ink-2);
 }
 
 .header-status {
