@@ -33,7 +33,9 @@ async function ensureTransformersLoaded() {
   env.allowLocalModels = true;
   // Avoid stale Cache API errors when switching local offline model directories.
   env.useBrowserCache = false;
-  env.localModelPath = new URL('../assets/models/', import.meta.url).href;
+  // 完全 URL にすると transformers.js がローカル存在チェックを飛ばし、
+  // allowRemoteModels=false のまま tokenizer / processor が null になる。
+  env.localModelPath = new URL('../assets/models/', import.meta.url).pathname;
 
   const ortBase = new URL('../assets/ort/', import.meta.url).href;
   env.backends.onnx.wasm.wasmPaths = {
