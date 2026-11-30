@@ -1,4 +1,6 @@
-// High-speed C++17 OpenCV coarse-to-fine HSV + YOLO-hybrid target detector node.
+// High-speed C++17 color-agnostic visual landmark & YOLO sub-pixel refinement node.
+// Zero HSV / color thresholding: uses YOLO detections refined to sub-pixel grayscale
+// centroids, with an optional grayscale structural landmark fallback when no YOLO stream runs.
 
 #include <algorithm>
 #include <chrono>
@@ -20,7 +22,7 @@
 #include "vision_msgs/msg/detection2_d_array.hpp"
 #include "vision_msgs/msg/object_hypothesis_with_pose.hpp"
 
-#include "umeonigiri_moveit_config/color_detector.hpp"
+#include "umeonigiri_moveit_config/visual_landmark_detector.hpp"
 
 namespace
 {
@@ -30,14 +32,15 @@ public:
   SimTargetDetectorNode()
   : Node("sim_target_detector")
   {
-    mode_ = this->declare_parameter<std::string>("detector_mode", "hybrid");
+    // Supported modes: "yolo" (YOLO + sub-pixel refinement), "vision" (grayscale structural
+    // landmarks, no color), or "yolo_or_vision" (YOLO preferred, structural fallback if stale).
+    mode_ = this->declare_parameter<std::string>("detector_mode", "yolo_or_vision");
     const auto image_topic =
       this->declare_parameter<std::string>("image_topic", "/arm_camera/image_raw");
     const auto yolo_topic =
       this->declare_parameter<std::string>("yolo_topic", "/yolo/detections");
-    min_area_px_ = this->declare_parameter<double>("min_area_px", 250.0);
-    max_area_ratio_ = this->declare_parameter<double>("max_area_ratio", 0.35);
-    downsample_ = this->declare_parameter<int>("downsample", 2);
+    min_area_px_ = this->declare_parameter<double>("min_area_px", 350.0);
+    max_area_ratio_ = this->declare_parameter<double>("max_area_ratio", 0.25);
     yolo_stale_sec_ = this->declare_parameter<double>("yolo_stale_sec", 0.45);
     publish_hud_ = this->declare_parameter<bool>("publish_hud", true);
     compressed_hud_rate_hz_ = this->declare_parameter<double>("compressed_hud_rate_hz", 2.0);
@@ -54,7 +57,7 @@ public:
         img_qos,
       [this](const sensor_msgs::msg::Image::SharedPtr msg) {on_image(*msg);});
 
-    if (mode_ == "hybrid") {
+    if (mode_ != "vision") {
       yolo_sub_ = this->create_subscription<vision_msgs::msg::Detection2DArray>(
           yolo_topic,
           10,
@@ -86,11 +89,10 @@ public:
     last_compressed_hud_tp_ = last_frame_tp_;
     RCLCPP_INFO(
         this->get_logger(),
-        "C++ sim_target_detector ready (mode=%s, image=%s, downsample=%d, compressed_hud=%.1f Hz)",
+        "C++ visual_landmark detector ready (mode=%s, no-color, image=%s, yolo=%s)",
         mode_.c_str(),
         image_topic.c_str(),
-        downsample_,
-        compressed_hud_rate_hz_);
+        yolo_topic.c_str());
   }
 
 private:
@@ -120,6 +122,11 @@ private:
       cv::cvtColor(rgba, bgr_out, cv::COLOR_RGBA2BGR);
       return true;
     }
+    if (msg.encoding == "mono8") {
+      cv::Mat mono(h, w, CV_8UC1, const_cast<uint8_t *>(msg.data.data()), msg.step);
+      cv::cvtColor(mono, bgr_out, cv::COLOR_GRAY2BGR);
+      return true;
+    }
     return false;
   }
 
@@ -137,63 +144,69 @@ private:
       fps_ema_ = 0.85 * fps_ema_ + 0.15 * (1.0 / dt);
     }
 
-    const auto color_dets = detector_.detect(bgr, min_area_px_, max_area_ratio_, downsample_);
-
-    vision_msgs::msg::Detection2DArray out;
-    out.header = msg.header;
-
-    std::vector<umeonigiri_grasp::ColorDetection> hud_dets = color_dets;
-    bool used_yolo = false;
+    vision_msgs::msg::Detection2DArray yolo_copy;
+    bool yolo_fresh = false;
     std::string state_copy;
     std::string target_copy;
     {
       std::lock_guard<std::mutex> lk(mtx_);
       state_copy = grasp_state_;
       target_copy = active_target_;
-      if (mode_ == "hybrid" && has_yolo_ && !latest_yolo_.detections.empty()) {
+      if (has_yolo_) {
         const double age = std::chrono::duration<double>(now_tp - latest_yolo_time_).count();
         if (age <= yolo_stale_sec_) {
-          // Prefer color-labeled sim detections when available; merge non-overlapping YOLO hits.
-          used_yolo = true;
-          for (const auto & ydet : latest_yolo_.detections) {
-            bool overlaps = false;
-            for (const auto & cd : color_dets) {
-              const double dx = std::abs(ydet.bbox.center.position.x - cd.cx);
-              const double dy = std::abs(ydet.bbox.center.position.y - cd.cy);
-              if (dx < 0.5 * cd.width && dy < 0.5 * cd.height) {
-                overlaps = true;
-                break;
-              }
-            }
-            if (!overlaps) {
-              out.detections.push_back(ydet);
-            }
-          }
+          yolo_copy = latest_yolo_;
+          yolo_fresh = true;
         }
       }
     }
 
-    for (const auto & d : color_dets) {
+    std::vector<umeonigiri_grasp::VisualLandmark> landmarks;
+    std::string active_mode_tag = "YOLO+SUBPIXEL";
+
+    if (mode_ != "vision" && yolo_fresh && !yolo_copy.detections.empty()) {
+      landmarks.reserve(yolo_copy.detections.size());
+      for (const auto & ydet : yolo_copy.detections) {
+        if (ydet.results.empty()) {continue;}
+        const auto & hyp = ydet.results[0].hypothesis;
+        const std::string lbl = ydet.id.empty() ? hyp.class_id : ydet.id;
+        landmarks.push_back(detector_.refine_yolo_box(
+            bgr,
+            lbl,
+            hyp.class_id,
+            hyp.score,
+            ydet.bbox.center.position.x,
+            ydet.bbox.center.position.y,
+            ydet.bbox.size_x,
+            ydet.bbox.size_y));
+      }
+    } else if (mode_ == "vision" || mode_ == "yolo_or_vision") {
+      // Pure grayscale/structural visual landmark detection (zero HSV color thresholds).
+      landmarks = detector_.detect_structural_landmarks(bgr, min_area_px_, max_area_ratio_);
+      active_mode_tag = "VISION-STRUCT";
+    }
+
+    vision_msgs::msg::Detection2DArray out;
+    out.header = msg.header;
+    out.detections.reserve(landmarks.size());
+    for (const auto & lm : landmarks) {
       vision_msgs::msg::Detection2D det;
       det.header = msg.header;
-      det.id = d.label;
-      det.bbox.center.position.x = d.cx;
-      det.bbox.center.position.y = d.cy;
-      det.bbox.size_x = d.width;
-      det.bbox.size_y = d.height;
+      det.id = lm.label;
+      det.bbox.center.position.x = lm.cx;
+      det.bbox.center.position.y = lm.cy;
+      det.bbox.size_x = lm.width;
+      det.bbox.size_y = lm.height;
       vision_msgs::msg::ObjectHypothesisWithPose hyp;
-      hyp.hypothesis.class_id = d.class_id;
-      hyp.hypothesis.score = d.score;
+      hyp.hypothesis.class_id = lm.class_id;
+      hyp.hypothesis.score = lm.score;
       det.results.push_back(hyp);
       out.detections.push_back(std::move(det));
     }
-
     det_pub_->publish(out);
 
     const bool want_raw_hud = publish_hud_ && hud_pub_->get_subscription_count() > 0;
     bool want_compressed_hud = false;
-    // Publish a throttled JPEG HUD stream for lightweight rosbag diagnostics without
-    // incurring encoding overhead when no recorder/viewer subscribes.
     if (publish_hud_ && compressed_hud_rate_hz_ > 0.0 &&
       compressed_hud_pub_->get_subscription_count() > 0)
     {
@@ -207,8 +220,8 @@ private:
     if (want_raw_hud || want_compressed_hud) {
       detector_.draw_hud(
           bgr,
-          hud_dets,
-          used_yolo ? "HYBRID(YOLO+HSV)" : "HSV-FINE",
+          landmarks,
+          active_mode_tag,
           state_copy,
           target_copy,
           fps_ema_);
@@ -248,11 +261,10 @@ private:
     }
   }
 
-  umeonigiri_grasp::FastColorDetector detector_;
+  umeonigiri_grasp::VisualLandmarkDetector detector_;
   std::string mode_;
-  double min_area_px_ = 250.0;
-  double max_area_ratio_ = 0.35;
-  int downsample_ = 2;
+  double min_area_px_ = 350.0;
+  double max_area_ratio_ = 0.25;
   double yolo_stale_sec_ = 0.45;
   bool publish_hud_ = true;
   double compressed_hud_rate_hz_ = 2.0;

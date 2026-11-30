@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # One-shot launcher for the articulated eye-in-hand arm grasp simulation in Gazebo Harmonic.
-# Usage: ./launch_arm_gasp.sh [--world grasp] [--detector auto|hybrid|color|yolo] [--no-gz-gui] [--no-rviz] [--no-bag] [--bag-dir <dir>] [-- <extra ros2 args>]
+# Usage: ./launch_arm_gasp.sh [--world grasp] [--detector yolo|yolo_strict|vision|auto] [--no-gz-gui] [--no-rviz] [--no-bag] [--bag-dir <dir>] [-- <extra ros2 args>]
 set -eo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 WORLD=grasp
-DETECTOR=hybrid
+DETECTOR=yolo
 GZ_GUI=true
 USE_RVIZ=true
 RECORD_BAG=true
@@ -14,7 +14,7 @@ EXTRA=()
 ORIG_ARGS=("$@")
 
 usage() {
-    echo "Usage: $0 [--world grasp] [--detector auto|hybrid|color|yolo] [--no-gz-gui] [--no-rviz] [--no-bag] [--bag-dir <dir>] [-- <extra ros2 args>]"
+    echo "Usage: $0 [--world grasp] [--detector yolo|yolo_strict|vision|auto] [--no-gz-gui] [--no-rviz] [--no-bag] [--bag-dir <dir>] [-- <extra ros2 args>]"
 }
 
 while [ $# -gt 0 ]; do
@@ -61,15 +61,15 @@ while [ $# -gt 0 ]; do
 done
 
 case "$WORLD" in
-    # Only the grasp world has the colour-coded workbench targets; the other
-    # launch worlds would silently run a mission with nothing to pick.
+    # Only the grasp world has the workbench targets; the other launch worlds
+    # would silently run a mission with nothing to pick.
     grasp) ;;
     *) echo "Invalid world: $WORLD (expected grasp workbench world)" >&2; exit 1 ;;
 esac
 
 case "$DETECTOR" in
-    hybrid|color|yolo|auto) ;;
-    *) echo "Invalid detector: $DETECTOR (expected hybrid, color, yolo, or auto)" >&2; exit 1 ;;
+    yolo|yolo_strict|vision|auto) ;;
+    *) echo "Invalid detector: $DETECTOR (expected yolo, yolo_strict, vision, or auto)" >&2; exit 1 ;;
 esac
 
 if [ ! -f "$SCRIPT_DIR/ros/install/setup.bash" ]; then
@@ -161,8 +161,6 @@ cleanup() {
     if [ "$RECORD_BAG" = "true" ]; then
         echo "=== 終了処理: rosbag を停止します ==="
     fi
-    # Background jobs inherit SIGINT as ignored from the non-interactive shell; both
-    # ros2 launch and rosbag2 handle SIGTERM and flush their state on shutdown.
     stop_pid "${LAUNCH_PID:-}"
     stop_pid "${BAG_PID:-}"
     kill_stale_nodes
@@ -178,21 +176,13 @@ trap cleanup INT TERM EXIT
 kill_stale_nodes
 
 if [ "$RECORD_BAG" = "true" ]; then
-    # Exclude high-bandwidth raw images (keep 2 Hz /detection_image/compressed),
-    # 60 Hz RViz-only visualization streams (reconstructible from /joint_states),
-    # 400+ Hz raw Gazebo joint states (/joint_states already mirrors them at 100 Hz),
-    # redundant full-world Gazebo poses (per-model /gz/model/*/pose is authoritative),
-    # unused MoveIt/RViz internals, and Fast DDS hidden _buf negotiation topics.
     BAG_EXCLUDE_REGEX='(^|/)(image_raw|detection_image)$|^/auto_grasp/(markers|tcp_path|planned_path)$|^/gz/arm/joint_states$|^/gz/world/poses$|^/(monitored_planning_scene|planning_scene|planning_scene_world|attached_collision_object|display_contacts|pipeline_state|trajectory_execution_event|display_planned_path)$|^/rviz_|^/events/|^/(move_action|execute_trajectory|pickup|place)/_action/|/_action/(send_goal|cancel_goal|get_result)/|/_buf(_cpu|/|$)|^/rosbag2_recorder/'
 
     echo "=== rosbag: 分析用トピック + アクション状態 + 圧縮HUD画像を保存 -> $BAG_DIR ==="
-    # --include-hidden-topics captures arm/gripper action feedback & status while
-    # --exclude-regex drops raw images and high-rate redundant streams (~95% smaller).
     ros2 bag record -a -s sqlite3 -o "$BAG_DIR" \
         --include-hidden-topics \
         --exclude-regex "$BAG_EXCLUDE_REGEX" &
     BAG_PID=$!
-    # Subscriptions attach asynchronously; give the recorder time before nodes start publishing.
     sleep 2
     if ! kill -0 "$BAG_PID" 2>/dev/null; then
         echo "ERROR: ros2 bag record failed to start" >&2

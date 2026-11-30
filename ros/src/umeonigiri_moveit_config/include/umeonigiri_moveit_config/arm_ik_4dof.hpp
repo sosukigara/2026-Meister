@@ -53,6 +53,16 @@ inline double wrap_angle_pi(double angle) noexcept
   return std::remainder(angle, 2.0 * kPi);
 }
 
+inline double wrist_pitch_rad(const Joint4 & q) noexcept
+{
+  return wrap_angle_pi(q[1] + q[2] + q[3]);
+}
+
+inline double wrist_pitch_error_rad(const Joint4 & q, double target_pitch_rad = kPi) noexcept
+{
+  return wrap_angle_pi((q[1] + q[2] + q[3]) - target_pitch_rad);
+}
+
 inline FKResult forward_kinematics_4dof(
   const Joint4 & q, const ArmGeometry & geom = ArmGeometry()) noexcept
 {
@@ -177,7 +187,7 @@ inline std::optional<Joint4> solve_ik_4dof(
   const Vec3 & target_xyz,
   const ArmGeometry & geom = ArmGeometry(),
   double preferred_pitch_rad = kPi,
-  double pitch_search_deg = 25.0,
+  double pitch_search_deg = 0.0,
   double pitch_step_deg = 2.5,
   bool elbow_up = true,
   const std::optional<Joint4> & ref_joints = std::nullopt) noexcept
@@ -197,12 +207,16 @@ inline std::optional<Joint4> solve_ik_4dof(
   const double l1_sq_plus_l2_sq = geom.l1 * geom.l1 + geom.l2 * geom.l2;
   const double inv_2l1l2 = 1.0 / denom;
 
-  // Fast path: exact preferred pitch.
+  // Fast path: exact preferred pitch (strict vertical when preferred_pitch_rad == kPi).
   if (auto exact = detail::solve_ik_for_pitch_precomputed(
           r_total, j1, tz_minus_z0, preferred_pitch_rad, geom,
           l1_sq_plus_l2_sq, inv_2l1l2, elbow_up, ref_joints))
   {
     return exact;
+  }
+
+  if (pitch_search_deg <= 1e-6) {
+    return std::nullopt;
   }
 
   const double step_rad = std::max(0.5, pitch_step_deg) * (kPi / 180.0);
@@ -275,7 +289,7 @@ inline std::vector<TrajectoryPoint4> build_quintic_joint_trajectory(
   double vel_scale = 0.80,
   double acc_scale = 0.75,
   double min_duration_sec = 0.28,
-  int num_steps = 24)
+  int num_steps = 32)
 {
   vel_scale = std::clamp(vel_scale, 0.05, 1.0);
   acc_scale = std::clamp(acc_scale, 0.05, 1.0);
@@ -323,8 +337,9 @@ inline std::vector<TrajectoryPoint4> build_quintic_joint_trajectory(
   return pts;
 }
 
-// Exact analytical 4-DOF Cartesian-linear trajectory with strictly vertical pitch,
-// full 2nd-order velocity & acceleration feedforward, and per-segment dynamic limit enforcement.
+// Exact analytical 4-DOF Cartesian-linear trajectory with strict wrist pitch locking
+// (0 deg tolerance when strict_pitch=true), 2nd-order velocity & acceleration feedforward,
+// and per-segment dynamic limit enforcement.
 inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_trajectory(
   const Joint4 & start_q,
   const Vec3 & goal_xyz,
@@ -334,7 +349,9 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
   double vel_scale = 0.65,
   double acc_scale = 0.55,
   double min_duration_sec = 0.35,
-  int num_steps = 24)
+  int num_steps = 64,
+  bool strict_pitch = true,
+  double pitch_search_deg = 0.0)
 {
   const FKResult start_fk = forward_kinematics_4dof(start_q, geom);
   const Vec3 start_xyz{start_fk.x, start_fk.y, start_fk.z};
@@ -346,12 +363,13 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
   const double dz_all = goal_xyz[2] - start_xyz[2];
   const double cart_dist = std::sqrt(dx_all * dx_all + dy_all * dy_all + dz_all * dz_all);
 
-  const int steps = std::max(4, num_steps);
+  const int steps = std::max(8, num_steps);
   const double inv_steps = 1.0 / static_cast<double>(steps);
   std::vector<Joint4> waypoints;
   waypoints.reserve(static_cast<size_t>(steps) + 1);
   waypoints.push_back(start_q);
 
+  const double eff_pitch_search = strict_pitch ? 0.0 : std::max(0.0, pitch_search_deg);
   Joint4 prev_q = start_q;
   double max_joint_step[4] = {0.0, 0.0, 0.0, 0.0};
   for (int k = 1; k <= steps; ++k) {
@@ -365,9 +383,16 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
       start_xyz[1] + s * dy_all,
       start_xyz[2] + s * dz_all,
     };
-    const double pitch = start_pitch + s * dpitch;
-    auto sol = solve_ik_4dof(p, geom, pitch, 15.0, 2.5, true, prev_q);
+    // When strict_pitch is enabled and start_q is already near goal_pitch_rad, lock
+    // every waypoint strictly at goal_pitch_rad; otherwise smoothly settle pitch to goal.
+    const double pitch = (strict_pitch && std::abs(dpitch) < 0.015) ?
+      goal_pitch_rad :
+      (start_pitch + s * dpitch);
+    auto sol = solve_ik_4dof(p, geom, pitch, eff_pitch_search, 2.5, true, prev_q);
     if (!sol.has_value()) {
+      return std::nullopt;
+    }
+    if (strict_pitch && std::abs(wrist_pitch_error_rad(*sol, pitch)) > 1e-5) {
       return std::nullopt;
     }
     for (int i = 0; i < 4; ++i) {
