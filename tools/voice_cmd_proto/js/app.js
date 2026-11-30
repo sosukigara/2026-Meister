@@ -23,8 +23,6 @@ const el = {
   manualForm: document.getElementById('manual-form'),
   manualInput: document.getElementById('manual-input'),
   presetContainer: document.getElementById('preset-buttons'),
-  historyList: document.getElementById('history-list'),
-  clearHistoryBtn: document.getElementById('clear-history-btn'),
   detailFinalMs: document.getElementById('detail-final-ms'),
   detailPartialMs: document.getElementById('detail-partial-ms'),
   detailRequest: document.getElementById('detail-request'),
@@ -54,7 +52,6 @@ const metrics = {
 let emptyReadout = null;
 
 const historyItems = [];
-const SOURCE_LABELS = Object.freeze({ voice: '音声', text: 'テキスト' });
 let lastJsonString = '';
 let pttActive = false;
 
@@ -156,53 +153,11 @@ function handleUtterance(rawText, source, timing = {}) {
   el.intentBadge.dataset.intent = result.intent;
   el.copyBtn.disabled = false;
 
-  historyItems.unshift({
-    source,
-    time: new Date().toLocaleTimeString('ja-JP', { hour12: false }),
-    result,
-    ...measured,
-  });
+  historyItems.unshift({ source, result, ...measured });
   if (historyItems.length > CONFIG.maxHistoryItems) {
     historyItems.pop();
   }
-  renderHistory();
   renderDetail();
-}
-
-function renderHistory() {
-  el.historyList.innerHTML = '';
-  if (historyItems.length === 0) {
-    const empty = document.createElement('li');
-    empty.className = 'history-empty';
-    empty.textContent = '履歴はまだありません';
-    el.historyList.appendChild(empty);
-    return;
-  }
-
-  for (const item of historyItems) {
-    const li = document.createElement('li');
-    li.className = 'history-item';
-
-    const meta = document.createElement('div');
-    meta.className = 'history-meta';
-    const badge = document.createElement('span');
-    badge.className = 'intent-pill';
-    badge.dataset.intent = item.result.intent;
-    badge.textContent = item.result.intent.toUpperCase();
-    const info = document.createElement('span');
-    info.textContent = `${item.time} [${SOURCE_LABELS[item.source] || item.source}] ${item.result.raw_text}`;
-    const metric = document.createElement('span');
-    metric.className = 'history-metric';
-    metric.textContent = `${formatMs(item.elapsedMs)} · ${formatPercent(item.result.confidence * 100)}`;
-    meta.append(badge, info, metric);
-
-    const summary = document.createElement('code');
-    summary.className = 'history-json';
-    summary.textContent = JSON.stringify(item.result.command);
-
-    li.append(meta, summary);
-    el.historyList.appendChild(li);
-  }
 }
 
 async function beginPtt() {
@@ -317,14 +272,6 @@ function bindEvents() {
     }
   });
 
-  el.clearHistoryBtn.addEventListener('click', () => {
-    historyItems.length = 0;
-    emptyReadout = null;
-    Object.assign(metrics, { lastFinalMs: 0, lastPartialMs: 0, lastSamples: 0, requestSeq: 0, peakRms: 0 });
-    renderHistory();
-    renderDetail();
-  });
-
   el.reloadBtn.addEventListener('click', () => initEngine(el.modelSelect.value));
   window.addEventListener('beforeunload', () => engine.dispose());
 }
@@ -371,6 +318,5 @@ function renderDetail() {
 }
 
 bindEvents();
-renderHistory();
 renderDetail();
 initEngine();
