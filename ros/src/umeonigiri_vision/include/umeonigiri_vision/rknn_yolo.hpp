@@ -1,6 +1,7 @@
 #ifndef MEISTER_VISION__RKNN_YOLO_HPP_
 #define MEISTER_VISION__RKNN_YOLO_HPP_
 
+#include <array>
 #include <atomic>
 #include <memory>
 #include <string>
@@ -47,6 +48,8 @@ private:
     int width = 0;
     float scale = 0.0F;
     int zp = 0;
+    // Precomputed exp(-d * scale) LUT for d = (max_raw - raw) in [0, 255] to eliminate expf() in DFL.
+    std::array<float, 256> exp_diff_lut{};
   };
 
   bool Load(const std::string & model_path, int core_mask);
@@ -66,6 +69,8 @@ private:
   int input_size_ = 640;
   int n_output_ = 0;
   int branch_stride_ = 3;  // 3 for 9-output Rockchip zoo models, 2 for standard 6-output
+  int last_pad_src_w_ = -1;
+  int last_pad_src_h_ = -1;
   std::vector<OutputTensor> outputs_;
   std::vector<int8_t> input_buffer_;
   std::atomic<double> last_infer_ms_{0.0};

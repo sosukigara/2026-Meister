@@ -15,6 +15,7 @@ struct TrackerConfig
   float alpha = 0.65F;              // Alpha-beta position/size gain
   float beta = 0.25F;               // Alpha-beta velocity gain
   float high_score_thres = 0.40F;   // Stage-1 high-confidence threshold (ByteTrack)
+  float missed_vel_damping = 0.80F; // Velocity decay per missed frame to prevent occlusion runaway
 };
 
 struct TrackInputBox
@@ -40,7 +41,7 @@ struct TrackedBox
   int missed = 0;
 };
 
-// Lightweight ByteTrack-style multi-object tracker with alpha-beta smoothing.
+// ByteTrack-style multi-object tracker with global best-pair IoU matching and damped velocity prediction.
 class MultiObjectTracker
 {
 public:
@@ -56,6 +57,10 @@ public:
   std::vector<TrackedBox> Update(const std::vector<TrackInputBox> & detections)
   {
     for (auto & tr : tracks_) {
+      if (tr.missed > 0) {
+        tr.vx *= cfg_.missed_vel_damping;
+        tr.vy *= cfg_.missed_vel_damping;
+      }
       tr.x0 += tr.vx;
       tr.x1 += tr.vx;
       tr.y0 += tr.vy;
@@ -64,17 +69,19 @@ public:
       tr.matched_this_frame = false;
     }
 
-    std::vector<uint8_t> det_used(detections.size(), 0);
+    det_used_.assign(detections.size(), 0);
 
-    MatchStage(detections, det_used, /*high_only=*/ true);
-    MatchStage(detections, det_used, /*high_only=*/ false);
+    MatchStage(detections, /*high_only=*/ true);
+    MatchStage(detections, /*high_only=*/ false);
 
     for (size_t i = 0; i < detections.size(); ++i) {
-      if (det_used[i]) {
+      if (det_used_[i]) {
         continue;
       }
       const auto & d = detections[i];
+      // ByteTrack: low-score detections recover existing tracks only; do not spawn noisy new tracks.
       if (d.score < cfg_.high_score_thres && cfg_.min_hits > 1) {
+        continue;
       }
       TrackState tr{};
       tr.id = next_id_++;
@@ -156,13 +163,20 @@ private:
     bool matched_this_frame = false;
   };
 
+  struct MatchPair
+  {
+    size_t det_idx = 0;
+    size_t track_idx = 0;
+    float iou = 0.0F;
+  };
+
   void MatchStage(
     const std::vector<TrackInputBox> & detections,
-    std::vector<uint8_t> & det_used,
     bool high_only)
   {
+    pairs_.clear();
     for (size_t di = 0; di < detections.size(); ++di) {
-      if (det_used[di]) {
+      if (det_used_[di]) {
         continue;
       }
       const auto & d = detections[di];
@@ -173,46 +187,63 @@ private:
         continue;
       }
 
-      int best_ti = -1;
-      float best_iou = cfg_.iou_threshold;
       for (size_t ti = 0; ti < tracks_.size(); ++ti) {
         const auto & tr = tracks_[ti];
         if (tr.matched_this_frame || tr.class_id != d.class_id) {
           continue;
         }
         const float iou = ComputeIoU(tr.x0, tr.y0, tr.x1, tr.y1, d.x0, d.y0, d.x1, d.y1);
-        if (iou >= best_iou) {
-          best_iou = iou;
-          best_ti = static_cast<int>(ti);
+        if (iou >= cfg_.iou_threshold) {
+          pairs_.push_back(MatchPair{di, ti, iou});
         }
       }
+    }
 
-      if (best_ti >= 0) {
-        auto & tr = tracks_[static_cast<size_t>(best_ti)];
-        const float pred_cx = 0.5F * (tr.x0 + tr.x1);
-        const float pred_cy = 0.5F * (tr.y0 + tr.y1);
-        const float meas_cx = 0.5F * (d.x0 + d.x1);
-        const float meas_cy = 0.5F * (d.y0 + d.y1);
+    if (pairs_.empty()) {
+      return;
+    }
 
-        tr.vx = (1.0F - cfg_.beta) * tr.vx + cfg_.beta * (meas_cx - pred_cx);
-        tr.vy = (1.0F - cfg_.beta) * tr.vy + cfg_.beta * (meas_cy - pred_cy);
+    // Assign highest-IoU pairs first to avoid detection-order ID swaps on crossing objects.
+    std::sort(
+      pairs_.begin(), pairs_.end(),
+      [](const MatchPair & a, const MatchPair & b) {return a.iou > b.iou;});
 
-        const float a = cfg_.alpha;
-        tr.x0 = a * d.x0 + (1.0F - a) * tr.x0;
-        tr.y0 = a * d.y0 + (1.0F - a) * tr.y0;
-        tr.x1 = a * d.x1 + (1.0F - a) * tr.x1;
-        tr.y1 = a * d.y1 + (1.0F - a) * tr.y1;
-        tr.score = a * d.score + (1.0F - a) * tr.score;
-        tr.hits += 1;
-        tr.missed = 0;
-        tr.matched_this_frame = true;
-        det_used[di] = 1;
+    const float a = cfg_.alpha;
+    const float one_minus_a = 1.0F - a;
+    const float b = cfg_.beta;
+    const float one_minus_b = 1.0F - b;
+
+    for (const auto & p : pairs_) {
+      if (det_used_[p.det_idx] || tracks_[p.track_idx].matched_this_frame) {
+        continue;
       }
+      const auto & d = detections[p.det_idx];
+      auto & tr = tracks_[p.track_idx];
+
+      const float pred_cx = 0.5F * (tr.x0 + tr.x1);
+      const float pred_cy = 0.5F * (tr.y0 + tr.y1);
+      const float meas_cx = 0.5F * (d.x0 + d.x1);
+      const float meas_cy = 0.5F * (d.y0 + d.y1);
+
+      tr.vx = one_minus_b * tr.vx + b * (meas_cx - pred_cx);
+      tr.vy = one_minus_b * tr.vy + b * (meas_cy - pred_cy);
+
+      tr.x0 = a * d.x0 + one_minus_a * tr.x0;
+      tr.y0 = a * d.y0 + one_minus_a * tr.y0;
+      tr.x1 = a * d.x1 + one_minus_a * tr.x1;
+      tr.y1 = a * d.y1 + one_minus_a * tr.y1;
+      tr.score = a * d.score + one_minus_a * tr.score;
+      tr.hits += 1;
+      tr.missed = 0;
+      tr.matched_this_frame = true;
+      det_used_[p.det_idx] = 1;
     }
   }
 
   TrackerConfig cfg_;
   std::vector<TrackState> tracks_;
+  std::vector<uint8_t> det_used_;
+  std::vector<MatchPair> pairs_;
   uint64_t next_id_ = 1;
 };
 

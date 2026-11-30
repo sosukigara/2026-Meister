@@ -50,11 +50,7 @@ struct TrajectoryPoint4
 
 inline double wrap_angle_pi(double angle) noexcept
 {
-  double a = std::fmod(angle + kPi, 2.0 * kPi);
-  if (a < 0.0) {
-    a += 2.0 * kPi;
-  }
-  return a - kPi;
+  return std::remainder(angle, 2.0 * kPi);
 }
 
 inline FKResult forward_kinematics_4dof(
@@ -74,47 +70,43 @@ inline FKResult forward_kinematics_4dof(
   };
 }
 
-inline std::optional<Joint4> solve_ik_for_pitch(
-  const Vec3 & target_xyz,
-  double pitch_rad,
-  const ArmGeometry & geom = ArmGeometry(),
-  bool elbow_up = true,
-  const std::optional<Joint4> & ref_joints = std::nullopt) noexcept
+namespace detail
 {
-  const double tx = target_xyz[0];
-  const double ty = target_xyz[1];
-  const double tz = target_xyz[2];
-  const double r_total = std::hypot(tx, ty);
-  const double j1 = (r_total < 1e-9) ? 0.0 : std::atan2(ty, tx);
 
-  if (j1 < geom.limits[0].first || j1 > geom.limits[0].second) {
-    return std::nullopt;
-  }
-
+inline std::optional<Joint4> solve_ik_for_pitch_precomputed(
+  double r_total,
+  double j1,
+  double tz_minus_z0,
+  double pitch_rad,
+  const ArmGeometry & geom,
+  double l1_sq_plus_l2_sq,
+  double inv_2l1l2,
+  bool elbow_up,
+  const std::optional<Joint4> & ref_joints) noexcept
+{
   const double rw = r_total - geom.l3 * std::sin(pitch_rad);
-  const double zw = (tz - geom.z0) - geom.l3 * std::cos(pitch_rad);
+  const double zw = tz_minus_z0 - geom.l3 * std::cos(pitch_rad);
   const double d_sq = rw * rw + zw * zw;
-  const double denom = 2.0 * geom.l1 * geom.l2;
-  if (denom <= 1e-12) {
-    return std::nullopt;
-  }
 
-  double cos_j3 = (d_sq - geom.l1 * geom.l1 - geom.l2 * geom.l2) / denom;
+  double cos_j3 = (d_sq - l1_sq_plus_l2_sq) * inv_2l1l2;
   if (cos_j3 < -1.0 - 1e-9 || cos_j3 > 1.0 + 1e-9) {
     return std::nullopt;
   }
   cos_j3 = std::clamp(cos_j3, -1.0, 1.0);
   const double sin_mag = std::sqrt(std::max(0.0, 1.0 - cos_j3 * cos_j3));
+  const double base_angle = std::atan2(rw, zw);
+  const double l1_plus_l2c3 = geom.l1 + geom.l2 * cos_j3;
 
-  const std::array<double, 2> signs = elbow_up ? std::array<double, 2>{1.0, -1.0} :
+  const std::array<double, 2> signs = elbow_up ?
+    std::array<double, 2>{1.0, -1.0} :
   std::array<double, 2>{-1.0, 1.0};
   std::optional<Joint4> best;
   double best_cost = std::numeric_limits<double>::infinity();
 
   for (double sgn : signs) {
-    const double j3 = std::atan2(sgn * sin_mag, cos_j3);
-    const double j2 = std::atan2(rw, zw) - std::atan2(geom.l2 * std::sin(j3),
-                                                      geom.l1 + geom.l2 * cos_j3);
+    const double sin_j3 = sgn * sin_mag;
+    const double j3 = std::atan2(sin_j3, cos_j3);
+    const double j2 = base_angle - std::atan2(geom.l2 * sin_j3, l1_plus_l2c3);
     const double j4 = wrap_angle_pi(pitch_rad - (j2 + j3));
     const Joint4 cand{j1, j2, j3, j4};
 
@@ -129,7 +121,7 @@ inline std::optional<Joint4> solve_ik_for_pitch(
       continue;
     }
 
-    Joint4 clamped{
+    const Joint4 clamped{
       std::clamp(cand[0], geom.limits[0].first, geom.limits[0].second),
       std::clamp(cand[1], geom.limits[1].first, geom.limits[1].second),
       std::clamp(cand[2], geom.limits[2].first, geom.limits[2].second),
@@ -154,6 +146,33 @@ inline std::optional<Joint4> solve_ik_for_pitch(
   return best;
 }
 
+}  // namespace detail
+
+inline std::optional<Joint4> solve_ik_for_pitch(
+  const Vec3 & target_xyz,
+  double pitch_rad,
+  const ArmGeometry & geom = ArmGeometry(),
+  bool elbow_up = true,
+  const std::optional<Joint4> & ref_joints = std::nullopt) noexcept
+{
+  const double tx = target_xyz[0];
+  const double ty = target_xyz[1];
+  const double r_total = std::sqrt(tx * tx + ty * ty);
+  const double j1 = (r_total < 1e-9) ? 0.0 : std::atan2(ty, tx);
+
+  if (j1 < geom.limits[0].first || j1 > geom.limits[0].second) {
+    return std::nullopt;
+  }
+
+  const double denom = 2.0 * geom.l1 * geom.l2;
+  if (denom <= 1e-12) {
+    return std::nullopt;
+  }
+  return detail::solve_ik_for_pitch_precomputed(
+      r_total, j1, target_xyz[2] - geom.z0, pitch_rad, geom,
+      geom.l1 * geom.l1 + geom.l2 * geom.l2, 1.0 / denom, elbow_up, ref_joints);
+}
+
 inline std::optional<Joint4> solve_ik_4dof(
   const Vec3 & target_xyz,
   const ArmGeometry & geom = ArmGeometry(),
@@ -163,22 +182,55 @@ inline std::optional<Joint4> solve_ik_4dof(
   bool elbow_up = true,
   const std::optional<Joint4> & ref_joints = std::nullopt) noexcept
 {
-  // First try the exact preferred pitch (zero-overhead fast path).
-  if (auto exact = solve_ik_for_pitch(target_xyz, preferred_pitch_rad, geom, elbow_up,
-      ref_joints))
+  const double tx = target_xyz[0];
+  const double ty = target_xyz[1];
+  const double r_total = std::sqrt(tx * tx + ty * ty);
+  const double j1 = (r_total < 1e-9) ? 0.0 : std::atan2(ty, tx);
+  if (j1 < geom.limits[0].first || j1 > geom.limits[0].second) {
+    return std::nullopt;
+  }
+  const double denom = 2.0 * geom.l1 * geom.l2;
+  if (denom <= 1e-12) {
+    return std::nullopt;
+  }
+  const double tz_minus_z0 = target_xyz[2] - geom.z0;
+  const double l1_sq_plus_l2_sq = geom.l1 * geom.l1 + geom.l2 * geom.l2;
+  const double inv_2l1l2 = 1.0 / denom;
+
+  // Fast path: exact preferred pitch.
+  if (auto exact = detail::solve_ik_for_pitch_precomputed(
+          r_total, j1, tz_minus_z0, preferred_pitch_rad, geom,
+          l1_sq_plus_l2_sq, inv_2l1l2, elbow_up, ref_joints))
   {
     return exact;
   }
 
-  const double step = std::max(0.5, pitch_step_deg);
-  const int steps = static_cast<int>(std::floor(pitch_search_deg / step));
+  const double step_rad = std::max(0.5, pitch_step_deg) * (kPi / 180.0);
+  const int steps = static_cast<int>(std::floor(pitch_search_deg / std::max(0.5, pitch_step_deg)));
   for (int k = 1; k <= steps; ++k) {
-    const double delta = (static_cast<double>(k) * step) * (kPi / 180.0);
+    const double delta = static_cast<double>(k) * step_rad;
     for (double sign : {1.0, -1.0}) {
-      if (auto sol = solve_ik_for_pitch(
-              target_xyz, preferred_pitch_rad + sign * delta, geom, elbow_up, ref_joints))
+      if (auto sol = detail::solve_ik_for_pitch_precomputed(
+              r_total, j1, tz_minus_z0, preferred_pitch_rad + sign * delta, geom,
+              l1_sq_plus_l2_sq, inv_2l1l2, elbow_up, ref_joints))
       {
-        return sol;
+        // Bisect [delta - step_rad, delta] to find closest feasible pitch within <0.04 deg.
+        double lo = delta - step_rad;
+        double hi = delta;
+        Joint4 best = *sol;
+        for (int b = 0; b < 6; ++b) {
+          const double mid = 0.5 * (lo + hi);
+          if (auto mid_sol = detail::solve_ik_for_pitch_precomputed(
+                  r_total, j1, tz_minus_z0, preferred_pitch_rad + sign * mid, geom,
+                  l1_sq_plus_l2_sq, inv_2l1l2, elbow_up, ref_joints))
+          {
+            best = *mid_sol;
+            hi = mid;
+          } else {
+            lo = mid;
+          }
+        }
+        return best;
       }
     }
   }
@@ -241,18 +293,22 @@ inline std::vector<TrajectoryPoint4> build_quintic_joint_trajectory(
   }
 
   const int steps = std::max(2, num_steps);
+  const double inv_steps = 1.0 / static_cast<double>(steps);
+  const double inv_dur = 1.0 / duration;
+  const double inv_dur_sq = inv_dur * inv_dur;
+
   std::vector<TrajectoryPoint4> pts;
   pts.reserve(static_cast<size_t>(steps) + 1);
   for (int k = 0; k <= steps; ++k) {
-    const double u = static_cast<double>(k) / static_cast<double>(steps);
+    const double u = static_cast<double>(k) * inv_steps;
     const double u2 = u * u;
     const double u3 = u2 * u;
     const double u4 = u3 * u;
     const double u5 = u4 * u;
 
     const double s = 10.0 * u3 - 15.0 * u4 + 6.0 * u5;
-    const double ds = (30.0 * u2 - 60.0 * u3 + 30.0 * u4) / duration;
-    const double dds = (60.0 * u - 180.0 * u2 + 120.0 * u3) / (duration * duration);
+    const double ds = (30.0 * u2 - 60.0 * u3 + 30.0 * u4) * inv_dur;
+    const double dds = (60.0 * u - 180.0 * u2 + 120.0 * u3) * inv_dur_sq;
 
     TrajectoryPoint4 pt;
     pt.time_sec = u * duration;
@@ -267,9 +323,8 @@ inline std::vector<TrajectoryPoint4> build_quintic_joint_trajectory(
   return pts;
 }
 
-// Exact analytical 4-DOF Cartesian-linear trajectory with strictly vertical pitch.
-// Completely replaces MoveIt Pilz LIN (which fails on 4-DOF position_only_ik by
-// freezing virtual_joint4 and tilting the gripper into the target object).
+// Exact analytical 4-DOF Cartesian-linear trajectory with strictly vertical pitch,
+// full 2nd-order velocity & acceleration feedforward, and per-segment dynamic limit enforcement.
 inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_trajectory(
   const Joint4 & start_q,
   const Vec3 & goal_xyz,
@@ -286,12 +341,13 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
   const double start_pitch = start_q[1] + start_q[2] + start_q[3];
   const double dpitch = wrap_angle_pi(goal_pitch_rad - start_pitch);
 
-  const double cart_dist = std::sqrt(
-    (goal_xyz[0] - start_xyz[0]) * (goal_xyz[0] - start_xyz[0]) +
-    (goal_xyz[1] - start_xyz[1]) * (goal_xyz[1] - start_xyz[1]) +
-    (goal_xyz[2] - start_xyz[2]) * (goal_xyz[2] - start_xyz[2]));
+  const double dx_all = goal_xyz[0] - start_xyz[0];
+  const double dy_all = goal_xyz[1] - start_xyz[1];
+  const double dz_all = goal_xyz[2] - start_xyz[2];
+  const double cart_dist = std::sqrt(dx_all * dx_all + dy_all * dy_all + dz_all * dz_all);
 
   const int steps = std::max(4, num_steps);
+  const double inv_steps = 1.0 / static_cast<double>(steps);
   std::vector<Joint4> waypoints;
   waypoints.reserve(static_cast<size_t>(steps) + 1);
   waypoints.push_back(start_q);
@@ -299,15 +355,15 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
   Joint4 prev_q = start_q;
   double max_joint_step[4] = {0.0, 0.0, 0.0, 0.0};
   for (int k = 1; k <= steps; ++k) {
-    const double u = static_cast<double>(k) / static_cast<double>(steps);
+    const double u = static_cast<double>(k) * inv_steps;
     const double u2 = u * u;
     const double u3 = u2 * u;
     const double s = 10.0 * u3 - 15.0 * u3 * u + 6.0 * u3 * u2;
 
     const Vec3 p{
-      start_xyz[0] + s * (goal_xyz[0] - start_xyz[0]),
-      start_xyz[1] + s * (goal_xyz[1] - start_xyz[1]),
-      start_xyz[2] + s * (goal_xyz[2] - start_xyz[2]),
+      start_xyz[0] + s * dx_all,
+      start_xyz[1] + s * dy_all,
+      start_xyz[2] + s * dz_all,
     };
     const double pitch = start_pitch + s * dpitch;
     auto sol = solve_ik_4dof(p, geom, pitch, 15.0, 2.5, true, prev_q);
@@ -325,29 +381,44 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
   acc_scale = std::clamp(acc_scale, 0.05, 1.0);
   double duration = std::max(min_duration_sec,
       1.875 * cart_dist / std::max(0.02, max_cart_vel_mps));
-  for (int i = 0; i < 4; ++i) {
-    const double dq_total = std::abs(waypoints.back()[i] - waypoints.front()[i]);
-    const double dq_eff = std::max(dq_total, max_joint_step[i] * static_cast<double>(steps) * 0.55);
-    if (dq_eff < 1e-9) {
-      continue;
+
+  // Enforce both per-segment velocity and 2nd-order acceleration limits across all joints.
+  double max_d2q[4] = {0.0, 0.0, 0.0, 0.0};
+  for (int k = 1; k < steps; ++k) {
+    const auto & qm = waypoints[static_cast<size_t>(k - 1)];
+    const auto & q0 = waypoints[static_cast<size_t>(k)];
+    const auto & qp = waypoints[static_cast<size_t>(k + 1)];
+    for (int i = 0; i < 4; ++i) {
+      max_d2q[i] = std::max(max_d2q[i], std::abs(qp[i] - 2.0 * q0[i] + qm[i]));
     }
-    const double t_vel = 1.875 * dq_eff / (geom.max_vel[i] * vel_scale);
-    const double t_acc = std::sqrt(5.77350269 * dq_eff / (geom.max_acc[i] * acc_scale));
-    duration = std::max({duration, t_vel, t_acc});
+  }
+  for (int i = 0; i < 4; ++i) {
+    const double lim_v = geom.max_vel[i] * vel_scale;
+    const double lim_a = geom.max_acc[i] * acc_scale;
+    if (max_joint_step[i] > 1e-9) {
+      duration = std::max(duration, max_joint_step[i] * static_cast<double>(steps) / lim_v);
+    }
+    if (max_d2q[i] > 1e-9) {
+      duration = std::max(duration, static_cast<double>(steps) * std::sqrt(max_d2q[i] / lim_a));
+    }
   }
 
   std::vector<TrajectoryPoint4> traj;
   traj.reserve(waypoints.size());
-  const double dt = duration / static_cast<double>(steps);
+  const double dt = duration * inv_steps;
+  const double inv_2dt = 0.5 / dt;
+  const double inv_dt_sq = 1.0 / (dt * dt);
   for (int k = 0; k <= steps; ++k) {
     TrajectoryPoint4 pt;
     pt.time_sec = static_cast<double>(k) * dt;
     pt.positions = waypoints[static_cast<size_t>(k)];
     if (k > 0 && k < steps) {
+      const auto & qm = waypoints[static_cast<size_t>(k - 1)];
+      const auto & q0 = waypoints[static_cast<size_t>(k)];
+      const auto & qp = waypoints[static_cast<size_t>(k + 1)];
       for (int i = 0; i < 4; ++i) {
-        pt.velocities[i] = (waypoints[static_cast<size_t>(k + 1)][i] -
-          waypoints[static_cast<size_t>(k - 1)][i]) /
-          (2.0 * dt);
+        pt.velocities[i] = (qp[i] - qm[i]) * inv_2dt;
+        pt.accelerations[i] = (qp[i] - 2.0 * q0[i] + qm[i]) * inv_dt_sq;
       }
     }
     traj.push_back(pt);

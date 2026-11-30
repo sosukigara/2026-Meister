@@ -36,7 +36,8 @@ public:
   : Node("arm_serial_bridge")
   {
     cb_group_ = this->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
-    rate_hz_ = this->declare_parameter<double>("control_rate_hz", 50.0);
+    // Default 100 Hz matches ESP32 MSTE_CONTROL_HZ for drift-free Hermite tracking.
+    rate_hz_ = this->declare_parameter<double>("control_rate_hz", 100.0);
     const auto centers = this->declare_parameter<std::vector<double>>(
         "servo_center_deg", {90.0, 90.0, 90.0, 90.0});
     const auto signs =
@@ -92,7 +93,8 @@ public:
         std::chrono::milliseconds(16), [this]() {publish_joint_states();}, cb_group_);
 
     RCLCPP_INFO(
-        this->get_logger(), "C++ arm_serial_bridge ready (%.0f Hz -> /cmd_arm_joint)", rate_hz_);
+        this->get_logger(), "C++ arm_serial_bridge ready (%.0f Hz Hermite -> /cmd_arm_joint)",
+        rate_hz_);
   }
 
 private:
@@ -149,8 +151,11 @@ private:
 
     std::vector<double> times_s;
     std::vector<umeonigiri_grasp::Joint4> positions;
+    std::vector<umeonigiri_grasp::Joint4> velocities;
     times_s.reserve(traj.points.size());
     positions.reserve(traj.points.size());
+    velocities.reserve(traj.points.size());
+    bool has_all_vel = !traj.points.empty();
     for (const auto & pt : traj.points) {
       times_s.push_back(
           static_cast<double>(pt.time_from_start.sec) +
@@ -160,11 +165,32 @@ private:
         q[j] = pt.positions[static_cast<size_t>(idx_map[j])];
       }
       positions.push_back(q);
+
+      if (has_all_vel) {
+        bool pt_has_vel = true;
+        umeonigiri_grasp::Joint4 v{};
+        for (size_t j = 0; j < 4; ++j) {
+          const size_t idx = static_cast<size_t>(idx_map[j]);
+          if (idx >= pt.velocities.size()) {
+            pt_has_vel = false;
+            break;
+          }
+          v[j] = pt.velocities[idx];
+        }
+        if (pt_has_vel) {
+          velocities.push_back(v);
+        } else {
+          has_all_vel = false;
+          velocities.clear();
+        }
+      }
     }
 
     const double total_s = times_s.empty() ? 0.0 : times_s.back();
-    const auto sleep_dur = std::chrono::duration<double>(1.0 / std::max(1.0, rate_hz_));
+    const auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+      std::chrono::duration<double>(1.0 / std::max(1.0, rate_hz_)));
     const auto t0 = std::chrono::steady_clock::now();
+    auto next_tick = t0;
 
     while (rclcpp::ok()) {
       if (gh->is_canceling()) {
@@ -174,7 +200,10 @@ private:
       const double elapsed =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
       if (!positions.empty()) {
-        const auto q = umeonigiri_grasp::interpolate_trajectory(times_s, positions, elapsed);
+        const auto q = has_all_vel ?
+          umeonigiri_grasp::interpolate_trajectory_hermite(times_s, positions, velocities,
+            elapsed) :
+          umeonigiri_grasp::interpolate_trajectory(times_s, positions, elapsed);
         {
           std::lock_guard<std::mutex> lk(mtx_);
           current_pos_ = q;
@@ -184,7 +213,8 @@ private:
       if (elapsed >= total_s) {
         break;
       }
-      std::this_thread::sleep_for(sleep_dur);
+      next_tick += period;
+      std::this_thread::sleep_until(next_tick);
     }
 
     result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
@@ -209,7 +239,7 @@ private:
 
   rclcpp::CallbackGroup::SharedPtr cb_group_;
   std::mutex mtx_;
-  double rate_hz_ = 50.0;
+  double rate_hz_ = 100.0;
   double gripper_close_threshold_ = 0.015;
   std::array<umeonigiri_grasp::ServoAxisMap, 4> axis_maps_{};
   umeonigiri_grasp::Joint4 current_pos_{};
