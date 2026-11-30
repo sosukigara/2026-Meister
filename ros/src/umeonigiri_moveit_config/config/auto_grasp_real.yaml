@@ -1,4 +1,4 @@
-# Autonomous vision-guided grasping parameters for REAL ROBOT (Orange Pi 5 Max + ESP32).
+# Autonomous eye-in-hand vision-guided grasping parameters for REAL ROBOT (Orange Pi 5 Max + ESP32).
 # Launch with:
 #   ros2 launch umeonigiri_moveit_config auto_grasp.launch.py mode:=real
 #
@@ -9,6 +9,7 @@ auto_grasp_node:
     use_sim_time: false
     # Safety default on real hardware: wait for ~/trigger_grasp service unless overridden.
     auto_start: false
+    init_look_floor: false
     detection_topic: "/detections"
     base_frame: "virtual_arm_base_link"
     arm_group_name: "virtual_arm"
@@ -21,28 +22,34 @@ auto_grasp_node:
     velocity_scaling: 0.25
     acceleration_scaling: 0.25
 
-    # TODO(calibrate): Real USB webcam resolution & horizontal FOV [rad].
+    # TODO(calibrate): Real USB eye-in-hand webcam resolution, HFOV, and wrist mount pose.
+    eye_in_hand: true
     image_width: 640
     image_height: 480
     horizontal_fov_rad: 1.047
-
-    # TODO(calibrate): Eye-in-hand camera pose [m, rad] in arm base frame at look_floor posture.
-    camera_xyz: [0.10, 0.0, 0.32]
-    camera_pitch_rad: 0.45
+    camera_wrist_xyz: [-0.045, 0.0, 0.030]
+    camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
 
     # TODO(calibrate): Floor/table grasp plane & clearance [m] in arm base frame.
-    grasp_plane_z: 0.06
-    approach_height_m: 0.08
-    lift_height_m: 0.12
+    grasp_plane_z: 0.05
+    approach_height_m: 0.12
+    lift_height_m: 0.17
     tip_pitch_rad: 3.14159265
-    workspace_min_r: 0.28
-    workspace_max_r: 0.34
+    pitch_search_deg: 25.0
+    workspace_min_r: 0.16
+    workspace_max_r: 0.35
+
+    # Stage-2 eye-in-hand visual re-centering above target before descent.
+    visual_align_enabled: true
+    align_tolerance_m: 0.012
+    max_align_iters: 2
+    align_settle_sec: 0.50
 
     # TODO(calibrate): Real 4-DOF arm link lengths [m] (z0, upper, forearm, wrist->TCP).
     arm_z0_m: 0.13
     arm_l1_m: 0.20
     arm_l2_m: 0.18
-    arm_l3_m: 0.05
+    arm_l3_m: 0.09
 
     # Room-tidying pickable COCO classes.
     target_classes:
@@ -53,6 +60,9 @@ auto_grasp_node:
       - "remote"
       - "toothbrush"
       - "scissors"
+      - "sports ball"
+      - "apple"
+      - "orange"
     min_confidence: 0.45
     max_box_width_ratio: 0.60
     confirm_frames: 5
@@ -64,9 +74,9 @@ auto_grasp_node:
     gripper_close_m: 0.0
 
     # TODO(calibrate): Real-arm posture joint targets [rad] (joint1..4).
-    look_floor_joints: [0.0, 0.35, 0.90, 0.60]
-    drop_joints: [1.57, 0.30, 0.60, 0.40]
-    stow_joints: [0.0, -0.80, 1.30, 0.80]
+    look_floor_joints: [0.0, -0.35, 1.55, 1.65]
+    drop_joints: [1.571, 0.466, 1.437, 1.239]
+    stow_joints: [0.0, -0.80, 1.50, 0.90]
 
 arm_serial_bridge:
   ros__parameters:
