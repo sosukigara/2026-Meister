@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <iomanip>
@@ -182,8 +183,20 @@ private:
     if (ns > 0) {
       return static_cast<double>(ns) * 1e-9;
     }
-    const auto steady = std::chrono::steady_clock::now().time_since_epoch();
-    return std::chrono::duration<double>(steady).count();
+    return 0.0;
+  }
+
+  bool wait_for_sim_clock(double wall_timeout_sec = 20.0) const
+  {
+    const auto deadline = std::chrono::steady_clock::now() +
+      std::chrono::duration<double>(wall_timeout_sec);
+    while (rclcpp::ok() && std::chrono::steady_clock::now() < deadline) {
+      if (this->get_clock()->now().nanoseconds() > 0) {
+        return true;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return this->get_clock()->now().nanoseconds() > 0;
   }
 
   void on_gz_joint_states(const sensor_msgs::msg::JointState & msg)
@@ -309,12 +322,20 @@ private:
       }
     }
 
+    if (!wait_for_sim_clock(15.0)) {
+      RCLCPP_ERROR(this->get_logger(), "Simulation clock not active; aborting trajectory.");
+      result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
+      gh->abort(result);
+      return;
+    }
+
+    const uint64_t my_gen = ++traj_gen_;
     const double duration = times_s.back();
     const auto sleep_dur = std::chrono::duration<double>(1.0 / std::max(1.0, rate_hz_));
     const double start_t = now_sec();
 
     while (rclcpp::ok()) {
-      if (gh->is_canceling()) {
+      if (gh->is_canceling() || traj_gen_.load() != my_gen) {
         result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
         gh->canceled(result);
         return;
@@ -520,6 +541,7 @@ private:
 
   rclcpp::CallbackGroup::SharedPtr cb_group_;
   std::mutex mtx_;
+  std::atomic<uint64_t> traj_gen_{0};
 
   double rate_hz_ = 100.0;
   std::vector<std::string> graspable_models_;

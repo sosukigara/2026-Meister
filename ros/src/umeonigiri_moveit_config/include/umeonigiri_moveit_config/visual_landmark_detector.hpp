@@ -84,13 +84,28 @@ public:
     }
     cv::GaussianBlur(gray, gray, cv::Size(3, 3), 0.0);
 
-    // Estimate local background luminance from the 1-px ROI border so foreground
-    // polarity (brighter or darker than workbench) is chosen automatically without color.
+    // Estimate local background luminance from the 1-px ROI border. Cast shadows are
+    // strictly darker than the workbench (gray < bg_luma), so prefer positive luminance
+    // contrast first to avoid pulling cast shadows into the centroid; fall back to
+    // absolute contrast only for genuinely dark objects with no bright core.
     const double bg_luma = border_median_luma(gray);
-    cv::Mat diff;
-    cv::absdiff(gray, cv::Scalar(bg_luma), diff);
+    cv::Mat pos_diff;
+    cv::subtract(gray, cv::Scalar(bg_luma), pos_diff);  // saturates < 0 to 0
 
     cv::Mat mask;
+    const double pos_th = cv::threshold(
+        pos_diff, mask, 0.0, 255.0, cv::THRESH_BINARY | cv::THRESH_OTSU);
+    if (pos_th >= 10.0) {
+      cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kernel_open_);
+      cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel_close_);
+      const double roi_area = static_cast<double>(rw * rh);
+      if (extract_best_subpixel_contour(mask, x0, y0, rw, rh, roi_area, out)) {
+        return out;
+      }
+    }
+
+    cv::Mat diff;
+    cv::absdiff(gray, cv::Scalar(bg_luma), diff);
     cv::threshold(diff, mask, 0.0, 255.0, cv::THRESH_BINARY | cv::THRESH_OTSU);
     cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kernel_open_);
     cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel_close_);
@@ -109,7 +124,8 @@ public:
   }
 
   // Color-agnostic structural landmark detector (fallback when no YOLO model is loaded).
-  // Detects compact objects that stand out from the workbench in luminance or edge structure.
+  // Detects compact objects that stand out from the workbench in luminance or edge structure
+  // while rejecting cast shadows (which sit strictly darker than local background).
   std::vector<VisualLandmark> detect_structural_landmarks(
     const cv::Mat & bgr,
     double min_area_px = 350.0,
@@ -134,24 +150,32 @@ public:
     cv::Mat blur;
     cv::GaussianBlur(gray, blur, cv::Size(5, 5), 0.0);
 
-    // Local background model via large median/box blur removes global illumination gradients.
+    // Local background model via large box blur removes global illumination gradients.
     cv::Mat bg;
     const int ksize = std::max(31, ((std::min(img_w, img_h) / 6) | 1));
     cv::boxFilter(blur, bg, -1, cv::Size(ksize, ksize));
 
-    cv::Mat diff;
-    cv::absdiff(blur, bg, diff);
+    // Positive luminance excess (blur - bg > 0) isolates physical objects without cast
+    // shadows, which are strictly darker than the surrounding workbench surface.
+    cv::Mat pos_diff;
+    cv::subtract(blur, bg, pos_diff);
 
-    // Combine luminance contrast mask with edge-density mask (pure grayscale, zero color).
     cv::Mat contrast_mask;
     const double otsu_th = cv::threshold(
-        diff, contrast_mask, 0.0, 255.0, cv::THRESH_BINARY | cv::THRESH_OTSU);
-    if (otsu_th < 14.0) {
-      cv::threshold(diff, contrast_mask, 16.0, 255.0, cv::THRESH_BINARY);
+        pos_diff, contrast_mask, 0.0, 255.0, cv::THRESH_BINARY | cv::THRESH_OTSU);
+    if (otsu_th < 12.0) {
+      cv::threshold(pos_diff, contrast_mask, 14.0, 255.0, cv::THRESH_BINARY);
     }
+
+    // Only fuse strong edges that do not sit inside deep cast-shadow regions (blur < bg - 8).
+    cv::Mat dark_diff;
+    cv::subtract(bg, blur, dark_diff);
+    cv::Mat not_shadow;
+    cv::compare(dark_diff, cv::Scalar(8.0), not_shadow, cv::CMP_LT);
 
     cv::Mat edges;
     cv::Canny(blur, edges, 45.0, 130.0);
+    cv::bitwise_and(edges, not_shadow, edges);
     cv::morphologyEx(edges, edges, cv::MORPH_CLOSE, kernel_close_);
 
     cv::Mat combined;

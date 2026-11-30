@@ -501,7 +501,10 @@ private:
     if (!locked || !auto_start_) {return;}
     if (monotonic_sec() - last_cycle_end_ < cooldown_sec_) {return;}
 
-    start_grasp_async(best->xyz, best->track_key);
+    // Pass the upper quarter of the oblique bounding box so ray intersection estimates the
+    // physical top of the object (z_top) without over-biasing toward the far edge.
+    const double scan_top_v = std::max(0.0, best->item.cy - 0.25 * best->item.height);
+    start_grasp_async(best->xyz, best->track_key, best->item.cx, scan_top_v, joints);
   }
 
   void on_trigger(std::shared_ptr<std_srvs::srv::Trigger::Response> res)
@@ -518,7 +521,7 @@ private:
       res->message = "No valid visual landmark localized yet.";
       return;
     }
-    const bool started = start_grasp_async(*tgt, lbl);
+    const bool started = start_grasp_async(*tgt, lbl, -1.0, -1.0, std::nullopt);
     res->success = started;
     res->message = started ? "Grasp cycle started." : "Arm is busy.";
   }
@@ -551,7 +554,12 @@ private:
     res->message = "Mission reset; moving to look_floor posture.";
   }
 
-  bool start_grasp_async(const Vec3 & target_xyz, const std::string & label)
+  bool start_grasp_async(
+    const Vec3 & target_xyz,
+    const std::string & label,
+    double scan_u = -1.0,
+    double scan_v = -1.0,
+    const std::optional<Joint4> & scan_joints = std::nullopt)
   {
     if (!geometry_verified_) {return false;}
     {
@@ -559,8 +567,9 @@ private:
       if (busy_) {return false;}
       busy_ = true;
     }
-    std::thread([this, target_xyz, label]() {execute_pick_and_place(target_xyz, label);})
-    .detach();
+    std::thread([this, target_xyz, label, scan_u, scan_v, scan_joints]() {
+        execute_pick_and_place(target_xyz, label, scan_u, scan_v, scan_joints);
+      }).detach();
     return true;
   }
 
@@ -750,7 +759,15 @@ private:
   // Parallax-free overhead IBVS visual servoing: drives the recognized visual landmark
   // directly onto the camera optical center (cx, cy) while keeping wrist pitch = pi.
   // At (du, dv) = (0, 0), target XY equals the settled camera nadir XY regardless of height.
-  Vec3 refine_target_eye_in_hand(const Vec3 & current_target, const std::string & label)
+  // When an oblique scan ray is available, intersects it with the locked XY column to
+  // estimate object grasp Z automatically (prevents wrist collision on tall objects and
+  // eliminates fixed-plane Z error).
+  Vec3 refine_target_eye_in_hand(
+    const Vec3 & current_target,
+    const std::string & label,
+    double scan_u = -1.0,
+    double scan_v = -1.0,
+    const std::optional<Joint4> & scan_joints = std::nullopt)
   {
     if (!cam_cfg_.eye_in_hand || !grasp_cfg_.visual_align_enabled) {
       return current_target;
@@ -839,26 +856,30 @@ private:
         last_ibvs_px_err_ = std::round(ibvs.pixel_err * 100.0) / 100.0;
       }
 
+      const bool converged =
+        (ibvs.pixel_err <= grasp_cfg_.align_pixel_tolerance_px &&
+        ibvs.metric_err_m <= grasp_cfg_.align_tolerance_m);
+
+      // Use undamped ray hit once converged (or on final iteration) to remove residual gain lag.
+      refined = (converged || iter + 1 == grasp_cfg_.max_align_iters) ?
+        ibvs.raw_target_xy_est : ibvs.target_xy_est;
+
       RCLCPP_INFO(
           this->get_logger(),
-          "Overhead IBVS iter %d: px_err=%.2f px, xy_err=%.2f mm (%d hits) -> (%.4f, %.4f)",
+          "Overhead IBVS iter %d: px_err=%.2f px, xy_err=%.3f mm (%d hits) -> (%.4f, %.4f)",
           iter + 1,
           ibvs.pixel_err,
           ibvs.metric_err_m * 1000.0,
           clean_hits,
-          ibvs.target_xy_est[0],
-          ibvs.target_xy_est[1]);
+          refined[0],
+          refined[1]);
 
-      refined = ibvs.target_xy_est;
       {
         std::lock_guard<std::mutex> lk(mtx_);
         latest_target_xyz_ = refined;
       }
 
-      if (ibvs.pixel_err <= grasp_cfg_.align_pixel_tolerance_px ||
-        ibvs.metric_err_m <= grasp_cfg_.align_tolerance_m)
-      {
-        // At optical center lock, cam_pos XY + residual offset is height-invariant.
+      if (converged) {
         break;
       }
 
@@ -885,10 +906,35 @@ private:
         break;
       }
     }
+
+    if (scan_joints.has_value() && scan_u >= 0.0 && scan_v >= 0.0) {
+      const auto [scan_cam, scan_ropt] =
+        umeonigiri_grasp::eye_in_hand_camera_pose(*scan_joints, arm_geom_, cam_cfg_.to_mount());
+      auto z_top = umeonigiri_grasp::estimate_height_from_oblique_ray(
+          scan_u, scan_v, scan_cam, scan_ropt, refined, intr, 0.030, 0.120);
+      if (z_top.has_value()) {
+        refined[2] = umeonigiri_grasp::compute_safe_grasp_z_from_top(*z_top, 0.032, 0.026, 0.066);
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          latest_target_xyz_ = refined;
+        }
+        RCLCPP_INFO(
+            this->get_logger(),
+            "Estimated top Z=%.1f mm -> grasp Z=%.1f mm via oblique-ray parallax (was %.1f mm)",
+          (*z_top) * 1000.0,
+            refined[2] * 1000.0,
+            obj_z * 1000.0);
+      }
+    }
     return refined;
   }
 
-  void execute_pick_and_place(const Vec3 & target_xyz, const std::string & label)
+  void execute_pick_and_place(
+    const Vec3 & target_xyz,
+    const std::string & label,
+    double scan_u = -1.0,
+    double scan_v = -1.0,
+    const std::optional<Joint4> & scan_joints = std::nullopt)
   {
     bool mission_done = false;
     try {
@@ -939,7 +985,8 @@ private:
       if (!move_joint_quintic(stage1_q)) {goto cleanup;}
 
       set_state("VISUAL_ALIGN");
-      const Vec3 refined_xyz = refine_target_eye_in_hand(target_xyz, label);
+      const Vec3 refined_xyz =
+        refine_target_eye_in_hand(target_xyz, label, scan_u, scan_v, scan_joints);
       {
         std::lock_guard<std::mutex> lk(mtx_);
         cur_q = current_joints_;
@@ -1020,13 +1067,54 @@ private:
         goto cleanup;
       }
 
-      // Smooth quintic transport to drop basket.
+      // Smooth quintic transport to dedicated slot inside drop basket, then controlled release.
       set_state("DROPPING");
-      if (!move_joint_quintic(final_plan.drop_joints)) {
-        goto cleanup;
+      constexpr std::array<std::array<double, 2>, 3> kBasketSlots = {{
+        {-0.045, 0.220},
+        {0.045, 0.220},
+        {0.000, 0.295},
+      }};
+      const auto & slot_xy = kBasketSlots[picked_so_far % kBasketSlots.size()];
+      const double drop_place_z = std::clamp(0.012 + final_plan.target_xyz[2] + 0.018, 0.060,
+          0.110);
+      const Vec3 drop_above{slot_xy[0], slot_xy[1], 0.185};
+      const Vec3 drop_place{slot_xy[0], slot_xy[1], drop_place_z};
+      const auto drop_above_q = umeonigiri_grasp::solve_ik_4dof(
+          drop_above, arm_geom_, grasp_cfg_.tip_pitch_rad, 0.0, 2.5, true, final_plan.lift_joints);
+      const auto drop_place_q = drop_above_q.has_value() ?
+        umeonigiri_grasp::solve_ik_4dof(
+            drop_place, arm_geom_, grasp_cfg_.tip_pitch_rad, 0.0, 2.5, true, *drop_above_q) :
+        std::nullopt;
+
+      if (drop_above_q.has_value() && drop_place_q.has_value()) {
+        if (!move_joint_quintic(*drop_above_q)) {
+          goto cleanup;
+        }
+        if (!move_cartesian_linear(
+                drop_place,
+                grasp_cfg_.tip_pitch_rad,
+                *drop_place_q,
+                grasp_cfg_.strict_vertical_pitch,
+                0.10))
+        {
+          goto cleanup;
+        }
+        command_gripper(grasp_cfg_.gripper_open_m);
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        // Clear basket rim vertically before rotating back to scan/stow posture.
+        move_cartesian_linear(
+            drop_above,
+            grasp_cfg_.tip_pitch_rad,
+            *drop_above_q,
+            grasp_cfg_.strict_vertical_pitch,
+            0.12);
+      } else {
+        if (!move_joint_quintic(final_plan.drop_joints)) {
+          goto cleanup;
+        }
+        command_gripper(grasp_cfg_.gripper_open_m);
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
       }
-      command_gripper(grasp_cfg_.gripper_open_m);
-      std::this_thread::sleep_for(std::chrono::milliseconds(250));
 
       {
         std::lock_guard<std::mutex> lk(mtx_);
