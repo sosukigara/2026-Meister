@@ -82,3 +82,24 @@ test('buildReadout: 行が無い場合はすべて未計測を返す', () => {
   assert.equal(readout.partialMs, 0);
   assert.equal(readout.result, null);
 });
+
+test('buildReadout: 追加の計測値を最新の行からそのまま渡す', () => {
+  const readout = buildReadout({
+    source: 'voice', elapsedMs: 900, parseMs: 3, e2eMs: 4100,
+    audioChunks: 31, avgRms: 0.12, clippedChunks: 2,
+    partialCount: 4, firstPartialMs: 1300, result: { intent: 'move' },
+  }, { lastPartialMs: 1200 });
+  assert.equal(readout.parseMs, 3);
+  assert.equal(readout.e2eMs, 4100);
+  assert.equal(readout.audioChunks, 31);
+  assert.equal(readout.avgRms, 0.12);
+  assert.equal(readout.clippedChunks, 2);
+  assert.equal(readout.partialCount, 4);
+  assert.equal(readout.firstPartialMs, 1300);
+});
+
+test('formatMs: 正の値が 1ms 未満なら <1ms と表示する', () => {
+  assert.equal(formatMs(0.4), '<1ms');
+  assert.equal(formatMs(0.9), '<1ms');
+  assert.equal(formatMs(1.2), '1ms');
+});
