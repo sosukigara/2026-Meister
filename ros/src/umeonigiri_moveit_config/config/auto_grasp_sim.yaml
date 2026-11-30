@@ -6,8 +6,10 @@ auto_grasp_node:
     use_sim_time: true
     auto_start: true
     init_look_floor: true
-    # Sim geometry is defined by the URDF/world, not measured hardware.
+    # Sim geometry comes from the URDF/world, not from measured hardware.
     geometry_verified: true
+    verify_grasp_result: true
+    mission_target_count: 3
     detection_topic: "/detections"
     base_frame: "virtual_arm_base_link"
     arm_group_name: "virtual_arm"
@@ -30,7 +32,7 @@ auto_grasp_node:
     camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
 
     # Target picking plane & vertical clearance [m] in virtual_arm_base_link.
-    grasp_plane_z: 0.048
+    grasp_plane_z: 0.046
     approach_height_m: 0.12
     lift_height_m: 0.17
     tip_pitch_rad: 3.14159265
@@ -67,7 +69,7 @@ auto_grasp_node:
     max_box_width_ratio: 0.65
     confirm_frames: 4
     max_pixel_jump: 35.0
-    cooldown_sec: 2.5
+    cooldown_sec: 1.8
 
     # Gripper opening [m] (matches virtual_arm.srdf).
     gripper_open_m: 0.04
@@ -83,6 +85,12 @@ arm_gazebo_bridge:
     use_sim_time: true
     control_rate_hz: 50.0
     gripper_close_threshold_m: 0.015
+    grasp_xy_tolerance_m: 0.042
+    grasp_z_tolerance_m: 0.055
+    arm_z0_m: 0.13
+    arm_l1_m: 0.20
+    arm_l2_m: 0.18
+    arm_l3_m: 0.09
     graspable_models:
       - "grasp_red_can"
       - "grasp_green_bottle"

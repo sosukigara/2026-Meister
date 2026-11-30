@@ -11,7 +11,7 @@ USE_RVIZ=true
 EXTRA=()
 
 usage() {
-    echo "Usage: $0 [--world grasp] [--detector auto|hybrid|color|yolo] [--no-gz-gui] [--no-rviz] [-- <extra ros2 args>]"
+    echo "Usage: $0 [--world grasp|empty|maze|warehouse] [--detector hybrid|color|yolo] [--no-gz-gui] [--no-rviz] [-- <extra ros2 args>]"
 }
 
 while [ $# -gt 0 ]; do
@@ -50,8 +50,8 @@ while [ $# -gt 0 ]; do
 done
 
 case "$WORLD" in
-    # Only the grasp world contains the color-coded workbench targets; the other
-    # launch worlds have no graspable objects and would silently do nothing.
+    # Only the grasp world has the colour-coded workbench targets; the other
+    # launch worlds would silently run a mission with nothing to pick.
     grasp) ;;
     *) echo "Invalid world: $WORLD (expected grasp workbench world)" >&2; exit 1 ;;
 esac
