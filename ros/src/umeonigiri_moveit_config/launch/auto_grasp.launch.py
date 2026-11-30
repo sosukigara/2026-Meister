@@ -23,6 +23,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from moveit_configs_utils import MoveItConfigsBuilder
+import yaml
 
 
 ARM_GZ_JOINTS = (
@@ -33,11 +34,21 @@ ARM_GZ_JOINTS = (
     'virtual_gripper_joint',
     'virtual_gripper_right_joint',
 )
-GRASPABLE_MODELS = (
+# Used only when a custom profile omits arm_gazebo_bridge.graspable_models.
+DEFAULT_GRASPABLE_MODELS = (
     'grasp_red_can',
     'grasp_green_bottle',
     'grasp_orange_ball',
 )
+
+
+def _load_profile(profile_yaml: str):
+    """Read the selected YAML so URDF args and Gazebo topics share one source."""
+    with open(profile_yaml, encoding='utf-8') as stream:
+        profile = yaml.safe_load(stream) or {}
+    grasp = (profile.get('auto_grasp_node') or {}).get('ros__parameters') or {}
+    bridge = (profile.get('arm_gazebo_bridge') or {}).get('ros__parameters') or {}
+    return grasp, bridge
 
 
 def _resolve_rknn_model(vision_share: str) -> str:
@@ -243,6 +254,10 @@ def launch_setup(context, *args, **kwargs):
         config_dir,
         'auto_grasp_sim.yaml' if is_sim else 'auto_grasp_real.yaml',
     )
+    grasp_params, bridge_params = _load_profile(profile_yaml)
+    graspable_models = tuple(
+        bridge_params.get('graspable_models') or DEFAULT_GRASPABLE_MODELS
+    )
 
     urdf_file = LaunchConfiguration('urdf_file').perform(context)
     urdf_path = os.path.join(
@@ -252,9 +267,9 @@ def launch_setup(context, *args, **kwargs):
 
     xacro_mappings = {
         'use_gazebo': 'true' if with_gazebo else 'false',
-        'arm_camera_width': '640',
-        'arm_camera_height': '480',
-        'arm_camera_rate': '20',
+        'arm_camera_width': str(grasp_params.get('image_width', 640)),
+        'arm_camera_height': str(grasp_params.get('image_height', 480)),
+        'arm_camera_rate': str(grasp_params.get('camera_rate_hz', 20)),
     }
     moveit_config = (
         MoveItConfigsBuilder('virtual_arm', package_name='umeonigiri_moveit_config')
@@ -325,7 +340,7 @@ def launch_setup(context, *args, **kwargs):
             bridge_args.append(
                 f'/gz/arm/{joint}/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double'
             )
-        for model in GRASPABLE_MODELS:
+        for model in graspable_models:
             bridge_args.append(
                 f'/gz/arm/attach/{model}@std_msgs/msg/Empty]gz.msgs.Empty'
             )
@@ -366,6 +381,10 @@ def launch_setup(context, *args, **kwargs):
         )
 
     detector = LaunchConfiguration('detector').perform(context).lower()
+    if detector not in ('auto', 'hybrid', 'yolo', 'color'):
+        raise RuntimeError(
+            f'Invalid detector "{detector}": expected auto, hybrid, yolo, or color.'
+        )
     if detector == 'auto':
         detector = 'hybrid' if is_sim else 'yolo'
     vision_backend = LaunchConfiguration('vision_backend').perform(context).lower()
@@ -515,7 +534,10 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 'world',
                 default_value='grasp',
-                description='Gazebo world: grasp (workbench), empty, maze, or warehouse.',
+                description=(
+                    'Gazebo world: grasp (workbench with graspable targets), '
+                    'empty, maze, or warehouse.'
+                ),
             ),
             DeclareLaunchArgument(
                 'detector',

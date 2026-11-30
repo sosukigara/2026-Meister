@@ -1,6 +1,8 @@
 <?xml version="1.0" ?>
 <sdf version="1.8">
   <world name="arm_grasp_world">
+    <!-- Object masses, inertias, friction and timestep are synthetic staging
+         values chosen for a stable demo: [NEEDS VERIFICATION] / ★要確認★. -->
     <physics name="2ms" type="ignored">
       <max_step_size>0.002</max_step_size>
       <real_time_factor>1.0</real_time_factor>

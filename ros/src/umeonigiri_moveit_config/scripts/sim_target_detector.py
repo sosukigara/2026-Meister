@@ -158,15 +158,27 @@ def _image_msg_to_bgr(msg) -> Optional[np.ndarray]:
     if msg.height <= 0 or msg.width <= 0:
         return None
     enc = msg.encoding.lower()
-    raw = np.frombuffer(msg.data, dtype=np.uint8)
     if enc in ('rgb8', 'bgr8'):
-        arr = raw.reshape((msg.height, msg.width, 3))
-        return cv2.cvtColor(arr, cv2.COLOR_RGB2BGR) if enc == 'rgb8' else arr
-    if enc in ('rgba8', 'bgra8'):
-        arr = raw.reshape((msg.height, msg.width, 4))
-        code = cv2.COLOR_RGBA2BGR if enc == 'rgba8' else cv2.COLOR_BGRA2BGR
-        return cv2.cvtColor(arr, code)
-    return None
+        channels = 3
+    elif enc in ('rgba8', 'bgra8'):
+        channels = 4
+    else:
+        return None
+
+    step = int(msg.step) if msg.step > 0 else msg.width * channels
+    if step < msg.width * channels or len(msg.data) < step * msg.height:
+        return None
+    raw = np.frombuffer(msg.data, dtype=np.uint8, count=step * msg.height)
+    arr = raw.reshape((msg.height, step))[:, : msg.width * channels].reshape(
+        (msg.height, msg.width, channels)
+    )
+    if enc == 'rgb8':
+        return cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+    if enc == 'rgba8':
+        return cv2.cvtColor(arr, cv2.COLOR_RGBA2BGR)
+    if enc == 'bgra8':
+        return cv2.cvtColor(arr, cv2.COLOR_BGRA2BGR)
+    return arr
 
 
 def _run_ros_node() -> None:
@@ -222,9 +234,12 @@ def _run_ros_node() -> None:
             )
 
         def _on_yolo(self, msg: Detection2DArray) -> None:
-            if msg.detections:
-                self._latest_yolo = msg
-                self._latest_yolo_time = time.monotonic()
+            if not msg.detections:
+                self._latest_yolo = None
+                self._latest_yolo_time = 0.0
+                return
+            self._latest_yolo = msg
+            self._latest_yolo_time = time.monotonic()
 
         def _on_image(self, msg: Image) -> None:
             bgr = _image_msg_to_bgr(msg)
