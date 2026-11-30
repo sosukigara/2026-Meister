@@ -384,7 +384,10 @@ def _run_ros_node() -> None:
                     pos_src = self._gz_pos if self._gz_received else self._cmd_pos
                     joints = tuple(pos_src[j] for j in ARM_JOINTS)
                     poses = dict(self._model_poses)
-                tx, ty, tz, _ = forward_kinematics_4dof(joints, self.arm_geom)  # type: ignore[arg-type]
+                tcp = forward_kinematics_4dof(
+                    joints, self.arm_geom
+                )  # type: ignore[arg-type]
+                tx, ty, tz, _ = tcp
                 preferred = map_label_to_model(label, self.graspable_models)
 
                 if poses:

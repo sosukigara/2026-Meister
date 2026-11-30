@@ -7,8 +7,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from arm_ik_4dof import ArmGeometry, forward_kinematics_4dof
 from eye_in_hand_kinematics import (
     CameraIntrinsics,
-    EyeInHandMount,
     eye_in_hand_camera_pose,
+    EyeInHandMount,
     pixel_to_base_3d,
 )
 
