@@ -60,10 +60,13 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
 ./launch.sh
 # Simulation mode (with Gazebo)
 ./launch.sh --sim [warehouse|maze|empty]
+# Virtual arm + Gazebo GUI + MoveIt 2 + RViz + vision (one command)
+./launch_arm_gasp.sh [--world maze|warehouse|empty] [--no-gz-gui] [--no-rviz]
 # Stop
 ./kill.sh
 ```
 
+- `launch_arm_gasp.sh` wraps `umeonigiri_moveit_config/auto_grasp.launch.py` with `mode:=sim` and `gz_gui:=true`. It drives the virtual arm only; the physical arm and grasping are still unimplemented. `vision_target` is forced off for non-maze worlds because `simulation.launch.py` rejects it there.
 - Hardware mode launches `umeonigiri_autonomy/real_robot.launch.py` (`robot_state_publisher` + LD-D500 + SLAM + Nav2 + `serial_bridge` + Web UI + vision).
 - Ports can be overridden via environment variables (defaults: ESP32 `/dev/ttyUSB0`, LD-D500 `/dev/ttyUSB1`; leaving both on `ttyUSB0` causes a conflict). `by-id` / `by-path` is recommended.
   ```bash
