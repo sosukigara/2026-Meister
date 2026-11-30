@@ -67,6 +67,8 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
 ```
 
 - `launch_arm_gasp.sh` wraps `umeonigiri_moveit_config/auto_grasp.launch.py` with `mode:=sim` and `gz_gui:=true`. It drives the virtual arm only; the physical arm and grasping are still unimplemented. `vision_target` is forced off for non-maze worlds because `simulation.launch.py` rejects it there.
+- Prerequisites: MoveIt 2 (`sudo apt install -y ros-jazzy-moveit ros-jazzy-moveit-configs-utils`) and `./build.sh`, which now builds `umeonigiri_moveit_config` too.
+- GL defaults to hardware here: measured GL 4.6 via radeonsi (2026-11-30), while forcing llvmpipe segfaults Gazebo. `MEISTER_GL=software` still opts into llvmpipe for machines without a GPU.
 - Hardware mode launches `umeonigiri_autonomy/real_robot.launch.py` (`robot_state_publisher` + LD-D500 + SLAM + Nav2 + `serial_bridge` + Web UI + vision).
 - Ports can be overridden via environment variables (defaults: ESP32 `/dev/ttyUSB0`, LD-D500 `/dev/ttyUSB1`; leaving both on `ttyUSB0` causes a conflict). `by-id` / `by-path` is recommended.
   ```bash
