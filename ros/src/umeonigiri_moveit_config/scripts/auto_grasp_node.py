@@ -89,7 +89,7 @@ def _run_ros_node() -> None:
             self._joints_ready = False
             self._joint_interp = JointStateInterpolator(max_samples=256)
             self._pose_estimator = TargetPoseEstimator(
-                window_size=12, huber_delta_m=0.008, outlier_gate_m=0.045
+                window_size=12, huber_delta_m=0.002, outlier_gate_m=0.045
             )
 
             self._picked_models: List[str] = []
@@ -133,6 +133,15 @@ def _run_ros_node() -> None:
             self.vel_scale = float(self.declare_parameter('velocity_scaling', 0.85).value)
             self.acc_scale = float(
                 self.declare_parameter('acceleration_scaling', 0.85).value
+            )
+            self.lin_vel_scale = float(
+                self.declare_parameter('linear_velocity_scaling', 0.60).value
+            )
+            self.lin_acc_scale = float(
+                self.declare_parameter('linear_acceleration_scaling', 0.50).value
+            )
+            self.rviz_rate_hz = max(
+                1.0, float(self.declare_parameter('rviz_publish_rate_hz', 60.0).value)
             )
             self.geometry_verified = bool(
                 self.declare_parameter('geometry_verified', False).value
@@ -308,7 +317,14 @@ def _run_ros_node() -> None:
                 self._on_reset_search,
                 callback_group=self._cb_group,
             )
-            self.create_timer(0.15, self._publish_status, callback_group=self._cb_group)
+            self._cached_tcp_len = -1
+            self._cached_tcp_path: Optional[Path] = None
+            self._cached_planned_key: Optional[Tuple[int, Tuple[float, float, float]]] = None
+            self._cached_planned_path: Optional[Path] = None
+            self._telem_counter = 0
+            self.create_timer(
+                1.0 / self.rviz_rate_hz, self._publish_status, callback_group=self._cb_group
+            )
 
             threading.Thread(target=self._startup_sequence, daemon=True).start()
             self.get_logger().info(
@@ -487,28 +503,45 @@ def _run_ros_node() -> None:
                 busy=busy,
             )
             self.marker_pub.publish(markers)
-            self.tcp_path_pub.publish(self._to_path_msg(trail_pts, now))
-            self.planned_path_pub.publish(self._to_path_msg(planned_pts, now))
+            if self._cached_tcp_path is None or len(trail_pts) != self._cached_tcp_len:
+                self._cached_tcp_path = self._to_path_msg(trail_pts, now)
+                self._cached_tcp_len = len(trail_pts)
+            else:
+                self._cached_tcp_path.header.stamp = now
+            self.tcp_path_pub.publish(self._cached_tcp_path)
 
-            tx, ty, tz, _ = forward_kinematics_4dof(joints, self.arm_geom)
-            telem = String()
-            telem.data = json.dumps(
-                {
-                    'state': state,
-                    'target': label,
-                    'picked_count': len(picked),
-                    'mission_total': self.grasp_cfg.mission_target_count,
-                    'picked': picked,
-                    'tcp_mm': [
-                        round(tx * 1000.0, 1),
-                        round(ty * 1000.0, 1),
-                        round(tz * 1000.0, 1),
-                    ],
-                    'align_err_mm': align_mm,
-                    'last_grasp': grasp_summary,
-                }
-            )
-            self.telemetry_pub.publish(telem)
+            plan_key = (len(planned_pts), planned_pts[-1] if planned_pts else (0.0, 0.0, 0.0))
+            if self._cached_planned_path is None or plan_key != self._cached_planned_key:
+                self._cached_planned_path = self._to_path_msg(planned_pts, now)
+                self._cached_planned_key = plan_key
+            else:
+                self._cached_planned_path.header.stamp = now
+            self.planned_path_pub.publish(self._cached_planned_path)
+
+            # Publish telemetry JSON at ~15 Hz (every 4th tick at 60 Hz) so the
+            # JSON serialization cost does not scale with the 60 Hz display rate.
+            self._telem_counter += 1
+            if self._telem_counter >= max(1, int(round(self.rviz_rate_hz / 15.0))):
+                self._telem_counter = 0
+                tx, ty, tz, _ = forward_kinematics_4dof(joints, self.arm_geom)
+                telem = String()
+                telem.data = json.dumps(
+                    {
+                        'state': state,
+                        'target': label,
+                        'picked_count': len(picked),
+                        'mission_total': self.grasp_cfg.mission_target_count,
+                        'picked': picked,
+                        'tcp_mm': [
+                            round(tx * 1000.0, 1),
+                            round(ty * 1000.0, 1),
+                            round(tz * 1000.0, 1),
+                        ],
+                        'align_err_mm': align_mm,
+                        'last_grasp': grasp_summary,
+                    }
+                )
+                self.telemetry_pub.publish(telem)
 
         def _on_detections(self, msg: Detection2DArray) -> None:
             items: List[DetectionItem] = []
@@ -534,6 +567,9 @@ def _run_ros_node() -> None:
                 self._latest_det_stamp = time.monotonic()
                 self._latest_det_ros_sec = det_ros_sec
                 joints = self._joint_interp.lookup(det_ros_sec, self._current_joints)
+                is_stationary = self._joint_interp.is_stationary(
+                    window_sec=0.05, max_delta_rad=0.008
+                )
                 joints_ready = self._joints_ready
                 busy = self._busy
                 picked_set = set(self._picked_models)
@@ -560,11 +596,14 @@ def _run_ros_node() -> None:
                     pt, weight, is_clean = proj
                     projected_map[item.label.strip().lower()] = (pt, weight, is_clean)
                     in_ws = item.label not in picked_set
-                    if in_ws:
+                    if in_ws and not busy and is_stationary:
                         fused = self._pose_estimator.add_observation(
                             item.label, pt, weight=weight
                         )
                         det_3d_list.append((item.label, item.score, fused, in_ws))
+                    elif in_ws:
+                        cur_est = self._pose_estimator.estimate(item.label) or pt
+                        det_3d_list.append((item.label, item.score, cur_est, in_ws))
                     else:
                         det_3d_list.append((item.label, item.score, pt, in_ws))
             with self._lock:
@@ -668,23 +707,27 @@ def _run_ros_node() -> None:
                 start_q = self._current_joints
             self._publish_endpoint_states(start_q, joints)
 
-            def _send(pipeline: str, planner: str) -> bool:
+            def _send(pipeline: str, planner: str, is_linear: bool = False) -> bool:
                 req = MotionPlanRequest()
                 req.group_name = self.arm_group
                 req.pipeline_id = pipeline
                 req.planner_id = planner
                 req.num_planning_attempts = 3
                 req.allowed_planning_time = 1.5
-                req.max_velocity_scaling_factor = self.vel_scale
-                req.max_acceleration_scaling_factor = self.acc_scale
+                req.max_velocity_scaling_factor = (
+                    self.lin_vel_scale if is_linear else self.vel_scale
+                )
+                req.max_acceleration_scaling_factor = (
+                    self.lin_acc_scale if is_linear else self.acc_scale
+                )
 
                 constraints = Constraints()
                 for name, val in zip(self.JOINT_NAMES, joints):
                     jc = JointConstraint()
                     jc.joint_name = name
                     jc.position = float(val)
-                    jc.tolerance_above = 0.015
-                    jc.tolerance_below = 0.015
+                    jc.tolerance_above = 0.0005
+                    jc.tolerance_below = 0.0005
                     jc.weight = 1.0
                     constraints.joint_constraints.append(jc)
                 req.goal_constraints.append(constraints)
@@ -713,10 +756,10 @@ def _run_ros_node() -> None:
                 return result is not None and result.result.error_code.val == 1
 
             if linear and self.use_pilz_lin:
-                if _send(self.pipeline_linear, self.planner_linear):
+                if _send(self.pipeline_linear, self.planner_linear, is_linear=True):
                     return True
                 self.get_logger().warn('Pilz LIN failed; falling back to OMPL.')
-            return _send(self.pipeline_transit, self.planner_transit)
+            return _send(self.pipeline_transit, self.planner_transit, is_linear=False)
 
         def _command_gripper(self, position_m: float) -> bool:
             if not self._geometry_ok():
@@ -776,15 +819,17 @@ def _run_ros_node() -> None:
             refined = current_target
             obj_z = current_target[2]
             local_est = TargetPoseEstimator(
-                window_size=6, huber_delta_m=0.005, outlier_gate_m=0.035
+                window_size=8, huber_delta_m=0.002, outlier_gate_m=0.035
             )
-            local_est.add_observation(label, current_target, weight=0.5)
+            local_est.add_observation(label, current_target, weight=0.15)
 
             for iteration in range(self.grasp_cfg.max_align_iters):
                 time.sleep(self.grasp_cfg.align_settle_sec)
-                # Collect up to 3 clean frames for robust sub-mm refinement.
+                # Collect up to 4 distinct clean frames (deduplicated by ROS stamp).
                 clean_hits = 0
-                for _ in range(3):
+                last_used_ros = -1.0
+                deadline = time.monotonic() + 0.65
+                while clean_hits < 4 and time.monotonic() < deadline:
                     with self._lock:
                         items = list(self._latest_detections)
                         stamp = self._latest_det_stamp
@@ -792,6 +837,10 @@ def _run_ros_node() -> None:
                         joints = self._joint_interp.lookup(det_ros, self._current_joints)
                     if time.monotonic() - stamp > 0.8:
                         break
+                    if det_ros > 0.0 and det_ros <= last_used_ros:
+                        time.sleep(0.015)
+                        continue
+                    last_used_ros = det_ros
                     # Strictly lock onto the intended target label (never hijack another object).
                     cand = select_grasp_candidate(
                         items,
@@ -803,7 +852,7 @@ def _run_ros_node() -> None:
                         require_preferred=True,
                     )
                     if cand is None:
-                        time.sleep(0.05)
+                        time.sleep(0.02)
                         continue
                     proj = project_detection_with_weight(
                         cand,
@@ -817,13 +866,13 @@ def _run_ros_node() -> None:
                         max_r=self.grasp_cfg.workspace_max_r,
                     )
                     if proj is None:
-                        time.sleep(0.05)
+                        time.sleep(0.02)
                         continue
                     pt, weight, is_clean = proj
                     if is_clean or clean_hits == 0:
-                        local_est.add_observation(label, pt, weight=weight * 2.0)
+                        local_est.add_observation(label, pt, weight=weight * 2.5)
                         clean_hits += 1
-                    time.sleep(0.04)
+                    time.sleep(0.015)
 
                 measured = local_est.estimate(label)
                 if measured is None or clean_hits == 0:

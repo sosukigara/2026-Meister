@@ -174,14 +174,20 @@ class JointStateInterpolator:
             return fallback
         if n == 1 or stamp_sec <= 0.0:
             return self._joints[-1]
-        stamps = list(self._stamps)
-        idx = bisect_right(stamps, stamp_sec)
-        if idx == 0:
-            return self._joints[0]
-        if idx >= n:
+        stamps = self._stamps
+        if stamp_sec >= stamps[-1]:
             if (stamp_sec - stamps[-1]) <= max_extrap_sec:
                 return self._joints[-1]
             return fallback
+        if stamp_sec < stamps[0]:
+            return self._joints[0]
+        # Fast O(1) tail scan for recent detection timestamps before falling back to bisect.
+        idx = n - 1
+        tail_floor = max(0, n - 8)
+        while idx > tail_floor and stamps[idx - 1] > stamp_sec:
+            idx -= 1
+        if idx == tail_floor and stamps[idx] > stamp_sec:
+            idx = bisect_right(stamps, stamp_sec)
         t0, t1 = stamps[idx - 1], stamps[idx]
         dt = t1 - t0
         if dt <= 1e-6:
@@ -220,7 +226,7 @@ class TargetPoseEstimator:
     def __init__(
         self,
         window_size: int = 12,
-        huber_delta_m: float = 0.008,
+        huber_delta_m: float = 0.002,
         outlier_gate_m: float = 0.045,
     ) -> None:
         """Configure sliding window size and robust M-estimator thresholds."""
@@ -286,7 +292,7 @@ class TargetPoseEstimator:
         mz = sorted(zs)[n // 2]
 
         delta = self.huber_delta_m
-        for _ in range(3):
+        for _ in range(5):
             num_x = 0.0
             num_y = 0.0
             num_z = 0.0
