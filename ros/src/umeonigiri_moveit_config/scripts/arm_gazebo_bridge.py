@@ -31,6 +31,25 @@ DEFAULT_GRASPABLE_MODELS = (
 )
 
 
+def resolve_gz_pose_model(
+    frame_id: str,
+    known_models: Sequence[str] = DEFAULT_GRASPABLE_MODELS,
+) -> Optional[str]:
+    """Match a Gazebo TF child_frame_id (exact, scoped '::', or '/') to a model name."""
+    name = frame_id.strip()
+    if not name:
+        return None
+    for model in known_models:
+        if (
+            name == model
+            or name.startswith(f'{model}::')
+            or name.startswith(f'{model}/')
+            or name.endswith(f'/{model}')
+        ):
+            return model
+    return None
+
+
 def map_label_to_model(
     label: str,
     known_models: Sequence[str] = DEFAULT_GRASPABLE_MODELS,
@@ -142,7 +161,7 @@ def _run_ros_node() -> None:
             super().__init__('arm_gazebo_bridge')
             self._cb_group = ReentrantCallbackGroup()
             self._lock = threading.Lock()
-            self.rate_hz = float(self.declare_parameter('control_rate_hz', 50.0).value)
+            self.rate_hz = float(self.declare_parameter('control_rate_hz', 100.0).value)
             self.graspable_models = list(
                 self.declare_parameter(
                     'graspable_models', list(DEFAULT_GRASPABLE_MODELS)
@@ -152,7 +171,13 @@ def _run_ros_node() -> None:
                 self.declare_parameter('gripper_close_threshold_m', 0.015).value
             )
             self.settle_timeout_sec = float(
-                self.declare_parameter('settle_timeout_sec', 0.6).value
+                self.declare_parameter('settle_timeout_sec', 1.2).value
+            )
+            self.settle_tol_rad = float(
+                self.declare_parameter('settle_tolerance_rad', 0.025).value
+            )
+            self.gripper_settle_sec = float(
+                self.declare_parameter('gripper_settle_sec', 0.20).value
             )
             self.grasp_xy_tol = float(
                 self.declare_parameter('grasp_xy_tolerance_m', 0.042).value
@@ -245,6 +270,11 @@ def _run_ros_node() -> None:
                 f'strict_3d_tol=xy:{self.grasp_xy_tol*1000:.0f}mm/z:{self.grasp_z_tol*1000:.0f}mm)'
             )
 
+        def _now_sec(self) -> float:
+            """Return ROS clock time in seconds (falls back to monotonic if clock is 0)."""
+            ns = self.get_clock().now().nanoseconds
+            return ns * 1e-9 if ns > 0 else time.monotonic()
+
         def _on_gz_joint_states(self, msg: JointState) -> None:
             with self._lock:
                 for idx, name in enumerate(msg.name):
@@ -257,10 +287,12 @@ def _run_ros_node() -> None:
         def _on_world_poses(self, msg: TFMessage) -> None:
             with self._lock:
                 for tf in msg.transforms:
-                    child = tf.child_frame_id.strip()
-                    if child in self.graspable_models:
+                    model = resolve_gz_pose_model(
+                        tf.child_frame_id, self.graspable_models
+                    )
+                    if model is not None:
                         tr = tf.transform.translation
-                        self._model_poses[child] = (float(tr.x), float(tr.y), float(tr.z))
+                        self._model_poses[model] = (float(tr.x), float(tr.y), float(tr.z))
 
         def _on_active_target(self, msg: String) -> None:
             with self._lock:
@@ -310,7 +342,7 @@ def _run_ros_node() -> None:
 
             duration = times_s[-1]
             dt = 1.0 / max(1.0, self.rate_hz)
-            start = time.monotonic()
+            start = self._now_sec()
 
             while True:
                 if goal_handle.is_cancel_requested:
@@ -318,7 +350,7 @@ def _run_ros_node() -> None:
                     result.error_code = FollowJointTrajectory.Result.SUCCESSFUL
                     return result
 
-                elapsed = time.monotonic() - start
+                elapsed = max(0.0, self._now_sec() - start)
                 sample = interpolate_trajectory(times_s, positions, min(elapsed, duration))
                 with self._lock:
                     for j, val in zip(ARM_JOINTS, sample):
@@ -340,23 +372,25 @@ def _run_ros_node() -> None:
                 goal_handle.abort()
                 return result
 
-            settle_deadline = time.monotonic() + self.settle_timeout_sec
+            settle_deadline = self._now_sec() + self.settle_timeout_sec
             final_target = positions[-1]
             converged = False
-            while time.monotonic() < settle_deadline:
+            last_errs: Dict[str, float] = {}
+            while self._now_sec() < settle_deadline:
                 with self._lock:
-                    err = max(
-                        abs(self._gz_pos[j] - target)
+                    last_errs = {
+                        j: self._gz_pos[j] - target
                         for j, target in zip(ARM_JOINTS, final_target)
-                    )
-                if err < 0.03:
+                    }
+                if max(abs(e) for e in last_errs.values()) < self.settle_tol_rad:
                     converged = True
                     break
-                time.sleep(0.02)
+                time.sleep(0.01)
 
             if not converged:
+                err_str = ', '.join(f'{k}={v:+.4f}' for k, v in last_errs.items())
                 self.get_logger().error(
-                    'Gazebo joints did not converge to the final waypoint; '
+                    f'Gazebo joints did not converge to final waypoint ({err_str} rad); '
                     'aborting instead of claiming success.'
                 )
                 result.error_code = (
@@ -376,8 +410,10 @@ def _run_ros_node() -> None:
                 self._cmd_pos['virtual_gripper_right_joint'] = target
                 label = self._active_target_label
 
-            # Wait for fingers to physically close/open in Gazebo.
-            time.sleep(0.35)
+            # Wait for fingers to physically close/open in Gazebo (sim-clock aware).
+            wait_end = self._now_sec() + self.gripper_settle_sec
+            while self._now_sec() < wait_end:
+                time.sleep(0.01)
 
             if target <= self.gripper_close_threshold:
                 with self._lock:

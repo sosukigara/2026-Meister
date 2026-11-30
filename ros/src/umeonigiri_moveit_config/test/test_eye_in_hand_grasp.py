@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit and closed-loop geometric tests for the eye-in-hand auto-grasp stack."""
 
+import math
 import os
 import sys
 import unittest
@@ -10,13 +11,22 @@ SCRIPTS_DIR = os.path.abspath(
 )
 sys.path.insert(0, SCRIPTS_DIR)
 
-from arm_gazebo_bridge import evaluate_grasp_capture, map_label_to_model  # noqa: E402
-from arm_ik_4dof import ArmGeometry, forward_kinematics_4dof  # noqa: E402
+from arm_gazebo_bridge import (  # noqa: E402
+    evaluate_grasp_capture,
+    map_label_to_model,
+    resolve_gz_pose_model,
+)
+from arm_ik_4dof import (  # noqa: E402
+    ArmGeometry,
+    forward_kinematics_4dof,
+    forward_kinematics_4dof_batch,
+    jacobian_4dof,
+)
 import cv2  # noqa: E402
 from eye_in_hand_kinematics import (  # noqa: E402
-    CameraIntrinsics,
-    EyeInHandMount,
+    is_detection_clean,
     pixel_to_base_3d,
+    pixels_to_base_3d_batch,
     project_base_3d_to_pixel,
 )
 from grasp_core import (  # noqa: E402
@@ -24,10 +34,12 @@ from grasp_core import (  # noqa: E402
     CameraConfig,
     DetectionItem,
     GraspConfig,
+    JointStateInterpolator,
     pixel_to_arm_base_3d,
     resolve_target_grasp_z,
     select_grasp_candidate,
     StabilityGate,
+    TargetPoseEstimator,
 )
 from grasp_visualizer import (  # noqa: E402
     compute_camera_frustum_corners,
@@ -38,27 +50,25 @@ from sim_target_detector import detect_color_targets, draw_detections  # noqa: E
 
 
 class EyeInHandGraspTests(unittest.TestCase):
-    """Verify IK, projection, strict grasp check, mission and RViz helpers."""
+    """Verify IK, projection, strict grasp check, fusion, mission, and RViz helpers."""
 
     def setUp(self) -> None:
         self.geom = ArmGeometry()
         self.cfg = GraspConfig()
         self.cam = CameraConfig()
-        self.intr = CameraIntrinsics(
-            width=self.cam.width, height=self.cam.height, hfov_rad=self.cam.hfov_rad
-        )
-        self.mount = EyeInHandMount(
-            xyz_wrist=self.cam.wrist_xyz, rpy_wrist=self.cam.wrist_rpy
-        )
+        self.intr = self.cam.to_intrinsics()
+        self.mount = self.cam.to_mount()
 
     def test_all_three_workbench_objects_visible_and_reachable(self) -> None:
         """All 3 objects with individual grasp_z project into FOV and solve full IK."""
         objects = {
-            'grasp_red_can': (0.26, 0.00, resolve_target_grasp_z('grasp_red_can', 0.046)),
+            'grasp_red_can': (0.26, 0.00, resolve_target_grasp_z('grasp_red_can', 0.045)),
             'grasp_green_bottle': (
-                0.24, -0.095, resolve_target_grasp_z('grasp_green_bottle', 0.046)
+                0.24, -0.095, resolve_target_grasp_z('grasp_green_bottle', 0.045)
             ),
-            'grasp_orange_ball': (0.23, 0.095, resolve_target_grasp_z('grasp_orange_ball', 0.046)),
+            'grasp_orange_ball': (
+                0.23, 0.095, resolve_target_grasp_z('grasp_orange_ball', 0.045)
+            ),
         }
         q_look = self.cfg.look_floor_joints
         for name, pt in objects.items():
@@ -87,23 +97,28 @@ class EyeInHandGraspTests(unittest.TestCase):
             self.assertAlmostEqual(recovered[0], pt[0], places=5)
             self.assertAlmostEqual(recovered[1], pt[1], places=5)
 
-            plan = build_grasp_plan(recovered, self.cfg, self.geom)
+            plan = build_grasp_plan(recovered, self.cfg, self.geom, mount=self.mount)
             self.assertIsNotNone(plan, f'{name} grasp plan unreachable')
             assert plan is not None
+            self.assertIsNotNone(plan.inspect_joints, f'{name} inspect pose unreachable')
+            assert plan.inspect_joints is not None
 
             fx, fy, fz, _ = forward_kinematics_4dof(plan.grasp_joints, self.geom)
             self.assertAlmostEqual(fx, pt[0], places=3)
             self.assertAlmostEqual(fy, pt[1], places=3)
             self.assertAlmostEqual(fz, pt[2], places=3)
 
-            # Verify Stage-2 hover visibility and exact re-projection.
-            uv_hover = project_base_3d_to_pixel(
-                pt, plan.pre_grasp_joints, self.intr, self.geom, self.mount
+            # Camera-centered inspect hover puts target right at optical center (320, 240).
+            uv_insp = project_base_3d_to_pixel(
+                pt, plan.inspect_joints, self.intr, self.geom, self.mount
             )
-            self.assertIsNotNone(uv_hover, f'{name} lost during pre_grasp hover')
-            assert uv_hover is not None
+            self.assertIsNotNone(uv_insp)
+            assert uv_insp is not None
+            self.assertAlmostEqual(uv_insp[0], self.intr.cx, delta=1.5)
+            self.assertAlmostEqual(uv_insp[1], self.intr.cy, delta=1.5)
+
             re_pt = pixel_to_base_3d(
-                uv_hover[0], uv_hover[1], plan.pre_grasp_joints, pt[2],
+                uv_insp[0], uv_insp[1], plan.inspect_joints, pt[2],
                 self.intr, self.geom, self.mount,
             )
             self.assertIsNotNone(re_pt)
@@ -118,25 +133,33 @@ class EyeInHandGraspTests(unittest.TestCase):
             'grasp_green_bottle': (0.24, -0.095, 0.050),
             'grasp_orange_ball': (0.23, 0.095, 0.028),
         }
-        # Hit within 12 mm -> attached.
         matched, info = evaluate_grasp_capture((0.268, 0.005, 0.050), poses)
         self.assertEqual(matched, 'grasp_red_can')
         self.assertTrue(info['attached'])
         self.assertLess(float(info['error_mm']), 15.0)
 
-        # Miss in XY by 80 mm -> rejected!
         matched_miss, info_miss = evaluate_grasp_capture((0.18, 0.00, 0.045), poses)
         self.assertIsNone(matched_miss)
         self.assertFalse(info_miss['attached'])
         self.assertEqual(info_miss['reason'], 'out_of_jaw_envelope')
 
-        # Miss in Z (hovering 120 mm above) -> rejected!
         matched_high, info_high = evaluate_grasp_capture((0.26, 0.00, 0.165), poses)
         self.assertIsNone(matched_high)
         self.assertFalse(info_high['attached'])
 
-    def test_sequential_three_object_selection(self) -> None:
-        """Excluding picked labels steps cleanly through all 3 targets."""
+    def test_resolve_gz_pose_model_scoped_names(self) -> None:
+        """Gazebo pose frame matching accepts exact, '::', and '/' scoped names."""
+        self.assertEqual(resolve_gz_pose_model('grasp_red_can'), 'grasp_red_can')
+        self.assertEqual(resolve_gz_pose_model('grasp_red_can::body'), 'grasp_red_can')
+        self.assertEqual(
+            resolve_gz_pose_model('arm_grasp_world/grasp_green_bottle'),
+            'grasp_green_bottle',
+        )
+        self.assertIsNone(resolve_gz_pose_model(''))
+        self.assertIsNone(resolve_gz_pose_model('workspace_mat'))
+
+    def test_sequential_three_object_selection_and_strict_lock(self) -> None:
+        """Excluding picked labels steps cleanly and require_preferred blocks hijacking."""
         dets = [
             DetectionItem('grasp_red_can', 'bottle', 0.92, 320.0, 240.0, 48.0, 72.0),
             DetectionItem('grasp_green_bottle', 'bottle', 0.88, 460.0, 230.0, 44.0, 80.0),
@@ -154,15 +177,97 @@ class EyeInHandGraspTests(unittest.TestCase):
         self.assertEqual(order, ['grasp_red_can', 'grasp_green_bottle', 'grasp_orange_ball'])
         self.assertIsNone(select_grasp_candidate(dets, classes, exclude_labels=picked))
 
+        # When preferred_label is occluded, require_preferred=True must return None.
+        occluded_dets = [dets[1], dets[2]]
+        locked = select_grasp_candidate(
+            occluded_dets,
+            classes,
+            preferred_label='grasp_red_can',
+            require_preferred=True,
+        )
+        self.assertIsNone(locked)
+
+    def test_huber_pose_estimator_rejects_occlusion_outliers(self) -> None:
+        """Huber-IRLS multi-frame estimator stays within 1.5 mm despite 70 mm outliers."""
+        est = TargetPoseEstimator(window_size=10, huber_delta_m=0.008, outlier_gate_m=0.045)
+        for dx, dy in ((0.001, -0.001), (-0.001, 0.001), (0.0, 0.0), (0.0005, 0.0005)):
+            est.add_observation('grasp_red_can', (0.26 + dx, 0.0 + dy, 0.045), weight=1.0)
+        # Inject severe occlusion jump with low border/clip weight.
+        est.add_observation('grasp_red_can', (0.20, 0.06, 0.045), weight=0.1)
+        pred = est.estimate('grasp_red_can')
+        self.assertIsNotNone(pred)
+        assert pred is not None
+        err_mm = math.hypot(pred[0] - 0.26, pred[1] - 0.0) * 1000.0
+        self.assertLess(err_mm, 1.5)
+
+    def test_joint_state_interpolator(self) -> None:
+        """Linear interpolation recovers exact midpoint joint state and handles reset."""
+        interp = JointStateInterpolator(max_samples=16)
+        interp.push(10.0, (0.0, 0.0, 1.0, 1.0))
+        interp.push(11.0, (1.0, 0.2, 2.0, 1.4))
+        q = interp.lookup(10.5, (0.0, 0.0, 0.0, 0.0))
+        self.assertAlmostEqual(q[0], 0.5, places=6)
+        self.assertAlmostEqual(q[1], 0.1, places=6)
+        self.assertAlmostEqual(q[2], 1.5, places=6)
+        self.assertAlmostEqual(q[3], 1.2, places=6)
+
+    def test_vectorized_fk_batch_projection_and_jacobian(self) -> None:
+        """Batch FK/projection match scalar implementations and Jacobian matches FD."""
+        qs = [
+            self.cfg.look_floor_joints,
+            self.cfg.drop_joints,
+            self.cfg.stow_joints,
+        ]
+        batch_fk = forward_kinematics_4dof_batch(np.array(qs), self.geom)
+        for idx, q in enumerate(qs):
+            sx, sy, sz, sp = forward_kinematics_4dof(q, self.geom)
+            self.assertAlmostEqual(float(batch_fk[idx, 0]), sx, places=9)
+            self.assertAlmostEqual(float(batch_fk[idx, 1]), sy, places=9)
+            self.assertAlmostEqual(float(batch_fk[idx, 2]), sz, places=9)
+            self.assertAlmostEqual(float(batch_fk[idx, 3]), sp, places=9)
+
+        uvs = np.array([[320.0, 240.0], [180.0, 310.0], [490.0, 290.0]])
+        pts, valid = pixels_to_base_3d_batch(
+            uvs, self.cfg.look_floor_joints, 0.045, self.intr, self.geom, self.mount
+        )
+        for idx in range(len(uvs)):
+            self.assertTrue(bool(valid[idx]))
+            sp = pixel_to_base_3d(
+                float(uvs[idx, 0]),
+                float(uvs[idx, 1]),
+                self.cfg.look_floor_joints,
+                0.045,
+                self.intr,
+                self.geom,
+                self.mount,
+            )
+            assert sp is not None
+            self.assertAlmostEqual(float(pts[idx, 0]), sp[0], places=9)
+            self.assertAlmostEqual(float(pts[idx, 1]), sp[1], places=9)
+
+        q0 = self.cfg.drop_joints
+        jac = jacobian_4dof(q0, self.geom)
+        eps = 1e-6
+        for col in range(4):
+            qp = list(q0)
+            qm = list(q0)
+            qp[col] += eps
+            qm[col] -= eps
+            fp = forward_kinematics_4dof(tuple(qp), self.geom)[:3]  # type: ignore[arg-type]
+            fm = forward_kinematics_4dof(tuple(qm), self.geom)[:3]  # type: ignore[arg-type]
+            for row in range(3):
+                fd = (fp[row] - fm[row]) / (2.0 * eps)
+                self.assertAlmostEqual(float(jac[row, col]), fd, places=5)
+
     def test_rviz_frustum_and_trajectory_sampling(self) -> None:
         """Frustum corners and sampled trajectory are both usable in RViz."""
         p_cam, corners = compute_camera_frustum_corners(
-            self.cfg.look_floor_joints, 0.046, self.intr, self.geom, self.mount
+            self.cfg.look_floor_joints, 0.045, self.intr, self.geom, self.mount
         )
         self.assertEqual(len(corners), 4)
         self.assertGreater(p_cam[2], 0.25)
 
-        plan = build_grasp_plan((0.26, 0.0, 0.046), self.cfg, self.geom)
+        plan = build_grasp_plan((0.26, 0.0, 0.045), self.cfg, self.geom)
         self.assertIsNotNone(plan)
         assert plan is not None
         pts = sample_joint_trajectory_tcp(
@@ -184,18 +289,26 @@ class EyeInHandGraspTests(unittest.TestCase):
         self.assertTrue(0.20 <= y <= 0.32)
         self.assertTrue(0.10 <= z <= 0.25)
 
-    def test_color_detector_and_hud_render(self) -> None:
-        """Color detector finds all 3 targets and HUD overlay renders cleanly."""
+    def test_color_detector_merges_banded_and_striped_targets(self) -> None:
+        """Color detector merges striped/banded halves without centroid bias."""
         img = np.full((480, 640, 3), (60, 62, 66), dtype=np.uint8)
+        # Red can with off-center white band (true center x=320, y=250).
         cv2.rectangle(img, (290, 210), (350, 290), (20, 20, 225), -1)
+        cv2.rectangle(img, (290, 235), (350, 250), (240, 240, 245), -1)
+        # Green bottle.
         cv2.rectangle(img, (440, 200), (490, 285), (30, 205, 35), -1)
+        # Orange ball with dark equator stripe (true center x=170, y=250).
         cv2.circle(img, (170, 250), 28, (15, 130, 245), -1)
+        cv2.rectangle(img, (142, 248), (198, 252), (40, 40, 45), -1)
 
         dets = detect_color_targets(img)
+        by_lbl = {d.label: d for d in dets}
         self.assertEqual(
-            {d.label for d in dets},
+            set(by_lbl.keys()),
             {'grasp_red_can', 'grasp_green_bottle', 'grasp_orange_ball'},
         )
+        self.assertAlmostEqual(by_lbl['grasp_red_can'].cy, 250.0, delta=3.0)
+        self.assertAlmostEqual(by_lbl['grasp_orange_ball'].cy, 250.0, delta=3.0)
         for d in dets:
             self.assertEqual(map_label_to_model(d.label), d.label)
 
@@ -213,6 +326,12 @@ class EyeInHandGraspTests(unittest.TestCase):
             },
         )
         self.assertEqual(vis.shape, img.shape)
+
+    def test_detection_clean_gating(self) -> None:
+        """Border-clipped and occlusion-sliver detections are flagged unclean."""
+        self.assertTrue(is_detection_clean(320.0, 240.0, 60.0, 80.0))
+        self.assertFalse(is_detection_clean(420.0, 460.0, 100.0, 50.0))  # bottom edge clip
+        self.assertFalse(is_detection_clean(300.0, 240.0, 120.0, 30.0))  # sliver occlusion
 
     def test_stability_gate(self) -> None:
         """Gate locks only after N consistent frames."""

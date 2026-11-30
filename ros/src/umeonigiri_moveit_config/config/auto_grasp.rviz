@@ -5,6 +5,8 @@ Panels:
   Property Tree Widget:
     Expanded:
     - /Global Options1
+    - /StartArmPose1
+    - /GoalArmPose1
     - /AutoGraspMarkers1
     - /ExecutedTCPPath1
     - /PlannedGraspPath1
@@ -64,9 +66,39 @@ Visualization Manager:
     Show Names: true
     Update Interval: 0
     Value: true
-  - Class: moveit_rviz_plugin/Trajectory
-    Color Enabled: true
+  - Class: moveit_rviz_plugin/RobotState
     Enabled: true
+    Links:
+      All Links Enabled: true
+      Expand Joint Details: false
+      Expand Link Details: false
+      Expand Tree: false
+      Link Tree Style: Links in Alphabetic Order
+    Name: StartArmPose
+    Robot Alpha: 0.45
+    Robot Description: robot_description
+    Robot State Topic: /auto_grasp/start_robot_state
+    Show Robot Collision: false
+    Show Robot Visual: true
+    Value: true
+  - Class: moveit_rviz_plugin/RobotState
+    Enabled: true
+    Links:
+      All Links Enabled: true
+      Expand Joint Details: false
+      Expand Link Details: false
+      Expand Tree: false
+      Link Tree Style: Links in Alphabetic Order
+    Name: GoalArmPose
+    Robot Alpha: 0.55
+    Robot Description: robot_description
+    Robot State Topic: /auto_grasp/goal_robot_state
+    Show Robot Collision: false
+    Show Robot Visual: true
+    Value: true
+  - Class: moveit_rviz_plugin/Trajectory
+    Color Enabled: false
+    Enabled: false
     Interrupt Display: false
     Links:
       All Links Enabled: true
@@ -80,13 +112,13 @@ Visualization Manager:
     Robot Color: 70; 195; 255
     Robot Description: robot_description
     Show Robot Collision: false
-    Show Robot Visual: true
-    Show Trail: true
+    Show Robot Visual: false
+    Show Trail: false
     State Display Time: 0.04 s
     Trail Step Size: 2
     Trajectory Topic: /display_planned_path
     Use Sim Time: true
-    Value: true
+    Value: false
   - Class: moveit_rviz_plugin/MotionPlanning
     Enabled: true
     Move Group Namespace: ''
@@ -109,7 +141,7 @@ Visualization Manager:
         Z: 1.2
     Name: MotionPlanning
     Planned Path:
-      Color Enabled: true
+      Color Enabled: false
       Interrupt Display: false
       Links:
         All Links Enabled: true
@@ -117,8 +149,8 @@ Visualization Manager:
       Robot Alpha: 0.45
       Robot Color: 60; 210; 255
       Show Robot Collision: false
-      Show Robot Visual: true
-      Show Trail: true
+      Show Robot Visual: false
+      Show Trail: false
       State Display Time: 2x
       Trail Step Size: 2
       Trajectory Topic: /display_planned_path

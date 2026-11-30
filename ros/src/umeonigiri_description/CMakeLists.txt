@@ -23,9 +23,8 @@ if(BUILD_TESTING)
 endif()
 
 
-install(DIRECTORY urdf launch config worlds
+install(DIRECTORY urdf meshes launch config worlds
   DESTINATION share/${PROJECT_NAME}
 )
 
 ament_package()
-
