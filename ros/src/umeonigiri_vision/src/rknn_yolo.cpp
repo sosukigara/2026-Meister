@@ -165,12 +165,17 @@ bool RknnYolo::QueryShapes()
     if (rknn_query(*ctx, RKNN_QUERY_OUTPUT_ATTR, &out, sizeof(out)) != RKNN_SUCC) {
       return false;
     }
-    outputs_[static_cast<size_t>(i)].index = i;
-    outputs_[static_cast<size_t>(i)].channels = static_cast<int>(out.dims[1]);
-    outputs_[static_cast<size_t>(i)].height = static_cast<int>(out.dims[2]);
-    outputs_[static_cast<size_t>(i)].width = static_cast<int>(out.dims[3]);
-    outputs_[static_cast<size_t>(i)].scale = out.scale;
-    outputs_[static_cast<size_t>(i)].zp = out.zp;
+    auto & tensor = outputs_[static_cast<size_t>(i)];
+    tensor.index = i;
+    tensor.channels = static_cast<int>(out.dims[1]);
+    tensor.height = static_cast<int>(out.dims[2]);
+    tensor.width = static_cast<int>(out.dims[3]);
+    tensor.scale = out.scale;
+    tensor.zp = out.zp;
+    for (int d = 0; d < 256; ++d) {
+      tensor.exp_diff_lut[static_cast<size_t>(d)] =
+        std::exp(-static_cast<float>(d) * out.scale);
+    }
   }
   return true;
 }
@@ -296,8 +301,7 @@ void RknnYolo::DecodeScale(
     return;
   }
 
-  bool lut_ready = false;
-  std::array<float, 256> reg_lut{};
+  const auto & exp_lut = reg.exp_diff_lut;
 
   for (const size_t base : active_cells) {
     if (!use_score_sum) {
@@ -308,29 +312,24 @@ void RknnYolo::DecodeScale(
       continue;
     }
 
-    if (!lut_ready) {
-      for (int i = 0; i < 256; ++i) {
-        reg_lut[static_cast<size_t>(i)] =
-          Dequant(static_cast<int8_t>(static_cast<uint8_t>(i)), reg.zp, reg.scale);
-      }
-      lut_ready = true;
-    }
-
     float dist[4] = {0.0F, 0.0F, 0.0F, 0.0F};
     for (int side = 0; side < 4; ++side) {
-      float max_v = -1e9F;
-      float values[kDflBins];
+      int raw_vals[kDflBins];
+      int raw_max = -128;
       const size_t side_offset = static_cast<size_t>(side * kDflBins);
       for (int bin = 0; bin < kDflBins; ++bin) {
-        const uint8_t u = static_cast<uint8_t>(
+        const int v = static_cast<int>(
           reg_data[(side_offset + static_cast<size_t>(bin)) * cells + base]);
-        values[bin] = reg_lut[u];
-        max_v = std::max(max_v, values[bin]);
+        raw_vals[bin] = v;
+        if (v > raw_max) {
+          raw_max = v;
+        }
       }
+      // Exact softmax expectation using precomputed exp(-(raw_max - raw_v) * reg.scale) LUT.
       float sum = 0.0F;
       float weighted = 0.0F;
       for (int bin = 0; bin < kDflBins; ++bin) {
-        const float e = std::exp(values[bin] - max_v);
+        const float e = exp_lut[static_cast<size_t>(raw_max - raw_vals[bin])];
         sum += e;
         weighted += e * static_cast<float>(bin);
       }
@@ -428,20 +427,25 @@ std::vector<YoloBox> RknnYolo::Detect(
   uint8_t * input_ptr = reinterpret_cast<uint8_t *>(input_buffer_.data());
 #endif
   cv::Mat rgb_canvas(input_size_, input_size_, CV_8UC3, input_ptr);
-  const cv::Scalar pad_scalar = cv::Scalar::all(kPadValue);
-  const int bottom_h = input_size_ - (pad_y + new_h);
-  const int right_w = input_size_ - (pad_x + new_w);
-  if (pad_y > 0) {
-    rgb_canvas(cv::Rect(0, 0, input_size_, pad_y)).setTo(pad_scalar);
-  }
-  if (bottom_h > 0) {
-    rgb_canvas(cv::Rect(0, pad_y + new_h, input_size_, bottom_h)).setTo(pad_scalar);
-  }
-  if (pad_x > 0) {
-    rgb_canvas(cv::Rect(0, pad_y, pad_x, new_h)).setTo(pad_scalar);
-  }
-  if (right_w > 0) {
-    rgb_canvas(cv::Rect(pad_x + new_w, pad_y, right_w, new_h)).setTo(pad_scalar);
+  // Only fill letterbox border strips when source dimensions change; ROI overwrites interior.
+  if (image_bgr.cols != last_pad_src_w_ || image_bgr.rows != last_pad_src_h_) {
+    const cv::Scalar pad_scalar = cv::Scalar::all(kPadValue);
+    const int bottom_h = input_size_ - (pad_y + new_h);
+    const int right_w = input_size_ - (pad_x + new_w);
+    if (pad_y > 0) {
+      rgb_canvas(cv::Rect(0, 0, input_size_, pad_y)).setTo(pad_scalar);
+    }
+    if (bottom_h > 0) {
+      rgb_canvas(cv::Rect(0, pad_y + new_h, input_size_, bottom_h)).setTo(pad_scalar);
+    }
+    if (pad_x > 0) {
+      rgb_canvas(cv::Rect(0, pad_y, pad_x, new_h)).setTo(pad_scalar);
+    }
+    if (right_w > 0) {
+      rgb_canvas(cv::Rect(pad_x + new_w, pad_y, right_w, new_h)).setTo(pad_scalar);
+    }
+    last_pad_src_w_ = image_bgr.cols;
+    last_pad_src_h_ = image_bgr.rows;
   }
 
   cv::Mat dst_roi = rgb_canvas(cv::Rect(pad_x, pad_y, new_w, new_h));

@@ -16,8 +16,10 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "umeonigiri_lidar/scan_processor.hpp"
@@ -40,6 +42,8 @@ constexpr std::array<uint8_t, 256> BuildCrc8Table() noexcept
 }
 
 inline constexpr std::array<uint8_t, 256> kCrc8Table = BuildCrc8Table();
+constexpr double kDegToRad = M_PI / 180.0;
+constexpr double kRadToDeg = 180.0 / M_PI;
 
 }  // namespace
 
@@ -71,6 +75,8 @@ public:
       this->declare_parameter<bool>("deskew_enabled", true);
     filter_cfg_.deskew_min_wz_rad_s =
       this->declare_parameter<double>("deskew_min_wz", 0.05);
+    filter_cfg_.deskew_min_vx_mps =
+      this->declare_parameter<double>("deskew_min_vx", 0.02);
     filter_cfg_.deskew_sign =
       this->declare_parameter<double>("deskew_sign", 1.0);
     filter_cfg_.min_intensity =
@@ -111,6 +117,7 @@ public:
       odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
         odom_topic_, rclcpp::SensorDataQoS(),
         [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
+          latest_vx_.store(msg->twist.twist.linear.x, std::memory_order_relaxed);
           latest_wz_.store(msg->twist.twist.angular.z, std::memory_order_relaxed);
           latest_odom_ns_.store(this->now().nanoseconds(), std::memory_order_relaxed);
         });
@@ -123,7 +130,7 @@ public:
 
     RCLCPP_INFO(
       this->get_logger(),
-      "LDLiDAR D500 decoder started on %s at %d baud (speckle=%s deskew=%s min_int=%d range_min=%.2fm)",
+      "LDLiDAR D500 decoder started on %s at %d baud (speckle=%s deskew=se2:%s min_int=%d range_min=%.2fm)",
       port_.c_str(),
       baudrate_,
       filter_cfg_.speckle_filter_enabled ? "on" : "off",
@@ -181,20 +188,23 @@ private:
     return scan_time_s;
   }
 
-  double activeAngularVel() const
+  std::pair<double, double> activeOdomVelocity() const
   {
     if (!filter_cfg_.deskew_enabled) {
-      return 0.0;
+      return {0.0, 0.0};
     }
     const int64_t stamp_ns = latest_odom_ns_.load(std::memory_order_relaxed);
     if (stamp_ns <= 0) {
-      return 0.0;
+      return {0.0, 0.0};
     }
     const int64_t age_ns = this->now().nanoseconds() - stamp_ns;
     if (age_ns < 0 || age_ns > 300000000LL) {
-      return 0.0;
+      return {0.0, 0.0};
     }
-    return latest_wz_.load(std::memory_order_relaxed);
+    return {
+      latest_vx_.load(std::memory_order_relaxed),
+      latest_wz_.load(std::memory_order_relaxed),
+    };
   }
 
   bool openSerial()
@@ -347,7 +357,14 @@ private:
 
     const double step = diff / static_cast<double>(POINTS_PER_PACKET - 1);
     const double scan_time_s = currentScanTimeSec(speed);
-    const double wz = activeAngularVel();
+    const auto [vx, wz] = activeOdomVelocity();
+    // Precompute tilt trig once per 12-point packet instead of per point.
+    const umeonigiri_lidar::TiltTransform tilt = filter_cfg_.tilt_compensation_enabled
+      ? umeonigiri_lidar::TiltTransform::FromRollPitch(
+          latest_roll_.load(std::memory_order_relaxed),
+          latest_pitch_.load(std::memory_order_relaxed),
+          filter_cfg_.max_tilt_rad)
+      : umeonigiri_lidar::TiltTransform{};
 
     for (int i = 0; i < POINTS_PER_PACKET; ++i) {
       const size_t offset = 6 + static_cast<size_t>(i) * 3;
@@ -364,16 +381,22 @@ private:
         resetScan();
       }
 
-      const double frac = angle_deg / 360.0;
-      const double deskew_deg = umeonigiri_lidar::ComputeDeskewAngleOffsetDeg(
-        frac, scan_time_s, wz, filter_cfg_.deskew_min_wz_rad_s, filter_cfg_.deskew_sign);
-      addPoint(angle_deg, deskew_deg, distance_mm, intensity);
+      const double frac = angle_deg * (1.0 / 360.0);
+      addPoint(angle_deg, frac, scan_time_s, vx, wz, tilt, distance_mm, intensity);
       last_point_angle_deg_ = angle_deg;
       has_last_angle_ = true;
     }
   }
 
-  void addPoint(double angle_deg, double deskew_deg, uint16_t distance_mm, uint8_t intensity)
+  void addPoint(
+    double angle_deg,
+    double point_fraction,
+    double scan_time_s,
+    double vx,
+    double wz,
+    const umeonigiri_lidar::TiltTransform & tilt,
+    uint16_t distance_mm,
+    uint8_t intensity)
   {
     if (distance_mm == 0) {
       return;
@@ -384,26 +407,32 @@ private:
 
     double range_m = static_cast<double>(distance_mm) * 0.001;
     if (filter_cfg_.tilt_compensation_enabled) {
-      const double beam_rad = (angle_deg + angle_offset_deg_) * (M_PI / 180.0);
-      const float proj = umeonigiri_lidar::ProjectRangeToHorizontal(
-        static_cast<float>(range_m), beam_rad,
-        latest_roll_.load(std::memory_order_relaxed),
-        latest_pitch_.load(std::memory_order_relaxed),
-        filter_cfg_.max_tilt_rad);
+      const double beam_rad = (angle_deg + angle_offset_deg_) * kDegToRad;
+      const float proj = tilt.Project(static_cast<float>(range_m), beam_rad);
       if (!std::isfinite(proj)) {
         return;
       }
       range_m = static_cast<double>(proj);
-    }
-    if (range_m < range_min_ || range_m > range_max_) {
-      return;
     }
 
     if (clockwise_) {
       angle_deg = 360.0 - angle_deg;
     }
 
-    double shifted_deg = std::fmod(angle_deg + angle_offset_deg_ + deskew_deg + 180.0, 360.0);
+    double final_deg = angle_deg + angle_offset_deg_;
+    if (filter_cfg_.deskew_enabled) {
+      const auto deskewed = umeonigiri_lidar::DeskewPointSE2(
+        range_m, final_deg * kDegToRad, point_fraction, scan_time_s, vx, wz,
+        filter_cfg_.deskew_min_vx_mps, filter_cfg_.deskew_min_wz_rad_s, filter_cfg_.deskew_sign);
+      final_deg = deskewed.angle_rad * kRadToDeg;
+      range_m = deskewed.range_m;
+    }
+
+    if (range_m < range_min_ || range_m > range_max_) {
+      return;
+    }
+
+    double shifted_deg = std::fmod(final_deg + 180.0, 360.0);
     if (shifted_deg < 0.0) {
       shifted_deg += 360.0;
     }
@@ -423,26 +452,26 @@ private:
         ranges_, filter_cfg_.speckle_max_neighbor_diff_m, speckle_scratch_);
     }
 
-    sensor_msgs::msg::LaserScan scan;
+    auto scan = std::make_unique<sensor_msgs::msg::LaserScan>();
 
-    scan.header.stamp = this->now();
-    scan.header.frame_id = frame_id_;
+    scan->header.stamp = this->now();
+    scan->header.frame_id = frame_id_;
 
-    scan.angle_min = static_cast<float>(-M_PI);
-    scan.angle_max = static_cast<float>(-M_PI + angle_increment_ * static_cast<double>(bins_ - 1));
-    scan.angle_increment = static_cast<float>(angle_increment_);
+    scan->angle_min = static_cast<float>(-M_PI);
+    scan->angle_max = static_cast<float>(-M_PI + angle_increment_ * static_cast<double>(bins_ - 1));
+    scan->angle_increment = static_cast<float>(angle_increment_);
 
     const double scan_time_s = currentScanTimeSec(speed);
-    scan.scan_time = static_cast<float>(scan_time_s);
-    scan.time_increment = static_cast<float>(scan_time_s / static_cast<double>(bins_));
+    scan->scan_time = static_cast<float>(scan_time_s);
+    scan->time_increment = static_cast<float>(scan_time_s / static_cast<double>(bins_));
 
-    scan.range_min = static_cast<float>(range_min_);
-    scan.range_max = static_cast<float>(range_max_);
+    scan->range_min = static_cast<float>(range_min_);
+    scan->range_max = static_cast<float>(range_max_);
 
-    scan.ranges = ranges_;
-    scan.intensities = intensities_;
+    scan->ranges = ranges_;
+    scan->intensities = intensities_;
 
-    scan_pub_->publish(scan);
+    scan_pub_->publish(std::move(scan));
 
     ++publish_counter_;
     if (publish_counter_ % 50 == 0) {
@@ -482,6 +511,7 @@ private:
   bool clockwise_;
   umeonigiri_lidar::ScanFilterConfig filter_cfg_{};
 
+  std::atomic<double> latest_vx_{0.0};
   std::atomic<double> latest_wz_{0.0};
   std::atomic<double> latest_roll_{0.0};
   std::atomic<double> latest_pitch_{0.0};
