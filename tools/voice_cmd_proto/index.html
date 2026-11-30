@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0a0d11">
+  <!-- avoid-ai-design-ignore-file: K7 — :focus-visible は style.css に定義済み -->
   <title>音声指令プロトタイプ — 2026-Meister</title>
   <link rel="stylesheet" href="./style.css">
 </head>
@@ -28,7 +30,6 @@
       <div class="column column-primary">
         <section class="section" aria-labelledby="voice-title">
           <div class="section-head">
-            <span class="section-index">01</span>
             <h2 id="voice-title">音声入力</h2>
           </div>
 
@@ -62,7 +63,6 @@
 
         <section class="section" aria-labelledby="text-title">
           <div class="section-head">
-            <span class="section-index">02</span>
             <h2 id="text-title">テキスト入力</h2>
           </div>
 
@@ -92,7 +92,6 @@
       <div class="column column-secondary">
         <section class="section" aria-labelledby="settings-title">
           <div class="section-head">
-            <span class="section-index">03</span>
             <h2 id="settings-title">入力設定</h2>
           </div>
 
@@ -121,7 +120,6 @@
 
         <section class="section" aria-labelledby="json-title">
           <div class="section-head">
-            <span class="section-index">04</span>
             <h2 id="json-title">指令 JSON</h2>
             <span id="intent-badge" class="intent-pill" data-intent="unknown">待機中</span>
             <button id="copy-btn" class="text-button" type="button" disabled>コピー</button>
@@ -133,7 +131,6 @@
 
         <section class="section" aria-labelledby="history-title">
           <div class="section-head">
-            <span class="section-index">05</span>
             <h2 id="history-title">変換履歴</h2>
             <button id="clear-history-btn" class="text-button" type="button">クリア</button>
           </div>
