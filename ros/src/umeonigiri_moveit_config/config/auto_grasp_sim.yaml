@@ -48,10 +48,10 @@ auto_grasp_node:
 
     # Stage-2 parallax-free overhead IBVS optical-center lock before vertical descent.
     visual_align_enabled: true
-    align_tolerance_m: 0.0003
-    align_pixel_tolerance_px: 1.5
+    align_tolerance_m: 0.00015
+    align_pixel_tolerance_px: 0.6
     ibvs_gain: 0.85
-    max_align_iters: 6
+    max_align_iters: 8
     align_settle_sec: 0.12
     picked_exclusion_radius_m: 0.045
 
@@ -92,13 +92,13 @@ arm_gazebo_bridge:
     use_sim_time: true
     control_rate_hz: 100.0
     settle_timeout_sec: 1.5
-    settle_tolerance_rad: 0.0015
-    settle_tcp_tolerance_m: 0.0004
-    settle_pitch_tolerance_rad: 0.0025
+    settle_tolerance_rad: 0.0006
+    settle_tcp_tolerance_m: 0.00015
+    settle_pitch_tolerance_rad: 0.0010
     gripper_settle_sec: 0.20
     gripper_close_threshold_m: 0.015
-    grasp_xy_tolerance_m: 0.042
-    grasp_z_tolerance_m: 0.055
+    grasp_xy_tolerance_m: 0.025
+    grasp_z_tolerance_m: 0.045
     arm_z0_m: 0.13
     arm_l1_m: 0.20
     arm_l2_m: 0.18

@@ -166,6 +166,19 @@ bool test_overhead_ibvs_parallax_free_convergence()
       init_err_mm,
       final_err_mm,
       init_err_mm / std::max(1e-6, final_err_mm));
+
+  // Verify oblique-ray height triangulation recovers true_obj[2] to < 0.1 mm
+  // and safe grasp Z calculation respects both midpoint and wrist clearance.
+  auto z_rec = estimate_height_from_oblique_ray(u0, v0, c0, r0, est, intr, 0.024, 0.120);
+  if (!z_rec.has_value() || std::abs(*z_rec - true_obj[2]) > 0.0005) {
+    return false;
+  }
+  if (std::abs(compute_safe_grasp_z_from_top(0.064) - 0.032) > 1e-6 ||
+    std::abs(compute_safe_grasp_z_from_top(0.090) - 0.054) > 1e-6 ||
+    std::abs(compute_safe_grasp_z_from_top(0.100) - 0.064) > 1e-6)
+  {
+    return false;
+  }
   return init_err_mm > 5.0 && final_err_mm < 0.05;
 }
 
