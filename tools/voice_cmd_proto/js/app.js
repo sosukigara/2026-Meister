@@ -1,6 +1,7 @@
 import { CONFIG } from './config.js';
 import { parseCommand } from './nlu.js';
 import { OfflineSttEngine } from './stt_engine.js';
+import { summarizeHistory, formatMs, formatCount, formatPercent, describeFlags } from './metrics.js';
 
 const el = {
   statusBadge: document.getElementById('status-badge'),
@@ -24,6 +25,31 @@ const el = {
   presetContainer: document.getElementById('preset-buttons'),
   historyList: document.getElementById('history-list'),
   clearHistoryBtn: document.getElementById('clear-history-btn'),
+  detailFinalMs: document.getElementById('detail-final-ms'),
+  detailPartialMs: document.getElementById('detail-partial-ms'),
+  detailRequest: document.getElementById('detail-request'),
+  detailDuration: document.getElementById('detail-duration'),
+  detailSamples: document.getElementById('detail-samples'),
+  detailPeakRms: document.getElementById('detail-peak-rms'),
+  detailConfidence: document.getElementById('detail-confidence'),
+  detailIntent: document.getElementById('detail-intent'),
+  detailReason: document.getElementById('detail-reason'),
+  detailFlags: document.getElementById('detail-flags'),
+  detailCount: document.getElementById('detail-count'),
+  detailIntents: document.getElementById('detail-intents'),
+  detailUnknownRate: document.getElementById('detail-unknown-rate'),
+  detailAvgConfidence: document.getElementById('detail-avg-confidence'),
+  detailModel: document.getElementById('detail-model'),
+  detailWasm: document.getElementById('detail-wasm'),
+  detailSchema: document.getElementById('detail-schema'),
+};
+
+const metrics = {
+  lastFinalMs: 0,
+  lastPartialMs: 0,
+  lastSamples: 0,
+  requestSeq: 0,
+  peakRms: 0,
 };
 
 const historyItems = [];
@@ -34,7 +60,8 @@ let pttActive = false;
 const engine = new OfflineSttEngine({
   onStatus: setStatus,
   onLevel: updateMicLevel,
-  onPartial: (text) => {
+  onPartial: (text, elapsedMs) => {
+    if (text && Number.isFinite(elapsedMs)) metrics.lastPartialMs = elapsedMs;
     el.partialText.textContent = text || '（聞き取り中...）';
     if (!text) {
       el.partialPreview.textContent = '待機';
@@ -46,7 +73,10 @@ const engine = new OfflineSttEngine({
       preview.intent === 'unknown' ? '推論中' : `予測: ${preview.intent.toUpperCase()}`;
     el.partialPreview.dataset.intent = preview.intent;
   },
-  onFinal: (confirmedText) => {
+  onFinal: (confirmedText, elapsedMs, sampleCount) => {
+    metrics.lastFinalMs = Number.isFinite(elapsedMs) ? elapsedMs : 0;
+    metrics.lastSamples = Number.isFinite(sampleCount) ? sampleCount : 0;
+    metrics.requestSeq = engine.requestSeq;
     el.partialText.textContent = '—';
     el.partialPreview.textContent = '確定';
     el.partialPreview.dataset.intent = 'unknown';
@@ -54,7 +84,11 @@ const engine = new OfflineSttEngine({
       el.finalText.textContent = '（音声が検出されませんでした）';
       return;
     }
-    handleUtterance(confirmedText, 'voice');
+    handleUtterance(confirmedText, 'voice', {
+      elapsedMs: metrics.lastFinalMs,
+      sampleCount: metrics.lastSamples,
+      rms: metrics.peakRms,
+    });
   },
   onError: (err) => {
     setStatus('error', err.message || String(err));
@@ -62,7 +96,9 @@ const engine = new OfflineSttEngine({
 });
 
 function updateMicLevel(rms) {
-  const pct = Math.min(100, Math.round(Math.min(1, rms * 3.2) * 100));
+  const levelRms = Number.isFinite(rms) ? rms : 0;
+  metrics.peakRms = Math.max(metrics.peakRms, levelRms);
+  const pct = Math.min(100, Math.round(Math.min(1, levelRms * 3.2) * 100));
   el.levelFill.style.transform = `scaleX(${pct / 100})`;
   el.levelFill.dataset.hot = pct > 80 ? 'high' : pct > 35 ? 'mid' : 'low';
 }
@@ -92,10 +128,15 @@ function setStatus(state, message) {
         : 'モデルの読込が完了すると使えます';
 }
 
-function handleUtterance(rawText, source) {
+function handleUtterance(rawText, source, timing = {}) {
   const result = parseCommand(rawText);
   const formatted = JSON.stringify(result, null, 2);
   lastJsonString = formatted;
+  const measured = {
+    elapsedMs: Number.isFinite(timing.elapsedMs) ? timing.elapsedMs : 0,
+    sampleCount: Number.isFinite(timing.sampleCount) ? timing.sampleCount : 0,
+    rms: Number.isFinite(timing.rms) ? timing.rms : 0,
+  };
 
   el.finalText.textContent = result.raw_text || '—';
   el.normalizedText.textContent = result.normalized_text || '—';
@@ -108,11 +149,13 @@ function handleUtterance(rawText, source) {
     source,
     time: new Date().toLocaleTimeString('ja-JP', { hour12: false }),
     result,
+    ...measured,
   });
   if (historyItems.length > CONFIG.maxHistoryItems) {
     historyItems.pop();
   }
   renderHistory();
+  renderDetail();
 }
 
 function renderHistory() {
@@ -137,7 +180,10 @@ function renderHistory() {
     badge.textContent = item.result.intent.toUpperCase();
     const info = document.createElement('span');
     info.textContent = `${item.time} [${SOURCE_LABELS[item.source] || item.source}] ${item.result.raw_text}`;
-    meta.append(badge, info);
+    const metric = document.createElement('span');
+    metric.className = 'history-metric';
+    metric.textContent = `${formatMs(item.elapsedMs)} · ${formatPercent(item.result.confidence * 100)}`;
+    meta.append(badge, info, metric);
 
     const summary = document.createElement('code');
     summary.className = 'history-json';
@@ -151,6 +197,8 @@ function renderHistory() {
 async function beginPtt() {
   if (pttActive || !engine.isReady) return;
   pttActive = true;
+  metrics.peakRms = 0;
+  metrics.lastPartialMs = 0;
   el.partialText.textContent = '（聞き取り中...）';
   try {
     await engine.startListening();
@@ -260,7 +308,9 @@ function bindEvents() {
 
   el.clearHistoryBtn.addEventListener('click', () => {
     historyItems.length = 0;
+    Object.assign(metrics, { lastFinalMs: 0, lastPartialMs: 0, lastSamples: 0, requestSeq: 0, peakRms: 0 });
     renderHistory();
+    renderDetail();
   });
 
   el.reloadBtn.addEventListener('click', () => initEngine(el.modelSelect.value));
@@ -275,6 +325,35 @@ async function initEngine(modelId = CONFIG.defaultModelId) {
   }
 }
 
+function renderDetail() {
+  const stats = summarizeHistory(historyItems);
+  const latest = historyItems[0]?.result ?? null;
+
+  el.detailFinalMs.textContent = formatMs(metrics.lastFinalMs);
+  el.detailPartialMs.textContent = formatMs(metrics.lastPartialMs);
+  el.detailRequest.textContent = formatCount(metrics.requestSeq);
+  el.detailDuration.textContent = metrics.lastSamples > 0
+    ? `${(metrics.lastSamples / CONFIG.targetSampleRate).toFixed(2)} s`
+    : '—';
+  el.detailSamples.textContent = formatCount(metrics.lastSamples);
+  el.detailPeakRms.textContent = metrics.peakRms > 0 ? metrics.peakRms.toFixed(4) : '—';
+  el.detailConfidence.textContent = latest ? formatPercent(latest.confidence * 100) : '—';
+  el.detailIntent.textContent = latest ? latest.intent.toUpperCase() : '—';
+  el.detailReason.textContent = latest?.reason ?? '—';
+  el.detailFlags.textContent = latest ? describeFlags(latest.command) : '—';
+  el.detailCount.textContent = String(stats.count);
+  el.detailIntents.textContent = Object.entries(stats.byIntent)
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, count]) => `${name} ${count}`)
+    .join(' / ') || '—';
+  el.detailUnknownRate.textContent = stats.count ? formatPercent(stats.unknownRate) : '—';
+  el.detailAvgConfidence.textContent = stats.count ? formatPercent(stats.avgConfidence) : '—';
+  el.detailModel.textContent = engine.modelId;
+  el.detailWasm.textContent = engine.threadedWasm ? 'マルチ' : 'シングル';
+  el.detailSchema.textContent = CONFIG.schemaVersion;
+}
+
 bindEvents();
 renderHistory();
+renderDetail();
 initEngine();
