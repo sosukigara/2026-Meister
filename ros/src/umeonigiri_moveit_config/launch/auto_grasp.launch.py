@@ -74,7 +74,7 @@ def _build_vision_actions(
     camera_device: str,
     use_sim_time: bool,
 ):
-    """Create vision nodes for real camera, YOLO-only, color-only, or YOLO-hybrid sim."""
+    """Create color-agnostic vision nodes: YOLO + sub-pixel landmark refinement (no HSV color)."""
     vision_share = get_package_share_directory('umeonigiri_vision')
     if mode == 'real':
         return [
@@ -90,7 +90,7 @@ def _build_vision_actions(
             )
         ]
 
-    if detector == 'color':
+    if detector == 'vision':
         return [
             Node(
                 package='umeonigiri_moveit_config',
@@ -99,7 +99,7 @@ def _build_vision_actions(
                 output='screen',
                 parameters=[
                     {
-                        'detector_mode': 'color',
+                        'detector_mode': 'vision',
                         'image_topic': '/arm_camera/image_raw',
                         'use_sim_time': use_sim_time,
                     }
@@ -107,13 +107,12 @@ def _build_vision_actions(
             )
         ]
 
-    # In hybrid mode, YOLO publishes to /yolo/detections so sim_target_detector can
-    # forward YOLO hits and fall back to color segmentation on synthetic Gazebo meshes.
-    yolo_remaps = (
-        [('detections', '/yolo/detections'), ('detection_image', '/yolo/detection_image')]
-        if detector == 'hybrid'
-        else []
-    )
+    # Route YOLO output to /yolo/detections so sim_target_detector refines every YOLO box
+    # to a sub-pixel grayscale visual landmark (zero HSV color detection).
+    yolo_remaps = [
+        ('detections', '/yolo/detections'),
+        ('detection_image', '/yolo/detection_image'),
+    ]
 
     actions = []
     if backend == 'npu':
@@ -174,7 +173,7 @@ def _build_vision_actions(
             os.path.join(vision_share, 'models', 'yolov8n.onnx'),
         )
         has_onnx = any(p and os.path.isfile(p) for p in onnx_candidates)
-        if has_onnx or detector == 'yolo':
+        if has_onnx:
             actions.append(
                 Node(
                     package='umeonigiri_vision',
@@ -197,28 +196,28 @@ def _build_vision_actions(
         else:
             actions.append(
                 LogInfo(
-                    msg='[auto_grasp] yolov8n.onnx not found; '
-                    'using color segmentation in hybrid sim mode.'
+                    msg='[auto_grasp] yolov8n.onnx not found; using color-agnostic '
+                    'grayscale structural landmark detection (no HSV color).'
                 )
             )
 
-    if detector == 'hybrid':
-        actions.append(
-            Node(
-                package='umeonigiri_moveit_config',
-                executable='sim_target_detector',
-                name='sim_target_detector',
-                output='screen',
-                parameters=[
-                    {
-                        'detector_mode': 'hybrid',
-                        'image_topic': '/arm_camera/image_raw',
-                        'yolo_topic': '/yolo/detections',
-                        'use_sim_time': use_sim_time,
-                    }
-                ],
-            )
+    refiner_mode = 'yolo' if detector == 'yolo_strict' else 'yolo_or_vision'
+    actions.append(
+        Node(
+            package='umeonigiri_moveit_config',
+            executable='sim_target_detector',
+            name='sim_target_detector',
+            output='screen',
+            parameters=[
+                {
+                    'detector_mode': refiner_mode,
+                    'image_topic': '/arm_camera/image_raw',
+                    'yolo_topic': '/yolo/detections',
+                    'use_sim_time': use_sim_time,
+                }
+            ],
         )
+    )
     return actions
 
 
@@ -229,9 +228,6 @@ def _resolve_world_sdf(world_key: str, moveit_share: str):
             'arm_grasp_world',
         )
     autonomy_share = get_package_share_directory('umeonigiri_autonomy')
-    # gz world names must match the <world name="..."> inside each SDF, not the
-    # file name: maze.sdf declares "my_custom_world", so keying the pose/clock
-    # bridge on "maze" silently yields an unbridged (dead) topic.
     world_map = {
         'empty': ('empty.sdf', 'empty'),
         'maze': ('maze.sdf', 'my_custom_world'),
@@ -404,12 +400,12 @@ def launch_setup(context, *args, **kwargs):
         )
 
     detector = LaunchConfiguration('detector').perform(context).lower()
-    if detector not in ('auto', 'hybrid', 'yolo', 'color'):
+    if detector not in ('auto', 'yolo', 'yolo_strict', 'vision'):
         raise RuntimeError(
-            f'Invalid detector "{detector}": expected auto, hybrid, yolo, or color.'
+            f'Invalid detector "{detector}": expected auto, yolo, yolo_strict, or vision.'
         )
     if detector == 'auto':
-        detector = 'hybrid' if is_sim else 'yolo'
+        detector = 'yolo'
     vision_backend = LaunchConfiguration('vision_backend').perform(context).lower()
     camera_device = LaunchConfiguration('camera_device').perform(context)
     actions.extend(
@@ -561,10 +557,11 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 'detector',
-                default_value='auto',
+                default_value='yolo',
                 description=(
-                    'Target detector: auto (hybrid in sim, yolo in real), '
-                    'hybrid, yolo, or color.'
+                    'Color-agnostic target detector: yolo (YOLO + sub-pixel refinement, '
+                    'structural fallback if no model), yolo_strict (YOLO only), '
+                    'or vision (structural).'
                 ),
             ),
             DeclareLaunchArgument(

@@ -23,14 +23,15 @@ bool test_ik_fk_roundtrip()
 {
   const ArmGeometry geom;
   const std::vector<Vec3> targets = {
-    {0.26, 0.00, 0.045},     // grasp_red_can
-    {0.24, -0.095, 0.050},   // grasp_green_bottle
-    {0.23, 0.095, 0.032},    // grasp_orange_box
-    {0.23, 0.095, 0.152},    // pre_grasp above box
-    {0.00, 0.260, 0.160},    // drop basket
+    {0.26, 0.00, 0.045},
+    {0.24, -0.095, 0.050},
+    {0.23, 0.095, 0.032},
+    {0.23, 0.095, 0.152},
+    {0.00, 0.260, 0.160},
   };
   for (const auto & t : targets) {
-    auto q = solve_ik_4dof(t, geom, kPi, 25.0, 2.5, true);
+    // Strict vertical pitch (pitch_search_deg = 0.0): zero wrist tilt allowed.
+    auto q = solve_ik_4dof(t, geom, kPi, 0.0, 2.5, true);
     if (!q.has_value()) {
       return false;
     }
@@ -39,7 +40,8 @@ bool test_ik_fk_roundtrip()
       (fk.x - t[0]) * (fk.x - t[0]) +
       (fk.y - t[1]) * (fk.y - t[1]) +
       (fk.z - t[2]) * (fk.z - t[2]));
-    if (err > 1e-9) {
+    const double pitch_err = std::abs(wrist_pitch_error_rad(*q, kPi));
+    if (err > 1e-9 || pitch_err > 1e-9) {
       return false;
     }
   }
@@ -48,7 +50,6 @@ bool test_ik_fk_roundtrip()
 
 bool test_cartesian_linear_vertical_descent_accuracy()
 {
-  // Reproduces the exact grasp_orange_box descent that failed with Pilz LIN in rosbag 160716.
   const ArmGeometry geom;
   const GraspConfig cfg;
   const Vec3 box{0.230, 0.095, 0.032};
@@ -58,28 +59,140 @@ bool test_cartesian_linear_vertical_descent_accuracy()
   }
 
   auto traj = build_cartesian_linear_trajectory(
-      plan->pre_grasp_joints, box, kPi, geom, 0.14, 0.65, 0.55, 0.35, 24);
-  if (!traj.has_value() || traj->size() != 25) {
+      plan->pre_grasp_joints, box, kPi, geom, 0.12, 0.55, 0.45, 0.35, 64, true, 0.0);
+  if (!traj.has_value() || traj->size() != 65) {
     return false;
   }
 
-  // Every intermediate waypoint must stay strictly vertical (XY drift < 0.001 mm, pitch error < 1e-6 rad).
+  // Every waypoint must stay strictly vertical (XY drift < 0.001 mm, wrist pitch err < 1e-6 rad).
   for (const auto & pt : *traj) {
     const auto fk = forward_kinematics_4dof(pt.positions, geom);
     const double xy_err = std::hypot(fk.x - box[0], fk.y - box[1]);
-    const double pitch_err = std::abs(wrap_angle_pi((pt.positions[1] + pt.positions[2] +
-        pt.positions[3]) - kPi));
+    const double pitch_err = std::abs(wrist_pitch_error_rad(pt.positions, kPi));
     if (xy_err > 1e-6 || pitch_err > 1e-6) {
       return false;
     }
   }
-  // Final waypoint must hit exact box center.
+
+  // Verify C1 Hermite mid-segment interpolation also preserves strict verticality.
+  std::vector<double> times;
+  std::vector<Joint4> pos;
+  std::vector<Joint4> vel;
+  times.reserve(traj->size());
+  pos.reserve(traj->size());
+  vel.reserve(traj->size());
+  for (const auto & pt : *traj) {
+    times.push_back(pt.time_sec);
+    pos.push_back(pt.positions);
+    vel.push_back(pt.velocities);
+  }
+  const double total_t = times.back();
+  for (int i = 1; i < 200; ++i) {
+    const double t = total_t * (static_cast<double>(i) / 200.0);
+    const Joint4 q_mid = interpolate_trajectory_hermite(times, pos, vel, t);
+    const auto fk = forward_kinematics_4dof(q_mid, geom);
+    const double xy_err = std::hypot(fk.x - box[0], fk.y - box[1]);
+    const double pitch_err = std::abs(wrist_pitch_error_rad(q_mid, kPi));
+    if (xy_err > 5e-5 || pitch_err > 1e-4) {
+      return false;
+    }
+  }
+
+  // Reject too-close target (r = 0.12 m) instead of silently tilting the wrist.
+  auto too_close = build_grasp_plan(Vec3{0.12, 0.0, 0.032}, cfg, geom);
+  if (too_close.has_value()) {
+    return false;
+  }
+
   const auto end_fk = forward_kinematics_4dof(traj->back().positions, geom);
   const double end_err = std::sqrt(
     (end_fk.x - box[0]) * (end_fk.x - box[0]) +
     (end_fk.y - box[1]) * (end_fk.y - box[1]) +
     (end_fk.z - box[2]) * (end_fk.z - box[2]));
   return end_err < 1e-9;
+}
+
+bool test_overhead_ibvs_parallax_free_convergence()
+{
+  // Ground-truth object sits at z_true = 0.068 m, while grasp_plane_z assumes 0.042 m
+  // (+26 mm height mismatch). Prove overhead IBVS eliminates parallax error to <0.05 mm.
+  const ArmGeometry geom;
+  const CameraConfig cam;
+  const GraspConfig cfg;
+  const auto intr = cam.to_intrinsics();
+  const Vec3 true_obj{0.248, -0.062, 0.068};
+  const double assumed_z = 0.042;
+
+  auto project_ground_truth = [&](const Joint4 & q) -> std::pair<double, double> {
+      const auto [cam_pos, r_opt] = eye_in_hand_camera_pose(q, geom, cam.to_mount());
+      const Vec3 d{true_obj[0] - cam_pos[0], true_obj[1] - cam_pos[1], true_obj[2] - cam_pos[2]};
+      // p_opt = R_base_opt^T * d
+      const double ox = r_opt[0][0] * d[0] + r_opt[1][0] * d[1] + r_opt[2][0] * d[2];
+      const double oy = r_opt[0][1] * d[0] + r_opt[1][1] * d[1] + r_opt[2][1] * d[2];
+      const double oz = r_opt[0][2] * d[0] + r_opt[1][2] * d[1] + r_opt[2][2] * d[2];
+      return {intr.cx() + intr.fx() * (ox / oz), intr.cy() + intr.fy() * (oy / oz)};
+    };
+
+  // Initial tilted scan from look_floor suffers significant parallax error due to +26 mm Z error.
+  const auto [u0, v0] = project_ground_truth(cfg.look_floor_joints);
+  const auto [c0, r0] = eye_in_hand_camera_pose(cfg.look_floor_joints, geom, cam.to_mount());
+  auto init_est = pixel_to_base_3d(u0, v0, assumed_z, c0, r0, intr, 0.10, 0.55);
+  if (!init_est.has_value()) {
+    return false;
+  }
+  const double init_err_mm =
+    std::hypot((*init_est)[0] - true_obj[0], (*init_est)[1] - true_obj[1]) * 1000.0;
+
+  Vec3 est = *init_est;
+  for (int iter = 0; iter < 6; ++iter) {
+    const Vec3 hover_xyz = compute_camera_centered_hover_xyz(
+        est, cfg.inspect_height_m, geom, cam.to_mount());
+    auto hover_q = solve_ik_4dof(hover_xyz, geom, kPi, 0.0, 2.5, true);
+    if (!hover_q.has_value()) {
+      return false;
+    }
+    const auto [u, v] = project_ground_truth(*hover_q);
+    const auto [cam_pos, r_opt] = eye_in_hand_camera_pose(*hover_q, geom, cam.to_mount());
+    const auto step = compute_overhead_ibvs_step(u, v, assumed_z, cam_pos, r_opt, intr, 0.85, 0.06);
+    if (!step.valid) {
+      return false;
+    }
+    est = step.target_xy_est;
+  }
+  const double final_err_mm =
+    std::hypot(est[0] - true_obj[0], est[1] - true_obj[1]) * 1000.0;
+  std::printf(
+      "  [IBVS parallax test] +26mm Z mismatch: initial=%.2f mm -> final=%.4f mm (%.0fx improvement)\n",
+      init_err_mm,
+      final_err_mm,
+      init_err_mm / std::max(1e-6, final_err_mm));
+  return init_err_mm > 5.0 && final_err_mm < 0.05;
+}
+
+bool test_spatial_multi_object_tracking_without_color()
+{
+  // Three distinct objects all labeled "visual_object" (no color labels).
+  SpatialTargetTracker tracker(0.055, 12);
+  const auto [k1, p1] = tracker.update_observation("visual_object", {0.260, 0.000, 0.042}, 1.0);
+  const auto [k2, p2] = tracker.update_observation("visual_object", {0.240, -0.095, 0.042}, 1.0);
+  const auto [k3, p3] = tracker.update_observation("visual_object", {0.230, 0.095, 0.042}, 1.0);
+  if (k1 == k2 || k2 == k3 || k1 == k3) {
+    return false;
+  }
+  // Subsequent jittered observation of object 1 must fuse into k1.
+  const auto [k1b, p1b] = tracker.update_observation("visual_object", {0.261, -0.001, 0.042}, 1.0);
+  if (k1b != k1 || std::hypot(p1b[0] - 0.2605, p1b[1] + 0.0005) > 0.001) {
+    return false;
+  }
+  // Marking p1 as picked excludes only p1's neighborhood, NOT p2 or p3.
+  const std::vector<Vec3> picked = {p1};
+  if (!is_position_excluded({0.262, 0.003, 0.042}, picked, 0.045)) {
+    return false;
+  }
+  if (is_position_excluded(p2, picked, 0.045) || is_position_excluded(p3, picked, 0.045)) {
+    return false;
+  }
+  return true;
 }
 
 bool test_eye_in_hand_projection_and_huber_fusion()
@@ -90,20 +203,18 @@ bool test_eye_in_hand_projection_and_huber_fusion()
   const auto [cam_pos, r_opt] = eye_in_hand_camera_pose(look_floor, geom, cam.to_mount());
   const auto intr = cam.to_intrinsics();
 
-  // Project optical center ray to z = 0.032, then verify roundtrip.
   auto pt = pixel_to_base_3d(intr.cx(), intr.cy(), 0.032, cam_pos, r_opt, intr, 0.05, 0.80);
   if (!pt.has_value()) {
     return false;
   }
 
-  TargetPoseEstimator est(12, 0.0015, 0.045);
+  TargetPoseEstimator est(12, 0.001, 0.045);
   for (int i = 0; i < 6; ++i) {
     const double jitter = (i % 2 == 0 ? 0.0002 : -0.0002);
-    est.add_observation("grasp_orange_box", Vec3{0.230 + jitter, 0.095 - jitter, 0.032}, 1.0);
+    est.add_observation("visual_object#1", Vec3{0.230 + jitter, 0.095 - jitter, 0.032}, 1.0);
   }
-  // Inject a 60 mm outlier — must be rejected by outlier_gate_m.
-  est.add_observation("grasp_orange_box", Vec3{0.290, 0.095, 0.032}, 1.0);
-  auto fused = est.estimate("grasp_orange_box");
+  est.add_observation("visual_object#1", Vec3{0.290, 0.095, 0.032}, 1.0);
+  auto fused = est.estimate("visual_object#1");
   if (!fused.has_value()) {
     return false;
   }
@@ -127,14 +238,12 @@ bool test_grasp_capture_and_interpolator()
   };
   const std::vector<std::string> models = {
     "grasp_red_can", "grasp_green_bottle", "grasp_orange_box"};
-  const auto cap = evaluate_grasp_capture({0.2302, 0.0949, 0.0321}, poses, models, 0.042, 0.055,
-      "grasp_orange_box");
+  const auto cap = evaluate_grasp_capture({0.2302, 0.0949, 0.0321}, poses, models, 0.042, 0.055);
   if (!cap.attached || cap.model != "grasp_orange_box" || cap.error_mm > 0.5) {
     return false;
   }
 
-  const auto miss = evaluate_grasp_capture({0.180, 0.075, 0.067}, poses, models, 0.042, 0.055,
-      "grasp_orange_box");
+  const auto miss = evaluate_grasp_capture({0.180, 0.075, 0.067}, poses, models, 0.042, 0.055);
   if (miss.attached) {
     return false;
   }
@@ -145,22 +254,23 @@ bool test_all_three_objects_full_pick_place_plan()
 {
   const ArmGeometry geom;
   const GraspConfig cfg;
-  const std::vector<std::pair<std::string, Vec3>> objs = {
-    {"grasp_red_can", {0.26, 0.00, 0.045}},
-    {"grasp_green_bottle", {0.24, -0.095, 0.050}},
-    {"grasp_orange_box", {0.23, 0.095, 0.032}},
+  const std::vector<Vec3> objs = {
+    {0.26, 0.00, 0.045},
+    {0.24, -0.095, 0.050},
+    {0.23, 0.095, 0.032},
   };
-  for (const auto & [name, xyz] : objs) {
+  for (const auto & xyz : objs) {
     auto plan = build_grasp_plan(xyz, cfg, geom, cfg.look_floor_joints);
     if (!plan.has_value() || !plan->inspect_joints.has_value()) {
       return false;
     }
-    auto descent = build_cartesian_linear_trajectory(plan->pre_grasp_joints, xyz, kPi, geom);
-    auto lift = build_cartesian_linear_trajectory(plan->grasp_joints, plan->lift_xyz, kPi, geom);
+    auto descent = build_cartesian_linear_trajectory(
+        plan->pre_grasp_joints, xyz, kPi, geom, 0.12, 0.55, 0.45, 0.35, 64, true, 0.0);
+    auto lift = build_cartesian_linear_trajectory(
+        plan->grasp_joints, plan->lift_xyz, kPi, geom, 0.12, 0.55, 0.45, 0.35, 64, true, 0.0);
     if (!descent.has_value() || !lift.has_value()) {
       return false;
     }
-    (void)name;
   }
   return true;
 }
@@ -183,11 +293,13 @@ int main()
   run("test_ik_fk_roundtrip", test_ik_fk_roundtrip);
   run("test_cartesian_linear_vertical_descent_accuracy",
     test_cartesian_linear_vertical_descent_accuracy);
+  run("test_overhead_ibvs_parallax_free_convergence", test_overhead_ibvs_parallax_free_convergence);
+  run("test_spatial_multi_object_tracking_without_color",
+    test_spatial_multi_object_tracking_without_color);
   run("test_eye_in_hand_projection_and_huber_fusion", test_eye_in_hand_projection_and_huber_fusion);
   run("test_grasp_capture_and_interpolator", test_grasp_capture_and_interpolator);
   run("test_all_three_objects_full_pick_place_plan", test_all_three_objects_full_pick_place_plan);
 
-  // Micro-benchmark: 100,000 analytical 4-DOF IK + Cartesian-LIN trajectory builds
   const ArmGeometry geom;
   const GraspConfig cfg;
   const Vec3 box{0.230, 0.095, 0.032};
@@ -198,7 +310,7 @@ int main()
   const auto t0 = std::chrono::steady_clock::now();
   for (int i = 0; i < kIkIters; ++i) {
     const double dz = (i & 7) * 1e-4;
-    auto q = solve_ik_4dof(Vec3{0.230, 0.095, 0.032 + dz}, geom, kPi);
+    auto q = solve_ik_4dof(Vec3{0.230, 0.095, 0.032 + dz}, geom, kPi, 0.0);
     if (q) {
       sink += (*q)[1];
     }
@@ -209,8 +321,8 @@ int main()
   constexpr int kTrajIters = 10000;
   const auto t2 = std::chrono::steady_clock::now();
   for (int i = 0; i < kTrajIters; ++i) {
-    auto traj = build_cartesian_linear_trajectory(plan.pre_grasp_joints, box, kPi, geom, 0.14, 0.65,
-      0.55, 0.35, 24);
+    auto traj = build_cartesian_linear_trajectory(
+        plan.pre_grasp_joints, box, kPi, geom, 0.12, 0.55, 0.45, 0.35, 64, true, 0.0);
     if (traj) {
       sink += traj->back().positions[3];
     }
@@ -220,17 +332,23 @@ int main()
 
   std::printf("\nAll %d C++17 tests passed! (sink=%.3f)\n", passed, static_cast<double>(sink));
   std::printf("BENCHMARK C++17 -O3:\n");
-  std::printf("  solve_ik_4dof:                  %.3f us/call\n", ik_us);
-  std::printf("  build_cartesian_linear_traj(25): %.3f us/plan (%.5f ms)\n", traj_us,
+  std::printf("  solve_ik_4dof (strict pi):       %.3f us/call\n", ik_us);
+  std::printf("  build_cartesian_linear_traj(65): %.3f us/plan (%.5f ms)\n", traj_us,
     traj_us * 1e-3);
   return 0;
 }
 #else
 TEST(GraspCoreCpp, IkFkRoundtrip) {
-                                    EXPECT_TRUE(test_ik_fk_roundtrip());
+  EXPECT_TRUE(test_ik_fk_roundtrip());
 }
 TEST(GraspCoreCpp, CartesianLinearVerticalDescent) {
   EXPECT_TRUE(test_cartesian_linear_vertical_descent_accuracy());
+}
+TEST(GraspCoreCpp, OverheadIbvsParallaxFreeConvergence) {
+  EXPECT_TRUE(test_overhead_ibvs_parallax_free_convergence());
+}
+TEST(GraspCoreCpp, SpatialMultiObjectTrackingWithoutColor) {
+  EXPECT_TRUE(test_spatial_multi_object_tracking_without_color());
 }
 TEST(GraspCoreCpp, EyeInHandAndHuberFusion) {
   EXPECT_TRUE(test_eye_in_hand_projection_and_huber_fusion());
