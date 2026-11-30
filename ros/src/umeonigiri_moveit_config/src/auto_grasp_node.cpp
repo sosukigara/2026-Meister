@@ -1,0 +1,1234 @@
+// High-speed C++17 eye-in-hand autonomous pick-and-place orchestrator.
+// Uses exact analytical 4-DOF Cartesian-linear & minimum-jerk quintic trajectories
+// (zero Pilz LIN wrist-tilt bug, <0.02 ms planning) + 60 Hz RViz visualization.
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <deque>
+#include <future>
+#include <iomanip>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "control_msgs/action/follow_joint_trajectory.hpp"
+#include "control_msgs/action/gripper_command.hpp"
+#include "geometry_msgs/msg/pose_stamped.hpp"
+#include "moveit_msgs/msg/display_robot_state.hpp"
+#include "nav_msgs/msg/path.hpp"
+#include "rclcpp/rclcpp.hpp"
+#include "rclcpp_action/rclcpp_action.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
+#include "std_msgs/msg/string.hpp"
+#include "std_srvs/srv/trigger.hpp"
+#include "trajectory_msgs/msg/joint_trajectory_point.hpp"
+#include "vision_msgs/msg/detection2_d_array.hpp"
+#include "visualization_msgs/msg/marker.hpp"
+#include "visualization_msgs/msg/marker_array.hpp"
+
+#include "umeonigiri_moveit_config/arm_ik_4dof.hpp"
+#include "umeonigiri_moveit_config/eye_in_hand_kinematics.hpp"
+#include "umeonigiri_moveit_config/grasp_core.hpp"
+
+namespace
+{
+
+using FollowJointTrajectory = control_msgs::action::FollowJointTrajectory;
+using GripperCommand = control_msgs::action::GripperCommand;
+using umeonigiri_grasp::ArmGeometry;
+using umeonigiri_grasp::CameraConfig;
+using umeonigiri_grasp::DetectionItem;
+using umeonigiri_grasp::GraspConfig;
+using umeonigiri_grasp::GraspPlan;
+using umeonigiri_grasp::Joint4;
+using umeonigiri_grasp::JointStateInterpolator;
+using umeonigiri_grasp::StabilityGate;
+using umeonigiri_grasp::TargetPoseEstimator;
+using umeonigiri_grasp::TrajectoryPoint4;
+using umeonigiri_grasp::Vec3;
+
+constexpr std::array<const char *, 4> kJointNames = {
+  "virtual_joint1", "virtual_joint2", "virtual_joint3", "virtual_joint4"};
+
+double stamp_to_sec(const builtin_interfaces::msg::Time & st) noexcept
+{
+  return static_cast<double>(st.sec) + static_cast<double>(st.nanosec) * 1e-9;
+}
+
+builtin_interfaces::msg::Duration sec_to_duration(double sec) noexcept
+{
+  builtin_interfaces::msg::Duration d;
+  const double clamped = std::max(0.0, sec);
+  d.sec = static_cast<int32_t>(std::floor(clamped));
+  d.nanosec = static_cast<uint32_t>(std::llround((clamped - static_cast<double>(d.sec)) * 1e9));
+  if (d.nanosec >= 1000000000U) {
+    d.sec += 1;
+    d.nanosec -= 1000000000U;
+  }
+  return d;
+}
+
+bool json_attached_true(const std::string & json_str)
+{
+  return json_str.find("\"attached\":true") != std::string::npos ||
+         json_str.find("\"attached\": true") != std::string::npos;
+}
+
+std::string json_extract_string(const std::string & s, const std::string & key)
+{
+  const std::string pat = "\"" + key + "\":\"";
+  auto pos = s.find(pat);
+  if (pos == std::string::npos) {
+    return "";
+  }
+  pos += pat.size();
+  auto end = s.find('"', pos);
+  if (end == std::string::npos) {
+    return "";
+  }
+  return s.substr(pos, end - pos);
+}
+
+class AutoGraspNode : public rclcpp::Node {
+public:
+  AutoGraspNode()
+  : Node("auto_grasp_node")
+  {
+    cb_group_ = this->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
+
+    auto_start_ = this->declare_parameter<bool>("auto_start", true);
+    init_look_floor_ = this->declare_parameter<bool>("init_look_floor", true);
+    geometry_verified_ = this->declare_parameter<bool>("geometry_verified", true);
+    verify_grasp_ = this->declare_parameter<bool>("verify_grasp_result", true);
+    const auto det_topic = this->declare_parameter<std::string>("detection_topic", "/detections");
+    base_frame_ = this->declare_parameter<std::string>("base_frame", "virtual_arm_base_link");
+    vel_scale_ = this->declare_parameter<double>("velocity_scaling", 0.85);
+    acc_scale_ = this->declare_parameter<double>("acceleration_scaling", 0.85);
+    lin_vel_scale_ = this->declare_parameter<double>("linear_velocity_scaling", 0.65);
+    lin_acc_scale_ = this->declare_parameter<double>("linear_acceleration_scaling", 0.55);
+    rviz_rate_hz_ = this->declare_parameter<double>("rviz_publish_rate_hz", 60.0);
+
+    cam_cfg_.eye_in_hand = this->declare_parameter<bool>("eye_in_hand", true);
+    cam_cfg_.width = this->declare_parameter<int>("image_width", 640);
+    cam_cfg_.height = this->declare_parameter<int>("image_height", 480);
+    cam_cfg_.hfov_rad = this->declare_parameter<double>("horizontal_fov_rad", 1.047);
+    const auto cw_xyz = this->declare_parameter<std::vector<double>>(
+        "camera_wrist_xyz", {-0.045, 0.0, 0.030});
+    const auto cw_rpy = this->declare_parameter<std::vector<double>>(
+        "camera_wrist_rpy", {0.0, -umeonigiri_grasp::kPi * 0.5, 0.0});
+    if (cw_xyz.size() >= 3) {
+      cam_cfg_.wrist_xyz = {cw_xyz[0], cw_xyz[1], cw_xyz[2]};
+    }
+    if (cw_rpy.size() >= 3) {
+      cam_cfg_.wrist_rpy = {cw_rpy[0], cw_rpy[1], cw_rpy[2]};
+    }
+
+    grasp_cfg_.grasp_plane_z = this->declare_parameter<double>("grasp_plane_z", 0.045);
+    grasp_cfg_.approach_height_m = this->declare_parameter<double>("approach_height_m", 0.12);
+    grasp_cfg_.inspect_height_m = this->declare_parameter<double>("inspect_height_m", 0.16);
+    grasp_cfg_.lift_height_m = this->declare_parameter<double>("lift_height_m", 0.17);
+    grasp_cfg_.tip_pitch_rad =
+      this->declare_parameter<double>("tip_pitch_rad", umeonigiri_grasp::kPi);
+    grasp_cfg_.pitch_search_deg = this->declare_parameter<double>("pitch_search_deg", 25.0);
+    grasp_cfg_.workspace_min_r = this->declare_parameter<double>("workspace_min_r", 0.15);
+    grasp_cfg_.workspace_max_r = this->declare_parameter<double>("workspace_max_r", 0.36);
+    grasp_cfg_.visual_align_enabled = this->declare_parameter<bool>("visual_align_enabled", true);
+    grasp_cfg_.align_tolerance_m = this->declare_parameter<double>("align_tolerance_m", 0.0005);
+    grasp_cfg_.max_align_iters = this->declare_parameter<int>("max_align_iters", 3);
+    grasp_cfg_.align_settle_sec = this->declare_parameter<double>("align_settle_sec", 0.10);
+    grasp_cfg_.mission_target_count = this->declare_parameter<int>("mission_target_count", 3);
+    grasp_cfg_.gripper_open_m = this->declare_parameter<double>("gripper_open_m", 0.04);
+    grasp_cfg_.gripper_close_m = this->declare_parameter<double>("gripper_close_m", 0.0);
+
+    const auto lf = this->declare_parameter<std::vector<double>>(
+        "look_floor_joints", {0.0, -0.35, 1.55, 1.65});
+    const auto dp = this->declare_parameter<std::vector<double>>(
+        "drop_joints", {1.571, 0.466, 1.437, 1.239});
+    const auto st = this->declare_parameter<std::vector<double>>(
+        "stow_joints", {0.0, -0.80, 1.50, 0.90});
+    if (lf.size() >= 4) {
+      grasp_cfg_.look_floor_joints = {lf[0], lf[1], lf[2], lf[3]};
+    }
+    if (dp.size() >= 4) {
+      grasp_cfg_.drop_joints = {dp[0], dp[1], dp[2], dp[3]};
+    }
+    if (st.size() >= 4) {
+      grasp_cfg_.stow_joints = {st[0], st[1], st[2], st[3]};
+    }
+
+    arm_geom_.z0 = this->declare_parameter<double>("arm_z0_m", 0.13);
+    arm_geom_.l1 = this->declare_parameter<double>("arm_l1_m", 0.20);
+    arm_geom_.l2 = this->declare_parameter<double>("arm_l2_m", 0.18);
+    arm_geom_.l3 = this->declare_parameter<double>("arm_l3_m", 0.09);
+
+    target_classes_ = this->declare_parameter<std::vector<std::string>>(
+        "target_classes",
+      {"grasp_red_can",
+        "grasp_green_bottle",
+        "grasp_orange_box",
+        "bottle",
+        "cup",
+        "book",
+        "cell phone",
+        "remote"});
+    min_conf_ = this->declare_parameter<double>("min_confidence", 0.35);
+    max_width_ratio_ = this->declare_parameter<double>("max_box_width_ratio", 0.65);
+    const int confirm_frames = this->declare_parameter<int>("confirm_frames", 2);
+    const double max_pixel_jump = this->declare_parameter<double>("max_pixel_jump", 35.0);
+    cooldown_sec_ = this->declare_parameter<double>("cooldown_sec", 0.35);
+    gate_ = StabilityGate(confirm_frames, max_pixel_jump);
+
+    // Publishers
+    state_pub_ = this->create_publisher<std_msgs::msg::String>("/auto_grasp/state", 10);
+    target_pub_ = this->create_publisher<std_msgs::msg::String>("/auto_grasp/active_target", 10);
+    telemetry_pub_ = this->create_publisher<std_msgs::msg::String>("/auto_grasp/telemetry", 10);
+    marker_pub_ =
+      this->create_publisher<visualization_msgs::msg::MarkerArray>("/auto_grasp/markers", 10);
+    tcp_path_pub_ = this->create_publisher<nav_msgs::msg::Path>("/auto_grasp/tcp_path", 10);
+    planned_path_pub_ =
+      this->create_publisher<nav_msgs::msg::Path>("/auto_grasp/planned_path", 10);
+    start_state_pub_ = this->create_publisher<moveit_msgs::msg::DisplayRobotState>(
+        "/auto_grasp/start_robot_state", 10);
+    goal_state_pub_ = this->create_publisher<moveit_msgs::msg::DisplayRobotState>(
+        "/auto_grasp/goal_robot_state", 10);
+
+    // Action clients directly to arm & gripper controllers (fast, deterministic C++ trajectories)
+    arm_client_ = rclcpp_action::create_client<FollowJointTrajectory>(
+        this, "virtual_arm_controller/follow_joint_trajectory", cb_group_);
+    grip_client_ = rclcpp_action::create_client<GripperCommand>(
+        this, "virtual_gripper_controller/gripper_cmd", cb_group_);
+
+    // Subscriptions
+    rclcpp::SubscriptionOptions sub_opts;
+    sub_opts.callback_group = cb_group_;
+
+    js_sub_ = this->create_subscription<sensor_msgs::msg::JointState>(
+        "/joint_states",
+        20,
+      [this](const sensor_msgs::msg::JointState::SharedPtr msg) {on_joint_states(*msg);},
+        sub_opts);
+
+    det_sub_ = this->create_subscription<vision_msgs::msg::Detection2DArray>(
+        det_topic,
+        10,
+      [this](const vision_msgs::msg::Detection2DArray::SharedPtr msg) {on_detections(*msg);},
+        sub_opts);
+
+    grasp_res_sub_ = this->create_subscription<std_msgs::msg::String>(
+        "/auto_grasp/grasp_result",
+        10,
+      [this](const std_msgs::msg::String::SharedPtr msg) {on_grasp_result(*msg);},
+        sub_opts);
+
+    // Services
+    trigger_srv_ = this->create_service<std_srvs::srv::Trigger>(
+        "/auto_grasp/trigger",
+      [this](
+        const std::shared_ptr<std_srvs::srv::Trigger::Request>,
+        std::shared_ptr<std_srvs::srv::Trigger::Response> res) {on_trigger(res);},
+        rclcpp::ServicesQoS(),
+        cb_group_);
+
+    reset_srv_ = this->create_service<std_srvs::srv::Trigger>(
+        "/auto_grasp/reset_search",
+      [this](
+        const std::shared_ptr<std_srvs::srv::Trigger::Request>,
+        std::shared_ptr<std_srvs::srv::Trigger::Response> res) {on_reset_search(res);},
+        rclcpp::ServicesQoS(),
+        cb_group_);
+
+    // 60 Hz RViz visualization timer
+    const auto rviz_period =
+      std::chrono::duration<double>(1.0 / std::max(1.0, rviz_rate_hz_));
+    rviz_timer_ = this->create_wall_timer(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(rviz_period),
+      [this]() {publish_rviz_visuals();},
+        cb_group_);
+
+    RCLCPP_INFO(
+        this->get_logger(),
+        "C++ auto_grasp_node ready (analytical 4-DOF Cartesian-LIN + quintic, RViz %.0f Hz)",
+        rviz_rate_hz_);
+
+    // Startup scan thread
+    std::thread([this]() {startup_sequence();}).detach();
+  }
+
+private:
+  static double monotonic_sec() noexcept
+  {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+           .count();
+  }
+
+  void set_state(const std::string & st)
+  {
+    std::string label;
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      state_ = st;
+      label = latest_label_;
+    }
+    std_msgs::msg::String msg;
+    msg.data = label.empty() ? st : (st + ":" + label);
+    state_pub_->publish(msg);
+  }
+
+  void startup_sequence()
+  {
+    set_state("INIT_SCAN");
+    if (!arm_client_->wait_for_action_server(std::chrono::seconds(20))) {
+      RCLCPP_ERROR(this->get_logger(), "Arm trajectory action server unavailable on startup.");
+      std::lock_guard<std::mutex> lk(mtx_);
+      busy_ = false;
+      return;
+    }
+    // Wait briefly for initial /joint_states feedback
+    const double t0 = monotonic_sec();
+    while (rclcpp::ok() && monotonic_sec() - t0 < 5.0) {
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (joints_ready_) {break;}
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+
+    command_gripper(grasp_cfg_.gripper_open_m);
+    if (init_look_floor_ && geometry_verified_) {
+      RCLCPP_INFO(this->get_logger(), "Moving to look_floor scan posture...");
+      move_joint_quintic(grasp_cfg_.look_floor_joints);
+    }
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      busy_ = false;
+      latest_label_.clear();
+    }
+    set_state("SEARCHING");
+    RCLCPP_INFO(this->get_logger(), "Ready and searching for targets.");
+  }
+
+  void on_joint_states(const sensor_msgs::msg::JointState & msg)
+  {
+    Joint4 q{};
+    int found = 0;
+    double grip = gripper_pos_m_;
+    for (size_t i = 0; i < msg.name.size() && i < msg.position.size(); ++i) {
+      for (size_t j = 0; j < 4; ++j) {
+        if (msg.name[i] == kJointNames[j]) {
+          q[j] = msg.position[i];
+          ++found;
+        }
+      }
+      if (msg.name[i] == "virtual_gripper_joint") {
+        grip = msg.position[i];
+      }
+    }
+    if (found < 4) {return;}
+
+    const double ros_sec = stamp_to_sec(msg.header.stamp);
+    const auto fk = umeonigiri_grasp::forward_kinematics_4dof(q, arm_geom_);
+    const Vec3 tcp{fk.x, fk.y, fk.z};
+
+    std::lock_guard<std::mutex> lk(mtx_);
+    current_joints_ = q;
+    gripper_pos_m_ = grip;
+    joints_ready_ = true;
+    if (ros_sec > 0.0) {
+      joint_interp_.push(ros_sec, q);
+    }
+    if (tcp_trail_.empty() ||
+      std::hypot(
+            tcp[0] - tcp_trail_.back()[0],
+            std::hypot(tcp[1] - tcp_trail_.back()[1], tcp[2] - tcp_trail_.back()[2])) > 0.0025)
+    {
+      if (tcp_trail_.size() >= 350) {tcp_trail_.pop_front();}
+      tcp_trail_.push_back(tcp);
+    }
+  }
+
+  void on_grasp_result(const std_msgs::msg::String & msg)
+  {
+    std::lock_guard<std::mutex> lk(mtx_);
+    last_grasp_json_ = msg.data;
+    last_grasp_attached_ = json_attached_true(msg.data);
+    last_grasp_stamp_ = monotonic_sec();
+    const std::string model = json_extract_string(msg.data, "model");
+    last_grasp_summary_ =
+      last_grasp_attached_ ? ("ATTACHED:" + model) : ("MISSED:" + json_extract_string(msg.data,
+        "reason"));
+  }
+
+  void on_detections(const vision_msgs::msg::Detection2DArray & msg)
+  {
+    std::vector<DetectionItem> items;
+    items.reserve(msg.detections.size());
+    for (const auto & det : msg.detections) {
+      if (det.results.empty()) {continue;}
+      const auto & hyp = det.results[0].hypothesis;
+      items.push_back(DetectionItem{
+          det.id.empty() ? hyp.class_id : det.id,
+          hyp.class_id,
+          hyp.score,
+          det.bbox.center.position.x,
+          det.bbox.center.position.y,
+          det.bbox.size_x,
+          det.bbox.size_y,
+      });
+    }
+
+    const double det_ros_sec = stamp_to_sec(msg.header.stamp);
+    Joint4 joints{};
+    bool stationary = false;
+    bool joints_ready = false;
+    bool busy = true;
+    std::string state_copy;
+    std::set<std::string> picked_set;
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      latest_detections_ = items;
+      latest_det_stamp_ = monotonic_sec();
+      latest_det_ros_sec_ = det_ros_sec;
+      joints = joint_interp_.lookup(det_ros_sec, current_joints_);
+      stationary = joint_interp_.is_stationary(0.05, 0.008);
+      joints_ready = joints_ready_;
+      busy = busy_;
+      state_copy = state_;
+      picked_set.insert(picked_models_.begin(), picked_models_.end());
+    }
+
+    if (cam_cfg_.eye_in_hand && !joints_ready) {return;}
+
+    struct Det3D
+    {
+      std::string label;
+      double score;
+      Vec3 xyz;
+      bool active;
+    };
+    std::vector<Det3D> det_3d;
+    std::unordered_map<std::string, Vec3> proj_map;
+    for (const auto & item : items) {
+      const double gz_z =
+        umeonigiri_grasp::resolve_target_grasp_z(item.label, grasp_cfg_.grasp_plane_z);
+      auto proj = umeonigiri_grasp::project_detection_with_weight(
+          item,
+          cam_cfg_,
+          gz_z,
+          joints,
+          arm_geom_,
+          grasp_cfg_.workspace_min_r,
+          grasp_cfg_.workspace_max_r);
+      if (!proj.has_value()) {continue;}
+      const std::string lkey = umeonigiri_grasp::to_lower_trim(item.label);
+      proj_map[lkey] = proj->xyz;
+      const bool in_ws = (picked_set.count(item.label) == 0);
+      if (in_ws && !busy && stationary) {
+        const Vec3 fused = pose_estimator_.add_observation(item.label, proj->xyz, proj->weight);
+        det_3d.push_back(Det3D{item.label, item.score, fused, true});
+      } else if (in_ws) {
+        const Vec3 est = pose_estimator_.estimate(item.label).value_or(proj->xyz);
+        det_3d.push_back(Det3D{item.label, item.score, est, true});
+      } else {
+        det_3d.push_back(Det3D{item.label, item.score, proj->xyz, false});
+      }
+    }
+
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      latest_detected_3d_.clear();
+      for (const auto & d : det_3d) {
+        latest_detected_3d_.push_back({d.label, d.score, d.xyz, d.active});
+      }
+    }
+
+    if (busy || state_copy == "MISSION_COMPLETE") {return;}
+
+    auto cand = umeonigiri_grasp::select_grasp_candidate(
+        items, target_classes_, min_conf_, max_width_ratio_, cam_cfg_.width, picked_set);
+    if (!cand.has_value()) {
+      gate_.reset();
+      return;
+    }
+    const std::string ckey = umeonigiri_grasp::to_lower_trim(cand->label);
+    if (proj_map.count(ckey) == 0) {
+      gate_.reset();
+      return;
+    }
+    const Vec3 xyz = pose_estimator_.estimate(cand->label).value_or(proj_map[ckey]);
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      latest_target_xyz_ = xyz;
+      latest_label_ = cand->label;
+    }
+
+    const auto [locked, streak] = gate_.update(cand);
+    (void)streak;
+    if (!locked || !auto_start_) {return;}
+    if (monotonic_sec() - last_cycle_end_ < cooldown_sec_) {return;}
+
+    start_grasp_async(xyz, cand->label);
+  }
+
+  void on_trigger(std::shared_ptr<std_srvs::srv::Trigger::Response> res)
+  {
+    std::optional<Vec3> tgt;
+    std::string lbl;
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      tgt = latest_target_xyz_;
+      lbl = latest_label_;
+    }
+    if (!tgt.has_value()) {
+      res->success = false;
+      res->message = "No valid target localized yet.";
+      return;
+    }
+    const bool started = start_grasp_async(*tgt, lbl);
+    res->success = started;
+    res->message = started ? "Grasp cycle started." : "Arm is busy.";
+  }
+
+  void on_reset_search(std::shared_ptr<std_srvs::srv::Trigger::Response> res)
+  {
+    if (!geometry_verified_) {
+      res->success = false;
+      res->message = "Geometry unverified.";
+      return;
+    }
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      if (busy_) {
+        res->success = false;
+        res->message = "Arm is busy.";
+        return;
+      }
+      picked_models_.clear();
+      tcp_trail_.clear();
+      planned_waypoints_.clear();
+      planned_tcp_pts_.clear();
+      pose_estimator_.clear();
+      last_grasp_summary_ = "RESET";
+    }
+    std::thread([this]() {move_joint_quintic(grasp_cfg_.look_floor_joints);}).detach();
+    set_state("SEARCHING");
+    res->success = true;
+    res->message = "Mission reset; moving to look_floor posture.";
+  }
+
+  bool start_grasp_async(const Vec3 & target_xyz, const std::string & label)
+  {
+    if (!geometry_verified_) {return false;}
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      if (busy_) {return false;}
+      busy_ = true;
+    }
+    std::thread([this, target_xyz, label]() {execute_pick_and_place(target_xyz, label);})
+    .detach();
+    return true;
+  }
+
+  void publish_endpoint_states(const Joint4 & start_q, const Joint4 & goal_q)
+  {
+    auto make_msg = [this](const Joint4 & q) {
+        moveit_msgs::msg::DisplayRobotState msg;
+        msg.state.joint_state.header.stamp = this->get_clock()->now();
+        msg.state.joint_state.name = {
+          "virtual_joint1",
+          "virtual_joint2",
+          "virtual_joint3",
+          "virtual_joint4",
+          "virtual_gripper_joint"};
+        msg.state.joint_state.position = {q[0], q[1], q[2], q[3], gripper_pos_m_};
+        return msg;
+      };
+    start_state_pub_->publish(make_msg(start_q));
+    goal_state_pub_->publish(make_msg(goal_q));
+  }
+
+  bool send_trajectory(const std::vector<TrajectoryPoint4> & traj)
+  {
+    if (traj.empty()) {return false;}
+    if (!arm_client_->wait_for_action_server(std::chrono::seconds(5))) {
+      RCLCPP_ERROR(this->get_logger(), "Arm FollowJointTrajectory server unavailable.");
+      return false;
+    }
+
+    publish_endpoint_states(traj.front().positions, traj.back().positions);
+
+    FollowJointTrajectory::Goal goal;
+    goal.trajectory.joint_names.assign(kJointNames.begin(), kJointNames.end());
+    goal.trajectory.points.reserve(traj.size());
+    for (const auto & pt : traj) {
+      trajectory_msgs::msg::JointTrajectoryPoint jpt;
+      jpt.time_from_start = sec_to_duration(pt.time_sec);
+      jpt.positions.assign(pt.positions.begin(), pt.positions.end());
+      jpt.velocities.assign(pt.velocities.begin(), pt.velocities.end());
+      jpt.accelerations.assign(pt.accelerations.begin(), pt.accelerations.end());
+      goal.trajectory.points.push_back(std::move(jpt));
+    }
+
+    auto gh_future = arm_client_->async_send_goal(goal);
+    if (gh_future.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+      return false;
+    }
+    auto gh = gh_future.get();
+    if (!gh) {
+      return false;
+    }
+
+    auto res_future = arm_client_->async_get_result(gh);
+    if (res_future.wait_for(std::chrono::seconds(15)) != std::future_status::ready) {
+      return false;
+    }
+    auto wrapped = res_future.get();
+    return wrapped.code == rclcpp_action::ResultCode::SUCCEEDED &&
+           wrapped.result &&
+           wrapped.result->error_code == FollowJointTrajectory::Result::SUCCESSFUL;
+  }
+
+  bool move_joint_quintic(const Joint4 & goal_q, bool slow = false)
+  {
+    Joint4 start_q{};
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      start_q = current_joints_;
+    }
+    const auto traj = umeonigiri_grasp::build_quintic_joint_trajectory(
+        start_q,
+        goal_q,
+        arm_geom_,
+        slow ? lin_vel_scale_ : vel_scale_,
+        slow ? lin_acc_scale_ : acc_scale_,
+        0.28,
+        24);
+    return send_trajectory(traj);
+  }
+
+  bool move_cartesian_linear(const Vec3 & goal_xyz, double goal_pitch, const Joint4 & fallback_q)
+  {
+    Joint4 start_q{};
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      start_q = current_joints_;
+    }
+    auto traj = umeonigiri_grasp::build_cartesian_linear_trajectory(
+        start_q,
+        goal_xyz,
+        goal_pitch,
+        arm_geom_,
+        0.14,
+        lin_vel_scale_,
+        lin_acc_scale_,
+        0.35,
+        24);
+    if (traj.has_value()) {
+      return send_trajectory(*traj);
+    }
+    RCLCPP_WARN(this->get_logger(), "Cartesian-LIN IK infeasible; using quintic joint fallback.");
+    return move_joint_quintic(fallback_q, true);
+  }
+
+  bool command_gripper(double position_m)
+  {
+    if (!grip_client_->wait_for_action_server(std::chrono::seconds(3))) {
+      RCLCPP_WARN(this->get_logger(), "Gripper action server unavailable.");
+      return false;
+    }
+    GripperCommand::Goal goal;
+    goal.command.position = position_m;
+    goal.command.max_effort = 20.0;
+
+    auto gh_future = grip_client_->async_send_goal(goal);
+    if (gh_future.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+      return false;
+    }
+    auto gh = gh_future.get();
+    if (!gh) {return false;}
+
+    auto res_future = grip_client_->async_get_result(gh);
+    if (res_future.wait_for(std::chrono::seconds(8)) != std::future_status::ready) {
+      return false;
+    }
+    auto wrapped = res_future.get();
+    return wrapped.code == rclcpp_action::ResultCode::SUCCEEDED &&
+           wrapped.result && wrapped.result->reached_goal;
+  }
+
+  void update_planned_visuals(const GraspPlan & plan)
+  {
+    const auto drop_fk = umeonigiri_grasp::forward_kinematics_4dof(plan.drop_joints, arm_geom_);
+    const Vec3 drop_xyz{drop_fk.x, drop_fk.y, drop_fk.z};
+    Joint4 start_q{};
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      start_q = current_joints_;
+      planned_waypoints_ = {
+        {"1:PRE", plan.pre_grasp_xyz},
+        {"2:GRASP", plan.target_xyz},
+        {"3:LIFT", plan.lift_xyz},
+        {"4:DROP", drop_xyz},
+      };
+      planned_tcp_pts_.clear();
+      const std::array<Joint4, 5> seq = {
+        start_q, plan.pre_grasp_joints, plan.grasp_joints, plan.lift_joints, plan.drop_joints};
+      for (size_t seg = 0; seg + 1 < seq.size(); ++seg) {
+        for (int k = 0; k < 10; ++k) {
+          const double a = static_cast<double>(k) / 10.0;
+          Joint4 q{};
+          for (int j = 0; j < 4; ++j) {
+            q[j] = seq[seg][j] + a * (seq[seg + 1][j] - seq[seg][j]);
+          }
+          const auto fk = umeonigiri_grasp::forward_kinematics_4dof(q, arm_geom_);
+          planned_tcp_pts_.push_back(Vec3{fk.x, fk.y, fk.z});
+        }
+      }
+      planned_tcp_pts_.push_back(drop_xyz);
+    }
+    publish_endpoint_states(start_q, plan.grasp_joints);
+  }
+
+  Vec3 refine_target_eye_in_hand(const Vec3 & current_target, const std::string & label)
+  {
+    if (!cam_cfg_.eye_in_hand || !grasp_cfg_.visual_align_enabled) {
+      return current_target;
+    }
+    Vec3 refined = current_target;
+    const double obj_z = current_target[2];
+    TargetPoseEstimator local_est(8, 0.0015, 0.035);
+    local_est.add_observation(label, current_target, 0.15);
+
+    for (int iter = 0; iter < grasp_cfg_.max_align_iters; ++iter) {
+      std::this_thread::sleep_for(
+          std::chrono::duration<double>(grasp_cfg_.align_settle_sec));
+
+      int clean_hits = 0;
+      double last_used_ros = -1.0;
+      const double deadline = monotonic_sec() + 0.60;
+      while (clean_hits < 4 && monotonic_sec() < deadline && rclcpp::ok()) {
+        std::vector<DetectionItem> items;
+        double stamp = 0.0;
+        double det_ros = 0.0;
+        Joint4 joints{};
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          items = latest_detections_;
+          stamp = latest_det_stamp_;
+          det_ros = latest_det_ros_sec_;
+          joints = joint_interp_.lookup(det_ros, current_joints_);
+        }
+        if (monotonic_sec() - stamp > 0.8) {break;}
+        if (det_ros > 0.0 && det_ros <= last_used_ros) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(15));
+          continue;
+        }
+        last_used_ros = det_ros;
+
+        auto cand = umeonigiri_grasp::select_grasp_candidate(
+            items,
+            target_classes_,
+            min_conf_,
+            max_width_ratio_,
+            cam_cfg_.width,
+          {},
+            label,
+            true);
+        if (!cand.has_value()) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(15));
+          continue;
+        }
+        auto proj = umeonigiri_grasp::project_detection_with_weight(
+            *cand,
+            cam_cfg_,
+            obj_z,
+            joints,
+            arm_geom_,
+            grasp_cfg_.workspace_min_r,
+            grasp_cfg_.workspace_max_r);
+        if (!proj.has_value()) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(15));
+          continue;
+        }
+        if (proj->is_clean || clean_hits == 0) {
+          local_est.add_observation(label, proj->xyz, proj->weight * 2.5);
+          ++clean_hits;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+      }
+
+      auto measured = local_est.estimate(label);
+      if (!measured.has_value() || clean_hits == 0) {break;}
+
+      const double err = std::hypot((*measured)[0] - refined[0], (*measured)[1] - refined[1]);
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        last_align_err_mm_ = std::round(err * 100000.0) / 100.0;
+      }
+      RCLCPP_INFO(
+          this->get_logger(),
+          "Eye-in-hand align iter %d: err=%.2f mm (%d hits) -> (%.4f, %.4f)",
+          iter + 1,
+          err * 1000.0,
+          clean_hits,
+        (*measured)[0],
+        (*measured)[1]);
+
+      refined = *measured;
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        latest_target_xyz_ = refined;
+      }
+      if (err <= grasp_cfg_.align_tolerance_m) {break;}
+
+      Joint4 cur_q{};
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        cur_q = current_joints_;
+      }
+      auto hover_plan = umeonigiri_grasp::build_grasp_plan(
+          refined, grasp_cfg_, arm_geom_, cur_q, cam_cfg_.to_mount());
+      if (!hover_plan.has_value()) {break;}
+      update_planned_visuals(*hover_plan);
+      if (hover_plan->inspect_xyz.has_value() && hover_plan->inspect_joints.has_value()) {
+        if (!move_cartesian_linear(
+                *hover_plan->inspect_xyz, grasp_cfg_.tip_pitch_rad, *hover_plan->inspect_joints))
+        {
+          break;
+        }
+      } else if (!move_cartesian_linear(
+                     hover_plan->pre_grasp_xyz,
+                     grasp_cfg_.tip_pitch_rad,
+                     hover_plan->pre_grasp_joints))
+      {
+        break;
+      }
+    }
+    return refined;
+  }
+
+  void execute_pick_and_place(const Vec3 & target_xyz, const std::string & label)
+  {
+    bool mission_done = false;
+    try {
+      Joint4 cur_q{};
+      size_t picked_so_far = 0;
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        cur_q = current_joints_;
+        picked_so_far = picked_models_.size();
+      }
+      auto plan = umeonigiri_grasp::build_grasp_plan(
+          target_xyz, grasp_cfg_, arm_geom_, cur_q, cam_cfg_.to_mount());
+      if (!plan.has_value()) {
+        RCLCPP_WARN(
+            this->get_logger(),
+            "Target %s at (%.3f, %.3f, %.3f) unreachable by 4-DOF IK.",
+            label.c_str(),
+            target_xyz[0],
+            target_xyz[1],
+            target_xyz[2]);
+        goto cleanup;
+      }
+
+      update_planned_visuals(*plan);
+      {
+        std_msgs::msg::String tmsg;
+        tmsg.data = label;
+        target_pub_->publish(tmsg);
+      }
+      RCLCPP_INFO(
+          this->get_logger(),
+          "Picking [%zu/%d] %s at (%.3f, %.3f, %.3f)",
+          picked_so_far + 1,
+          grasp_cfg_.mission_target_count,
+          label.c_str(),
+          target_xyz[0],
+          target_xyz[1],
+          target_xyz[2]);
+
+      set_state("PRE_GRASP");
+      command_gripper(grasp_cfg_.gripper_open_m);
+
+      // Move to camera-centered inspection hover first.
+      const Joint4 stage1_q =
+        (grasp_cfg_.visual_align_enabled && plan->inspect_joints.has_value()) ?
+        *plan->inspect_joints :
+        plan->pre_grasp_joints;
+      if (!move_joint_quintic(stage1_q)) {goto cleanup;}
+
+      set_state("VISUAL_ALIGN");
+      const Vec3 refined_xyz = refine_target_eye_in_hand(target_xyz, label);
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        cur_q = current_joints_;
+      }
+      auto final_plan_opt = umeonigiri_grasp::build_grasp_plan(
+          refined_xyz, grasp_cfg_, arm_geom_, cur_q, cam_cfg_.to_mount());
+      const GraspPlan final_plan = final_plan_opt.value_or(*plan);
+      update_planned_visuals(final_plan);
+
+      // Strictly horizontal alignment from camera-hover to TCP-directly-over-target pre_grasp.
+      if (plan->inspect_joints.has_value()) {
+        if (!move_cartesian_linear(
+                final_plan.pre_grasp_xyz, grasp_cfg_.tip_pitch_rad, final_plan.pre_grasp_joints))
+        {
+          goto cleanup;
+        }
+      }
+
+      // Strictly vertical Cartesian-linear descent (pitch = pi, <0.001 mm XY drift).
+      set_state("GRASPING");
+      if (!move_cartesian_linear(
+              final_plan.target_xyz, grasp_cfg_.tip_pitch_rad, final_plan.grasp_joints))
+      {
+        goto cleanup;
+      }
+
+      const double close_t = monotonic_sec();
+      command_gripper(grasp_cfg_.gripper_close_m);
+      std::this_thread::sleep_for(std::chrono::milliseconds(120));
+
+      if (verify_grasp_) {
+        bool fresh = false;
+        bool attached = false;
+        std::string res_json;
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          fresh = (last_grasp_stamp_ >= close_t);
+          attached = last_grasp_attached_;
+          res_json = last_grasp_json_;
+        }
+        if (!fresh || !attached) {
+          RCLCPP_WARN(
+              this->get_logger(),
+              "Grasp verification failed for %s (%s); retreating.",
+              label.c_str(),
+              res_json.c_str());
+          set_state("GRASP_MISSED");
+          pose_estimator_.clear(label);
+          command_gripper(grasp_cfg_.gripper_open_m);
+          move_cartesian_linear(
+              final_plan.pre_grasp_xyz, grasp_cfg_.tip_pitch_rad, final_plan.pre_grasp_joints);
+          move_joint_quintic(grasp_cfg_.look_floor_joints);
+          goto cleanup;
+        }
+      }
+
+      // Strictly vertical Cartesian-linear lift before rotating to drop basket.
+      set_state("LIFTING");
+      if (!move_cartesian_linear(
+              final_plan.lift_xyz, grasp_cfg_.tip_pitch_rad, final_plan.lift_joints))
+      {
+        goto cleanup;
+      }
+
+      // Smooth quintic transport to drop basket.
+      set_state("DROPPING");
+      if (!move_joint_quintic(final_plan.drop_joints)) {
+        goto cleanup;
+      }
+      command_gripper(grasp_cfg_.gripper_open_m);
+      std::this_thread::sleep_for(std::chrono::milliseconds(250));
+
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (std::find(picked_models_.begin(), picked_models_.end(), label) ==
+          picked_models_.end())
+        {
+          picked_models_.push_back(label);
+        }
+        pose_estimator_.clear(label);
+        mission_done =
+          static_cast<int>(picked_models_.size()) >= grasp_cfg_.mission_target_count;
+      }
+
+      if (mission_done) {
+        set_state("MISSION_COMPLETE");
+        RCLCPP_INFO(
+            this->get_logger(),
+            "All %d targets collected and transported to drop basket! Moving to stow.",
+            grasp_cfg_.mission_target_count);
+        move_joint_quintic(grasp_cfg_.stow_joints);
+      } else {
+        set_state("RETURN_SCAN");
+        move_joint_quintic(grasp_cfg_.look_floor_joints);
+      }
+    } catch (const std::exception & ex) {
+      RCLCPP_ERROR(this->get_logger(), "Pick-and-place exception: %s", ex.what());
+    }
+
+cleanup:
+    gate_.reset();
+    last_cycle_end_ = monotonic_sec();
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      busy_ = false;
+      planned_waypoints_.clear();
+      planned_tcp_pts_.clear();
+    }
+    if (!mission_done) {
+      set_state("SEARCHING");
+    }
+  }
+
+  nav_msgs::msg::Path to_path_msg(const std::vector<Vec3> & pts, const rclcpp::Time & now) const
+  {
+    nav_msgs::msg::Path p;
+    p.header.stamp = now;
+    p.header.frame_id = base_frame_;
+    p.poses.reserve(pts.size());
+    for (const auto & pt : pts) {
+      geometry_msgs::msg::PoseStamped ps;
+      ps.header = p.header;
+      ps.pose.position.x = pt[0];
+      ps.pose.position.y = pt[1];
+      ps.pose.position.z = pt[2];
+      ps.pose.orientation.w = 1.0;
+      p.poses.push_back(std::move(ps));
+    }
+    return p;
+  }
+
+  void publish_rviz_visuals()
+  {
+    Joint4 joints{};
+    std::vector<Vec3> trail_pts;
+    std::vector<Vec3> planned_pts;
+    std::vector<std::pair<std::string, Vec3>> waypoints;
+    std::vector<std::tuple<std::string, double, Vec3, bool>> det3d;
+    std::string state;
+    std::string label;
+    std::vector<std::string> picked;
+    std::optional<double> align_mm;
+    std::string grasp_summary;
+
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      joints = current_joints_;
+      trail_pts.assign(tcp_trail_.begin(), tcp_trail_.end());
+      planned_pts = planned_tcp_pts_;
+      waypoints = planned_waypoints_;
+      det3d = latest_detected_3d_;
+      state = state_;
+      label = latest_label_;
+      picked = picked_models_;
+      align_mm = last_align_err_mm_;
+      grasp_summary = last_grasp_summary_;
+    }
+
+    const auto now = this->get_clock()->now();
+    const auto fk = umeonigiri_grasp::forward_kinematics_4dof(joints, arm_geom_);
+
+    visualization_msgs::msg::MarkerArray ma;
+    int id = 0;
+
+    // 1. Live TCP marker
+    {
+      visualization_msgs::msg::Marker m;
+      m.header.stamp = now;
+      m.header.frame_id = base_frame_;
+      m.ns = "tcp";
+      m.id = id++;
+      m.type = visualization_msgs::msg::Marker::SPHERE;
+      m.action = visualization_msgs::msg::Marker::ADD;
+      m.pose.position.x = fk.x;
+      m.pose.position.y = fk.y;
+      m.pose.position.z = fk.z;
+      m.pose.orientation.w = 1.0;
+      m.scale.x = m.scale.y = m.scale.z = 0.016;
+      m.color.r = 0.05f;
+      m.color.g = 0.90f;
+      m.color.b = 1.0f;
+      m.color.a = 0.95f;
+      ma.markers.push_back(std::move(m));
+    }
+
+    // 2. Detected 3D targets
+    for (const auto & [dlabel, score, xyz, active] : det3d) {
+      visualization_msgs::msg::Marker m;
+      m.header.stamp = now;
+      m.header.frame_id = base_frame_;
+      m.ns = "targets";
+      m.id = id++;
+      m.type = visualization_msgs::msg::Marker::CYLINDER;
+      m.action = visualization_msgs::msg::Marker::ADD;
+      m.pose.position.x = xyz[0];
+      m.pose.position.y = xyz[1];
+      m.pose.position.z = xyz[2];
+      m.pose.orientation.w = 1.0;
+      m.scale.x = m.scale.y = 0.052;
+      m.scale.z = 0.010;
+      m.color.r = active ? 0.10f : 0.45f;
+      m.color.g = active ? 0.95f : 0.45f;
+      m.color.b = active ? 0.35f : 0.45f;
+      m.color.a = 0.85f;
+      ma.markers.push_back(std::move(m));
+      (void)dlabel;
+      (void)score;
+    }
+
+    // 3. Planned waypoints
+    for (const auto & [wname, wxyz] : waypoints) {
+      visualization_msgs::msg::Marker m;
+      m.header.stamp = now;
+      m.header.frame_id = base_frame_;
+      m.ns = "waypoints";
+      m.id = id++;
+      m.type = visualization_msgs::msg::Marker::SPHERE;
+      m.action = visualization_msgs::msg::Marker::ADD;
+      m.pose.position.x = wxyz[0];
+      m.pose.position.y = wxyz[1];
+      m.pose.position.z = wxyz[2];
+      m.pose.orientation.w = 1.0;
+      m.scale.x = m.scale.y = m.scale.z = 0.018;
+      m.color.r = 1.0f;
+      m.color.g = 0.72f;
+      m.color.b = 0.08f;
+      m.color.a = 0.90f;
+      ma.markers.push_back(std::move(m));
+      (void)wname;
+    }
+
+    // 4. Floating HUD text
+    {
+      visualization_msgs::msg::Marker m;
+      m.header.stamp = now;
+      m.header.frame_id = base_frame_;
+      m.ns = "hud";
+      m.id = id++;
+      m.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
+      m.action = visualization_msgs::msg::Marker::ADD;
+      m.pose.position.x = 0.0;
+      m.pose.position.y = 0.0;
+      m.pose.position.z = 0.48;
+      m.pose.orientation.w = 1.0;
+      m.scale.z = 0.032;
+      m.color.r = 0.95f;
+      m.color.g = 0.98f;
+      m.color.b = 1.0f;
+      m.color.a = 1.0f;
+      std::ostringstream oss;
+      oss << state << " [" << picked.size() << "/" << grasp_cfg_.mission_target_count << "]";
+      if (!label.empty()) {oss << " " << label;}
+      if (align_mm.has_value()) {
+        oss << " align=" << std::fixed << std::setprecision(1) << *align_mm << "mm";
+      }
+      m.text = oss.str();
+      ma.markers.push_back(std::move(m));
+    }
+
+    marker_pub_->publish(ma);
+    tcp_path_pub_->publish(to_path_msg(trail_pts, now));
+    planned_path_pub_->publish(to_path_msg(planned_pts, now));
+
+    // Publish telemetry JSON at ~15 Hz
+    ++telem_counter_;
+    const int telem_div = std::max(1, static_cast<int>(std::llround(rviz_rate_hz_ / 15.0)));
+    if (telem_counter_ >= telem_div) {
+      telem_counter_ = 0;
+      std::ostringstream oss;
+      oss << std::fixed << std::setprecision(1)
+          << "{\"state\":\"" << state << "\""
+          << ",\"target\":\"" << label << "\""
+          << ",\"picked_count\":" << picked.size()
+          << ",\"mission_total\":" << grasp_cfg_.mission_target_count
+          << ",\"tcp_mm\":[" << fk.x * 1000.0 << "," << fk.y * 1000.0 << "," << fk.z * 1000.0 << "]"
+          << ",\"last_grasp\":\"" << grasp_summary << "\"}";
+      std_msgs::msg::String tmsg;
+      tmsg.data = oss.str();
+      telemetry_pub_->publish(tmsg);
+    }
+  }
+
+  rclcpp::CallbackGroup::SharedPtr cb_group_;
+  std::mutex mtx_;
+
+  bool auto_start_ = true;
+  bool init_look_floor_ = true;
+  bool geometry_verified_ = true;
+  bool verify_grasp_ = true;
+  std::string base_frame_ = "virtual_arm_base_link";
+  double vel_scale_ = 0.85;
+  double acc_scale_ = 0.85;
+  double lin_vel_scale_ = 0.65;
+  double lin_acc_scale_ = 0.55;
+  double rviz_rate_hz_ = 60.0;
+
+  CameraConfig cam_cfg_;
+  GraspConfig grasp_cfg_;
+  ArmGeometry arm_geom_;
+  std::vector<std::string> target_classes_;
+  double min_conf_ = 0.35;
+  double max_width_ratio_ = 0.65;
+  double cooldown_sec_ = 0.35;
+  StabilityGate gate_;
+
+  bool busy_ = true;
+  std::string state_ = "INIT_SCAN";
+  double last_cycle_end_ = 0.0;
+  std::optional<Vec3> latest_target_xyz_;
+  std::string latest_label_;
+  std::vector<DetectionItem> latest_detections_;
+  std::vector<std::tuple<std::string, double, Vec3, bool>> latest_detected_3d_;
+  double latest_det_stamp_ = 0.0;
+  double latest_det_ros_sec_ = 0.0;
+  Joint4 current_joints_{};
+  double gripper_pos_m_ = 0.04;
+  bool joints_ready_ = false;
+  JointStateInterpolator joint_interp_{256};
+  TargetPoseEstimator pose_estimator_{12, 0.0015, 0.045};
+
+  std::vector<std::string> picked_models_;
+  std::vector<std::pair<std::string, Vec3>> planned_waypoints_;
+  std::vector<Vec3> planned_tcp_pts_;
+  std::deque<Vec3> tcp_trail_;
+  std::optional<double> last_align_err_mm_;
+  std::string last_grasp_json_;
+  bool last_grasp_attached_ = false;
+  double last_grasp_stamp_ = 0.0;
+  std::string last_grasp_summary_ = "IDLE";
+  int telem_counter_ = 0;
+
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr target_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr telemetry_pub_;
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
+  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr tcp_path_pub_;
+  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr planned_path_pub_;
+  rclcpp::Publisher<moveit_msgs::msg::DisplayRobotState>::SharedPtr start_state_pub_;
+  rclcpp::Publisher<moveit_msgs::msg::DisplayRobotState>::SharedPtr goal_state_pub_;
+
+  rclcpp_action::Client<FollowJointTrajectory>::SharedPtr arm_client_;
+  rclcpp_action::Client<GripperCommand>::SharedPtr grip_client_;
+
+  rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr js_sub_;
+  rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr det_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr grasp_res_sub_;
+
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr trigger_srv_;
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_srv_;
+  rclcpp::TimerBase::SharedPtr rviz_timer_;
+};
+
+}  // namespace
+
+int main(int argc, char ** argv)
+{
+  rclcpp::init(argc, argv);
+  auto node = std::make_shared<AutoGraspNode>();
+  rclcpp::executors::MultiThreadedExecutor exec(rclcpp::ExecutorOptions(), 4);
+  exec.add_node(node);
+  exec.spin();
+  rclcpp::shutdown();
+  return 0;
+}

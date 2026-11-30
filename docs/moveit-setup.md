@@ -46,7 +46,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt install -y \
 | `.../config/moveit_controllers.yaml` | MoveIt simple controller manager |
 | `.../config/moveit.rviz` | RViz config with MotionPlanning plugin |
 | `.../launch/demo.launch.py` | `move_group` + `robot_state_publisher` + `ros2_control` + spawner + RViz |
-| `.../scripts/planning_smoke.py` | Sends a real request to `/move_action` and checks `/joint_states` |
+| `.../scripts/planning_smoke.py` | Sends a real request to `/move_action` and checks `/joint_states` (removed in the C++ port — ✗ unverified replacement) |
 
 ### About Virtual Values (R4)
 
@@ -100,7 +100,7 @@ SRDF, kinematics, controller, OMPL, and RViz configs require no changes. Only me
 
 1. URDF: `xacro virtual_arm.urdf.xacro` → 7,320 bytes; `check_urdf` shows the 6-link chain. SRDF XML parsing succeeded.
 2. Launch: `/move_group`, `/robot_state_publisher`, `/controller_manager`, `/virtual_arm_controller`, and `/virtual_gripper_controller` present in node list. Actions `/move_action`, `/execute_trajectory`, `/virtual_arm_controller/follow_joint_trajectory`, and `/virtual_gripper_controller/gripper_cmd` present.
-3. Planning + execution: `planning_smoke.py` output `PLAN_OK points=13 duration=1.000s` / `EXECUTE_OK joint_states match target`. Confirmed `/joint_states` matches `target` (`0.4, -0.5, 0.6, 0.2`).
+3. Planning + execution: `planning_smoke.py` (Python, since deleted in the C++ port) output `PLAN_OK points=13 duration=1.000s` / `EXECUTE_OK joint_states match target`. Confirmed `/joint_states` matches `target` (`0.4, -0.5, 0.6, 0.2`).
 4. RViz: Loaded config with `-d` and ran for 12 s with zero errors (exited manually).
 5. Final launch log: 0 occurrences of `Cannot infer URDF/SRDF`, `Could not find the planner configuration`, or `ERROR`.
 6. URDF swap check: Launched with `urdf_file:=/tmp/virtual_arm_swap.urdf.xacro` (identical content under a different filename); `/move_group` and `/move_action` appeared and `PLAN_OK points=12` / `EXECUTE_OK joint_states match target` succeeded with zero changes to SRDF, controller, OMPL, or RViz configs.

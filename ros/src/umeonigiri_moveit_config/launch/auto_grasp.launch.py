@@ -94,7 +94,7 @@ def _build_vision_actions(
         return [
             Node(
                 package='umeonigiri_moveit_config',
-                executable='sim_target_detector.py',
+                executable='sim_target_detector',
                 name='sim_target_detector',
                 output='screen',
                 parameters=[
@@ -206,7 +206,7 @@ def _build_vision_actions(
         actions.append(
             Node(
                 package='umeonigiri_moveit_config',
-                executable='sim_target_detector.py',
+                executable='sim_target_detector',
                 name='sim_target_detector',
                 output='screen',
                 parameters=[
@@ -458,7 +458,7 @@ def launch_setup(context, *args, **kwargs):
         actions.append(
             Node(
                 package='umeonigiri_moveit_config',
-                executable='arm_gazebo_bridge.py',
+                executable='arm_gazebo_bridge',
                 name='arm_gazebo_bridge',
                 prefix=little_prefix,
                 output='screen',
@@ -495,7 +495,7 @@ def launch_setup(context, *args, **kwargs):
         actions.append(
             Node(
                 package='umeonigiri_moveit_config',
-                executable='arm_serial_bridge.py',
+                executable='arm_serial_bridge',
                 name='arm_serial_bridge',
                 prefix=little_prefix,
                 output='screen',
@@ -511,7 +511,7 @@ def launch_setup(context, *args, **kwargs):
     actions.append(
         Node(
             package='umeonigiri_moveit_config',
-            executable='auto_grasp_node.py',
+            executable='auto_grasp_node',
             name='auto_grasp_node',
             prefix=little_prefix,
             output='screen',
