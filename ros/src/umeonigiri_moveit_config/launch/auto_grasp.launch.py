@@ -284,9 +284,9 @@ def launch_setup(context, *args, **kwargs):
                     os.path.join(config_dir, 'ros2_controllers.yaml'),
                     {'use_sim_time': use_sim_time},
                 ],
-                remappings=[
-                    ('/controller_manager/robot_description', arm_desc_topic)
-                ],
+                # Gazebo publishes the rover URDF on /robot_description; ros2_control_node
+                # must read the arm URDF instead or controllers never spawn.
+                remappings=[('robot_description', arm_desc_topic)],
                 output='screen',
             )
         )
