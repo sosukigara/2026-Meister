@@ -76,6 +76,7 @@ export class OfflineSttEngine {
     this.partialTimerId = null;
     this.lastPartialSampleCount = 0;
     this.requestSeq = 0;
+    this.pendingFinalSamples = 0;
     this.activeFinalRequestId = null;
   }
 
@@ -160,7 +161,9 @@ export class OfflineSttEngine {
         this.activeFinalRequestId = null;
         const modeText = this.threadedWasm ? 'マルチスレッドWASM' : 'シングルスレッドWASM';
         this.onStatus('ready', `準備完了（${this.modelId} / ${modeText}・推論 ${msg.elapsedMs}ms）`);
-        this.onFinal(msg.text, msg.elapsedMs);
+        const sampleCount = this.pendingFinalSamples;
+        this.pendingFinalSamples = 0;
+        this.onFinal(msg.text, msg.elapsedMs, sampleCount);
       }
       return;
     }
@@ -336,17 +339,21 @@ export class OfflineSttEngine {
     const minFinal = CONFIG.targetSampleRate * CONFIG.minFinalSeconds;
     if (this.totalSamples < minFinal) {
       this.onStatus('ready', `準備完了（${this.modelId}・完全オフライン）`);
-      this.onFinal('', 0);
+      this.pendingFinalSamples = 0;
+      this.onFinal('', 0, this.totalSamples);
       return;
     }
 
+    this.pendingFinalSamples = this.totalSamples;
     const fullAudio = concatChunks(this.chunks, this.totalSamples);
     this.chunks = [];
     this.totalSamples = 0;
 
     if (computeRms(fullAudio) < CONFIG.minSpeechRms) {
       this.onStatus('ready', `準備完了（${this.modelId}・完全オフライン）`);
-      this.onFinal('', 0);
+      const sampleCount = this.pendingFinalSamples;
+      this.pendingFinalSamples = 0;
+      this.onFinal('', 0, sampleCount);
       return;
     }
 
