@@ -220,19 +220,19 @@
       </plugin>
     </model>
 
-    <!-- Target 3: glossy orange ball with equator stripe (center z = 0.028) -->
-    <model name="grasp_orange_ball">
-      <pose>0.23 0.095 0.028 0 0 0</pose>
+    <!-- Target 3: orange utility box with center tape band (center z = 0.032) -->
+    <model name="grasp_orange_box">
+      <pose>0.23 0.095 0.032 0 0 0</pose>
       <link name="body">
         <inertial>
-          <mass>0.06</mass>
+          <mass>0.08</mass>
           <inertia>
-            <ixx>0.00002</ixx><ixy>0</ixy><ixz>0</ixz>
-            <iyy>0.00002</iyy><iyz>0</iyz><izz>0.00002</izz>
+            <ixx>0.00004</ixx><ixy>0</ixy><ixz>0</ixz>
+            <iyy>0.00004</iyy><iyz>0</iyz><izz>0.00003</izz>
           </inertia>
         </inertial>
         <collision name="collision">
-          <geometry><sphere><radius>0.028</radius></sphere></geometry>
+          <geometry><box><size>0.046 0.046 0.064</size></box></geometry>
           <surface>
             <friction>
               <ode><mu>1.5</mu><mu2>1.5</mu2></ode>
@@ -240,16 +240,16 @@
             </friction>
           </surface>
         </collision>
-        <visual name="ball_core">
-          <geometry><sphere><radius>0.028</radius></sphere></geometry>
+        <visual name="box_body">
+          <geometry><box><size>0.046 0.046 0.064</size></box></geometry>
           <material>
             <ambient>0.95 0.45 0.04 1</ambient>
             <diffuse>0.99 0.54 0.06 1</diffuse>
-            <specular>0.45 0.40 0.35 1</specular>
+            <specular>0.35 0.30 0.25 1</specular>
           </material>
         </visual>
-        <visual name="ball_stripe">
-          <geometry><cylinder><radius>0.0284</radius><length>0.004</length></cylinder></geometry>
+        <visual name="box_band">
+          <geometry><box><size>0.0468 0.0468 0.008</size></box></geometry>
           <material><ambient>0.15 0.15 0.18 1</ambient><diffuse>0.20 0.20 0.24 1</diffuse></material>
         </visual>
       </link>
@@ -263,7 +263,7 @@
         <publish_nested_model_pose>true</publish_nested_model_pose>
         <use_pose_vector_msg>false</use_pose_vector_msg>
         <update_frequency>60</update_frequency>
-        <topic>/gz/model/grasp_orange_ball/pose</topic>
+        <topic>/gz/model/grasp_orange_box/pose</topic>
       </plugin>
     </model>
 

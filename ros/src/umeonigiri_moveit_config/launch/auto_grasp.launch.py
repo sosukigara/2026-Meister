@@ -38,7 +38,7 @@ ARM_GZ_JOINTS = (
 DEFAULT_GRASPABLE_MODELS = (
     'grasp_red_can',
     'grasp_green_bottle',
-    'grasp_orange_ball',
+    'grasp_orange_box',
 )
 
 

@@ -27,7 +27,7 @@ GRIPPER_JOINTS = (
 DEFAULT_GRASPABLE_MODELS = (
     'grasp_red_can',
     'grasp_green_bottle',
-    'grasp_orange_ball',
+    'grasp_orange_box',
 )
 
 
@@ -67,7 +67,8 @@ def map_label_to_model(
     keyword_map = (
         ('red', 'grasp_red_can'),
         ('green', 'grasp_green_bottle'),
-        ('orange ball', 'grasp_orange_ball'),
+        ('orange', 'grasp_orange_box'),
+        ('box', 'grasp_orange_box'),
     )
     for token, model in keyword_map:
         if token in key and model in known_models:
