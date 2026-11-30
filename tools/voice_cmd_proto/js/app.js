@@ -1,5 +1,6 @@
 import { CONFIG } from './config.js';
 import { parseCommand } from './nlu.js';
+import { RuriHybridNlu } from './nlu_ruri.js';
 import { OfflineSttEngine } from './stt_engine.js';
 import { summarizeHistory, formatMs, formatCount, formatPercent, describeFlags, buildReadout } from './metrics.js';
 
@@ -70,6 +71,8 @@ let emptyReadout = null;
 const historyItems = [];
 let lastJsonString = '';
 let pttActive = false;
+let utteranceSeq = 0;
+const ruriNlu = new RuriHybridNlu();
 
 const engine = new OfflineSttEngine({
   onStatus: setStatus,
@@ -155,9 +158,11 @@ function setStatus(state, message) {
         : 'モデルの読込が完了すると使えます';
 }
 
-function handleUtterance(rawText, source, timing = {}) {
+async function handleUtterance(rawText, source, timing = {}) {
+  const mySeq = ++utteranceSeq;
   const parseStartedAt = performance.now();
-  const result = parseCommand(rawText);
+  const result = await ruriNlu.parse(rawText);
+  if (mySeq !== utteranceSeq) return;
   const parseMs = performance.now() - parseStartedAt;
   const e2eMs = Number.isFinite(timing.inputAt) ? Math.round(performance.now() - timing.inputAt) : 0;
   const formatted = JSON.stringify(result, null, 2);
@@ -306,7 +311,7 @@ function bindEvents() {
   });
 
   el.reloadBtn.addEventListener('click', () => initEngine(el.modelSelect.value));
-  window.addEventListener('beforeunload', () => engine.dispose());
+  window.addEventListener('beforeunload', () => { engine.dispose(); ruriNlu.dispose(); });
 }
 
 async function initEngine(modelId = CONFIG.defaultModelId) {
@@ -368,3 +373,4 @@ function renderDetail() {
 bindEvents();
 renderDetail();
 initEngine();
+ruriNlu.init().catch(() => {});

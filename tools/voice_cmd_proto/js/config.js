@@ -1,4 +1,4 @@
-// Settings for ultra-lightweight offline browser Whisper + 2-tier NLU voice command engine.
+// Settings for offline browser Whisper + ruri-v3-30m-ONNX hybrid voice command engine.
 
 export const CONFIG = Object.freeze({
   schemaVersion: '1.2',
@@ -9,6 +9,12 @@ export const CONFIG = Object.freeze({
     { id: 'kotoba-whisper-v2.2-ONNX', label: 'kotoba-whisper-v2.2 (日本語特化)' },
     { id: 'whisper-tiny', label: 'whisper-tiny (最軽量・約41MB)' },
   ]),
+  // Japanese semantic embedding fallback: https://huggingface.co/sirasagi62/ruri-v3-30m-ONNX
+  ruriModelId: 'ruri-v3-30m-ONNX',
+  ruriWorkerUrl: './js/ruri_embed_worker.js',
+  ruriMinFallbackConfidence: 0.8,
+  ruriMinSimilarity: 0.52,
+  ruriMinMargin: 0.03,
   // Domain vocabulary prompt to bias Whisper decoder toward robotics terms.
   whisperInitialPrompt:
     '前進、後退、右旋回、左旋回、半回転、横移動、ストップ、緊急停止、メートル、センチ、ミリ、度、取って、掴んで、置いて、離して、目の前、あそこ、ペットボトル、箱、ボール、ゆっくり。',

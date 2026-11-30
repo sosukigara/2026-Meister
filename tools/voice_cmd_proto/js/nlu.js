@@ -730,3 +730,68 @@ export function parseCommand(rawText, now = new Date()) {
   parseCache.set(key, parsed);
   return { ...parsed, timestamp };
 }
+
+export function buildCommandForResolvedIntent(
+  resolved,
+  rawText,
+  normalizedText,
+  now = new Date(),
+  tierLabel = 'ruri-v3-30m'
+) {
+  const timestamp = now instanceof Date ? now.toISOString() : new Date().toISOString();
+  const sim = Number(resolved?.similarity) || 0.7;
+  const conf = roundMetric(Math.min(0.94, Math.max(0.6, sim)));
+
+  if (resolved.intent === 'stop') {
+    return {
+      schema_version: CONFIG.schemaVersion,
+      timestamp,
+      intent: 'stop',
+      command: {
+        action: 'emergency_stop',
+        priority: 'immediate',
+        linear_x_m: 0,
+        angular_z_deg: 0,
+      },
+      raw_text: rawText,
+      normalized_text: normalizedText,
+      confidence: Math.max(0.9, conf),
+      nlu_tier: tierLabel,
+    };
+  }
+  if (resolved.intent === 'work') {
+    const w = buildWorkCommandFromAction(resolved.action, normalizedText);
+    return {
+      schema_version: CONFIG.schemaVersion,
+      timestamp,
+      ...w,
+      raw_text: rawText,
+      normalized_text: normalizedText,
+      confidence: conf,
+      nlu_tier: tierLabel,
+    };
+  }
+  if (resolved.intent === 'move') {
+    const m = buildMoveCommandFromDirection(resolved.direction, normalizedText);
+    return {
+      schema_version: CONFIG.schemaVersion,
+      timestamp,
+      ...m,
+      raw_text: rawText,
+      normalized_text: normalizedText,
+      confidence: conf,
+      nlu_tier: tierLabel,
+    };
+  }
+  return {
+    schema_version: CONFIG.schemaVersion,
+    timestamp,
+    intent: 'unknown',
+    command: null,
+    raw_text: rawText,
+    normalized_text: normalizedText,
+    confidence: 0,
+    reason: 'no_matching_intent',
+    nlu_tier: tierLabel,
+  };
+}
