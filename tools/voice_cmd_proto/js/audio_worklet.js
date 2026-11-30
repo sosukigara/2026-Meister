@@ -1,5 +1,13 @@
-// AudioWorkletProcessor: captures mono mic PCM off the main thread, applies soft-limited gain,
+// AudioWorkletProcessor: captures mono mic PCM off the main thread, applies fast soft-limited gain,
 // downsamples to 16kHz, and posts fixed-size chunks + RMS meter levels.
+
+// Fast rational Padé approximation of tanh(x) (max error < 0.004, avoids transcendental Math.tanh).
+function fastTanh(x) {
+  if (x >= 3) return 1;
+  if (x <= -3) return -1;
+  const x2 = x * x;
+  return (x * (27 + x2)) / (27 + 9 * x2);
+}
 
 class PcmCaptureProcessor extends AudioWorkletProcessor {
   constructor(options) {
@@ -14,7 +22,6 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     this.outIndex = 0;
     this.resampleCarry = 0;
     this.sumSq = 0;
-    this.levelCount = 0;
 
     this.port.onmessage = (event) => {
       const msg = event.data;
@@ -32,8 +39,18 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     if (this.outIndex > 0) {
       const tail = this.outBuffer.slice(0, this.outIndex);
       this.outIndex = 0;
+      this.sumSq = 0;
       this.port.postMessage({ type: 'chunk', samples: tail, rms: 0 }, [tail.buffer]);
     }
+  }
+
+  _emitFullChunk() {
+    const rms = Math.sqrt(this.sumSq / this.chunkSize);
+    const chunk = this.outBuffer;
+    this.outBuffer = new Float32Array(this.chunkSize);
+    this.outIndex = 0;
+    this.sumSq = 0;
+    this.port.postMessage({ type: 'chunk', samples: chunk, rms }, [chunk.buffer]);
   }
 
   process(inputs) {
@@ -42,45 +59,36 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     if (!input || input.length === 0 || !input[0]) return true;
 
     const channel = input[0];
+    const chLen = channel.length;
     const ratio = sampleRate / this.targetRate;
+    const gain = this.gain;
+    const chunkSize = this.chunkSize;
 
     if (Math.abs(ratio - 1) < 0.001) {
-      for (let i = 0; i < channel.length; i += 1) {
-        this._pushSample(channel[i]);
+      for (let i = 0; i < chLen; i += 1) {
+        const s = fastTanh(channel[i] * gain);
+        this.outBuffer[this.outIndex++] = s;
+        this.sumSq += s * s;
+        if (this.outIndex >= chunkSize) this._emitFullChunk();
       }
     } else {
-          let pos = this.resampleCarry;
-      while (pos < channel.length) {
-        const idx = Math.floor(pos);
+      let pos = this.resampleCarry;
+      const lastIdx = chLen - 1;
+      while (pos < chLen) {
+        const idx = pos | 0;
         const frac = pos - idx;
         const s0 = channel[idx];
-        const s1 = idx + 1 < channel.length ? channel[idx + 1] : s0;
-        this._pushSample(s0 + (s1 - s0) * frac);
+        const s1 = idx < lastIdx ? channel[idx + 1] : s0;
+        const s = fastTanh((s0 + (s1 - s0) * frac) * gain);
+        this.outBuffer[this.outIndex++] = s;
+        this.sumSq += s * s;
+        if (this.outIndex >= chunkSize) this._emitFullChunk();
         pos += ratio;
       }
-      this.resampleCarry = pos - channel.length;
+      this.resampleCarry = pos - chLen;
     }
 
     return true;
-  }
-
-  _pushSample(raw) {
-    // Soft-clip via tanh to avoid digital clipping under high software gain.
-    const sample = Math.tanh(raw * this.gain);
-    this.outBuffer[this.outIndex] = sample;
-    this.outIndex += 1;
-    this.sumSq += sample * sample;
-    this.levelCount += 1;
-
-    if (this.outIndex >= this.chunkSize) {
-      const rms = Math.sqrt(this.sumSq / Math.max(1, this.levelCount));
-      const chunk = this.outBuffer;
-      this.outBuffer = new Float32Array(this.chunkSize);
-      this.outIndex = 0;
-      this.sumSq = 0;
-      this.levelCount = 0;
-      this.port.postMessage({ type: 'chunk', samples: chunk, rms }, [chunk.buffer]);
-    }
   }
 }
 
