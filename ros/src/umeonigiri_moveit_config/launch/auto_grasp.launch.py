@@ -254,6 +254,7 @@ def launch_setup(context, *args, **kwargs):
         config_dir,
         'auto_grasp_sim.yaml' if is_sim else 'auto_grasp_real.yaml',
     )
+
     grasp_params, bridge_params = _load_profile(profile_yaml)
     graspable_models = tuple(
         bridge_params.get('graspable_models') or DEFAULT_GRASPABLE_MODELS
@@ -331,8 +332,10 @@ def launch_setup(context, *args, **kwargs):
             )
         )
 
+        pose_topic = f'/world/{gz_world_name}/dynamic_pose/info'
         bridge_args = [
             f'{clock_topic}@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
+            f'{pose_topic}@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
             '/arm_camera_image@sensor_msgs/msg/Image[gz.msgs.Image',
             '/gz/arm/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
         ]
@@ -355,6 +358,7 @@ def launch_setup(context, *args, **kwargs):
                 arguments=bridge_args,
                 remappings=[
                     (clock_topic, '/clock'),
+                    (pose_topic, '/gz/world/poses'),
                     ('/arm_camera_image', '/arm_camera/image_raw'),
                 ],
                 parameters=[{'use_sim_time': True}],
@@ -534,18 +538,12 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 'world',
                 default_value='grasp',
-                description=(
-                    'Gazebo world: grasp (workbench with graspable targets), '
-                    'empty, maze, or warehouse.'
-                ),
+                description='Gazebo world: grasp (workbench), empty, maze, or warehouse.',
             ),
             DeclareLaunchArgument(
                 'detector',
                 default_value='auto',
-                description=(
-                    'Target detector: auto (hybrid in sim, yolo in real), '
-                    'hybrid, yolo, or color.'
-                ),
+                description='Target detector: auto (hybrid in sim, yolo in real), hybrid, yolo, or color.',
             ),
             DeclareLaunchArgument(
                 'gz_gui',

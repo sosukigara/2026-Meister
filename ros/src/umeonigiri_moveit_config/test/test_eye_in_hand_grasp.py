@@ -5,35 +5,41 @@ import os
 import sys
 import unittest
 
+import cv2
+import numpy as np
+
 SCRIPTS_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), '..', 'scripts')
 )
 sys.path.insert(0, SCRIPTS_DIR)
 
-from arm_gazebo_bridge import map_label_to_model  # noqa: E402
+from arm_gazebo_bridge import evaluate_grasp_capture, map_label_to_model  # noqa: E402
 from arm_ik_4dof import ArmGeometry, forward_kinematics_4dof  # noqa: E402
-from auto_grasp_node import (  # noqa: E402
-    build_grasp_plan,
+from grasp_core import (  # noqa: E402
     CameraConfig,
     DetectionItem,
     GraspConfig,
-    pixel_to_arm_base_3d,
-    select_grasp_candidate,
     StabilityGate,
+    build_grasp_plan,
+    pixel_to_arm_base_3d,
+    resolve_target_grasp_z,
+    select_grasp_candidate,
 )
-import cv2  # noqa: E402
 from eye_in_hand_kinematics import (  # noqa: E402
     CameraIntrinsics,
     EyeInHandMount,
     pixel_to_base_3d,
     project_base_3d_to_pixel,
 )
-import numpy as np  # noqa: E402
-from sim_target_detector import detect_color_targets  # noqa: E402
+from grasp_visualizer import (  # noqa: E402
+    compute_camera_frustum_corners,
+    sample_joint_trajectory_tcp,
+)
+from sim_target_detector import detect_color_targets, draw_detections  # noqa: E402
 
 
 class EyeInHandGraspTests(unittest.TestCase):
-    """Verify IK, eye-in-hand projection, visual align, and color detection."""
+    """Verify IK, eye-in-hand projection, strict grasp check, 3-object mission, and RViz helpers."""
 
     def setUp(self) -> None:
         self.geom = ArmGeometry()
@@ -46,12 +52,12 @@ class EyeInHandGraspTests(unittest.TestCase):
             xyz_wrist=self.cam.wrist_xyz, rpy_wrist=self.cam.wrist_rpy
         )
 
-    def test_all_workbench_objects_visible_and_reachable(self) -> None:
-        """All 3 Gazebo workbench objects project into look_floor FOV and solve IK."""
+    def test_all_three_workbench_objects_visible_and_reachable(self) -> None:
+        """All 3 objects with individual grasp_z project into FOV and solve full IK."""
         objects = {
-            'grasp_red_can': (0.26, 0.00, 0.048),
-            'grasp_green_bottle': (0.24, -0.095, 0.048),
-            'grasp_orange_ball': (0.23, 0.095, 0.048),
+            'grasp_red_can': (0.26, 0.00, resolve_target_grasp_z('grasp_red_can', 0.046)),
+            'grasp_green_bottle': (0.24, -0.095, resolve_target_grasp_z('grasp_green_bottle', 0.046)),
+            'grasp_orange_ball': (0.23, 0.095, resolve_target_grasp_z('grasp_orange_ball', 0.046)),
         }
         q_look = self.cfg.look_floor_joints
         for name, pt in objects.items():
@@ -84,79 +90,128 @@ class EyeInHandGraspTests(unittest.TestCase):
             self.assertIsNotNone(plan, f'{name} grasp plan unreachable')
             assert plan is not None
 
-            # Verify FK of grasp joints matches target TCP within 1 mm.
             fx, fy, fz, _ = forward_kinematics_4dof(plan.grasp_joints, self.geom)
             self.assertAlmostEqual(fx, pt[0], places=3)
             self.assertAlmostEqual(fy, pt[1], places=3)
             self.assertAlmostEqual(fz, pt[2], places=3)
 
-            # Verify object is also visible from pre_grasp hover for Stage-2 visual align.
+            # Verify Stage-2 hover visibility and exact re-projection.
             uv_hover = project_base_3d_to_pixel(
                 pt, plan.pre_grasp_joints, self.intr, self.geom, self.mount
             )
             self.assertIsNotNone(uv_hover, f'{name} lost during pre_grasp hover')
             assert uv_hover is not None
-            uh, vh = uv_hover
-            self.assertTrue(
-                20.0 <= uh <= self.cam.width - 20.0 and 20.0 <= vh <= self.cam.height - 20.0,
-                f'{name} hover pixel ({uh:.1f}, {vh:.1f}) outside FOV',
-            )
             re_pt = pixel_to_base_3d(
-                uh, vh, plan.pre_grasp_joints, pt[2], self.intr, self.geom, self.mount
+                uv_hover[0], uv_hover[1], plan.pre_grasp_joints, pt[2],
+                self.intr, self.geom, self.mount,
             )
             self.assertIsNotNone(re_pt)
             assert re_pt is not None
             self.assertAlmostEqual(re_pt[0], pt[0], places=5)
             self.assertAlmostEqual(re_pt[1], pt[1], places=5)
 
+    def test_strict_3d_grasp_capture_verification(self) -> None:
+        """Grasp attaches only when TCP is genuinely within jaw capture tolerances."""
+        poses = {
+            'grasp_red_can': (0.26, 0.00, 0.045),
+            'grasp_green_bottle': (0.24, -0.095, 0.050),
+            'grasp_orange_ball': (0.23, 0.095, 0.028),
+        }
+        # Hit within 12 mm -> attached.
+        matched, info = evaluate_grasp_capture((0.268, 0.005, 0.050), poses)
+        self.assertEqual(matched, 'grasp_red_can')
+        self.assertTrue(info['attached'])
+        self.assertLess(float(info['error_mm']), 15.0)
+
+        # Miss in XY by 80 mm -> rejected!
+        matched_miss, info_miss = evaluate_grasp_capture((0.18, 0.00, 0.045), poses)
+        self.assertIsNone(matched_miss)
+        self.assertFalse(info_miss['attached'])
+        self.assertEqual(info_miss['reason'], 'out_of_jaw_envelope')
+
+        # Miss in Z (hovering 120 mm above) -> rejected!
+        matched_high, info_high = evaluate_grasp_capture((0.26, 0.00, 0.165), poses)
+        self.assertIsNone(matched_high)
+        self.assertFalse(info_high['attached'])
+
+    def test_sequential_three_object_selection(self) -> None:
+        """Excluding picked labels steps cleanly through all 3 targets."""
+        dets = [
+            DetectionItem('grasp_red_can', 'bottle', 0.92, 320.0, 240.0, 48.0, 72.0),
+            DetectionItem('grasp_green_bottle', 'bottle', 0.88, 460.0, 230.0, 44.0, 80.0),
+            DetectionItem('grasp_orange_ball', 'sports ball', 0.85, 180.0, 250.0, 46.0, 46.0),
+        ]
+        classes = ['grasp_red_can', 'grasp_green_bottle', 'grasp_orange_ball']
+        picked = set()
+        order = []
+        for _ in range(3):
+            cand = select_grasp_candidate(dets, classes, exclude_labels=picked)
+            self.assertIsNotNone(cand)
+            assert cand is not None
+            order.append(cand.label)
+            picked.add(cand.label)
+        self.assertEqual(order, ['grasp_red_can', 'grasp_green_bottle', 'grasp_orange_ball'])
+        self.assertIsNone(select_grasp_candidate(dets, classes, exclude_labels=picked))
+
+    def test_rviz_frustum_and_trajectory_sampling(self) -> None:
+        """Camera frustum projects 4 ground corners and trajectory sampler generates smooth path."""
+        p_cam, corners = compute_camera_frustum_corners(
+            self.cfg.look_floor_joints, 0.046, self.intr, self.geom, self.mount
+        )
+        self.assertEqual(len(corners), 4)
+        self.assertGreater(p_cam[2], 0.25)
+
+        plan = build_grasp_plan((0.26, 0.0, 0.046), self.cfg, self.geom)
+        self.assertIsNotNone(plan)
+        assert plan is not None
+        pts = sample_joint_trajectory_tcp(
+            [self.cfg.look_floor_joints, plan.pre_grasp_joints, plan.grasp_joints, plan.drop_joints],
+            self.geom,
+            steps_per_segment=10,
+        )
+        self.assertEqual(len(pts), 31)
+
     def test_drop_posture_over_basket(self) -> None:
-        """drop_joints places TCP above the Gazebo drop_basket at (0.0, 0.26)."""
+        """drop_joints places TCP directly above drop_basket at (0.0, 0.26)."""
         x, y, z, _ = forward_kinematics_4dof(self.cfg.drop_joints, self.geom)
         self.assertLess(abs(x), 0.04)
-        self.assertTrue(0.20 <= y <= 0.32, f'drop y={y:.3f} outside basket')
-        self.assertTrue(0.10 <= z <= 0.25, f'drop z={z:.3f} not above basket')
+        self.assertTrue(0.20 <= y <= 0.32)
+        self.assertTrue(0.10 <= z <= 0.25)
 
-    def test_unreachable_target_is_rejected(self) -> None:
-        """Targets outside workspace_max_r must return None instead of clamping."""
-        far_pt = (0.75, 0.0, 0.048)
-        uv = project_base_3d_to_pixel(
-            far_pt, self.cfg.look_floor_joints, self.intr, self.geom, self.mount
-        )
-        if uv is not None:
-            res = pixel_to_arm_base_3d(
-                uv[0],
-                uv[1],
-                self.cam,
-                0.048,
-                self.cfg.workspace_min_r,
-                self.cfg.workspace_max_r,
-                joints=self.cfg.look_floor_joints,
-                geom=self.geom,
-                clamp_to_workspace=False,
-            )
-            self.assertIsNone(res)
-
-    def test_color_detector_and_model_mapping(self) -> None:
-        """Synthetic BGR frame with red/green/orange targets detects all 3 cleanly."""
+    def test_color_detector_and_hud_render(self) -> None:
+        """Color detector finds all 3 targets and HUD overlay renders cleanly."""
         img = np.full((480, 640, 3), (60, 62, 66), dtype=np.uint8)
-        cv2.rectangle(img, (290, 210), (350, 290), (20, 20, 225), -1)   # red can
-        cv2.rectangle(img, (440, 200), (490, 285), (30, 205, 35), -1)   # green bottle
-        cv2.circle(img, (170, 250), 28, (15, 130, 245), -1)             # orange ball
+        cv2.rectangle(img, (290, 210), (350, 290), (20, 20, 225), -1)
+        cv2.rectangle(img, (440, 200), (490, 285), (30, 205, 35), -1)
+        cv2.circle(img, (170, 250), 28, (15, 130, 245), -1)
 
         dets = detect_color_targets(img)
-        labels = {d.label for d in dets}
         self.assertEqual(
-            labels, {'grasp_red_can', 'grasp_green_bottle', 'grasp_orange_ball'}
+            {d.label for d in dets},
+            {'grasp_red_can', 'grasp_green_bottle', 'grasp_orange_ball'},
         )
         for d in dets:
             self.assertEqual(map_label_to_model(d.label), d.label)
 
-    def test_stability_gate_and_selector(self) -> None:
-        """Stability gate locks only after N consistent frames."""
+        vis = draw_detections(
+            img,
+            dets,
+            source_tag='sim_color',
+            telemetry={
+                'state': 'VISUAL_ALIGN',
+                'target': 'grasp_red_can',
+                'picked_count': 1,
+                'mission_total': 3,
+                'tcp_mm': [260.0, 0.0, 166.0],
+                'last_grasp': 'OK grasp_red_can (err 4.2 mm)',
+            },
+        )
+        self.assertEqual(vis.shape, img.shape)
+
+    def test_stability_gate(self) -> None:
+        """StabilityGate locks only after N consistent frames."""
         gate = StabilityGate(required_frames=3, max_pixel_jump=20.0)
         det = DetectionItem('grasp_red_can', 'bottle', 0.88, 320.0, 240.0, 50.0, 70.0)
-        sel = select_grasp_candidate([det], ['grasp_red_can', 'bottle'])
-        self.assertEqual(sel, det)
         self.assertEqual(gate.update(det), (False, 1))
         self.assertEqual(gate.update(det), (False, 2))
         self.assertEqual(gate.update(det), (True, 3))

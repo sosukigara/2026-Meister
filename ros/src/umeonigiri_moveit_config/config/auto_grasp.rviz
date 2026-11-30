@@ -3,9 +3,13 @@ Panels:
   Help Height: 78
   Name: Displays
   Property Tree Widget:
-    Expanded: null
+    Expanded:
+    - /Global Options1
+    - /AutoGraspMarkers1
+    - /ExecutedTCPPath1
+    - /PlannedGraspPath1
     Splitter Ratio: 0.5
-  Tree Height: 281
+  Tree Height: 320
 - Class: rviz_common/Selection
   Name: Selection
 - Class: rviz_common/Tool Properties
@@ -13,48 +17,55 @@ Panels:
   - /2D Goal Pose1
   - /Publish Point1
   Name: Tool Properties
-  Splitter Ratio: 0.5886790156364441
+  Splitter Ratio: 0.58
 - Class: rviz_common/Views
   Expanded:
   - /Current View1
   Name: Views
   Splitter Ratio: 0.5
-- Class: rviz_visual_tools/RvizVisualToolsGui
-  Name: RvizVisualToolsGui
 Visualization Manager:
   Class: ''
   Displays:
-  - Alpha: 0.5
-    Cell Size: 1
+  - Alpha: 0.45
+    Cell Size: 0.05
     Class: rviz_default_plugins/Grid
-    Color: 160; 160; 164
+    Color: 95; 105; 120
     Enabled: true
     Line Style:
-      Line Width: 0.029999999329447746
+      Line Width: 0.004
       Value: Lines
     Name: Grid
     Normal Cell Count: 0
     Offset:
-      X: 0
-      Y: 0
-      Z: 0
+      X: 0.15
+      Y: 0.05
+      Z: 0.0
     Plane: XY
-    Plane Cell Count: 10
+    Plane Cell Count: 24
     Reference Frame: <Fixed Frame>
     Value: true
-  - Class: rviz_default_plugins/MarkerArray
+  - Class: rviz_default_plugins/TF
     Enabled: true
-    Name: MarkerArray
-    Namespaces: {}
-    Topic:
-      Depth: 100
-      Durability Policy: Volatile
-      History Policy: Keep Last
-      Reliability Policy: Reliable
-      Value: /rviz_visual_tools
+    Frame Timeout: 15
+    Frames:
+      All Enabled: false
+      virtual_arm_base_link:
+        Value: true
+      virtual_arm_camera_link:
+        Value: true
+      virtual_arm_pinch_center_link:
+        Value: true
+      virtual_arm_wrist_link:
+        Value: true
+    Marker Scale: 0.065
+    Name: ArmFramesTF
+    Show Arrows: true
+    Show Axes: true
+    Show Names: true
+    Update Interval: 0
     Value: true
   - Class: moveit_rviz_plugin/Trajectory
-    Color Enabled: false
+    Color Enabled: true
     Enabled: true
     Interrupt Display: false
     Links:
@@ -63,106 +74,20 @@ Visualization Manager:
       Expand Link Details: false
       Expand Tree: false
       Link Tree Style: Links in Alphabetic Order
-      virtual_arm_base_link:
-        Alpha: 1
-        Show Axes: false
-        Show Trail: false
-        Value: true
-      virtual_arm_forearm_link:
-        Alpha: 1
-        Show Axes: false
-        Show Trail: false
-        Value: true
-      virtual_arm_shoulder_link:
-        Alpha: 1
-        Show Axes: false
-        Show Trail: false
-        Value: true
-      virtual_arm_tcp_link:
-        Alpha: 1
-        Show Axes: false
-        Show Trail: false
-        Value: true
-      virtual_arm_upper_link:
-        Alpha: 1
-        Show Axes: false
-        Show Trail: false
-        Value: true
-      virtual_arm_wrist_link:
-        Alpha: 1
-        Show Axes: false
-        Show Trail: false
-        Value: true
     Loop Animation: false
-    Name: Trajectory
-    Robot Alpha: 0.5
-    Robot Color: 150; 50; 150
+    Name: MoveItPlannedTrajectory
+    Robot Alpha: 0.38
+    Robot Color: 70; 195; 255
     Robot Description: robot_description
     Show Robot Collision: false
     Show Robot Visual: true
-    Show Trail: false
-    State Display Time: 0.05 s
-    Trail Step Size: 1
+    Show Trail: true
+    State Display Time: 0.04 s
+    Trail Step Size: 2
     Trajectory Topic: /display_planned_path
-    Use Sim Time: false
+    Use Sim Time: true
     Value: true
-  - Class: moveit_rviz_plugin/PlanningScene
-    Enabled: true
-    Move Group Namespace: ''
-    Name: PlanningScene
-    Planning Scene Topic: /monitored_planning_scene
-    Robot Description: robot_description
-    Scene Geometry:
-      Scene Alpha: 0.8999999761581421
-      Scene Color: 50; 230; 50
-      Scene Display Time: 0.009999999776482582
-      Show Scene Geometry: true
-      Voxel Coloring: Z-Axis
-      Voxel Rendering: Occupied Voxels
-    Scene Robot:
-      Attached Body Color: 150; 50; 150
-      Links:
-        All Links Enabled: true
-        Expand Joint Details: false
-        Expand Link Details: false
-        Expand Tree: false
-        Link Tree Style: Links in Alphabetic Order
-        virtual_arm_base_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_forearm_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_shoulder_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_tcp_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_upper_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_wrist_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-      Robot Alpha: 1
-      Show Robot Collision: false
-      Show Robot Visual: true
-    Value: true
-  - Acceleration_Scaling_Factor: 0.1
-    Class: moveit_rviz_plugin/MotionPlanning
+  - Class: moveit_rviz_plugin/MotionPlanning
     Enabled: true
     Move Group Namespace: ''
     MoveIt_Allow_Approximate_IK: false
@@ -179,134 +104,124 @@ Visualization Manager:
         Y: 0
         Z: 0
       Size:
-        X: 2
-        Y: 2
-        Z: 2
+        X: 1.2
+        Y: 1.2
+        Z: 1.2
     Name: MotionPlanning
     Planned Path:
-      Color Enabled: false
+      Color Enabled: true
       Interrupt Display: false
       Links:
         All Links Enabled: true
-        Expand Joint Details: false
-        Expand Link Details: false
-        Expand Tree: false
-        Link Tree Style: Links in Alphabetic Order
-        virtual_arm_base_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_forearm_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_shoulder_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_tcp_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_upper_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_wrist_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
       Loop Animation: false
-      Robot Alpha: 0.5
-      Robot Color: 150; 50; 150
+      Robot Alpha: 0.45
+      Robot Color: 60; 210; 255
       Show Robot Collision: false
       Show Robot Visual: true
-      Show Trail: false
-      State Display Time: 3x
-      Trail Step Size: 1
+      Show Trail: true
+      State Display Time: 2x
+      Trail Step Size: 2
       Trajectory Topic: /display_planned_path
-      Use Sim Time: false
+      Use Sim Time: true
     Planning Metrics:
-      Payload: 1
+      Payload: 0.2
       Show Joint Torques: false
       Show Manipulability: false
       Show Manipulability Index: false
       Show Weight Limit: false
-      TextHeight: 0.07999999821186066
+      TextHeight: 0.05
     Planning Request:
-      Colliding Link Color: 255; 0; 0
-      Goal State Alpha: 1
-      Goal State Color: 250; 128; 0
-      Interactive Marker Size: 0.25
+      Colliding Link Color: 255; 60; 60
+      Goal State Alpha: 0.65
+      Goal State Color: 250; 160; 30
+      Interactive Marker Size: 0.16
       Joint Violation Color: 255; 0; 255
       Planning Group: virtual_arm
-      Query Goal State: true
+      Query Goal State: false
       Query Start State: false
       Show Workspace: false
       Start State Alpha: 1
-      Start State Color: 0; 255; 0
+      Start State Color: 0; 255; 120
     Planning Scene Topic: /monitored_planning_scene
     Robot Description: robot_description
     Scene Geometry:
-      Scene Alpha: 0.8999999761581421
-      Scene Color: 50; 230; 50
-      Scene Display Time: 0.009999999776482582
+      Scene Alpha: 0.85
+      Scene Color: 50; 230; 90
+      Scene Display Time: 0.01
       Show Scene Geometry: true
       Voxel Coloring: Z-Axis
       Voxel Rendering: Occupied Voxels
     Scene Robot:
-      Attached Body Color: 150; 50; 150
+      Attached Body Color: 150; 60; 220
       Links:
         All Links Enabled: true
-        Expand Joint Details: false
-        Expand Link Details: false
-        Expand Tree: false
-        Link Tree Style: Links in Alphabetic Order
-        virtual_arm_base_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_forearm_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_shoulder_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_tcp_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_upper_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_wrist_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
       Robot Alpha: 1
       Show Robot Collision: false
       Show Robot Visual: true
     Value: true
-    Velocity_Scaling_Factor: 0.1
+  - Alpha: 0.95
+    Buffer Length: 1
+    Class: rviz_default_plugins/Path
+    Color: 0; 225; 255
+    Enabled: true
+    Head Diameter: 0.015
+    Head Length: 0.02
+    Length: 0.05
+    Line Style: Billboards
+    Line Width: 0.006
+    Name: ExecutedTCPPath
+    Offset:
+      X: 0
+      Y: 0
+      Z: 0
+    Pose Color: 0; 225; 255
+    Pose Style: None
+    Radius: 0.005
+    Shaft Diameter: 0.01
+    Shaft Length: 0.03
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /auto_grasp/tcp_path
+    Value: true
+  - Alpha: 0.95
+    Buffer Length: 1
+    Class: rviz_default_plugins/Path
+    Color: 255; 195; 35
+    Enabled: true
+    Head Diameter: 0.015
+    Head Length: 0.02
+    Length: 0.05
+    Line Style: Billboards
+    Line Width: 0.008
+    Name: PlannedGraspPath
+    Offset:
+      X: 0
+      Y: 0
+      Z: 0
+    Pose Color: 255; 195; 35
+    Pose Style: None
+    Radius: 0.006
+    Shaft Diameter: 0.01
+    Shaft Length: 0.03
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /auto_grasp/planned_path
+    Value: true
   - Class: rviz_default_plugins/MarkerArray
     Enabled: true
     Name: AutoGraspMarkers
-    Namespaces: {}
+    Namespaces:
+      camera_fov: true
+      detected_objects: true
+      plan_waypoints: true
+      telemetry_hud: true
+      workspace: true
     Topic:
       Depth: 10
       Durability Policy: Volatile
@@ -319,18 +234,18 @@ Visualization Manager:
     Max Value: 1
     Median window: 5
     Min Value: 0
-    Name: DetectionImage
+    Name: EyeInHandDetectionHUD
     Normalize Range: true
     Topic:
       Depth: 5
       Durability Policy: Volatile
       History Policy: Keep Last
-      Reliability Policy: Best Effort
+      Reliability Policy: Reliable
       Value: /detection_image
     Value: true
   Enabled: true
   Global Options:
-    Background Color: 48; 48; 48
+    Background Color: 24; 28; 34
     Fixed Frame: virtual_arm_base_link
     Frame Rate: 30
   Name: root
@@ -341,32 +256,7 @@ Visualization Manager:
   - Class: rviz_default_plugins/Select
   - Class: rviz_default_plugins/FocusCamera
   - Class: rviz_default_plugins/Measure
-    Line color: 128; 128; 0
-  - Class: rviz_default_plugins/SetInitialPose
-    Covariance x: 0.25
-    Covariance y: 0.25
-    Covariance yaw: 0.06853891909122467
-    Topic:
-      Depth: 5
-      Durability Policy: Volatile
-      History Policy: Keep Last
-      Reliability Policy: Reliable
-      Value: /initialpose
-  - Class: rviz_default_plugins/SetGoal
-    Topic:
-      Depth: 5
-      Durability Policy: Volatile
-      History Policy: Keep Last
-      Reliability Policy: Reliable
-      Value: /goal_pose
-  - Class: rviz_default_plugins/PublishPoint
-    Single click: true
-    Topic:
-      Depth: 5
-      Durability Policy: Volatile
-      History Policy: Keep Last
-      Reliability Policy: Reliable
-      Value: /clicked_point
+    Line color: 128; 220; 0
   Transformation:
     Current:
       Class: rviz_default_plugins/TF
@@ -374,47 +264,34 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 2.718453884124756
+      Distance: 0.96
       Enable Stereo Rendering:
-        Stereo Eye Separation: 0.05999999865889549
+        Stereo Eye Separation: 0.06
         Stereo Focal Distance: 1
         Swap Stereo Eyes: false
         Value: false
       Focal Point:
-        X: -0.03982115536928177
-        Y: 0.10271645337343216
-        Z: 0.17354051768779755
+        X: 0.14
+        Y: 0.06
+        Z: 0.16
       Focal Shape Fixed Size: true
-      Focal Shape Size: 0.05000000074505806
+      Focal Shape Size: 0.03
       Invert Z Axis: false
       Name: Current View
-      Near Clip Distance: 0.009999999776482582
-      Pitch: 0.5503982305526733
+      Near Clip Distance: 0.01
+      Pitch: 0.50
       Target Frame: <Fixed Frame>
       Value: Orbit (rviz)
-      Yaw: 0.6603923439979553
+      Yaw: 0.82
     Saved: null
 Window Geometry:
   Displays:
     collapsed: false
   Height: 1016
   Hide Left Dock: false
-  Hide Right Dock: true
+  Hide Right Dock: false
   MotionPlanning:
     collapsed: false
-  MotionPlanning - Trajectory Slider:
-    collapsed: false
-  QMainWindow State: 000000ff00000000fd0000000400000000000001f30000039efc020000000dfb0000001200530065006c0065006300740069006f006e00000001e10000009b0000005c00fffffffb0000001e0054006f006f006c002000500072006f007000650072007400690065007302000001ed000001df00000185000000a3fb000000120056006900650077007300200054006f006f02000001df000002110000018500000122fb000000200054006f006f006c002000500072006f0070006500720074006900650073003203000002880000011d000002210000017afb000000100044006900730070006c006100790073010000003d000001a4000000c900fffffffb0000002000730065006c0065006300740069006f006e00200062007500660066006500720200000138000000aa0000023a00000294fb00000014005700690064006500530074006500720065006f02000000e6000000d2000003ee0000030bfb0000000c004b0069006e0065006300740200000186000001060000030c00000261fb0000003c005400720061006a006500630074006f007200790020002d0020005400720061006a006500630074006f0072007900200053006c00690064006500720000000000ffffffff0000004100fffffffb000000280020002d0020005400720061006a006500630074006f0072007900200053006c00690064006500720000000000ffffffff0000000000000000fb00000044004d006f00740069006f006e0050006c0061006e006e0069006e00670020002d0020005400720061006a006500630074006f0072007900200053006c00690064006500720000000000ffffffff0000004100fffffffb0000001c004d006f00740069006f006e0050006c0061006e006e0069006e006701000001e7000001ad0000017d00fffffffb00000024005200760069007a00560069007300750061006c0054006f006f006c0073004700750069010000039a000000410000004100ffffff000000010000010f000003abfc0200000003fb0000001e0054006f006f006c002000500072006f00700065007200740069006500730100000041000000780000000000000000fb0000000a00560069006500770073000000003b000003ab000000a400fffffffb0000001200530065006c0065006300740069006f006e010000025a000000b200000000000000000000000200000490000000a9fc0100000001fb0000000a00560069006500770073030000004e00000080000002e10000019700000003000004420000003efc0100000002fb0000000800540069006d00650100000000000004420000000000000000fb0000000800540069006d00650100000000000004500000000000000000000005410000039e00000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
-  RvizVisualToolsGui:
-    collapsed: false
-  Selection:
-    collapsed: false
-  Tool Properties:
-    collapsed: false
-  Trajectory - Trajectory Slider:
-    collapsed: false
-  Views:
-    collapsed: true
   Width: 1850
   X: 70
   Y: 27
