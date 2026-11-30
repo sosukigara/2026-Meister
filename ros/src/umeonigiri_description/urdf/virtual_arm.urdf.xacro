@@ -74,7 +74,7 @@
     <origin xyz="0 0 0.05" rpy="0 0 0"/>
     <axis xyz="0 0 1"/>
     <limit lower="-2.5" upper="2.5" effort="50.0" velocity="1.5"/>
-    <dynamics damping="0.8" friction="0.1"/>
+    <dynamics damping="0.25" friction="0.03"/>
   </joint>
   <link name="virtual_arm_shoulder_link">
     <visual>
@@ -122,7 +122,7 @@
     <origin xyz="0 0 0.08" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
     <limit lower="-1.57" upper="1.57" effort="50.0" velocity="1.5"/>
-    <dynamics damping="0.8" friction="0.1"/>
+    <dynamics damping="0.25" friction="0.03"/>
   </joint>
   <link name="virtual_arm_upper_link">
     <!-- Dual side rails -->
@@ -181,7 +181,7 @@
     <origin xyz="0 0 0.20" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
     <limit lower="-2.2" upper="2.2" effort="35.0" velocity="1.5"/>
-    <dynamics damping="0.6" friction="0.1"/>
+    <dynamics damping="0.20" friction="0.03"/>
   </joint>
   <link name="virtual_arm_forearm_link">
     <!-- Elbow clevis -->
@@ -237,7 +237,7 @@
     <origin xyz="0 0 0.18" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
     <limit lower="-2.0" upper="2.0" effort="25.0" velocity="1.5"/>
-    <dynamics damping="0.4" friction="0.05"/>
+    <dynamics damping="0.12" friction="0.02"/>
   </joint>
   <link name="virtual_arm_wrist_link">
     <!-- Wrist flange neck -->
@@ -393,6 +393,10 @@
       <geometry><box size="0.003 0.006 0.004"/></geometry>
       <material name="optic_cyan"/>
     </visual>
+    <collision>
+      <origin xyz="0.004 0.0 0.0"/>
+      <geometry><box size="0.036 0.044 0.026"/></geometry>
+    </collision>
     <inertial>
       <mass value="0.04"/>
       <inertia ixx="0.00001" ixy="0" ixz="0" iyy="0.00001" iyz="0" izz="0.00001"/>
@@ -459,9 +463,11 @@
               name="gz::sim::systems::JointPositionController">
         <joint_name>virtual_joint1</joint_name>
         <topic>/gz/arm/virtual_joint1/cmd_pos</topic>
-        <p_gain>45.0</p_gain>
-        <i_gain>0.2</i_gain>
-        <d_gain>4.0</d_gain>
+        <p_gain>220.0</p_gain>
+        <i_gain>15.0</i_gain>
+        <d_gain>6.0</d_gain>
+        <i_max>5.0</i_max>
+        <i_min>-5.0</i_min>
         <cmd_max>50.0</cmd_max>
         <cmd_min>-50.0</cmd_min>
       </plugin>
@@ -469,9 +475,11 @@
               name="gz::sim::systems::JointPositionController">
         <joint_name>virtual_joint2</joint_name>
         <topic>/gz/arm/virtual_joint2/cmd_pos</topic>
-        <p_gain>60.0</p_gain>
-        <i_gain>0.5</i_gain>
-        <d_gain>6.0</d_gain>
+        <p_gain>300.0</p_gain>
+        <i_gain>30.0</i_gain>
+        <d_gain>8.0</d_gain>
+        <i_max>10.0</i_max>
+        <i_min>-10.0</i_min>
         <cmd_max>50.0</cmd_max>
         <cmd_min>-50.0</cmd_min>
       </plugin>
@@ -479,9 +487,11 @@
               name="gz::sim::systems::JointPositionController">
         <joint_name>virtual_joint3</joint_name>
         <topic>/gz/arm/virtual_joint3/cmd_pos</topic>
-        <p_gain>45.0</p_gain>
-        <i_gain>0.4</i_gain>
-        <d_gain>4.5</d_gain>
+        <p_gain>240.0</p_gain>
+        <i_gain>25.0</i_gain>
+        <d_gain>6.0</d_gain>
+        <i_max>8.0</i_max>
+        <i_min>-8.0</i_min>
         <cmd_max>35.0</cmd_max>
         <cmd_min>-35.0</cmd_min>
       </plugin>
@@ -489,9 +499,11 @@
               name="gz::sim::systems::JointPositionController">
         <joint_name>virtual_joint4</joint_name>
         <topic>/gz/arm/virtual_joint4/cmd_pos</topic>
-        <p_gain>30.0</p_gain>
-        <i_gain>0.3</i_gain>
-        <d_gain>3.0</d_gain>
+        <p_gain>180.0</p_gain>
+        <i_gain>20.0</i_gain>
+        <d_gain>3.5</d_gain>
+        <i_max>6.0</i_max>
+        <i_min>-6.0</i_min>
         <cmd_max>25.0</cmd_max>
         <cmd_min>-25.0</cmd_min>
       </plugin>
