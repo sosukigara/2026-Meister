@@ -97,32 +97,38 @@ public:
       scale = 1;
     }
 
-    cv::Mat work;
+    // Reuse scratch buffers across frames to avoid per-frame OpenCV heap allocations.
+    thread_local cv::Mat work_buf;
+    thread_local cv::Mat hsv_buf;
+    thread_local cv::Mat mask_buf;
+    thread_local cv::Mat part_buf;
+    thread_local cv::Mat roi_hsv_buf;
+    thread_local cv::Mat roi_mask_buf;
+
+    const cv::Mat * work_ptr = &bgr;
     if (scale > 1) {
-      cv::resize(bgr, work, cv::Size(img_w / scale, img_h / scale), 0.0, 0.0, cv::INTER_NEAREST);
-    } else {
-      work = bgr;
+      cv::resize(bgr, work_buf, cv::Size(img_w / scale, img_h / scale), 0.0, 0.0,
+          cv::INTER_NEAREST);
+      work_ptr = &work_buf;
     }
 
     const double scale_f = static_cast<double>(scale);
     const double scale_area = scale_f * scale_f;
     const double min_area_s = min_area_px / scale_area;
-    const double max_area_s = static_cast<double>(work.rows * work.cols) * max_area_ratio;
+    const double max_area_s = static_cast<double>(work_ptr->rows * work_ptr->cols) * max_area_ratio;
     const double max_area_full = static_cast<double>(img_h * img_w) * max_area_ratio;
 
-    cv::Mat hsv;
-    cv::cvtColor(work, hsv, cv::COLOR_BGR2HSV);
+    cv::cvtColor(*work_ptr, hsv_buf, cv::COLOR_BGR2HSV);
 
     results.reserve(profiles_.size());
     for (const auto & prof : profiles_) {
-      cv::Mat mask = threshold_hsv(hsv, prof.hsv_ranges);
-      if (mask.empty()) {continue;}
+      if (!threshold_hsv_into(hsv_buf, prof.hsv_ranges, mask_buf, part_buf)) {continue;}
 
-      cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kernel_);
-      cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel_);
+      cv::morphologyEx(mask_buf, mask_buf, cv::MORPH_OPEN, kernel_);
+      cv::morphologyEx(mask_buf, mask_buf, cv::MORPH_CLOSE, kernel_);
 
       std::vector<std::vector<cv::Point>> contours;
-      cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+      cv::findContours(mask_buf, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
       if (contours.empty()) {continue;}
 
       MergedRegion coarse;
@@ -137,14 +143,13 @@ public:
         const int rx2 = std::min(img_w, coarse.x2 * scale + kPad);
         const int ry2 = std::min(img_h, coarse.y2 * scale + kPad);
         if (rx2 > rx1 + 4 && ry2 > ry1 + 4) {
-          cv::Mat roi_hsv;
-          cv::cvtColor(bgr(cv::Rect(rx1, ry1, rx2 - rx1, ry2 - ry1)), roi_hsv, cv::COLOR_BGR2HSV);
-          cv::Mat roi_mask = threshold_hsv(roi_hsv, prof.hsv_ranges);
-          if (!roi_mask.empty()) {
-            cv::morphologyEx(roi_mask, roi_mask, cv::MORPH_OPEN, kernel_);
-            cv::morphologyEx(roi_mask, roi_mask, cv::MORPH_CLOSE, kernel_);
+          cv::cvtColor(bgr(cv::Rect(rx1, ry1, rx2 - rx1, ry2 - ry1)), roi_hsv_buf,
+            cv::COLOR_BGR2HSV);
+          if (threshold_hsv_into(roi_hsv_buf, prof.hsv_ranges, roi_mask_buf, part_buf)) {
+            cv::morphologyEx(roi_mask_buf, roi_mask_buf, cv::MORPH_OPEN, kernel_);
+            cv::morphologyEx(roi_mask_buf, roi_mask_buf, cv::MORPH_CLOSE, kernel_);
             std::vector<std::vector<cv::Point>> roi_cnts;
-            cv::findContours(roi_mask, roi_cnts, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+            cv::findContours(roi_mask_buf, roi_cnts, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
             MergedRegion fine;
             if (merge_contours(roi_cnts, std::max(24.0, min_area_px * 0.10), fine) &&
               fine.area >= min_area_px && fine.area <= max_area_full)
@@ -281,19 +286,21 @@ private:
     size_t primary_idx = 0;
   };
 
-  static cv::Mat threshold_hsv(const cv::Mat & hsv, const std::vector<HsvRange> & ranges)
+  static bool threshold_hsv_into(
+    const cv::Mat & hsv,
+    const std::vector<HsvRange> & ranges,
+    cv::Mat & mask,
+    cv::Mat & part)
   {
-    cv::Mat mask;
-    for (const auto & r : ranges) {
-      cv::Mat part;
-      cv::inRange(hsv, r.lo, r.hi, part);
-      if (mask.empty()) {
-        mask = std::move(part);
-      } else {
-        cv::bitwise_or(mask, part, mask);
-      }
+    if (ranges.empty()) {
+      return false;
     }
-    return mask;
+    cv::inRange(hsv, ranges[0].lo, ranges[0].hi, mask);
+    for (size_t i = 1; i < ranges.size(); ++i) {
+      cv::inRange(hsv, ranges[i].lo, ranges[i].hi, part);
+      cv::bitwise_or(mask, part, mask);
+    }
+    return !mask.empty();
   }
 
   static bool merge_contours(

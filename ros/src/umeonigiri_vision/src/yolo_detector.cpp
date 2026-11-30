@@ -2,6 +2,7 @@
 #include "umeonigiri_vision/yolo_detector.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -14,7 +15,6 @@
 #include <utility>
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
-#include <opencv2/dnn.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include "umeonigiri_vision/letterbox.hpp"
@@ -22,6 +22,53 @@
 
 namespace umeonigiri_vision {
 namespace {
+
+constexpr std::array<float, 256> BuildInv255Lut() noexcept {
+  std::array<float, 256> lut{};
+  for (int i = 0; i < 256; ++i) {
+    lut[static_cast<size_t>(i)] = static_cast<float>(i) * (1.0f / 255.0f);
+  }
+  return lut;
+}
+
+inline constexpr std::array<float, 256> kInv255Lut = BuildInv255Lut();
+
+// Fused BGR->RGB + 1/255 LUT + HWC->CHW conversion (avoids cv::dnn::blobFromImage overhead).
+void BgrToRgbNchwFloat(const cv::Mat& bgr, std::vector<float>& dst) {
+  const int h = bgr.rows;
+  const int w = bgr.cols;
+  const size_t plane = static_cast<size_t>(h) * static_cast<size_t>(w);
+  dst.resize(plane * 3U);
+
+  float* const r_plane = dst.data();
+  float* const g_plane = r_plane + plane;
+  float* const b_plane = g_plane + plane;
+
+  if (bgr.isContinuous()) {
+    const uint8_t* const src = bgr.ptr<uint8_t>(0);
+    for (size_t i = 0; i < plane; ++i) {
+      const size_t idx = i * 3U;
+      b_plane[i] = kInv255Lut[src[idx + 0U]];
+      g_plane[i] = kInv255Lut[src[idx + 1U]];
+      r_plane[i] = kInv255Lut[src[idx + 2U]];
+    }
+    return;
+  }
+
+  for (int y = 0; y < h; ++y) {
+    const uint8_t* const row = bgr.ptr<uint8_t>(y);
+    const size_t row_off = static_cast<size_t>(y) * static_cast<size_t>(w);
+    float* const r_row = r_plane + row_off;
+    float* const g_row = g_plane + row_off;
+    float* const b_row = b_plane + row_off;
+    for (int x = 0; x < w; ++x) {
+      const size_t idx = static_cast<size_t>(x) * 3U;
+      b_row[x] = kInv255Lut[row[idx + 0U]];
+      g_row[x] = kInv255Lut[row[idx + 1U]];
+      r_row[x] = kInv255Lut[row[idx + 2U]];
+    }
+  }
+}
 
 const char* const kCocoNames[kYoloNumClasses] = {
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train",
@@ -75,24 +122,28 @@ std::string JoinTried(const std::vector<std::string>& paths) {
   return out;
 }
 
-// Class-aware float NMS (matches RknnYolo::Nms; avoids int rounding and cross-class suppression).
+// Zero-allocation class-aware float NMS (matches RknnYolo::Nms).
 std::vector<Detection> ClassAwareNms(std::vector<Detection>& candidates,
                                      float iou_threshold) {
   const size_t n = candidates.size();
-  std::vector<size_t> order(n);
+  thread_local std::vector<size_t> order;
+  thread_local std::vector<float> areas;
+  thread_local std::vector<uint8_t> suppressed;
+
+  order.resize(n);
   std::iota(order.begin(), order.end(), 0);
   std::sort(order.begin(), order.end(),
             [&candidates](size_t a, size_t b) {
               return candidates[a].confidence > candidates[b].confidence;
             });
 
-  std::vector<float> areas(n);
+  areas.resize(n);
   for (size_t i = 0; i < n; ++i) {
     const Detection& d = candidates[i];
     areas[i] = (d.x2 - d.x1) * (d.y2 - d.y1);
   }
 
-  std::vector<uint8_t> suppressed(n, 0);
+  suppressed.assign(n, 0);
   std::vector<Detection> out;
   out.reserve(n);
 
@@ -299,7 +350,7 @@ std::vector<Detection> YoloDetector::Detect(const cv::Mat& image_bgr) const {
   RequireBgr3(image_bgr);
 
   thread_local cv::Mat letterbox_canvas;
-  thread_local cv::Mat blob_mat;
+  thread_local std::vector<float> blob_buf;
   thread_local std::vector<float> output_buf;
 
   static const bool profiling = std::getenv("MEISTER_VISION_PROFILE") != nullptr;
@@ -312,14 +363,12 @@ std::vector<Detection> YoloDetector::Detect(const cv::Mat& image_bgr) const {
   const LetterboxResult lb =
       LetterboxInto(image_bgr, letterbox_canvas, input_size_, kYoloPadColor);
 
-  // Ultralytics models expect RGB input.
-  cv::dnn::blobFromImage(lb.padded, blob_mat, 1.0 / 255.0,
-                         cv::Size(input_size_, input_size_), cv::Scalar(),
-                         /*swapRB=*/true, /*crop=*/false, CV_32F);
+  // Ultralytics models expect RGB NCHW float32 in [0, 1].
+  BgrToRgbNchwFloat(lb.padded, blob_buf);
 
   const auto t1 = mark(profiling);
 
-  session_->RunInto(blob_mat.ptr<float>(), blob_mat.total(), output_buf);
+  session_->RunInto(blob_buf.data(), blob_buf.size(), output_buf);
 
   const auto t2 = mark(profiling);
   std::vector<Detection> detections =
