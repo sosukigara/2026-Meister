@@ -124,8 +124,10 @@ cleanup() {
 }
 trap cleanup INT TERM EXIT
 
-echo "=== rosbag: 全トピック/サービスを保存 -> $BAG_DIR ==="
-ros2 bag record -a -s sqlite3 -o "$BAG_DIR" &
+echo "=== rosbag: 画像以外のトピック/サービスを保存 -> $BAG_DIR ==="
+# 画像は1フレーム約0.9MBでbagの大半を占め、アーム動作解析には不要なため記録しない。
+ros2 bag record -a -s sqlite3 -o "$BAG_DIR" \
+    --exclude-topics /arm_camera/image_raw /detection_image &
 BAG_PID=$!
 # Subscriptions attach asynchronously; give the recorder time before nodes start publishing.
 sleep 2
