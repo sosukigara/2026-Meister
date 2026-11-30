@@ -2,7 +2,9 @@
 <robot name="virtual_arm" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <!-- Synthetic 4-DOF arm + 2-finger parallel gripper + eye-in-hand camera.
-       Physical arm dimensions remain unmeasured (R4); do not reuse directly on hardware. -->
+       Physical arm dimensions remain unmeasured (R4); do not reuse directly on hardware.
+       All masses, inertias, friction and PD gains below are synthetic staging values
+       chosen only to make the simulation stable: [NEEDS VERIFICATION] / ★要確認★. -->
   <xacro:arg name="use_gazebo" default="false"/>
   <xacro:arg name="arm_camera_rate" default="20"/>
   <xacro:arg name="arm_camera_width" default="640"/>
@@ -326,7 +328,8 @@
         <cmd_min>-25.0</cmd_min>
       </plugin>
 
-      <!-- Deterministic grasp-attach plugins for the workbench objects so lifting never slips. -->
+      <!-- Attach is deterministic here so simulation object parenting is reproducible.
+           Whether a real grasp holds is ★要確認★ and is not asserted by this sim. -->
       <plugin filename="gz-sim-detachable-joint-system"
               name="gz::sim::systems::DetachableJoint">
         <parent_link>virtual_arm_wrist_link</parent_link>
