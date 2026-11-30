@@ -110,6 +110,9 @@ export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
 if [ "${MEISTER_GL:-hardware}" = "software" ]; then
     export LIBGL_ALWAYS_SOFTWARE=1
     export GALLIUM_DRIVER=llvmpipe
+elif [ "$GZ_GUI" = "false" ] && [ -z "${__EGL_VENDOR_LIBRARY_FILENAMES:-}" ] && [ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]; then
+    # Headless Gazebo OGRE2 camera sensors require NVIDIA EGL when both NVIDIA and Mesa ICDs exist.
+    export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
 fi
 
 START_ISO=$(date -Iseconds)
