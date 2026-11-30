@@ -24,7 +24,7 @@ find_package(tf2_msgs REQUIRED)
 find_package(trajectory_msgs REQUIRED)
 find_package(vision_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
-find_package(OpenCV REQUIRED COMPONENTS core imgproc)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
 
 # 1. C++ Gazebo Harmonic bridge + strict 3D grasp verifier
 add_executable(arm_gazebo_bridge src/arm_gazebo_bridge.cpp)

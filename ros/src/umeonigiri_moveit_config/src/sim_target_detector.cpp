@@ -9,9 +9,11 @@
 #include <vector>
 
 #include <opencv2/core.hpp>
+#include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include "rclcpp/rclcpp.hpp"
+#include "sensor_msgs/msg/compressed_image.hpp"
 #include "sensor_msgs/msg/image.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "vision_msgs/msg/detection2_d.hpp"
@@ -38,9 +40,13 @@ public:
     downsample_ = this->declare_parameter<int>("downsample", 2);
     yolo_stale_sec_ = this->declare_parameter<double>("yolo_stale_sec", 0.45);
     publish_hud_ = this->declare_parameter<bool>("publish_hud", true);
+    compressed_hud_rate_hz_ = this->declare_parameter<double>("compressed_hud_rate_hz", 2.0);
+    compressed_hud_jpeg_quality_ = this->declare_parameter<int>("compressed_hud_jpeg_quality", 75);
 
     det_pub_ = this->create_publisher<vision_msgs::msg::Detection2DArray>("/detections", 10);
     hud_pub_ = this->create_publisher<sensor_msgs::msg::Image>("/detection_image", 5);
+    compressed_hud_pub_ = this->create_publisher<sensor_msgs::msg::CompressedImage>(
+        "/detection_image/compressed", 5);
 
     auto img_qos = rclcpp::SensorDataQoS();
     img_sub_ = this->create_subscription<sensor_msgs::msg::Image>(
@@ -77,12 +83,14 @@ public:
         });
 
     last_frame_tp_ = std::chrono::steady_clock::now();
+    last_compressed_hud_tp_ = last_frame_tp_;
     RCLCPP_INFO(
         this->get_logger(),
-        "C++ sim_target_detector ready (mode=%s, image=%s, downsample=%d)",
+        "C++ sim_target_detector ready (mode=%s, image=%s, downsample=%d, compressed_hud=%.1f Hz)",
         mode_.c_str(),
         image_topic.c_str(),
-        downsample_);
+        downsample_,
+        compressed_hud_rate_hz_);
   }
 
 private:
@@ -182,7 +190,21 @@ private:
 
     det_pub_->publish(out);
 
-    if (publish_hud_ && hud_pub_->get_subscription_count() > 0) {
+    const bool want_raw_hud = publish_hud_ && hud_pub_->get_subscription_count() > 0;
+    bool want_compressed_hud = false;
+    // Publish a throttled JPEG HUD stream for lightweight rosbag diagnostics without
+    // incurring encoding overhead when no recorder/viewer subscribes.
+    if (publish_hud_ && compressed_hud_rate_hz_ > 0.0 &&
+      compressed_hud_pub_->get_subscription_count() > 0)
+    {
+      const double since_last =
+        std::chrono::duration<double>(now_tp - last_compressed_hud_tp_).count();
+      if (!has_compressed_hud_ || since_last >= (1.0 / compressed_hud_rate_hz_)) {
+        want_compressed_hud = true;
+      }
+    }
+
+    if (want_raw_hud || want_compressed_hud) {
       detector_.draw_hud(
           bgr,
           hud_dets,
@@ -190,23 +212,39 @@ private:
           state_copy,
           target_copy,
           fps_ema_);
-      sensor_msgs::msg::Image hud_msg;
-      hud_msg.header = msg.header;
-      hud_msg.height = static_cast<uint32_t>(bgr.rows);
-      hud_msg.width = static_cast<uint32_t>(bgr.cols);
-      hud_msg.encoding = "bgr8";
-      hud_msg.is_bigendian = 0;
-      hud_msg.step = static_cast<uint32_t>(bgr.cols * 3);
-      const size_t nbytes = static_cast<size_t>(bgr.rows) * hud_msg.step;
-      hud_msg.data.resize(nbytes);
-      if (bgr.isContinuous()) {
-        std::memcpy(hud_msg.data.data(), bgr.data, nbytes);
-      } else {
-        for (int r = 0; r < bgr.rows; ++r) {
-          std::memcpy(hud_msg.data.data() + r * hud_msg.step, bgr.ptr(r), hud_msg.step);
+      if (want_raw_hud) {
+        sensor_msgs::msg::Image hud_msg;
+        hud_msg.header = msg.header;
+        hud_msg.height = static_cast<uint32_t>(bgr.rows);
+        hud_msg.width = static_cast<uint32_t>(bgr.cols);
+        hud_msg.encoding = "bgr8";
+        hud_msg.is_bigendian = 0;
+        hud_msg.step = static_cast<uint32_t>(bgr.cols * 3);
+        const size_t nbytes = static_cast<size_t>(bgr.rows) * hud_msg.step;
+        hud_msg.data.resize(nbytes);
+        if (bgr.isContinuous()) {
+          std::memcpy(hud_msg.data.data(), bgr.data, nbytes);
+        } else {
+          for (int r = 0; r < bgr.rows; ++r) {
+            std::memcpy(hud_msg.data.data() + r * hud_msg.step, bgr.ptr(r), hud_msg.step);
+          }
+        }
+        hud_pub_->publish(hud_msg);
+      }
+      if (want_compressed_hud) {
+        std::vector<uchar> jpeg_buf;
+        const std::vector<int> encode_params = {
+          cv::IMWRITE_JPEG_QUALITY, std::clamp(compressed_hud_jpeg_quality_, 10, 95)};
+        if (cv::imencode(".jpg", bgr, jpeg_buf, encode_params)) {
+          sensor_msgs::msg::CompressedImage cmsg;
+          cmsg.header = msg.header;
+          cmsg.format = "jpeg";
+          cmsg.data.assign(jpeg_buf.begin(), jpeg_buf.end());
+          compressed_hud_pub_->publish(cmsg);
+          last_compressed_hud_tp_ = now_tp;
+          has_compressed_hud_ = true;
         }
       }
-      hud_pub_->publish(hud_msg);
     }
   }
 
@@ -217,6 +255,8 @@ private:
   int downsample_ = 2;
   double yolo_stale_sec_ = 0.45;
   bool publish_hud_ = true;
+  double compressed_hud_rate_hz_ = 2.0;
+  int compressed_hud_jpeg_quality_ = 75;
 
   std::mutex mtx_;
   vision_msgs::msg::Detection2DArray latest_yolo_;
@@ -226,10 +266,13 @@ private:
   std::string active_target_;
 
   std::chrono::steady_clock::time_point last_frame_tp_;
+  std::chrono::steady_clock::time_point last_compressed_hud_tp_;
+  bool has_compressed_hud_ = false;
   double fps_ema_ = 30.0;
 
   rclcpp::Publisher<vision_msgs::msg::Detection2DArray>::SharedPtr det_pub_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr hud_pub_;
+  rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr compressed_hud_pub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr img_sub_;
   rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr yolo_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr state_sub_;
