@@ -31,10 +31,12 @@ export function createArmPanel({
   accuracyEl,
   triggerEl,
   resetEl,
+  stopToggleEl,
   onState,
   onNotice,
 }) {
   let lastBaseState = '';
+  let stopOnDetect = true;
   let busy = false;
   let actionInFlight = false;
 
@@ -43,19 +45,33 @@ export function createArmPanel({
     const baseState = available ? String(status.base_state || 'INIT') : 'OFFLINE';
     const rawState = available ? String(status.state || baseState) : 'OFFLINE';
     const meta = describeState(baseState);
+    if (status && typeof status.stop_on_detect === 'boolean') {
+      stopOnDetect = status.stop_on_detect;
+    }
 
-    badgeEl.textContent = meta.label;
-    badgeEl.dataset.tone = meta.tone;
+    badgeEl.textContent = (!stopOnDetect && baseState === 'SEARCHING') ? '自動停止OFF' : meta.label;
+    badgeEl.dataset.tone = (!stopOnDetect && baseState === 'SEARCHING') ? 'idle' : meta.tone;
     stateEl.textContent = rawState;
     targetEl.textContent = status && status.active_target ? status.active_target : '—';
+
+    if (stopToggleEl) {
+      stopToggleEl.setAttribute('aria-checked', String(stopOnDetect));
+      stopToggleEl.disabled = !available || actionInFlight;
+    }
 
     const tel = (status && status.telemetry && typeof status.telemetry === 'object')
       ? status.telemetry : {};
     const rawPicked = tel.picked_count ?? tel.collected_count;
     const rawTotal = tel.mission_total ?? tel.mission_target_count;
     const collected = Number.isFinite(rawPicked) ? rawPicked : null;
-    const targetCount = Number.isFinite(rawTotal) ? rawTotal : 3;
-    collectedEl.textContent = collected === null ? '—' : `${collected} / ${targetCount}`;
+    const targetCount = Number.isFinite(rawTotal) ? rawTotal : 0;
+    if (collected === null) {
+      collectedEl.textContent = '—';
+    } else if (targetCount > 0) {
+      collectedEl.textContent = `${collected} / ${targetCount}`;
+    } else {
+      collectedEl.textContent = `${collected} 件`;
+    }
 
     const lastRes = (status && status.last_grasp_result && typeof status.last_grasp_result === 'object')
       ? status.last_grasp_result : {};
@@ -79,9 +95,10 @@ export function createArmPanel({
 
     onState?.({
       available,
+      stopOnDetect,
       baseState,
-      label: meta.label,
-      tone: meta.tone,
+      label: (!stopOnDetect && baseState === 'SEARCHING') ? '自動停止OFF' : meta.label,
+      tone: (!stopOnDetect && baseState === 'SEARCHING') ? 'idle' : meta.tone,
       collected,
       targetCount,
     });
@@ -100,15 +117,16 @@ export function createArmPanel({
     }
   }
 
-  async function runAction(path, label) {
+  async function runAction(path, label, payload = {}) {
     if (actionInFlight) return;
     actionInFlight = true;
     triggerEl.disabled = true;
     resetEl.disabled = true;
+    if (stopToggleEl) stopToggleEl.disabled = true;
     try {
-      const res = await postJson(path, {});
+      const res = await postJson(path, payload);
       if (res && res.arm) apply(res.arm);
-      onNotice?.(`アーム: ${label} を送信しました`, 'ok');
+      onNotice?.(`アーム: ${label}`, 'ok');
     } catch (error) {
       onNotice?.(`アーム操作失敗 (${label}): ${error.message}`, 'error');
     } finally {
@@ -117,8 +135,14 @@ export function createArmPanel({
     }
   }
 
-  triggerEl.addEventListener('click', () => runAction('/api/arm/trigger', '自動把持 開始'));
-  resetEl.addEventListener('click', () => runAction('/api/arm/reset', '探索リセット'));
+  triggerEl.addEventListener('click', () => runAction('/api/arm/trigger', '自動把持 開始を送信しました'));
+  resetEl.addEventListener('click', () => runAction('/api/arm/reset', '探索リセットを送信しました'));
+  if (stopToggleEl) {
+    stopToggleEl.addEventListener('click', () => {
+      const next = !stopOnDetect;
+      runAction('/api/arm/stop_on_detect', `検出時停止・回収を ${next ? 'ON' : 'OFF'} にしました`, { enabled: next });
+    });
+  }
 
   return { poll };
 }

@@ -8,33 +8,40 @@
   <xacro:property name="lidar_samples" value="${360 if lidar_lite else 640}"/>
   <xacro:property name="lidar_rate" value="${5 if lidar_lite else 10}"/>
 
-  <!-- Lidar Link (LD19 mechanical CAD mesh from LD19.step, mm -> m) -->
+  <!-- Procedural LD-D500 LiDAR turret + mast (avoids missing external STL mesh warnings) -->
   <link name="lidar_link">
-    <visual>
-      <origin xyz="0 0 -0.016" rpy="0 0 0"/>
-      <geometry>
-        <mesh filename="package://umeonigiri_description/meshes/ld19.stl" scale="0.001 0.001 0.001"/>
-      </geometry>
-      <material name="silver">
-        <color rgba="0.22 0.24 0.28 1"/>
-      </material>
+    <!-- Aluminum mast down to chassis top shroud (z = -0.20..0.0) -->
+    <visual name="mast">
+      <origin xyz="0 0 -0.115" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.014" length="0.185"/></geometry>
+      <material name="lidar_silver"><color rgba="0.68 0.72 0.78 1"/></material>
+    </visual>
+    <visual name="mast_collar">
+      <origin xyz="0 0 -0.024" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.032" length="0.012"/></geometry>
+      <material name="lidar_dark"><color rgba="0.14 0.16 0.20 1"/></material>
+    </visual>
+    <!-- Optical scanner window band -->
+    <visual name="scanner_window">
+      <origin xyz="0 0 0.0" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.027" length="0.022"/></geometry>
+      <material name="lidar_optic"><color rgba="0.04 0.08 0.14 1"/></material>
+    </visual>
+    <!-- Cobalt ring + top cap -->
+    <visual name="top_cap">
+      <origin xyz="0 0 0.015" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.030" length="0.008"/></geometry>
+      <material name="lidar_dark"><color rgba="0.14 0.16 0.20 1"/></material>
+    </visual>
+    <visual name="top_ring">
+      <origin xyz="0 0 0.019" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.022" length="0.003"/></geometry>
+      <material name="lidar_cyan"><color rgba="0.0 0.82 1.0 1"/></material>
     </visual>
     <collision>
-      <geometry>
-        <cylinder radius="0.028" length="0.034"/>
-      </geometry>
+      <geometry><cylinder radius="0.030" length="0.038"/></geometry>
     </collision>
   </link>
-
-  <gazebo reference="lidar_link">
-    <visual>
-      <material>
-        <ambient>0.20 0.22 0.26 1</ambient>
-        <diffuse>0.28 0.30 0.35 1</diffuse>
-        <specular>0.6 0.6 0.6 1</specular>
-      </material>
-    </visual>
-  </gazebo>
 
   <!-- lidar は base_link の天面 (half-height 0.1) から十分上に離す。
        すぐ上 (0.15) に置くと水平レイが箱の角を捉えて 0.17m の擬似障害物になり、
@@ -46,10 +53,6 @@
     <origin xyz="0 0 0.30" rpy="0 0 0"/>
   </joint>
 
-  <!-- Gazebo Sensor Plugin -->
-  <!-- gpu_lidar required, the CPU ray sensor (type lidar) emits no data in
-       this gz-sim build, while gpu_lidar works once EGL rendering is fixed.
-       Rendering is forced to the NVIDIA ICD in launch.sh. -->
   <gazebo reference="lidar_link">
     <sensor name="lidar" type="gpu_lidar">
       <topic>/scan</topic>

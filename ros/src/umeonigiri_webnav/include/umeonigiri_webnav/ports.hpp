@@ -105,6 +105,7 @@ struct ArmSink {
   virtual nlohmann::json Status() const = 0;
   virtual std::string Trigger() = 0;
   virtual std::string ResetSearch() = 0;
+  virtual std::string SetStopOnDetect(bool enabled) = 0;
 };
 
 }  // namespace umeonigiri_webnav

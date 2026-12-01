@@ -22,13 +22,19 @@ class StubArmSink : public ArmSink {
   json Status() const override {
     return json{
         {"available", true},
+        {"stop_on_detect", stop_on_detect_},
         {"state", state_},
         {"base_state", state_},
         {"active_target", "visual_object#1"},
-        {"telemetry", json{{"collected_count", 1}, {"mission_target_count", 3}}},
+        {"telemetry", json{{"picked_count", 1}, {"mission_total", 0}}},
         {"last_grasp_result", json{{"attached", true}, {"d_xy_mm", 0.05}}},
         {"updated_age_s", 0.1},
     };
+  }
+
+  std::string SetStopOnDetect(bool enabled) override {
+    stop_on_detect_ = enabled;
+    return "";
   }
 
   std::string Trigger() override {
@@ -46,6 +52,7 @@ class StubArmSink : public ArmSink {
   }
 
   std::string state_ = "MISSION_COMPLETE";
+  bool stop_on_detect_ = true;
   std::string trigger_error_;
   std::string reset_error_;
   int trigger_calls_ = 0;
@@ -96,6 +103,12 @@ TEST_F(ArmRoutesTest, StatusAndControlSucceed) {
   EXPECT_EQ(rs->status, 200);
   EXPECT_EQ(stub.reset_calls_, 1);
   EXPECT_EQ(json::parse(rs->body)["arm"]["base_state"], "INIT_SCAN");
+
+  auto sod = client.Post("/api/arm/stop_on_detect", "{\"enabled\":false}", "application/json");
+  ASSERT_TRUE(sod);
+  EXPECT_EQ(sod->status, 200);
+  EXPECT_FALSE(stub.stop_on_detect_);
+  EXPECT_FALSE(json::parse(sod->body)["stop_on_detect"].get<bool>());
 }
 
 TEST_F(ArmRoutesTest, OfflineWhenSinkIsNull) {

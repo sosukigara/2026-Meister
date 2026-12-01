@@ -65,7 +65,7 @@ int main(int argc, char** argv) {
 
   umeonigiri_webnav::NavWorker nav_worker;
   nav_worker.Start();
-  umeonigiri_webnav::ArmWorker arm_worker;
+  umeonigiri_webnav::ArmWorker arm_worker(&nav_worker);
   arm_worker.Start();
   umeonigiri_webnav::ModeWorker mode_worker;
   umeonigiri_webnav::ParamWorker param_worker;
