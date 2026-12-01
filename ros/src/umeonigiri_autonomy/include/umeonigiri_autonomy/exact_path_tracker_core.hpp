@@ -17,11 +17,11 @@ struct TrackerConfig {
   double max_angular_accel{2.40};
   // Centripetal acceleration cap for non-stop cornering speed profile.
   double max_lateral_accel{0.45};
-  // Kanayama feedback gains (ey [1/m^2], etheta [1/s]).
-  double k_y{8.0};
-  double k_theta{3.2};
-  // Short curvature preview distance [m] to compensate actuator lag without corner cutting.
-  double curvature_lookahead_m{0.08};
+  // Lateral and heading feedback gains (ey [1/m^2], etheta [1/s]).
+  double k_y{12.0};
+  double k_theta{4.5};
+  // Optional extra curvature preview [m] for hardware actuator lag (exact v*dt preview is built-in).
+  double curvature_lookahead_m{0.0};
   // Only rotate in place when starting facing away from the path (> enter_rad).
   double start_rotate_enter_rad{1.15};
   double start_rotate_exit_rad{0.25};
@@ -60,9 +60,16 @@ class ExactPathTrackerCore {
     double yaw{0.0};
     double curvature{0.0};
     double v_ref{0.0};
+    // Precomputed segment geometry from sample i to i+1 for O(1) hot-loop projection.
+    double dx{0.0};
+    double dy{0.0};
+    double inv_l2{0.0};
+    double seg_len{0.0};
+    double inv_seg_len{0.0};
+    double dyaw{0.0};
   };
 
-  double SampleCurvatureAtArc(double s_query) const;
+  double SampleYawNear(std::size_t hint_seg, double s_query) const;
 
   TrackerConfig cfg_;
   std::vector<PathSample> samples_;
