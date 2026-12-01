@@ -344,6 +344,42 @@ bool test_hybrid_fusion_and_overhead_roi_lock()
          std::hypot(fused[1].cx - 160.0, fused[1].cy - 240.0) < 1e-6;
 }
 
+bool test_self_arm_bottom_mask_rejects_gripper_tips()
+{
+  VisualLandmarkDetector det;
+
+  // Reproduce the exact 640x360 Gazebo frame where both silver gripper jaws + rubber pads
+  // protrude into the bottom ~6% (y >= 339) against a uniform gray floor.
+  cv::Mat frame(360, 640, CV_8UC3, cv::Scalar(187, 172, 163));
+  // Left & right bright silver jaw blades + dark rubber pads at bottom corners
+  cv::rectangle(frame, cv::Rect(35, 339, 52, 21), cv::Scalar(225, 225, 225), cv::FILLED);
+  cv::rectangle(frame, cv::Rect(78, 346, 24, 14), cv::Scalar(35, 35, 38), cv::FILLED);
+  cv::rectangle(frame, cv::Rect(553, 339, 52, 21), cv::Scalar(225, 225, 225), cv::FILLED);
+  cv::rectangle(frame, cv::Rect(538, 346, 24, 14), cv::Scalar(35, 35, 38), cv::FILLED);
+
+  // Without self-mask, structural detector falsely detects the protruding gripper tips.
+  const auto unmasked = det.detect_structural_landmarks(frame, 350.0, 0.25, 0.0);
+  if (unmasked.empty()) {
+    return false;
+  }
+
+  // With 12% bottom self-mask, gripper tips produce zero false detections.
+  const auto masked = det.detect_structural_landmarks(frame, 350.0, 0.25, 0.12);
+  if (!masked.empty()) {
+    return false;
+  }
+
+  // A real object in the workspace above the mask band is still detected accurately.
+  cv::circle(frame, cv::Point(320, 180), 28, cv::Scalar(240, 240, 240), cv::FILLED);
+  const auto with_obj = det.detect_structural_landmarks(frame, 350.0, 0.25, 0.12);
+  if (with_obj.size() != 1) {
+    return false;
+  }
+  return std::hypot(with_obj[0].cx - 320.0, with_obj[0].cy - 180.0) < 2.0 &&
+         VisualLandmarkDetector::is_in_bottom_exclusion(345.0, 360, 0.12) &&
+         !VisualLandmarkDetector::is_in_bottom_exclusion(180.0, 360, 0.12);
+}
+
 }  // namespace
 
 #ifdef STANDALONE_TEST
@@ -369,6 +405,8 @@ int main()
   run("test_grasp_capture_and_interpolator", test_grasp_capture_and_interpolator);
   run("test_all_three_objects_full_pick_place_plan", test_all_three_objects_full_pick_place_plan);
   run("test_hybrid_fusion_and_overhead_roi_lock", test_hybrid_fusion_and_overhead_roi_lock);
+  run("test_self_arm_bottom_mask_rejects_gripper_tips",
+    test_self_arm_bottom_mask_rejects_gripper_tips);
 
   const ArmGeometry geom;
   const GraspConfig cfg;
@@ -431,5 +469,8 @@ TEST(GraspCoreCpp, AllThreeObjectsFullPlan) {
 }
 TEST(GraspCoreCpp, HybridFusionAndOverheadRoiLock) {
   EXPECT_TRUE(test_hybrid_fusion_and_overhead_roi_lock());
+}
+TEST(GraspCoreCpp, SelfArmBottomMaskRejectsGripperTips) {
+  EXPECT_TRUE(test_self_arm_bottom_mask_rejects_gripper_tips());
 }
 #endif
