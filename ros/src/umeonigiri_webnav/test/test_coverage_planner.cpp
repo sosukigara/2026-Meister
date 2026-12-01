@@ -43,6 +43,7 @@ TEST(CoveragePlanner, SweepsEntireFreeRoomWithWallClearance) {
     EXPECT_LE(wp.x, 1.65);
     EXPECT_GE(wp.y, -1.65);
     EXPECT_LE(wp.y, 1.65);
+    EXPECT_FALSE(wp.stop);
     min_x = std::min(min_x, wp.x);
     max_x = std::max(max_x, wp.x);
     min_y = std::min(min_y, wp.y);

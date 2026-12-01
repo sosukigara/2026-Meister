@@ -21,6 +21,7 @@ export function createWaypointPanel({
   xEl,
   yEl,
   yawEl,
+  stopEl,
   errorEl,
   submitEl,
   cancelEl,
@@ -55,7 +56,12 @@ export function createWaypointPanel({
       if (!Array.isArray(parsed)) return;
       waypoints = parsed
         .filter((p) => p && Number.isFinite(p.x) && Number.isFinite(p.y))
-        .map((p) => ({ x: Number(p.x), y: Number(p.y), yaw: Number.isFinite(p.yaw) ? Number(p.yaw) : 0 }));
+        .map((p) => ({
+          x: Number(p.x),
+          y: Number(p.y),
+          yaw: Number.isFinite(p.yaw) ? Number(p.yaw) : 0,
+          stop: p.stop !== false,
+        }));
     } catch {
     }
   }
@@ -137,6 +143,28 @@ export function createWaypointPanel({
       heading.textContent = `向き ${degrees(point.yaw)} · ${leg}`;
       body.append(coords, heading);
 
+      const isStop = point.stop !== false;
+      const modeBtn = document.createElement('button');
+      modeBtn.type = 'button';
+      modeBtn.className = isStop ? 'waypoint-mode' : 'waypoint-mode is-pass';
+      modeBtn.textContent = isStop ? '停止' : '通過';
+      modeBtn.title = locked
+        ? '航行中は変更できません'
+        : isStop
+          ? 'クリックで通過に切替'
+          : 'クリックで停止に切替';
+      modeBtn.setAttribute('aria-pressed', String(!isStop));
+      modeBtn.setAttribute(
+        'aria-label',
+        (index + 1) + ' 番目の目的地: ' + (isStop ? '停止' : '通過') + '（クリックで切替）',
+      );
+      modeBtn.disabled = locked;
+      modeBtn.addEventListener('click', () => {
+        if (locked) return;
+        waypoints[index] = { ...waypoints[index], stop: !isStop };
+        update();
+      });
+
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'waypoint-remove';
@@ -158,7 +186,7 @@ export function createWaypointPanel({
       item.addEventListener('focusin', () => onHover(index));
       item.addEventListener('focusout', () => onHover(null));
 
-      item.append(order, body, remove);
+      item.append(order, body, modeBtn, remove);
       listEl.append(item);
     });
 
@@ -186,7 +214,7 @@ export function createWaypointPanel({
 
   function addPoint(point) {
     if (locked) return;
-    waypoints.push(point);
+    waypoints.push({ x: point.x, y: point.y, yaw: point.yaw, stop: point.stop !== false });
     update();
     scrollToEnd();
   }
@@ -213,6 +241,7 @@ export function createWaypointPanel({
     xEl.value = point.x.toFixed(2);
     yEl.value = point.y.toFixed(2);
     yawEl.value = String(Math.round((point.yaw * 180) / Math.PI));
+    if (stopEl) stopEl.value = point.stop === false ? 'pass' : 'stop';
   }
 
   function syncEditor() {
@@ -288,11 +317,12 @@ export function createWaypointPanel({
       Math.sin((yawDeg * Math.PI) / 180),
       Math.cos((yawDeg * Math.PI) / 180),
     );
+    const stop = stopEl ? stopEl.value !== 'pass' : true;
     if (editing === null) {
-      addPoint({ x, y, yaw });
+      addPoint({ x, y, yaw, stop });
       onNotice?.(`目的地 ${waypoints.length} を追加 (${position(x, y)} m)`);
     } else {
-      waypoints[editing] = { x, y, yaw };
+      waypoints[editing] = { x, y, yaw, stop };
       update();
       onNotice?.(`目的地 ${editing + 1} を更新しました`);
     }
@@ -320,7 +350,12 @@ export function createWaypointPanel({
     },
     set(points) {
       if (locked) return;
-      waypoints = points.map((point) => ({ ...point }));
+      waypoints = points.map((point) => ({
+        x: point.x,
+        y: point.y,
+        yaw: point.yaw,
+        stop: point.stop !== false,
+      }));
       update();
     },
     reverse() {
@@ -350,6 +385,15 @@ export function createWaypointPanel({
       listEl.querySelectorAll('.waypoint-body').forEach((button, index) => {
         button.disabled = locked;
         button.title = locked ? '航行中は編集できません' : `${index + 1} 番目の目的地を編集`;
+      });
+      listEl.querySelectorAll('.waypoint-mode').forEach((button, index) => {
+        button.disabled = locked;
+        const isStop = waypoints[index]?.stop !== false;
+        button.title = locked
+          ? '航行中は変更できません'
+          : isStop
+            ? 'クリックで通過に切替'
+            : 'クリックで停止に切替';
       });
       if (locked && dialogEl.open) dialogEl.close();
     },

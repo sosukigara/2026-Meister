@@ -117,7 +117,7 @@ const mapView = createMapView({
       log.warn('航行中は目的地を追加できません');
       return;
     }
-    waypoints.add({ x: point.x, y: point.y, yaw });
+    waypoints.add({ x: point.x, y: point.y, yaw, stop: true });
     log.info(`目的地 ${waypoints.count()}: ${position(point.x, point.y)} m`);
   },
   onPose: async (point, yaw) => {
@@ -160,6 +160,7 @@ const waypoints = createWaypointPanel({
   xEl: el('point-x'),
   yEl: el('point-y'),
   yawEl: el('point-yaw'),
+  stopEl: el('point-stop'),
   errorEl: el('point-error'),
   submitEl: el('point-submit'),
   cancelEl: el('point-cancel'),
@@ -560,7 +561,7 @@ el('btn-clear').addEventListener('click', clearRoute);
 el('btn-add-coord').addEventListener('click', () => waypoints.openAdd());
 el('btn-add-home').addEventListener('click', () => {
   if (busy) return;
-  waypoints.add({ x: 0, y: 0, yaw: 0 });
+  waypoints.add({ x: 0, y: 0, yaw: 0, stop: true });
   log.info('原点 (0.00, 0.00) を追加しました');
 });
 el('btn-reverse').addEventListener('click', () => {
@@ -675,7 +676,8 @@ refreshAll(true);
 
 // Low-overhead polling (ETag/304 skips unchanged map frames at 0 bytes).
 setInterval(() => loadMap(false), 1500);
-setInterval(pollPose, 250);
+// 10 Hz pose polling paired with 60 fps interpolation in map_view.js keeps motion smooth.
+setInterval(pollPose, 100);
 setInterval(() => {
   if (!document.hidden) mode.poll();
 }, 3000);

@@ -12,11 +12,12 @@
 
 namespace umeonigiri_webnav {
 
-// yaw is in map frame [rad].
+// yaw is in map frame [rad]. stop=false groups consecutive pass-through points into NavigateThroughPoses.
 struct Waypoint {
   double x;
   double y;
   double yaw;
+  bool stop = true;
 };
 
 // Shared PNG buffer avoids copies on 304; version is an unquoted content hash.
