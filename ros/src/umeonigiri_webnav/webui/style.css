@@ -1,21 +1,9 @@
 /* SPDX-License-Identifier: MIT
-   夜間の運用席で 1 人が使う運行コンソール。計器の前板のように、面は静かな
-   グラファイト、色は「操作者が引いたルート」(amber) と「生きているロボット」
-   シアンだけに置く。地図と認識映像が画面の明るいところで、それ以外は黙る。
-
-   構成は「命令する側」と「観測する側」の 2 列。左に地図とルート、右に
-   認識とイベント。地図は地図の縦横比で高さが決まるので、横長の地図でも
-   黒い余白が画面を占領しない。ルートは地図の下の横帯に置き、地図で引いた
-   破線をそのまま番号付きの停止点として繰り返す。
-
-   寸法の決まり: 余白は 4px の目盛り (--s1..--s8)、文字は 6 段
-   (meta 11 / label 12 / body 13 / lead 14 / value 16 / display 20)、
-   角丸は 4 / 6 / 8 / 12。パネルの中の入れ子は「外の半径 − 余白」で決める。
+   Meister 運行コンソール — DESIGN.md 準拠の夜間運用向け計器レイアウト。
    avoid-ai-design-ignore-file: SD2, SD9 — ダーク面と amber/cyan の信号色は依頼要件であり、
    計器として意味を持つ色なので保持する (DESIGN.md を参照)。 */
 
 :root {
-  /* 面。青みをほぼ持たないグラファイトを 1 本だけ使う。 */
   --bg: #0a0d11;
   --surface: #0e1218;
   --surface-2: #141a22;
@@ -24,12 +12,10 @@
   --line: rgba(233, 238, 245, 0.08);
   --line-strong: rgba(233, 238, 245, 0.16);
 
-  /* 文字は 3 役だけ。meta は 4.5:1 を割らない範囲で落とす。 */
   --ink: #e9edf2;
   --ink-2: #a9b3c0;
   --ink-3: #8a94a1;
 
-  /* 意味を持つ色。amber はルートと主操作、cyan は生きたテレメトリ。 */
   --accent: #e0a83f;
   --accent-strong: #eebc62;
   --accent-ink: #1a1305;
@@ -38,7 +24,6 @@
   --green: #57c08a;
   --red: #e2685c;
 
-  /* 4px の目盛り。中間の 12/20 も含めて全部ここから取る。 */
   --s1: 4px;
   --s2: 8px;
   --s3: 12px;
@@ -46,7 +31,6 @@
   --s5: 20px;
   --s6: 24px;
   --s7: 32px;
-  --s8: 40px;
 
   --r-xs: 4px;
   --r-sm: 6px;
@@ -58,15 +42,12 @@
   --fs-label: 12px;
   --fs-body: 13px;
   --fs-lead: 14px;
-  --fs-value: 16px;
-  --fs-display: 20px;
+  --fs-value: 15px;
 
-  --topbar: 60px;
-  --head: 44px;
-  --rail-width: 304px;
-  --map-foot: 32px;
-  /* 地図の下にルート帯 (220) と見出し/足 (76) を残すための上限。 */
-  --map-max: calc(100vh - 392px);
+  --topbar: 56px;
+  --head: 40px;
+  --rail-width: 344px;
+  --map-foot: 30px;
 
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --fast: 120ms;
@@ -80,7 +61,6 @@
   color-scheme: dark;
 }
 
-/* 状態の色は 1 か所で決める。data-tone を付けた要素は --tone を読むだけ。 */
 [data-tone='idle'] { --tone: var(--ink-3); }
 [data-tone='ok'] { --tone: var(--green); }
 [data-tone='active'] { --tone: var(--cyan); }
@@ -88,7 +68,6 @@
 [data-tone='bad'] { --tone: var(--red); }
 
 * { box-sizing: border-box; }
-
 html, body { height: 100%; }
 
 body {
@@ -97,7 +76,7 @@ body {
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: var(--fs-body);
-  line-height: 1.5;
+  line-height: 1.45;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -106,15 +85,14 @@ body {
   font-synthesis: none;
 }
 
-/* 数字は全部等幅数字で揃える。桁が揺れると計器が読めない。 */
 b, .gauge-value, .gauge-note, .route-figure b, dd, .waypoint-coords,
-.waypoint-heading, .detection, .event time, .badge,
-.mode-badge, kbd, .map-name, .map-readout, .route-stats b {
+.waypoint-heading, .detection, .event time, .badge, .mode-badge,
+kbd, .map-name, .map-readout, .map-zoom-readout, .map-live-stamp,
+.btn-rec {
   font-variant-numeric: tabular-nums;
 }
 
 b { font-weight: 500; }
-
 h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
 
 .visually-hidden {
@@ -129,8 +107,6 @@ h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
   border: 0;
 }
 
-/* キーボードで操作する人のための焦点。形は変えず輪だけ足す
-   (border-radius をここで書くと、焦点が当たった瞬間に角が変わる)。 */
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -138,25 +114,25 @@ h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
 
 ::selection { background: rgba(224, 168, 63, 0.26); }
 
-/* 細いスクロールバーは面の一部として黙らせる。 */
-.waypoint-list, .event-log, .detections {
+.waypoint-list, .event-log, .detections, .maps-list, .param-list {
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
 }
 .waypoint-list::-webkit-scrollbar,
 .event-log::-webkit-scrollbar,
-.detections::-webkit-scrollbar { width: 8px; height: 8px; }
+.detections::-webkit-scrollbar,
+.maps-list::-webkit-scrollbar,
+.param-list::-webkit-scrollbar { width: 6px; height: 6px; }
 .waypoint-list::-webkit-scrollbar-thumb,
 .event-log::-webkit-scrollbar-thumb,
-.detections::-webkit-scrollbar-thumb {
+.detections::-webkit-scrollbar-thumb,
+.maps-list::-webkit-scrollbar-thumb,
+.param-list::-webkit-scrollbar-thumb {
   background: var(--line-strong);
   border-radius: var(--r-pill);
 }
-.waypoint-list::-webkit-scrollbar-track,
-.event-log::-webkit-scrollbar-track,
-.detections::-webkit-scrollbar-track { background: transparent; }
 
-/* ---------- 帯: 接続断 / no-JS ---------- */
+/* ---------- 接続断 / no-JS ---------- */
 
 .noscript,
 .offline {
@@ -164,16 +140,14 @@ h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
   align-items: center;
   gap: var(--s2);
   margin: 0;
-  padding: var(--s2) var(--s5);
+  padding: var(--s2) var(--s4);
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   color: var(--ink-2);
   font-size: var(--fs-label);
 }
-
-.offline { border-bottom-color: rgba(226, 104, 92, 0.35); }
+.offline { border-bottom-color: rgba(226, 104, 92, 0.4); }
 .offline[hidden] { display: none; }
-
 .offline::before {
   content: "";
   width: 6px;
@@ -182,19 +156,17 @@ h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
   background: var(--red);
   flex: none;
 }
-
 #offline-age { color: var(--ink-3); }
 
 /* ---------- ヘッダ ---------- */
 
-/* ヘッダは名乗りと計器だけ。操作はその対象のパネルの中に置く。 */
 .topbar {
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--s6);
+  gap: var(--s4);
   height: var(--topbar);
-  padding: 0 var(--s5);
+  padding: 0 var(--s4);
   border-bottom: 1px solid var(--line);
   background: var(--bg);
   z-index: 3;
@@ -203,7 +175,7 @@ h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
 .brand {
   display: flex;
   align-items: center;
-  gap: var(--s3);
+  gap: var(--s2);
   flex: none;
 }
 
@@ -228,7 +200,6 @@ h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
   color: var(--ink);
 }
 
-/* 副題は名乗りではなく役割。区切りの細線で 1 語だけ添える。 */
 .brand-sub {
   font-size: var(--fs-meta);
   color: var(--ink-3);
@@ -236,49 +207,49 @@ h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
   border-left: 1px solid var(--line);
 }
 
-/* 4 つの計器はカードではなく 1 列の目盛り。区切りは細線だけ。 */
 .signals {
   display: flex;
   align-items: center;
   min-width: 0;
   overflow: hidden;
+  flex: 1 1 auto;
 }
 
 .gauge {
   display: grid;
   gap: 1px;
   align-content: center;
-  min-width: 124px;
+  min-width: 108px;
   padding: 0 var(--s3);
   border-left: 1px solid var(--line);
 }
 
-.gauge:first-child {
-  padding-left: 0;
-  border-left: 0;
-}
+.gauge:first-child { padding-left: 0; border-left: 0; }
 
 .gauge-label {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   font-size: var(--fs-meta);
   color: var(--ink-3);
   white-space: nowrap;
 }
 
-/* 状態は色の面ではなく、5px の点と注記の色で示す。 */
 .gauge-label::before {
   content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  border: 1px solid var(--tone);
   background: var(--tone);
   flex: none;
 }
+.gauge[data-tone='idle'] .gauge-label::before {
+  background: transparent;
+}
 
 .gauge-value {
-  max-width: 150px;
+  max-width: 148px;
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--font-mono);
@@ -299,8 +270,17 @@ h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
 .gauge[data-tone='bad'] .gauge-note { color: var(--red); }
 .gauge[data-tone='warn'] .gauge-note { color: var(--accent); }
 .gauge[data-tone='active'] .gauge-note { color: var(--cyan); }
+.gauge[data-tone='ok'] .gauge-note { color: var(--green); }
 
-/* ---------- 部品: ボタン / 入力 / 記章 / キーキャップ ---------- */
+.topbar-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  margin-left: auto;
+  flex: none;
+}
+
+/* ---------- 部品 ---------- */
 
 .btn {
   appearance: none;
@@ -308,8 +288,8 @@ h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
-  padding: 0 var(--s3);
+  height: 30px;
+  padding: 0 10px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
   background: var(--surface-2);
@@ -328,50 +308,45 @@ h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
   background: var(--surface-3);
   color: var(--ink);
 }
-
 .btn:active:not(:disabled) { background: var(--surface); }
-
-.btn:disabled {
-  opacity: 1;
-  color: var(--ink-3);
-  cursor: not-allowed;
-}
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .btn-quiet {
   background: transparent;
   border-color: transparent;
 }
-
 .btn-quiet:hover:not(:disabled) { background: var(--surface-2); }
 
+.btn-toggle.is-active {
+  background: rgba(111, 208, 222, 0.12);
+  border-color: rgba(111, 208, 222, 0.36);
+  color: var(--cyan);
+}
+
 .btn-icon {
-  width: 32px;
+  width: 30px;
   padding: 0;
   background: transparent;
   border-color: transparent;
   color: var(--ink-3);
 }
-
 .btn-icon:hover:not(:disabled) {
   background: var(--surface-2);
   color: var(--ink);
 }
 
-/* 主操作は 1 つだけ。アンバーはルートの色でもあるので、送信と結び付く。
-   無効のときはアンバーを残さない (押せるのか押せないのか曖昧にしない)。 */
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
 }
-
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-strong);
   border-color: var(--accent-strong);
   color: var(--accent-ink);
 }
-
 .btn-primary:disabled {
+  opacity: 1;
   background: var(--surface-3);
   border-color: var(--line-strong);
   color: var(--ink-3);
@@ -382,84 +357,113 @@ h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
   border-color: var(--line-strong);
   color: var(--red);
 }
-
 .btn-danger:hover:not(:disabled) {
-  background: rgba(226, 104, 92, 0.1);
-  border-color: rgba(226, 104, 92, 0.45);
+  background: rgba(226, 104, 92, 0.12);
+  border-color: rgba(226, 104, 92, 0.48);
   color: var(--red);
 }
 
+/* ROSBAG 録画ボタン */
+.btn-rec {
+  background: transparent;
+  border-color: var(--line-strong);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+}
+.btn-rec .rec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
+  opacity: 0.65;
+  flex: none;
+}
+.btn-rec:hover:not(:disabled) {
+  border-color: rgba(226, 104, 92, 0.45);
+  color: var(--ink);
+}
+.btn-rec.is-recording {
+  background: rgba(226, 104, 92, 0.14);
+  border-color: rgba(226, 104, 92, 0.65);
+  color: var(--red);
+}
+.btn-rec.is-recording .rec-dot {
+  opacity: 1;
+  animation: rec-pulse 1.2s ease-in-out infinite;
+}
+@keyframes rec-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
 .map-name {
-  width: 148px;
-  min-width: 96px;
-  height: 32px;
-  padding: 0 var(--s3);
+  width: 132px;
+  min-width: 84px;
+  height: 30px;
+  padding: 0 10px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
-  background: var(--surface-2);
+  background: var(--sunken);
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: var(--fs-label);
-  transition: border-color var(--fast) var(--ease),
-    background-color var(--fast) var(--ease);
+  transition: border-color var(--fast) var(--ease);
 }
-
 .map-name::placeholder { color: var(--ink-3); }
-.map-name:hover { border-color: rgba(233, 238, 245, 0.24); }
+.map-name:hover { border-color: rgba(233, 238, 245, 0.26); }
+.map-name:focus { outline: none; border-color: var(--accent); }
+.map-name[aria-invalid='true'] { border-color: rgba(226, 104, 92, 0.7); }
 
-.map-name:focus {
-  outline: none;
-  border-color: var(--accent);
-  background: var(--surface);
-}
-
-.map-name[aria-invalid='true'] {
-  border-color: rgba(226, 104, 92, 0.6);
-}
-
-/* 群と群のあいだだけに縦の細線。ボタンごとに枠を付けない。 */
 .rule {
   width: 1px;
-  height: 20px;
+  height: 18px;
   background: var(--line);
-  margin: 0 var(--s1);
+  margin: 0 4px;
   flex: none;
 }
 
-/* 記章は塗らずに、点と文字だけで状態を言う。 */
 .badge,
 .mode-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   font-family: var(--font-mono);
   font-size: var(--fs-meta);
   line-height: 1;
   color: var(--ink-2);
   white-space: nowrap;
 }
-
 .badge::before,
 .mode-badge::before {
   content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  border: 1px solid var(--tone);
   background: var(--tone);
   flex: none;
 }
-
-.mode-badge {
-  padding: 0 var(--s1) 0 0;
-  color: var(--tone);
+.badge[data-tone='idle']::before,
+.mode-badge[data-tone='idle']::before {
+  background: transparent;
 }
+.mode-badge { color: var(--tone); }
+
+.map-live-stamp {
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  color: var(--cyan);
+  white-space: nowrap;
+}
+.map-live-stamp[hidden] { display: none; }
 
 kbd {
   display: inline-grid;
   place-items: center;
   min-width: 18px;
   height: 18px;
-  padding: 0 var(--s1);
+  padding: 0 4px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-xs);
   background: var(--surface-2);
@@ -469,14 +473,13 @@ kbd {
   line-height: 1;
 }
 
-/* 認識モニターの ON/OFF。文字は状態で変えず、つまみの位置と色で言う。 */
 .switch {
   appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: var(--s2);
-  height: 32px;
-  padding: 0 var(--s2);
+  gap: 6px;
+  height: 30px;
+  padding: 0 6px;
   border: 1px solid transparent;
   border-radius: var(--r-sm);
   background: none;
@@ -485,17 +488,9 @@ kbd {
   font-size: var(--fs-meta);
   line-height: 1;
   cursor: pointer;
-  transition: background-color var(--fast) var(--ease),
-    color var(--fast) var(--ease);
 }
-
-.switch:hover:not(:disabled) {
-  background: var(--surface-2);
-  color: var(--ink);
-}
-
-.switch:disabled { opacity: 0.5; cursor: not-allowed; }
-
+.switch:hover:not(:disabled) { background: var(--surface-2); color: var(--ink); }
+.switch:disabled { opacity: 0.45; cursor: not-allowed; }
 .switch-track {
   position: relative;
   width: 28px;
@@ -503,10 +498,8 @@ kbd {
   border: 1px solid var(--line-strong);
   border-radius: var(--r-pill);
   background: var(--surface-3);
-  transition: background-color var(--fast) var(--ease),
-    border-color var(--fast) var(--ease);
+  transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease);
 }
-
 .switch-dot {
   position: absolute;
   top: 2px;
@@ -515,30 +508,51 @@ kbd {
   height: 10px;
   border-radius: 50%;
   background: var(--ink-3);
-  transition: transform var(--fast) var(--ease),
-    background-color var(--fast) var(--ease);
+  transition: transform var(--fast) var(--ease), background-color var(--fast) var(--ease);
 }
-
 .switch[aria-checked='true'] .switch-track {
   border-color: rgba(111, 208, 222, 0.55);
   background: rgba(111, 208, 222, 0.16);
 }
-
 .switch[aria-checked='true'] .switch-dot {
   transform: translateX(12px);
   background: var(--cyan);
 }
 
-/* ---------- 骨格 ---------- */
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--sunken);
+  padding: 2px;
+  gap: 2px;
+}
+.seg-btn {
+  appearance: none;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink-3);
+  font-family: inherit;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+.seg-btn:hover { color: var(--ink); }
+.seg-btn.is-active {
+  background: var(--surface-3);
+  color: var(--ink);
+}
 
-/* 命令する側 (地図 + ルート) と、観測する側 (認識 + イベント)。
-   地図は縦横比で高さが決まるので、行 1 は auto、ルートが残りを取る。 */
+/* ---------- 骨格レイアウト ---------- */
+
 .layout {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--rail-width);
-  grid-template-rows: auto minmax(220px, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: var(--s3);
   padding: var(--s3);
 }
@@ -546,10 +560,12 @@ kbd {
 .map-panel { grid-area: 1 / 1; }
 .route-panel { grid-area: 2 / 1; }
 
+/* 右レールは 3 パネル（認識 + アーム + イベント）。
+   イベントが残りの縦幅をすべて取り、ビューポート外へ切れない。 */
 .rail {
   grid-area: 1 / 2 / 3 / 3;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(110px, 1fr);
   gap: var(--s3);
   min-height: 0;
   min-width: 0;
@@ -562,7 +578,6 @@ kbd {
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--surface);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
   overflow: hidden;
 }
 
@@ -571,12 +586,11 @@ kbd {
   align-items: center;
   gap: var(--s2);
   min-height: var(--head);
-  padding: 0 var(--s4);
+  padding: 0 var(--s3);
   border-bottom: 1px solid var(--line);
 }
 
 .panel-title {
-  font-family: var(--font-sans);
   font-size: var(--fs-body);
   font-weight: 500;
   color: var(--ink);
@@ -591,28 +605,17 @@ kbd {
   min-width: 0;
 }
 
-/* ---------- 地図 ---------- */
+/* ---------- 地図パネル (フルハイト主役) ---------- */
 
 .map-panel {
-  grid-template-rows: auto auto var(--map-foot);
+  grid-template-rows: auto minmax(0, 1fr) var(--map-foot);
 }
 
-/* 地図は「暗い部屋に置いたライトテーブル」。面より一段沈める。
-   aspect-ratio は app.js が地図メタデータから --map-aspect に入れる。
-   border ではなく内側の hairline。border だと stage の矩形が canvas の
-   内容箱より 2px 大きくなり、map_view の bitmap と CSS 実寸がずれる。 */
 .map-stage {
   position: relative;
-  /* 幅は必ず列いっぱい。aspect-ratio だけで放置すると、正方形の地図のときに
-     grid の自動幅が縮み、パネルの半分が空く (実測: 956px の列で 420px)。
-     縦は aspect-ratio と max-height に任せ、地図は fit() が中央に置く。 */
-  width: calc(100% - var(--s6));
-  aspect-ratio: var(--map-aspect, 1.75);
-  max-height: var(--map-max);
-  min-height: 120px;
-  margin: 0 var(--s3);
-  border-radius: var(--r-md);
-  box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 rgba(255, 255, 255, 0.02);
+  width: 100%;
+  height: 100%;
+  min-height: 220px;
   background: var(--sunken);
   overflow: hidden;
   min-width: 0;
@@ -625,18 +628,12 @@ kbd {
   cursor: crosshair;
   touch-action: none;
 }
-
+#map-canvas.is-over-wp { cursor: pointer; }
 #map-canvas.is-pose-mode { cursor: cell; }
 #map-canvas.is-pan-mode { cursor: grab; }
 #map-canvas.is-panning { cursor: grabbing; }
+#map-canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-#map-canvas:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-  border-radius: 0;
-}
-
-/* 空状態は地図の代わりに立つ 1 行。飾りは置かない。 */
 .map-empty,
 .vision-empty {
   position: absolute;
@@ -649,34 +646,24 @@ kbd {
   text-align: center;
   pointer-events: none;
 }
-
-.map-empty p,
-.vision-empty p { margin: 0; }
-
-.map-empty p:first-child,
-.vision-empty p:first-child {
+.map-empty p, .vision-empty p { margin: 0; }
+.map-empty p:first-child, .vision-empty p:first-child {
   font-size: var(--fs-label);
   color: var(--ink-2);
 }
-
-.map-empty p + p,
-.vision-empty p + p {
+.map-empty p + p, .vision-empty p + p {
   font-size: var(--fs-meta);
   color: var(--ink-3);
 }
+.map-empty[hidden], .vision-empty[hidden] { display: none; }
 
-.map-empty[hidden],
-.vision-empty[hidden] { display: none; }
-
-/* 操作の説明と現在のカーソル位置は、地図の外の計器面に出す。
-   地図の上に札を重ねると、狭い画面で地図そのものを隠す。 */
 .map-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--s3);
   min-height: var(--map-foot);
-  padding: 0 var(--s4);
+  padding: 0 var(--s3);
   border-top: 1px solid var(--line);
   min-width: 0;
 }
@@ -684,85 +671,84 @@ kbd {
 .map-hint {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0;
   margin: 0;
   min-width: 0;
   color: var(--ink-3);
-  font-size: var(--fs-label);
-  line-height: 1.4;
+  font-size: var(--fs-meta);
   white-space: nowrap;
   overflow: hidden;
 }
-
-.map-hint span + span::before {
-  content: "·";
-  margin: 0 6px;
-  color: var(--ink-3);
-}
-
+.map-hint span + span::before { content: "·"; margin: 0 6px; color: var(--ink-3); }
 .hint-place { display: inline-flex; align-items: center; }
-/* 内側のタップ/クリック表記は 1 つだけ見せる。先頭に区切り点を出さない。 */
 .hint-place .hint-touch::before { content: none; }
 .hint-touch { display: none; }
 .hint-pan { display: none; }
 .hint-pan::before { content: none !important; }
-.hint-mouse { display: inline; }
-
-/* タッチの「移動」モード中は、目的地の説明を移動の説明へ差し替える。 */
 .pan-mode .hint-place,
 .pan-mode .hint-drag,
 .pan-mode .hint-pose,
 .pan-mode .hint-mouse { display: none; }
 .pan-mode .hint-pan { display: inline; }
 
-/* タッチでは指の操作が既に説明されている。マウス固有の説明は出さない。 */
+.btn-pan { display: none; }
+.btn-pan[aria-pressed='true'] { color: var(--accent); background: var(--surface-2); }
 @media (any-pointer: coarse) {
   .hint-mouse { display: none; }
-}
-
-/* マウスの右/Alt ドラッグがある環境では、移動ボタンは出さない。 */
-.btn-pan { display: none; }
-.btn-pan[aria-pressed='true'] {
-  color: var(--accent);
-  background: var(--surface-2);
-}
-/* タッチ対応のノート PC でも、ペン/指で地図をずらせるようにする。 */
-@media (any-pointer: coarse) {
   .btn-pan { display: inline-flex; }
 }
 
-.map-readout {
+.map-foot-right {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
   flex: none;
-  min-width: 8ch;
+}
+
+.map-zoom-readout {
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  color: var(--ink-3);
+}
+
+.map-readout {
+  margin: 0;
+  min-width: 10ch;
   text-align: right;
   font-family: var(--font-mono);
   font-size: var(--fs-label);
   color: var(--ink-2);
   white-space: nowrap;
 }
-
 .map-readout.is-active { color: var(--accent); }
 
-/* ---------- 目的地と航行 ---------- */
+/* ---------- ルートドック ---------- */
 
-/* 見出し / 一覧 / 足。空注記は一覧と同じ升目に重ねる。 */
 .route-panel {
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  position: relative;
+  grid-template-rows: auto auto minmax(64px, auto) auto;
+}
+
+.route-progress {
+  height: 2px;
+  background: transparent;
+  overflow: hidden;
+}
+.route-progress.is-active { background: var(--surface-3); }
+.route-progress-bar {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  transition: width 240ms var(--ease);
 }
 
 .route-stats {
   display: flex;
   align-items: baseline;
   gap: var(--s3);
-  min-width: 0;
   color: var(--ink-3);
   font-size: var(--fs-meta);
   white-space: nowrap;
 }
-
-.route-figure { white-space: nowrap; }
-
 .route-figure b {
   font-family: var(--font-mono);
   font-size: var(--fs-lead);
@@ -777,31 +763,26 @@ kbd {
   margin-left: auto;
   min-width: 0;
 }
-
-.route-panel .panel-tools { margin-left: 0; }
+.route-panel .panel-tools { margin-left: var(--s2); }
 
 .nav-message {
-  max-width: 320px;
+  max-width: 280px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink-2);
   font-size: var(--fs-meta);
-  line-height: 1.5;
 }
 
-/* 地図の破線ルートを、リストでも横のルート線として繰り返す (この製品の合図)。
-   1 地点 = 1 つの停止点。区間距離を添えて、合計だけでは見えない長さを出す。 */
 .waypoint-list {
-  grid-area: 2 / 1;
+  grid-area: 3 / 1;
   display: flex;
   align-items: center;
-  gap: var(--s6);
+  gap: var(--s5);
   list-style: none;
   margin: 0;
-  padding: var(--s2) var(--s4);
-  min-height: 0;
-  min-width: 0;
+  padding: var(--s2) var(--s3);
+  min-height: 64px;
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -810,27 +791,23 @@ kbd {
   position: relative;
   flex: 0 0 auto;
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) 28px;
+  grid-template-columns: 22px minmax(0, 1fr) 26px;
   gap: var(--s2);
   align-items: center;
-  width: 192px;
-  min-height: 48px;
-  padding: var(--s1) var(--s1) var(--s1) var(--s2);
-  border: 1px solid transparent;
+  width: 186px;
+  min-height: 46px;
+  padding: 4px 4px 4px 8px;
+  border: 1px solid var(--line);
   border-radius: var(--r-md);
-  transition: background-color var(--fast) var(--ease),
-    border-color var(--fast) var(--ease);
-}
-
-.waypoint:hover,
-.waypoint:focus-within {
   background: var(--surface-2);
-  border-color: var(--line);
+  transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease);
 }
-
-/* 巡回中の 1 点。塗りではなく、面と番号の反転で「いまここ」を言う。 */
+.waypoint:hover, .waypoint:focus-within {
+  background: var(--surface-3);
+  border-color: var(--line-strong);
+}
 .waypoint.is-active {
-  background: rgba(224, 168, 63, 0.08);
+  background: rgba(224, 168, 63, 0.1);
   border-color: var(--accent-dim);
 }
 .waypoint.is-active .waypoint-order {
@@ -838,19 +815,25 @@ kbd {
   background: var(--accent);
   color: var(--accent-ink);
 }
+.waypoint.is-done {
+  opacity: 0.65;
+  border-color: rgba(87, 192, 138, 0.35);
+}
+.waypoint.is-done .waypoint-order {
+  border-color: var(--green);
+  color: var(--green);
+}
 
 .waypoint:not(:last-child)::after {
   content: "";
   position: absolute;
   top: 50%;
-  right: calc(-1 * var(--s6) - 1px);
-  width: var(--s6);
+  right: calc(-1 * var(--s5) - 1px);
+  width: var(--s5);
   border-top: 1px dashed var(--accent-dim);
 }
 
 .waypoint-order {
-  position: relative;
-  z-index: 1;
   width: 22px;
   height: 22px;
   display: grid;
@@ -861,17 +844,14 @@ kbd {
   color: var(--accent);
   font-family: var(--font-mono);
   font-size: 11px;
-  line-height: 1;
 }
 
 .waypoint-body {
   appearance: none;
   display: grid;
-  align-self: stretch;
   align-content: center;
   gap: 1px;
   min-width: 0;
-  margin: 0;
   padding: 0;
   border: 0;
   background: none;
@@ -880,15 +860,7 @@ kbd {
   text-align: left;
   cursor: pointer;
 }
-
 .waypoint-body:disabled { cursor: not-allowed; }
-
-.waypoint-body:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: 2px;
-}
-
 .waypoint-coords {
   font-family: var(--font-mono);
   font-size: var(--fs-label);
@@ -897,7 +869,6 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
 .waypoint-heading {
   font-family: var(--font-mono);
   font-size: var(--fs-meta);
@@ -908,44 +879,30 @@ kbd {
 }
 
 .waypoint-remove {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   display: grid;
   place-items: center;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--r-sm);
+  border: 0;
+  border-radius: var(--r-xs);
   background: none;
   color: var(--ink-3);
   cursor: pointer;
-  transition: background-color var(--fast) var(--ease),
-    color var(--fast) var(--ease);
 }
+.waypoint-remove:hover:not(:disabled) { background: var(--surface); color: var(--ink); }
+.waypoint-remove:disabled { opacity: 0.3; cursor: not-allowed; }
 
-.waypoint-remove:hover {
-  background: var(--surface-3);
-  color: var(--ink);
-}
-
-.waypoint-remove:disabled {
-  opacity: 0.3;
-  cursor: not-allowed;
-}
-.waypoint-remove:disabled:hover { background: none; color: var(--ink-3); }
-
-/* 空のときは一覧と同じ場所に置く。下に積むと、空の一覧の下に
-   ぽつんと 1 行だけ落ちて読み手が探すことになる。 */
 .empty-note {
-  grid-area: 2 / 1;
+  grid-area: 3 / 1;
   align-self: center;
   justify-self: center;
   margin: 0;
-  padding: var(--s3) var(--s4);
+  padding: var(--s2) var(--s3);
   color: var(--ink-3);
   font-size: var(--fs-label);
   text-align: center;
 }
-
 .empty-note[hidden] { display: none; }
 
 .route-foot {
@@ -953,42 +910,32 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: var(--s3);
-  padding: var(--s2) var(--s4);
+  padding: var(--s2) var(--s3);
   border-top: 1px solid var(--line);
-  min-width: 0;
 }
 
-/* 6 個のキー操作は 1 行に流し、入りきらない幅では折り返す。 */
 .shortcut-note {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px var(--s3);
-  min-width: 0;
 }
-
 .shortcut {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   color: var(--ink-3);
   font-size: var(--fs-meta);
   white-space: nowrap;
 }
 
-.btn-row {
-  display: grid;
-  gap: var(--s2);
-}
-
-/* 送信が主、停止は従。幅の比で順位を言う。 */
+.btn-row { display: grid; gap: var(--s2); }
 .route-actions {
   flex: none;
-  width: 308px;
+  width: 280px;
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
 }
-
-.route-actions .btn { height: 34px; }
+.route-actions .btn { height: 32px; }
 
 /* ---------- 認識モニター ---------- */
 
@@ -997,16 +944,12 @@ kbd {
   align-content: start;
 }
 
-.vision-panel .switch { margin-left: auto; }
-
-/* 4:3 のまま置く。広い枠に 4:3 を入れると左右が黒く空くだけで、
-   カメラの中身は増えない。 */
 .vision-stage {
   position: relative;
-  margin: var(--s3) auto 0;
-  width: calc(100% - 32px);
-  max-width: 320px;
-  aspect-ratio: 4 / 3;
+  margin: var(--s2) var(--s3) 0;
+  width: calc(100% - var(--s6));
+  aspect-ratio: 16 / 9;
+  max-height: 196px;
   border-radius: var(--r-md);
   box-shadow: inset 0 0 0 1px var(--line);
   background: var(--sunken);
@@ -1020,32 +963,27 @@ kbd {
   object-fit: contain;
   transition: opacity var(--slow) var(--ease);
 }
-
 #vision-stream[hidden] { display: none; }
-
-/* 古い絵は隠さない。落として「今は信用できない」と言う。 */
 #vision-stream.is-stale { opacity: 0.45; }
 
-/* 4 つの数値は 2×2。狭い列で 4 列にすると「640×480」が省略される。 */
+/* 4 項目を 1 行のコンパクトな計器帯に収める */
 .vision-stats {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s2) var(--s3);
-  margin: var(--s3) 0 0;
-  padding: 0 var(--s4) var(--s3);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s2);
+  margin: var(--s2) 0 0;
+  padding: 0 var(--s3) var(--s2);
   border-bottom: 1px solid var(--line);
 }
-
 .vision-stats dt {
-  font-size: var(--fs-meta);
+  font-size: 10px;
   color: var(--ink-3);
   white-space: nowrap;
 }
-
 .vision-stats dd {
   margin: 1px 0 0;
   font-family: var(--font-mono);
-  font-size: var(--fs-label);
+  font-size: var(--fs-meta);
   color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;
@@ -1054,57 +992,110 @@ kbd {
 
 .detections {
   list-style: none;
-  margin: var(--s2) 0 0;
-  padding: 0 var(--s4);
-  max-height: 96px;
+  margin: 0;
+  padding: 2px var(--s3);
+  max-height: 76px;
   overflow-y: auto;
 }
 
 .detection {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: var(--s3);
+  gap: var(--s2);
   align-items: center;
-  height: 28px;
+  height: 24px;
+  padding: 0 4px;
   font-family: var(--font-mono);
-  font-size: var(--fs-label);
+  font-size: var(--fs-meta);
   color: var(--ink-2);
   border-bottom: 1px solid var(--line);
+  background: linear-gradient(
+    90deg,
+    rgba(224, 168, 63, 0.1) var(--conf, 0%),
+    transparent var(--conf, 0%)
+  );
 }
-
 .detection:last-child { border-bottom: 0; }
-
-.detection-label {
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
+.detection-label { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .detection-score { color: var(--accent); }
 .detection-size { color: var(--ink-3); }
 
 .detection-empty {
   display: block;
-  height: 28px;
+  height: 24px;
+  padding: 0;
+  background: none;
   color: var(--ink-3);
   font-family: var(--font-sans);
-  font-size: var(--fs-label);
-  line-height: 28px;
+  font-size: var(--fs-meta);
+  line-height: 24px;
   border-bottom: 0;
 }
 
 .vision-source {
   margin: 0;
-  padding: var(--s2) var(--s4);
+  padding: 5px var(--s3);
   border-top: 1px solid var(--line);
   color: var(--ink-3);
-  font-size: var(--fs-meta);
-  line-height: 1.5;
+  font-size: 10px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---------- アーム制御 ---------- */
+
+.arm-panel {
+  grid-template-rows: auto auto auto auto;
+  align-content: start;
+}
+
+.arm-pipeline {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  list-style: none;
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--line);
+}
+.arm-pipeline li {
+  text-align: center;
+  padding: 3px 2px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--ink-3);
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.arm-pipeline li.is-active {
+  border-color: rgba(111, 208, 222, 0.65);
+  background: rgba(111, 208, 222, 0.14);
+  color: var(--cyan);
+}
+.arm-pipeline li.is-done {
+  border-color: rgba(87, 192, 138, 0.4);
+  color: var(--green);
+}
+
+.arm-panel .arm-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px var(--s3);
+  margin-top: 0;
+  padding-top: var(--s2);
+}
+
+.arm-actions {
+  display: flex;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+}
+.arm-actions .btn { flex: 1 1 0; }
 
 /* ---------- イベント ---------- */
 
@@ -1115,42 +1106,40 @@ kbd {
 .event-log {
   list-style: none;
   margin: 0;
-  padding: var(--s2) var(--s4);
+  padding: 4px var(--s3);
   min-height: 0;
   overflow-y: auto;
-  font-size: var(--fs-label);
+  font-size: var(--fs-meta);
 }
 
 .event {
   display: grid;
-  grid-template-columns: 46px minmax(0, 1fr);
+  grid-template-columns: 50px minmax(0, 1fr);
   gap: var(--s2);
   align-items: baseline;
-  padding: var(--s1) 0;
-  line-height: 1.45;
+  padding: 3px 0;
+  line-height: 1.4;
+  border-bottom: 1px solid rgba(233, 238, 245, 0.04);
 }
-
-.event time {
-  font-family: var(--font-mono);
-  color: var(--ink-3);
-  font-size: var(--fs-meta);
-}
-
+.event:last-child { border-bottom: 0; }
+.event time { font-family: var(--font-mono); color: var(--ink-3); font-size: 10px; }
 .event span { color: var(--ink-2); }
-
-.event-ok span { color: var(--ink-2); }
+.event-ok span { color: var(--green); }
 .event-warn span { color: var(--accent); }
 .event-error span { color: var(--red); }
+.event-empty {
+  padding: var(--s3) 0;
+  color: var(--ink-3);
+  text-align: center;
+}
 
 /* ---------- トースト ---------- */
 
-/* トーストは上に出す。右下は「ルート送信」の場所で、警告が 4 秒間
-   主操作を塞いでしまう (実測: 範囲外クリックの警告が送信ボタンに重なった)。 */
 .toasts {
   position: fixed;
   right: var(--s4);
   top: calc(var(--topbar) + var(--s3));
-  z-index: 5;
+  z-index: 6;
   display: grid;
   gap: var(--s2);
   justify-items: end;
@@ -1162,19 +1151,17 @@ kbd {
   align-items: center;
   gap: var(--s2);
   margin: 0;
-  max-width: 400px;
+  max-width: 420px;
   padding: var(--s2) var(--s3);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-md);
   background: var(--surface-2);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-  color: var(--ink-2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  color: var(--ink);
   font-size: var(--fs-label);
-  /* トーストは下の画面を操作可能なままにする。押せるのは取り消しの口だけ。 */
   pointer-events: none;
   animation: toast-in var(--slow) var(--ease);
 }
-
 .toast::before {
   content: "";
   width: 6px;
@@ -1183,7 +1170,6 @@ kbd {
   background: var(--ink-3);
   flex: none;
 }
-
 .toast-warn::before { background: var(--accent); }
 .toast-error::before { background: var(--red); }
 .toast-ok::before { background: var(--green); }
@@ -1192,7 +1178,7 @@ kbd {
   appearance: none;
   pointer-events: auto;
   margin-left: var(--s1);
-  padding: 2px var(--s1);
+  padding: 2px 4px;
   border: 0;
   background: none;
   color: var(--accent);
@@ -1202,7 +1188,6 @@ kbd {
   text-underline-offset: 3px;
   cursor: pointer;
 }
-
 .toast-action:hover { color: var(--accent-strong); }
 
 @keyframes toast-in {
@@ -1210,7 +1195,7 @@ kbd {
   to { opacity: 1; transform: none; }
 }
 
-/* ---------- 座標ダイアログ ---------- */
+/* ---------- ダイアログ共通 ---------- */
 
 .dialog {
   width: min(440px, calc(100vw - 32px));
@@ -1222,14 +1207,14 @@ kbd {
   border-radius: var(--r-lg);
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
 }
+.dialog::backdrop { background: rgba(4, 6, 9, 0.72); }
 
-.dialog::backdrop { background: rgba(4, 6, 9, 0.66); }
-
-.dialog form {
+.dialog form,
+.dialog-body {
   display: grid;
-  gap: var(--s4);
+  gap: var(--s3);
   padding: var(--s5);
 }
 
@@ -1239,63 +1224,31 @@ kbd {
   justify-content: space-between;
   gap: var(--s3);
 }
-
-.dialog-head h2 {
-  margin: 0;
-  font-family: var(--font-sans);
-  font-size: 15px;
-  font-weight: 500;
-  color: var(--ink);
-}
-
-.dialog-note {
-  margin: 0;
-  color: var(--ink-3);
-  font-size: var(--fs-label);
-  line-height: 1.5;
-}
+.dialog-head h2 { font-size: 15px; font-weight: 500; color: var(--ink); }
+.dialog-note { margin: 0; color: var(--ink-3); font-size: var(--fs-label); }
 
 .dialog-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--s3);
 }
-
-.dialog-grid label {
-  display: grid;
-  gap: 5px;
-  color: var(--ink-3);
-  font-size: var(--fs-meta);
-}
-
+.dialog-grid label { display: grid; gap: 4px; color: var(--ink-3); font-size: var(--fs-meta); }
 .dialog-grid .dialog-wide { grid-column: 1 / -1; }
-
 .dialog-grid input {
   width: 100%;
-  height: 38px;
+  height: 36px;
   padding: 0 10px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
-  background: var(--surface-2);
+  background: var(--sunken);
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: var(--fs-body);
 }
-
-.dialog-grid input:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
+.dialog-grid input:focus { outline: none; border-color: var(--accent); }
 .dialog-grid input[aria-invalid='true'] { border-color: rgba(226, 104, 92, 0.7); }
 
-.form-error {
-  margin: 0;
-  color: var(--red);
-  font-size: var(--fs-label);
-  line-height: 1.5;
-}
-
+.form-error { margin: 0; color: var(--red); font-size: var(--fs-label); }
 .form-error[hidden] { display: none; }
 
 .dialog-actions {
@@ -1305,92 +1258,97 @@ kbd {
   align-items: center;
   gap: var(--s2);
 }
-
-.dialog-reorder {
-  display: flex;
-  gap: 4px;
-  margin-right: auto;
-}
-
+.dialog-reorder { display: flex; gap: 4px; margin-right: auto; }
 .dialog-reorder[hidden] { display: none; }
+.dialog-actions .btn { height: 36px; }
 
-.dialog-actions .btn { height: 40px; }
-
-/* ---------- ROS パラメータ ---------- */
-
-/* グローバルな操作なので、対象のパネルを持たないヘッダの右端に置く。 */
-.topbar-tools {
+/* 保存地図ダイアログ */
+.dialog.maps-dialog { width: min(520px, calc(100vw - 32px)); }
+.maps-toolbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--s2);
-  margin-left: auto;
-  flex: none;
 }
-
-.dialog.param-dialog {
-  width: min(860px, calc(100vw - 32px));
+.maps-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 46vh;
+  overflow: auto;
+  border-top: 1px solid var(--line);
 }
-
-.param-dialog form { gap: var(--s3); }
-
-.param-toolbar {
+.maps-row {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--s2);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--line);
 }
+.maps-ident { display: grid; gap: 2px; min-width: 0; }
+.maps-name { font-family: var(--font-mono); font-size: var(--fs-body); color: var(--ink); }
+.maps-meta { font-family: var(--font-mono); font-size: var(--fs-meta); color: var(--ink-3); }
+.maps-empty { padding: var(--s5) 0; text-align: center; color: var(--ink-3); font-size: var(--fs-label); }
 
-.param-node-picker {
+/* 認識拡大ダイアログ */
+.dialog.vision-dialog { width: min(920px, calc(100vw - 32px)); }
+.vision-dialog-stage {
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  overflow: hidden;
   display: grid;
-  gap: 5px;
-  flex: 1 1 260px;
-  min-width: 0;
-  color: var(--ink-3);
-  font-size: var(--fs-meta);
+  place-items: center;
+  min-height: 300px;
+}
+#vision-dialog-img {
+  display: block;
+  width: 100%;
+  max-height: 74vh;
+  object-fit: contain;
 }
 
-.param-node-picker select,
-.param-filter,
-.param-input {
-  height: 36px;
+/* ヘルプダイアログ */
+.dialog.help-dialog { width: min(460px, calc(100vw - 32px)); }
+.help-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  border-top: 1px solid var(--line);
+  padding-top: var(--s3);
+}
+.help-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: 3px 0;
+}
+.help-list dt { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); font-size: var(--fs-meta); }
+.help-list dd { margin: 0; color: var(--ink-2); font-size: var(--fs-label); }
+
+/* ROS パラメータ */
+.dialog.param-dialog { width: min(860px, calc(100vw - 32px)); }
+.param-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s2); }
+.param-node-picker { display: grid; gap: 4px; flex: 1 1 260px; min-width: 0; color: var(--ink-3); font-size: var(--fs-meta); }
+.param-node-picker select, .param-filter, .param-input {
+  height: 34px;
   padding: 0 10px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
-  background: var(--surface-2);
+  background: var(--sunken);
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: var(--fs-body);
 }
-
 .param-node-picker select { width: 100%; }
-
 .param-filter { flex: 1 1 180px; min-width: 0; }
-
-.param-node-picker select:focus,
-.param-filter:focus,
-.param-input:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
-.param-status {
-  margin: 0;
-  min-height: 1.5em;
-  color: var(--ink-3);
-  font-size: var(--fs-label);
-  line-height: 1.5;
-}
-
+.param-node-picker select:focus, .param-filter:focus, .param-input:focus { outline: none; border-color: var(--accent); }
+.param-status { margin: 0; min-height: 1.4em; color: var(--ink-3); font-size: var(--fs-label); }
 .param-status[data-tone='ok'] { color: var(--green); }
 .param-status[data-tone='error'] { color: var(--red); }
-
-.param-list {
-  display: grid;
-  max-height: min(52vh, 520px);
-  overflow: auto;
-  border-top: 1px solid var(--line);
-}
-
+.param-list { display: grid; max-height: min(52vh, 520px); overflow: auto; border-top: 1px solid var(--line); }
 .param-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(170px, 250px) auto;
@@ -1399,65 +1357,28 @@ kbd {
   padding: var(--s2) 0;
   border-bottom: 1px solid var(--line);
 }
-
 .param-row[hidden] { display: none; }
-
-.param-ident {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.param-name {
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: var(--fs-label);
-  overflow-wrap: anywhere;
-}
-
-.param-type {
-  color: var(--ink-3);
-  font-size: var(--fs-meta);
-}
-
-.param-edit {
-  display: flex;
-  gap: 6px;
-  min-width: 0;
-}
-
+.param-ident { display: grid; gap: 2px; min-width: 0; }
+.param-name { color: var(--ink); font-family: var(--font-mono); font-size: var(--fs-label); overflow-wrap: anywhere; }
+.param-type { color: var(--ink-3); font-size: var(--fs-meta); }
+.param-edit { display: flex; gap: 6px; min-width: 0; }
 .param-edit .param-input { width: 100%; min-width: 0; }
+.param-row[data-state='ok'] .param-set { border-color: rgba(87, 192, 138, 0.6); color: var(--green); }
+.param-row[data-state='error'] .param-input { border-color: rgba(226, 104, 92, 0.7); }
+.param-empty { margin: 0; padding: var(--s5) 0; color: var(--ink-3); font-size: var(--fs-label); }
 
-.param-row[data-state='ok'] .param-set {
-  border-color: rgba(87, 192, 138, 0.6);
-  color: var(--green);
+/* ---------- レスポンシブ ---------- */
+
+@media (max-width: 1380px) {
+  :root { --rail-width: 316px; }
+  .gauge { min-width: 96px; padding: 0 10px; }
+  .gauge-value { max-width: 120px; font-size: 14px; }
 }
 
-.param-row[data-state='error'] .param-input {
-  border-color: rgba(226, 104, 92, 0.7);
-}
-
-.param-empty {
-  margin: 0;
-  padding: var(--s5) 0;
-  color: var(--ink-3);
-  font-size: var(--fs-label);
-}
-
-/* ---------- 狭い画面 ---------- */
-
-@media (max-width: 1359px) {
-  :root { --rail-width: 288px; }
-  .gauge { min-width: 112px; padding: 0 10px; }
-  .gauge-value { max-width: 136px; }
-}
-
-/* 見出しが 1 行に収まらない幅では、操作を次の行へ落とす。折り返した分だけ
-   縦が伸びるので、はみ出しを切らずにスクロールできるようにする。 */
-@media (max-width: 1100px) {
+@media (max-width: 1120px) {
   body { overflow: auto; }
-  .panel-head { flex-wrap: wrap; row-gap: var(--s2); padding-top: var(--s2); padding-bottom: var(--s2); }
-  .map-panel .panel-tools { flex-wrap: wrap; row-gap: var(--s1); }
+  .panel-head { flex-wrap: wrap; row-gap: 6px; padding-top: 6px; padding-bottom: 6px; }
+  .map-panel .panel-tools { flex-wrap: wrap; }
 }
 
 @media (max-width: 980px) {
@@ -1467,163 +1388,65 @@ kbd {
     grid-template-rows: none;
     grid-auto-rows: min-content;
   }
-  .map-panel { grid-area: auto; }
-  .route-panel { grid-area: auto; min-height: 0; }
-  .rail { grid-area: auto; grid-template-rows: none; grid-auto-rows: min-content; }
-  /* 縦積みでは地図が主役になりすぎる。正方形の地図で 748px まで伸び、
-     ルートと認識が画面外へ落ちたので、操作が見える高さで止める。 */
-  .map-stage { max-height: 56vh; }
-  .map-panel { grid-template-rows: auto auto var(--map-foot); }
-  /* 縦積みでは、横スクロールより縦の一覧の方が読みやすい。 */
+  .map-panel, .route-panel, .rail { grid-area: auto; }
+  .rail { grid-template-rows: none; grid-auto-rows: min-content; }
+  .map-stage { height: 52vh; min-height: 280px; }
   .waypoint-list {
     display: grid;
-    gap: 0;
-    max-height: 260px;
-    padding: var(--s1) var(--s4) 0;
+    gap: 6px;
+    max-height: 240px;
     overflow-x: hidden;
     overflow-y: auto;
-    align-content: start;
   }
-  .waypoint {
-    width: auto;
-    min-height: 44px;
-    padding: var(--s1) 0;
-    border: 0;
-    border-bottom: 1px solid var(--line);
-    border-radius: 0;
-  }
-  .waypoint:hover,
-  .waypoint:focus-within { background: none; }
+  .waypoint { width: auto; }
   .waypoint:not(:last-child)::after { display: none; }
-  .waypoint:not(:last-child)::before {
-    content: "";
-    position: absolute;
-    left: 10px;
-    top: 32px;
-    bottom: -8px;
-    border-left: 1px dashed var(--accent-dim);
-  }
-  .waypoint-order { background: var(--surface); }
-  .route-panel { grid-template-rows: auto auto auto; }
-  .empty-note { grid-area: 2 / 1; min-height: 96px; display: grid; place-items: center; }
-  .event-log { max-height: 240px; }
-  .vision-panel { width: 100%; }
-  .vision-stage { max-width: 320px; }
-  .route-actions { width: 280px; }
+  .event-log { max-height: 220px; }
+  .vision-stage { max-width: 360px; margin-left: auto; margin-right: auto; }
 }
 
-/* 701px ではブランド + 4 計器 (約 710px) が入りきらず 4 つ目が切れる。
-   720px を境に、計器を 1 行 4 列のコンパクト表示へ切り替える。 */
-@media (max-width: 720px) {
-  .toasts { top: 102px; }
-  .topbar {
-    height: auto;
-    flex-wrap: wrap;
-    gap: var(--s3);
-    padding: var(--s3) var(--s4);
-  }
-  /* 4 つを 1 行に畳む。注記 (m/px・Nav2 など) はパネル側で読めるので、
-     ここでは状態と値を優先し、ヘッダの高さを抑える。 */
+@media (max-width: 760px) {
+  .topbar { height: auto; flex-wrap: wrap; gap: var(--s2); padding: var(--s2) var(--s3); }
   .signals {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: var(--s1);
     width: 100%;
+    order: 3;
     overflow: visible;
   }
-  .gauge {
-    min-width: 0;
-    padding: 0;
-    border-left: 0;
-    gap: 0;
-  }
-  .gauge:first-child { padding-left: 0; }
-  .gauge-label { font-size: 11px; gap: var(--s1); }
-  .gauge-label::before { width: 4px; height: 4px; }
-  .gauge-value { max-width: none; font-size: 13px; }
+  .gauge { min-width: 0; padding: 0; border-left: 0; }
+  .gauge-value { max-width: none; font-size: 12px; }
   .gauge-note { display: none; }
+  .topbar-tools .btn-quiet span { display: none; }
+  .param-row { grid-template-columns: minmax(0, 1fr); gap: var(--s1); }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 600px) {
   .brand-sub { display: none; }
   .layout { padding: var(--s2); gap: var(--s2); }
-  .panel-head { padding-left: var(--s3); padding-right: var(--s3); }
-  .map-name { flex: 1 1 100%; width: 100%; min-width: 0; }
-  .map-panel .panel-tools { width: 100%; justify-content: flex-end; }
-  .route-stats { gap: var(--s2); }
-  .route-state { width: 100%; margin-left: 0; order: 5; }
-  .nav-message { max-width: none; flex: 1 1 auto; }
-  /* 地図で追加した直後に送信できるよう、スマホでは操作帯を画面下に固定する。
-     パネルの中に置いたままだと、地点が増えるほど送信ボタンが折り返しの下へ落ちる
-     (実測: 390x844 で 3 地点のとき y=849)。 */
+  .signals { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
   .route-foot {
     position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    left: 0; right: 0; bottom: 0;
     z-index: 4;
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--s2);
-    padding: 6px var(--s3) calc(6px + env(safe-area-inset-bottom));
     background: var(--surface);
     border-top: 1px solid var(--line);
-    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
+    padding: 8px var(--s3) calc(8px + env(safe-area-inset-bottom));
   }
-  body { padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
+  body { padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
   .shortcut-note { display: none; }
   .route-actions { width: 100%; }
-  .route-actions .btn { height: 40px; }
-  .map-hint { font-size: var(--fs-meta); }
-  .hint-pose { display: none; }
-  .map-readout { min-width: 0; }
-  .toasts { left: var(--s3); right: var(--s3); top: 102px; justify-items: stretch; }
-  .toast { max-width: none; }
+  .route-actions .btn { height: 38px; }
 }
 
-@media (max-width: 420px) {
-  .map-foot { padding: 0 var(--s3); }
-  .hint-mouse { display: none; }
-  .vision-stage { width: 100%; max-width: none; }
-  .dialog form { padding: var(--s4); gap: var(--s3); }
-  .dialog-grid { grid-template-columns: 1fr; }
-  .dialog-grid .dialog-wide { grid-column: auto; }
-}
-
-/* 320px 級では 4 列にすると値が省略される。2 列にして読める大きさを残す。 */
-@media (max-width: 340px) {
-  .signals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2); }
-  .gauge-value { font-size: 14px; }
-  .toasts { top: 142px; }
-  /* 320px では前へ/後ろへ + キャンセル + 保存が 1 行に収まらない。
-     並べ替えを独立した行にし、決定は右下へ揃える。 */
-  .dialog-reorder { flex: 1 0 100%; margin-right: 0; }
-}
-
-/* タッチでは押せる面積を広げ、入力欄の文字を 16px にして自動ズームを防ぐ。 */
 @media (pointer: coarse) {
-  .btn { height: 40px; }
-  .btn-icon { width: 40px; }
-  .switch { height: 36px; }
-  .waypoint-remove { width: 36px; height: 36px; }
-  .dialog-grid input { height: 44px; font-size: 16px; }
-  .dialog-actions .btn { height: 40px; }
-  .map-name { font-size: 16px; }
-  .param-input, .param-filter, .param-node-picker select { height: 44px; font-size: 16px; }
+  .btn { height: 38px; }
+  .btn-icon { width: 38px; }
   .hint-pointer { display: none; }
   .hint-touch { display: inline; }
   .shortcut-note { display: none; }
 }
 
-/* 狭い画面ではパラメータ名と値を縦に積む。名前は折り返すので切らない。 */
-@media (max-width: 720px) {
-  .topbar-tools .btn { width: 40px; padding: 0; font-size: 0; gap: 0; }
-  .topbar-tools .btn svg { width: 16px; height: 16px; }
-  .param-row { grid-template-columns: minmax(0, 1fr); gap: var(--s1); padding: var(--s3) 0; }
-  .param-edit { width: 100%; }
-}
-
-/* 動きを減らしたい人には、状態の変化だけ残して移動を止める。 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -1631,19 +1454,4 @@ kbd {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-}
-
-/* Arm state management panel */
-.arm-panel .arm-stats {
-  margin-top: 0;
-}
-
-.arm-actions {
-  display: flex;
-  gap: 8px;
-  padding: 10px 14px 12px;
-}
-
-.arm-actions .btn {
-  flex: 1 1 0;
 }

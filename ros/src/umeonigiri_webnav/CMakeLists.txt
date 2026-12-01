@@ -44,6 +44,8 @@ add_library(umeonigiri_webnav_core SHARED
   src/nav_worker.cpp
   src/param_routes.cpp
   src/param_worker.cpp
+  src/rosbag_routes.cpp
+  src/rosbag_worker.cpp
   src/vision_cache.cpp
   src/vision_listener.cpp
   src/vision_routes.cpp
@@ -114,6 +116,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_arm_routes test/test_arm_routes.cpp)
   target_link_libraries(test_arm_routes umeonigiri_webnav_core)
+
+  ament_add_gtest(test_rosbag_routes test/test_rosbag_routes.cpp)
+  target_link_libraries(test_rosbag_routes umeonigiri_webnav_core)
 endif()
 
 ament_export_include_directories(include)
