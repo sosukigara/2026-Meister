@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Caches raw BGR frames and lazily encodes JPEG on Latest() per seq_.
+// Caches raw Image messages zero-copy and lazily converts BGR + encodes JPEG only on Latest().
 #ifndef UMEONIGIRI_WEBNAV_VISION_CACHE_HPP_
 #define UMEONIGIRI_WEBNAV_VISION_CACHE_HPP_
 
@@ -7,13 +7,13 @@
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include <nlohmann/json.hpp>
-#include <opencv2/core.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <vision_msgs/msg/detection2_d_array.hpp>
 
@@ -36,6 +36,10 @@ class VisionCache {
  public:
   explicit VisionCache(int stale_after_ms = kStaleAfterMs);
 
+  // Zero-copy hot path for ROS subscriptions: stores pointer only, defers cvtColor + JPEG to Latest().
+  bool SetFrame(sensor_msgs::msg::Image::ConstSharedPtr msg);
+
+  // Compatibility overload for tests/callers holding a reference.
   bool SetFrame(const sensor_msgs::msg::Image& msg);
 
   void SetDetections(const vision_msgs::msg::Detection2DArray& msg);
@@ -52,7 +56,7 @@ class VisionCache {
 
   bool has_frame_ = false;
   long seq_ = 0;
-  cv::Mat latest_bgr_;
+  sensor_msgs::msg::Image::ConstSharedPtr latest_msg_;
   long jpeg_seq_ = -1;
   std::string jpeg_;
   int width_ = 0;

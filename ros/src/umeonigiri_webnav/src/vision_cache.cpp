@@ -31,7 +31,7 @@ int ChannelsOf(const std::string& encoding) {
   return 0;
 }
 
-bool ToBgrOwned(const sensor_msgs::msg::Image& msg, cv::Mat& bgr) {
+bool ValidateImageMsg(const sensor_msgs::msg::Image& msg) {
   const int channels = ChannelsOf(msg.encoding);
   if (channels == 0 || msg.width == 0 || msg.height == 0) {
     return false;
@@ -40,12 +40,20 @@ bool ToBgrOwned(const sensor_msgs::msg::Image& msg, cv::Mat& bgr) {
       msg.data.size() < static_cast<std::size_t>(msg.step) * msg.height) {
     return false;
   }
+  return true;
+}
+
+// Convert to BGR only inside Latest() right before JPEG encode (zero-copy view for bgr8).
+bool ToBgrForEncode(const sensor_msgs::msg::Image& msg, cv::Mat& bgr) {
+  const int channels = ChannelsOf(msg.encoding);
+  if (channels == 0 || msg.width == 0 || msg.height == 0) {
+    return false;
+  }
   const int type = channels == 1 ? CV_8UC1 : (channels == 3 ? CV_8UC3 : CV_8UC4);
   const cv::Mat view(static_cast<int>(msg.height), static_cast<int>(msg.width), type,
                      const_cast<unsigned char*>(msg.data.data()), msg.step);
   if (msg.encoding == "bgr8") {
-    // Clone bgr8 so lazy JPEG encoding remains safe after msg is freed.
-    bgr = view.clone();
+    bgr = view;
   } else if (msg.encoding == "rgb8") {
     cv::cvtColor(view, bgr, cv::COLOR_RGB2BGR);
   } else if (msg.encoding == "bgra8") {
@@ -73,18 +81,17 @@ int AgeMs(const std::chrono::steady_clock::time_point& now,
 
 VisionCache::VisionCache(int stale_after_ms) : stale_after_ms_(stale_after_ms) {}
 
-bool VisionCache::SetFrame(const sensor_msgs::msg::Image& msg) {
-  cv::Mat bgr;
-  if (!ToBgrOwned(msg, bgr)) {
+bool VisionCache::SetFrame(sensor_msgs::msg::Image::ConstSharedPtr msg) {
+  if (!msg || !ValidateImageMsg(*msg)) {
     return false;
   }
   const Clock::time_point now = Clock::now();
 
   std::lock_guard<std::mutex> lock(mutex_);
-  latest_bgr_ = std::move(bgr);
-  width_ = static_cast<int>(msg.width);
-  height_ = static_cast<int>(msg.height);
-  frame_id_ = msg.header.frame_id;
+  width_ = static_cast<int>(msg->width);
+  height_ = static_cast<int>(msg->height);
+  frame_id_ = msg->header.frame_id;
+  latest_msg_ = std::move(msg);
   frame_at_ = now;
   has_frame_ = true;
   ++seq_;
@@ -97,6 +104,13 @@ bool VisionCache::SetFrame(const sensor_msgs::msg::Image& msg) {
   }
   frame_cv_.notify_all();
   return true;
+}
+
+bool VisionCache::SetFrame(const sensor_msgs::msg::Image& msg) {
+  if (!ValidateImageMsg(msg)) {
+    return false;
+  }
+  return SetFrame(std::make_shared<sensor_msgs::msg::Image>(msg));
 }
 
 void VisionCache::SetDetections(const vision_msgs::msg::Detection2DArray& msg) {
@@ -170,7 +184,7 @@ nlohmann::json VisionCache::Status() const {
 
 std::optional<VisionFrame> VisionCache::Latest(long after_seq, double timeout_s) {
   const auto ready = [this, after_seq] { return has_frame_ && seq_ > after_seq; };
-  cv::Mat bgr_to_encode;
+  sensor_msgs::msg::Image::ConstSharedPtr msg_to_encode;
   long target_seq = 0;
 
   {
@@ -184,9 +198,16 @@ std::optional<VisionFrame> VisionCache::Latest(long after_seq, double timeout_s)
     if (jpeg_seq_ == seq_) {
       return VisionFrame{seq_, jpeg_};
     }
-    // Encode outside mutex_ using cv::Mat refcounting so image callbacks are not blocked.
-    bgr_to_encode = latest_bgr_;
+    msg_to_encode = latest_msg_;
     target_seq = seq_;
+  }
+
+  if (!msg_to_encode) {
+    return std::nullopt;
+  }
+  cv::Mat bgr_to_encode;
+  if (!ToBgrForEncode(*msg_to_encode, bgr_to_encode)) {
+    return std::nullopt;
   }
 
   std::vector<uchar> encoded;
