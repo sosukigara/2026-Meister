@@ -45,6 +45,10 @@ public:
     yolo_stale_sec_ = this->declare_parameter<double>("yolo_stale_sec", 0.45);
     overhead_roi_lock_ = this->declare_parameter<bool>("overhead_roi_lock", true);
     overhead_roi_radius_px_ = this->declare_parameter<double>("overhead_roi_radius_px", 150.0);
+    // Exclude bottom 12% of the wrist-mounted camera image where the gripper jaws protrude
+    // (empirically ~6% of frame height in Gazebo/EMEET C960) so the arm never self-triggers.
+    self_mask_bottom_ratio_ = std::clamp(
+        this->declare_parameter<double>("self_mask_bottom_ratio", 0.12), 0.0, 0.45);
     publish_hud_ = this->declare_parameter<bool>("publish_hud", true);
     compressed_hud_rate_hz_ = this->declare_parameter<double>("compressed_hud_rate_hz", 2.0);
     compressed_hud_jpeg_quality_ = this->declare_parameter<int>("compressed_hud_jpeg_quality", 75);
@@ -92,8 +96,9 @@ public:
     last_compressed_hud_tp_ = last_frame_tp_;
     RCLCPP_INFO(
         this->get_logger(),
-        "C++ visual_landmark detector ready (mode=%s, no-color, image=%s, yolo=%s)",
+        "C++ visual_landmark detector ready (mode=%s, no-color, self_mask_bottom=%.0f%%, image=%s, yolo=%s)",
         mode_.c_str(),
+        self_mask_bottom_ratio_ * 100.0,
         image_topic.c_str(),
         yolo_topic.c_str());
   }
@@ -143,14 +148,16 @@ private:
     const cv::Mat & bgr, double eff_min_area) const
   {
     if (bgr.cols <= 640) {
-      return detector_.detect_structural_landmarks(bgr, eff_min_area, max_area_ratio_);
+      return detector_.detect_structural_landmarks(
+          bgr, eff_min_area, max_area_ratio_, self_mask_bottom_ratio_);
     }
     const double inv_scale = 640.0 / static_cast<double>(bgr.cols);
     const double scale = static_cast<double>(bgr.cols) / 640.0;
     const int small_h = std::max(1, static_cast<int>(std::lround(bgr.rows * inv_scale)));
     cv::Mat small;
     cv::resize(bgr, small, cv::Size(640, small_h), 0.0, 0.0, cv::INTER_LINEAR);
-    auto lms = detector_.detect_structural_landmarks(small, min_area_px_, max_area_ratio_);
+    auto lms = detector_.detect_structural_landmarks(
+        small, min_area_px_, max_area_ratio_, self_mask_bottom_ratio_);
     for (auto & lm : lms) {
       lm.cx *= scale;
       lm.cy *= scale;
@@ -220,9 +227,14 @@ private:
         yolo_lms.reserve(yolo_copy.detections.size());
         for (const auto & ydet : yolo_copy.detections) {
           if (ydet.results.empty()) {continue;}
+          if (umeonigiri_grasp::VisualLandmarkDetector::is_in_bottom_exclusion(
+                  ydet.bbox.center.position.y, bgr.rows, self_mask_bottom_ratio_))
+          {
+            continue;
+          }
           const auto & hyp = ydet.results[0].hypothesis;
           const std::string lbl = ydet.id.empty() ? hyp.class_id : ydet.id;
-          yolo_lms.push_back(detector_.refine_yolo_box(
+          auto refined = detector_.refine_yolo_box(
               bgr,
               lbl,
               hyp.class_id,
@@ -230,7 +242,13 @@ private:
               ydet.bbox.center.position.x,
               ydet.bbox.center.position.y,
               ydet.bbox.size_x,
-              ydet.bbox.size_y));
+              ydet.bbox.size_y);
+          if (umeonigiri_grasp::VisualLandmarkDetector::is_in_bottom_exclusion(
+                  refined.cy, bgr.rows, self_mask_bottom_ratio_))
+          {
+            continue;
+          }
+          yolo_lms.push_back(std::move(refined));
         }
       }
 
@@ -247,7 +265,7 @@ private:
         // Phase-aware overhead IBVS lock: always publish the center-ROI physical landmark
         // first so unrelated/out-of-class YOLO boxes can never mask the IBVS target.
         if (auto center_lm = detector_.detect_overhead_center_landmark(
-                bgr, eff_roi_radius, eff_min_area, max_area_ratio_))
+                bgr, eff_roi_radius, eff_min_area, max_area_ratio_, self_mask_bottom_ratio_))
         {
           landmarks.push_back(std::move(*center_lm));
         }
@@ -298,7 +316,8 @@ private:
           active_mode_tag,
           state_copy,
           target_copy,
-          fps_ema_);
+          fps_ema_,
+          self_mask_bottom_ratio_);
       if (want_raw_hud) {
         sensor_msgs::msg::Image hud_msg;
         hud_msg.header = msg.header;
@@ -349,6 +368,7 @@ private:
   double yolo_stale_sec_ = 0.45;
   bool overhead_roi_lock_ = true;
   double overhead_roi_radius_px_ = 150.0;
+  double self_mask_bottom_ratio_ = 0.12;
   bool publish_hud_ = true;
   double compressed_hud_rate_hz_ = 2.0;
   int compressed_hud_jpeg_quality_ = 75;

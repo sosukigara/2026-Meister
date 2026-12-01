@@ -124,13 +124,31 @@ public:
     return out;
   }
 
+  // Compute valid top-of-frame height after excluding the bottom self-arm/gripper band.
+  static int valid_height_for_bottom_mask(int img_h, double bottom_exclude_ratio) noexcept
+  {
+    const double clamped = std::clamp(bottom_exclude_ratio, 0.0, 0.45);
+    return std::max(1, static_cast<int>(std::floor(static_cast<double>(img_h) * (1.0 - clamped))));
+  }
+
+  // Returns true if a detection center falls inside the bottom self-arm/gripper exclusion band.
+  static bool is_in_bottom_exclusion(
+    double cy, int img_h, double bottom_exclude_ratio) noexcept
+  {
+    if (img_h <= 0 || bottom_exclude_ratio <= 0.0) {
+      return false;
+    }
+    return cy >= static_cast<double>(valid_height_for_bottom_mask(img_h, bottom_exclude_ratio));
+  }
+
   // Color-agnostic structural landmark detector (fallback when no YOLO model is loaded).
   // Detects compact objects that stand out from the workbench in luminance or edge structure
   // while rejecting cast shadows (which sit strictly darker than local background).
   std::vector<VisualLandmark> detect_structural_landmarks(
     const cv::Mat & bgr,
     double min_area_px = 350.0,
-    double max_area_ratio = 0.25) const
+    double max_area_ratio = 0.25,
+    double bottom_exclude_ratio = 0.0) const
   {
     std::vector<VisualLandmark> results;
     if (bgr.empty()) {
@@ -160,8 +178,17 @@ public:
     const double eff_min_area = min_area_px * scale * scale;
 
     const int img_w = gray.cols;
+    const int full_h = gray.rows;
+    const double max_area = static_cast<double>(img_w * full_h) * max_area_ratio;
+    // Crop out the bottom self-arm/gripper band before filtering so boxFilter/Canny
+    // see no artificial step edge and the gripper jaws never trigger false detections.
+    if (bottom_exclude_ratio > 0.0) {
+      const int valid_h = valid_height_for_bottom_mask(gray.rows, bottom_exclude_ratio);
+      if (valid_h < gray.rows) {
+        gray = gray.rowRange(0, valid_h);
+      }
+    }
     const int img_h = gray.rows;
-    const double max_area = static_cast<double>(img_w * img_h) * max_area_ratio;
 
     cv::Mat blur;
     cv::GaussianBlur(gray, blur, cv::Size(5, 5), 0.0);
@@ -270,20 +297,23 @@ public:
     const cv::Mat & bgr,
     double search_radius_px = 150.0,
     double min_area_px = 350.0,
-    double max_area_ratio = 0.25) const
+    double max_area_ratio = 0.25,
+    double bottom_exclude_ratio = 0.0) const
   {
     if (bgr.empty()) {
       return std::nullopt;
     }
     const double img_cx = (static_cast<double>(bgr.cols) - 1.0) * 0.5;
     const double img_cy = (static_cast<double>(bgr.rows) - 1.0) * 0.5;
+    const int valid_h = (bottom_exclude_ratio > 0.0) ?
+      valid_height_for_bottom_mask(bgr.rows, bottom_exclude_ratio) : bgr.rows;
 
     // Crop to a padded central ROI so boxFilter/Canny/morphology run on ~1/3 the pixels.
     const int pad_rad = std::max(48, static_cast<int>(std::round(search_radius_px)) + 32);
     const int x0 = std::max(0, static_cast<int>(std::floor(img_cx)) - pad_rad);
     const int y0 = std::max(0, static_cast<int>(std::floor(img_cy)) - pad_rad);
     const int x1 = std::min(bgr.cols, static_cast<int>(std::ceil(img_cx)) + pad_rad);
-    const int y1 = std::min(bgr.rows, static_cast<int>(std::ceil(img_cy)) + pad_rad);
+    const int y1 = std::min(valid_h, static_cast<int>(std::ceil(img_cy)) + pad_rad);
     if (x1 - x0 < 24 || y1 - y0 < 24) {
       return std::nullopt;
     }
@@ -402,11 +432,23 @@ public:
     const std::string & mode_label,
     const std::string & state_label,
     const std::string & active_target,
-    double fps) const
+    double fps,
+    double bottom_exclude_ratio = 0.0) const
   {
     if (frame.empty()) {return;}
     const int h = frame.rows;
     const int w = frame.cols;
+    if (bottom_exclude_ratio > 0.0) {
+      const int mask_y = valid_height_for_bottom_mask(h, bottom_exclude_ratio);
+      if (mask_y < h) {
+        cv::Mat band = frame.rowRange(mask_y, h);
+        band *= 0.55;
+        cv::line(frame, cv::Point(0, mask_y), cv::Point(w - 1, mask_y),
+          cv::Scalar(90, 140, 220), 1, cv::LINE_AA);
+        cv::putText(frame, "ARM SELF-MASK", cv::Point(8, std::min(h - 6, mask_y + 14)),
+          cv::FONT_HERSHEY_SIMPLEX, 0.38, cv::Scalar(140, 185, 245), 1, cv::LINE_AA);
+      }
+    }
 
     // Optical center crosshair + sub-millimeter alignment bullseye
     const int cx = w / 2;
