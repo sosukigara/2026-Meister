@@ -101,12 +101,11 @@ Source: `ros/src/umeonigiri_vision/include/umeonigiri_vision/hand_landmark_detec
 
 ---
 
-## 4. Firmware (`foc_test`, `foc_rover`, `m5stack_imu`, `main_board`)
+## 4. Firmware (`foc_rover`, `m5stack_imu`, `main_board`)
 
-### `foc_test` & `foc_rover` (BLDC / SimpleFOC)
-- **Power & Current Sense**: Board is rated for **12 A total / ~6 A per channel** (with cooling) on **12–24 V**; current builds target **12 V** only. Current sense uses **10 mΩ shunts** at **50× gain** (**6.6 A** ADC full scale), recovering Phase C via `ia + ib + ic = 0`.
-  - `foc_test`: 5.0 A user cap (~3.5 W $I^2R$ on measured 0.14 Ω), 6.0 A / 200 ms closed-loop OC trip, 6.47 A / 10 ms ADC saturation guard.
-  - `foc_rover`: 4.0 A user cap (3.0 A default), 5.0 A / 200 ms closed-loop OC trip, 4.0 A / 500 ms open-loop OC backstop.
+### `foc_rover` (MKS ESP32 FOC V2.0 + LA8308 90KV @ 12 V, BLDC / SimpleFOC)
+- **Power & Current Sense**: Board is rated for **12 A total / ~6 A per channel** (with cooling) on **12–24 V**; rover builds target **12 V** only (LA8308 90KV). Current sense uses **10 mΩ shunts** at **50× gain** (**6.6 A** ADC full scale), recovering Phase C via `ia + ib + ic = 0`.
+  - Unified `foc_rover` (`foc_test` merged 2026-12-02): 5.0 A user cap (1.0 A default, ~3.5 W $I^2R$ on measured 0.14 Ω), 14 rps closed-loop cap with 30 rad/s² accel ramp, 6.0 A / 200 ms closed-loop OC trip, 4.0 A / 500 ms open-loop OC backstop, 6.47 A / 10 ms ADC saturation guard, dual-channel M0/M1 simultaneous drive, and `I` 3-phase current split probe.
   - **2026-11-09 Bench Measurements (LA8308 KV90)**: 0.30 V drew 2.13 A (confirming 0.14 Ω path vs. 0.186 Ω line-to-line vendor spec). No-load 12 V speed plateau was ~830 rpm (~13.8 rps / ~87 rad/s).
 - **20 Pole Pairs (40 Magnets)**: Confirmed across two ODrive community threads and working ODrive configs ([1](https://discourse.odriverobotics.com/t/callibration-issue-when-motor-magnets-arent-alligned-with-coils/8806), [2](https://discourse.odriverobotics.com/t/odrive-s1-motor-calibration-error/11326), [3](https://github.com/AtomsClark/Integrated-Cycloidal-Robotic-Actuator/blob/main/firmware/odrivetool-session.md)). `7` is an old 5010 placeholder and must not be used (`initFOC() == 1` does not verify pole pairs).
 - **Shared Gate & Safety**: `M0`/`M1` share active-high **GPIO12** (`ENABLE`). `beginDrivers()` must run for both channels before `motor_.init()`; `FocGuard` (10 ms timer ISR, 500 ms timeout) clears `GPIO.out_w1tc` directly if the loop stalls and must be disarmed before blocking `calibrate()` / `initFOC()`.

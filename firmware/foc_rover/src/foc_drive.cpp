@@ -42,10 +42,11 @@ bool FocDrive::beginDrivers() {
 
   motor_.torque_controller = TorqueControlType::foc_current;
   motor_.controller = MotionControlType::torque;
-  motor_.modulation_centered = 0;
+  // Centered PWM matches MKS ESP32 FOC V2.0 inline INA240A2 current sensing.
+  motor_.modulation_centered = 1;
 
   motor_.current_limit = user_current_limit_;
-  motor_.velocity_limit = foc_cfg::kVelocityLimitRps;
+  motor_.velocity_limit = foc_cfg::kVelocityLimitRadS;
   motor_.voltage_limit = foc_cfg::kVoltageLimitVolts;
   motor_.voltage_sensor_align = foc_cfg::kAlignVoltageVolts;
   motor_.monitor_port = &monitor_;
@@ -78,33 +79,32 @@ bool FocDrive::beginDrivers() {
 }
 
 bool FocDrive::beginMotor() {
+  // Always initialize motor_ so powering 12 V after opening USB serial does not require reboot.
+  motor_.init();
+  motor_.disable();
+  motor_inited_ = true;
+
   if (board_.undervoltage()) {
     printPrefix();
-    Serial.print(F("ERR undervoltage, drive gated. vin="));
+    Serial.print(F("NOTE undervoltage at boot (vin="));
     Serial.print(board_.vinVolts(), 2);
-    Serial.println(F(" V"));
+    Serial.println(F(" V), motion gated until >=10 V"));
     return false;
   }
 
-  motor_.init();
-  motor_inited_ = true;
-
   if (!sensor_ok_) {
-    motor_.disable();
     printPrefix();
     Serial.println(F("NOTE no sensor, closed loop gated. O open loop only."));
     return false;
   }
 
   if (!foc_cfg::kAutoAlignOnBoot) {
-    motor_.disable();
     printPrefix();
-    Serial.println(F("NOTE boot alignment off, run P (pairs) then C"));
+    Serial.println(F("NOTE boot alignment off, run C to align"));
     return false;
   }
 
   if (!pole_pairs_confirmed_) {
-    motor_.disable();
     printPrefix();
     Serial.println(F("ERR pole pairs unconfirmed, alignment refused. Set P first."));
     return false;
@@ -131,5 +131,7 @@ void FocDrive::applyGains() {
   motor_.PID_velocity.P = foc_cfg::kPidVelP;
   motor_.PID_velocity.I = foc_cfg::kPidVelI;
   motor_.PID_velocity.D = foc_cfg::kPidVelD;
+  motor_.PID_velocity.output_ramp = foc_cfg::kPidVelRamp;
+  motor_.PID_velocity.limit = user_current_limit_;
   motor_.P_angle.P = foc_cfg::kPidAngleP;
 }

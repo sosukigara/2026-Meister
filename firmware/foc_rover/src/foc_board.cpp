@@ -27,11 +27,9 @@ bool FocBoard::setAs5600FastMode() {
 }
 
 bool FocBoard::as5600Alive() {
+  // Bare ACK ping avoids disturbing the AS5600 angle register pointer.
   i2c_.beginTransmission(foc_cfg::kAs5600Address);
-  if (i2c_.endTransmission(false) != 0) return false;
-  if (i2c_.requestFrom(static_cast<int>(foc_cfg::kAs5600Address), 2) != 2) return false;
-  while (i2c_.available()) i2c_.read();
-  return true;
+  return i2c_.endTransmission(true) == 0;
 }
 
 float FocBoard::vinVolts() const {

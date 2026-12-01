@@ -16,6 +16,7 @@ enum class Command : uint8_t {
   kAngle,                // A <rad>
   kOpenLoop,             // O <rev/s>
   kDiagnose,             // D
+  kProbeCurrent,         // I (per-phase 2:1 current split probe)
   kSetPolePairs,         // P <pairs>
   kSetOpenLoopVoltage,   // V <volts>
   kSelectChannel,        // M <0|1>

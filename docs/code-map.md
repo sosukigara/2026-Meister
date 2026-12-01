@@ -110,7 +110,7 @@ Migrated from `ament_python` to `ament_cmake` on 2026-10-05. Executable names re
 
 ---
 
-## 3. Firmware (`firmware/main_board/`; `firmware/foc_rover/` for driving and `firmware/foc_test/` for rotation tests are separate projects)
+## 3. Firmware (`firmware/main_board/`; `firmware/foc_rover/` is a separate PlatformIO project for MKS ESP32 FOC V2.0)
 
 ### Current State (2026-09-27, Post-Split)
 
@@ -158,8 +158,7 @@ firmware/
 │       ├── test_protocol/          Existing (unchanged)
 │       ├── test_kinematics/        Pure kinematics functions (native)
 │       └── test_bus_protocol/      New: bus codec (native)
-├── foc_rover/                Separate PlatformIO project (driving, 3 roles × M0/M1, bench version)
-└── foc_test/                 Separate PlatformIO project (rotation test only, fixed envelope, 10 s auto-stop)
+└── foc_rover/                Unified PlatformIO project (MKS ESP32 FOC V2.0, LA8308 90KV @ 12 V, 3 roles × M0/M1)
 ```
 
 **Dependency direction** (strictly unidirectional):

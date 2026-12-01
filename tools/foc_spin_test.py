@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Bench spin test driver for firmware/foc_test over serial.
+"""Bench spin test driver for firmware/foc_rover over serial.
 
-Sends the bring-up sequence and logs every line the board prints, so the
-operator watches #IOL/#SPD/supply current instead of typing commands.
-The firmware itself enforces the envelope (10 s auto-stop, OC trips);
-this script only paces the commands.
+Sends the bring-up sequence (channel select, open-loop spin, 3-phase current
+probe, AS5600 calibration, and closed-loop velocity ramp with 10 Hz deadman
+keepalive) and logs every line the board prints.
 
 Usage:
-    python3 tools/foc_spin_test.py --port /dev/serial/by-id/<board>
-    python3 tools/foc_spin_test.py --port /dev/ttyUSB0 --hold 6 --ramp 1,3,5,8,10
+    python3 tools/foc_spin_test.py --port /dev/serial/by-path/<board> --channel 1
+    python3 tools/foc_spin_test.py --port /dev/ttyUSB0 --channel 0 --hold 6 --ramp 1,3,5,8,12
 
-Requires pyserial (pip install pyserial). Board must already run foc_test.
+Requires pyserial (pip install pyserial). Board must already run foc_rover.
 """
 
 from __future__ import annotations
@@ -21,70 +20,135 @@ import time
 
 import serial
 
+DEADMAN_PERIOD_S = 0.1  # 10 Hz (>= 5 Hz required by foc_rover 500 ms deadman)
+MAX_CLOSED_LOOP_RPS = 14.0
+MAX_CURRENT_LIMIT_A = 5.0
+
+
+def drain(ser: serial.Serial, duration_s: float) -> list[str]:
+    lines: list[str] = []
+    end = time.monotonic() + duration_s
+    while time.monotonic() < end:
+        raw = ser.readline()
+        if not raw:
+            continue
+        line = raw.decode("ascii", "replace").strip()
+        if line:
+            print(f"< {line}", flush=True)
+            lines.append(line)
+    return lines
+
 
 def expect(ser: serial.Serial, token: str, timeout_s: float) -> bool:
     end = time.monotonic() + timeout_s
     while time.monotonic() < end:
-        line = ser.readline().decode("ascii", "replace").strip()
+        raw = ser.readline()
+        if not raw:
+            continue
+        line = raw.decode("ascii", "replace").strip()
         if line:
             print(f"< {line}", flush=True)
-        if token in line:
-            return True
+            if token in line:
+                return True
     return False
 
 
-def send(ser: serial.Serial, cmd: str) -> None:
-    print(f"> {cmd}", flush=True)
+def send(ser: serial.Serial, cmd: str, quiet: bool = False) -> None:
+    if not quiet:
+        print(f"> {cmd}", flush=True)
     ser.write((cmd + "\n").encode("ascii"))
 
 
-def run(ser: serial.Serial, hold_s: float, ramp: list[float]) -> int:
-    if not expect(ser, "#READY", 5.0):
-        print("ERR: no #READY from foc_test (wrong firmware or baud?)", file=sys.stderr)
+def run(
+    ser: serial.Serial,
+    channel: int,
+    hold_s: float,
+    current_limit: float,
+    ramp: list[float],
+    skip_probe: bool,
+) -> int:
+    if not expect(ser, "#ROLE", 5.0):
+        print("ERR: no #ROLE banner from foc_rover (wrong firmware or baud?)", file=sys.stderr)
         return 1
-    send(ser, "?")
-    time.sleep(1.0)
+    drain(ser, 0.5)
 
-    send(ser, "O")
-    if not expect(ser, "#OPENLOOP go", 3.0):
-        print("ERR: open loop refused", file=sys.stderr)
+    send(ser, f"M {channel}")
+    if not expect(ser, f"#CH {channel}", 2.0):
+        print(f"ERR: channel M {channel} not acknowledged", file=sys.stderr)
         return 1
-    time.sleep(hold_s)
+
+    send(ser, "O 1")
+    drain(ser, hold_s)
     send(ser, "S")
-    time.sleep(12.0)  # open-loop 10 s cooldown before the next motion.
+    expect(ser, "#STOP", 2.0)
+    time.sleep(11.0)  # open-loop 10 s cooldown before next motion
+
+    if not skip_probe:
+        send(ser, "I")
+        if not expect(ser, "CUR_DRIVE_C", 5.0):
+            print("ERR: 3-phase current probe did not complete", file=sys.stderr)
+            return 1
+        time.sleep(2.5)  # 2 s probe cooldown
 
     send(ser, "C")
-    if not expect(ser, "#CAL", 10.0):
-        print("ERR: alignment failed (magnet gap / wiring?)", file=sys.stderr)
+    if not expect(ser, "CAL_OK", 10.0):
+        print("ERR: alignment failed (magnet gap / wiring / 12 V supply?)", file=sys.stderr)
+        return 1
+
+    send(ser, f"L {current_limit:.2f}")
+    if not expect(ser, "CUR_LIM", 2.0):
+        print(f"ERR: L {current_limit:.2f} refused", file=sys.stderr)
         return 1
 
     for rps in ramp:
-        send(ser, f"W {rps}")
-        if not expect(ser, "#VELOCITY go", 3.0):
-            print(f"ERR: W {rps} refused", file=sys.stderr)
-            return 1
-        time.sleep(hold_s)
+        print(f"> W {rps} (holding {hold_s:.1f}s at 10 Hz deadman)", flush=True)
+        end = time.monotonic() + hold_s
+        next_tx = time.monotonic()
+        while time.monotonic() < end:
+            now = time.monotonic()
+            if now >= next_tx:
+                send(ser, f"W {rps}", quiet=True)
+                next_tx = now + DEADMAN_PERIOD_S
+            raw = ser.readline()
+            if raw:
+                line = raw.decode("ascii", "replace").strip()
+                if line:
+                    print(f"< {line}", flush=True)
+                    if "#FAULT" in line or "ERR" in line:
+                        print(f"ERR: board faulted during W {rps}", file=sys.stderr)
+                        send(ser, "S")
+                        return 1
         send(ser, "S")
+        expect(ser, "#STOP", 2.0)
         time.sleep(1.0)
-    print("OK: sequence complete, check #SPD/#IOL above", flush=True)
+
+    print("OK: sequence complete, check #IOL / CSV telemetry above", flush=True)
     return 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="foc_test bench spin sequence")
-    ap.add_argument("--port", required=True, help="serial device, e.g. /dev/serial/by-id/... ")
+    ap = argparse.ArgumentParser(description="foc_rover bench spin sequence")
+    ap.add_argument("--port", required=True, help="serial device, e.g. /dev/serial/by-path/...")
     ap.add_argument("--baud", type=int, default=115200)
+    ap.add_argument("--channel", type=int, choices=[0, 1], default=1, help="motor channel (0=M0, 1=M1)")
     ap.add_argument("--hold", type=float, default=6.0, help="seconds to hold each speed")
-    ap.add_argument("--ramp", default="1,3,5,8,10", help="W setpoints in rps")
+    ap.add_argument("--current-limit", type=float, default=1.0, help="closed-loop L limit in amps (0.1-5.0)")
+    ap.add_argument("--ramp", default="1,3,5,8,12", help="W setpoints in rps (within +-14)")
+    ap.add_argument("--skip-probe", action="store_true", help="skip the I 3-phase current probe")
     args = ap.parse_args()
+
     ramp = [float(x) for x in args.ramp.split(",") if x.strip()]
-    if not ramp or any(abs(x) > 10.0 for x in ramp):
-        print("ERR: ramp must be within +-10 rps (firmware clamp)", file=sys.stderr)
+    if not ramp or any(abs(x) > MAX_CLOSED_LOOP_RPS for x in ramp):
+        print(f"ERR: ramp must be within +-{MAX_CLOSED_LOOP_RPS:.0f} rps (firmware clamp)", file=sys.stderr)
         return 1
-    ser = serial.Serial(args.port, args.baud, timeout=1.0)
+    if not (0.1 <= args.current_limit <= MAX_CURRENT_LIMIT_A):
+        print(f"ERR: current-limit must be 0.1-{MAX_CURRENT_LIMIT_A:.1f} A", file=sys.stderr)
+        return 1
+
+    ser = serial.Serial(args.port, args.baud, timeout=0.05)
     ser.reset_input_buffer()
     try:
-        return run(ser, args.hold, ramp)
+        return run(ser, args.channel, args.hold, args.current_limit, ramp, args.skip_probe)
     finally:
         ser.close()
 
