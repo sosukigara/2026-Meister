@@ -44,7 +44,7 @@ bool FocDrive::prepareClosedLoop(MotionControlType type) {
   motor_.controller = type;
   motor_.current_limit = user_current_limit_;
   motor_.PID_velocity.limit = user_current_limit_;
-  motor_.voltage_limit = foc_cfg::kVoltageLimitVolts;
+  updateDynamicVoltageLimit();
   // Reset integrator only on mode entry; resetting on deadman resends pulses PWM.
   if (type == MotionControlType::velocity) resetVelocityPid();
   motor_.enable();
@@ -146,7 +146,7 @@ bool FocDrive::diagnose() {
     float peak = ca > cb ? ca : cb;
     if (cc > peak) peak = cc;
     // Blocking loop bypasses poll(), so check OC per sample.
-    if (peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kAdcSatTripAmps) {
+    if (peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kHardOcTripAmps) {
       emergencyStop();
       printPrefix();
       Serial.print(F("DIAG OC aborted, I="));
@@ -221,7 +221,7 @@ bool FocDrive::probeCurrents() {
       const float cc = fabsf(c1.a + c1.b);
       float peak = ca > cb ? ca : cb;
       if (cc > peak) peak = cc;
-      if (peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kAdcSatTripAmps) {
+      if (peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kHardOcTripAmps) {
         driver_.setPwm(0, 0, 0);
         emergencyStop();
         printPrefix();
