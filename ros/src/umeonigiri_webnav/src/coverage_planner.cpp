@@ -203,14 +203,14 @@ std::vector<Waypoint> PlanFloorCoverage(
           const int cc = (k == samples) ? c1 : (c0 + (span * k) / samples);
           const auto [wx, wy] = cell_to_world(r, cc);
           if (!waypoints.empty() && Dist(waypoints.back(), wx, wy) < 0.15) continue;
-          waypoints.push_back(Waypoint{wx, wy, yaw});
+          waypoints.push_back(Waypoint{wx, wy, yaw, false});
         }
       } else {
         for (int k = 0; k <= samples; ++k) {
           const int cc = (k == samples) ? c0 : (c1 - (span * k) / samples);
           const auto [wx, wy] = cell_to_world(r, cc);
           if (!waypoints.empty() && Dist(waypoints.back(), wx, wy) < 0.15) continue;
-          waypoints.push_back(Waypoint{wx, wy, yaw});
+          waypoints.push_back(Waypoint{wx, wy, yaw, false});
         }
       }
     }

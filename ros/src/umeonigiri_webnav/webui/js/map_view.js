@@ -12,6 +12,14 @@ const MARKER_RADIUS = 9;
 const MARKER_HIT_RADIUS = 14;
 const KEY_PAN_STEP = 44;
 const SCALE_CHOICES = [0.25, 0.5, 1, 2, 5, 10, 20, 50];
+const ROBOT_SMOOTH_TAU_S = 0.08;
+const ROBOT_SNAP_DIST_M = 2.0;
+const ROBOT_EPS_DIST_M = 0.0005;
+const ROBOT_EPS_YAW_RAD = 0.001;
+
+function shortestAngleDiff(from, to) {
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+}
 
 export function createMapView({
   canvas,
@@ -46,6 +54,8 @@ export function createMapView({
   let view = { scale: 1, x: 0, y: 0 };
   let waypoints = [];
   let robot = null;
+  let displayRobot = null;
+  let lastFrameMs = 0;
   let trail = [];
   let hovered = null;
   let panMode = false;
@@ -87,18 +97,48 @@ export function createMapView({
     if (notify) onFollowChange?.(followRobot);
   }
 
+  function activeRobotPose() {
+    return displayRobot ?? robot;
+  }
+
   function centerOnRobot() {
-    if (!meta || !robot) return;
-    const mp = worldToMapPixels(robot.x, robot.y);
+    const pose = activeRobotPose();
+    if (!meta || !pose) return;
+    const mp = worldToMapPixels(pose.x, pose.y);
     view.x = size.width * 0.5 - mp.x * view.scale;
     view.y = size.height * 0.5 - mp.y * view.scale;
   }
 
+  function stepRobotSmoothing(now) {
+    if (!robot) return false;
+    if (!displayRobot) {
+      displayRobot = { ...robot };
+      lastFrameMs = now;
+      return false;
+    }
+    const dt = lastFrameMs > 0 ? Math.min(0.1, Math.max(0, (now - lastFrameMs) / 1000)) : 0;
+    lastFrameMs = now;
+    const dx = robot.x - displayRobot.x;
+    const dy = robot.y - displayRobot.y;
+    const dyaw = shortestAngleDiff(displayRobot.yaw, robot.yaw);
+    if (Math.hypot(dx, dy) < ROBOT_EPS_DIST_M && Math.abs(dyaw) < ROBOT_EPS_YAW_RAD) {
+      displayRobot = { ...robot };
+      return false;
+    }
+    const alpha = dt > 0 ? 1 - Math.exp(-dt / ROBOT_SMOOTH_TAU_S) : 0;
+    if (alpha > 0) {
+      displayRobot.x += dx * alpha;
+      displayRobot.y += dy * alpha;
+      displayRobot.yaw += dyaw * alpha;
+    }
+    return true;
+  }
+
   function requestDraw() {
     if (frame !== 0) return;
-    frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame((now) => {
       frame = 0;
-      draw();
+      draw(now);
     });
   }
 
@@ -241,7 +281,9 @@ export function createMapView({
   }
 
   function drawTrail() {
-    if (trail.length < 2) return;
+    const pose = activeRobotPose();
+    const hasTip = Boolean(pose && trail.length >= 1);
+    if (trail.length < 2 && !hasTip) return;
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -257,6 +299,16 @@ export function createMapView({
       ctx.globalAlpha = 0.12 + 0.44 * (i / n);
       ctx.stroke();
     }
+    if (hasTip) {
+      const last = mapToScreen(trail[n - 1].x, trail[n - 1].y);
+      const cur = mapToScreen(pose.x, pose.y);
+      ctx.beginPath();
+      ctx.moveTo(last.x, last.y);
+      ctx.lineTo(cur.x, cur.y);
+      ctx.strokeStyle = palette.cyan;
+      ctx.globalAlpha = 0.56;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -264,7 +316,8 @@ export function createMapView({
     if (waypoints.length === 0) return;
     ctx.save();
     // Dashed approach line from robot to active (or next resume / first) waypoint.
-    if (robot) {
+    const pose = activeRobotPose();
+    if (pose) {
       const targetIdx =
         activeWaypoint !== null
           ? activeWaypoint
@@ -273,7 +326,7 @@ export function createMapView({
             : 0;
       const target = waypoints[targetIdx];
       if (target) {
-        const rp = mapToScreen(robot.x, robot.y);
+        const rp = mapToScreen(pose.x, pose.y);
         const tp = mapToScreen(target.x, target.y);
         ctx.beginPath();
         ctx.moveTo(rp.x, rp.y);
@@ -325,17 +378,19 @@ export function createMapView({
   function drawWaypoints() {
     waypoints.forEach((point, index) => {
       const p = mapToScreen(point.x, point.y);
-      const length = 22;
+      const isPass = point.stop === false;
+      const length = isPass ? 15 : 22;
       const highlighted = hovered === index;
       const current = activeWaypoint === index || (activeWaypoint === null && nextResumeWaypoint === index);
       const done =
         (activeWaypoint !== null && index < activeWaypoint) ||
         (index < completedWaypoints && !current);
+      const baseColor = isPass ? palette.cyan : palette.accent;
       const color = done
         ? palette.green
         : highlighted || current
           ? palette.accentStrong
-          : palette.accent;
+          : baseColor;
 
       drawArrow(
         p,
@@ -354,7 +409,16 @@ export function createMapView({
         ctx.globalAlpha = 1;
       }
       ctx.beginPath();
-      ctx.arc(p.x, p.y, MARKER_RADIUS, 0, Math.PI * 2);
+      if (isPass) {
+        const r = MARKER_RADIUS + 1;
+        ctx.moveTo(p.x, p.y - r);
+        ctx.lineTo(p.x + r, p.y);
+        ctx.lineTo(p.x, p.y + r);
+        ctx.lineTo(p.x - r, p.y);
+        ctx.closePath();
+      } else {
+        ctx.arc(p.x, p.y, MARKER_RADIUS, 0, Math.PI * 2);
+      }
       ctx.fillStyle = highlighted || current ? palette.accent : palette.surface;
       ctx.fill();
       ctx.lineWidth = 1.5;
@@ -384,15 +448,16 @@ export function createMapView({
   }
 
   function drawRobot() {
-    if (!robot) return;
-    const p = mapToScreen(robot.x, robot.y);
+    const pose = activeRobotPose();
+    if (!pose) return;
+    const p = mapToScreen(pose.x, pose.y);
     const pxPerMeter = view.scale / meta.resolution;
     const bodyL = Math.max(14, 0.48 * pxPerMeter);
     const bodyW = Math.max(10, 0.42 * pxPerMeter);
 
     ctx.save();
     ctx.translate(p.x, p.y);
-    ctx.rotate(-robot.yaw);
+    ctx.rotate(-pose.yaw);
 
     // Subtle chassis footprint outline at true scale (minimum visible size).
     ctx.beginPath();
@@ -458,7 +523,9 @@ export function createMapView({
     ctx.restore();
   }
 
-  function draw() {
+  function draw(now = performance.now()) {
+    const animating = stepRobotSmoothing(now);
+    if (followRobot && meta && displayRobot) centerOnRobot();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.width, size.height);
     if (!meta || !image) return;
@@ -474,6 +541,7 @@ export function createMapView({
     drawPreview();
     drawRobot();
     drawScaleBar();
+    if (animating) requestDraw();
   }
 
   canvas.addEventListener('pointerdown', (event) => {
@@ -675,6 +743,16 @@ export function createMapView({
     },
     setRobot(pose) {
       robot = pose;
+      if (
+        !displayRobot ||
+        Math.hypot(pose.x - displayRobot.x, pose.y - displayRobot.y) > ROBOT_SNAP_DIST_M
+      ) {
+        displayRobot = { ...pose };
+        lastFrameMs = performance.now();
+      } else if (frame === 0) {
+        // Anchor frame delta so idle-to-moving transitions do not jump on the first frame.
+        lastFrameMs = performance.now();
+      }
       const last = trail[trail.length - 1];
       if (!last || Math.hypot(robot.x - last.x, robot.y - last.y) >= TRAIL_MIN_SPACING) {
         trail.push({ x: robot.x, y: robot.y });

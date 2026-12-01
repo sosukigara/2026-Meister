@@ -693,5 +693,25 @@ TEST(HttpInitialPose, AcceptsNumericStringsLikeWaypoints) {
   EXPECT_DOUBLE_EQ(server.mode().pose[2], 0.5);
 }
 
+TEST(HttpNavStopFlag, ParsesStopAndDefaultsToTrue) {
+  HttpServer server;
+  const Reply reply = server.Post(
+      "/api/nav",
+      R"({"waypoints":[{"x":1,"y":2,"stop":false},{"x":3,"y":4},{"x":5,"y":6,"stop":true}]})");
+  ASSERT_EQ(reply.status, 200);
+  ASSERT_EQ(server.sink().submitted.size(), 3u);
+  EXPECT_FALSE(server.sink().submitted[0].stop);
+  EXPECT_TRUE(server.sink().submitted[1].stop);
+  EXPECT_TRUE(server.sink().submitted[2].stop);
+}
+
+TEST(HttpNavStopFlag, RejectsNonBooleanStop) {
+  HttpServer server;
+  const Reply reply = server.Post(
+      "/api/nav", R"({"waypoints":[{"x":1,"y":2,"stop":"no"}]})");
+  EXPECT_EQ(reply.status, 400);
+  EXPECT_TRUE(server.sink().submitted.empty());
+}
+
 }  // namespace
 }  // namespace umeonigiri_webnav
