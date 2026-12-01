@@ -377,6 +377,9 @@ private:
     }
 
     if (!wait_for_sim_clock(15.0)) {
+      if (!rclcpp::ok()) {
+        return;
+      }
       RCLCPP_ERROR(this->get_logger(), "Simulation clock not active; aborting trajectory.");
       result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
       gh->abort(result);
@@ -473,6 +476,10 @@ private:
         }
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+
+    if (!rclcpp::ok()) {
+      return;
     }
 
     if (!converged) {
@@ -615,6 +622,9 @@ private:
       }
     }
 
+    if (!rclcpp::ok()) {
+      return;
+    }
     auto result = std::make_shared<GripperCommand::Result>();
     result->position = target;
     result->reached_goal = true;
