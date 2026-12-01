@@ -17,15 +17,28 @@ std::string BaseStateOf(const std::string& raw) {
 
 }  // namespace
 
-ArmWorker::ArmWorker()
-    : node_(std::make_shared<rclcpp::Node>("umeonigiri_webnav_arm")) {
+ArmWorker::ArmWorker(NavSink* nav_sink)
+    : nav_sink_(nav_sink),
+      node_(std::make_shared<rclcpp::Node>("umeonigiri_webnav_arm")) {
   state_sub_ = node_->create_subscription<std_msgs::msg::String>(
       "/auto_grasp/state", 10,
       [this](const std_msgs::msg::String::SharedPtr msg) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        state_ = msg->data;
-        has_state_ = true;
-        last_update_ = std::chrono::steady_clock::now();
+        bool should_cancel_nav = false;
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+          const std::string base = BaseStateOf(msg->data);
+          if (stop_on_detect_ && base == "PRE_GRASP" && last_base_state_ != "PRE_GRASP") {
+            should_cancel_nav = true;
+          }
+          last_base_state_ = base;
+          state_ = msg->data;
+          has_state_ = true;
+          last_update_ = std::chrono::steady_clock::now();
+        }
+        // Halt active Nav2 driving when arm locks onto an object during patrol.
+        if (should_cancel_nav && nav_sink_ != nullptr) {
+          nav_sink_->Cancel();
+        }
       });
 
   target_sub_ = node_->create_subscription<std_msgs::msg::String>(
@@ -47,6 +60,9 @@ ArmWorker::ArmWorker()
             state_ = telemetry_["state"].get<std::string>();
             has_state_ = true;
           }
+          if (telemetry_.contains("stop_on_detect") && telemetry_["stop_on_detect"].is_boolean()) {
+            stop_on_detect_ = telemetry_["stop_on_detect"].get<bool>();
+          }
         }
         last_update_ = std::chrono::steady_clock::now();
       });
@@ -64,6 +80,8 @@ ArmWorker::ArmWorker()
 
   trigger_client_ = node_->create_client<std_srvs::srv::Trigger>("/auto_grasp/trigger");
   reset_client_ = node_->create_client<std_srvs::srv::Trigger>("/auto_grasp/reset_search");
+  stop_on_detect_client_ =
+      node_->create_client<std_srvs::srv::SetBool>("/auto_grasp/set_stop_on_detect");
   executor_.add_node(node_);
 }
 
@@ -94,6 +112,7 @@ nlohmann::json ArmWorker::Status() const {
   }
   return nlohmann::json{
       {"available", has_state_},
+      {"stop_on_detect", stop_on_detect_},
       {"state", state_},
       {"base_state", BaseStateOf(state_)},
       {"active_target", active_target_},
@@ -101,6 +120,27 @@ nlohmann::json ArmWorker::Status() const {
       {"last_grasp_result", last_grasp_result_},
       {"updated_age_s", age_s},
   };
+}
+
+std::string ArmWorker::SetStopOnDetect(bool enabled) {
+  if (!stop_on_detect_client_->wait_for_service(kServiceWait)) {
+    return "アームサービス /auto_grasp/set_stop_on_detect が起動していません";
+  }
+  auto req = std::make_shared<std_srvs::srv::SetBool::Request>();
+  req->data = enabled;
+  auto future = stop_on_detect_client_->async_send_request(req);
+  if (future.wait_for(kServiceCallTimeout) != std::future_status::ready) {
+    return "アーム設定の切り替えがタイムアウトしました";
+  }
+  const auto res = future.get();
+  if (!res->success) {
+    return res->message.empty() ? "アーム設定の切り替えに失敗しました" : res->message;
+  }
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stop_on_detect_ = enabled;
+  }
+  return "";
 }
 
 std::string ArmWorker::CallTriggerService(

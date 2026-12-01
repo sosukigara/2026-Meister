@@ -10,40 +10,38 @@
   <xacro:property name="cam_height" value="${240 if cam_lite else 480}"/>
   <xacro:property name="cam_rate" value="${int('$(arg base_camera_rate)') if '$(arg base_camera_rate)' != '' else (5 if cam_lite else 10)}"/>
 
-  <!-- Camera Link (robot's-eye view, facing forward +X) -->
+  <!-- Front navigation camera pod (facing forward +X) -->
   <link name="camera_link">
-    <visual>
-      <geometry>
-        <box size="0.06 0.06 0.04"/>
-      </geometry>
-      <material name="silver">
-        <color rgba="0.75 0.75 0.75 1"/>
-      </material>
+    <visual name="pod_body">
+      <geometry><box size="0.036 0.095 0.030"/></geometry>
+      <material name="cam_dark"><color rgba="0.14 0.16 0.20 1"/></material>
+    </visual>
+    <visual name="pod_trim">
+      <origin xyz="0.018 0 0"/>
+      <geometry><box size="0.004 0.088 0.024"/></geometry>
+      <material name="cam_silver"><color rgba="0.68 0.72 0.78 1"/></material>
+    </visual>
+    <visual name="lens_left">
+      <origin xyz="0.021 0.022 0" rpy="0 1.5707963 0"/>
+      <geometry><cylinder radius="0.009" length="0.006"/></geometry>
+      <material name="cam_glass"><color rgba="0.04 0.08 0.14 1"/></material>
+    </visual>
+    <visual name="lens_right">
+      <origin xyz="0.021 -0.022 0" rpy="0 1.5707963 0"/>
+      <geometry><cylinder radius="0.009" length="0.006"/></geometry>
+      <material name="cam_glass"><color rgba="0.04 0.08 0.14 1"/></material>
     </visual>
     <collision>
-      <geometry>
-        <box size="0.06 0.06 0.04"/>
-      </geometry>
+      <geometry><box size="0.04 0.095 0.032"/></geometry>
     </collision>
   </link>
-
-  <gazebo reference="camera_link">
-    <visual>
-      <material>
-        <ambient>0.5 0.5 0.5 1</ambient>
-        <diffuse>0.75 0.75 0.75 1</diffuse>
-        <specular>0.8 0.8 0.8 1</specular>
-      </material>
-    </visual>
-  </gazebo>
 
   <joint name="camera_joint" type="fixed">
     <parent link="base_link"/>
     <child link="camera_link"/>
-    <origin xyz="0.20 0 0.15" rpy="0 0 0"/>
+    <origin xyz="0.20 0 0.125" rpy="0 0 0"/>
   </joint>
 
-  <!-- Gazebo Camera Sensor -->
   <gazebo reference="camera_link">
     <sensor name="camera" type="camera">
       <topic>/camera_image</topic>
