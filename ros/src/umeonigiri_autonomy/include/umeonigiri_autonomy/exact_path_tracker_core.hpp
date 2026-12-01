@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 #include "umeonigiri_autonomy/shortest_smooth_planner_core.hpp"
@@ -18,13 +19,19 @@ struct TrackerConfig {
   // Centripetal acceleration cap for non-stop cornering speed profile.
   double max_lateral_accel{0.45};
   // Lateral and heading feedback gains (ey [1/m^2], etheta [1/s]).
-  double k_y{12.0};
-  double k_theta{4.5};
-  // Optional extra curvature preview [m] for hardware actuator lag (exact v*dt preview is built-in).
+  double k_y{18.0};
+  double k_theta{4.6};
+  // Overdamped ratio (>= 1.0) prevents overshoot and limit-cycle weaving under lag.
+  double damping_ratio{1.05};
+  // Smith-predictor pose-lead horizon [s] compensating smoother + actuator lag.
+  double actuator_lag_s{0.08};
+  // Optional extra curvature preview [m] for hardware steering lag.
   double curvature_lookahead_m{0.0};
+  // Optional minimum turning radius [m] (0 = unconstrained, >0 enforces |wz| <= vx / R_min).
+  double min_turning_radius_m{0.0};
   // Only rotate in place when starting facing away from the path (> enter_rad).
   double start_rotate_enter_rad{1.15};
-  double start_rotate_exit_rad{0.25};
+  double start_rotate_exit_rad{0.10};
   double start_rotate_vel{1.00};
   // Distance from goal to begin final deceleration and stop.
   double goal_xy_tolerance{0.12};
@@ -50,7 +57,11 @@ class ExactPathTrackerCore {
   void SetPath(const std::vector<Point2D>& path);
   void Reset();
 
-  TrackerCommand ComputeVelocity(const Pose2D& robot_pose, double dt_s);
+  TrackerCommand ComputeVelocity(
+      const Pose2D& robot_pose,
+      double dt_s,
+      double meas_vx = std::numeric_limits<double>::quiet_NaN(),
+      double meas_wz = std::numeric_limits<double>::quiet_NaN());
 
  private:
   struct PathSample {

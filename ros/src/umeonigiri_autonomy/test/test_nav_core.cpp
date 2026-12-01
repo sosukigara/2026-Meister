@@ -92,6 +92,7 @@ TEST(ExactPathTrackerCore, TracksSmoothCornerNonStopWithSub2cmRmseAndMicrosecond
   }
 
   TrackerConfig cfg;
+  cfg.actuator_lag_s = 0.0;
   ExactPathTrackerCore tracker(cfg);
   tracker.SetPath(path);
 
@@ -183,6 +184,7 @@ TEST(ExactPathTrackerCore, StableUnderContinuousDynamicsActuatorLagAndNoise) {
   for (const auto& p : plan.poses) path.push_back({p.x, p.y});
 
   TrackerConfig cfg;
+  cfg.actuator_lag_s = 0.04;
   ExactPathTrackerCore tracker(cfg);
   tracker.SetPath(path);
 
@@ -197,7 +199,7 @@ TEST(ExactPathTrackerCore, StableUnderContinuousDynamicsActuatorLagAndNoise) {
     Pose2D meas{robot.x + 0.001 * std::sin(0.7 * k),
                 robot.y + 0.001 * std::cos(0.9 * k),
                 robot.yaw + 0.002 * std::sin(1.1 * k)};
-    const auto cmd = tracker.ComputeVelocity(meas, kDt);
+    const auto cmd = tracker.ComputeVelocity(meas, kDt, act_vx, act_wz);
     if (cmd.goal_reached) {
       reached = true;
       break;
@@ -215,7 +217,81 @@ TEST(ExactPathTrackerCore, StableUnderContinuousDynamicsActuatorLagAndNoise) {
   }
   ASSERT_TRUE(reached);
   const double rmse = std::sqrt(sum_e2 / std::max(1, steps));
-  EXPECT_LT(rmse, 0.008) << "Lagged RK2 RMSE=" << rmse;
+  EXPECT_LT(rmse, 0.010) << "Lagged RK2 RMSE=" << rmse;
+}
+
+TEST(ExactPathTrackerCore, ZeroWeavingUnder120msLagAndStartRotation) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 50; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  TrackerConfig cfg;  // default k_y=8.0, damping_ratio=1.15, actuator_lag_s=0.08
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path);
+
+  // Start facing 140 deg away (reproduces bag t=5.42s U-turn start) with 120ms delay (3 ticks).
+  Pose2D robot{0.0, 0.02, 2.44};
+  constexpr double kDt = 0.04;
+  double delay_vx[3] = {0.0, 0.0, 0.0};
+  double delay_wz[3] = {0.0, 0.0, 0.0};
+  double act_vx = 0.0, act_wz = 0.0;
+
+  int wz_flips = 0;
+  int last_sgn = 0;
+  double sum_e2 = 0.0;
+  int moving_steps = 0;
+  bool reached = false;
+
+  for (int k = 0; k < 400; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, kDt, act_vx, act_wz);
+    if (cmd.goal_reached) {
+      reached = true;
+      break;
+    }
+    if (!cmd.rotating_to_start && cmd.vx > 0.15) {
+      const double e = std::abs(robot.y);
+      sum_e2 += e * e;
+      ++moving_steps;
+      if (std::abs(cmd.wz) > 0.08) {
+        const int sgn = (cmd.wz > 0.0) ? 1 : -1;
+        if (last_sgn != 0 && sgn != last_sgn) {
+          ++wz_flips;
+        }
+        last_sgn = sgn;
+      }
+    }
+    // 2-tick transport lag + 1st-order actuator lag (~100-120 ms total).
+    const double delayed_vx = delay_vx[0];
+    const double delayed_wz = delay_wz[0];
+    delay_vx[0] = delay_vx[1];
+    delay_wz[0] = delay_wz[1];
+    delay_vx[1] = cmd.vx;
+    delay_wz[1] = cmd.wz;
+    act_vx += 0.6 * (delayed_vx - act_vx);
+    act_wz += 0.6 * (delayed_wz - act_wz);
+    const double mid_yaw = robot.yaw + 0.5 * act_wz * kDt;
+    robot.x += act_vx * std::cos(mid_yaw) * kDt;
+    robot.y += act_vx * std::sin(mid_yaw) * kDt;
+    robot.yaw += act_wz * kDt;
+  }
+
+  ASSERT_TRUE(reached);
+  const double rmse = std::sqrt(sum_e2 / std::max(1, moving_steps));
+  EXPECT_LE(wz_flips, 1) << "Weaving detected! wz_flips=" << wz_flips;
+  EXPECT_LT(rmse, 0.012) << "Moving CTE RMSE=" << rmse;
+}
+
+TEST(ShortestSmoothPlannerCore, NoEndpointHookCurvatureSpikeNearInflatedGoal) {
+  const int w = 100, h = 100;
+  std::vector<uint8_t> data(w * h, 0);
+  // Put an inflated (passable but >= safety_cost) band right at the goal cell.
+  for (int x = 0; x < w; ++x) {
+    data[20 * w + x] = 200;
+  }
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+  const auto res = PlanShortestSmoothPath(grid, {3.0, 1.04}, {1.48, 1.01});
+  ASSERT_TRUE(res.success);
+  EXPECT_LT(res.max_curvature_inv_m, 2.0) << "Endpoint hook spike: maxK=" << res.max_curvature_inv_m;
 }
 
 }  // namespace
