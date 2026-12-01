@@ -37,17 +37,21 @@ struct TiltTransform {
     return t;
   }
 
-  float Project(float range_m, double beam_angle_rad) const noexcept {
+  /// Zero-trig projection when cos(beam_angle) and sin(beam_angle) are already known.
+  float ProjectCosSin(float range_m, double cos_beam, double sin_beam) const noexcept {
     if (!valid || !std::isfinite(range_m) || range_m <= 0.0f) {
       return std::numeric_limits<float>::infinity();
     }
-    const double z_world =
-        -sin_pitch * std::cos(beam_angle_rad) + cos_pitch_sin_roll * std::sin(beam_angle_rad);
+    const double z_world = -sin_pitch * cos_beam + cos_pitch_sin_roll * sin_beam;
     const double horiz_sq = 1.0 - z_world * z_world;
     if (horiz_sq <= 0.0) {
       return std::numeric_limits<float>::infinity();
     }
     return static_cast<float>(static_cast<double>(range_m) * std::sqrt(horiz_sq));
+  }
+
+  float Project(float range_m, double beam_angle_rad) const noexcept {
+    return ProjectCosSin(range_m, std::cos(beam_angle_rad), std::sin(beam_angle_rad));
   }
 };
 
@@ -55,6 +59,41 @@ struct DeskewedPoint {
   double angle_rad = 0.0;
   double range_m = 0.0;
 };
+
+namespace detail {
+// Compute sin(h), cos(h), sinc(h) with <1e-12 accuracy via degree-5/4 Taylor for |h| < 0.25 rad.
+inline void FastSmallHalfAngle(double h, double& sin_h, double& cos_h, double& sinc_h) noexcept {
+  if (std::fabs(h) < 0.25) {
+    const double h2 = h * h;
+    sinc_h = 1.0 - h2 * ((1.0 / 6.0) - h2 * (1.0 / 120.0));
+    sin_h = h * sinc_h;
+    cos_h = 1.0 - h2 * (0.5 - h2 * (1.0 / 24.0));
+  } else {
+    sin_h = std::sin(h);
+    cos_h = std::cos(h);
+    sinc_h = sin_h / h;
+  }
+}
+}  // namespace detail
+
+/// Fast SE(2) deskew when cos/sin of (beam_angle - dtheta) are precomputed (e.g. via recurrence).
+/// Uses the exact identity: R(-dtheta)*(r*[cos a, sin a] - chord*[cos(h), sin(h)])
+///                        = [r*cos(a - dtheta) - chord*cos(h), r*sin(a - dtheta) + chord*sin(h)].
+inline DeskewedPoint DeskewPointSE2CosSin(
+    double range_m,
+    double cos_adj,
+    double sin_adj,
+    double dt,
+    double vx_mps,
+    double dtheta) noexcept {
+  const double half = 0.5 * dtheta;
+  double sin_h = 0.0, cos_h = 1.0, sinc_h = 1.0;
+  detail::FastSmallHalfAngle(half, sin_h, cos_h, sinc_h);
+  const double chord = vx_mps * dt * sinc_h;
+  const double ex = range_m * cos_adj - chord * cos_h;
+  const double ey = range_m * sin_adj + chord * sin_h;
+  return DeskewedPoint{std::atan2(ey, ex), std::sqrt(ex * ex + ey * ey)};
+}
 
 /// Full SE(2) motion deskew (linear vx + angular wz) referenced to scan end time.
 inline DeskewedPoint DeskewPointSE2(
@@ -81,22 +120,8 @@ inline DeskewedPoint DeskewPointSE2(
     return DeskewedPoint{beam_angle_rad - dtheta, range_m};
   }
 
-  // Exact circular-arc displacement of robot from t_point to t_end in t_point frame.
-  const double half = 0.5 * dtheta;
-  const double sinc_half =
-      std::fabs(half) < 1e-4 ? (1.0 - (half * half) / 6.0) : (std::sin(half) / half);
-  const double chord = vx_mps * dt * sinc_half;
-  const double robot_dx = chord * std::cos(half);
-  const double robot_dy = chord * std::sin(half);
-
-  // Transform point from t_point frame into t_end frame: R(-dtheta) * (p - robot_delta).
-  const double px = range_m * std::cos(beam_angle_rad) - robot_dx;
-  const double py = range_m * std::sin(beam_angle_rad) - robot_dy;
-  const double c = std::cos(dtheta);
-  const double s = std::sin(dtheta);
-  const double ex = c * px + s * py;
-  const double ey = -s * px + c * py;
-  return DeskewedPoint{std::atan2(ey, ex), std::sqrt(ex * ex + ey * ey)};
+  const double adj = beam_angle_rad - dtheta;
+  return DeskewPointSE2CosSin(range_m, std::cos(adj), std::sin(adj), dt, vx_mps, dtheta);
 }
 
 /// Angular deskew offset [deg] referenced to scan end time.

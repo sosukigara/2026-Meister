@@ -6,17 +6,18 @@
 #include <cstdint>
 #include <vector>
 
-#include <opencv2/core.hpp>
-#include <opencv2/imgproc.hpp>
-
 namespace umeonigiri_webnav {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kSegmentStepM = 1.25;
 
-double Dist(const Waypoint& a, double bx, double by) {
+double Dist(const Waypoint& a, double bx, double by) noexcept {
   return std::hypot(a.x - bx, a.y - by);
+}
+
+inline bool IsFreeCell(int8_t val) noexcept {
+  return val >= 0 && val < 50;
 }
 
 }  // namespace
@@ -36,38 +37,118 @@ std::vector<Waypoint> PlanFloorCoverage(
 
   const double eff_spacing = std::clamp(spacing_m, 0.20, 2.0);
   const double eff_clearance = std::clamp(clearance_m, 0.10, 1.5);
-
-  // Free cells (0 <= v < 50) are 255; obstacles (>= 50) and unknown (-1) are 0.
-  cv::Mat free_mask(h, w, CV_8UC1, cv::Scalar(0));
-  for (int r = 0; r < h; ++r) {
-    uint8_t* dst = free_mask.ptr<uint8_t>(r);
-    const int base = r * w;
-    for (int c = 0; c < w; ++c) {
-      const int8_t val = grid.data[static_cast<std::size_t>(base + c)];
-      if (val >= 0 && val < 50) {
-        dst[c] = 255;
-      }
-    }
-  }
-
-  // Exact Euclidean distance to nearest obstacle/unknown cell in pixels.
-  cv::Mat dist_px;
-  cv::distanceTransform(free_mask, dist_px, cv::DIST_L2, 5);
-  const float min_dist_px = static_cast<float>(eff_clearance / res);
-
-  int r_min = h;
-  int r_max = -1;
-  for (int r = 0; r < h; ++r) {
-    const float* drow = dist_px.ptr<float>(r);
-    for (int c = 0; c < w; ++c) {
-      if (drow[c] >= min_dist_px) {
-        r_min = std::min(r_min, r);
-        r_max = std::max(r_max, r);
-      }
-    }
-  }
-  if (r_max < r_min) {
+  const double min_dist_px = eff_clearance / res;
+  const double min_dist_sq = min_dist_px * min_dist_px;
+  const int rad = static_cast<int>(std::ceil(min_dist_px - 1e-6));
+  if (rad * 2 >= h || rad * 2 >= w) {
     return {};
+  }
+
+  // Precompute exact L2 horizontal half-width dx_lim[|dy|] for each vertical offset dy in [-rad, rad].
+  // A cell (r, c) has exact Euclidean clearance >= min_dist_px iff for every dy with |dy| <= rad,
+  // all cells (r + dy, c + dx) with |dx| <= dx_lim[|dy|] are free (i.e. 1D horizontal clearance > dx_lim[|dy|]).
+  std::vector<int> dx_lim(static_cast<std::size_t>(rad + 1), -1);
+  for (int dy = 0; dy <= rad; ++dy) {
+    const double rem = min_dist_sq - static_cast<double>(dy * dy);
+    if (rem > 1e-9) {
+      dx_lim[static_cast<std::size_t>(dy)] =
+          static_cast<int>(std::ceil(std::sqrt(rem) - 1e-6)) - 1;
+    }
+  }
+
+  // Lazily compute 1D horizontal clearance to nearest obstacle per row (O(w) per touched row).
+  // hdist[r][c] = distance in cells to nearest non-free cell in row r (0 if non-free).
+  const int8_t* const data = grid.data.data();
+  std::vector<uint8_t> row_computed(static_cast<std::size_t>(h), 0);
+  std::vector<int16_t> hdist(static_cast<std::size_t>(h) * static_cast<std::size_t>(w), 0);
+
+  auto ensure_row = [&](int r) -> const int16_t* {
+    int16_t* dst = hdist.data() + static_cast<std::size_t>(r) * w;
+    if (row_computed[static_cast<std::size_t>(r)]) {
+      return dst;
+    }
+    const int8_t* src = data + static_cast<std::size_t>(r) * w;
+    int16_t d = 0;
+    for (int c = 0; c < w; ++c) {
+      d = IsFreeCell(src[c]) ? static_cast<int16_t>(std::min<int>(d + 1, 32766)) : int16_t{0};
+      dst[c] = d;
+    }
+    d = 0;
+    for (int c = w - 1; c >= 0; --c) {
+      d = IsFreeCell(src[c]) ? static_cast<int16_t>(std::min<int>(d + 1, 32766)) : int16_t{0};
+      if (d < dst[c]) {
+        dst[c] = d;
+      }
+    }
+    row_computed[static_cast<std::size_t>(r)] = 1;
+    return dst;
+  };
+
+  // Evaluate exact L2 clearance for a single scanline row r into safe_row[0..w-1].
+  std::vector<uint8_t> safe_row(static_cast<std::size_t>(w), 0);
+  auto eval_scanline = [&](int r) -> bool {
+    if (r < rad || r >= h - rad) {
+      return false;
+    }
+    const int16_t* center = ensure_row(r);
+    const int req0 = dx_lim[0] + 1;
+    int active_lo = w;
+    int active_hi = -1;
+    for (int c = rad; c < w - rad; ++c) {
+      if (center[c] >= req0) {
+        safe_row[static_cast<std::size_t>(c)] = 1;
+        if (c < active_lo) active_lo = c;
+        active_hi = c;
+      } else {
+        safe_row[static_cast<std::size_t>(c)] = 0;
+      }
+    }
+    if (active_hi < active_lo) {
+      return false;
+    }
+    for (int dy = 1; dy <= rad; ++dy) {
+      const int req = dx_lim[static_cast<std::size_t>(dy)] + 1;
+      if (req <= 0) continue;
+      const int16_t* up = ensure_row(r - dy);
+      const int16_t* dn = ensure_row(r + dy);
+      int next_lo = w;
+      int next_hi = -1;
+      for (int c = active_lo; c <= active_hi; ++c) {
+        if (safe_row[static_cast<std::size_t>(c)]) {
+          if (up[c] < req || dn[c] < req) {
+            safe_row[static_cast<std::size_t>(c)] = 0;
+          } else {
+            if (c < next_lo) next_lo = c;
+            next_hi = c;
+          }
+        }
+      }
+      if (next_hi < next_lo) {
+        return false;
+      }
+      active_lo = next_lo;
+      active_hi = next_hi;
+    }
+    return true;
+  };
+
+  // Find r_min and r_max by scanning inward from top and bottom (skips unknown margins instantly).
+  int r_min = -1;
+  for (int r = rad; r < h - rad; ++r) {
+    if (eval_scanline(r)) {
+      r_min = r;
+      break;
+    }
+  }
+  if (r_min < 0) {
+    return {};
+  }
+  int r_max = r_min;
+  for (int r = h - rad - 1; r > r_min; --r) {
+    if (eval_scanline(r)) {
+      r_max = r;
+      break;
+    }
   }
 
   const int row_step = std::max(1, static_cast<int>(std::lround(eff_spacing / res)));
@@ -80,10 +161,6 @@ std::vector<Waypoint> PlanFloorCoverage(
             oy + (static_cast<double>(r) + 0.5) * res};
   };
 
-  std::vector<Waypoint> waypoints;
-  int row_idx = 0;
-
-  // Sweep every scanline; always include r_max so the far edge is covered too.
   std::vector<int> scan_rows;
   for (int r = r_min; r <= r_max; r += row_step) {
     scan_rows.push_back(r);
@@ -92,17 +169,23 @@ std::vector<Waypoint> PlanFloorCoverage(
     scan_rows.push_back(r_max);
   }
 
+  std::vector<Waypoint> waypoints;
+  std::vector<std::pair<int, int>> segments;
+  int row_idx = 0;
+
   for (int r : scan_rows) {
-    const float* drow = dist_px.ptr<float>(r);
-    std::vector<std::pair<int, int>> segments;
-    int c = 0;
-    while (c < w) {
-      while (c < w && drow[c] < min_dist_px) ++c;
-      if (c >= w) break;
+    if (!eval_scanline(r)) {
+      continue;
+    }
+    segments.clear();
+    int c = rad;
+    const int c_end = w - rad;
+    while (c < c_end) {
+      while (c < c_end && !safe_row[static_cast<std::size_t>(c)]) ++c;
+      if (c >= c_end) break;
       const int c0 = c;
-      while (c < w && drow[c] >= min_dist_px) ++c;
-      const int c1 = c - 1;
-      segments.emplace_back(c0, c1);
+      while (c < c_end && safe_row[static_cast<std::size_t>(c)]) ++c;
+      segments.emplace_back(c0, c - 1);
     }
     if (segments.empty()) continue;
 
@@ -134,7 +217,6 @@ std::vector<Waypoint> PlanFloorCoverage(
     ++row_idx;
   }
 
-  // Start from whichever end of the sweep is closer to the robot's current pose.
   if (start_xy.has_value() && waypoints.size() >= 2) {
     const double d_front = Dist(waypoints.front(), start_xy->first, start_xy->second);
     const double d_back = Dist(waypoints.back(), start_xy->first, start_xy->second);
