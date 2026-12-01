@@ -122,9 +122,9 @@ public:
     rviz_rate_hz_ = this->declare_parameter<double>("rviz_publish_rate_hz", 60.0);
 
     cam_cfg_.eye_in_hand = this->declare_parameter<bool>("eye_in_hand", true);
-    cam_cfg_.width = this->declare_parameter<int>("image_width", 640);
-    cam_cfg_.height = this->declare_parameter<int>("image_height", 480);
-    cam_cfg_.hfov_rad = this->declare_parameter<double>("horizontal_fov_rad", 1.047);
+    cam_cfg_.width = this->declare_parameter<int>("image_width", 1920);
+    cam_cfg_.height = this->declare_parameter<int>("image_height", 1080);
+    cam_cfg_.hfov_rad = this->declare_parameter<double>("horizontal_fov_rad", 1.4338);
     const auto cw_xyz = this->declare_parameter<std::vector<double>>(
         "camera_wrist_xyz", {-0.045, 0.0, 0.030});
     const auto cw_rpy = this->declare_parameter<std::vector<double>>(

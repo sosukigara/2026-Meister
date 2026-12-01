@@ -25,12 +25,13 @@ auto_grasp_node:
     linear_acceleration_scaling: 0.95
     rviz_publish_rate_hz: 60.0
 
-    # Eye-in-hand camera intrinsics and wrist extrinsics (matches virtual_arm.urdf.xacro).
+    # Eye-in-hand camera intrinsics: EMEET SmartCam C960 (ASIN: B07M6Y7355).
+    # 1920x1080 @ 30 FPS, 90 deg diagonal FoV -> 82.15 deg (1.4338 rad) horizontal @ 16:9.
     eye_in_hand: true
-    image_width: 640
-    image_height: 480
+    image_width: 1920
+    image_height: 1080
     camera_rate_hz: 30
-    horizontal_fov_rad: 1.047
+    horizontal_fov_rad: 1.4338
     camera_wrist_xyz: [-0.045, 0.0, 0.030]
     camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
 
@@ -49,7 +50,7 @@ auto_grasp_node:
     # Stage-2 parallax-free overhead IBVS optical-center lock before vertical descent.
     visual_align_enabled: true
     align_tolerance_m: 0.00010
-    align_pixel_tolerance_px: 0.4
+    align_pixel_tolerance_px: 0.8
     ibvs_gain: 0.96
     max_align_iters: 6
     align_settle_sec: 0.04
@@ -67,7 +68,7 @@ auto_grasp_node:
     min_confidence: 0.35
     max_box_width_ratio: 0.55
     confirm_frames: 2
-    max_pixel_jump: 35.0
+    max_pixel_jump: 75.0
     cooldown_sec: 0.08
 
     # Gripper opening [m] (matches virtual_arm.srdf).
