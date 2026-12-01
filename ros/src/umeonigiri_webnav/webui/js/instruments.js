@@ -3,6 +3,7 @@
 
 function gauge(root, name) {
   const element = root.getElementById(`gauge-${name}`);
+  if (!element) return null;
   return {
     element,
     value: element.querySelector('[data-value]'),
@@ -21,8 +22,9 @@ export function createSignalStrip(root = document) {
 
   function set(name, { value, note, tone = 'idle' }) {
     const target = gauges[name];
-    target.value.textContent = value;
-    target.note.textContent = note;
+    if (!target) return;
+    if (target.value) target.value.textContent = value;
+    if (target.note) target.note.textContent = note;
     target.element.dataset.tone = tone;
   }
 
