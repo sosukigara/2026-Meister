@@ -14,7 +14,7 @@
   <xacro:arg name="arm_mount_x" default="0.26"/>
   <xacro:arg name="arm_mount_y" default="0.0"/>
   <xacro:arg name="arm_mount_z" default="-0.05"/>
-  <xacro:arg name="arm_camera_rate" default="15"/>
+  <xacro:arg name="arm_camera_rate" default="10"/>
   <xacro:arg name="arm_camera_width" default="640"/>
   <xacro:arg name="arm_camera_height" default="360"/>
   <xacro:arg name="arm_camera_hfov" default="1.4338"/>
@@ -452,7 +452,7 @@
         <topic>/arm_camera_image</topic>
         <update_rate>${cam_rate}</update_rate>
         <always_on>1</always_on>
-        <visualize>true</visualize>
+        <visualize>false</visualize>
         <camera>
           <horizontal_fov>${cam_hfov}</horizontal_fov>
           <image>
