@@ -1,0 +1,338 @@
+#include "umeonigiri_serial_bridge/foc_bridge_core.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+namespace umeonigiri_serial_bridge {
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kReopenIntervalS = 2.0;
+
+std::vector<std::shared_ptr<SerialIo>>& QuarantinedFocLinks() {
+  static auto* links = new std::vector<std::shared_ptr<SerialIo>>();
+  return *links;
+}
+
+std::mutex& FocQuarantineMutex() {
+  static auto* mutex = new std::mutex();
+  return *mutex;
+}
+
+}  // namespace
+
+double LinearMpsToMotorRps(double v_mps, double wheel_diameter_m, double gear_ratio,
+                           double max_motor_rps) {
+  if (wheel_diameter_m <= 0.0 || gear_ratio <= 0.0 || max_motor_rps <= 0.0) {
+    throw std::invalid_argument("wheel_diameter_m, gear_ratio, max_motor_rps must be positive");
+  }
+  const double wheel_circumference = kPi * wheel_diameter_m;
+  const double motor_rps = (v_mps / wheel_circumference) * gear_ratio;
+  return std::clamp(motor_rps, -max_motor_rps, max_motor_rps);
+}
+
+double MotorRpsToWheelRadPerSec(double motor_rps, double gear_ratio) noexcept {
+  if (gear_ratio <= 0.0) {
+    return 0.0;
+  }
+  return (motor_rps / gear_ratio) * (2.0 * kPi);
+}
+
+std::string FormatWheelVelocityCommands(double rps_m0, double rps_m1) {
+  char buf[96];
+  std::snprintf(buf, sizeof(buf), "M 0\nW %.3f\nM 1\nW %.3f\n", rps_m0, rps_m1);
+  return std::string(buf);
+}
+
+FocParsedLine ParseFocLine(const std::string& line) {
+  FocParsedLine out;
+  if (line.empty()) {
+    return out;
+  }
+  if (line.rfind("#FAULT", 0) == 0) {
+    out.is_fault = true;
+    out.fault_text = line;
+    return out;
+  }
+  if (line.rfind("#ROLE ", 0) == 0) {
+    out.role_name = line.substr(6);
+    while (!out.role_name.empty() &&
+           (out.role_name.back() == '\r' || out.role_name.back() == ' ')) {
+      out.role_name.pop_back();
+    }
+    return out;
+  }
+  if (line[0] == '#') {
+    return out;
+  }
+
+  // Telemetry CSV: t_s,ch,mech_rad,vel_rps,iq_a,mode[,id_a,vq_v,vd_v]
+  std::stringstream ss(line);
+  std::string tok;
+  std::vector<std::string> cols;
+  while (std::getline(ss, tok, ',')) {
+    cols.push_back(tok);
+  }
+  if (cols.size() < 6) {
+    return out;
+  }
+  try {
+    out.telemetry.t_s = std::stod(cols[0]);
+    out.telemetry.ch = std::stoi(cols[1]);
+    out.telemetry.mech_rad = std::stod(cols[2]);
+    out.telemetry.vel_rps = std::stod(cols[3]);
+    out.telemetry.iq_a = std::stod(cols[4]);
+    out.telemetry.mode = cols[5];
+    out.has_telemetry = true;
+  } catch (const std::exception&) {
+    out.has_telemetry = false;
+  }
+  return out;
+}
+
+FocBridgeCore::FocBridgeCore(FocBridgeParams params, LinkFactory factory, Clock clock)
+    : params_(std::move(params)),
+      factory_(std::move(factory)),
+      clock_(std::move(clock)),
+      last_cmd_time_s_(clock_()) {}
+
+std::shared_ptr<SerialIo> FocBridgeCore::EnsureLink(std::size_t board_idx, std::string* error) {
+  if (board_idx >= kFocBoardCount) {
+    return nullptr;
+  }
+  if (links_[board_idx]) {
+    return links_[board_idx];
+  }
+  const double now = clock_();
+  if (now < next_open_attempt_s_[board_idx]) {
+    return nullptr;
+  }
+  next_open_attempt_s_[board_idx] = now + kReopenIntervalS;
+  if (params_.boards[board_idx].port.empty()) {
+    if (error) {
+      *error = "empty serial port";
+    }
+    return nullptr;
+  }
+  try {
+    links_[board_idx] = factory_(params_.boards[board_idx].port, params_.baud);
+  } catch (const std::exception& e) {
+    if (error) {
+      *error = e.what();
+    }
+    return nullptr;
+  }
+  if (!links_[board_idx] && error) {
+    *error = "factory returned no link";
+  }
+  return links_[board_idx];
+}
+
+void FocBridgeCore::DropLink(std::size_t board_idx) {
+  if (board_idx >= kFocBoardCount || !links_[board_idx]) {
+    return;
+  }
+  std::shared_ptr<SerialIo> broken = std::move(links_[board_idx]);
+  std::lock_guard<std::mutex> lock(FocQuarantineMutex());
+  QuarantinedFocLinks().push_back(std::move(broken));
+}
+
+bool FocBridgeCore::WriteBoard(std::size_t board_idx, const std::string& text,
+                               std::string* error) {
+  auto link = EnsureLink(board_idx, error);
+  if (!link) {
+    return false;
+  }
+  try {
+    link->Write(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+    link->Flush();
+    return true;
+  } catch (const std::exception& e) {
+    if (error) {
+      *error = e.what();
+    }
+    DropLink(board_idx);
+    return false;
+  }
+}
+
+void FocBridgeCore::EmergencyStopAllLocked() {
+  armed_ = false;
+  target_motor_rps_.fill(0.0);
+  for (std::size_t i = 0; i < kFocBoardCount; ++i) {
+    if (links_[i]) {
+      try {
+        const char kStop[] = "S\n";
+        links_[i]->Write(reinterpret_cast<const uint8_t*>(kStop), sizeof(kStop) - 1);
+        links_[i]->Flush();
+      } catch (const std::exception&) {
+        DropLink(i);
+      }
+    }
+  }
+}
+
+void FocBridgeCore::OnCmdVel(double vx, double wz) {
+  const SixWheelCommand sw = TwistToSixWheelActuators(vx, wz, params_.kinematics);
+  std::array<double, 6> rps{};
+  for (std::size_t i = 0; i < 6; ++i) {
+    const double wheel_mps =
+        (static_cast<double>(sw.velocity_permille[i]) / 1000.0) *
+        params_.kinematics.max_linear_vel_mps;
+    double m_rps = LinearMpsToMotorRps(wheel_mps, params_.wheel_diameter_m,
+                                       params_.gear_ratio, params_.max_motor_rps);
+    const std::size_t board_idx = i / 2;
+    const bool inv = (i % 2 == 0) ? params_.boards[board_idx].invert_m0
+                                  : params_.boards[board_idx].invert_m1;
+    if (inv) {
+      m_rps = -m_rps;
+    }
+    rps[i] = m_rps;
+  }
+
+  std::lock_guard<std::mutex> lock(mtx_);
+  target_motor_rps_ = rps;
+  last_cmd_time_s_ = clock_();
+}
+
+bool FocBridgeCore::ArmAll(std::string* error) {
+  std::lock_guard<std::mutex> lock(mtx_);
+  faulted_ = false;
+  char cmd[96];
+  const double limit = std::clamp(params_.current_limit_a, 0.1, 5.0);
+  std::snprintf(cmd, sizeof(cmd), "S\nM 0\nL %.2f\nC\nM 1\nL %.2f\nC\n", limit, limit);
+  const std::string arm_seq(cmd);
+
+  for (std::size_t i = 0; i < kFocBoardCount; ++i) {
+    std::string err;
+    if (!WriteBoard(i, arm_seq, &err)) {
+      if (error) {
+        *error = std::string(FocRoleName(static_cast<FocBoardRole>(i))) + ": " + err;
+      }
+      EmergencyStopAllLocked();
+      return false;
+    }
+  }
+  armed_ = true;
+  last_cmd_time_s_ = clock_();
+  return true;
+}
+
+void FocBridgeCore::StopAll() {
+  std::lock_guard<std::mutex> lock(mtx_);
+  faulted_ = false;
+  EmergencyStopAllLocked();
+}
+
+void FocBridgeCore::StepControl(double now_s) {
+  std::lock_guard<std::mutex> lock(mtx_);
+  if (!armed_) {
+    return;
+  }
+  const bool timed_out = (now_s >= last_cmd_time_s_ + params_.cmd_timeout_s);
+  const std::array<double, 6> send_rps =
+      timed_out ? std::array<double, 6>{0, 0, 0, 0, 0, 0} : target_motor_rps_;
+
+  for (std::size_t i = 0; i < kFocBoardCount; ++i) {
+    const std::string cmd = FormatWheelVelocityCommands(send_rps[i * 2], send_rps[i * 2 + 1]);
+    if (!WriteBoard(i, cmd)) {
+      faulted_ = true;
+      EmergencyStopAllLocked();
+      return;
+    }
+  }
+}
+
+bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* fault_msg) {
+  if (board_idx >= kFocBoardCount) {
+    return false;
+  }
+  std::shared_ptr<SerialIo> link;
+  {
+    std::lock_guard<std::mutex> lock(mtx_);
+    link = EnsureLink(board_idx);
+  }
+  if (!link) {
+    return false;
+  }
+
+  uint8_t buf[256];
+  std::size_t n = 0;
+  try {
+    n = link->Read(buf, sizeof(buf), timeout_ms);
+  } catch (const std::exception& e) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    DropLink(board_idx);
+    if (armed_) {
+      faulted_ = true;
+      EmergencyStopAllLocked();
+      if (fault_msg) {
+        *fault_msg = std::string(FocRoleName(static_cast<FocBoardRole>(board_idx))) +
+                     " link dropped: " + e.what();
+      }
+    }
+    return false;
+  }
+  if (n == 0) {
+    return true;
+  }
+
+  std::lock_guard<std::mutex> lock(mtx_);
+  std::string& rx = rx_buffers_[board_idx];
+  rx.append(reinterpret_cast<const char*>(buf), n);
+  std::size_t pos = 0;
+  while ((pos = rx.find('\n')) != std::string::npos) {
+    std::string line = rx.substr(0, pos);
+    rx.erase(0, pos + 1);
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+    }
+    const FocParsedLine parsed = ParseFocLine(line);
+    if (parsed.is_fault) {
+      faulted_ = true;
+      EmergencyStopAllLocked();
+      if (fault_msg) {
+        *fault_msg = std::string(FocRoleName(static_cast<FocBoardRole>(board_idx))) +
+                     " fault: " + parsed.fault_text;
+      }
+    } else if (parsed.has_telemetry && (parsed.telemetry.ch == 0 || parsed.telemetry.ch == 1)) {
+      const std::size_t wheel_idx = board_idx * 2 + static_cast<std::size_t>(parsed.telemetry.ch);
+      const bool inv = (parsed.telemetry.ch == 0) ? params_.boards[board_idx].invert_m0
+                                                  : params_.boards[board_idx].invert_m1;
+      measured_motor_rps_[wheel_idx] =
+          inv ? -parsed.telemetry.vel_rps : parsed.telemetry.vel_rps;
+    }
+  }
+  return true;
+}
+
+bool FocBridgeCore::is_armed() const {
+  std::lock_guard<std::mutex> lock(mtx_);
+  return armed_;
+}
+
+bool FocBridgeCore::is_faulted() const {
+  std::lock_guard<std::mutex> lock(mtx_);
+  return faulted_;
+}
+
+std::array<double, 6> FocBridgeCore::target_motor_rps() const {
+  std::lock_guard<std::mutex> lock(mtx_);
+  return target_motor_rps_;
+}
+
+std::array<double, 6> FocBridgeCore::measured_wheel_rad_s() const {
+  std::lock_guard<std::mutex> lock(mtx_);
+  std::array<double, 6> out{};
+  for (std::size_t i = 0; i < 6; ++i) {
+    out[i] = MotorRpsToWheelRadPerSec(measured_motor_rps_[i], params_.gear_ratio);
+  }
+  return out;
+}
+
+}  // namespace umeonigiri_serial_bridge
