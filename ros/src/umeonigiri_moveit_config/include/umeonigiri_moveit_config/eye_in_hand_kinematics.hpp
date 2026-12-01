@@ -7,7 +7,7 @@
 #include <optional>
 #include <utility>
 
-#include "umeonigiri_moveit_config/arm_ik_4dof.hpp"
+#include "umeonigiri_moveit_config/arm_ik_3dof.hpp"
 
 namespace umeonigiri_grasp
 {
@@ -81,16 +81,15 @@ inline Mat3 rpy_to_mat3(double roll, double pitch, double yaw) noexcept
 }
 
 inline std::pair<Vec3, Mat3> wrist_pose_in_base(
-  const Joint4 & q, const ArmGeometry & geom = ArmGeometry()) noexcept
+  const Joint3 & q, const ArmGeometry & geom = ArmGeometry()) noexcept
 {
   const double q23 = q[1] + q[2];
-  const double q234 = q23 + q[3];
   const double c1 = std::cos(q[0]), s1 = std::sin(q[0]);
-  const double cp = std::cos(q234), sp = std::sin(q234);
-  const double r_w = geom.l1 * std::sin(q[1]) + geom.l2 * std::sin(q23);
-  const double z_w = geom.z0 + geom.l1 * std::cos(q[1]) + geom.l2 * std::cos(q23);
+  const double cp = std::cos(q23), sp = std::sin(q23);
+  const double r_w = geom.l1 * std::sin(q[1]);
+  const double z_w = geom.z0 + geom.l1 * std::cos(q[1]);
   const Vec3 pos{r_w * c1, r_w * s1, z_w};
-  // Direct analytic R_z(q0) * R_y(q234) without temporary 3x3 matrix multiply.
+  // Direct analytic R_z(q0) * R_y(q23) without temporary 3x3 matrix multiply.
   const Mat3 rot{{{c1 * cp, -s1, c1 * sp},
     {s1 * cp, c1, s1 * sp},
     {-sp, 0.0, cp}}};
@@ -99,7 +98,7 @@ inline std::pair<Vec3, Mat3> wrist_pose_in_base(
 
 // Returns (camera_pos_base, R_base_optical) matching ROS optical frame (+Z forward, +X right, +Y down).
 inline std::pair<Vec3, Mat3> eye_in_hand_camera_pose(
-  const Joint4 & q,
+  const Joint3 & q,
   const ArmGeometry & geom = ArmGeometry(),
   const EyeInHandMount & mount = EyeInHandMount()) noexcept
 {
@@ -149,26 +148,50 @@ inline std::optional<Vec3> pixel_to_base_3d(
   return Vec3{x, y, plane_z};
 }
 
-// Compute TCP hover XYZ so the eye-in-hand camera optical center sits directly
-// above target_xyz when the wrist points straight down (pitch = pi).
-// Handles both radial (xyz_wrist[0]) and lateral (xyz_wrist[1]) mount offsets.
+// Compute TCP hover XYZ so the eye-in-hand camera optical axis intersects target_xyz.
+// Accounts for both wrist-camera mount offset and the 3-DOF natural wrist pitch via
+// 3-step fixed-point refinement with solve_ik_3dof.
 inline Vec3 compute_camera_centered_hover_xyz(
   const Vec3 & target_xyz,
   double hover_height_m,
-  const ArmGeometry & /*geom*/ = ArmGeometry(),
+  const ArmGeometry & geom = ArmGeometry(),
   const EyeInHandMount & mount = EyeInHandMount()) noexcept
 {
   const double r_tgt = std::sqrt(target_xyz[0] * target_xyz[0] + target_xyz[1] * target_xyz[1]);
   const double inv_r = (r_tgt > 1e-9) ? (1.0 / r_tgt) : 0.0;
   const double ux = (r_tgt > 1e-9) ? (target_xyz[0] * inv_r) : 1.0;
   const double uy = (r_tgt > 1e-9) ? (target_xyz[1] * inv_r) : 0.0;
-  // At pitch = pi: wrist +X = -radial, wrist +Y = +tangential (-uy, ux).
-  // So cam_xy - tcp_xy = (-mount.x) * radial + (mount.y) * tangential.
   const double r_tcp = std::max(0.08, r_tgt + mount.xyz_wrist[0]);
-  const double tx = r_tcp * ux - mount.xyz_wrist[1] * (-uy);
-  const double ty = r_tcp * uy - mount.xyz_wrist[1] * ux;
-  const double z_tcp = target_xyz[2] + hover_height_m;
-  return Vec3{tx, ty, z_tcp};
+  Vec3 tcp{
+    r_tcp * ux - mount.xyz_wrist[1] * (-uy),
+    r_tcp * uy - mount.xyz_wrist[1] * ux,
+    target_xyz[2] + hover_height_m,
+  };
+
+  for (int iter = 0; iter < 3; ++iter) {
+    auto q = solve_ik_3dof(tcp, geom, true);
+    if (!q.has_value()) {
+      break;
+    }
+    const auto [cam_pos, r_opt] = eye_in_hand_camera_pose(*q, geom, mount);
+    if (r_opt[2][2] >= -0.5) {
+      break;
+    }
+    const double t = (target_xyz[2] - cam_pos[2]) / r_opt[2][2];
+    if (t <= 0.02 || t > 2.0) {
+      break;
+    }
+    const double hit_x = cam_pos[0] + t * r_opt[0][2];
+    const double hit_y = cam_pos[1] + t * r_opt[1][2];
+    const double err_x = target_xyz[0] - hit_x;
+    const double err_y = target_xyz[1] - hit_y;
+    if (std::hypot(err_x, err_y) < 1e-4) {
+      break;
+    }
+    tcp[0] += err_x;
+    tcp[1] += err_y;
+  }
+  return tcp;
 }
 
 struct OverheadIbvsResult
@@ -180,10 +203,7 @@ struct OverheadIbvsResult
   bool valid = false;
 };
 
-// Parallax-free overhead Image-Based Visual Servoing (IBVS) step.
-// When the camera optical axis points straight down (pitch = pi), driving the visual
-// landmark to the optical center (cx, cy) makes the final XY estimate invariant to
-// unknown object height (plane_z error -> 0 mm XY error at convergence).
+// Overhead Image-Based Visual Servoing (IBVS) step.
 inline OverheadIbvsResult compute_overhead_ibvs_step(
   double u,
   double v,
@@ -200,20 +220,21 @@ inline OverheadIbvsResult compute_overhead_ibvs_step(
   out.pixel_err = std::hypot(du, dv);
 
   const double h = cam_pos[2] - est_plane_z;
-  if (h <= 0.02 || r_base_opt[2][2] > -0.85) {
+  if (h <= 0.02 || r_base_opt[2][2] > -0.80) {
     return out;
   }
 
-  // Exact ray intersection with est_plane_z gives the full offset from camera nadir.
   auto hit = pixel_to_base_3d(u, v, est_plane_z, cam_pos, r_base_opt, intr, 0.03, 0.65);
-  if (!hit.has_value()) {
+  auto center_hit = pixel_to_base_3d(
+      intr.cx(), intr.cy(), est_plane_z, cam_pos, r_base_opt, intr, 0.03, 0.65);
+  if (!hit.has_value() || !center_hit.has_value()) {
     return out;
   }
-  const double raw_dx = (*hit)[0] - cam_pos[0];
-  const double raw_dy = (*hit)[1] - cam_pos[1];
+  const double raw_dx = (*hit)[0] - (*center_hit)[0];
+  const double raw_dy = (*hit)[1] - (*center_hit)[1];
   const double full_err = std::hypot(raw_dx, raw_dy);
   out.metric_err_m = full_err;
-  out.raw_target_xy_est = Vec3{cam_pos[0] + raw_dx, cam_pos[1] + raw_dy, est_plane_z};
+  out.raw_target_xy_est = Vec3{(*hit)[0], (*hit)[1], est_plane_z};
 
   const double damped_gain = std::clamp(gain, 0.1, 1.0);
   double dx = raw_dx * damped_gain;
@@ -224,13 +245,11 @@ inline OverheadIbvsResult compute_overhead_ibvs_step(
     dx *= s;
     dy *= s;
   }
-  out.target_xy_est = Vec3{cam_pos[0] + dx, cam_pos[1] + dy, est_plane_z};
+  out.target_xy_est = Vec3{(*center_hit)[0] + dx, (*center_hit)[1] + dy, est_plane_z};
   out.valid = true;
   return out;
 }
 
-// Estimate visible top-surface height Z by intersecting a prior tilted scan ray with the
-// vertical line through the IBVS-locked ground-plane XY coordinate.
 inline std::optional<double> estimate_height_from_oblique_ray(
   double u_oblique,
   double v_oblique,
@@ -245,7 +264,6 @@ inline std::optional<double> estimate_height_from_oblique_ray(
   const Vec3 ray_opt{(u_oblique - intr.cx()) * inv_f, (v_oblique - intr.cy()) * inv_f, 1.0};
   const Vec3 ray_base = mat3_vec(r_base_opt_oblique, ray_opt);
   const double horiz_sq = ray_base[0] * ray_base[0] + ray_base[1] * ray_base[1];
-  // Need sufficient oblique parallax angle to resolve Z cleanly.
   if (horiz_sq < 0.04 || ray_base[2] >= -1e-4) {
     return std::nullopt;
   }
@@ -255,7 +273,6 @@ inline std::optional<double> estimate_height_from_oblique_ray(
   if (t <= 0.05 || t > 2.0) {
     return std::nullopt;
   }
-  // Reject if the oblique ray misses the locked XY column laterally by > 25 mm.
   const double miss_x = cam_pos_oblique[0] + t * ray_base[0] - locked_xy[0];
   const double miss_y = cam_pos_oblique[1] + t * ray_base[1] - locked_xy[1];
   if (std::hypot(miss_x, miss_y) > 0.025) {
@@ -268,8 +285,6 @@ inline std::optional<double> estimate_height_from_oblique_ray(
   return std::clamp(z_est, min_z, max_z);
 }
 
-// Convert estimated object top-surface height (table at z=0) into a collision-free grasp TCP Z:
-// targets the vertical midpoint (0.5 * z_top) while keeping wrist housing above the object top.
 inline double compute_safe_grasp_z_from_top(
   double z_top_m,
   double wrist_clearance_m = 0.036,

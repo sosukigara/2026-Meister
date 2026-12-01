@@ -37,7 +37,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt install -y \
 
 | File | Role |
 |---|---|
-| `ros/src/umeonigiri_description/urdf/virtual_arm.urdf.xacro` | 4-DOF arm + 1-DOF gripper virtual arm; includes `ros2_control` mock hardware |
+| `ros/src/umeonigiri_description/urdf/virtual_arm.urdf.xacro` | 3-DOF arm (yaw, shoulder, wrist) + 1-DOF gripper virtual arm; includes `ros2_control` mock hardware |
 | `ros/src/umeonigiri_moveit_config/config/virtual_arm.srdf` | `virtual_arm` / `gripper` groups, `home` / `target` states |
 | `.../config/kinematics.yaml` | KDL IK |
 | `.../config/joint_limits.yaml` | Velocity/acceleration limits (URDF is the single source of truth for position limits, R2) |
@@ -79,8 +79,8 @@ To ensure only the **URDF file** needs changing when migrating to physical hardw
 
 | Kind | Names |
 |---|---|
-| Joints | `virtual_joint1`–`virtual_joint4`, `virtual_gripper_joint` |
-| Links | `virtual_arm_base_link`, `virtual_arm_shoulder_link`, `virtual_arm_upper_link`, `virtual_arm_forearm_link`, `virtual_arm_wrist_link`, `virtual_arm_tcp_link` |
+| Joints | `virtual_joint1`–`virtual_joint3`, `virtual_gripper_joint` |
+| Links | `virtual_arm_base_link`, `virtual_arm_shoulder_link`, `virtual_arm_upper_link`, `virtual_arm_wrist_link`, `virtual_arm_tcp_link` |
 | Groups | `virtual_arm` (base → wrist chain), `gripper` (gripper joint + tcp link) |
 | Root link | `virtual_arm_base_link` (child of the SRDF fixed `virtual_joint`) |
 

@@ -68,11 +68,6 @@ Visualization Manager:
         Show Axes: false
         Show Trail: false
         Value: true
-      virtual_arm_forearm_link:
-        Alpha: 1
-        Show Axes: false
-        Show Trail: false
-        Value: true
       virtual_arm_shoulder_link:
         Alpha: 1
         Show Axes: false
@@ -128,11 +123,6 @@ Visualization Manager:
         Expand Tree: false
         Link Tree Style: Links in Alphabetic Order
         virtual_arm_base_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_forearm_link:
           Alpha: 1
           Show Axes: false
           Show Trail: false
@@ -193,11 +183,6 @@ Visualization Manager:
         Expand Tree: false
         Link Tree Style: Links in Alphabetic Order
         virtual_arm_base_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_forearm_link:
           Alpha: 1
           Show Axes: false
           Show Trail: false
@@ -269,11 +254,6 @@ Visualization Manager:
         Expand Tree: false
         Link Tree Style: Links in Alphabetic Order
         virtual_arm_base_link:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        virtual_arm_forearm_link:
           Alpha: 1
           Show Axes: false
           Show Trail: false

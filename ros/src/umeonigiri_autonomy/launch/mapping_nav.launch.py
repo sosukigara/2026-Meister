@@ -88,7 +88,7 @@ def generate_launch_description():
         description='センサの重さ。full=640点/10Hz、lite=360点/5Hz (ソフトウェア描画向け)')
     declare_arm_arg = DeclareLaunchArgument(
         'with_arm', default_value='true',
-        description='手先カメラ付き4-DOFアーム＋自動把持スタックを統合起動するか')
+        description='手先カメラ付き3-DOFアーム＋自動把持スタックを統合起動するか')
 
     robot_state_publisher = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_nav, 'launch', 'robot_state_publisher.launch.py')),

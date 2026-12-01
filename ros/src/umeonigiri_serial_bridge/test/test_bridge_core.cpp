@@ -123,7 +123,7 @@ TEST(BridgeCore, CmdVelWritesSteeringThenVelocity) {
 
 TEST(BridgeCore, ArmMessageWritesOneArmFrame) {
   Harness h;
-  ASSERT_TRUE(h.core->OnArmJoint({0, 900, 1800, 450}));
+  ASSERT_TRUE(h.core->OnArmJoint({0, 900, 1800}));
   EXPECT_EQ(h.WrittenTypes(), (std::vector<proto::TypeId>{proto::kCmdArmAngle}));
 
   msb::StreamFrameParser parser;
@@ -133,7 +133,7 @@ TEST(BridgeCore, ArmMessageWritesOneArmFrame) {
   EXPECT_EQ(proto::FrameGetInt16(frames[0], 0), 0);
   EXPECT_EQ(proto::FrameGetInt16(frames[0], 2), 900);
   EXPECT_EQ(proto::FrameGetInt16(frames[0], 4), 1800);
-  EXPECT_EQ(proto::FrameGetInt16(frames[0], 6), 450);
+  
 }
 
 TEST(BridgeCore, GripperMessageWritesOneGripperFrame) {
@@ -144,19 +144,19 @@ TEST(BridgeCore, GripperMessageWritesOneGripperFrame) {
 
 TEST(BridgeCore, OutOfRangeJointIsClampedNotWrapped) {
   Harness h;
-  ASSERT_TRUE(h.core->OnArmJoint({-100, 900, 1800, 2500}));
+  ASSERT_TRUE(h.core->OnArmJoint({-100, 900, 2500}));
   msb::StreamFrameParser parser;
   std::vector<proto::Frame> frames;
   parser.Feed(h.esp.written().data(), h.esp.written().size(), &frames);
   ASSERT_EQ(frames.size(), 1u);
   EXPECT_EQ(proto::FrameGetInt16(frames[0], 0), 0);
-  EXPECT_EQ(proto::FrameGetInt16(frames[0], 6), 1800);
+  EXPECT_EQ(proto::FrameGetInt16(frames[0], 4), 1800);
 }
 
 TEST(BridgeCore, WrongJointCountIsIgnored) {
   Harness h;
-  EXPECT_FALSE(h.core->OnArmJoint({0, 900, 1800}));
-  EXPECT_FALSE(h.core->OnArmJoint({0, 900, 1800, 450, 500}));
+  EXPECT_FALSE(h.core->OnArmJoint({0, 900}));
+  EXPECT_FALSE(h.core->OnArmJoint({0, 900, 1800, 450}));
   EXPECT_TRUE(h.esp.written().empty());
 }
 
@@ -187,7 +187,7 @@ TEST(BridgeCore, CmdVelResetsWatchdog) {
 TEST(BridgeCore, ArmTimeoutHoldsLastTarget) {
   Harness h;
   h.core->OnCmdVel(0.5, 0.0);
-  ASSERT_TRUE(h.core->OnArmJoint({0, 900, 1800, 450}));
+  ASSERT_TRUE(h.core->OnArmJoint({0, 900, 1800}));
   const auto before = h.esp.written().size();
 
   // Keep cmd_vel fresh so only arm times out (avoids mixing stop frames).
@@ -207,7 +207,7 @@ TEST(BridgeCore, ArmCommandClearsIdleWarning) {
   h.clock.Advance(0.6);
   EXPECT_TRUE(h.core->OnWatchdog(h.clock.now()).arm_idle_started);
 
-  ASSERT_TRUE(h.core->OnArmJoint({0, 900, 1800, 450}));
+  ASSERT_TRUE(h.core->OnArmJoint({0, 900, 1800}));
   h.clock.Advance(0.6);
   EXPECT_TRUE(h.core->OnWatchdog(h.clock.now()).arm_idle_started);
 }
