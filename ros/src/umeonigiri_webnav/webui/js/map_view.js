@@ -4,46 +4,58 @@
 import { meters } from './format.js';
 
 const DRAG_THRESHOLD_PX = 6;
-const TRAIL_MAX_POINTS = 300;
+const TRAIL_MAX_POINTS = 450;
 const TRAIL_MIN_SPACING = 0.05; // meters
 const ZOOM_MIN = 0.15;
-const ZOOM_MAX = 14;
-const MARKER_RADIUS = 8;
-const KEY_PAN_STEP = 40;
-const SCALE_CHOICES = [0.5, 1, 2, 5, 10, 20, 50];
+const ZOOM_MAX = 16;
+const MARKER_RADIUS = 9;
+const MARKER_HIT_RADIUS = 14;
+const KEY_PAN_STEP = 44;
+const SCALE_CHOICES = [0.25, 0.5, 1, 2, 5, 10, 20, 50];
 
-export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCursor }) {
+export function createMapView({
+  canvas,
+  stage,
+  onPlace,
+  onPose,
+  onSelectWaypoint,
+  onNotice,
+  onCursor,
+  onZoom,
+  onFollowChange,
+}) {
   const ctx = canvas.getContext('2d');
   const rootStyle = getComputedStyle(document.documentElement);
   const token = (name) => rootStyle.getPropertyValue(name).trim();
   const palette = {
-    accent: token('--accent'),
-    accentStrong: token('--accent-strong'),
-    cyan: token('--cyan'),
-    ink: token('--ink'),
-    surface: token('--surface'),
-    bg: token('--bg'),
+    accent: token('--accent') || '#e0a83f',
+    accentStrong: token('--accent-strong') || '#eebc62',
+    cyan: token('--cyan') || '#6fd0de',
+    green: token('--green') || '#57c08a',
+    red: token('--red') || '#e2685c',
+    ink: token('--ink') || '#e9edf2',
+    surface: token('--surface') || '#0e1218',
+    bg: token('--bg') || '#0a0d11',
   };
   const monoFont = token('--font-mono') || 'monospace';
   const labelFont = (size) => `500 ${size}px ${monoFont}`;
 
   let meta = null; // {resolution, origin:{x,y}, width, height}
   let image = null;
-  let metaKey = null;
+  let fitScale = 1;
   let view = { scale: 1, x: 0, y: 0 };
   let waypoints = [];
   let robot = null;
   let trail = [];
   let hovered = null;
   let panMode = false;
+  let followRobot = false;
+  let showGrid = true;
   let activeWaypoint = null;
   let drag = null;
   let dpr = 1;
-  // Preserve user pan/zoom across resize and map updates.
   let userAdjusted = false;
-  // Cached via ResizeObserver to avoid forced layout in draw().
   let size = { width: 1, height: 1 };
-  // Coalesce redraws to one per animation frame.
   let frame = 0;
 
   const worldToMapPixels = (x, y) => ({
@@ -60,6 +72,25 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
     const pixels = worldToMapPixels(x, y);
     return { x: pixels.x * view.scale + view.x, y: pixels.y * view.scale + view.y };
   };
+
+  function emitZoom() {
+    if (!onZoom || fitScale <= 0) return;
+    onZoom((view.scale / fitScale) * 100);
+  }
+
+  function setFollowInternal(next, notify = false) {
+    const flag = Boolean(next);
+    if (flag === followRobot) return;
+    followRobot = flag;
+    if (notify) onFollowChange?.(followRobot);
+  }
+
+  function centerOnRobot() {
+    if (!meta || !robot) return;
+    const mp = worldToMapPixels(robot.x, robot.y);
+    view.x = size.width * 0.5 - mp.x * view.scale;
+    view.y = size.height * 0.5 - mp.y * view.scale;
+  }
 
   function requestDraw() {
     if (frame !== 0) return;
@@ -83,6 +114,15 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
     );
   }
 
+  function hitTestWaypoint(sx, sy) {
+    if (!meta || waypoints.length === 0) return null;
+    for (let i = waypoints.length - 1; i >= 0; i -= 1) {
+      const p = mapToScreen(waypoints[i].x, waypoints[i].y);
+      if (Math.hypot(sx - p.x, sy - p.y) <= MARKER_HIT_RADIUS) return i;
+    }
+    return null;
+  }
+
   function emitCursor(screenX, screenY, yaw) {
     if (!onCursor) return;
     if (!meta) {
@@ -91,7 +131,8 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
     }
     const mapPoint = toMapPixels(screenX, screenY);
     const world = mapPixelsToWorld(mapPoint.x, mapPoint.y);
-    onCursor({ x: world.x, y: world.y, yaw, outside: !insideMap(mapPoint) });
+    const robotDistance = robot ? Math.hypot(world.x - robot.x, world.y - robot.y) : null;
+    onCursor({ x: world.x, y: world.y, yaw, robotDistance, outside: !insideMap(mapPoint) });
   }
 
   function resize() {
@@ -100,24 +141,33 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
     dpr = window.devicePixelRatio || 1;
     const width = Math.round(size.width * dpr);
     const height = Math.round(size.height * dpr);
-    // Avoid reassigning unchanged dimensions, which clears the canvas.
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
     }
-    if (!userAdjusted && meta) fit();
-    else requestDraw();
+    if (meta) {
+      fitScale = Math.min(size.width / meta.width, size.height / meta.height) * 0.92;
+      if (!userAdjusted) {
+        fit();
+        return;
+      }
+      if (followRobot && robot) centerOnRobot();
+      emitZoom();
+    }
+    requestDraw();
   }
 
   function fit() {
     if (!meta) return;
-    const scale = Math.min(size.width / meta.width, size.height / meta.height) * 0.94;
+    fitScale = Math.min(size.width / meta.width, size.height / meta.height) * 0.92;
     view = {
-      scale,
-      x: (size.width - meta.width * scale) / 2,
-      y: (size.height - meta.height * scale) / 2,
+      scale: fitScale,
+      x: (size.width - meta.width * fitScale) / 2,
+      y: (size.height - meta.height * fitScale) / 2,
     };
     userAdjusted = false;
+    setFollowInternal(false, true);
+    emitZoom();
     requestDraw();
   }
 
@@ -131,51 +181,136 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
     view.x = center.x - before.x * view.scale;
     view.y = center.y - before.y * view.scale;
     userAdjusted = true;
+    if (followRobot && robot) centerOnRobot();
+    emitZoom();
     requestDraw();
+  }
+
+  function drawGrid() {
+    if (!showGrid || !meta) return;
+    const pxPerMeter = view.scale / meta.resolution;
+    if (pxPerMeter < 8) return;
+    const step = pxPerMeter < 20 ? 5 : pxPerMeter < 42 ? 2 : 1;
+
+    const topLeft = mapPixelsToWorld(toMapPixels(0, 0).x, toMapPixels(0, 0).y);
+    const botRight = mapPixelsToWorld(
+      toMapPixels(size.width, size.height).x,
+      toMapPixels(size.width, size.height).y,
+    );
+    const minX = Math.floor(Math.min(topLeft.x, botRight.x) / step) * step;
+    const maxX = Math.ceil(Math.max(topLeft.x, botRight.x) / step) * step;
+    const minY = Math.floor(Math.min(topLeft.y, botRight.y) / step) * step;
+    const maxY = Math.ceil(Math.max(topLeft.y, botRight.y) / step) * step;
+
+    ctx.save();
+    ctx.strokeStyle = palette.ink;
+    ctx.globalAlpha = 0.065;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = minX; x <= maxX; x += step) {
+      const sx = Math.round(mapToScreen(x, 0).x) + 0.5;
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, size.height);
+    }
+    for (let y = minY; y <= maxY; y += step) {
+      const sy = Math.round(mapToScreen(0, y).y) + 0.5;
+      ctx.moveTo(0, sy);
+      ctx.lineTo(size.width, sy);
+    }
+    ctx.stroke();
+
+    // Subtle world origin (0, 0) axis crosshair.
+    const o = mapToScreen(0, 0);
+    if (o.x >= -20 && o.x <= size.width + 20 && o.y >= -20 && o.y <= size.height + 20) {
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(o.x, o.y);
+      ctx.lineTo(o.x + 16, o.y);
+      ctx.strokeStyle = palette.red;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(o.x, o.y);
+      ctx.lineTo(o.x, o.y - 16);
+      ctx.strokeStyle = palette.green;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   function drawTrail() {
     if (trail.length < 2) return;
     ctx.save();
-    ctx.beginPath();
-    trail.forEach((point, index) => {
-      const p = mapToScreen(point.x, point.y);
-      if (index === 0) ctx.moveTo(p.x, p.y);
-      else ctx.lineTo(p.x, p.y);
-    });
-    ctx.strokeStyle = palette.cyan;
-    ctx.globalAlpha = 0.38;
-    ctx.lineWidth = 1.5;
-    ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    ctx.stroke();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 1.75;
+    const n = trail.length;
+    for (let i = 1; i < n; i += 1) {
+      const a = mapToScreen(trail[i - 1].x, trail[i - 1].y);
+      const b = mapToScreen(trail[i].x, trail[i].y);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = palette.cyan;
+      ctx.globalAlpha = 0.12 + 0.44 * (i / n);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
   function drawTour() {
     if (waypoints.length === 0) return;
     ctx.save();
-    ctx.beginPath();
-    waypoints.forEach((point, index) => {
-      const p = mapToScreen(point.x, point.y);
-      if (index === 0) ctx.moveTo(p.x, p.y);
-      else ctx.lineTo(p.x, p.y);
-    });
-    ctx.setLineDash([5, 4]);
-    ctx.strokeStyle = palette.accent;
-    ctx.globalAlpha = 0.72;
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    // Dashed approach line from robot to active (or first) waypoint.
+    if (robot) {
+      const targetIdx = activeWaypoint !== null ? activeWaypoint : 0;
+      const target = waypoints[targetIdx];
+      if (target) {
+        const rp = mapToScreen(robot.x, robot.y);
+        const tp = mapToScreen(target.x, target.y);
+        ctx.beginPath();
+        ctx.moveTo(rp.x, rp.y);
+        ctx.lineTo(tp.x, tp.y);
+        ctx.setLineDash([3, 5]);
+        ctx.strokeStyle = palette.cyan;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+      }
+    }
+
+    if (waypoints.length >= 2) {
+      ctx.beginPath();
+      waypoints.forEach((point, index) => {
+        const p = mapToScreen(point.x, point.y);
+        if (index === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = palette.accent;
+      ctx.globalAlpha = 0.78;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
   function drawArrow(from, to, color, width = 2) {
+    const angle = Math.atan2(to.y - from.y, to.x - from.x);
+    const head = 6;
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(from.x, from.y);
     ctx.lineTo(to.x, to.y);
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(to.x, to.y);
+    ctx.lineTo(to.x - head * Math.cos(angle - 0.45), to.y - head * Math.sin(angle - 0.45));
+    ctx.moveTo(to.x, to.y);
+    ctx.lineTo(to.x - head * Math.cos(angle + 0.45), to.y - head * Math.sin(angle + 0.45));
     ctx.stroke();
     ctx.restore();
   }
@@ -186,16 +321,23 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
       const length = 22;
       const highlighted = hovered === index;
       const current = activeWaypoint === index;
+      const done = activeWaypoint !== null && index < activeWaypoint;
+      const color = done
+        ? palette.green
+        : highlighted || current
+          ? palette.accentStrong
+          : palette.accent;
+
       drawArrow(
         p,
         { x: p.x + Math.cos(point.yaw) * length, y: p.y - Math.sin(point.yaw) * length },
-        highlighted || current ? palette.accentStrong : palette.accent,
+        color,
         highlighted || current ? 2 : 1.5,
       );
       ctx.save();
       if (current) {
         ctx.beginPath();
-        ctx.arc(p.x, p.y, MARKER_RADIUS + 4, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, MARKER_RADIUS + 5, 0, Math.PI * 2);
         ctx.strokeStyle = palette.accent;
         ctx.globalAlpha = 0.45;
         ctx.lineWidth = 1.5;
@@ -207,8 +349,8 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
       ctx.fillStyle = highlighted || current ? palette.accent : palette.surface;
       ctx.fill();
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = highlighted || current ? palette.accentStrong : palette.accent;
-      ctx.globalAlpha = highlighted || current ? 1 : 0.8;
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = highlighted || current ? 1 : 0.88;
       ctx.stroke();
       ctx.globalAlpha = 1;
       ctx.fillStyle = highlighted || current ? palette.bg : palette.ink;
@@ -235,16 +377,33 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
   function drawRobot() {
     if (!robot) return;
     const p = mapToScreen(robot.x, robot.y);
-    const length = 26;
-    drawArrow(
-      p,
-      { x: p.x + Math.cos(robot.yaw) * length, y: p.y - Math.sin(robot.yaw) * length },
-      palette.cyan,
-      2,
-    );
+    const pxPerMeter = view.scale / meta.resolution;
+    const bodyL = Math.max(14, 0.48 * pxPerMeter);
+    const bodyW = Math.max(10, 0.42 * pxPerMeter);
+
     ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(-robot.yaw);
+
+    // Subtle chassis footprint outline at true scale (minimum visible size).
     ctx.beginPath();
-    ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+    ctx.rect(-bodyL * 0.5, -bodyW * 0.5, bodyL, bodyW);
+    ctx.fillStyle = palette.cyan;
+    ctx.globalAlpha = 0.14;
+    ctx.fill();
+    ctx.globalAlpha = 0.72;
+    ctx.strokeStyle = palette.cyan;
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+
+    // Forward chevron / heading pointer.
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.moveTo(bodyL * 0.5 + 8, 0);
+    ctx.lineTo(-4, -5);
+    ctx.lineTo(-1, 0);
+    ctx.lineTo(-4, 5);
+    ctx.closePath();
     ctx.fillStyle = palette.cyan;
     ctx.fill();
     ctx.strokeStyle = palette.bg;
@@ -255,11 +414,11 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
 
   function drawScaleBar() {
     if (!meta) return;
-    const target = 120 / view.scale * meta.resolution;
+    const target = (120 / view.scale) * meta.resolution;
     const distance = SCALE_CHOICES.find((value) => value >= target) ?? SCALE_CHOICES.at(-1);
     const width = (distance / meta.resolution) * view.scale;
     const x = size.width - 16 - width;
-    const y = size.height - 18;
+    const y = size.height - 16;
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(x, y);
@@ -273,8 +432,8 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
     ctx.lineWidth = 3;
     ctx.stroke();
     ctx.strokeStyle = palette.ink;
-    ctx.globalAlpha = 0.72;
-    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.78;
+    ctx.lineWidth = 1.25;
     ctx.stroke();
     const label = `${meters(distance, distance < 1 ? 1 : 0)} m`;
     ctx.font = labelFont(11);
@@ -285,7 +444,7 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
     ctx.lineWidth = 3;
     ctx.strokeText(label, x + width, y - 6);
     ctx.fillStyle = palette.ink;
-    ctx.globalAlpha = 0.72;
+    ctx.globalAlpha = 0.82;
     ctx.fillText(label, x + width, y - 6);
     ctx.restore();
   }
@@ -299,6 +458,7 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(image, origin.x, origin.y, meta.width * view.scale, meta.height * view.scale);
     ctx.restore();
+    drawGrid();
     drawTour();
     drawTrail();
     drawWaypoints();
@@ -308,7 +468,6 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
   }
 
   canvas.addEventListener('pointerdown', (event) => {
-    // Let browser handle focus so mouse clicks don't trigger :focus-visible.
     if (panMode || event.button === 1 || event.button === 2 || event.altKey) {
       drag = { mode: 'pan', clientX: event.clientX, clientY: event.clientY, x: view.x, y: view.y };
       canvas.setPointerCapture(event.pointerId);
@@ -317,10 +476,10 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
     }
     if (event.button !== 0) return;
     const point = screenPoint(event);
-    // Latch shiftKey on pointerdown.
     drag = {
       mode: 'place',
       shiftKey: event.shiftKey,
+      hitWaypoint: event.shiftKey ? null : hitTestWaypoint(point.x, point.y),
       startX: point.x,
       startY: point.y,
       currentX: point.x,
@@ -332,6 +491,12 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
   canvas.addEventListener('pointermove', (event) => {
     const point = screenPoint(event);
     if (!drag) {
+      const hit = hitTestWaypoint(point.x, point.y);
+      if (hit !== hovered) {
+        hovered = hit;
+        canvas.classList.toggle('is-over-wp', hit !== null);
+        requestDraw();
+      }
       emitCursor(point.x, point.y);
       return;
     }
@@ -339,6 +504,7 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
       view.x = drag.x + (event.clientX - drag.clientX);
       view.y = drag.y + (event.clientY - drag.clientY);
       userAdjusted = true;
+      setFollowInternal(false, true);
       emitCursor(point.x, point.y);
       requestDraw();
       return;
@@ -372,6 +538,12 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
     const dx = finished.currentX - finished.startX;
     const dy = finished.currentY - finished.startY;
     const distance = Math.hypot(dx, dy);
+    // Short click directly on an existing waypoint opens its editor.
+    if (distance < DRAG_THRESHOLD_PX && finished.hitWaypoint !== null && onSelectWaypoint) {
+      onSelectWaypoint(finished.hitWaypoint);
+      requestDraw();
+      return;
+    }
     const yaw = distance < DRAG_THRESHOLD_PX ? 0 : Math.atan2(-dy, dx);
     const mapPoint = toMapPixels(finished.startX, finished.startY);
     if (!insideMap(mapPoint)) {
@@ -391,7 +563,14 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
   canvas.addEventListener('pointerleave', () => {
-    if (!drag) onCursor?.(null);
+    if (!drag) {
+      if (hovered !== null) {
+        hovered = null;
+        canvas.classList.remove('is-over-wp');
+        requestDraw();
+      }
+      onCursor?.(null);
+    }
   });
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
@@ -419,6 +598,7 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
     view.x += dx;
     view.y += dy;
     userAdjusted = true;
+    setFollowInternal(false, true);
     requestDraw();
     event.preventDefault();
   });
@@ -445,18 +625,37 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
     fit,
     zoomBy: (factor) => zoomAt(factor),
     setMapMeta(next) {
+      const prev = meta;
       meta = next;
-      const key = `${next.width}x${next.height}@${next.resolution},${next.origin.x},${next.origin.y}`;
-      if (key !== metaKey) {
-        metaKey = key;
+      fitScale = Math.min(size.width / meta.width, size.height / meta.height) * 0.92;
+      if (!prev) {
+        fit();
+        return;
+      }
+      // When SLAM expands the OccupancyGrid, compensate view pan in world coordinates
+      // so the camera stays rock-steady and the robot trail is NOT wiped.
+      if (prev.resolution !== next.resolution) {
         trail = [];
         fit();
-      } else {
-        requestDraw();
+        return;
       }
+      if (!userAdjusted) {
+        fit();
+        return;
+      }
+      const dxPx = (next.origin.x - prev.origin.x) / next.resolution;
+      const dyPx =
+        (next.height - prev.height) - (next.origin.y - prev.origin.y) / next.resolution;
+      view.x += dxPx * view.scale;
+      view.y -= dyPx * view.scale;
+      if (followRobot && robot) centerOnRobot();
+      emitZoom();
+      requestDraw();
     },
     setImage(next) {
-      // Do not call fit() here; periodic reloads would reset user pan/zoom.
+      if (image && image !== next && typeof image.close === 'function') {
+        image.close();
+      }
       image = next;
       requestDraw();
     },
@@ -472,6 +671,7 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
         trail.push({ x: robot.x, y: robot.y });
         if (trail.length > TRAIL_MAX_POINTS) trail.shift();
       }
+      if (followRobot && meta) centerOnRobot();
       requestDraw();
     },
     clearTrail() {
@@ -492,6 +692,19 @@ export function createMapView({ canvas, stage, onPlace, onPose, onNotice, onCurs
     setPanMode(on) {
       panMode = Boolean(on);
       canvas.classList.toggle('is-pan-mode', panMode);
+    },
+    setFollowRobot(on) {
+      const next = Boolean(on);
+      setFollowInternal(next, false);
+      if (next && meta && robot) {
+        userAdjusted = true;
+        centerOnRobot();
+      }
+      requestDraw();
+    },
+    setShowGrid(on) {
+      showGrid = Boolean(on);
+      requestDraw();
     },
     getRobot: () => (robot ? { ...robot } : null),
     contains(x, y) {

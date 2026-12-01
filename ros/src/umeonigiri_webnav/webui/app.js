@@ -2,6 +2,7 @@
 'use strict';
 
 import {
+  fetchMapImage,
   getJson,
   onConnectionChange,
   postJson,
@@ -12,13 +13,15 @@ import { createEventLog } from './js/events.js';
 import { createSignalStrip } from './js/instruments.js';
 import { createMapReadout } from './js/map_readout.js';
 import { createMapView } from './js/map_view.js';
+import { createMapsDialog } from './js/maps_dialog.js';
 import { createModePanel } from './js/mode_panel.js';
 import { BUSY_STATES, createNavStatus, stateLabel, stateTone } from './js/nav_status.js';
 import { createParamPanel } from './js/param_panel.js';
+import { createRosbagControl } from './js/rosbag_control.js';
 import { createShortcuts } from './js/shortcuts.js';
 import { createVisionPanel } from './js/vision_panel.js';
 import { createWaypointPanel } from './js/waypoints.js';
-import { degrees, meters, position } from './js/format.js';
+import { clock, degrees, meters, position } from './js/format.js';
 
 const el = (id) => document.getElementById(id);
 
@@ -26,20 +29,49 @@ const log = createEventLog({
   listEl: el('event-log'),
   toastsEl: el('toasts'),
   clearButton: el('btn-log-clear'),
+  filterAllButton: el('btn-log-all'),
+  filterWarnButton: el('btn-log-warn'),
 });
 const signals = createSignalStrip();
 let busy = false;
 let navReady = false;
-// Prevent overlapping polls from piling up or overwriting newer state.
 let mapBusy = false;
 let poseBusy = false;
+let lastMapEtag = null;
+let lastMapPollAt = 0;
 
-const readout = createMapReadout(el('map-readout'));
+const readout = createMapReadout(el('map-readout'), el('map-zoom-readout'));
+
+const followBtn = el('btn-follow');
+const gridBtn = el('btn-grid');
+let followMode = false;
+let gridMode = true;
+
+function syncFollowButton(on) {
+  followMode = Boolean(on);
+  followBtn.setAttribute('aria-pressed', String(followMode));
+  followBtn.classList.toggle('is-active', followMode);
+}
+
+function syncGridButton(on) {
+  gridMode = Boolean(on);
+  gridBtn.setAttribute('aria-pressed', String(gridMode));
+  gridBtn.classList.toggle('is-active', gridMode);
+}
 
 const mapView = createMapView({
   canvas: el('map-canvas'),
   stage: el('map-stage'),
   onCursor: readout.update,
+  onZoom: readout.setZoom,
+  onFollowChange: syncFollowButton,
+  onSelectWaypoint: (index) => {
+    if (busy) {
+      log.warn('航行中は目的地を編集できません');
+      return;
+    }
+    waypoints.openEdit(index);
+  },
   onPlace: (point, yaw) => {
     if (busy) {
       log.warn('航行中は目的地を追加できません');
@@ -92,6 +124,7 @@ const waypoints = createWaypointPanel({
 });
 
 const vision = createVisionPanel({
+  stageEl: el('vision-stage'),
   imageEl: el('vision-stream'),
   emptyEl: el('vision-empty'),
   emptyTitleEl: el('vision-empty-title'),
@@ -104,6 +137,10 @@ const vision = createVisionPanel({
   listEl: el('vision-detections'),
   sourceEl: el('vision-source'),
   toggleEl: el('btn-vision-toggle'),
+  expandEl: el('btn-vision-expand'),
+  dialogEl: el('vision-dialog'),
+  dialogImgEl: el('vision-dialog-img'),
+  dialogCloseEl: el('vision-dialog-close'),
   onNotice: (message, kind) => (kind === 'error' ? log.error(message) : log.info(message)),
   onState: (status) => {
     let note = '受信中';
@@ -134,6 +171,16 @@ const mode = createModePanel({
   onNotice: (message, kind) => (kind === 'error' ? log.error(message) : log.info(message)),
 });
 
+const mapsDialog = createMapsDialog({
+  dialogEl: el('maps-dialog'),
+  openEl: el('btn-maps'),
+  closeEl: el('maps-close'),
+  refreshEl: el('maps-refresh'),
+  listEl: el('maps-list'),
+  statusEl: el('maps-status'),
+  onNotice: (message, kind) => (kind === 'error' ? log.error(message) : log.info(message)),
+});
+
 const params = createParamPanel({
   dialogEl: el('param-dialog'),
   formEl: el('param-form'),
@@ -146,6 +193,44 @@ const params = createParamPanel({
   statusEl: el('param-status'),
   onNotice: (message, kind) => (kind === 'error' ? log.error(message) : log.info(message)),
 });
+
+const rosbag = createRosbagControl({
+  buttonEl: el('btn-rosbag'),
+  labelEl: el('rosbag-label'),
+  onNotice: (message, kind) => {
+    if (kind === 'error') log.error(message);
+    else if (kind === 'ok') log.ok(message);
+    else log.info(message);
+  },
+});
+
+const helpDialog = el('help-dialog');
+el('btn-help').addEventListener('click', () => {
+  if (!helpDialog.open) helpDialog.showModal();
+});
+el('help-close').addEventListener('click', () => helpDialog.close());
+helpDialog.addEventListener('click', (event) => {
+  if (event.target === helpDialog) helpDialog.close();
+});
+
+const progressBar = el('route-progress-bar');
+
+function updateProgress(status) {
+  if (!progressBar) return;
+  const active =
+    (status.state === 'navigating' || status.state === 'sending') &&
+    Number.isInteger(status.waypoint_count) &&
+    status.waypoint_count > 0;
+  if (!active) {
+    progressBar.style.width = '0%';
+    progressBar.parentElement.classList.remove('is-active');
+    return;
+  }
+  const idx = Number.isInteger(status.current_waypoint) ? status.current_waypoint : 0;
+  const pct = Math.max(6, Math.min(100, ((idx + 0.5) / status.waypoint_count) * 100));
+  progressBar.style.width = `${pct.toFixed(1)}%`;
+  progressBar.parentElement.classList.add('is-active');
+}
 
 const nav = createNavStatus({
   badgeEl: el('nav-badge'),
@@ -168,12 +253,37 @@ const nav = createNavStatus({
         : null;
     waypoints.setActive(current);
     mapView.setActiveWaypoint(current);
+    updateProgress(status);
   },
-  onState: (status) => {
+  onState: (status, prev) => {
+    const wasBusy = Boolean(prev && BUSY_STATES.has(prev.state));
     busy = BUSY_STATES.has(status.state);
     refreshActions();
     document.title = `${status.message} — Meister`;
     log.info(`航行: ${status.message}`);
+
+    // Automatically clear the run's waypoints once all destinations are reached.
+    if (status.state === 'succeeded' && wasBusy && waypoints.count() > 0) {
+      const completed = waypoints.list();
+      waypoints.clear({ force: true });
+      log.undoable(
+        '目的地に到達したため、今回の地点をリセットしました',
+        '同じルートを復元',
+        () => {
+          if (busy) {
+            log.warn('航行中は復元できません');
+            return;
+          }
+          if (waypoints.count() > 0) {
+            log.warn('新しい目的地が既にあるため復元しませんでした');
+            return;
+          }
+          waypoints.set(completed);
+          log.info('前回のルートを復元しました');
+        },
+        'ok',
+      );
+    }
   },
 });
 
@@ -190,6 +300,8 @@ function refreshActions() {
   el('btn-cancel').disabled = !busy;
   el('btn-undo').disabled = count === 0 || busy;
   el('btn-clear').disabled = count === 0 || busy;
+  el('btn-reverse').disabled = count < 2 || busy;
+  el('btn-add-home').disabled = busy;
   const addCoord = el('btn-add-coord');
   addCoord.disabled = busy;
   addCoord.title = busy ? '航行中は目的地を追加できません' : '座標から目的地を追加';
@@ -197,18 +309,22 @@ function refreshActions() {
   mode.setLocked(busy);
 }
 
-async function loadMap() {
+async function loadMap(force = false) {
   if (document.hidden || mapBusy) return;
+  const now = Date.now();
+  const minInterval = mode.currentMode() === 'mapping' ? 950 : 1900;
+  if (!force && now - lastMapPollAt < minInterval) return;
+  lastMapPollAt = now;
   mapBusy = true;
   try {
     const meta = await getJson('/api/map');
     if (!meta.has_map) {
       signals.setMap({ value: '—', note: '未受信', tone: 'idle' });
       el('map-empty').hidden = false;
+      el('map-live-stamp').hidden = true;
+      lastMapEtag = null;
       return;
     }
-    // Sync map aspect ratio to CSS.
-    document.documentElement.style.setProperty('--map-aspect', (meta.width / meta.height).toFixed(4));
     mapView.setMapMeta(meta);
     el('map-empty').hidden = true;
     const widthMeters = meta.width * meta.resolution;
@@ -216,15 +332,19 @@ async function loadMap() {
     signals.setMap({
       value: `${meters(widthMeters, 1)}×${meters(heightMeters, 1)} m`,
       note: `${meters(meta.resolution, 2)} m/px`,
-      tone: 'ok',
+      tone: mode.currentMode() === 'mapping' ? 'active' : 'ok',
     });
     el('gauge-map').title = `${meta.width}×${meta.height} セル`;
-    const image = new Image();
-    image.onload = () => mapView.setImage(image);
-    image.onerror = () => log.warn('地図画像を読み込めませんでした');
-    // Omit cache-busting query params so ETag / 304 works.
-    image.src = meta.image_url;
-  } catch (error) {
+
+    const fetched = await fetchMapImage(meta.image_url, force ? null : lastMapEtag);
+    if (!fetched.unchanged) {
+      lastMapEtag = fetched.etag;
+      mapView.setImage(fetched.image);
+      const stamp = el('map-live-stamp');
+      stamp.textContent = `更新 ${clock()}`;
+      stamp.hidden = false;
+    }
+  } catch {
     signals.setMap({ value: '—', note: '未接続', tone: 'bad' });
   } finally {
     mapBusy = false;
@@ -242,7 +362,7 @@ async function pollPose() {
     }
     mapView.setRobot({ x: pose.x, y: pose.y, yaw: pose.yaw });
     signals.setPose({ value: position(pose.x, pose.y), note: degrees(pose.yaw), tone: 'ok' });
-  } catch (error) {
+  } catch {
     signals.setPose({ value: '—', note: '未接続', tone: 'bad' });
   } finally {
     poseBusy = false;
@@ -294,12 +414,39 @@ function undoLast() {
   log.info('最後の目的地を消しました');
 }
 
+function toggleFollow() {
+  const next = !followMode;
+  syncFollowButton(next);
+  mapView.setFollowRobot(next);
+}
+
+function toggleGrid() {
+  const next = !gridMode;
+  syncGridButton(next);
+  mapView.setShowGrid(next);
+}
+
 el('btn-send').addEventListener('click', sendTour);
 el('btn-cancel').addEventListener('click', cancelTour);
 el('btn-undo').addEventListener('click', undoLast);
 el('btn-clear').addEventListener('click', clearRoute);
+el('btn-reverse').addEventListener('click', () => {
+  waypoints.reverse();
+  log.info('目的地の順番を逆転しました');
+});
+el('btn-add-home').addEventListener('click', () => {
+  if (busy) return;
+  if (mapView.hasMap() && !mapView.contains(0, 0)) {
+    log.warn('原点 (0, 0) は現在の地図の範囲外です');
+    return;
+  }
+  waypoints.add({ x: 0, y: 0, yaw: 0 });
+  log.info('原点 (0.00, 0.00 m) を目的地に追加しました');
+});
 el('btn-add-coord').addEventListener('click', () => waypoints.openAdd());
 el('btn-fit').addEventListener('click', () => mapView.fit());
+followBtn.addEventListener('click', toggleFollow);
+gridBtn.addEventListener('click', toggleGrid);
 el('btn-zoom-in').addEventListener('click', () => mapView.zoomBy(1.25));
 el('btn-zoom-out').addEventListener('click', () => mapView.zoomBy(1 / 1.25));
 el('btn-clear-trail').addEventListener('click', () => {
@@ -321,10 +468,16 @@ createShortcuts({
   cancelButton: el('btn-cancel'),
   actions: {
     fit: () => mapView.fit(),
+    toggleFollow,
+    toggleGrid,
     undo: undoLast,
     clear: clearRoute,
     toggleVision: () => el('btn-vision-toggle').click(),
+    toggleRosbag: () => rosbag.toggle(),
     openParams: () => params.open(),
+    openHelp: () => {
+      if (!helpDialog.open) helpDialog.showModal();
+    },
     zoomIn: () => mapView.zoomBy(1.25),
     zoomOut: () => mapView.zoomBy(1 / 1.25),
     send: sendTour,
@@ -350,6 +503,7 @@ const arm = createArmPanel({
   targetEl: el('arm-target'),
   collectedEl: el('arm-collected'),
   accuracyEl: el('arm-accuracy'),
+  pipelineEl: el('arm-pipeline'),
   triggerEl: el('btn-arm-trigger'),
   resetEl: el('btn-arm-reset'),
   stopToggleEl: el('btn-arm-stop-toggle'),
@@ -372,42 +526,47 @@ const arm = createArmPanel({
   },
 });
 
-function refreshAll() {
-  loadMap();
+function refreshAll(forceMap = false) {
+  loadMap(forceMap);
   pollPose();
   nav.poll();
   vision.poll();
   mode.poll();
   arm.poll();
+  rosbag.poll();
 }
 
+syncFollowButton(false);
+syncGridButton(true);
+mapView.setWaypoints(waypoints.list());
 refreshActions();
 waypoints.render();
-log.info('画面を初期化しました');
-refreshAll();
-const POSE_PERIOD_MS = 100;
-const STATUS_PERIOD_MS = 100;
-const VISION_PERIOD_MS = 500;
-const ARM_PERIOD_MS = 500;
-// 0.5 Hz map poll; unchanged maps hit 304 via ETag.
-const MAP_PERIOD_MS = 2000;
-setInterval(loadMap, MAP_PERIOD_MS);
-setInterval(pollPose, POSE_PERIOD_MS);
+log.info('コンソールを初期化しました');
+refreshAll(true);
+
+// 1 Hz live SLAM map polling (ETag/304 skips unchanged frames at 0 bytes).
+setInterval(() => loadMap(false), 1000);
+setInterval(pollPose, 100);
 setInterval(() => {
   if (!document.hidden) mode.poll();
 }, 2000);
-
 setInterval(() => {
   if (!document.hidden) nav.poll();
-}, STATUS_PERIOD_MS);
+}, 100);
 setInterval(() => {
   if (!document.hidden) vision.poll();
-}, VISION_PERIOD_MS);
+}, 500);
 setInterval(() => {
   if (!document.hidden) arm.poll();
-}, ARM_PERIOD_MS);
+}, 500);
+setInterval(() => {
+  if (!document.hidden) rosbag.poll();
+}, 1000);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
-  refreshAll();
+  refreshAll(true);
 });
+
+// Keep mapsDialog reference used cleanly.
+void mapsDialog;

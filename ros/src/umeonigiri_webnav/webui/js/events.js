@@ -3,21 +3,41 @@
 
 import { clock } from './format.js';
 
-const MAX_ENTRIES = 80;
+const MAX_ENTRIES = 120;
 const TOAST_MS = 4200;
-const UNDO_TOAST_MS = 8000;
+const UNDO_TOAST_MS = 9000;
 
-export function createEventLog({ listEl, toastsEl, clearButton }) {
+export function createEventLog({
+  listEl,
+  toastsEl,
+  clearButton,
+  filterAllButton,
+  filterWarnButton,
+}) {
   const entries = [];
+  let warnOnly = false;
 
   // Auto-scroll only when already at the bottom.
   function followingLatest() {
     return listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 24;
   }
 
+  function visibleEntries() {
+    if (!warnOnly) return entries;
+    return entries.filter((entry) => entry.kind === 'warn' || entry.kind === 'error');
+  }
+
   function render(follow) {
     listEl.replaceChildren();
-    entries.forEach((entry) => {
+    const list = visibleEntries();
+    if (list.length === 0) {
+      const empty = document.createElement('li');
+      empty.className = 'event-empty';
+      empty.textContent = warnOnly ? '警告・エラーはありません' : 'イベントはまだありません';
+      listEl.append(empty);
+      return;
+    }
+    list.forEach((entry) => {
       const item = document.createElement('li');
       item.className = `event event-${entry.kind}`;
       const time = document.createElement('time');
@@ -28,6 +48,19 @@ export function createEventLog({ listEl, toastsEl, clearButton }) {
       listEl.append(item);
     });
     if (follow) listEl.scrollTop = listEl.scrollHeight;
+  }
+
+  function setFilter(nextWarnOnly) {
+    warnOnly = Boolean(nextWarnOnly);
+    if (filterAllButton) {
+      filterAllButton.classList.toggle('is-active', !warnOnly);
+      filterAllButton.setAttribute('aria-pressed', String(!warnOnly));
+    }
+    if (filterWarnButton) {
+      filterWarnButton.classList.toggle('is-active', warnOnly);
+      filterWarnButton.setAttribute('aria-pressed', String(warnOnly));
+    }
+    render(true);
   }
 
   function add(kind, text) {
@@ -74,15 +107,17 @@ export function createEventLog({ listEl, toastsEl, clearButton }) {
     entries.length = 0;
     render(false);
   });
+  filterAllButton?.addEventListener('click', () => setFilter(false));
+  filterWarnButton?.addEventListener('click', () => setFilter(true));
 
   return {
     info: (text) => add('info', text),
     ok: (text) => add('ok', text),
     warn: (text) => report('warn', text),
     error: (text) => report('error', text),
-    undoable: (text, label, onClick) => {
-      add('warn', text);
-      toast('warn', text, { label, onClick });
+    undoable: (text, label, onClick, kind = 'warn') => {
+      add(kind, text);
+      toast(kind, text, { label, onClick });
     },
   };
 }

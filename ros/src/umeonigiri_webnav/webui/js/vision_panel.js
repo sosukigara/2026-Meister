@@ -10,6 +10,7 @@ const STALL_MS = 4000;
 const STALL_MAX_MS = 30000;
 
 export function createVisionPanel({
+  stageEl,
   imageEl,
   emptyEl,
   emptyTitleEl,
@@ -22,6 +23,10 @@ export function createVisionPanel({
   listEl,
   sourceEl,
   toggleEl,
+  expandEl,
+  dialogEl,
+  dialogImgEl,
+  dialogCloseEl,
   onState,
   onNotice,
 }) {
@@ -33,7 +38,6 @@ export function createVisionPanel({
   let streamStartedAt = 0;
   let stallRetryMs = STALL_MS;
   let stallNotified = false;
-  // Wait for window load before attaching MJPEG stream so page load completes.
   let pageLoaded = document.readyState === 'complete';
   if (!pageLoaded) {
     window.addEventListener('load', () => {
@@ -66,7 +70,6 @@ export function createVisionPanel({
     streaming = shouldStream;
     if (shouldStream) {
       imageEl.hidden = false;
-      // Append timestamp to bypass browser cache of failed stream URLs.
       streamStartedAt = Date.now();
       imageEl.src = `${STREAM_URL}?t=${streamStartedAt}`;
     } else {
@@ -86,13 +89,33 @@ export function createVisionPanel({
     }
   });
 
-  // Detach stream while tab is hidden.
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
     streaming = false;
     imageEl.removeAttribute('src');
     imageEl.hidden = true;
+    if (dialogEl?.open) dialogEl.close();
   });
+
+  if (expandEl && dialogEl && dialogImgEl) {
+    expandEl.addEventListener('click', () => {
+      if (!current?.monitor || !current?.has_frame) {
+        onNotice('表示できる認識映像がまだありません', 'info');
+        return;
+      }
+      dialogImgEl.src = `${STREAM_URL}?expand=${Date.now()}`;
+      dialogEl.showModal();
+    });
+    const closeDialog = () => {
+      dialogImgEl.removeAttribute('src');
+      if (dialogEl.open) dialogEl.close();
+    };
+    dialogCloseEl?.addEventListener('click', closeDialog);
+    dialogEl.addEventListener('click', (event) => {
+      if (event.target === dialogEl) closeDialog();
+    });
+    dialogEl.addEventListener('close', () => dialogImgEl.removeAttribute('src'));
+  }
 
   function renderDetections(status) {
     const detections = status.detections ?? [];
@@ -113,6 +136,9 @@ export function createVisionPanel({
     detections.forEach((detection) => {
       const item = document.createElement('li');
       item.className = 'detection';
+      const scoreRatio = Math.max(0, Math.min(1, Number(detection.score) || 0));
+      item.style.setProperty('--conf', `${(scoreRatio * 100).toFixed(1)}%`);
+
       const label = document.createElement('span');
       label.className = 'detection-label';
       label.textContent = detection.label;
@@ -121,7 +147,7 @@ export function createVisionPanel({
       score.textContent = percent(detection.score);
       const size = document.createElement('span');
       size.className = 'detection-size';
-      size.textContent = `${pixels(detection.width)}×${pixels(detection.height)} px`;
+      size.textContent = `${pixels(detection.width)}×${pixels(detection.height)}`;
       item.append(label, score, size);
       listEl.append(item);
     });
@@ -132,6 +158,13 @@ export function createVisionPanel({
     const monitor = Boolean(status.monitor);
     const hasFrame = Boolean(status.has_frame);
     const stale = Boolean(status.stale);
+
+    if (stageEl && hasFrame && status.width > 0 && status.height > 0) {
+      const ratio = status.width / status.height;
+      if (ratio >= 1.0 && ratio <= 2.4) {
+        stageEl.style.aspectRatio = `${status.width} / ${status.height}`;
+      }
+    }
 
     let badge = '待機';
     let tone = 'idle';
@@ -169,6 +202,8 @@ export function createVisionPanel({
       ? 'カメラと検出ノードの起動を待っています'
       : '推論を止めて CPU を空けています';
 
+    if (expandEl) expandEl.disabled = !(monitor && hasFrame);
+
     renderDetections(status);
     ensureStream(monitor && hasFrame);
     imageEl.classList.toggle('is-stale', stale || !monitor);
@@ -186,7 +221,7 @@ export function createVisionPanel({
     polling = true;
     try {
       render(await getJson('/api/vision'));
-    } catch (error) {
+    } catch {
     } finally {
       polling = false;
     }
