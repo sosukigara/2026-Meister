@@ -128,10 +128,94 @@ TEST(ExactPathTrackerCore, TracksSmoothCornerNonStopWithSub2cmRmseAndMicrosecond
 
   ASSERT_TRUE(reached);
   const double rmse = std::sqrt(sum_e2 / std::max(1, steps));
-  EXPECT_LT(rmse, 0.015) << "RMSE=" << rmse;
-  EXPECT_LT(max_e, 0.035) << "MaxCTE=" << max_e;
+  EXPECT_LT(rmse, 0.001) << "RMSE=" << rmse;
+  EXPECT_LT(max_e, 0.005) << "MaxCTE=" << max_e;
   EXPECT_GT(min_corner_v, 0.15) << "Stopped or slowed too much in corner";
-  EXPECT_LT(us_per_tick, 100.0) << "Too slow: " << us_per_tick << " us/tick";
+  EXPECT_LT(us_per_tick, 20.0) << "Too slow: " << us_per_tick << " us/tick";
+}
+
+TEST(ShortestSmoothPlannerCore, LargeMazeJpsIsSubMillisecondAndCollisionFree) {
+  const int w = 400, h = 400;
+  std::vector<uint8_t> data(w * h, 0);
+  for (int y = 0; y < 300; ++y) {
+    for (int x = 120; x <= 135; ++x) data[y * w + x] = 254;
+  }
+  for (int y = 100; y < 400; ++y) {
+    for (int x = 260; x <= 275; ++x) data[y * w + x] = 254;
+  }
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+
+  // Warm up thread-local workspace once.
+  auto warm = PlanShortestSmoothPath(grid, {1.0, 1.0}, {18.5, 18.5});
+  ASSERT_TRUE(warm.success);
+
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto res = PlanShortestSmoothPath(grid, {1.0, 1.0}, {18.5, 18.5});
+  const auto t1 = std::chrono::steady_clock::now();
+  const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+  ASSERT_TRUE(res.success);
+  EXPECT_LT(ms, 2.0) << "Large 400x400 maze plan took " << ms << " ms";
+  EXPECT_LT(res.max_curvature_inv_m, 3.0);
+  for (const auto& p : res.poses) {
+    const int mx = static_cast<int>(std::floor(p.x / grid.resolution));
+    const int my = static_cast<int>(std::floor(p.y / grid.resolution));
+    ASSERT_GE(mx, 0);
+    ASSERT_LT(mx, w);
+    ASSERT_GE(my, 0);
+    ASSERT_LT(my, h);
+    EXPECT_LT(data[my * w + mx], 253);
+  }
+}
+
+TEST(ExactPathTrackerCore, StableUnderContinuousDynamicsActuatorLagAndNoise) {
+  const int w = 120, h = 120;
+  std::vector<uint8_t> data(w * h, 0);
+  for (int y = 0; y < 55; ++y) {
+    for (int x = 55; x < w; ++x) data[y * w + x] = 254;
+  }
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+  const auto plan = PlanShortestSmoothPath(grid, {1.0, 1.0}, {4.5, 4.5});
+  ASSERT_TRUE(plan.success);
+
+  std::vector<Point2D> path;
+  path.reserve(plan.poses.size());
+  for (const auto& p : plan.poses) path.push_back({p.x, p.y});
+
+  TrackerConfig cfg;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path);
+
+  Pose2D robot{plan.poses.front().x + 0.02, plan.poses.front().y - 0.02, plan.poses.front().yaw};
+  constexpr double kDt = 0.04;
+  double act_vx = 0.0, act_wz = 0.0;
+  double sum_e2 = 0.0;
+  int steps = 0;
+  bool reached = false;
+  for (int k = 0; k < 500; ++k) {
+    // Deterministic small pose perturbation + 1st-order actuator lag (tau ~ 40 ms).
+    Pose2D meas{robot.x + 0.001 * std::sin(0.7 * k),
+                robot.y + 0.001 * std::cos(0.9 * k),
+                robot.yaw + 0.002 * std::sin(1.1 * k)};
+    const auto cmd = tracker.ComputeVelocity(meas, kDt);
+    if (cmd.goal_reached) {
+      reached = true;
+      break;
+    }
+    const double e = PointToPolylineDist(robot.x, robot.y, path);
+    sum_e2 += e * e;
+    act_vx += 0.5 * (cmd.vx - act_vx);
+    act_wz += 0.5 * (cmd.wz - act_wz);
+    // Midpoint (RK2) continuous integration.
+    const double mid_yaw = robot.yaw + 0.5 * act_wz * kDt;
+    robot.x += act_vx * std::cos(mid_yaw) * kDt;
+    robot.y += act_vx * std::sin(mid_yaw) * kDt;
+    robot.yaw += act_wz * kDt;
+    ++steps;
+  }
+  ASSERT_TRUE(reached);
+  const double rmse = std::sqrt(sum_e2 / std::max(1, steps));
+  EXPECT_LT(rmse, 0.008) << "Lagged RK2 RMSE=" << rmse;
 }
 
 }  // namespace

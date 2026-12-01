@@ -51,9 +51,9 @@ class ExactPathTracker : public nav2_core::Controller {
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_linear_decel", rclcpp::ParameterValue(1.10));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_angular_accel", rclcpp::ParameterValue(2.40));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_lateral_accel", rclcpp::ParameterValue(0.45));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_y", rclcpp::ParameterValue(8.0));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_theta", rclcpp::ParameterValue(3.2));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".curvature_lookahead_m", rclcpp::ParameterValue(0.08));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_y", rclcpp::ParameterValue(12.0));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_theta", rclcpp::ParameterValue(4.5));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".curvature_lookahead_m", rclcpp::ParameterValue(0.0));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".start_rotate_enter_rad", rclcpp::ParameterValue(1.15));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".start_rotate_exit_rad", rclcpp::ParameterValue(0.25));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".start_rotate_vel", rclcpp::ParameterValue(1.00));
@@ -168,26 +168,40 @@ class ExactPathTracker : public nav2_core::Controller {
       return false;
     }
     std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> lock(*(costmap->getMutex()));
+    const unsigned char* char_map = costmap->getCharMap();
+    const int size_x = static_cast<int>(costmap->getSizeInCellsX());
+    const int size_y = static_cast<int>(costmap->getSizeInCellsY());
+    const double origin_x = costmap->getOriginX();
+    const double origin_y = costmap->getOriginY();
+    const double inv_res = 1.0 / costmap->getResolution();
+
     double x = local_pose.pose.position.x;
     double y = local_pose.pose.position.y;
     double yaw = tf2::getYaw(local_pose.pose.orientation);
 
-    unsigned int mx0 = 0, my0 = 0;
+    const int mx0 = static_cast<int>(std::floor((x - origin_x) * inv_res));
+    const int my0 = static_cast<int>(std::floor((y - origin_y) * inv_res));
     const bool start_in_collision =
-        costmap->worldToMap(x, y, mx0, my0) &&
-        costmap->getCost(mx0, my0) >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE;
+        static_cast<unsigned>(mx0) < static_cast<unsigned>(size_x) &&
+        static_cast<unsigned>(my0) < static_cast<unsigned>(size_y) &&
+        char_map[my0 * size_x + mx0] >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE;
 
     constexpr double kSimDt = 0.05;
     const int steps = std::max(1, static_cast<int>(std::ceil(collision_check_time_s_ / kSimDt)));
+    const double half_dyaw = 0.5 * wz * kSimDt;
+    const double ds = vx * kSimDt;
     for (int i = 1; i <= steps; ++i) {
-      x += vx * std::cos(yaw) * kSimDt;
-      y += vx * std::sin(yaw) * kSimDt;
+      const double mid_yaw = yaw + half_dyaw;
+      x += ds * std::cos(mid_yaw);
+      y += ds * std::sin(mid_yaw);
       yaw += wz * kSimDt;
-      unsigned int mx = 0, my = 0;
-      if (!costmap->worldToMap(x, y, mx, my)) {
+      const int mx = static_cast<int>(std::floor((x - origin_x) * inv_res));
+      const int my = static_cast<int>(std::floor((y - origin_y) * inv_res));
+      if (static_cast<unsigned>(mx) >= static_cast<unsigned>(size_x) ||
+          static_cast<unsigned>(my) >= static_cast<unsigned>(size_y)) {
         break;
       }
-      const unsigned char c = costmap->getCost(mx, my);
+      const unsigned char c = char_map[my * size_x + mx];
       if (c == nav2_costmap_2d::NO_INFORMATION) {
         continue;
       }

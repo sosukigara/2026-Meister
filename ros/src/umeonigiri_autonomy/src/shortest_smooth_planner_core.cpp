@@ -4,8 +4,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
-#include <queue>
 #include <utility>
 #include <vector>
 
@@ -13,10 +14,92 @@ namespace umeonigiri_autonomy {
 namespace {
 
 constexpr uint8_t kUnknownCost = 255;
-constexpr double kSqrt2 = 1.4142135623730950488;
+constexpr float kSqrt2F = 1.4142135623730950488f;
+constexpr float kDiagDiffF = kSqrt2F - 1.0f;
+
+// Reusable O(1)-reset workspace avoids per-plan heap allocation and O(W*H) zeroing.
+struct HeapNode {
+  float f;
+  int32_t idx;
+};
+
+struct PlannerWorkspace {
+  std::vector<float> g_score;
+  std::vector<int32_t> parent;
+  std::vector<uint32_t> visited_stamp;
+  std::vector<uint32_t> closed_stamp;
+  std::vector<HeapNode> heap;
+  uint32_t stamp{0};
+
+  void Prepare(std::size_t n) {
+    if (g_score.size() < n) {
+      g_score.resize(n);
+      parent.resize(n);
+      visited_stamp.assign(n, 0);
+      closed_stamp.assign(n, 0);
+      stamp = 1;
+    } else {
+      ++stamp;
+      if (stamp == 0) {
+        std::fill(visited_stamp.begin(), visited_stamp.end(), 0);
+        std::fill(closed_stamp.begin(), closed_stamp.end(), 0);
+        stamp = 1;
+      }
+    }
+    heap.clear();
+  }
+
+  // 4-ary min-heap minimizes cache misses and tree height compared to std::priority_queue.
+  inline void Push(float f, int32_t idx) {
+    std::size_t pos = heap.size();
+    heap.push_back({f, idx});
+    while (pos > 0) {
+      const std::size_t par = (pos - 1) >> 2;
+      if (heap[par].f <= f) {
+        break;
+      }
+      heap[pos] = heap[par];
+      pos = par;
+    }
+    heap[pos] = {f, idx};
+  }
+
+  inline HeapNode Pop() {
+    const HeapNode top = heap[0];
+    const HeapNode last = heap.back();
+    heap.pop_back();
+    const std::size_t n = heap.size();
+    if (n > 0) {
+      std::size_t pos = 0;
+      while (true) {
+        const std::size_t c0 = (pos << 2) + 1;
+        if (c0 >= n) {
+          break;
+        }
+        std::size_t best = c0;
+        const std::size_t c_end = std::min(c0 + 4, n);
+        for (std::size_t c = c0 + 1; c < c_end; ++c) {
+          if (heap[c].f < heap[best].f) {
+            best = c;
+          }
+        }
+        if (last.f <= heap[best].f) {
+          break;
+        }
+        heap[pos] = heap[best];
+        pos = best;
+      }
+      heap[pos] = last;
+    }
+    return top;
+  }
+};
+
+thread_local PlannerWorkspace g_ws;
 
 inline bool InBounds(const CostGridView& g, int mx, int my) {
-  return mx >= 0 && my >= 0 && mx < g.width && my < g.height;
+  return static_cast<unsigned>(mx) < static_cast<unsigned>(g.width) &&
+         static_cast<unsigned>(my) < static_cast<unsigned>(g.height);
 }
 
 inline uint8_t CellCost(const CostGridView& g, int mx, int my) {
@@ -25,18 +108,20 @@ inline uint8_t CellCost(const CostGridView& g, int mx, int my) {
 }
 
 inline bool IsTraversable(uint8_t c, uint8_t limit, bool allow_unknown) {
-  if (c == kUnknownCost) {
-    return allow_unknown;
-  }
-  return c < limit;
+  return (c == kUnknownCost) ? allow_unknown : (c < limit);
+}
+
+inline bool IsPassable(const CostGridView& g, int mx, int my, uint8_t limit, bool allow_unk) {
+  return InBounds(g, mx, my) && IsTraversable(CellCost(g, mx, my), limit, allow_unk);
 }
 
 inline bool WorldToMap(const CostGridView& g, double wx, double wy, int& mx, int& my) {
   if (g.resolution <= 1e-9) {
     return false;
   }
-  mx = static_cast<int>(std::floor((wx - g.origin_x) / g.resolution));
-  my = static_cast<int>(std::floor((wy - g.origin_y) / g.resolution));
+  const double inv_res = 1.0 / g.resolution;
+  mx = static_cast<int>(std::floor((wx - g.origin_x) * inv_res));
+  my = static_cast<int>(std::floor((wy - g.origin_y) * inv_res));
   return InBounds(g, mx, my);
 }
 
@@ -45,32 +130,31 @@ inline Point2D MapToWorld(const CostGridView& g, int mx, int my) {
           g.origin_y + (static_cast<double>(my) + 0.5) * g.resolution};
 }
 
-// Find nearest traversable cell within radius_cells if the requested cell is blocked.
 bool SnapToFreeCell(const CostGridView& g, int& mx, int& my, int radius_cells,
                     uint8_t obstacle_cost, bool allow_unknown) {
-  if (InBounds(g, mx, my) &&
-      IsTraversable(CellCost(g, mx, my), obstacle_cost, allow_unknown)) {
+  if (IsPassable(g, mx, my, obstacle_cost, allow_unknown)) {
     return true;
   }
   int best_x = -1;
   int best_y = -1;
   double best_score = std::numeric_limits<double>::infinity();
+  const int r2 = radius_cells * radius_cells;
   for (int dy = -radius_cells; dy <= radius_cells; ++dy) {
     for (int dx = -radius_cells; dx <= radius_cells; ++dx) {
+      const int d2 = dx * dx + dy * dy;
+      if (d2 > r2) {
+        continue;
+      }
       const int nx = mx + dx;
       const int ny = my + dy;
       if (!InBounds(g, nx, ny)) {
-        continue;
-      }
-      const int d2 = dx * dx + dy * dy;
-      if (d2 > radius_cells * radius_cells) {
         continue;
       }
       const uint8_t c = CellCost(g, nx, ny);
       if (!IsTraversable(c, obstacle_cost, allow_unknown)) {
         continue;
       }
-      const double cost_term = (c == kUnknownCost) ? 0.2 : (static_cast<double>(c) / 252.0);
+      const double cost_term = (c == kUnknownCost) ? 0.2 : (static_cast<double>(c) * (1.0 / 252.0));
       const double score = std::sqrt(static_cast<double>(d2)) + 0.5 * cost_term;
       if (score < best_score) {
         best_score = score;
@@ -109,11 +193,8 @@ bool LineOfSightClear(const CostGridView& g, int x0, int y0, int x1, int y1,
     const bool step_x = (e2 > -dy);
     const bool step_y = (e2 < dx);
     if (step_x && step_y) {
-      // Diagonal move: also check both orthogonal neighbors to prevent corner clipping.
-      if (!InBounds(g, x + sx, y) ||
-          !IsTraversable(CellCost(g, x + sx, y), max_cost, allow_unknown) ||
-          !InBounds(g, x, y + sy) ||
-          !IsTraversable(CellCost(g, x, y + sy), max_cost, allow_unknown)) {
+      if (!IsPassable(g, x + sx, y, max_cost, allow_unknown) ||
+          !IsPassable(g, x, y + sy, max_cost, allow_unknown)) {
         return false;
       }
     }
@@ -128,63 +209,458 @@ bool LineOfSightClear(const CostGridView& g, int x0, int y0, int x1, int y1,
   }
 }
 
-std::vector<Point2D> ResamplePolyline(const std::vector<Point2D>& pts, double spacing) {
-  if (pts.size() <= 1 || spacing <= 1e-6) {
-    return pts;
-  }
-  std::vector<double> cum(pts.size(), 0.0);
-  for (std::size_t i = 1; i < pts.size(); ++i) {
-    cum[i] = cum[i - 1] + std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-  }
-  const double total = cum.back();
-  if (total <= 1e-6) {
-    return {pts.front(), pts.back()};
-  }
-  const int segments = std::max(1, static_cast<int>(std::ceil(total / spacing)));
-  const double step = total / static_cast<double>(segments);
-
-  std::vector<Point2D> out;
-  out.reserve(static_cast<std::size_t>(segments + 1));
-  std::size_t idx = 0;
-  for (int k = 0; k <= segments; ++k) {
-    const double s = (k == segments) ? total : static_cast<double>(k) * step;
-    while (idx + 1 < cum.size() && cum[idx + 1] < s) {
-      ++idx;
+// Cost-accumulating cardinal JPS jump using 8-byte SWAR zero-skip and direct pointer strides.
+inline int32_t JumpCardinal(const CostGridView& g, int x, int y, int dx, int dy,
+                            int gx, int gy, uint8_t obs, bool allow_unk,
+                            float cost_scale, float& pen_out) {
+  const int w = g.width;
+  const int h = g.height;
+  const uint8_t* data = g.data;
+  float pen = 0.0f;
+  if (dx != 0) {
+    const int row_base = y * w;
+    const bool has_up = (y + 1 < h);
+    const bool has_dn = (y > 0);
+    const uint8_t* row = data + row_base;
+    const uint8_t* row_up = has_up ? (row + w) : nullptr;
+    const uint8_t* row_dn = has_dn ? (row - w) : nullptr;
+    const bool goal_on_row = (y == gy);
+    bool prev_up_obs = has_up && !IsTraversable(row_up[x], obs, allow_unk);
+    bool prev_dn_obs = has_dn && !IsTraversable(row_dn[x], obs, allow_unk);
+    while (true) {
+      // 8-byte SWAR fast skip across uniform zero-cost free corridors.
+      if (!prev_up_obs && !prev_dn_obs) {
+        if (dx > 0) {
+          while (x + 8 < w && (!goal_on_row || gx <= x || gx > x + 8)) {
+            uint64_t m = 0, mu = 0, md = 0;
+            std::memcpy(&m, row + x + 1, 8);
+            if (has_up) std::memcpy(&mu, row_up + x + 1, 8);
+            if (has_dn) std::memcpy(&md, row_dn + x + 1, 8);
+            if ((m | mu | md) != 0) {
+              break;
+            }
+            x += 8;
+          }
+        } else {
+          while (x >= 8 && (!goal_on_row || gx >= x || gx < x - 8)) {
+            uint64_t m = 0, mu = 0, md = 0;
+            std::memcpy(&m, row + x - 8, 8);
+            if (has_up) std::memcpy(&mu, row_up + x - 8, 8);
+            if (has_dn) std::memcpy(&md, row_dn + x - 8, 8);
+            if ((m | mu | md) != 0) {
+              break;
+            }
+            x -= 8;
+          }
+        }
+      }
+      x += dx;
+      if (static_cast<unsigned>(x) >= static_cast<unsigned>(w)) {
+        return -1;
+      }
+      const uint8_t c = row[x];
+      if (!IsTraversable(c, obs, allow_unk)) {
+        return -1;
+      }
+      if (c != 0) {
+        pen += (c == kUnknownCost) ? 0.05f : (cost_scale * static_cast<float>(c));
+      }
+      if (goal_on_row && x == gx) {
+        pen_out = pen;
+        return row_base + x;
+      }
+      const bool cur_up_pass = has_up && IsTraversable(row_up[x], obs, allow_unk);
+      const bool cur_dn_pass = has_dn && IsTraversable(row_dn[x], obs, allow_unk);
+      if ((prev_up_obs && cur_up_pass) || (prev_dn_obs && cur_dn_pass)) {
+        pen_out = pen;
+        return row_base + x;
+      }
+      prev_up_obs = has_up && !cur_up_pass;
+      prev_dn_obs = has_dn && !cur_dn_pass;
     }
-    if (idx + 1 >= pts.size()) {
-      out.push_back(pts.back());
-      continue;
+  } else {
+    const bool goal_on_col = (x == gx);
+    const int stride = dy * w;
+    int idx = y * w + x;
+    if (x > 0 && x + 1 < w) {
+      bool prev_rt_obs = !IsTraversable(data[idx + 1], obs, allow_unk);
+      bool prev_lt_obs = !IsTraversable(data[idx - 1], obs, allow_unk);
+      while (true) {
+        y += dy;
+        if (static_cast<unsigned>(y) >= static_cast<unsigned>(h)) {
+          return -1;
+        }
+        idx += stride;
+        const uint8_t c = data[idx];
+        if (!prev_rt_obs && !prev_lt_obs && (c | data[idx + 1] | data[idx - 1]) == 0 &&
+            !(goal_on_col && y == gy)) {
+          continue;
+        }
+        if (!IsTraversable(c, obs, allow_unk)) {
+          return -1;
+        }
+        if (c != 0) {
+          pen += (c == kUnknownCost) ? 0.05f : (cost_scale * static_cast<float>(c));
+        }
+        if (goal_on_col && y == gy) {
+          pen_out = pen;
+          return idx;
+        }
+        const bool cur_rt_pass = IsTraversable(data[idx + 1], obs, allow_unk);
+        const bool cur_lt_pass = IsTraversable(data[idx - 1], obs, allow_unk);
+        if ((prev_rt_obs && cur_rt_pass) || (prev_lt_obs && cur_lt_pass)) {
+          pen_out = pen;
+          return idx;
+        }
+        prev_rt_obs = !cur_rt_pass;
+        prev_lt_obs = !cur_lt_pass;
+      }
     }
-    const double seg_len = cum[idx + 1] - cum[idx];
-    const double t = (seg_len > 1e-9) ? std::clamp((s - cum[idx]) / seg_len, 0.0, 1.0) : 0.0;
-    out.push_back({pts[idx].x + t * (pts[idx + 1].x - pts[idx].x),
-                   pts[idx].y + t * (pts[idx + 1].y - pts[idx].y)});
+    const bool has_rt = (x + 1 < w);
+    const bool has_lt = (x > 0);
+    bool prev_rt_obs = has_rt && !IsTraversable(data[idx + 1], obs, allow_unk);
+    bool prev_lt_obs = has_lt && !IsTraversable(data[idx - 1], obs, allow_unk);
+    while (true) {
+      y += dy;
+      if (static_cast<unsigned>(y) >= static_cast<unsigned>(h)) {
+        return -1;
+      }
+      idx += stride;
+      const uint8_t c = data[idx];
+      if (!IsTraversable(c, obs, allow_unk)) {
+        return -1;
+      }
+      if (c != 0) {
+        pen += (c == kUnknownCost) ? 0.05f : (cost_scale * static_cast<float>(c));
+      }
+      if (goal_on_col && y == gy) {
+        pen_out = pen;
+        return idx;
+      }
+      const bool cur_rt_pass = has_rt && IsTraversable(data[idx + 1], obs, allow_unk);
+      const bool cur_lt_pass = has_lt && IsTraversable(data[idx - 1], obs, allow_unk);
+      if ((prev_rt_obs && cur_rt_pass) || (prev_lt_obs && cur_lt_pass)) {
+        pen_out = pen;
+        return idx;
+      }
+      prev_rt_obs = has_rt && !cur_rt_pass;
+      prev_lt_obs = has_lt && !cur_lt_pass;
+    }
   }
-  return out;
 }
 
-double ComputeMaxCurvature(const std::vector<Point2D>& pts) {
-  if (pts.size() < 3) {
-    return 0.0;
-  }
-  double max_k = 0.0;
-  for (std::size_t i = 1; i + 1 < pts.size(); ++i) {
-    const double ax = pts[i].x - pts[i - 1].x;
-    const double ay = pts[i].y - pts[i - 1].y;
-    const double bx = pts[i + 1].x - pts[i].x;
-    const double by = pts[i + 1].y - pts[i].y;
-    const double cx = pts[i + 1].x - pts[i - 1].x;
-    const double cy = pts[i + 1].y - pts[i - 1].y;
-    const double la = std::hypot(ax, ay);
-    const double lb = std::hypot(bx, by);
-    const double lc = std::hypot(cx, cy);
-    const double denom = la * lb * lc;
-    if (denom > 1e-9) {
-      const double cross2 = std::abs(ax * by - ay * bx) * 2.0;
-      max_k = std::max(max_k, cross2 / denom);
+// Lightweight boolean cardinal probe for diagonal JPS (zero float penalty math).
+inline bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy,
+                          int gx, int gy, uint8_t obs, bool allow_unk) {
+  const int w = g.width;
+  const int h = g.height;
+  const uint8_t* data = g.data;
+  if (dx != 0) {
+    const bool has_up = (y + 1 < h);
+    const bool has_dn = (y > 0);
+    const uint8_t* row = data + y * w;
+    const uint8_t* row_up = has_up ? (row + w) : nullptr;
+    const uint8_t* row_dn = has_dn ? (row - w) : nullptr;
+    const bool goal_on_row = (y == gy);
+    bool prev_up_obs = has_up && !IsTraversable(row_up[x], obs, allow_unk);
+    bool prev_dn_obs = has_dn && !IsTraversable(row_dn[x], obs, allow_unk);
+    while (true) {
+      if (!prev_up_obs && !prev_dn_obs) {
+        if (dx > 0) {
+          while (x + 8 < w && (!goal_on_row || gx <= x || gx > x + 8)) {
+            uint64_t m = 0, mu = 0, md = 0;
+            std::memcpy(&m, row + x + 1, 8);
+            if (has_up) std::memcpy(&mu, row_up + x + 1, 8);
+            if (has_dn) std::memcpy(&md, row_dn + x + 1, 8);
+            if ((m | mu | md) != 0) break;
+            x += 8;
+          }
+        } else {
+          while (x >= 8 && (!goal_on_row || gx >= x || gx < x - 8)) {
+            uint64_t m = 0, mu = 0, md = 0;
+            std::memcpy(&m, row + x - 8, 8);
+            if (has_up) std::memcpy(&mu, row_up + x - 8, 8);
+            if (has_dn) std::memcpy(&md, row_dn + x - 8, 8);
+            if ((m | mu | md) != 0) break;
+            x -= 8;
+          }
+        }
+      }
+      x += dx;
+      if (static_cast<unsigned>(x) >= static_cast<unsigned>(w)) return false;
+      if (!IsTraversable(row[x], obs, allow_unk)) return false;
+      if (goal_on_row && x == gx) return true;
+      const bool cur_up_pass = has_up && IsTraversable(row_up[x], obs, allow_unk);
+      const bool cur_dn_pass = has_dn && IsTraversable(row_dn[x], obs, allow_unk);
+      if ((prev_up_obs && cur_up_pass) || (prev_dn_obs && cur_dn_pass)) return true;
+      prev_up_obs = has_up && !cur_up_pass;
+      prev_dn_obs = has_dn && !cur_dn_pass;
+    }
+  } else {
+    const int stride = dy * w;
+    int idx = y * w + x;
+    const bool goal_on_col = (x == gx);
+    if (x > 0 && x + 1 < w) {
+      bool prev_rt_obs = !IsTraversable(data[idx + 1], obs, allow_unk);
+      bool prev_lt_obs = !IsTraversable(data[idx - 1], obs, allow_unk);
+      const int stride2 = stride * 2;
+      const int stride3 = stride * 3;
+      const int stride4 = stride * 4;
+      while (true) {
+        if (!prev_rt_obs && !prev_lt_obs) {
+          if (dy > 0) {
+            while (y + 4 < h && (!goal_on_col || gy <= y || gy > y + 4)) {
+              const uint8_t m =
+                  data[idx + stride] | data[idx + stride - 1] | data[idx + stride + 1] |
+                  data[idx + stride2] | data[idx + stride2 - 1] | data[idx + stride2 + 1] |
+                  data[idx + stride3] | data[idx + stride3 - 1] | data[idx + stride3 + 1] |
+                  data[idx + stride4] | data[idx + stride4 - 1] | data[idx + stride4 + 1];
+              if (m != 0) break;
+              y += 4;
+              idx += stride4;
+            }
+          } else {
+            while (y >= 4 && (!goal_on_col || gy >= y || gy < y - 4)) {
+              const uint8_t m =
+                  data[idx + stride] | data[idx + stride - 1] | data[idx + stride + 1] |
+                  data[idx + stride2] | data[idx + stride2 - 1] | data[idx + stride2 + 1] |
+                  data[idx + stride3] | data[idx + stride3 - 1] | data[idx + stride3 + 1] |
+                  data[idx + stride4] | data[idx + stride4 - 1] | data[idx + stride4 + 1];
+              if (m != 0) break;
+              y -= 4;
+              idx += stride4;
+            }
+          }
+        }
+        y += dy;
+        if (static_cast<unsigned>(y) >= static_cast<unsigned>(h)) return false;
+        idx += stride;
+        const uint8_t c = data[idx];
+        if (!IsTraversable(c, obs, allow_unk)) return false;
+        if (goal_on_col && y == gy) return true;
+        const bool cur_rt_pass = IsTraversable(data[idx + 1], obs, allow_unk);
+        const bool cur_lt_pass = IsTraversable(data[idx - 1], obs, allow_unk);
+        if ((prev_rt_obs && cur_rt_pass) || (prev_lt_obs && cur_lt_pass)) return true;
+        prev_rt_obs = !cur_rt_pass;
+        prev_lt_obs = !cur_lt_pass;
+      }
+    }
+    const bool has_rt = (x + 1 < w);
+    const bool has_lt = (x > 0);
+    bool prev_rt_obs = has_rt && !IsTraversable(data[idx + 1], obs, allow_unk);
+    bool prev_lt_obs = has_lt && !IsTraversable(data[idx - 1], obs, allow_unk);
+    while (true) {
+      y += dy;
+      if (static_cast<unsigned>(y) >= static_cast<unsigned>(h)) return false;
+      idx += stride;
+      if (!IsTraversable(data[idx], obs, allow_unk)) return false;
+      if (goal_on_col && y == gy) return true;
+      const bool cur_rt_pass = has_rt && IsTraversable(data[idx + 1], obs, allow_unk);
+      const bool cur_lt_pass = has_lt && IsTraversable(data[idx - 1], obs, allow_unk);
+      if ((prev_rt_obs && cur_rt_pass) || (prev_lt_obs && cur_lt_pass)) return true;
+      prev_rt_obs = has_rt && !cur_rt_pass;
+      prev_lt_obs = has_lt && !cur_lt_pass;
     }
   }
-  return max_k;
+}
+
+// Cost-accumulating diagonal JPS jump with corner-cut prevention.
+int32_t JumpDiagonal(const CostGridView& g, int x, int y, int dx, int dy,
+                     int gx, int gy, uint8_t obs, bool allow_unk,
+                     float cost_scale, float& pen_out) {
+  const int w = g.width;
+  const int h = g.height;
+  const uint8_t* data = g.data;
+  float pen = 0.0f;
+  while (true) {
+    if (!IsPassable(g, x + dx, y, obs, allow_unk) ||
+        !IsPassable(g, x, y + dy, obs, allow_unk)) {
+      return -1;
+    }
+    x += dx;
+    y += dy;
+    if (static_cast<unsigned>(x) >= static_cast<unsigned>(w) ||
+        static_cast<unsigned>(y) >= static_cast<unsigned>(h)) {
+      return -1;
+    }
+    const int32_t idx = y * w + x;
+    const uint8_t c = data[idx];
+    if (!IsTraversable(c, obs, allow_unk)) {
+      return -1;
+    }
+    if (c != 0) {
+      pen += (c == kUnknownCost) ? 0.05f : (cost_scale * static_cast<float>(c));
+    }
+    if (x == gx && y == gy) {
+      pen_out = pen;
+      return idx;
+    }
+    if (ProbeCardinal(g, x, y, dx, 0, gx, gy, obs, allow_unk) ||
+        ProbeCardinal(g, x, y, 0, dy, gx, gy, obs, allow_unk)) {
+      pen_out = pen;
+      return idx;
+    }
+  }
+}
+
+inline int32_t JumpDir(const CostGridView& g, int x, int y, int dx, int dy,
+                       int gx, int gy, uint8_t obs, bool allow_unk,
+                       float cost_scale, float& pen_out) {
+  return (dx != 0 && dy != 0)
+             ? JumpDiagonal(g, x, y, dx, dy, gx, gy, obs, allow_unk, cost_scale, pen_out)
+             : JumpCardinal(g, x, y, dx, dy, gx, gy, obs, allow_unk, cost_scale, pen_out);
+}
+
+// Evaluate symmetric G2-continuous quintic Bezier curve (zero curvature at u=0 and u=1).
+inline void EvalQuinticBezier(const std::array<Point2D, 6>& q, double u,
+                              Point2D& pos, Point2D& deriv) {
+  const double v = 1.0 - u;
+  const double u2 = u * u;
+  const double u3 = u2 * u;
+  const double u4 = u3 * u;
+  const double u5 = u4 * u;
+  const double v2 = v * v;
+  const double v3 = v2 * v;
+  const double v4 = v3 * v;
+  const double v5 = v4 * v;
+
+  const double b0 = v5;
+  const double b1 = 5.0 * u * v4;
+  const double b2 = 10.0 * u2 * v3;
+  const double b3 = 10.0 * u3 * v2;
+  const double b4 = 5.0 * u4 * v;
+  const double b5 = u5;
+  pos.x = b0 * q[0].x + b1 * q[1].x + b2 * q[2].x + b3 * q[3].x + b4 * q[4].x + b5 * q[5].x;
+  pos.y = b0 * q[0].y + b1 * q[1].y + b2 * q[2].y + b3 * q[3].y + b4 * q[4].y + b5 * q[5].y;
+
+  const double d0 = 5.0 * v4;
+  const double d1 = 20.0 * u * v3;
+  const double d2 = 30.0 * u2 * v2;
+  const double d3 = 20.0 * u3 * v;
+  const double d4 = 5.0 * u4;
+  deriv.x = d0 * (q[1].x - q[0].x) + d1 * (q[2].x - q[1].x) + d2 * (q[3].x - q[2].x) +
+            d3 * (q[4].x - q[3].x) + d4 * (q[5].x - q[4].x);
+  deriv.y = d0 * (q[1].y - q[0].y) + d1 * (q[2].y - q[1].y) + d2 * (q[3].y - q[2].y) +
+            d3 * (q[4].y - q[3].y) + d4 * (q[5].y - q[4].y);
+}
+
+inline std::array<Point2D, 6> MakeQuinticFillet(const Point2D& corner,
+                                                double u1x, double u1y,
+                                                double u2x, double u2y,
+                                                double d) {
+  // Collinear triple endpoints guarantee kappa(0) = kappa(1) = 0 (G2 continuity).
+  constexpr double kAlpha = 0.33;
+  constexpr double kBeta = 0.67;
+  const Point2D a{corner.x - d * u1x, corner.y - d * u1y};
+  const Point2D b{corner.x + d * u2x, corner.y + d * u2y};
+  return {
+      a,
+      {a.x + kAlpha * d * u1x, a.y + kAlpha * d * u1y},
+      {a.x + kBeta * d * u1x, a.y + kBeta * d * u1y},
+      {b.x - kBeta * d * u2x, b.y - kBeta * d * u2y},
+      {b.x - kAlpha * d * u2x, b.y - kAlpha * d * u2y},
+      b,
+  };
+}
+
+bool FilletIsCollisionFree(const CostGridView& g, const std::array<Point2D, 6>& q,
+                           uint8_t allowed_cost, bool allow_unknown) {
+  constexpr int kChecks = 11;
+  for (int k = 1; k < kChecks; ++k) {
+    const double u = static_cast<double>(k) / static_cast<double>(kChecks);
+    Point2D p, d;
+    EvalQuinticBezier(q, u, p, d);
+    int mx = 0, my = 0;
+    if (!WorldToMap(g, p.x, p.y, mx, my) ||
+        !IsTraversable(CellCost(g, mx, my), allowed_cost, allow_unknown)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Collapse closely-spaced chamfer vertices around rounded obstacle corners into a single
+// intersection vertex so one large-radius G2 fillet rounds the corner smoothly.
+void CollapseChamferedCorners(const CostGridView& grid, std::vector<Point2D>& poly,
+                              uint8_t obstacle_cost, bool allow_unknown) {
+  bool changed = true;
+  int pass = 0;
+  while (changed && poly.size() >= 4 && pass < 6) {
+    changed = false;
+    ++pass;
+    for (std::size_t i = 1; i + 2 < poly.size(); ++i) {
+      const double seg_dx = poly[i + 1].x - poly[i].x;
+      const double seg_dy = poly[i + 1].y - poly[i].y;
+      const double seg_len = std::sqrt(seg_dx * seg_dx + seg_dy * seg_dy);
+      if (seg_len > 0.55) {
+        continue;
+      }
+      const double d1x = poly[i].x - poly[i - 1].x;
+      const double d1y = poly[i].y - poly[i - 1].y;
+      const double d2x = poly[i + 2].x - poly[i + 1].x;
+      const double d2y = poly[i + 2].y - poly[i + 1].y;
+      const double l1 = std::sqrt(d1x * d1x + d1y * d1y);
+      const double l2 = std::sqrt(d2x * d2x + d2y * d2y);
+      if (l1 < 1e-6 || l2 < 1e-6) {
+        continue;
+      }
+      // Require both turns to bend in the same direction (convex corner chamfer).
+      const double c1 = d1x * seg_dy - d1y * seg_dx;
+      const double c2 = seg_dx * d2y - seg_dy * d2x;
+      if (c1 * c2 <= 0.0) {
+        continue;
+      }
+      const double u1x = d1x / l1, u1y = d1y / l1;
+      const double u2x = d2x / l2, u2y = d2y / l2;
+      const double det = u1x * u2y - u1y * u2x;
+      if (std::abs(det) < 0.15) {
+        continue;
+      }
+      // Intersect ray poly[i] + t1*u1 with poly[i+1] - t2*u2.
+      const double rhs_x = poly[i + 1].x - poly[i].x;
+      const double rhs_y = poly[i + 1].y - poly[i].y;
+      const double t1 = (rhs_x * u2y - rhs_y * u2x) / det;
+      if (t1 < 0.0 || t1 > 0.65) {
+        continue;
+      }
+      const Point2D apex{poly[i].x + t1 * u1x, poly[i].y + t1 * u1y};
+      int amx = 0, amy = 0, pmx = 0, pmy = 0, nmx = 0, nmy = 0;
+      if (!WorldToMap(grid, apex.x, apex.y, amx, amy) ||
+          !WorldToMap(grid, poly[i - 1].x, poly[i - 1].y, pmx, pmy) ||
+          !WorldToMap(grid, poly[i + 2].x, poly[i + 2].y, nmx, nmy)) {
+        continue;
+      }
+      if (IsTraversable(CellCost(grid, amx, amy), obstacle_cost, allow_unknown) &&
+          LineOfSightClear(grid, pmx, pmy, amx, amy, obstacle_cost, allow_unknown) &&
+          LineOfSightClear(grid, amx, amy, nmx, nmy, obstacle_cost, allow_unknown)) {
+        poly[i] = apex;
+        poly.erase(poly.begin() + static_cast<std::ptrdiff_t>(i + 1));
+        changed = true;
+        break;
+      }
+    }
+  }
+}
+
+double ComputeMaxCurvature(const std::vector<Pose2D>& poses) {
+  if (poses.size() < 3) {
+    return 0.0;
+  }
+  double max_k2 = 0.0;
+  for (std::size_t i = 1; i + 1 < poses.size(); ++i) {
+    const double ax = poses[i].x - poses[i - 1].x;
+    const double ay = poses[i].y - poses[i - 1].y;
+    const double bx = poses[i + 1].x - poses[i].x;
+    const double by = poses[i + 1].y - poses[i].y;
+    const double cx = poses[i + 1].x - poses[i - 1].x;
+    const double cy = poses[i + 1].y - poses[i - 1].y;
+    const double denom2 = (ax * ax + ay * ay) * (bx * bx + by * by) * (cx * cx + cy * cy);
+    if (denom2 > 1e-18) {
+      const double cross2 = (ax * by - ay * bx) * 2.0;
+      max_k2 = std::max(max_k2, (cross2 * cross2) / denom2);
+    }
+  }
+  return std::sqrt(max_k2);
 }
 
 }  // namespace
@@ -200,28 +676,25 @@ PlanResult PlanShortestSmoothPath(
     return result;
   }
 
-  int sx = 0;
-  int sy = 0;
-  int gx = 0;
-  int gy = 0;
+  int sx = 0, sy = 0, gx = 0, gy = 0;
   if (!WorldToMap(grid, start.x, start.y, sx, sy) ||
       !WorldToMap(grid, goal.x, goal.y, gx, gy)) {
     return result;
   }
 
-  const int snap_cells = std::max(1, static_cast<int>(std::ceil(cfg.goal_tolerance_m / grid.resolution)));
+  const int snap_cells =
+      std::max(1, static_cast<int>(std::ceil(cfg.goal_tolerance_m / grid.resolution)));
   if (!SnapToFreeCell(grid, sx, sy, snap_cells, cfg.obstacle_cost, cfg.allow_unknown) ||
       !SnapToFreeCell(grid, gx, gy, snap_cells, cfg.obstacle_cost, cfg.allow_unknown)) {
     return result;
   }
 
+  const int w = grid.width;
   const std::size_t total_cells =
-      static_cast<std::size_t>(grid.width) * static_cast<std::size_t>(grid.height);
-  const auto to_idx = [&](int x, int y) -> int { return y * grid.width + x; };
-  const int start_idx = to_idx(sx, sy);
-  const int goal_idx = to_idx(gx, gy);
+      static_cast<std::size_t>(w) * static_cast<std::size_t>(grid.height);
+  const int32_t start_idx = sy * w + sx;
+  const int32_t goal_idx = gy * w + gx;
 
-  // Fast path: direct line-of-sight from start to goal with full safety clearance.
   std::vector<std::pair<int, int>> grid_path;
   if (LineOfSightClear(grid, sx, sy, gx, gy, cfg.safety_cost, cfg.allow_unknown)) {
     grid_path.emplace_back(sx, sy);
@@ -229,47 +702,53 @@ PlanResult PlanShortestSmoothPath(
       grid_path.emplace_back(gx, gy);
     }
   } else {
-    // 8-connected cost-aware A*.
-    constexpr double kInf = std::numeric_limits<double>::infinity();
-    std::vector<double> g_score(total_cells, kInf);
-    std::vector<int> parent(total_cells, -1);
-    std::vector<uint8_t> closed(total_cells, 0);
+    g_ws.Prepare(total_cells);
+    const uint32_t stamp = g_ws.stamp;
+    float* g_score = g_ws.g_score.data();
+    int32_t* parent = g_ws.parent.data();
+    uint32_t* visited = g_ws.visited_stamp.data();
+    uint32_t* closed = g_ws.closed_stamp.data();
+    const float cost_scale = static_cast<float>(cfg.cost_weight) * (1.0f / 252.0f);
 
-    struct Node {
-      double f;
-      int idx;
-      bool operator>(const Node& o) const { return f > o.f; }
-    };
-    std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
-
-    const auto heuristic = [&](int x, int y) -> double {
-      const double dx = static_cast<double>(std::abs(x - gx));
-      const double dy = static_cast<double>(std::abs(y - gy));
-      const double dmin = std::min(dx, dy);
-      const double dmax = std::max(dx, dy);
-      return dmax + (kSqrt2 - 1.0) * dmin;
+    const auto heuristic = [&](int x, int y) -> float {
+      const float dx = static_cast<float>(std::abs(x - gx));
+      const float dy = static_cast<float>(std::abs(y - gy));
+      const float dmin = (dx < dy) ? dx : dy;
+      const float dmax = (dx < dy) ? dy : dx;
+      return (dmax + kDiagDiffF * dmin) * 1.0001f;
     };
 
-    g_score[static_cast<std::size_t>(start_idx)] = 0.0;
-    open.push({heuristic(sx, sy), start_idx});
+    const auto relax = [&](int32_t cur_idx, int32_t nidx, int nx, int ny, float ng) {
+      if (closed[nidx] == stamp) {
+        return;
+      }
+      if (visited[nidx] != stamp || ng < g_score[nidx]) {
+        visited[nidx] = stamp;
+        g_score[nidx] = ng;
+        parent[nidx] = cur_idx;
+        g_ws.Push(ng + heuristic(nx, ny), nidx);
+      }
+    };
+
+    visited[start_idx] = stamp;
+    g_score[start_idx] = 0.0f;
+    parent[start_idx] = -1;
+    g_ws.Push(heuristic(sx, sy), start_idx);
 
     static constexpr std::array<int, 8> kDx = {1, -1, 0, 0, 1, 1, -1, -1};
     static constexpr std::array<int, 8> kDy = {0, 0, 1, -1, 1, -1, 1, -1};
-    static constexpr std::array<double, 8> kStep = {1.0, 1.0, 1.0, 1.0,
-                                                    kSqrt2, kSqrt2, kSqrt2, kSqrt2};
 
     int expansions = 0;
     bool found = false;
-    while (!open.empty()) {
+    while (!g_ws.heap.empty()) {
       if (cancel_checker && (expansions & 1023) == 0 && cancel_checker()) {
         return result;
       }
-      const Node cur = open.top();
-      open.pop();
-      if (closed[static_cast<std::size_t>(cur.idx)]) {
+      const HeapNode cur = g_ws.Pop();
+      if (closed[cur.idx] == stamp) {
         continue;
       }
-      closed[static_cast<std::size_t>(cur.idx)] = 1;
+      closed[cur.idx] = stamp;
       if (cur.idx == goal_idx) {
         found = true;
         break;
@@ -278,40 +757,76 @@ PlanResult PlanShortestSmoothPath(
         break;
       }
 
-      const int cx = cur.idx % grid.width;
-      const int cy = cur.idx / grid.width;
-      const double cur_g = g_score[static_cast<std::size_t>(cur.idx)];
+      const int cx = cur.idx % w;
+      const int cy = cur.idx / w;
+      const float cur_g = g_score[cur.idx];
 
-      for (std::size_t dir = 0; dir < 8; ++dir) {
-        const int nx = cx + kDx[dir];
-        const int ny = cy + kDy[dir];
-        if (!InBounds(grid, nx, ny)) {
-          continue;
+      std::array<std::pair<int, int>, 8> dirs;
+      int ndirs = 0;
+      const int32_t pidx = parent[cur.idx];
+      if (pidx < 0) {
+        for (int d = 0; d < 8; ++d) {
+          dirs[ndirs++] = {kDx[d], kDy[d]};
         }
-        const int nidx = to_idx(nx, ny);
-        if (closed[static_cast<std::size_t>(nidx)]) {
-          continue;
-        }
-        const uint8_t c = CellCost(grid, nx, ny);
-        if (!IsTraversable(c, cfg.obstacle_cost, cfg.allow_unknown)) {
-          continue;
-        }
-        if (dir >= 4) {
-          // Prevent diagonal squeeze between two obstacle cells.
-          if (!IsTraversable(CellCost(grid, cx + kDx[dir], cy), cfg.obstacle_cost, cfg.allow_unknown) ||
-              !IsTraversable(CellCost(grid, cx, cy + kDy[dir]), cfg.obstacle_cost, cfg.allow_unknown)) {
-            continue;
+      } else {
+        const int px = pidx % w;
+        const int py = pidx / w;
+        const int dx = (cx > px) ? 1 : ((cx < px) ? -1 : 0);
+        const int dy = (cy > py) ? 1 : ((cy < py) ? -1 : 0);
+        if (dx != 0 && dy != 0) {
+          dirs[ndirs++] = {dx, 0};
+          dirs[ndirs++] = {0, dy};
+          dirs[ndirs++] = {dx, dy};
+        } else if (dx != 0) {
+          dirs[ndirs++] = {dx, 0};
+          if (!IsPassable(grid, cx - dx, cy + 1, cfg.obstacle_cost, cfg.allow_unknown) &&
+              IsPassable(grid, cx, cy + 1, cfg.obstacle_cost, cfg.allow_unknown)) {
+            dirs[ndirs++] = {0, 1};
+            if (IsPassable(grid, cx + dx, cy, cfg.obstacle_cost, cfg.allow_unknown)) {
+              dirs[ndirs++] = {dx, 1};
+            }
+          }
+          if (!IsPassable(grid, cx - dx, cy - 1, cfg.obstacle_cost, cfg.allow_unknown) &&
+              IsPassable(grid, cx, cy - 1, cfg.obstacle_cost, cfg.allow_unknown)) {
+            dirs[ndirs++] = {0, -1};
+            if (IsPassable(grid, cx + dx, cy, cfg.obstacle_cost, cfg.allow_unknown)) {
+              dirs[ndirs++] = {dx, -1};
+            }
+          }
+        } else {
+          dirs[ndirs++] = {0, dy};
+          if (!IsPassable(grid, cx + 1, cy - dy, cfg.obstacle_cost, cfg.allow_unknown) &&
+              IsPassable(grid, cx + 1, cy, cfg.obstacle_cost, cfg.allow_unknown)) {
+            dirs[ndirs++] = {1, 0};
+            if (IsPassable(grid, cx, cy + dy, cfg.obstacle_cost, cfg.allow_unknown)) {
+              dirs[ndirs++] = {1, dy};
+            }
+          }
+          if (!IsPassable(grid, cx - 1, cy - dy, cfg.obstacle_cost, cfg.allow_unknown) &&
+              IsPassable(grid, cx - 1, cy, cfg.obstacle_cost, cfg.allow_unknown)) {
+            dirs[ndirs++] = {-1, 0};
+            if (IsPassable(grid, cx, cy + dy, cfg.obstacle_cost, cfg.allow_unknown)) {
+              dirs[ndirs++] = {-1, dy};
+            }
           }
         }
-        const double penalty = (c == kUnknownCost)
-                                   ? 0.05
-                                   : cfg.cost_weight * (static_cast<double>(c) / 252.0);
-        const double ng = cur_g + kStep[dir] * (1.0 + penalty);
-        if (ng < g_score[static_cast<std::size_t>(nidx)]) {
-          g_score[static_cast<std::size_t>(nidx)] = ng;
-          parent[static_cast<std::size_t>(nidx)] = cur.idx;
-          open.push({ng + heuristic(nx, ny), nidx});
+      }
+
+      for (int i = 0; i < ndirs; ++i) {
+        const int ddx = dirs[i].first;
+        const int ddy = dirs[i].second;
+        float pen_sum = 0.0f;
+        const int32_t jidx = JumpDir(grid, cx, cy, ddx, ddy, gx, gy,
+                                     cfg.obstacle_cost, cfg.allow_unknown,
+                                     cost_scale, pen_sum);
+        if (jidx < 0) {
+          continue;
         }
+        const int jx = jidx % w;
+        const int jy = jidx / w;
+        const int steps = std::max(std::abs(jx - cx), std::abs(jy - cy));
+        const float unit = (ddx != 0 && ddy != 0) ? kSqrt2F : 1.0f;
+        relax(cur.idx, jidx, jx, jy, cur_g + unit * (static_cast<float>(steps) + pen_sum));
       }
     }
 
@@ -319,31 +834,26 @@ PlanResult PlanShortestSmoothPath(
       return result;
     }
 
-    for (int cur = goal_idx; cur != -1; cur = parent[static_cast<std::size_t>(cur)]) {
-      grid_path.emplace_back(cur % grid.width, cur / grid.width);
+    for (int32_t cur = goal_idx; cur != -1; cur = parent[cur]) {
+      grid_path.emplace_back(cur % w, cur / w);
       if (cur == start_idx) {
         break;
       }
     }
     std::reverse(grid_path.begin(), grid_path.end());
 
-    // Line-of-sight string pulling (Theta*-like Euclidean shortcutting).
+    // Line-of-sight string pulling over compact jump-point path.
     if (grid_path.size() > 2) {
       std::vector<std::pair<int, int>> pruned;
+      pruned.reserve(grid_path.size());
       pruned.push_back(grid_path.front());
       std::size_t anchor = 0;
       while (anchor + 1 < grid_path.size()) {
         std::size_t furthest = anchor + 1;
-        // Binary/backward scan from goal to find the farthest visible waypoint.
         for (std::size_t cand = grid_path.size() - 1; cand > anchor + 1; --cand) {
-          const uint8_t limit = std::max(
-              cfg.safety_cost,
-              std::max(CellCost(grid, grid_path[anchor].first, grid_path[anchor].second),
-                       CellCost(grid, grid_path[cand].first, grid_path[cand].second)));
-          const uint8_t capped_limit = std::min<uint8_t>(limit, cfg.obstacle_cost);
           if (LineOfSightClear(grid, grid_path[anchor].first, grid_path[anchor].second,
                                grid_path[cand].first, grid_path[cand].second,
-                               capped_limit, cfg.allow_unknown)) {
+                               cfg.obstacle_cost, cfg.allow_unknown)) {
             furthest = cand;
             break;
           }
@@ -358,8 +868,8 @@ PlanResult PlanShortestSmoothPath(
   // Convert to world coordinates using exact start/goal endpoints when safe.
   std::vector<Point2D> poly;
   poly.reserve(grid_path.size());
-  for (std::size_t i = 0; i < grid_path.size(); ++i) {
-    poly.push_back(MapToWorld(grid, grid_path[i].first, grid_path[i].second));
+  for (const auto& pt : grid_path) {
+    poly.push_back(MapToWorld(grid, pt.first, pt.second));
   }
   if (!poly.empty()) {
     int mx = 0, my = 0;
@@ -373,31 +883,37 @@ PlanResult PlanShortestSmoothPath(
     }
   }
 
-  // Push sharp wall-hugging corner vertices slightly outward into free space before smoothing
-  // so corners can round into low-curvature arcs instead of pinning against obstacle cells.
+  CollapseChamferedCorners(grid, poly, cfg.obstacle_cost, cfg.allow_unknown);
+
+  // Push wall-hugging corner vertices slightly outward into free space so fillets clear obstacles.
   if (poly.size() >= 3) {
     for (std::size_t i = 1; i + 1 < poly.size(); ++i) {
       const double ax = poly[i].x - poly[i - 1].x;
       const double ay = poly[i].y - poly[i - 1].y;
       const double bx = poly[i + 1].x - poly[i].x;
       const double by = poly[i + 1].y - poly[i].y;
-      const double la = std::hypot(ax, ay);
-      const double lb = std::hypot(bx, by);
-      if (la < 1e-6 || lb < 1e-6) continue;
-      // Bisector pointing toward the exterior of the turn.
+      const double la = std::sqrt(ax * ax + ay * ay);
+      const double lb = std::sqrt(bx * bx + by * by);
+      if (la < 0.35 || lb < 0.35) continue;
       const double ex = (ax / la) - (bx / lb);
       const double ey = (ay / la) - (by / lb);
-      const double le = std::hypot(ex, ey);
+      const double le = std::sqrt(ex * ex + ey * ey);
       if (le < 0.2) continue;
       const double ux = ex / le;
       const double uy = ey / le;
-      // Step outward up to 0.18 m if free.
-      for (double dist = 0.18; dist >= 0.04; dist -= 0.04) {
+      int pmx = 0, pmy = 0, nmx = 0, nmy = 0;
+      const bool have_neighbors =
+          WorldToMap(grid, poly[i - 1].x, poly[i - 1].y, pmx, pmy) &&
+          WorldToMap(grid, poly[i + 1].x, poly[i + 1].y, nmx, nmy);
+      for (double dist = 0.30; dist >= 0.05; dist -= 0.05) {
         const double cx = poly[i].x + ux * dist;
         const double cy = poly[i].y + uy * dist;
         int mx = 0, my = 0;
         if (WorldToMap(grid, cx, cy, mx, my) &&
-            IsTraversable(CellCost(grid, mx, my), cfg.safety_cost, cfg.allow_unknown)) {
+            IsTraversable(CellCost(grid, mx, my), cfg.safety_cost, cfg.allow_unknown) &&
+            (!have_neighbors ||
+             (LineOfSightClear(grid, pmx, pmy, mx, my, cfg.obstacle_cost, cfg.allow_unknown) &&
+              LineOfSightClear(grid, mx, my, nmx, nmy, cfg.obstacle_cost, cfg.allow_unknown)))) {
           poly[i] = {cx, cy};
           break;
         }
@@ -405,67 +921,130 @@ PlanResult PlanShortestSmoothPath(
     }
   }
 
-  // Dense resampling followed by collision-guarded Laplacian corner smoothing.
-  std::vector<Point2D> dense = ResamplePolyline(poly, cfg.sample_spacing_m);
-  if (dense.size() >= 3 && cfg.smooth_iterations > 0) {
-    const std::vector<Point2D> orig = dense;
-    std::vector<Point2D> next = dense;
-    for (int iter = 0; iter < cfg.smooth_iterations; ++iter) {
-      double max_move = 0.0;
-      for (std::size_t i = 1; i + 1 < dense.size(); ++i) {
-        const double sx_term = dense[i - 1].x + dense[i + 1].x - 2.0 * dense[i].x;
-        const double sy_term = dense[i - 1].y + dense[i + 1].y - 2.0 * dense[i].y;
-        const double dx_term = orig[i].x - dense[i].x;
-        const double dy_term = orig[i].y - dense[i].y;
+  // Analytical G2 quintic Bezier corner filleting (O(corners), zero Laplacian iterations).
+  const double spacing = std::max(0.005, cfg.sample_spacing_m);
+  struct CornerFillet {
+    bool active{false};
+    std::array<Point2D, 6> q{};
+  };
+  const std::size_t m = poly.size();
+  std::vector<CornerFillet> fillets(m);
 
-        const double nx = dense[i].x + cfg.smooth_weight * sx_term + cfg.data_weight * dx_term;
-        const double ny = dense[i].y + cfg.smooth_weight * sy_term + cfg.data_weight * dy_term;
-
-        int cur_mx = 0, cur_my = 0, new_mx = 0, new_my = 0;
-        if (!WorldToMap(grid, nx, ny, new_mx, new_my)) {
-          next[i] = dense[i];
-          continue;
-        }
-        const uint8_t new_c = CellCost(grid, new_mx, new_my);
-        uint8_t cur_c = 0;
-        if (WorldToMap(grid, dense[i].x, dense[i].y, cur_mx, cur_my)) {
-          cur_c = CellCost(grid, cur_mx, cur_my);
-        }
-        const uint8_t allowed = std::min<uint8_t>(
-            cfg.obstacle_cost,
-            std::max<uint8_t>(cfg.safety_cost, (cur_c == kUnknownCost ? 0 : cur_c)));
-        if (!IsTraversable(new_c, allowed, cfg.allow_unknown)) {
-          next[i] = dense[i];
-          continue;
-        }
-        max_move = std::max(max_move, std::hypot(nx - dense[i].x, ny - dense[i].y));
-        next[i] = {nx, ny};
+  if (m >= 3 && cfg.smooth_iterations > 0) {
+    constexpr double kMaxFilletSetbackM = 1.05;
+    for (std::size_t i = 1; i + 1 < m; ++i) {
+      const double ax = poly[i].x - poly[i - 1].x;
+      const double ay = poly[i].y - poly[i - 1].y;
+      const double bx = poly[i + 1].x - poly[i].x;
+      const double by = poly[i + 1].y - poly[i].y;
+      const double la = std::sqrt(ax * ax + ay * ay);
+      const double lb = std::sqrt(bx * bx + by * by);
+      if (la < 0.06 || lb < 0.06) {
+        continue;
       }
-      dense.swap(next);
-      if (max_move < 1e-4) {
-        break;
+      const double u1x = ax / la, u1y = ay / la;
+      const double u2x = bx / lb, u2y = by / lb;
+      const double dot = std::clamp(u1x * u2x + u1y * u2y, -1.0, 1.0);
+      if (dot > 0.998) {
+        continue;
+      }
+
+      const double d_max = std::min({0.48 * la, 0.48 * lb, kMaxFilletSetbackM});
+      double lo = 0.0;
+      double hi = d_max;
+      std::array<Point2D, 6> best_q{};
+      double best_d = 0.0;
+      auto q_hi = MakeQuinticFillet(poly[i], u1x, u1y, u2x, u2y, hi);
+      if (FilletIsCollisionFree(grid, q_hi, cfg.obstacle_cost, cfg.allow_unknown)) {
+        best_d = hi;
+        best_q = q_hi;
+      } else {
+        for (int it = 0; it < 6; ++it) {
+          const double mid = 0.5 * (lo + hi);
+          if (mid < 0.04) {
+            break;
+          }
+          auto q_mid = MakeQuinticFillet(poly[i], u1x, u1y, u2x, u2y, mid);
+          if (FilletIsCollisionFree(grid, q_mid, cfg.obstacle_cost, cfg.allow_unknown)) {
+            best_d = mid;
+            best_q = q_mid;
+            lo = mid;
+          } else {
+            hi = mid;
+          }
+        }
+      }
+      if (best_d >= 0.04) {
+        fillets[i].active = true;
+        fillets[i].q = best_q;
       }
     }
-    dense = ResamplePolyline(dense, cfg.sample_spacing_m);
   }
 
-  // Assign smooth tangent headings and compute summary metrics.
-  result.poses.reserve(dense.size());
-  double total_len = 0.0;
-  for (std::size_t i = 0; i < dense.size(); ++i) {
-    if (i > 0) {
-      total_len += std::hypot(dense[i].x - dense[i - 1].x, dense[i].y - dense[i - 1].y);
+  // Emit uniformly sampled poses with exact analytical tangent headings (skip micro-chords).
+  const double min_step2 = (0.25 * spacing) * (0.25 * spacing);
+  auto append_pose = [&](double x, double y, double yaw, bool force = false) {
+    if (!result.poses.empty()) {
+      const double dx = x - result.poses.back().x;
+      const double dy = y - result.poses.back().y;
+      const double d2 = dx * dx + dy * dy;
+      if (!force && d2 < min_step2) {
+        return;
+      }
+      if (d2 < 1e-12) {
+        return;
+      }
+      result.path_length_m += std::sqrt(d2);
     }
-    double yaw = 0.0;
-    if (dense.size() >= 2) {
-      const std::size_t i0 = (i == 0) ? 0 : i - 1;
-      const std::size_t i1 = (i + 1 < dense.size()) ? i + 1 : dense.size() - 1;
-      yaw = std::atan2(dense[i1].y - dense[i0].y, dense[i1].x - dense[i0].x);
+    result.poses.push_back({x, y, yaw});
+  };
+
+  auto emit_line = [&](const Point2D& a, const Point2D& b, bool force_end) {
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double len = std::sqrt(dx * dx + dy * dy);
+    if (len < 1e-6) {
+      return;
     }
-    result.poses.push_back({dense[i].x, dense[i].y, yaw});
+    const double yaw = std::atan2(dy, dx);
+    const int segs = std::max(1, static_cast<int>(std::ceil(len / spacing)));
+    const double inv_s = 1.0 / static_cast<double>(segs);
+    for (int k = 0; k <= segs; ++k) {
+      const double t = static_cast<double>(k) * inv_s;
+      append_pose(a.x + t * dx, a.y + t * dy, yaw, force_end && k == segs);
+    }
+  };
+
+  if (m == 1) {
+    result.poses.push_back({poly[0].x, poly[0].y, 0.0});
+  } else {
+    for (std::size_t i = 0; i + 1 < m; ++i) {
+      const Point2D seg_start = fillets[i].active ? fillets[i].q[5] : poly[i];
+      const Point2D seg_end = fillets[i + 1].active ? fillets[i + 1].q[0] : poly[i + 1];
+      const bool is_last_seg = (i + 2 == m) && !fillets[i + 1].active;
+      emit_line(seg_start, seg_end, is_last_seg);
+
+      if (fillets[i + 1].active) {
+        const auto& q = fillets[i + 1].q;
+        double approx_len = 0.0;
+        for (int k = 0; k < 5; ++k) {
+          const double ddx = q[k + 1].x - q[k].x;
+          const double ddy = q[k + 1].y - q[k].y;
+          approx_len += std::sqrt(ddx * ddx + ddy * ddy);
+        }
+        const int segs = std::max(8, static_cast<int>(std::ceil(approx_len / spacing)));
+        const double inv_s = 1.0 / static_cast<double>(segs);
+        for (int k = 1; k <= segs; ++k) {
+          const double u = static_cast<double>(k) * inv_s;
+          Point2D p, d;
+          EvalQuinticBezier(q, u, p, d);
+          append_pose(p.x, p.y, std::atan2(d.y, d.x), false);
+        }
+      }
+    }
   }
-  result.path_length_m = total_len;
-  result.max_curvature_inv_m = ComputeMaxCurvature(dense);
+
+  result.max_curvature_inv_m = ComputeMaxCurvature(result.poses);
   result.success = !result.poses.empty();
   return result;
 }
