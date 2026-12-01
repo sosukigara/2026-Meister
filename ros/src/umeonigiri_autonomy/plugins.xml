@@ -1,0 +1,14 @@
+<class_libraries>
+  <library path="umeonigiri_nav_plugins">
+    <class name="umeonigiri_autonomy::ShortestSmoothPlanner"
+           type="umeonigiri_autonomy::ShortestSmoothPlanner"
+           base_class_type="nav2_core::GlobalPlanner">
+      <description>Any-angle shortest and collision-guarded smooth path planner.</description>
+    </class>
+    <class name="umeonigiri_autonomy::ExactPathTracker"
+           type="umeonigiri_autonomy::ExactPathTracker"
+           base_class_type="nav2_core::Controller">
+      <description>Ultra-lightweight Kanayama curvature-FF + lateral-FB non-stop path tracker.</description>
+    </class>
+  </library>
+</class_libraries>

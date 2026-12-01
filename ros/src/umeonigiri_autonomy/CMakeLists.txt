@@ -20,6 +20,11 @@ find_package(tf2_ros REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(lifecycle_msgs REQUIRED)
+find_package(nav2_core REQUIRED)
+find_package(nav2_costmap_2d REQUIRED)
+find_package(nav2_util REQUIRED)
+find_package(pluginlib REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
 
 add_library(map_generator src/map_generator.cpp)
 target_include_directories(map_generator PUBLIC
@@ -37,6 +42,22 @@ target_include_directories(waypoint_tour PUBLIC
   $<INSTALL_INTERFACE:include>)
 target_compile_features(waypoint_tour PUBLIC cxx_std_17)
 
+add_library(umeonigiri_nav_core SHARED
+  src/shortest_smooth_planner_core.cpp
+  src/exact_path_tracker_core.cpp)
+target_include_directories(umeonigiri_nav_core PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_compile_features(umeonigiri_nav_core PUBLIC cxx_std_17)
+
+add_library(umeonigiri_nav_plugins SHARED
+  src/shortest_smooth_planner_plugin.cpp
+  src/exact_path_tracker_plugin.cpp)
+target_link_libraries(umeonigiri_nav_plugins umeonigiri_nav_core)
+ament_target_dependencies(umeonigiri_nav_plugins
+  rclcpp nav2_core nav2_costmap_2d nav2_util pluginlib tf2 tf2_ros tf2_geometry_msgs nav_msgs geometry_msgs)
+pluginlib_export_plugin_description_file(nav2_core plugins.xml)
+
 add_executable(nav_mode_manager src/nav_mode_manager_main.cpp)
 ament_target_dependencies(nav_mode_manager rclcpp std_msgs std_srvs lifecycle_msgs)
 
@@ -48,8 +69,13 @@ target_link_libraries(waypoint_follower waypoint_tour)
 ament_target_dependencies(waypoint_follower rclcpp rclcpp_action nav2_msgs)
 
 install(DIRECTORY include/ DESTINATION include)
+install(TARGETS umeonigiri_nav_core umeonigiri_nav_plugins
+        ARCHIVE DESTINATION lib
+        LIBRARY DESTINATION lib
+        RUNTIME DESTINATION bin)
 install(TARGETS generate_map waypoint_follower nav_mode_manager
         DESTINATION lib/${PROJECT_NAME})
+install(FILES plugins.xml DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY launch config urdf worlds maps scripts
         DESTINATION share/${PROJECT_NAME})
 
@@ -66,6 +92,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_waypoint_tour test/test_waypoint_tour.cpp)
   target_link_libraries(test_waypoint_tour waypoint_tour)
+
+  ament_add_gtest(test_nav_core test/test_nav_core.cpp)
+  target_link_libraries(test_nav_core umeonigiri_nav_core)
 
 endif()
 
