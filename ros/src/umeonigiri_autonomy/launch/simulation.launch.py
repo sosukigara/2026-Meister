@@ -11,10 +11,25 @@ from launch_ros.actions import Node
 
 # Spawn poses per world.
 SPAWN = {
+    'grasp_arena': (0.0, 0.0, 0.1),
     'warehouse': (0, 0, 0.1),
     'maze': (-4.0, -4.0, 0.1),
     'empty': (0, 0, 0.1),
 }
+
+ARM_GZ_JOINTS = (
+    'virtual_joint1',
+    'virtual_joint2',
+    'virtual_joint3',
+    'virtual_joint4',
+    'virtual_gripper_joint',
+    'virtual_gripper_right_joint',
+)
+GRASPABLE_MODELS = (
+    'grasp_red_can',
+    'grasp_green_bottle',
+    'grasp_orange_box',
+)
 
 
 def load_worlds():
@@ -84,6 +99,62 @@ def _resolve_world(context):
     ]
 
 
+def _build_bridges(context):
+    with_arm = context.launch_configurations.get('with_arm', 'false').lower() == 'true'
+    clock_topic = context.launch_configurations['clock_topic']
+
+    control_args = [
+        f'{clock_topic}@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
+        '/model/umeonigiri_bot/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist',
+        '/model/umeonigiri_bot/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry',
+        '/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
+        '/model/umeonigiri_bot/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
+    ]
+    if with_arm:
+        # arm_gazebo_bridge publishes /joint_states from /gz/arm/joint_states.
+        control_args.append('/gz/arm/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model')
+        for joint in ARM_GZ_JOINTS:
+            control_args.append(f'/gz/arm/{joint}/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double')
+        for model in GRASPABLE_MODELS:
+            control_args.append(f'/gz/model/{model}/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose')
+            control_args.append(f'/gz/arm/attach/{model}@std_msgs/msg/Empty]gz.msgs.Empty')
+            control_args.append(f'/gz/arm/detach/{model}@std_msgs/msg/Empty]gz.msgs.Empty')
+    else:
+        control_args.append('/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model')
+
+    # Isolate camera image transport so image frames cannot stall /clock, /cmd_vel, or arm cmd_pos.
+    control_bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        name='gz_control_bridge',
+        arguments=control_args,
+        remappings=[
+            (clock_topic, '/clock'),
+            ('/model/umeonigiri_bot/cmd_vel', '/cmd_vel'),
+            ('/model/umeonigiri_bot/odometry', '/odom'),
+            ('/model/umeonigiri_bot/tf', '/tf'),
+        ],
+        parameters=[{'use_sim_time': True}],
+        output='screen',
+    )
+    camera_bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        name='gz_camera_bridge',
+        arguments=[
+            '/camera_image@sensor_msgs/msg/Image[gz.msgs.Image',
+            '/arm_camera_image@sensor_msgs/msg/Image[gz.msgs.Image',
+        ],
+        remappings=[
+            ('/camera_image', '/camera/image_raw'),
+            ('/arm_camera_image', '/arm_camera/image_raw'),
+        ],
+        parameters=[{'use_sim_time': True}],
+        output='screen',
+    )
+    return [control_bridge, camera_bridge]
+
+
 def generate_launch_description():
     gazebo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -101,38 +172,15 @@ def generate_launch_description():
         output='screen'
     )
 
-    bridge = Node(
-        package='ros_gz_bridge',
-        executable='parameter_bridge',
-        arguments=[
-            [LaunchConfiguration('clock_topic'), '@rosgraph_msgs/msg/Clock[gz.msgs.Clock'],
-            '/model/umeonigiri_bot/cmd_vel@geometry_msgs/msg/Twist@gz.msgs.Twist',
-            '/model/umeonigiri_bot/odometry@nav_msgs/msg/Odometry@gz.msgs.Odometry',
-            '/joint_states@sensor_msgs/msg/JointState@gz.msgs.Model',
-            '/scan@sensor_msgs/msg/LaserScan@gz.msgs.LaserScan',
-            '/camera_image@sensor_msgs/msg/Image@gz.msgs.Image',
-            '/arm_camera_image@sensor_msgs/msg/Image@gz.msgs.Image',
-            '/model/umeonigiri_bot/tf@tf2_msgs/msg/TFMessage@gz.msgs.Pose_V',
-        ],
-        remappings=[
-            (LaunchConfiguration('clock_topic'), '/clock'),
-            ('/model/umeonigiri_bot/cmd_vel', '/cmd_vel'),
-            ('/model/umeonigiri_bot/odometry', '/odom'),
-            ('/model/umeonigiri_bot/tf', '/tf'),
-            ('/camera_image', '/camera/image_raw'),
-            ('/arm_camera_image', '/arm_camera/image_raw'),
-        ],
-        parameters=[{'use_sim_time': True}],
-        output='screen'
-    )
-
     return LaunchDescription([
-        DeclareLaunchArgument('world', default_value='warehouse',
-                              description='World to load: warehouse, maze, or empty'),
+        DeclareLaunchArgument('world', default_value='grasp_arena',
+                              description='World to load: grasp_arena, warehouse, maze, or empty'),
         DeclareLaunchArgument('gui', default_value='true',
                               description='Gazebo GUI を出すか。false でサーバ単体 (ヘッドレス)'),
+        DeclareLaunchArgument('with_arm', default_value='false',
+                              description='アーム用 Gazebo ブリッジを有効にするか'),
         DeclareLaunchArgument('sim_update_rate', default_value='',
-                              description='gz sim -z。空ならワールド既定 (1ms step)'),
+                              description='gz sim -z。空ならワールド既定'),
         DeclareLaunchArgument('physics_step', default_value='',
                               description='/tmp にコピーした SDF の max_step_size。空なら無変更'),
         DeclareLaunchArgument('vision_target', default_value='false',
@@ -140,5 +188,5 @@ def generate_launch_description():
         OpaqueFunction(function=_resolve_world),
         gazebo,
         spawn_robot,
-        bridge,
+        OpaqueFunction(function=_build_bridges),
     ])

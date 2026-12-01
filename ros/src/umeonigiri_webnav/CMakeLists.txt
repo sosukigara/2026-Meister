@@ -20,6 +20,7 @@ find_package(tf2_msgs REQUIRED)
 find_package(lifecycle_msgs REQUIRED)
 find_package(nav2_msgs REQUIRED)
 find_package(ament_index_cpp REQUIRED)
+find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(rcl_interfaces REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgcodecs imgproc)
@@ -32,6 +33,8 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(HTTPLIB REQUIRED IMPORTED_TARGET cpp-httplib)
 
 add_library(umeonigiri_webnav_core SHARED
+  src/arm_routes.cpp
+  src/arm_worker.cpp
   src/http_app.cpp
   src/http_support.cpp
   src/map_cache.cpp
@@ -52,7 +55,7 @@ target_include_directories(umeonigiri_webnav_core PUBLIC
 )
 ament_target_dependencies(umeonigiri_webnav_core
   rclcpp rclcpp_action nav_msgs geometry_msgs tf2_msgs lifecycle_msgs nav2_msgs
-  ament_index_cpp sensor_msgs vision_msgs std_srvs rcl_interfaces)
+  ament_index_cpp sensor_msgs vision_msgs std_msgs std_srvs rcl_interfaces)
 target_link_libraries(umeonigiri_webnav_core
   ${OpenCV_LIBS}
   nlohmann_json::nlohmann_json
@@ -108,6 +111,9 @@ if(BUILD_TESTING)
   target_compile_definitions(test_param_routes PRIVATE
     UMEONIGIRI_WEBUI_DIR="${CMAKE_CURRENT_SOURCE_DIR}/webui"
   )
+
+  ament_add_gtest(test_arm_routes test/test_arm_routes.cpp)
+  target_link_libraries(test_arm_routes umeonigiri_webnav_core)
 endif()
 
 ament_export_include_directories(include)

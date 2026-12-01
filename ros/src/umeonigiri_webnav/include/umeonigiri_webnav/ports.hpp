@@ -99,6 +99,14 @@ struct ParamSource {
                           nlohmann::json* actual) = 0;
 };
 
+struct ArmSink {
+  virtual ~ArmSink() = default;
+
+  virtual nlohmann::json Status() const = 0;
+  virtual std::string Trigger() = 0;
+  virtual std::string ResetSearch() = 0;
+};
+
 }  // namespace umeonigiri_webnav
 
 #endif  // UMEONIGIRI_WEBNAV_PORTS_HPP_

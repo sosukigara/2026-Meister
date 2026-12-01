@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT
+#ifndef UMEONIGIRI_WEBNAV_ARM_WORKER_HPP_
+#define UMEONIGIRI_WEBNAV_ARM_WORKER_HPP_
+
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include <nlohmann/json.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/string.hpp>
+#include <std_srvs/srv/trigger.hpp>
+
+#include "umeonigiri_webnav/ports.hpp"
+
+namespace umeonigiri_webnav {
+
+class ArmWorker : public ArmSink {
+ public:
+  ArmWorker();
+  ~ArmWorker() override;
+
+  ArmWorker(const ArmWorker&) = delete;
+  ArmWorker& operator=(const ArmWorker&) = delete;
+
+  void Start();
+  void Stop();
+
+  nlohmann::json Status() const override;
+  std::string Trigger() override;
+  std::string ResetSearch() override;
+
+ private:
+  std::string CallTriggerService(
+      const rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr& client,
+      const char* name);
+
+  std::shared_ptr<rclcpp::Node> node_;
+  rclcpp::executors::SingleThreadedExecutor executor_;
+  std::thread thread_;
+  bool started_ = false;
+
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr state_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr target_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr telemetry_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr grasp_result_sub_;
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr trigger_client_;
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr reset_client_;
+
+  mutable std::mutex mutex_;
+  bool has_state_ = false;
+  std::string state_ = "OFFLINE";
+  std::string active_target_;
+  nlohmann::json telemetry_ = nlohmann::json::object();
+  nlohmann::json last_grasp_result_ = nlohmann::json::object();
+  std::chrono::steady_clock::time_point last_update_{};
+};
+
+}  // namespace umeonigiri_webnav
+
+#endif  // UMEONIGIRI_WEBNAV_ARM_WORKER_HPP_

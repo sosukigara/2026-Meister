@@ -1,5 +1,8 @@
 # Gazebo world-to-SDF mapping shared by simulation.launch.py and robot_nav.launch.py.
 # World name must match <world name="..."> in the SDF so /world/<name>/clock publishes.
+grasp_arena:
+  sdf: grasp_arena.sdf
+  world_name: grasp_arena
 warehouse:
   sdf: warehouse.sdf
   world_name: warehouse

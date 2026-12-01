@@ -18,6 +18,7 @@
 #include "control_msgs/action/follow_joint_trajectory.hpp"
 #include "control_msgs/action/gripper_command.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
+#include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "sensor_msgs/msg/joint_state.hpp"
@@ -74,6 +75,12 @@ public:
     arm_geom_.l1 = this->declare_parameter<double>("arm_l1_m", 0.20);
     arm_geom_.l2 = this->declare_parameter<double>("arm_l2_m", 0.18);
     arm_geom_.l3 = this->declare_parameter<double>("arm_l3_m", 0.09);
+    mobile_odom_topic_ = this->declare_parameter<std::string>("mobile_base_odom_topic", "");
+    const auto mount_vec = this->declare_parameter<std::vector<double>>(
+        "arm_mount_xyz", std::vector<double>{0.0, 0.0, 0.0});
+    if (mount_vec.size() == 3) {
+      arm_mount_xyz_ = {mount_vec[0], mount_vec[1], mount_vec[2]};
+    }
 
     for (const char * j : kAllJoints) {
       cmd_pos_[j] = 0.0;
@@ -134,6 +141,24 @@ public:
         active_target_label_ = msg->data;
         },
         sub_opts);
+
+    if (!mobile_odom_topic_.empty()) {
+      odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
+          mobile_odom_topic_,
+          10,
+        [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
+          const auto & p = msg->pose.pose.position;
+          const auto & q = msg->pose.pose.orientation;
+          const double siny = 2.0 * (q.w * q.z + q.x * q.y);
+          const double cosy = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+          std::lock_guard<std::mutex> lk(mtx_);
+          base_x_ = p.x;
+          base_y_ = p.y;
+          base_z_ = p.z;
+          base_yaw_ = std::atan2(siny, cosy);
+          },
+          sub_opts);
+    }
 
     arm_server_ = rclcpp_action::create_server<FollowJointTrajectory>(
         this,
@@ -491,6 +516,7 @@ private:
     if (target <= gripper_close_threshold_) {
       umeonigiri_grasp::Joint4 joints{};
       std::unordered_map<std::string, umeonigiri_grasp::Vec3> poses;
+      double bx = 0.0, by = 0.0, bz = 0.0, byaw = 0.0;
       {
         std::lock_guard<std::mutex> lk(mtx_);
         const auto & src = gz_received_ ? gz_pos_ : cmd_pos_;
@@ -498,15 +524,29 @@ private:
           joints[j] = src.at(kArmJoints[j]);
         }
         poses = model_poses_;
+        bx = base_x_;
+        by = base_y_;
+        bz = base_z_;
+        byaw = base_yaw_;
       }
 
       const auto fk = umeonigiri_grasp::forward_kinematics_4dof(joints, arm_geom_);
+      // Transform TCP from virtual_arm_base_link into Gazebo world frame when mounted on a mobile base.
+      const double local_x = arm_mount_xyz_[0] + fk.x;
+      const double local_y = arm_mount_xyz_[1] + fk.y;
+      const double local_z = arm_mount_xyz_[2] + fk.z;
+      const double cy = std::cos(byaw);
+      const double sy = std::sin(byaw);
+      const umeonigiri_grasp::Vec3 tcp_world{
+        bx + cy * local_x - sy * local_y,
+        by + sy * local_x + cy * local_y,
+        bz + local_z};
       const double pitch_err_deg =
         std::abs(umeonigiri_grasp::wrist_pitch_error_rad(joints, umeonigiri_grasp::kPi)) *
         (180.0 / umeonigiri_grasp::kPi);
       const auto pref = umeonigiri_grasp::map_label_to_model(label, graspable_models_);
       const auto cap = umeonigiri_grasp::evaluate_grasp_capture(
-          umeonigiri_grasp::Vec3{fk.x, fk.y, fk.z},
+          tcp_world,
           poses,
           graspable_models_,
           grasp_xy_tol_,
@@ -602,6 +642,12 @@ private:
   double grasp_xy_tol_ = 0.042;
   double grasp_z_tol_ = 0.055;
   umeonigiri_grasp::ArmGeometry arm_geom_;
+  std::string mobile_odom_topic_;
+  std::array<double, 3> arm_mount_xyz_{0.0, 0.0, 0.0};
+  double base_x_ = 0.0;
+  double base_y_ = 0.0;
+  double base_z_ = 0.0;
+  double base_yaw_ = 0.0;
 
   std::unordered_map<std::string, double> cmd_pos_;
   std::unordered_map<std::string, double> gz_pos_;
@@ -621,6 +667,7 @@ private:
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr world_poses_sub_;
   std::vector<rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr> model_pose_subs_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr active_target_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
 
   rclcpp_action::Server<FollowJointTrajectory>::SharedPtr arm_server_;
   rclcpp_action::Server<GripperCommand>::SharedPtr gripper_server_;
