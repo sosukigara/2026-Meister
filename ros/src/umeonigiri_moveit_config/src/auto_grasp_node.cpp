@@ -786,7 +786,7 @@ private:
       int clean_hits = 0;
       double last_used_ros = -1.0;
       Joint4 settled_q{};
-      const double deadline = monotonic_sec() + 0.45;
+      const double deadline = monotonic_sec() + 0.65;
       while (clean_hits < 3 && monotonic_sec() < deadline && rclcpp::ok()) {
         std::vector<DetectionItem> items;
         double stamp = 0.0;
@@ -801,7 +801,11 @@ private:
           joints = joint_interp_.lookup(det_ros, current_joints_);
           stationary = joint_interp_.is_stationary(0.03, 0.004);
         }
-        if (monotonic_sec() - stamp > 0.8) {break;}
+        // Wait for a fresh frame after state-gated PRE_GRASP instead of aborting IBVS immediately.
+        if (monotonic_sec() - stamp > 0.8) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+          continue;
+        }
         if (!stationary) {
           std::this_thread::sleep_for(std::chrono::milliseconds(5));
           continue;
