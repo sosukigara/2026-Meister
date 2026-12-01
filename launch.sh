@@ -53,11 +53,6 @@ export ROS_LOCALHOST_ONLY=1
 # Fixed default domain to isolate from other ROS stacks; override via ROS_DOMAIN_ID.
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
 
-# Force NVIDIA EGL ICD when present; Mesa fallback breaks gz lidar (/scan stays empty) while setting a missing ICD breaks rendering.
-if [ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]; then
-    export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
-fi
-
 # Clear leftover ROS/gz/Web UI processes before launching to avoid port/topic conflicts.
 echo "=== 既存の ROS プロセスを終了します ==="
 "$WORKSPACE_ROOT/kill.sh" || true
@@ -88,15 +83,26 @@ echo "=== Gazebo + SLAM + Nav2 + アーム自動把持 + Web UI を起動しま�
 if [ "$SIM" -eq 1 ]; then
     echo "=== Mode: simulation (Gazebo full stack) / World: $WORLD ==="
     export MEISTAR_USE_SIM_TIME=true
-    # Prefer hardware GL when NVIDIA EGL is installed; fall back to llvmpipe otherwise.
-    DEFAULT_GL="software"
-    if [ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]; then
-        DEFAULT_GL="hardware"
-    fi
-    if [ "${MEISTER_GL:-$DEFAULT_GL}" = "software" ]; then
+    # Use hardware GL on x86_64 (NVIDIA/AMD/Intel); forcing llvmpipe on Mesa 25.2+ segfaults
+    # libEGL_mesa inside Ogre2 GL3PlusRenderSystem. Keep llvmpipe default only on ARM64 (Panfrost).
+    ARCH=$(uname -m)
+    case "$ARCH" in
+        aarch64|arm64) DEFAULT_GL="software" ;;
+        *) DEFAULT_GL="hardware" ;;
+    esac
+    GL_MODE="${MEISTER_GL:-$DEFAULT_GL}"
+    if [ "$GL_MODE" = "software" ]; then
+        unset __EGL_VENDOR_LIBRARY_FILENAMES
         export LIBGL_ALWAYS_SOFTWARE=1
         export GALLIUM_DRIVER=llvmpipe
         echo "=== GL: software (llvmpipe)。実 GPU があるなら MEISTER_GL=hardware ==="
+    else
+        unset LIBGL_ALWAYS_SOFTWARE
+        unset GALLIUM_DRIVER
+        if [ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]; then
+            export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
+        fi
+        echo "=== GL: hardware ($ARCH ネイティブGPU。ソフトウェア描画は MEISTER_GL=software) ==="
     fi
     SIM_PROFILE="${MEISTER_SIM_PROFILE:-lite}"
     WITH_ARM="${MEISTER_WITH_ARM:-true}"
