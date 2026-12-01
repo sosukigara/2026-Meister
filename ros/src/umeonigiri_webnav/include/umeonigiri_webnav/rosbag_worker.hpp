@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT
+#ifndef UMEONIGIRI_WEBNAV_ROSBAG_WORKER_HPP_
+#define UMEONIGIRI_WEBNAV_ROSBAG_WORKER_HPP_
+
+#include <sys/types.h>
+
+#include <chrono>
+#include <filesystem>
+#include <mutex>
+#include <string>
+
+#include <nlohmann/json.hpp>
+
+#include "umeonigiri_webnav/ports.hpp"
+
+namespace umeonigiri_webnav {
+
+// Manages an asynchronous `ros2 bag record` child process storing analysis bags
+// under `<repo_root>/ROSBAG/` with all navigation, SLAM, sensor, arm, and
+// compressed vision HUD topics included.
+class RosbagWorker : public RosbagSink {
+ public:
+  explicit RosbagWorker(std::filesystem::path bag_root);
+  ~RosbagWorker() override;
+
+  RosbagWorker(const RosbagWorker&) = delete;
+  RosbagWorker& operator=(const RosbagWorker&) = delete;
+
+  nlohmann::json Status() const override;
+  std::string Start(const std::string& label = "") override;
+  std::string Stop() override;
+
+  // Resolves `<repo_root>/ROSBAG` from env or package share directory.
+  static std::filesystem::path ResolveDefaultBagRoot(const std::filesystem::path& hint_dir);
+
+ private:
+  void ReapIfExitedLocked() const;
+  static std::uint64_t DirectorySizeBytes(const std::filesystem::path& dir);
+
+  std::filesystem::path bag_root_;
+  mutable std::mutex mutex_;
+  mutable pid_t pid_ = -1;
+  mutable std::string active_bag_;
+  mutable std::filesystem::path active_path_;
+  mutable std::chrono::steady_clock::time_point started_at_{};
+  mutable std::string last_bag_;
+  mutable std::uint64_t last_size_bytes_ = 0;
+  mutable std::string last_error_;
+};
+
+}  // namespace umeonigiri_webnav
+
+#endif  // UMEONIGIRI_WEBNAV_ROSBAG_WORKER_HPP_
