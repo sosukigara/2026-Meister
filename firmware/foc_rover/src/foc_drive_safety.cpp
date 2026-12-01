@@ -11,10 +11,13 @@ void FocDrive::stop() {
   if (was_openloop) openloop_cool_until_ = millis() + foc_cfg::kOpenLoopCooldownMs;
   target_ = 0.0f;
   current_over_ = false;
-  current_sat_ = false;
+  current_hard_ = false;
   cs_suspect_ = false;
+  desync_suspect_ = false;
   phase_current_max_ = 0.0f;
-  motor_.voltage_limit = foc_cfg::kVoltageLimitVolts;
+  motor_.voltage_limit = foc::kSafeVoltageBaseV;
+  motor_.PID_current_q.limit = foc::kSafeVoltageBaseV;
+  motor_.PID_current_d.limit = foc_cfg::kPidCurrentDLimitV;
 }
 
 void FocDrive::emergencyStop() {
@@ -37,23 +40,31 @@ float FocDrive::readPhaseCurrentMax() {
   return ic > m ? ic : m;
 }
 
+void FocDrive::updateDynamicVoltageLimit() {
+  const float vlim = foc::safeVoltageLimit(shaftVelocityRps());
+  motor_.voltage_limit = vlim;
+  motor_.PID_current_q.limit = vlim;
+  motor_.PID_current_d.limit = foc_cfg::kPidCurrentDLimitV;
+}
+
 bool FocDrive::checkOverCurrent(uint32_t now, float trip_amps, uint32_t trip_ms) {
-  // Debounce ADC full-scale saturation because switching transients can rail both shunts briefly.
-  if (phase_current_max_ >= foc_cfg::kAdcSatTripAmps) {
-    if (!current_sat_) {
-      current_sat_ = true;
-      current_sat_since_ms_ = now;
-    } else if (foc::timeoutElapsed(now, current_sat_since_ms_, foc_cfg::kAdcSatTripMs)) {
+  // Hard sub-6 A fast backstop (5.6 A / 5 ms) debounces single-sample switching spikes
+  // while cutting gates before MOSFET thermal burnout.
+  if (phase_current_max_ >= foc_cfg::kHardOcTripAmps) {
+    if (!current_hard_) {
+      current_hard_ = true;
+      current_hard_since_ms_ = now;
+    } else if (foc::timeoutElapsed(now, current_hard_since_ms_, foc_cfg::kHardOcTripMs)) {
       const float seen = phase_current_max_;
       emergencyStop();
       printPrefix();
-      Serial.print(F("OC_SAT current sense at full scale, I="));
+      Serial.print(F("OC_HARD sub-6A trip, I="));
       Serial.print(seen, 2);
       Serial.println(F(" A"));
       return false;
     }
   } else {
-    current_sat_ = false;
+    current_hard_ = false;
   }
   if (phase_current_max_ > trip_amps) {
     if (!current_over_) {
@@ -104,6 +115,27 @@ bool FocDrive::checkCurrentSenseFeedback(uint32_t now) {
     Serial.print(expected, 2);
     Serial.println(F(" A (shunt/gain/wiring?)"));
     return false;
+  }
+  return true;
+}
+
+bool FocDrive::checkDesync(uint32_t now) {
+  if (!ready_) return true;
+  const float id = fabsf(motor_.current.d);
+  if (id > foc_cfg::kDesyncIdAmps) {
+    if (!desync_suspect_) {
+      desync_suspect_ = true;
+      desync_since_ms_ = now;
+    } else if (foc::timeoutElapsed(now, desync_since_ms_, foc_cfg::kDesyncMs)) {
+      emergencyStop();
+      printPrefix();
+      Serial.print(F("DESYNC excessive |Id|="));
+      Serial.print(id, 2);
+      Serial.println(F(" A (check magnet/PP/alignment)"));
+      return false;
+    }
+  } else {
+    desync_suspect_ = false;
   }
   return true;
 }
@@ -182,6 +214,7 @@ void FocDrive::poll() {
     Serial.println(F("CMD_TIMEOUT stopped"));
     return;
   }
+  if (motor_.enabled) updateDynamicVoltageLimit();
   motor_.loopFOC();
   if (motor_.enabled) {
     phase_current_max_ = readPhaseCurrentMax();
@@ -190,6 +223,7 @@ void FocDrive::poll() {
       return;
     }
     if (!checkCurrentSenseFeedback(now)) return;
+    if (!checkDesync(now)) return;
     motor_.move(target_);
   }
 }

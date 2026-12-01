@@ -63,9 +63,12 @@ class FocDrive {
   bool motionAllowed();
   bool prepareClosedLoop(MotionControlType type);
   bool startOpenLoop(float target_rad_s);
+  bool checkMagnetBeforeAlign();
   bool checkHealth(uint32_t now);
   bool checkOverCurrent(uint32_t now, float trip_amps, uint32_t trip_ms);
   bool checkCurrentSenseFeedback(uint32_t now);
+  bool checkDesync(uint32_t now);
+  void updateDynamicVoltageLimit();
 
   void applyGains();
   void printPrefix();
@@ -98,8 +101,8 @@ class FocDrive {
 
   bool current_over_ = false;
   uint32_t current_over_since_ms_ = 0;
-  bool current_sat_ = false;
-  uint32_t current_sat_since_ms_ = 0;
+  bool current_hard_ = false;
+  uint32_t current_hard_since_ms_ = 0;
   float phase_current_max_ = 0.0f;
 
   uint32_t last_health_ms_ = 0;
@@ -109,6 +112,9 @@ class FocDrive {
 
   bool cs_suspect_ = false;
   uint32_t cs_suspect_since_ms_ = 0;
+
+  bool desync_suspect_ = false;
+  uint32_t desync_since_ms_ = 0;
 };
 
 #endif  // FOC_DRIVE_H
