@@ -1,20 +1,20 @@
 #!/bin/bash
-# Usage: ./launch.sh [--sim [warehouse|maze|empty]]
+# Usage: ./launch.sh [--gazebo|--sim [grasp_arena|warehouse|maze|empty]]
 # Real mode (default) requires LD-D500 + ESP32. Run ./build.sh first.
 set -eo pipefail
 
 SIM=0
-if [ "${1:-}" = "--sim" ]; then
+if [ "${1:-}" = "--gazebo" ] || [ "${1:-}" = "--sim" ]; then
     SIM=1
     shift
 fi
 
 if [ "$SIM" -eq 1 ]; then
-    WORLD="${1:-warehouse}"
+    WORLD="${1:-grasp_arena}"
     case "$WORLD" in
-        warehouse|maze|empty) ;;
+        grasp_arena|warehouse|maze|empty) ;;
         *)
-            echo "Usage: $0 --sim [warehouse|maze|empty]"
+            echo "Usage: $0 --gazebo [grasp_arena|warehouse|maze|empty]"
             exit 1
             ;;
     esac
@@ -72,6 +72,9 @@ cleanup() {
     # Kill vision nodes explicitly so image topics are not duplicated on next launch.
     pkill -f "detection_node"
     pkill -f "pc_camera"
+    pkill -f "arm_gazebo_bridge"
+    pkill -f "auto_grasp_node"
+    pkill -f "sim_target_detector"
     echo "完了。"
     exit 0
 }
@@ -81,23 +84,27 @@ trap cleanup SIGINT SIGTERM EXIT
 export MEISTAR_SERIAL_PORT="${MEISTAR_SERIAL_PORT:-/dev/ttyUSB0}"
 export MEISTAR_LIDAR_PORT="${MEISTAR_LIDAR_PORT:-/dev/ttyUSB1}"
 
-echo "=== Gazebo + SLAM + Nav2 を起動します ==="
+echo "=== Gazebo + SLAM + Nav2 + アーム自動把持 + Web UI を起動します ==="
 if [ "$SIM" -eq 1 ]; then
-    echo "=== Mode: simulation (Gazebo) / World: $WORLD ==="
+    echo "=== Mode: simulation (Gazebo full stack) / World: $WORLD ==="
     export MEISTAR_USE_SIM_TIME=true
-    # Env overrides: MEISTER_LAUNCH_ARGS, MEISTER_GUI=0, MEISTER_RVIZ=0, MEISTER_GL=hardware.
-    # Use llvmpipe (GL 4.5) by default; Panfrost GL 3.3 lacks SSBOs for Ogre2 and corrupts gz lidar.
-    if [ "${MEISTER_GL:-software}" = "software" ]; then
+    # Prefer hardware GL when NVIDIA EGL is installed; fall back to llvmpipe otherwise.
+    DEFAULT_GL="software"
+    if [ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]; then
+        DEFAULT_GL="hardware"
+    fi
+    if [ "${MEISTER_GL:-$DEFAULT_GL}" = "software" ]; then
         export LIBGL_ALWAYS_SOFTWARE=1
         export GALLIUM_DRIVER=llvmpipe
         echo "=== GL: software (llvmpipe)。実 GPU があるなら MEISTER_GL=hardware ==="
     fi
-    # Default to lite sensor profile under software GL to keep real-time factor near 1.0 (override via MEISTER_SIM_PROFILE=full).
     SIM_PROFILE="${MEISTER_SIM_PROFILE:-lite}"
-    echo "=== センサ: $SIM_PROFILE (MEISTER_SIM_PROFILE=full で高精細) ==="
+    WITH_ARM="${MEISTER_WITH_ARM:-true}"
+    echo "=== センサ: $SIM_PROFILE / アーム統合: $WITH_ARM ==="
     ros2 launch umeonigiri_autonomy mapping_nav.launch.py "world:=$WORLD" \
         "gui:=$([ "${MEISTER_GUI:-1}" = "0" ] && echo false || echo true)" \
         "sensor_profile:=$SIM_PROFILE" \
+        "with_arm:=$WITH_ARM" \
         ${MEISTER_LAUNCH_ARGS:-} &
 else
     echo "=== Mode: real robot (LD-D500: $MEISTAR_LIDAR_PORT / ESP32: $MEISTAR_SERIAL_PORT) ==="

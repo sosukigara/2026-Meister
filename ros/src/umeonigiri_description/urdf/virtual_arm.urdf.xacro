@@ -10,12 +10,17 @@
        1920x1080 @ 30 FPS, 90 deg diagonal FoV (82.15 deg = 1.4338 rad horizontal @ 16:9),
        fixed focus, 1/3" CMOS, f = 2.88 mm, 125 g. Source: emeet.com/products/webcam-c960 -->
   <xacro:arg name="use_gazebo" default="false"/>
-  <xacro:arg name="arm_camera_rate" default="30"/>
-  <xacro:arg name="arm_camera_width" default="1920"/>
-  <xacro:arg name="arm_camera_height" default="1080"/>
+  <xacro:arg name="attach_to_chassis" default="false"/>
+  <xacro:arg name="arm_mount_x" default="0.26"/>
+  <xacro:arg name="arm_mount_y" default="0.0"/>
+  <xacro:arg name="arm_mount_z" default="-0.05"/>
+  <xacro:arg name="arm_camera_rate" default="15"/>
+  <xacro:arg name="arm_camera_width" default="640"/>
+  <xacro:arg name="arm_camera_height" default="360"/>
   <xacro:arg name="arm_camera_hfov" default="1.4338"/>
 
   <xacro:property name="is_gz" value="$(arg use_gazebo)"/>
+  <xacro:property name="on_chassis" value="$(arg attach_to_chassis)"/>
   <xacro:property name="cam_rate" value="$(arg arm_camera_rate)"/>
   <xacro:property name="cam_width" value="$(arg arm_camera_width)"/>
   <xacro:property name="cam_height" value="$(arg arm_camera_height)"/>
@@ -30,14 +35,23 @@
   <material name="optic_cyan"><color rgba="0.05 0.82 0.92 1"/></material>
   <material name="lens_glass"><color rgba="0.05 0.08 0.14 1"/></material>
 
-  <xacro:if value="${is_gz}">
-    <link name="world"/>
-    <joint name="world_to_arm_base" type="fixed">
-      <parent link="world"/>
+  <xacro:if value="${on_chassis}">
+    <joint name="chassis_to_arm_base" type="fixed">
+      <parent link="base_link"/>
       <child link="virtual_arm_base_link"/>
-      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <origin xyz="$(arg arm_mount_x) $(arg arm_mount_y) $(arg arm_mount_z)" rpy="0 0 0"/>
     </joint>
   </xacro:if>
+  <xacro:unless value="${on_chassis}">
+    <xacro:if value="${is_gz}">
+      <link name="world"/>
+      <joint name="world_to_arm_base" type="fixed">
+        <parent link="world"/>
+        <child link="virtual_arm_base_link"/>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+      </joint>
+    </xacro:if>
+  </xacro:unless>
 
   <!-- 1. Flanged pedestal base (height = 0.05 m to J1) -->
   <link name="virtual_arm_base_link">

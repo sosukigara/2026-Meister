@@ -7,6 +7,7 @@ import {
   postJson,
   secondsSinceLastSuccess,
 } from './js/api.js';
+import { createArmPanel } from './js/arm_panel.js';
 import { createEventLog } from './js/events.js';
 import { createSignalStrip } from './js/instruments.js';
 import { createMapReadout } from './js/map_readout.js';
@@ -343,12 +344,39 @@ setInterval(() => {
     seconds === null ? 'まだ値がありません' : `最後の受信 ${Math.round(seconds)} 秒前`;
 }, 1000);
 
+const arm = createArmPanel({
+  badgeEl: el('arm-badge'),
+  stateEl: el('arm-state-raw'),
+  targetEl: el('arm-target'),
+  collectedEl: el('arm-collected'),
+  accuracyEl: el('arm-accuracy'),
+  triggerEl: el('btn-arm-trigger'),
+  resetEl: el('btn-arm-reset'),
+  onNotice: (message, kind) => {
+    if (kind === 'error') log.error(message);
+    else if (kind === 'warn') log.warn(message);
+    else if (kind === 'ok') log.ok(message);
+    else log.info(message);
+  },
+  onState: (status) => {
+    const value = status.collected !== null
+      ? `${status.collected}/${status.targetCount}`
+      : (status.available ? status.label : '—');
+    signals.setArm({
+      value,
+      note: status.label,
+      tone: status.tone,
+    });
+  },
+});
+
 function refreshAll() {
   loadMap();
   pollPose();
   nav.poll();
   vision.poll();
   mode.poll();
+  arm.poll();
 }
 
 refreshActions();
@@ -358,6 +386,7 @@ refreshAll();
 const POSE_PERIOD_MS = 100;
 const STATUS_PERIOD_MS = 100;
 const VISION_PERIOD_MS = 500;
+const ARM_PERIOD_MS = 500;
 // 0.5 Hz map poll; unchanged maps hit 304 via ETag.
 const MAP_PERIOD_MS = 2000;
 setInterval(loadMap, MAP_PERIOD_MS);
@@ -372,6 +401,9 @@ setInterval(() => {
 setInterval(() => {
   if (!document.hidden) vision.poll();
 }, VISION_PERIOD_MS);
+setInterval(() => {
+  if (!document.hidden) arm.poll();
+}, ARM_PERIOD_MS);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;

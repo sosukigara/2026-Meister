@@ -1632,3 +1632,18 @@ kbd {
     scroll-behavior: auto !important;
   }
 }
+
+/* Arm state management panel */
+.arm-panel .arm-stats {
+  margin-top: 0;
+}
+
+.arm-actions {
+  display: flex;
+  gap: 8px;
+  padding: 10px 14px 12px;
+}
+
+.arm-actions .btn {
+  flex: 1 1 0;
+}

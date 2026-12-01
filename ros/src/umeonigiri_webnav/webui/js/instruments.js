@@ -16,6 +16,7 @@ export function createSignalStrip(root = document) {
     pose: gauge(root, 'pose'),
     vision: gauge(root, 'vision'),
     nav: gauge(root, 'nav'),
+    arm: gauge(root, 'arm'),
   };
 
   function set(name, { value, note, tone = 'idle' }) {
@@ -31,5 +32,6 @@ export function createSignalStrip(root = document) {
     setPose: (state) => set('pose', state),
     setVision: (state) => set('vision', state),
     setNav: (state) => set('nav', state),
+    setArm: (state) => set('arm', state),
   };
 }

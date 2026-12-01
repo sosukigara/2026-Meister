@@ -1,9 +1,10 @@
 import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, LogInfo
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, LogInfo, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
 
 
 def vision_launch():
@@ -34,27 +35,77 @@ def vision_launch():
                        ' `ros2 run umeonigiri_vision download_model` で取得してください。')
 
 
+def _arm_or_vision_nodes(context):
+    with_arm = context.launch_configurations.get('with_arm', 'false').lower() == 'true'
+    if not with_arm:
+        return [vision_launch()]
+
+    pkg_moveit = get_package_share_directory('umeonigiri_moveit_config')
+    profile_yaml = os.path.join(pkg_moveit, 'config', 'auto_grasp_mobile_sim.yaml')
+    return [
+        Node(
+            package='umeonigiri_moveit_config',
+            executable='arm_gazebo_bridge',
+            name='arm_gazebo_bridge',
+            output='screen',
+            parameters=[profile_yaml, {'use_sim_time': True}],
+        ),
+        Node(
+            package='umeonigiri_moveit_config',
+            executable='sim_target_detector',
+            name='sim_target_detector',
+            output='screen',
+            parameters=[
+                {
+                    'detector_mode': 'vision',
+                    'image_topic': '/arm_camera/image_raw',
+                    'use_sim_time': True,
+                }
+            ],
+        ),
+        Node(
+            package='umeonigiri_moveit_config',
+            executable='auto_grasp_node',
+            name='auto_grasp_node',
+            output='screen',
+            parameters=[profile_yaml, {'use_sim_time': True}],
+        ),
+    ]
+
+
 def generate_launch_description():
     pkg_nav = get_package_share_directory('umeonigiri_autonomy')
     pkg_web_nav = get_package_share_directory('umeonigiri_webnav')
 
-    declare_world_arg = DeclareLaunchArgument('world', default_value='warehouse',
-                                              description='World to load: warehouse, maze, empty')
+    declare_world_arg = DeclareLaunchArgument(
+        'world', default_value='grasp_arena',
+        description='World to load: grasp_arena, warehouse, maze, empty')
     declare_gui_arg = DeclareLaunchArgument('gui', default_value='true',
                                             description='Gazebo GUI を出すか (false=ヘッドレス)')
     declare_profile_arg = DeclareLaunchArgument(
         'sensor_profile', default_value='full',
         description='センサの重さ。full=640点/10Hz、lite=360点/5Hz (ソフトウェア描画向け)')
+    declare_arm_arg = DeclareLaunchArgument(
+        'with_arm', default_value='true',
+        description='手先カメラ付き4-DOFアーム＋自動把持スタックを統合起動するか')
 
     robot_state_publisher = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_nav, 'launch', 'robot_state_publisher.launch.py')),
-        launch_arguments={'sensor_profile': LaunchConfiguration('sensor_profile')}.items()
+        launch_arguments={
+            'sensor_profile': LaunchConfiguration('sensor_profile'),
+            'with_arm': LaunchConfiguration('with_arm'),
+            'use_gazebo': 'true',
+            'attach_to_chassis': 'true',
+        }.items()
     )
 
     simulation = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_nav, 'launch', 'simulation.launch.py')),
-        launch_arguments={'world': LaunchConfiguration('world'),
-                          'gui': LaunchConfiguration('gui')}.items()
+        launch_arguments={
+            'world': LaunchConfiguration('world'),
+            'gui': LaunchConfiguration('gui'),
+            'with_arm': LaunchConfiguration('with_arm'),
+        }.items()
     )
 
     slam = IncludeLaunchDescription(
@@ -74,16 +125,15 @@ def generate_launch_description():
                           'world': LaunchConfiguration('world')}.items()
     )
 
-    vision = vision_launch()
-
     return LaunchDescription([
         declare_world_arg,
         declare_gui_arg,
         declare_profile_arg,
+        declare_arm_arg,
         robot_state_publisher,
         simulation,
         slam,
         navigation,
         web_nav,
-        vision
+        OpaqueFunction(function=_arm_or_vision_nodes),
     ])
