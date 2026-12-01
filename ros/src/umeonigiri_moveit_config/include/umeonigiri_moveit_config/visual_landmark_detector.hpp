@@ -144,6 +144,21 @@ public:
       gray = bgr;
     }
 
+    // Downscale high-resolution full frames (e.g. 1920x1080) to ~640px width for <1 ms
+    // scanning, then map sub-pixel centroids and boxes back to native coordinates.
+    double scale = 1.0;
+    if (gray.cols > 960) {
+      scale = 640.0 / static_cast<double>(gray.cols);
+      cv::Mat small_gray;
+      cv::resize(
+          gray, small_gray,
+          cv::Size(640, std::max(1, static_cast<int>(std::lround(gray.rows * scale)))),
+          0.0, 0.0, cv::INTER_AREA);
+      gray = std::move(small_gray);
+    }
+    const double inv_scale = 1.0 / scale;
+    const double eff_min_area = min_area_px * scale * scale;
+
     const int img_w = gray.cols;
     const int img_h = gray.rows;
     const double max_area = static_cast<double>(img_w * img_h) * max_area_ratio;
@@ -190,7 +205,7 @@ public:
     results.reserve(contours.size());
     for (const auto & cnt : contours) {
       const double area = cv::contourArea(cnt);
-      if (area < min_area_px || area > max_area) {
+      if (area < eff_min_area || area > max_area) {
         continue;
       }
       const cv::Rect box = cv::boundingRect(cnt);
@@ -216,8 +231,8 @@ public:
       if (m.m00 <= 1e-6) {
         continue;
       }
-      const double cx = m.m10 / m.m00;
-      const double cy = m.m01 / m.m00;
+      const double cx = (m.m10 / m.m00) * inv_scale;
+      const double cy = (m.m01 / m.m00) * inv_scale;
       const cv::RotatedRect rrect = cv::minAreaRect(cnt);
       const double score = std::clamp(0.50 + 0.35 * solidity + 0.12 * fill, 0.50, 0.96);
 
@@ -227,17 +242,17 @@ public:
       lm.score = score;
       lm.cx = cx;
       lm.cy = cy;
-      lm.width = static_cast<double>(box.width);
-      lm.height = static_cast<double>(box.height);
-      lm.area = area;
+      lm.width = static_cast<double>(box.width) * inv_scale;
+      lm.height = static_cast<double>(box.height) * inv_scale;
+      lm.area = area * inv_scale * inv_scale;
       lm.angle_deg = static_cast<double>(rrect.angle);
       lm.refined_subpixel = true;
       results.push_back(std::move(lm));
     }
 
     // Sort by proximity to optical center, then area, for deterministic selection.
-    const double img_cx = (static_cast<double>(img_w) - 1.0) * 0.5;
-    const double img_cy = (static_cast<double>(img_h) - 1.0) * 0.5;
+    const double img_cx = (static_cast<double>(bgr.cols) - 1.0) * 0.5;
+    const double img_cy = (static_cast<double>(bgr.rows) - 1.0) * 0.5;
     std::sort(results.begin(), results.end(),
       [&](const VisualLandmark & a, const VisualLandmark & b) {
         const double da = std::hypot(a.cx - img_cx, a.cy - img_cy);

@@ -280,9 +280,10 @@ def launch_setup(context, *args, **kwargs):
 
     xacro_mappings = {
         'use_gazebo': 'true' if with_gazebo else 'false',
-        'arm_camera_width': str(grasp_params.get('image_width', 640)),
-        'arm_camera_height': str(grasp_params.get('image_height', 480)),
-        'arm_camera_rate': str(grasp_params.get('camera_rate_hz', 20)),
+        'arm_camera_width': str(grasp_params.get('image_width', 1920)),
+        'arm_camera_height': str(grasp_params.get('image_height', 1080)),
+        'arm_camera_rate': str(grasp_params.get('camera_rate_hz', 30)),
+        'arm_camera_hfov': str(grasp_params.get('horizontal_fov_rad', 1.4338)),
     }
     moveit_config = (
         MoveItConfigsBuilder('virtual_arm', package_name='umeonigiri_moveit_config')

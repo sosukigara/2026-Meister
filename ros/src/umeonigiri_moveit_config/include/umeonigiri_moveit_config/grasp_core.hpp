@@ -62,9 +62,9 @@ struct DetectionItem
 
 struct CameraConfig
 {
-  int width = 640;
-  int height = 480;
-  double hfov_rad = 1.047;
+  int width = 1920;
+  int height = 1080;
+  double hfov_rad = 1.4338;
   bool eye_in_hand = true;
   Vec3 wrist_xyz = {-0.045, 0.0, 0.030};
   Vec3 wrist_rpy = {0.0, -kPi * 0.5, 0.0};
