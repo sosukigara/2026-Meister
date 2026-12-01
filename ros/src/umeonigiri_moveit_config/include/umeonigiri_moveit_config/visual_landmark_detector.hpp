@@ -162,36 +162,37 @@ public:
       gray = bgr;
     }
 
-    // Downscale high-resolution full frames (e.g. 1920x1080) to ~640px width for <1 ms
-    // scanning, then map sub-pixel centroids and boxes back to native coordinates.
+    // Crop bottom self-arm/gripper band on native grayscale before downscaling.
+    cv::Mat native_gray = gray;
+    if (bottom_exclude_ratio > 0.0) {
+      const int valid_h = valid_height_for_bottom_mask(native_gray.rows, bottom_exclude_ratio);
+      if (valid_h < native_gray.rows) {
+        native_gray = native_gray.rowRange(0, valid_h);
+      }
+    }
+
+    // Coarse-to-fine: scan structure at <=320px width (~4x fewer pixels than 640px),
+    // then refine each candidate centroid on native-resolution intensity ROI.
     double scale = 1.0;
-    if (gray.cols > 960) {
-      scale = 640.0 / static_cast<double>(gray.cols);
-      cv::Mat small_gray;
+    cv::Mat scan_gray = native_gray;
+    if (native_gray.cols > 360) {
+      scale = 320.0 / static_cast<double>(native_gray.cols);
       cv::resize(
-          gray, small_gray,
-          cv::Size(640, std::max(1, static_cast<int>(std::lround(gray.rows * scale)))),
+          native_gray, scan_gray,
+          cv::Size(320, std::max(1, static_cast<int>(std::lround(native_gray.rows * scale)))),
           0.0, 0.0, cv::INTER_AREA);
-      gray = std::move(small_gray);
     }
     const double inv_scale = 1.0 / scale;
     const double eff_min_area = min_area_px * scale * scale;
 
-    const int img_w = gray.cols;
-    const int full_h = gray.rows;
-    const double max_area = static_cast<double>(img_w * full_h) * max_area_ratio;
-    // Crop out the bottom self-arm/gripper band before filtering so boxFilter/Canny
-    // see no artificial step edge and the gripper jaws never trigger false detections.
-    if (bottom_exclude_ratio > 0.0) {
-      const int valid_h = valid_height_for_bottom_mask(gray.rows, bottom_exclude_ratio);
-      if (valid_h < gray.rows) {
-        gray = gray.rowRange(0, valid_h);
-      }
-    }
-    const int img_h = gray.rows;
+    const int img_w = scan_gray.cols;
+    const int img_h = scan_gray.rows;
+    const double max_area =
+      static_cast<double>(bgr.cols) * static_cast<double>(bgr.rows) * scale * scale *
+      max_area_ratio;
 
     cv::Mat blur;
-    cv::GaussianBlur(gray, blur, cv::Size(5, 5), 0.0);
+    cv::GaussianBlur(scan_gray, blur, cv::Size(3, 3), 0.0);
 
     // Local background model via large box blur removes global illumination gradients.
     cv::Mat bg;
@@ -258,8 +259,38 @@ public:
       if (m.m00 <= 1e-6) {
         continue;
       }
-      const double cx = (m.m10 / m.m00) * inv_scale;
-      const double cy = (m.m01 / m.m00) * inv_scale;
+      double cx = (m.m10 / m.m00) * inv_scale;
+      double cy = (m.m01 / m.m00) * inv_scale;
+      // Native-resolution intensity-weighted sub-pixel centroid refinement inside tight ROI.
+      {
+        const int pad = 4;
+        const int rx0 = std::clamp(static_cast<int>(std::floor(box.x * inv_scale)) - pad, 0,
+            native_gray.cols - 1);
+        const int ry0 = std::clamp(static_cast<int>(std::floor(box.y * inv_scale)) - pad, 0,
+            native_gray.rows - 1);
+        const int rx1 = std::clamp(static_cast<int>(std::ceil((box.x + box.width) * inv_scale)) +
+            pad, rx0 + 1, native_gray.cols);
+        const int ry1 = std::clamp(static_cast<int>(std::ceil((box.y + box.height) * inv_scale)) +
+            pad, ry0 + 1, native_gray.rows);
+        const cv::Mat roi_g = native_gray(cv::Rect(rx0, ry0, rx1 - rx0, ry1 - ry0));
+        const double bg_luma = border_median_luma(roi_g);
+        double sw = 0.0, sx = 0.0, sy = 0.0;
+        for (int y = 0; y < roi_g.rows; ++y) {
+          const uint8_t * rp = roi_g.ptr<uint8_t>(y);
+          for (int x = 0; x < roi_g.cols; ++x) {
+            const double diff = static_cast<double>(rp[x]) - bg_luma;
+            if (diff > 6.0) {
+              sw += diff;
+              sx += diff * static_cast<double>(rx0 + x);
+              sy += diff * static_cast<double>(ry0 + y);
+            }
+          }
+        }
+        if (sw > 1e-3) {
+          cx = sx / sw;
+          cy = sy / sw;
+        }
+      }
       const cv::RotatedRect rrect = cv::minAreaRect(cnt);
       const double score = std::clamp(0.50 + 0.35 * solidity + 0.12 * fill, 0.50, 0.96);
 

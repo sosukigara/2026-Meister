@@ -11,6 +11,8 @@ namespace umeonigiri_serial_bridge {
 
 struct OdometryConfig {
   double wheelbase_m = 0.60;             // [m] front-to-rear steerable axle distance
+  double track_width_m = 0.0;            // [m] 0 = bicycle 4WS model, >0 = inner-wheel 6W 4WS ICR limit
+  bool four_wheel_steering = true;       // Counter-phase front/rear 4WS (matches kinematics.cpp)
   double max_steering_deg = 30.0;
   double imu_yaw_fusion_gain = 0.85;     // Legacy absolute-yaw fusion gain
   double imu_wz_fusion_gain = 0.70;      // Differential wz fusion gain
@@ -44,9 +46,7 @@ struct OdometryState {
 class AckermannImuOdometry {
  public:
   explicit AckermannImuOdometry(const OdometryConfig& cfg = OdometryConfig{})
-      : cfg_(cfg),
-        max_kappa_(std::tan(cfg.max_steering_deg * (M_PI / 180.0)) /
-                   std::max(cfg.wheelbase_m, 1e-3)) {}
+      : cfg_(cfg), max_kappa_(ComputeMaxKappa(cfg)) {}
 
   void UpdateTwistCommand(double vx, double wz, double now_s) noexcept {
     cmd_vx_ = vx;
@@ -74,8 +74,6 @@ class AckermannImuOdometry {
     const size_t n = fb.encoders.size();
     double mean_raw = 0.0;
     if (n >= 4 && n <= 8) {
-      // Drop min and max wheel readings to reject single-wheel slip outliers while
-      // preserving exact symmetry for Ackermann left/right differential pairs.
       std::array<int16_t, 8> sorted{};
       for (size_t i = 0; i < n; ++i) {
         sorted[i] = fb.encoders[i];
@@ -106,7 +104,6 @@ class AckermannImuOdometry {
       }
     }
 
-    // Direct 0.1 deg -> rad conversion avoids sin/cos/atan2 round-trip.
     constexpr double kTenthsDegToRad = M_PI / 1800.0;
     const double raw_yaw = WrapAngle(static_cast<double>(imu.yaw_tenths) * kTenthsDegToRad);
 
@@ -124,7 +121,6 @@ class AckermannImuOdometry {
       const double dyaw = WrapAngle(raw_yaw - last_raw_yaw_);
       const double raw_wz = dyaw / dt;
       if (cfg_.imu_use_differential_yaw && std::fabs(raw_wz) > cfg_.imu_max_jump_rad_per_s) {
-        // Reject discontinuous jumps from BNO055 NDOF magnetic interference/recalib and re-zero offset.
         ++state_.imu_rejected_jumps;
         imu_yaw_offset_ = WrapAngle(raw_yaw - state_.yaw);
         last_raw_yaw_ = raw_yaw;
@@ -132,7 +128,6 @@ class AckermannImuOdometry {
         last_imu_time_s_ = now_s;
         return;
       }
-      // Time-constant-aware low-pass filter (tau = 20 ms) stays consistent under UART jitter.
       const double alpha = std::clamp(dt / (dt + 0.02), 0.15, 0.85);
       imu_wz_ = (1.0 - alpha) * imu_wz_ + alpha * raw_wz;
     }
@@ -151,6 +146,7 @@ class AckermannImuOdometry {
     const double dt = now_s - last_step_time_s_;
     last_step_time_s_ = now_s;
     if (dt <= 0.0 || dt > 1.0) {
+      has_prev_vel_ = false;
       return state_;
     }
 
@@ -175,23 +171,36 @@ class AckermannImuOdometry {
       wz = cmd_wz_;
     }
 
-    const double pred_yaw = WrapAngle(state_.yaw + wz * dt);
-    double next_yaw = pred_yaw;
     const bool imu_fresh =
         has_imu_ && last_imu_time_s_ > 0.0 && (now_s - last_imu_time_s_) < 0.5;
 
+    // Learn stationary gyro bias online when robot is commanded/measured at rest.
+    if (imu_fresh && std::fabs(vx) < 1e-3 && std::fabs(wz) < 1e-3 && std::fabs(imu_wz_) < 0.05) {
+      imu_wz_bias_ = 0.98 * imu_wz_bias_ + 0.02 * imu_wz_;
+    }
+    const double imu_wz_corr = imu_wz_ - imu_wz_bias_;
+
+    // Trapezoidal (RK2) velocity interpolation between previous and current step eliminates
+    // O(dt) phase lag during continuous acceleration and clothoid cornering.
+    const bool use_trap = has_prev_vel_ && dt <= 0.15;
+    const double vx_int = use_trap ? (0.5 * (prev_vx_ + vx)) : vx;
+    double wz_int = use_trap ? (0.5 * (prev_wz_ + wz)) : wz;
+
+    const double pred_yaw = WrapAngle(state_.yaw + wz_int * dt);
+    double next_yaw = pred_yaw;
+
     if (imu_fresh) {
       if (cfg_.imu_use_differential_yaw) {
-        // Fuse short-term wz passing innovation gate; 10 Hz LiDAR corrects long-term drift.
-        if (std::fabs(imu_wz_ - wz) <= cfg_.imu_max_innovation_rad_per_s) {
+        if (std::fabs(imu_wz_corr - wz) <= cfg_.imu_max_innovation_rad_per_s) {
           const double alpha = std::clamp(cfg_.imu_wz_fusion_gain, 0.0, 1.0);
-          wz = (1.0 - alpha) * wz + alpha * imu_wz_;
-          next_yaw = WrapAngle(state_.yaw + wz * dt);
+          wz = (1.0 - alpha) * wz + alpha * imu_wz_corr;
+          wz_int = use_trap ? (0.5 * (prev_wz_ + wz)) : wz;
+          next_yaw = WrapAngle(state_.yaw + wz_int * dt);
         }
       } else {
         const double innovation = WrapAngle(last_imu_yaw_ - pred_yaw);
         next_yaw = WrapAngle(pred_yaw + cfg_.imu_yaw_fusion_gain * innovation);
-        wz = 0.3 * wz + 0.7 * imu_wz_;
+        wz = 0.3 * wz + 0.7 * imu_wz_corr;
       }
     }
 
@@ -204,7 +213,7 @@ class AckermannImuOdometry {
             ? (1.0 - half_sq / 6.0 + (half_sq * half_sq) / 120.0)
             : (std::sin(half) / half);
     const double mid_yaw = state_.yaw + half;
-    const double chord = vx * dt * sinc_half;
+    const double chord = vx_int * dt * sinc_half;
 
     state_.x += chord * std::cos(mid_yaw);
     state_.y += chord * std::sin(mid_yaw);
@@ -213,6 +222,9 @@ class AckermannImuOdometry {
     state_.wz = wz;
     state_.qz = std::sin(0.5 * state_.yaw);
     state_.qw = std::cos(0.5 * state_.yaw);
+    prev_vx_ = vx;
+    prev_wz_ = wz;
+    has_prev_vel_ = true;
     return state_;
   }
 
@@ -220,11 +232,23 @@ class AckermannImuOdometry {
   const OdometryConfig& config() const noexcept { return cfg_; }
 
   static double WrapAngle(double rad) noexcept {
-    // Normalize to [-pi, pi] via IEEE 754 remainder.
     return std::remainder(rad, 2.0 * M_PI);
   }
 
  private:
+  static double ComputeMaxKappa(const OdometryConfig& cfg) noexcept {
+    const double tan_max = std::tan(std::min(cfg.max_steering_deg, 85.0) * (M_PI / 180.0));
+    const double L = std::max(cfg.wheelbase_m, 1e-3);
+    if (!cfg.four_wheel_steering) {
+      return tan_max / L;
+    }
+    // Counter-phase 4WS ICR limit matching TwistToSixWheelActuators in kinematics.cpp.
+    const double half_l = 0.5 * L;
+    const double half_w = 0.5 * std::max(cfg.track_width_m, 0.0);
+    const double min_r = half_w + (tan_max > 1e-6 ? (half_l / tan_max) : 0.05);
+    return 1.0 / std::max(min_r, 1e-3);
+  }
+
   OdometryConfig cfg_;
   double max_kappa_ = 0.0;
   OdometryState state_{};
@@ -234,6 +258,7 @@ class AckermannImuOdometry {
   double last_imu_yaw_ = 0.0;
   double last_imu_time_s_ = -1.0;
   double imu_wz_ = 0.0;
+  double imu_wz_bias_ = 0.0;
   bool has_enc_ = false;
   double enc_vx_ = 0.0;
   double last_enc_time_s_ = -1.0;
@@ -241,6 +266,9 @@ class AckermannImuOdometry {
   double cmd_wz_ = 0.0;
   double last_cmd_time_s_ = -1.0;
   double last_step_time_s_ = -1.0;
+  bool has_prev_vel_ = false;
+  double prev_vx_ = 0.0;
+  double prev_wz_ = 0.0;
 };
 
 }  // namespace umeonigiri_serial_bridge
