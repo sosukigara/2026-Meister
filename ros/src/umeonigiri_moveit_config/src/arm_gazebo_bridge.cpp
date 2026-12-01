@@ -410,7 +410,7 @@ private:
           break;
         }
       }
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
 
     if (!converged) {
@@ -443,7 +443,7 @@ private:
 
     const double wait_end = now_sec() + gripper_settle_sec_;
     while (rclcpp::ok() && now_sec() < wait_end) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
 
     if (target <= gripper_close_threshold_) {
@@ -478,9 +478,9 @@ private:
           attached_model_ = cap.model;
         }
         // Brief settle so Gazebo DetachableJoint locks before vertical lift.
-        const double lock_end = now_sec() + 0.06;
+        const double lock_end = now_sec() + 0.04;
         while (rclcpp::ok() && now_sec() < lock_end) {
-          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         RCLCPP_INFO(
             this->get_logger(),
