@@ -25,6 +25,17 @@ import { clock, degrees, meters, position } from './js/format.js';
 
 const el = (id) => document.getElementById(id);
 
+// Collapsible PiP camera viewfinder
+const camPip = el('cam-pip');
+const camCollapseBtn = el('btn-cam-collapse');
+if (camPip && camCollapseBtn) {
+  camCollapseBtn.addEventListener('click', () => {
+    const collapsed = camPip.classList.toggle('is-collapsed');
+    camCollapseBtn.setAttribute('aria-expanded', String(!collapsed));
+    camCollapseBtn.title = collapsed ? 'カメラ枠を展開' : 'カメラ枠を折りたたむ';
+  });
+}
+
 const log = createEventLog({
   listEl: el('event-log'),
   toastsEl: el('toasts'),
@@ -32,6 +43,7 @@ const log = createEventLog({
   filterAllButton: el('btn-log-all'),
   filterWarnButton: el('btn-log-warn'),
 });
+
 const signals = createSignalStrip();
 let busy = false;
 let navReady = false;
@@ -41,6 +53,11 @@ let mapBusy = false;
 let poseBusy = false;
 let lastMapEtag = null;
 let lastMapPollAt = 0;
+
+// Resume tracking: after stopping mid-tour, next start resumes from the waypoint
+// immediately following the last completed waypoint instead of restarting from #1.
+let resumeIndex = 0;
+let runBaseOffset = 0;
 
 const readout = createMapReadout(el('map-readout'), el('map-zoom-readout'));
 
@@ -59,6 +76,27 @@ function syncGridButton(on) {
   gridMode = Boolean(on);
   gridBtn.setAttribute('aria-pressed', String(gridMode));
   gridBtn.classList.toggle('is-active', gridMode);
+}
+
+function syncProgressViews(activeGlobal = null, completedGlobal = resumeIndex) {
+  const total = waypoints.count();
+  const nextIdx = !busy && resumeIndex > 0 && resumeIndex < total ? resumeIndex : null;
+  waypoints.setProgress({
+    active: activeGlobal,
+    completed: completedGlobal,
+    nextResume: nextIdx,
+  });
+  mapView.setProgress({
+    active: activeGlobal,
+    completed: completedGlobal,
+    nextResume: nextIdx,
+  });
+}
+
+function resetResume() {
+  resumeIndex = 0;
+  runBaseOffset = 0;
+  syncProgressViews(null, 0);
 }
 
 const mapView = createMapView({
@@ -89,7 +127,7 @@ const mapView = createMapView({
     }
     try {
       await postJson('/api/initialpose', { x: point.x, y: point.y, yaw });
-      log.ok(`初期位置を設定 (${position(point.x, point.y)} m / 向き ${degrees(yaw)})`);
+      log.ok(`初期位置を設定 (${position(point.x, point.y)} m / ${degrees(yaw)})`);
     } catch (error) {
       log.error(`初期位置を設定できません: ${error.message}`);
     }
@@ -104,7 +142,13 @@ const waypoints = createWaypointPanel({
   distanceEl: el('tour-distance'),
   onHover: (index) => mapView.highlight(index),
   onCountChange: () => {
+    const count = waypoints.count();
+    if (resumeIndex >= count) {
+      resumeIndex = 0;
+      runBaseOffset = 0;
+    }
     mapView.setWaypoints(waypoints.list());
+    syncProgressViews(null, resumeIndex);
     refreshActions();
   },
   defaults: () => mapView.getRobot(),
@@ -154,7 +198,7 @@ const vision = createVisionPanel({
       note = '映像待ち';
       tone = 'warn';
     } else if (status.stale) {
-      note = '古い';
+      note = '遅延';
       tone = 'warn';
     }
     signals.setVision({
@@ -219,19 +263,29 @@ const progressBar = el('route-progress-bar');
 
 function updateProgress(status) {
   if (!progressBar) return;
+  const total = waypoints.count();
   const active =
     (status.state === 'navigating' || status.state === 'sending') &&
     Number.isInteger(status.waypoint_count) &&
     status.waypoint_count > 0;
   if (!active) {
-    progressBar.style.width = '0%';
-    progressBar.parentElement.classList.remove('is-active');
+    if (resumeIndex > 0 && total > 0) {
+      const pct = Math.min(100, (resumeIndex / total) * 100);
+      progressBar.style.width = `${pct.toFixed(1)}%`;
+      progressBar.parentElement.classList.add('is-paused');
+      progressBar.parentElement.classList.remove('is-active');
+    } else {
+      progressBar.style.width = '0%';
+      progressBar.parentElement.classList.remove('is-active', 'is-paused');
+    }
     return;
   }
-  const idx = Number.isInteger(status.current_waypoint) ? status.current_waypoint : 0;
-  const pct = Math.max(6, Math.min(100, ((idx + 0.5) / status.waypoint_count) * 100));
+  const denom = Math.max(total, runBaseOffset + status.waypoint_count);
+  const idx = runBaseOffset + (Number.isInteger(status.current_waypoint) ? status.current_waypoint : 0);
+  const pct = Math.max(4, Math.min(100, ((idx + 0.5) / denom) * 100));
   progressBar.style.width = `${pct.toFixed(1)}%`;
   progressBar.parentElement.classList.add('is-active');
+  progressBar.parentElement.classList.remove('is-paused');
 }
 
 const nav = createNavStatus({
@@ -248,33 +302,56 @@ const nav = createNavStatus({
       navReady = ready;
       refreshActions();
     }
-    const current =
-      (status.state === 'navigating' || status.state === 'sending') &&
-      Number.isInteger(status.current_waypoint)
-        ? status.current_waypoint
-        : null;
-    waypoints.setActive(current);
-    mapView.setActiveWaypoint(current);
+    const isRunning = status.state === 'navigating' || status.state === 'sending';
+    if (isRunning && Number.isInteger(status.current_waypoint)) {
+      const globalActive = runBaseOffset + status.current_waypoint;
+      const completedInRun = Number.isInteger(status.completed_waypoints)
+        ? status.completed_waypoints
+        : status.current_waypoint;
+      syncProgressViews(globalActive, runBaseOffset + completedInRun);
+    } else if (!isRunning) {
+      syncProgressViews(null, resumeIndex);
+    }
     updateProgress(status);
   },
   onState: (status, prev) => {
     const wasBusy = Boolean(prev && BUSY_STATES.has(prev.state));
     busy = BUSY_STATES.has(status.state);
-    refreshActions();
     document.title = `${status.message} — Meister`;
     log.info(`航行: ${status.message}`);
 
-    // Unconditionally discard all registered waypoints once all destinations are reached
-    // so the operator starts fresh from waypoint #1.
     if (status.state === 'succeeded' && (wasBusy || tourSubmitted)) {
       tourSubmitted = false;
+      resumeIndex = 0;
+      runBaseOffset = 0;
       if (waypoints.count() > 0) {
         waypoints.clear({ force: true });
       }
       log.ok('全地点に到達しました。登録地点をリセットしました');
-    } else if (status.state === 'canceled' || status.state === 'failed' || status.state === 'error') {
+    } else if (
+      (status.state === 'canceled' || status.state === 'failed' || status.state === 'error') &&
+      (wasBusy || tourSubmitted)
+    ) {
       tourSubmitted = false;
+      const passedInRun = Number.isInteger(status.completed_waypoints)
+        ? status.completed_waypoints
+        : 0;
+      const nextIdx = runBaseOffset + passedInRun;
+      if (nextIdx >= waypoints.count() && waypoints.count() > 0) {
+        resumeIndex = 0;
+        runBaseOffset = 0;
+        waypoints.clear({ force: true });
+        log.ok('全地点を通過済みのため登録地点をリセットしました');
+      } else {
+        resumeIndex = Math.max(0, nextIdx);
+        if (resumeIndex > 0) {
+          log.info(`停止しました。次回は地点 ${resumeIndex + 1} から再開します`);
+        }
+      }
+      syncProgressViews(null, resumeIndex);
     }
+    refreshActions();
+    updateProgress(status);
   },
 });
 
@@ -282,12 +359,21 @@ function refreshActions() {
   const count = waypoints.count();
   const send = el('btn-send');
   send.disabled = count === 0 || busy || !navReady;
-  send.textContent = navReady ? 'ルート送信' : 'Nav2 待ち';
+  if (!navReady) {
+    send.textContent = 'Nav2 待ち';
+  } else if (resumeIndex > 0 && resumeIndex < count) {
+    send.textContent = `地点 ${resumeIndex + 1} から再開`;
+  } else {
+    send.textContent = '走行開始';
+  }
   send.title = !navReady
     ? 'Nav2 の準備を待っています'
     : count === 0
       ? '目的地を追加してください'
-      : '';
+      : resumeIndex > 0 && resumeIndex < count
+        ? `通過済みを飛ばして地点 ${resumeIndex + 1}（残り ${count - resumeIndex} 地点）から再開`
+        : '登録したルートへ出発 (Enter)';
+
   el('btn-cancel').disabled = !busy;
   el('btn-undo').disabled = count === 0 || busy;
   el('btn-clear').disabled = count === 0 || busy;
@@ -322,11 +408,12 @@ async function loadMap(force = false) {
     const widthMeters = meta.width * meta.resolution;
     const heightMeters = meta.height * meta.resolution;
     signals.setMap({
-      value: `${meters(widthMeters, 1)}×${meters(heightMeters, 1)} m`,
-      note: `${meters(meta.resolution, 2)} m/px`,
+      value: `${meters(widthMeters, 1)}×${meters(heightMeters, 1)}m`,
+      note: `${meters(meta.resolution, 2)}m/px`,
       tone: mode.currentMode() === 'mapping' ? 'active' : 'ok',
     });
-    el('gauge-map').title = `${meta.width}×${meta.height} セル`;
+    const mapGauge = el('gauge-map');
+    if (mapGauge) mapGauge.title = `${meta.width}×${meta.height} セル`;
 
     const fetched = await fetchMapImage(meta.image_url, force ? null : lastMapEtag);
     if (!fetched.unchanged) {
@@ -338,7 +425,7 @@ async function loadMap(force = false) {
       stamp.hidden = false;
     }
   } catch {
-    signals.setMap({ value: '—', note: '未接続', tone: 'bad' });
+    signals.setMap({ value: '—', note: '切断', tone: 'bad' });
   } finally {
     mapBusy = false;
   }
@@ -356,19 +443,26 @@ async function pollPose() {
     mapView.setRobot({ x: pose.x, y: pose.y, yaw: pose.yaw });
     signals.setPose({ value: position(pose.x, pose.y), note: degrees(pose.yaw), tone: 'ok' });
   } catch {
-    signals.setPose({ value: '—', note: '未接続', tone: 'bad' });
+    signals.setPose({ value: '—', note: '切断', tone: 'bad' });
   } finally {
     poseBusy = false;
   }
 }
 
 async function sendTour() {
-  const tour = waypoints.list();
-  if (tour.length === 0 || busy) return;
+  const all = waypoints.list();
+  if (all.length === 0 || busy) return;
+  const startIdx = resumeIndex > 0 && resumeIndex < all.length ? resumeIndex : 0;
+  const slice = all.slice(startIdx);
   try {
-    const result = await postJson('/api/nav', { waypoints: tour });
+    runBaseOffset = startIdx;
+    const result = await postJson('/api/nav', { waypoints: slice });
     tourSubmitted = true;
-    log.ok(`${result.count} 地点へのルートを送信しました`);
+    if (startIdx > 0) {
+      log.ok(`地点 ${startIdx + 1} から再開しました（残り ${result.count} 地点）`);
+    } else {
+      log.ok(`${result.count} 地点への走行を開始しました`);
+    }
   } catch (error) {
     log.error(`ルートを送信できません: ${error.message}`);
   }
@@ -390,16 +484,14 @@ async function startCoverage() {
       log.warn('全面探索の経路を生成できませんでした');
       return;
     }
+    resumeIndex = 0;
+    runBaseOffset = 0;
     waypoints.set(list);
     if (submit) {
       tourSubmitted = true;
-      log.ok(
-        `全面探索を開始しました（${list.length} 地点 / 合計 ${meters(result.total_distance_m)} m）`,
-      );
+      log.ok(`全面探索を開始（${list.length} 地点 / ${meters(result.total_distance_m)} m）`);
     } else {
-      log.info(
-        `全面探索ルートを作成しました（${list.length} 地点 / ${meters(result.total_distance_m)} m）。Nav2 準備後に送信できます`,
-      );
+      log.info(`全面探索ルートを作成（${list.length} 地点 / ${meters(result.total_distance_m)} m）`);
     }
   } catch (error) {
     log.error(`全面探索を開始できません: ${error.message}`);
@@ -422,25 +514,30 @@ async function cancelTour() {
 function clearRoute() {
   if (busy || waypoints.count() === 0) return;
   const snapshot = waypoints.list();
+  const prevResume = resumeIndex;
+  resetResume();
   waypoints.clear();
-  log.undoable('目的地をすべて消しました', '元に戻す', () => {
+  log.undoable('目的地を全消去しました', '元に戻す', () => {
     if (busy) {
       log.warn('航行中は元に戻せません');
       return;
     }
     if (waypoints.count() > 0) {
-      log.warn('新しい目的地があるため、全消去は元に戻せません');
+      log.warn('新しい目的地があるため戻せません');
       return;
     }
     waypoints.set(snapshot);
-    log.info('目的地を元に戻しました');
+    resumeIndex = prevResume;
+    syncProgressViews(null, resumeIndex);
+    refreshActions();
+    log.info('目的地を復元しました');
   });
 }
 
 function undoLast() {
   if (busy || waypoints.count() === 0) return;
   waypoints.undo();
-  log.info('最後の目的地を消しました');
+  log.info('最後の目的地を取り消しました');
 }
 
 function toggleFollow() {
@@ -460,60 +557,39 @@ el('btn-cancel').addEventListener('click', cancelTour);
 el('btn-coverage').addEventListener('click', startCoverage);
 el('btn-undo').addEventListener('click', undoLast);
 el('btn-clear').addEventListener('click', clearRoute);
+el('btn-add-coord').addEventListener('click', () => waypoints.openAdd());
+el('btn-add-home').addEventListener('click', () => {
+  if (busy) return;
+  waypoints.add({ x: 0, y: 0, yaw: 0 });
+  log.info('原点 (0.00, 0.00) を追加しました');
+});
 el('btn-reverse').addEventListener('click', () => {
+  if (busy || waypoints.count() < 2) return;
+  resetResume();
   waypoints.reverse();
   log.info('目的地の順番を逆転しました');
 });
-el('btn-add-home').addEventListener('click', () => {
-  if (busy) return;
-  if (mapView.hasMap() && !mapView.contains(0, 0)) {
-    log.warn('原点 (0, 0) は現在の地図の範囲外です');
-    return;
-  }
-  waypoints.add({ x: 0, y: 0, yaw: 0 });
-  log.info('原点 (0.00, 0.00 m) を目的地に追加しました');
+
+el('btn-fit').addEventListener('click', () => {
+  syncFollowButton(false);
+  mapView.fit();
 });
-el('btn-add-coord').addEventListener('click', () => waypoints.openAdd());
-el('btn-fit').addEventListener('click', () => mapView.fit());
-followBtn.addEventListener('click', toggleFollow);
-gridBtn.addEventListener('click', toggleGrid);
-el('btn-zoom-in').addEventListener('click', () => mapView.zoomBy(1.25));
-el('btn-zoom-out').addEventListener('click', () => mapView.zoomBy(1 / 1.25));
+el('btn-zoom-in').addEventListener('click', () => mapView.zoomBy(1.3));
+el('btn-zoom-out').addEventListener('click', () => mapView.zoomBy(1 / 1.3));
 el('btn-clear-trail').addEventListener('click', () => {
   mapView.clearTrail();
-  log.info('軌跡を消しました');
+  log.info('走行軌跡を消去しました');
 });
+followBtn.addEventListener('click', toggleFollow);
+gridBtn.addEventListener('click', toggleGrid);
 
-let panMode = false;
 const panButton = el('btn-pan');
+let panMode = false;
 panButton.addEventListener('click', () => {
   panMode = !panMode;
   panButton.setAttribute('aria-pressed', String(panMode));
+  panButton.classList.toggle('is-active', panMode);
   mapView.setPanMode(panMode);
-  document.documentElement.classList.toggle('pan-mode', panMode);
-});
-
-createShortcuts({
-  sendButton: el('btn-send'),
-  cancelButton: el('btn-cancel'),
-  actions: {
-    fit: () => mapView.fit(),
-    toggleFollow,
-    toggleGrid,
-    startCoverage,
-    undo: undoLast,
-    clear: clearRoute,
-    toggleVision: () => el('btn-vision-toggle').click(),
-    toggleRosbag: () => rosbag.toggle(),
-    openParams: () => params.open(),
-    openHelp: () => {
-      if (!helpDialog.open) helpDialog.showModal();
-    },
-    zoomIn: () => mapView.zoomBy(1.25),
-    zoomOut: () => mapView.zoomBy(1 / 1.25),
-    send: sendTour,
-    cancel: cancelTour,
-  },
 });
 
 onConnectionChange((online) => {
@@ -525,8 +601,30 @@ setInterval(() => {
   if (el('offline').hidden) return;
   const seconds = secondsSinceLastSuccess();
   el('offline-age').textContent =
-    seconds === null ? 'まだ値がありません' : `最後の受信 ${Math.round(seconds)} 秒前`;
+    seconds === null ? '未受信' : `${seconds} 秒前`;
 }, 1000);
+
+createShortcuts({
+  fit: () => {
+    syncFollowButton(false);
+    mapView.fit();
+  },
+  follow: toggleFollow,
+  grid: toggleGrid,
+  zoomIn: () => mapView.zoomBy(1.3),
+  zoomOut: () => mapView.zoomBy(1 / 1.3),
+  undo: undoLast,
+  clear: clearRoute,
+  send: sendTour,
+  coverage: startCoverage,
+  cancel: cancelTour,
+  toggleVision: () => vision.toggle(),
+  toggleRosbag: () => rosbag.toggle(),
+  openParams: () => params.open(),
+  openHelp: () => {
+    if (!helpDialog.open) helpDialog.showModal();
+  },
+});
 
 const arm = createArmPanel({
   badgeEl: el('arm-badge'),
@@ -572,7 +670,7 @@ syncGridButton(true);
 mapView.setWaypoints(waypoints.list());
 refreshActions();
 waypoints.render();
-log.info('コンソールを初期化しました');
+log.info('コンソールを起動しました');
 refreshAll(true);
 
 // Low-overhead polling (ETag/304 skips unchanged map frames at 0 bytes).
@@ -599,5 +697,4 @@ document.addEventListener('visibilitychange', () => {
   refreshAll(true);
 });
 
-// Keep mapsDialog reference used cleanly.
 void mapsDialog;

@@ -58,6 +58,7 @@ class NavWorker : public NavSink {
                                           {"nav2_ready", false},
                                           {"waypoint_count", 0},
                                           {"current_waypoint", nullptr},
+                                          {"completed_waypoints", 0},
                                           {"message", "ナビゲータを初期化しています..."}};
 
   // Accessed only by worker thread_.

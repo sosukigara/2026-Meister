@@ -52,6 +52,8 @@ export function createMapView({
   let followRobot = false;
   let showGrid = true;
   let activeWaypoint = null;
+  let completedWaypoints = 0;
+  let nextResumeWaypoint = null;
   let drag = null;
   let dpr = 1;
   let userAdjusted = false;
@@ -261,9 +263,14 @@ export function createMapView({
   function drawTour() {
     if (waypoints.length === 0) return;
     ctx.save();
-    // Dashed approach line from robot to active (or first) waypoint.
+    // Dashed approach line from robot to active (or next resume / first) waypoint.
     if (robot) {
-      const targetIdx = activeWaypoint !== null ? activeWaypoint : 0;
+      const targetIdx =
+        activeWaypoint !== null
+          ? activeWaypoint
+          : nextResumeWaypoint !== null
+            ? nextResumeWaypoint
+            : 0;
       const target = waypoints[targetIdx];
       if (target) {
         const rp = mapToScreen(robot.x, robot.y);
@@ -320,8 +327,10 @@ export function createMapView({
       const p = mapToScreen(point.x, point.y);
       const length = 22;
       const highlighted = hovered === index;
-      const current = activeWaypoint === index;
-      const done = activeWaypoint !== null && index < activeWaypoint;
+      const current = activeWaypoint === index || (activeWaypoint === null && nextResumeWaypoint === index);
+      const done =
+        (activeWaypoint !== null && index < activeWaypoint) ||
+        (index < completedWaypoints && !current);
       const color = done
         ? palette.green
         : highlighted || current
@@ -681,6 +690,16 @@ export function createMapView({
     highlight(index) {
       if (hovered === index) return;
       hovered = index;
+      requestDraw();
+    },
+    setProgress({ active = null, completed = 0, nextResume = null } = {}) {
+      const a = Number.isInteger(active) ? active : null;
+      const c = Number.isInteger(completed) ? Math.max(0, completed) : 0;
+      const n = Number.isInteger(nextResume) ? nextResume : null;
+      if (a === activeWaypoint && c === completedWaypoints && n === nextResumeWaypoint) return;
+      activeWaypoint = a;
+      completedWaypoints = c;
+      nextResumeWaypoint = n;
       requestDraw();
     },
     setActiveWaypoint(index) {
