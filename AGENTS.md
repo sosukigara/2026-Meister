@@ -15,7 +15,7 @@ simulation serves as the preliminary stage for real-machine development.
 
 - Simulation stage (implemented): mapping with SLAM, autonomous navigation with Nav2,
   teleoperation via Web UI
-- Real machine (in progress): 6-wheel rocker-bogie + ESP32 + 4-axis arm + LD-D500 LiDAR.
+- Real machine (in progress): 6-wheel rocker-bogie + ESP32 + 3-axis arm + LD-D500 LiDAR.
   Arm, inverse kinematics and grasping are **not implemented**; treat any claim otherwise
   as ✗ unverified. Where each behaviour lives: [docs/code-map.md](docs/code-map.md).
 

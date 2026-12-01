@@ -118,7 +118,7 @@ Migrated from `ament_python` to `ament_cmake` on 2026-10-05. Executable names re
 |---|---|---|---|
 | `src/main.cpp` | 47 | `setup`/`loop` and wiring only | Arduino dependencies guarded with `#ifdef ARDUINO` |
 | `src/command_dispatch.cpp` | 112 | RX FSM (header → type → payload → checksum) and dispatch to mechanisms | Holds chassis and arm as member instances |
-| `src/base_chassis.cpp` / `src/arm.cpp` | 50 / 50 | Drive base (protocol has 6ch steering; physical robot has 4-wheel steering — see `robot:` section), 4-DOF arm + gripper | No static instances; initializer list shows construction order |
+| `src/base_chassis.cpp` / `src/arm.cpp` | 50 / 50 | Drive base (protocol has 6ch steering; physical robot has 4-wheel steering — see `robot:` section), 3-DOF arm (yaw, shoulder, wrist) + gripper | No static instances; initializer list shows construction order |
 | `src/feedback.cpp` | 34 | Periodic `FB_STATE` transmission | Interval defined by `config::kFeedbackIntervalMs` |
 | `src/hal/*.cpp` | 25–61 | LEDC wrapper / PWM servo / console servo / motor / protocol UART | Isolates 2.x vs 3.x API differences |
 | `include/hal/generated_config.h` | Generated | Generated from `ros/config/meister_robot.yaml` via `tools/gen_config.py` (Python output removed 2026-10-05) | Shared by both firmware and PC-side bridge |
@@ -180,7 +180,7 @@ main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
 | Rocker / bogie axes | DS servo 150kg | 4 | **PWM** (user-confirmed) |
 | Steering | STS3215 12V | 4 | Bus |
 | Arm shoulder | DS servo 150kg (`rds51150`) | 1 | **PWM** (user-confirmed) |
-| Arm shoulder (azimuth) / distal (elbow, wrist) / gripper 1 & 2 | STS3215 12V | 1 + 2 + 2 | Bus |
+| Arm azimuth / wrist / gripper 1 & 2 | STS3215 12V | 1 + 1 + 2 | Bus |
 
 > The current protocol uses `steering 6ch` / `arm 4ch` / `gripper 1ch`, which mismatches the BOM. By **deriving axis counts from constants in `meister_config.h`**, only one place needs to change once physical hardware is confirmed. Since the PC side reads the same constant table via `generated_config.h`, nothing outside `protocol.h` needs touching.
 

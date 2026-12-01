@@ -116,10 +116,10 @@ constexpr uint8_t kImuSclPin = MSTE_IMU_SCL_PIN;
 constexpr uint8_t kImuAddr = MSTE_IMU_ADDR;
 constexpr uint32_t kImuIntervalMs = 1000u / MSTE_IMU_HZ;
 
-constexpr uint8_t kNumArmBus = 3;
+constexpr uint8_t kNumArmBus = 2;
 constexpr uint8_t kNumGripper = 2;
 
-// Bus servo IDs: 1..4 = steering, 5..9 = arm (TODO: match hardware IDs).
+// Bus servo IDs: 1..4 = steering, 5..7 = arm (TODO: match hardware IDs).
 constexpr uint8_t kSteeringFirstId = 1;
 constexpr uint8_t kArmFirstId      = 5;
 
@@ -169,7 +169,6 @@ constexpr uint8_t ArmId(uint8_t index) {
 #define MSTE_ARM_PIN0 22
 #define MSTE_ARM_PIN1 23
 #define MSTE_ARM_PIN2 32
-#define MSTE_ARM_PIN3 33
 #endif
 
 // GPIO12 is a strapping pin; reassign on production hardware.

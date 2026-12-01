@@ -14,46 +14,40 @@
     <joint name="virtual_joint1" value="0.0"/>
     <joint name="virtual_joint2" value="0.0"/>
     <joint name="virtual_joint3" value="0.0"/>
-    <joint name="virtual_joint4" value="0.0"/>
   </group_state>
 
   <group_state group="virtual_arm" name="target">
     <joint name="virtual_joint1" value="0.4"/>
-    <joint name="virtual_joint2" value="-0.5"/>
-    <joint name="virtual_joint3" value="0.6"/>
-    <joint name="virtual_joint4" value="0.2"/>
+    <joint name="virtual_joint2" value="0.6"/>
+    <joint name="virtual_joint3" value="1.5"/>
   </group_state>
 
   <!-- Folded travel posture: low CoG, clear of 2D LiDAR FOV -->
   <group_state group="virtual_arm" name="stow">
     <joint name="virtual_joint1" value="0.0"/>
-    <joint name="virtual_joint2" value="-0.80"/>
-    <joint name="virtual_joint3" value="1.50"/>
-    <joint name="virtual_joint4" value="0.90"/>
+    <joint name="virtual_joint2" value="-0.75"/>
+    <joint name="virtual_joint3" value="2.15"/>
   </group_state>
 
   <!-- Floor scan posture: eye-in-hand camera views the full grasp workspace -->
   <group_state group="virtual_arm" name="look_floor">
     <joint name="virtual_joint1" value="0.0"/>
-    <joint name="virtual_joint2" value="-0.35"/>
-    <joint name="virtual_joint3" value="1.55"/>
-    <joint name="virtual_joint4" value="1.65"/>
+    <joint name="virtual_joint2" value="0.40"/>
+    <joint name="virtual_joint3" value="2.30"/>
   </group_state>
 
-  <!-- Pre-grasp hover directly above workspace center, wrist pointing down -->
+  <!-- Pre-grasp hover directly above workspace center (0.25, 0.0, 0.13) -->
   <group_state group="virtual_arm" name="pre_grasp">
     <joint name="virtual_joint1" value="0.0"/>
-    <joint name="virtual_joint2" value="0.39"/>
-    <joint name="virtual_joint3" value="1.66"/>
-    <joint name="virtual_joint4" value="1.09"/>
+    <joint name="virtual_joint2" value="1.128"/>
+    <joint name="virtual_joint3" value="2.039"/>
   </group_state>
 
-  <!-- Basket drop posture: rotated over collection basket at (0.0, 0.26) -->
+  <!-- Basket drop posture: rotated over collection basket at (0.0, 0.26, 0.16) -->
   <group_state group="virtual_arm" name="drop">
     <joint name="virtual_joint1" value="1.571"/>
-    <joint name="virtual_joint2" value="0.466"/>
-    <joint name="virtual_joint3" value="1.437"/>
-    <joint name="virtual_joint4" value="1.239"/>
+    <joint name="virtual_joint2" value="1.014"/>
+    <joint name="virtual_joint3" value="1.941"/>
   </group_state>
 
   <group_state group="gripper" name="open">
@@ -73,26 +67,19 @@
   <!-- Self-collision disabled for box-link placeholder geometry; re-enable non-adjacent pairs on real URDF -->
   <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_shoulder_link" reason="Adjacent"/>
   <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_upper_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_forearm_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_wrist_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_tcp_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_right_finger_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_camera_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_upper_link" reason="Adjacent"/>
-  <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_forearm_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_wrist_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_tcp_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_right_finger_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_camera_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_upper_link" link2="virtual_arm_forearm_link" reason="Adjacent"/>
-  <disable_collisions link1="virtual_arm_upper_link" link2="virtual_arm_wrist_link" reason="Never"/>
+  <disable_collisions link1="virtual_arm_upper_link" link2="virtual_arm_wrist_link" reason="Adjacent"/>
   <disable_collisions link1="virtual_arm_upper_link" link2="virtual_arm_tcp_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_upper_link" link2="virtual_arm_right_finger_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_upper_link" link2="virtual_arm_camera_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_forearm_link" link2="virtual_arm_wrist_link" reason="Adjacent"/>
-  <disable_collisions link1="virtual_arm_forearm_link" link2="virtual_arm_tcp_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_forearm_link" link2="virtual_arm_right_finger_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_forearm_link" link2="virtual_arm_camera_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_wrist_link" link2="virtual_arm_tcp_link" reason="Adjacent"/>
   <disable_collisions link1="virtual_arm_wrist_link" link2="virtual_arm_right_finger_link" reason="Adjacent"/>
   <disable_collisions link1="virtual_arm_wrist_link" link2="virtual_arm_camera_link" reason="Adjacent"/>

@@ -40,7 +40,7 @@
 #include "visualization_msgs/msg/marker.hpp"
 #include "visualization_msgs/msg/marker_array.hpp"
 
-#include "umeonigiri_moveit_config/arm_ik_4dof.hpp"
+#include "umeonigiri_moveit_config/arm_ik_3dof.hpp"
 #include "umeonigiri_moveit_config/eye_in_hand_kinematics.hpp"
 #include "umeonigiri_moveit_config/grasp_core.hpp"
 
@@ -54,16 +54,16 @@ using umeonigiri_grasp::CameraConfig;
 using umeonigiri_grasp::DetectionItem;
 using umeonigiri_grasp::GraspConfig;
 using umeonigiri_grasp::GraspPlan;
-using umeonigiri_grasp::Joint4;
+using umeonigiri_grasp::Joint3;
 using umeonigiri_grasp::JointStateInterpolator;
 using umeonigiri_grasp::SpatialTargetTracker;
 using umeonigiri_grasp::StabilityGate;
 using umeonigiri_grasp::TargetPoseEstimator;
-using umeonigiri_grasp::TrajectoryPoint4;
+using umeonigiri_grasp::TrajectoryPoint3;
 using umeonigiri_grasp::Vec3;
 
-constexpr std::array<const char *, 4> kJointNames = {
-  "virtual_joint1", "virtual_joint2", "virtual_joint3", "virtual_joint4"};
+constexpr std::array<const char *, 3> kJointNames = {
+  "virtual_joint1", "virtual_joint2", "virtual_joint3"};
 
 double stamp_to_sec(const builtin_interfaces::msg::Time & st) noexcept
 {
@@ -146,7 +146,7 @@ public:
     grasp_cfg_.tip_pitch_rad =
       this->declare_parameter<double>("tip_pitch_rad", umeonigiri_grasp::kPi);
     grasp_cfg_.strict_vertical_pitch =
-      this->declare_parameter<bool>("strict_vertical_pitch", true);
+      this->declare_parameter<bool>("strict_vertical_pitch", false);
     grasp_cfg_.pitch_search_deg = this->declare_parameter<double>("pitch_search_deg", 0.0);
     grasp_cfg_.workspace_min_r = this->declare_parameter<double>("workspace_min_r", 0.18);
     grasp_cfg_.workspace_max_r = this->declare_parameter<double>("workspace_max_r", 0.36);
@@ -164,25 +164,24 @@ public:
     grasp_cfg_.gripper_close_m = this->declare_parameter<double>("gripper_close_m", 0.0);
 
     const auto lf = this->declare_parameter<std::vector<double>>(
-        "look_floor_joints", {0.0, -0.35, 1.55, 1.65});
+        "look_floor_joints", {0.0, 0.40, 2.30});
     const auto dp = this->declare_parameter<std::vector<double>>(
-        "drop_joints", {1.571, 0.466, 1.437, 1.239});
+        "drop_joints", {1.571, 1.014, 1.941});
     const auto st = this->declare_parameter<std::vector<double>>(
-        "stow_joints", {0.0, -0.80, 1.50, 0.90});
-    if (lf.size() >= 4) {
-      grasp_cfg_.look_floor_joints = {lf[0], lf[1], lf[2], lf[3]};
+        "stow_joints", {0.0, -0.75, 2.15});
+    if (lf.size() >= 3) {
+      grasp_cfg_.look_floor_joints = {lf[0], lf[1], lf[2]};
     }
-    if (dp.size() >= 4) {
-      grasp_cfg_.drop_joints = {dp[0], dp[1], dp[2], dp[3]};
+    if (dp.size() >= 3) {
+      grasp_cfg_.drop_joints = {dp[0], dp[1], dp[2]};
     }
-    if (st.size() >= 4) {
-      grasp_cfg_.stow_joints = {st[0], st[1], st[2], st[3]};
+    if (st.size() >= 3) {
+      grasp_cfg_.stow_joints = {st[0], st[1], st[2]};
     }
 
     arm_geom_.z0 = this->declare_parameter<double>("arm_z0_m", 0.13);
-    arm_geom_.l1 = this->declare_parameter<double>("arm_l1_m", 0.20);
-    arm_geom_.l2 = this->declare_parameter<double>("arm_l2_m", 0.18);
-    arm_geom_.l3 = this->declare_parameter<double>("arm_l3_m", 0.09);
+    arm_geom_.l1 = this->declare_parameter<double>("arm_l1_m", 0.28);
+    arm_geom_.l2 = this->declare_parameter<double>("arm_l2_m", 0.12);
 
     target_classes_ = this->declare_parameter<std::vector<std::string>>(
         "target_classes",
@@ -358,11 +357,11 @@ private:
 
   void on_joint_states(const sensor_msgs::msg::JointState & msg)
   {
-    Joint4 q{};
+    Joint3 q{};
     int found = 0;
     double grip = gripper_pos_m_;
     for (size_t i = 0; i < msg.name.size() && i < msg.position.size(); ++i) {
-      for (size_t j = 0; j < 4; ++j) {
+      for (size_t j = 0; j < 3; ++j) {
         if (msg.name[i] == kJointNames[j]) {
           q[j] = msg.position[i];
           ++found;
@@ -372,10 +371,10 @@ private:
         grip = msg.position[i];
       }
     }
-    if (found < 4) {return;}
+    if (found < 3) {return;}
 
     const double ros_sec = stamp_to_sec(msg.header.stamp);
-    const auto fk = umeonigiri_grasp::forward_kinematics_4dof(q, arm_geom_);
+    const auto fk = umeonigiri_grasp::forward_kinematics_3dof(q, arm_geom_);
     const Vec3 tcp{fk.x, fk.y, fk.z};
 
     std::lock_guard<std::mutex> lk(mtx_);
@@ -426,7 +425,7 @@ private:
     }
 
     const double det_ros_sec = stamp_to_sec(msg.header.stamp);
-    Joint4 joints{};
+    Joint3 joints{};
     bool stationary = false;
     bool joints_ready = false;
     bool busy = true;
@@ -599,7 +598,7 @@ private:
     const std::string & label,
     double scan_u = -1.0,
     double scan_v = -1.0,
-    const std::optional<Joint4> & scan_joints = std::nullopt)
+    const std::optional<Joint3> & scan_joints = std::nullopt)
   {
     if (!geometry_verified_) {return false;}
     {
@@ -613,25 +612,24 @@ private:
     return true;
   }
 
-  void publish_endpoint_states(const Joint4 & start_q, const Joint4 & goal_q)
+  void publish_endpoint_states(const Joint3 & start_q, const Joint3 & goal_q)
   {
-    auto make_msg = [this](const Joint4 & q) {
+    auto make_msg = [this](const Joint3 & q) {
         moveit_msgs::msg::DisplayRobotState msg;
         msg.state.joint_state.header.stamp = this->get_clock()->now();
         msg.state.joint_state.name = {
           "virtual_joint1",
           "virtual_joint2",
           "virtual_joint3",
-          "virtual_joint4",
           "virtual_gripper_joint"};
-        msg.state.joint_state.position = {q[0], q[1], q[2], q[3], gripper_pos_m_};
+        msg.state.joint_state.position = {q[0], q[1], q[2], gripper_pos_m_};
         return msg;
       };
     start_state_pub_->publish(make_msg(start_q));
     goal_state_pub_->publish(make_msg(goal_q));
   }
 
-  bool send_trajectory(const std::vector<TrajectoryPoint4> & traj)
+  bool send_trajectory(const std::vector<TrajectoryPoint3> & traj)
   {
     if (traj.empty()) {return false;}
     if (!arm_client_->wait_for_action_server(std::chrono::seconds(5))) {
@@ -679,9 +677,9 @@ private:
            wrapped.result->error_code == FollowJointTrajectory::Result::SUCCESSFUL;
   }
 
-  bool move_joint_quintic(const Joint4 & goal_q, bool slow = false)
+  bool move_joint_quintic(const Joint3 & goal_q, bool slow = false)
   {
-    Joint4 start_q{};
+    Joint3 start_q{};
     {
       std::lock_guard<std::mutex> lk(mtx_);
       start_q = current_joints_;
@@ -700,27 +698,26 @@ private:
   bool move_cartesian_linear(
     const Vec3 & goal_xyz,
     double goal_pitch,
-    const Joint4 & fallback_q,
+    const Joint3 & fallback_q,
     bool strict_vertical = true,
     double max_cart_vel = 0.28)
   {
-    Joint4 start_q{};
+    Joint3 start_q{};
     {
       std::lock_guard<std::mutex> lk(mtx_);
       start_q = current_joints_;
     }
+    (void)goal_pitch;
     auto traj = umeonigiri_grasp::build_cartesian_linear_trajectory(
         start_q,
         goal_xyz,
-        goal_pitch,
         arm_geom_,
         max_cart_vel,
         lin_vel_scale_,
         lin_acc_scale_,
         0.14,
         48,
-        strict_vertical,
-        strict_vertical ? 0.0 : grasp_cfg_.pitch_search_deg);
+        true);
     if (traj.has_value()) {
       return send_trajectory(*traj);
     }
@@ -765,9 +762,9 @@ private:
 
   void update_planned_visuals(const GraspPlan & plan)
   {
-    const auto drop_fk = umeonigiri_grasp::forward_kinematics_4dof(plan.drop_joints, arm_geom_);
+    const auto drop_fk = umeonigiri_grasp::forward_kinematics_3dof(plan.drop_joints, arm_geom_);
     const Vec3 drop_xyz{drop_fk.x, drop_fk.y, drop_fk.z};
-    Joint4 start_q{};
+    Joint3 start_q{};
     {
       std::lock_guard<std::mutex> lk(mtx_);
       start_q = current_joints_;
@@ -778,16 +775,16 @@ private:
         {"4:DROP", drop_xyz},
       };
       planned_tcp_pts_.clear();
-      const std::array<Joint4, 5> seq = {
+      const std::array<Joint3, 5> seq = {
         start_q, plan.pre_grasp_joints, plan.grasp_joints, plan.lift_joints, plan.drop_joints};
       for (size_t seg = 0; seg + 1 < seq.size(); ++seg) {
         for (int k = 0; k < 10; ++k) {
           const double a = static_cast<double>(k) / 10.0;
-          Joint4 q{};
-          for (int j = 0; j < 4; ++j) {
+          Joint3 q{};
+          for (int j = 0; j < 3; ++j) {
             q[j] = seq[seg][j] + a * (seq[seg + 1][j] - seq[seg][j]);
           }
-          const auto fk = umeonigiri_grasp::forward_kinematics_4dof(q, arm_geom_);
+          const auto fk = umeonigiri_grasp::forward_kinematics_3dof(q, arm_geom_);
           planned_tcp_pts_.push_back(Vec3{fk.x, fk.y, fk.z});
         }
       }
@@ -807,7 +804,7 @@ private:
     const std::string & label,
     double scan_u = -1.0,
     double scan_v = -1.0,
-    const std::optional<Joint4> & scan_joints = std::nullopt)
+    const std::optional<Joint3> & scan_joints = std::nullopt)
   {
     if (!cam_cfg_.eye_in_hand || !grasp_cfg_.visual_align_enabled) {
       return current_target;
@@ -825,13 +822,13 @@ private:
       TargetPoseEstimator uv_est(8, 0.75, 40.0);
       int clean_hits = 0;
       double last_used_ros = -1.0;
-      Joint4 settled_q{};
+      Joint3 settled_q{};
       const double deadline = monotonic_sec() + 0.65;
       while (clean_hits < 3 && monotonic_sec() < deadline && rclcpp::ok()) {
         std::vector<DetectionItem> items;
         double stamp = 0.0;
         double det_ros = 0.0;
-        Joint4 joints{};
+        Joint3 joints{};
         bool stationary = true;
         {
           std::lock_guard<std::mutex> lk(mtx_);
@@ -929,7 +926,7 @@ private:
         break;
       }
 
-      Joint4 cur_q{};
+      Joint3 cur_q{};
       {
         std::lock_guard<std::mutex> lk(mtx_);
         cur_q = current_joints_;
@@ -984,12 +981,12 @@ private:
     const std::string & label,
     double scan_u = -1.0,
     double scan_v = -1.0,
-    const std::optional<Joint4> & scan_joints = std::nullopt)
+    const std::optional<Joint3> & scan_joints = std::nullopt)
   {
     bool mission_done = false;
     bool cycle_completed = false;
     try {
-      Joint4 cur_q{};
+      Joint3 cur_q{};
       size_t picked_so_far = 0;
       {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -1029,7 +1026,7 @@ private:
       command_gripper(grasp_cfg_.gripper_open_m);
 
       // Move to camera-centered overhead inspection hover (wrist pitch = pi).
-      const Joint4 stage1_q =
+      const Joint3 stage1_q =
         (grasp_cfg_.visual_align_enabled && plan->inspect_joints.has_value()) ?
         *plan->inspect_joints :
         plan->pre_grasp_joints;
@@ -1122,7 +1119,7 @@ private:
       // so mobile-rover onboard bin and benchtop basket profiles both release inside the bin.
       set_state("DROPPING");
       const auto drop_fk =
-        umeonigiri_grasp::forward_kinematics_4dof(grasp_cfg_.drop_joints, arm_geom_);
+        umeonigiri_grasp::forward_kinematics_3dof(grasp_cfg_.drop_joints, arm_geom_);
       constexpr std::array<std::array<double, 2>, 3> kBinOffsets = {{
         {0.000, 0.000},
         {-0.020, 0.000},
@@ -1131,11 +1128,11 @@ private:
       const auto & off = kBinOffsets[picked_so_far % kBinOffsets.size()];
       const Vec3 drop_above{drop_fk.x + off[0], drop_fk.y + off[1], drop_fk.z + 0.045};
       const Vec3 drop_place{drop_fk.x + off[0], drop_fk.y + off[1], drop_fk.z - 0.005};
-      const auto drop_above_q = umeonigiri_grasp::solve_ik_4dof(
-          drop_above, arm_geom_, grasp_cfg_.tip_pitch_rad, 0.0, 2.5, true, final_plan.lift_joints);
+      const auto drop_above_q = umeonigiri_grasp::solve_ik_3dof(
+          drop_above, arm_geom_, true, final_plan.lift_joints);
       const auto drop_place_q = drop_above_q.has_value() ?
-        umeonigiri_grasp::solve_ik_4dof(
-            drop_place, arm_geom_, grasp_cfg_.tip_pitch_rad, 0.0, 2.5, true, *drop_above_q) :
+        umeonigiri_grasp::solve_ik_3dof(
+            drop_place, arm_geom_, true, *drop_above_q) :
         std::nullopt;
 
       if (drop_above_q.has_value() && drop_place_q.has_value()) {
@@ -1243,7 +1240,7 @@ cleanup:
       return;
     }
 
-    Joint4 joints{};
+    Joint3 joints{};
     std::vector<Vec3> trail_pts;
     std::vector<Vec3> planned_pts;
     std::vector<std::pair<std::string, Vec3>> waypoints;
@@ -1285,7 +1282,7 @@ cleanup:
     }
 
     const auto now = this->get_clock()->now();
-    const auto fk = umeonigiri_grasp::forward_kinematics_4dof(joints, arm_geom_);
+    const auto fk = umeonigiri_grasp::forward_kinematics_3dof(joints, arm_geom_);
     const double pitch_err_deg =
       std::abs(umeonigiri_grasp::wrist_pitch_error_rad(joints, grasp_cfg_.tip_pitch_rad)) *
       (180.0 / umeonigiri_grasp::kPi);
@@ -1447,7 +1444,7 @@ cleanup:
           oss << "null";
         }
         oss << ",\"joints_rad\":[" << std::setprecision(4)
-            << joints[0] << "," << joints[1] << "," << joints[2] << "," << joints[3]
+            << joints[0] << "," << joints[1] << "," << joints[2]
             << "],\"gripper_m\":" << gripper_m
             << ",\"last_grasp\":\"" << grasp_summary << "\"}";
         std_msgs::msg::String tmsg;
@@ -1491,7 +1488,7 @@ cleanup:
   std::vector<std::tuple<std::string, double, Vec3, bool>> latest_detected_3d_;
   double latest_det_stamp_ = 0.0;
   double latest_det_ros_sec_ = 0.0;
-  Joint4 current_joints_{};
+  Joint3 current_joints_{};
   double gripper_pos_m_ = 0.04;
   bool joints_ready_ = false;
   JointStateInterpolator joint_interp_{256};

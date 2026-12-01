@@ -42,7 +42,7 @@ auto_grasp_node:
     inspect_height_m: 0.14
     lift_height_m: 0.15
     tip_pitch_rad: 3.14159265
-    strict_vertical_pitch: true
+    strict_vertical_pitch: false
     pitch_search_deg: 0.0
     workspace_min_r: 0.18
     workspace_max_r: 0.36
@@ -56,9 +56,8 @@ auto_grasp_node:
     picked_exclusion_radius_m: 0.045
 
     arm_z0_m: 0.13
-    arm_l1_m: 0.20
-    arm_l2_m: 0.18
-    arm_l3_m: 0.09
+    arm_l1_m: 0.28
+    arm_l2_m: 0.12
 
     target_classes:
       - "*"
@@ -74,9 +73,9 @@ auto_grasp_node:
 
     # Drops directly into the chassis-mounted onboard bin at (0.12, 0.18) in base_link
     # -> (-0.14, 0.18, 0.22) in virtual_arm_base_link, valid at any arena location.
-    look_floor_joints: [0.0, -0.35, 1.55, 1.65]
-    drop_joints: [2.232, 0.245, 1.403, 1.494]
-    stow_joints: [0.0, -0.80, 1.50, 0.90]
+    look_floor_joints: [0.0, 0.40, 2.30]
+    drop_joints: [2.232, 0.753, 2.079]
+    stow_joints: [0.0, -0.75, 2.15]
 
 arm_gazebo_bridge:
   ros__parameters:
@@ -94,9 +93,8 @@ arm_gazebo_bridge:
     mobile_base_odom_topic: "/odom"
     arm_mount_xyz: [0.26, 0.0, 0.05]
     arm_z0_m: 0.13
-    arm_l1_m: 0.20
-    arm_l2_m: 0.18
-    arm_l3_m: 0.09
+    arm_l1_m: 0.28
+    arm_l2_m: 0.12
     graspable_models:
       - "grasp_red_can"
       - "grasp_green_bottle"

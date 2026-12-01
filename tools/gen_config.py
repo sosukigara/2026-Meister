@@ -65,7 +65,7 @@ def gen_header(cfg) -> str:
         f'constexpr uint8_t  kNumArmServos      = {axes["arm"]};',
         f'constexpr uint8_t  kNumGripperServos = {axes["gripper"]};',
         f'constexpr uint8_t  kNumShoulderPitch = {axes["shoulder_pitch"]};',
-        '// バス軸（肘・手首・グリッパー）。Phase 2 でバスが有効になると',
+        '// バス軸（旋回・手首・グリッパー）。Phase 2 でバスが有効になると',
         '// 物理のサーボ台数と一致する。現状は PWM のままなので kNumArmServos を使う。',
         f'constexpr uint8_t  kNumJoints      = {axes["arm"]};  // == kNumArmServos（Phase 1）',
         'static_assert(kNumJoints == kNumArmServos,',
