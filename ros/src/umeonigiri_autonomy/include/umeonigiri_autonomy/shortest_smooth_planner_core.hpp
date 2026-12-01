@@ -66,4 +66,19 @@ PlanResult PlanShortestSmoothPath(
     const PlannerConfig& cfg = PlannerConfig{},
     const std::function<bool()>& cancel_checker = {});
 
+// Reuses the remaining collision-free tail of a previous smooth plan when approaching
+// the same goal so 1 Hz Nav2 replanning never shrinks corner fillets or jumps laterally.
+// Switches to a fresh plan immediately if an obstacle blocks the cached path, the robot
+// deviates > max_deviation_m, or a fresh plan is significantly shorter.
+PlanResult PlanWithPathHysteresis(
+    const CostGridView& grid,
+    const Point2D& start,
+    const Point2D& goal,
+    const std::vector<Pose2D>& prev_poses,
+    const Point2D& prev_goal,
+    const PlannerConfig& cfg = PlannerConfig{},
+    const std::function<bool()>& cancel_checker = {},
+    double max_deviation_m = 0.25,
+    double switch_improvement_ratio = 0.90);
+
 }  // namespace umeonigiri_autonomy

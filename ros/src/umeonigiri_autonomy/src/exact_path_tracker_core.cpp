@@ -36,10 +36,17 @@ void ExactPathTrackerCore::Reset() {
 }
 
 void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path) {
+  // Preserve start-rotation state when Nav2 1 Hz replans for the same goal.
+  const bool same_goal =
+      !samples_.empty() && path.size() >= 2 &&
+      std::hypot(path.back().x - samples_.back().x, path.back().y - samples_.back().y) < 0.08;
   samples_.clear();
   last_seg_idx_ = 0;
-  rotating_to_start_ = false;
+  if (!same_goal) {
+    rotating_to_start_ = false;
+  }
   if (path.size() < 2) {
+    rotating_to_start_ = false;
     return;
   }
 
@@ -94,6 +101,22 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path) {
   if (n >= 3) {
     samples_.front().curvature = samples_[1].curvature;
     samples_.back().curvature = samples_[n - 2].curvature;
+  }
+  // Zero-phase [0.25, 0.5, 0.25] binomial smoothing removes polyline quantization noise in dk/ds.
+  if (n >= 5) {
+    std::vector<double> tmp(n);
+    for (int pass = 0; pass < 2; ++pass) {
+      tmp[0] = samples_[0].curvature;
+      tmp[n - 1] = samples_[n - 1].curvature;
+      for (std::size_t i = 1; i + 1 < n; ++i) {
+        tmp[i] = 0.25 * samples_[i - 1].curvature +
+                 0.50 * samples_[i].curvature +
+                 0.25 * samples_[i + 1].curvature;
+      }
+      for (std::size_t i = 1; i + 1 < n; ++i) {
+        samples_[i].curvature = tmp[i];
+      }
+    }
   }
 
   // Curvature + angular-acceleration feasible velocity profile (forward + backward pass).
