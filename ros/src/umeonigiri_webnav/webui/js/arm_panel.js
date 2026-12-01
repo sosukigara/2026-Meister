@@ -8,16 +8,26 @@ const ARM_LABELS = {
   INIT: { label: '初期化', tone: 'idle' },
   INIT_SCAN: { label: '初期探索', tone: 'warn' },
   SEARCHING: { label: '探索中', tone: 'ok' },
-  PRE_GRASP: { label: '接近中', tone: 'ok' },
-  VISUAL_ALIGN: { label: '位置合わせ', tone: 'ok' },
-  GRASPING: { label: '把持中', tone: 'ok' },
+  PRE_GRASP: { label: '接近中', tone: 'active' },
+  VISUAL_ALIGN: { label: '位置合わせ', tone: 'active' },
+  GRASPING: { label: '把持中', tone: 'active' },
   GRASP_MISSED: { label: '把持失敗', tone: 'warn' },
-  LIFTING: { label: '持上げ中', tone: 'ok' },
-  DROPPING: { label: '投下中', tone: 'ok' },
-  RETURN_SCAN: { label: '復帰中', tone: 'ok' },
+  LIFTING: { label: '持上げ中', tone: 'active' },
+  DROPPING: { label: '投下中', tone: 'active' },
+  RETURN_SCAN: { label: '復帰中', tone: 'active' },
   RECOVERY: { label: 'リカバリ', tone: 'warn' },
   MISSION_COMPLETE: { label: '回収完了', tone: 'ok' },
 };
+
+const PIPELINE_ORDER = [
+  'SEARCHING',
+  'PRE_GRASP',
+  'VISUAL_ALIGN',
+  'GRASPING',
+  'LIFTING',
+  'DROPPING',
+  'RETURN_SCAN',
+];
 
 function describeState(baseState) {
   return ARM_LABELS[baseState] || { label: baseState || '—', tone: 'idle' };
@@ -29,6 +39,7 @@ export function createArmPanel({
   targetEl,
   collectedEl,
   accuracyEl,
+  pipelineEl,
   triggerEl,
   resetEl,
   stopToggleEl,
@@ -40,6 +51,19 @@ export function createArmPanel({
   let busy = false;
   let actionInFlight = false;
 
+  const stepNodes = pipelineEl
+    ? [...pipelineEl.querySelectorAll('[data-step]')]
+    : [];
+
+  function updatePipeline(baseState, available) {
+    if (stepNodes.length === 0) return;
+    const activeIdx = available ? PIPELINE_ORDER.indexOf(baseState) : -1;
+    stepNodes.forEach((node, idx) => {
+      node.classList.toggle('is-active', idx === activeIdx);
+      node.classList.toggle('is-done', activeIdx > 0 && idx < activeIdx);
+    });
+  }
+
   function apply(status) {
     const available = Boolean(status && status.available);
     const baseState = available ? String(status.base_state || 'INIT') : 'OFFLINE';
@@ -49,10 +73,12 @@ export function createArmPanel({
       stopOnDetect = status.stop_on_detect;
     }
 
-    badgeEl.textContent = (!stopOnDetect && baseState === 'SEARCHING') ? '自動停止OFF' : meta.label;
-    badgeEl.dataset.tone = (!stopOnDetect && baseState === 'SEARCHING') ? 'idle' : meta.tone;
+    const paused = !stopOnDetect && baseState === 'SEARCHING';
+    badgeEl.textContent = paused ? '自動停止OFF' : meta.label;
+    badgeEl.dataset.tone = paused ? 'idle' : meta.tone;
     stateEl.textContent = rawState;
     targetEl.textContent = status && status.active_target ? status.active_target : '—';
+    updatePipeline(baseState, available);
 
     if (stopToggleEl) {
       stopToggleEl.setAttribute('aria-checked', String(stopOnDetect));
@@ -97,8 +123,8 @@ export function createArmPanel({
       available,
       stopOnDetect,
       baseState,
-      label: (!stopOnDetect && baseState === 'SEARCHING') ? '自動停止OFF' : meta.label,
-      tone: (!stopOnDetect && baseState === 'SEARCHING') ? 'idle' : meta.tone,
+      label: paused ? '自動停止OFF' : meta.label,
+      tone: paused ? 'idle' : meta.tone,
       collected,
       targetCount,
     });

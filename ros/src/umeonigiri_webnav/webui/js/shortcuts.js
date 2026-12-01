@@ -3,12 +3,17 @@
 
 const LETTER_SHORTCUTS = [
   ['f', 'fit'],
+  ['t', 'toggleFollow'],
+  ['g', 'toggleGrid'],
   ['z', 'undo'],
   ['c', 'clear'],
   ['v', 'toggleVision'],
+  ['r', 'toggleRosbag'],
   ['p', 'openParams'],
   ['+', 'zoomIn'],
+  ['=', 'zoomIn'],
   ['-', 'zoomOut'],
+  ['?', 'openHelp'],
 ];
 
 export function createShortcuts({ actions, sendButton, cancelButton }) {
@@ -18,8 +23,9 @@ export function createShortcuts({ actions, sendButton, cancelButton }) {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
 
-    // Escape triggers emergency cancel even inside inputs or buttons.
+    // Escape triggers emergency cancel when no modal dialog is open.
     if (event.key === 'Escape') {
+      if (document.querySelector('dialog[open]')) return;
       if (!cancelButton.disabled) {
         actions.cancel();
         event.preventDefault();
@@ -27,6 +33,7 @@ export function createShortcuts({ actions, sendButton, cancelButton }) {
       return;
     }
 
+    if (document.querySelector('dialog[open]')) return;
     if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
 
     // Let focused buttons/links handle Enter/Space.

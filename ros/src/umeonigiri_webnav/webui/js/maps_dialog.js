@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: MIT
+'use strict';
+
+import { deleteJson, getJson } from './api.js';
+
+export function createMapsDialog({
+  dialogEl,
+  openEl,
+  closeEl,
+  refreshEl,
+  listEl,
+  statusEl,
+  onNotice,
+}) {
+  let loading = false;
+
+  function setStatus(text, tone = '') {
+    statusEl.textContent = text;
+    if (tone) statusEl.dataset.tone = tone;
+    else delete statusEl.dataset.tone;
+  }
+
+  function render(maps) {
+    listEl.replaceChildren();
+    if (!Array.isArray(maps) || maps.length === 0) {
+      const empty = document.createElement('li');
+      empty.className = 'maps-empty';
+      empty.textContent = '保存された地図はまだありません';
+      listEl.append(empty);
+      return;
+    }
+    maps.forEach((entry) => {
+      const name = typeof entry === 'string' ? entry : entry.name;
+      if (!name) return;
+      const item = document.createElement('li');
+      item.className = 'maps-row';
+
+      const ident = document.createElement('div');
+      ident.className = 'maps-ident';
+      const title = document.createElement('span');
+      title.className = 'maps-name';
+      title.textContent = name;
+      ident.append(title);
+
+      if (entry && typeof entry === 'object' && entry.mtime) {
+        const meta = document.createElement('span');
+        meta.className = 'maps-meta';
+        meta.textContent = String(entry.mtime);
+        ident.append(meta);
+      }
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'btn btn-danger maps-delete';
+      del.textContent = '削除';
+      del.addEventListener('click', async () => {
+        if (!window.confirm(`地図「${name}」を削除しますか？`)) return;
+        del.disabled = true;
+        try {
+          await deleteJson(`/api/maps/${encodeURIComponent(name)}`);
+          onNotice?.(`地図 ${name} を削除しました`, 'info');
+          await refresh();
+        } catch (error) {
+          onNotice?.(`地図を削除できません: ${error.message}`, 'error');
+          del.disabled = false;
+        }
+      });
+
+      item.append(ident, del);
+      listEl.append(item);
+    });
+  }
+
+  async function refresh() {
+    if (loading) return;
+    loading = true;
+    refreshEl.disabled = true;
+    setStatus('読み込み中…');
+    try {
+      const payload = await getJson('/api/maps');
+      const maps = Array.isArray(payload?.maps) ? payload.maps : [];
+      render(maps);
+      setStatus(`${maps.length} 件の保存済み地図`, 'ok');
+    } catch (error) {
+      render([]);
+      setStatus(`取得できません: ${error.message}`, 'error');
+    } finally {
+      loading = false;
+      refreshEl.disabled = false;
+    }
+  }
+
+  function open() {
+    if (dialogEl.open) return;
+    dialogEl.showModal();
+    refresh();
+  }
+
+  openEl.addEventListener('click', open);
+  closeEl.addEventListener('click', () => dialogEl.close());
+  refreshEl.addEventListener('click', refresh);
+  dialogEl.addEventListener('click', (event) => {
+    if (event.target === dialogEl) dialogEl.close();
+  });
+
+  return { open, refresh };
+}
