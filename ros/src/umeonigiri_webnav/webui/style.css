@@ -668,13 +668,13 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(212px, 1fr));
   gap: 6px;
 }
 
 .waypoint {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) 22px;
+  grid-template-columns: 24px minmax(0, 1fr) auto 22px;
   align-items: center;
   gap: 6px;
   padding: 5px 7px;
@@ -753,6 +753,37 @@ h1, h2 { font-size: inherit; font-weight: 500; }
 .waypoint-body:disabled { cursor: default; }
 .waypoint-coords { font-family: var(--font-mono); font-size: 11px; color: var(--ink); }
 .waypoint-heading { font-size: 10px; color: var(--ink-3); }
+
+.waypoint-mode {
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 100ms ease, background 100ms ease, color 100ms ease;
+}
+.waypoint-mode:hover:not(:disabled) {
+  border-color: var(--ink-2);
+  color: var(--ink);
+}
+.waypoint-mode.is-pass {
+  border-color: var(--cyan);
+  background: rgba(29, 95, 168, 0.08);
+  color: var(--cyan);
+}
+.waypoint-mode.is-pass:hover:not(:disabled) {
+  background: rgba(29, 95, 168, 0.16);
+}
+.waypoint-mode:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
 
 .waypoint-remove {
   width: 22px; height: 22px;

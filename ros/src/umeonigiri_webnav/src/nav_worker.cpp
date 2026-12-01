@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "umeonigiri_webnav/nav_worker.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -12,6 +13,7 @@ namespace umeonigiri_webnav {
 namespace {
 
 using NavigateToPose = nav2_msgs::action::NavigateToPose;
+using NavigateThroughPoses = nav2_msgs::action::NavigateThroughPoses;
 
 constexpr auto kNavigationWait = std::chrono::seconds(2);
 constexpr auto kActionServerWait = std::chrono::milliseconds(200);
@@ -21,6 +23,20 @@ constexpr auto kGoalResponseWait = std::chrono::seconds(5);
 constexpr auto kCancelResponseWait = std::chrono::seconds(5);
 
 }  // namespace
+
+std::vector<TourLeg> PartitionTourLegs(const std::vector<Waypoint>& waypoints) {
+  std::vector<TourLeg> legs;
+  std::size_t idx = 0;
+  while (idx < waypoints.size()) {
+    const std::size_t start = idx;
+    while (idx + 1 < waypoints.size() && !waypoints[idx].stop) {
+      ++idx;
+    }
+    legs.push_back(TourLeg{start, idx});
+    ++idx;
+  }
+  return legs;
+}
 
 NavWorker::~NavWorker() { Stop(); }
 
@@ -65,6 +81,8 @@ bool NavWorker::WaitFor(std::chrono::milliseconds timeout) {
 void NavWorker::Run() {
   node_ = std::make_shared<rclcpp::Node>("umeonigiri_webnav_commander");
   nav_client_ = rclcpp_action::create_client<NavigateToPose>(node_, "navigate_to_pose");
+  through_client_ = rclcpp_action::create_client<NavigateThroughPoses>(
+      node_, "navigate_through_poses");
 
   SetStatus({{"message", "Nav2の起動を待っています..."}});
   WaitUntilNav2Active();
@@ -171,6 +189,85 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint) {
   }
 }
 
+NavWorker::Outcome NavWorker::GoThroughPoses(
+    const std::vector<Waypoint>& waypoints, std::size_t start_idx,
+    std::size_t end_idx, int& completed) {
+  while (rclcpp::ok() && !stop_requested_.load() && !cancel_requested_.load()) {
+    if (through_client_->action_server_is_ready()) {
+      break;
+    }
+    through_client_->wait_for_action_server(kActionServerWait);
+  }
+  if (!rclcpp::ok() || stop_requested_.load() || cancel_requested_.load()) {
+    return Outcome::kCanceled;
+  }
+
+  NavigateThroughPoses::Goal goal;
+  goal.poses.reserve(end_idx - start_idx + 1);
+  for (std::size_t i = start_idx; i <= end_idx; ++i) {
+    goal.poses.push_back(ToPoseStamped(waypoints[i]));
+  }
+
+  const int leg_len = static_cast<int>(end_idx - start_idx + 1);
+  auto leg_passed = std::make_shared<int>(0);
+  auto options = rclcpp_action::Client<NavigateThroughPoses>::SendGoalOptions();
+  options.feedback_callback =
+      [this, start_idx, leg_len, leg_passed](
+          rclcpp_action::ClientGoalHandle<NavigateThroughPoses>::SharedPtr,
+          const std::shared_ptr<const NavigateThroughPoses::Feedback> feedback) {
+        if (!feedback) {
+          return;
+        }
+        const int remaining = static_cast<int>(feedback->number_of_poses_remaining);
+        const int passed = std::clamp(leg_len - remaining, 0, leg_len - 1);
+        if (passed > *leg_passed) {
+          *leg_passed = passed;
+          const int done = static_cast<int>(start_idx) + passed;
+          const bool is_last = (passed == leg_len - 1);
+          SetStatus({{"current_waypoint", done},
+                     {"completed_waypoints", done},
+                     {"message", "地点 " + std::to_string(done + 1) +
+                                     (is_last ? " へ移動中..." : " を通過中...")}});
+        }
+      };
+
+  auto goal_future = through_client_->async_send_goal(goal, options);
+  if (rclcpp::spin_until_future_complete(node_, goal_future, kGoalResponseWait) !=
+      rclcpp::FutureReturnCode::SUCCESS) {
+    return Outcome::kFailed;
+  }
+  through_goal_handle_ = goal_future.get();
+  if (!through_goal_handle_) {
+    return Outcome::kRejected;
+  }
+
+  auto result_future = through_client_->async_get_result(through_goal_handle_);
+  bool cancel_sent = false;
+  while (rclcpp::ok() && !stop_requested_.load()) {
+    if (rclcpp::spin_until_future_complete(node_, result_future, kResultPoll) ==
+        rclcpp::FutureReturnCode::SUCCESS) {
+      break;
+    }
+    if (cancel_requested_.load() && !cancel_sent) {
+      auto cancel_future = through_client_->async_cancel_goal(through_goal_handle_);
+      rclcpp::spin_until_future_complete(node_, cancel_future, kCancelResponseWait);
+      cancel_sent = true;
+    }
+  }
+  completed = static_cast<int>(start_idx) + *leg_passed;
+  if (!rclcpp::ok() || stop_requested_.load() || cancel_requested_.load()) {
+    return Outcome::kCanceled;
+  }
+  switch (result_future.get().code) {
+    case rclcpp_action::ResultCode::SUCCEEDED:
+      return Outcome::kSucceeded;
+    case rclcpp_action::ResultCode::CANCELED:
+      return Outcome::kCanceled;
+    default:
+      return Outcome::kFailed;
+  }
+}
+
 void NavWorker::RunTour(const std::vector<Waypoint>& waypoints) {
   const std::string count = std::to_string(waypoints.size());
   int completed = 0;
@@ -179,22 +276,24 @@ void NavWorker::RunTour(const std::vector<Waypoint>& waypoints) {
              {"current_waypoint", 0},
              {"completed_waypoints", 0},
              {"message", count + " 地点へのルートを送信中..."}});
-  // Call /navigate_to_pose per waypoint (waypoint_follower is not in this stack).
   SetStatus({{"state", "navigating"}, {"message", "移動中..."}});
 
   Outcome outcome = Outcome::kFailed;
-  for (std::size_t idx = 0; idx < waypoints.size(); ++idx) {
+  for (const TourLeg& leg : PartitionTourLegs(waypoints)) {
     if (cancel_requested_.load() || stop_requested_.load()) {
       break;
     }
-    SetStatus({{"current_waypoint", static_cast<int>(idx)},
+    const bool is_through = (leg.end > leg.start);
+    SetStatus({{"current_waypoint", static_cast<int>(leg.start)},
                {"completed_waypoints", completed},
-               {"message", "地点 " + std::to_string(idx + 1) + " へ移動中..."}});
-    outcome = GoToPose(waypoints[idx]);
+               {"message", "地点 " + std::to_string(leg.start + 1) +
+                               (is_through ? " を通過中..." : " へ移動中...")}});
+    outcome = is_through ? GoThroughPoses(waypoints, leg.start, leg.end, completed)
+                         : GoToPose(waypoints[leg.start]);
     if (cancel_requested_.load() || outcome != Outcome::kSucceeded) {
       break;
     }
-    completed = static_cast<int>(idx + 1);
+    completed = static_cast<int>(leg.end + 1);
     SetStatus({{"completed_waypoints", completed}});
   }
 
