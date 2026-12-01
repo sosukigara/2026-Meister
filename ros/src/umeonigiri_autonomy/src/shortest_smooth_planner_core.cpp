@@ -986,28 +986,41 @@ PlanResult PlanShortestSmoothPath(
       }
 
       const double d_max = std::min({0.48 * la, 0.48 * lb, max_fillet_setback_m});
-      double lo = 0.0;
-      double hi = d_max;
-      std::array<Point2D, 6> best_q{};
-      double best_d = 0.0;
-      auto q_hi = MakeQuinticFillet(poly[i], u1x, u1y, u2x, u2y, hi);
-      if (FilletIsCollisionFree(grid, q_hi, cfg.obstacle_cost, cfg.allow_unknown)) {
-        best_d = hi;
-        best_q = q_hi;
-      } else {
+      auto find_best_fillet = [&](uint8_t cost_limit, std::array<Point2D, 6>& out_q) -> double {
+        auto q_hi = MakeQuinticFillet(poly[i], u1x, u1y, u2x, u2y, d_max);
+        if (FilletIsCollisionFree(grid, q_hi, cost_limit, cfg.allow_unknown)) {
+          out_q = q_hi;
+          return d_max;
+        }
+        double lo = 0.0;
+        double hi = d_max;
+        double best_d = 0.0;
         for (int it = 0; it < 6; ++it) {
           const double mid = 0.5 * (lo + hi);
           if (mid < 0.04) {
             break;
           }
           auto q_mid = MakeQuinticFillet(poly[i], u1x, u1y, u2x, u2y, mid);
-          if (FilletIsCollisionFree(grid, q_mid, cfg.obstacle_cost, cfg.allow_unknown)) {
+          if (FilletIsCollisionFree(grid, q_mid, cost_limit, cfg.allow_unknown)) {
             best_d = mid;
-            best_q = q_mid;
+            out_q = q_mid;
             lo = mid;
           } else {
             hi = mid;
           }
+        }
+        return best_d;
+      };
+
+      std::array<Point2D, 6> best_q{};
+      // Prefer fillets that stay within safety_cost clearance; fall back to obstacle_cost in tight gaps.
+      double best_d = find_best_fillet(cfg.safety_cost, best_q);
+      if (best_d < std::min(0.25, 0.5 * d_max)) {
+        std::array<Point2D, 6> fallback_q{};
+        const double fallback_d = find_best_fillet(cfg.obstacle_cost, fallback_q);
+        if (fallback_d > best_d) {
+          best_d = fallback_d;
+          best_q = fallback_q;
         }
       }
       if (best_d >= 0.04) {
@@ -1083,6 +1096,88 @@ PlanResult PlanShortestSmoothPath(
   result.max_curvature_inv_m = ComputeMaxCurvature(result.poses);
   result.success = !result.poses.empty();
   return result;
+}
+
+PlanResult PlanWithPathHysteresis(
+    const CostGridView& grid,
+    const Point2D& start,
+    const Point2D& goal,
+    const std::vector<Pose2D>& prev_poses,
+    const Point2D& prev_goal,
+    const PlannerConfig& cfg,
+    const std::function<bool()>& cancel_checker,
+    double max_deviation_m,
+    double switch_improvement_ratio) {
+  const double goal_shift = std::hypot(goal.x - prev_goal.x, goal.y - prev_goal.y);
+  if (prev_poses.size() >= 2 && goal_shift < 0.05 &&
+      grid.data && grid.width > 1 && grid.height > 1 && grid.resolution > 1e-9) {
+    // Find closest pose on previous path to current robot start.
+    std::size_t best_idx = 0;
+    double best_d2 = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < prev_poses.size(); ++i) {
+      const double dx = prev_poses[i].x - start.x;
+      const double dy = prev_poses[i].y - start.y;
+      const double d2 = dx * dx + dy * dy;
+      if (d2 < best_d2) {
+        best_d2 = d2;
+        best_idx = i;
+      }
+    }
+
+    if (best_d2 <= max_deviation_m * max_deviation_m && best_idx + 1 < prev_poses.size()) {
+      // Verify the entire remaining tail is still obstacle-free on the live costmap.
+      // Also trigger an early replan if newly mapped SLAM walls push interior cells near inscribed cost.
+      bool tail_clear = true;
+      double rem_len = 0.0;
+      const uint8_t interior_warn_cost = static_cast<uint8_t>(std::min<int>(cfg.obstacle_cost, 210));
+      for (std::size_t i = best_idx; i < prev_poses.size(); ++i) {
+        int mx = 0, my = 0;
+        if (!WorldToMap(grid, prev_poses[i].x, prev_poses[i].y, mx, my)) {
+          tail_clear = false;
+          break;
+        }
+        const uint8_t c = CellCost(grid, mx, my);
+        if (!IsTraversable(c, cfg.obstacle_cost, cfg.allow_unknown)) {
+          tail_clear = false;
+          break;
+        }
+        const bool is_interior = (i > best_idx + 5) && (i + 5 < prev_poses.size());
+        if (is_interior && c != kUnknownCost && c >= interior_warn_cost) {
+          tail_clear = false;
+          break;
+        }
+        if (i > best_idx) {
+          rem_len += std::hypot(prev_poses[i].x - prev_poses[i - 1].x,
+                                prev_poses[i].y - prev_poses[i - 1].y);
+        }
+      }
+
+      if (tail_clear && rem_len > 0.02) {
+        // Only switch if a fresh plan finds a genuinely shorter route (e.g., new shortcut in SLAM).
+        const PlanResult fresh = PlanShortestSmoothPath(grid, start, goal, cfg, cancel_checker);
+        const bool fresh_much_shorter =
+            fresh.success && (fresh.path_length_m < rem_len * switch_improvement_ratio - 0.15);
+        if (!fresh_much_shorter) {
+          PlanResult kept;
+          kept.success = true;
+          // Keep 1 pose behind best_idx when available so the tracker always has a valid projection.
+          const std::size_t start_idx = (best_idx > 0) ? (best_idx - 1) : 0;
+          kept.poses.assign(prev_poses.begin() + static_cast<std::ptrdiff_t>(start_idx),
+                            prev_poses.end());
+          kept.path_length_m = 0.0;
+          for (std::size_t i = 1; i < kept.poses.size(); ++i) {
+            kept.path_length_m += std::hypot(kept.poses[i].x - kept.poses[i - 1].x,
+                                             kept.poses[i].y - kept.poses[i - 1].y);
+          }
+          kept.max_curvature_inv_m = ComputeMaxCurvature(kept.poses);
+          return kept;
+        }
+        return fresh;
+      }
+    }
+  }
+
+  return PlanShortestSmoothPath(grid, start, goal, cfg, cancel_checker);
 }
 
 }  // namespace umeonigiri_autonomy

@@ -59,9 +59,15 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
     node->get_parameter(name_ + ".data_weight", cfg_.data_weight);
   }
 
-  void cleanup() override {}
-  void activate() override {}
-  void deactivate() override {}
+  void cleanup() override {
+    last_poses_.clear();
+  }
+  void activate() override {
+    last_poses_.clear();
+  }
+  void deactivate() override {
+    last_poses_.clear();
+  }
 
   nav_msgs::msg::Path createPlan(
       const geometry_msgs::msg::PoseStamped& start,
@@ -76,6 +82,9 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
       throw nav2_core::PlannerException("Costmap is null");
     }
 
+    const Point2D start_pt{start.pose.position.x, start.pose.position.y};
+    const Point2D goal_pt{goal.pose.position.x, goal.pose.position.y};
+
     PlanResult res;
     {
       std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> lock(*(costmap->getMutex()));
@@ -87,17 +96,23 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
       view.origin_x = costmap->getOriginX();
       view.origin_y = costmap->getOriginY();
 
-      res = PlanShortestSmoothPath(
+      res = PlanWithPathHysteresis(
           view,
-          {start.pose.position.x, start.pose.position.y},
-          {goal.pose.position.x, goal.pose.position.y},
+          start_pt,
+          goal_pt,
+          last_poses_,
+          last_goal_,
           cfg_,
           cancel_checker);
     }
 
     if (!res.success || res.poses.empty()) {
+      last_poses_.clear();
       throw nav2_core::NoValidPathCouldBeFound("ShortestSmoothPlanner failed to find a path");
     }
+
+    last_poses_ = res.poses;
+    last_goal_ = goal_pt;
 
     path.poses.reserve(res.poses.size());
     for (const auto& p : res.poses) {
@@ -120,6 +135,8 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
   rclcpp::Clock::SharedPtr clock_;
   rclcpp::Logger logger_{rclcpp::get_logger("ShortestSmoothPlanner")};
   PlannerConfig cfg_;
+  std::vector<Pose2D> last_poses_;
+  Point2D last_goal_{};
 };
 
 }  // namespace umeonigiri_autonomy
