@@ -1,4 +1,6 @@
+import math
 import os
+import random
 import re
 
 import yaml
@@ -48,6 +50,37 @@ def inject_vision_target(world_text, fragment_text, texture_path):
     return re.subn(r'</world>', target.strip() + '\n  </world>', world_text, count=1)
 
 
+def _randomize_grasp_arena_objects(world_text):
+    """Scatter graspable targets at collision-free random spots across grasp_arena."""
+    obstacles = [(0.0, 0.0, 0.70), (2.2, 1.8, 0.65), (2.0, -1.9, 0.75),
+                 (-2.1, 1.6, 0.60), (-1.9, -1.8, 0.90)]
+    model_z = {
+        'grasp_red_can': 0.045,
+        'grasp_green_bottle': 0.050,
+        'grasp_orange_box': 0.042,
+    }
+    placed = []
+    rng = random.SystemRandom()
+    for name, z in model_z.items():
+        chosen = None
+        for _ in range(200):
+            x = rng.uniform(-3.0, 3.0)
+            y = rng.uniform(-3.0, 3.0)
+            if any(math.hypot(x - ox, y - oy) < r for ox, oy, r in obstacles):
+                continue
+            if any(math.hypot(x - px, y - py) < 0.70 for px, py in placed):
+                continue
+            chosen = (round(x, 3), round(y, 3))
+            break
+        if chosen is None:
+            chosen = (1.2 + 0.5 * len(placed), 0.0)
+        placed.append(chosen)
+        pattern = rf'(<model name="{name}">\s*<pose>)[^<]+(</pose>)'
+        world_text = re.sub(
+            pattern, rf'\g<1>{chosen[0]} {chosen[1]} {z} 0 0 0\g<2>', world_text, count=1)
+    return world_text
+
+
 def _resolve_world(context):
     world_key = context.launch_configurations['world']
     gui = context.launch_configurations.get('gui', 'true') == 'true'
@@ -59,11 +92,17 @@ def _resolve_world(context):
     physics_step = context.launch_configurations.get('physics_step', '')
     # Optional textured vision target in arm camera FOV.
     vision_target = context.launch_configurations.get('vision_target', 'false') == 'true'
+    randomize_objects = (
+        world_key == 'grasp_arena'
+        and context.launch_configurations.get('randomize_objects', 'true').lower() == 'true'
+    )
     if vision_target and world_key != 'maze':
         raise RuntimeError('vision_target は maze 専用です ( spawn 位置が固定 )')
-    if physics_step or vision_target:
+    if physics_step or vision_target or randomize_objects:
         with open(world_path, encoding='utf-8') as handle:
             text = handle.read()
+        if randomize_objects:
+            text = _randomize_grasp_arena_objects(text)
         if physics_step:
             text, count = re.subn(
                 r'<max_step_size>[^<]+</max_step_size>',
@@ -185,6 +224,8 @@ def generate_launch_description():
                               description='/tmp にコピーした SDF の max_step_size。空なら無変更'),
         DeclareLaunchArgument('vision_target', default_value='false',
                               description='maze に計測用テクスチャ対象を追加 (真実のカメラ認識ではない)'),
+        DeclareLaunchArgument('randomize_objects', default_value='true',
+                              description='grasp_arena の把持対象をランダム配置するか'),
         OpaqueFunction(function=_resolve_world),
         gazebo,
         spawn_robot,

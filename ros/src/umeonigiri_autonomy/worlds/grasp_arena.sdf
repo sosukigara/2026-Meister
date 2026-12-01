@@ -117,29 +117,9 @@
       </link>
     </model>
 
-    <!-- Workbench mat directly in front of the robot's front-mounted arm (arm base at x=0.26) -->
-    <model name="workspace_mat">
-      <static>true</static>
-      <pose>0.51 0.0 0.0005 0 0 0</pose>
-      <link name="link">
-        <visual name="mat_base">
-          <geometry><box><size>0.30 0.42 0.001</size></box></geometry>
-          <material><ambient>0.13 0.15 0.19 1</ambient><diffuse>0.17 0.20 0.25 1</diffuse></material>
-        </visual>
-        <visual name="trim_front"><pose>0.152 0 0.001 0 0 0</pose><geometry><box><size>0.006 0.428 0.002</size></box></geometry>
-          <material><ambient>0.08 0.65 0.85 1</ambient><diffuse>0.10 0.78 0.95 1</diffuse></material></visual>
-        <visual name="trim_back"><pose>-0.152 0 0.001 0 0 0</pose><geometry><box><size>0.006 0.428 0.002</size></box></geometry>
-          <material><ambient>0.08 0.65 0.85 1</ambient><diffuse>0.10 0.78 0.95 1</diffuse></material></visual>
-        <visual name="trim_left"><pose>0 0.212 0.001 0 0 0</pose><geometry><box><size>0.308 0.006 0.002</size></box></geometry>
-          <material><ambient>0.08 0.65 0.85 1</ambient><diffuse>0.10 0.78 0.95 1</diffuse></material></visual>
-        <visual name="trim_right"><pose>0 -0.212 0.001 0 0 0</pose><geometry><box><size>0.308 0.006 0.002</size></box></geometry>
-          <material><ambient>0.08 0.65 0.85 1</ambient><diffuse>0.10 0.78 0.95 1</diffuse></material></visual>
-      </link>
-    </model>
-
-    <!-- Target 1: red beverage can at (0.26, 0.00) relative to virtual_arm_base_link -->
+    <!-- Target 1: red beverage can (randomized per launch by simulation.launch.py) -->
     <model name="grasp_red_can">
-      <pose>0.52 0.00 0.045 0 0 0</pose>
+      <pose>1.25 0.00 0.045 0 0 0</pose>
       <link name="body">
         <inertial>
           <mass>0.08</mass>
@@ -240,29 +220,6 @@
         <update_frequency>30</update_frequency>
         <topic>/gz/model/grasp_orange_box/pose</topic>
       </plugin>
-    </model>
-
-    <!-- Drop basket clear of 0.5m chassis front edge (x_min = 0.28 > 0.25), aligned with mobile drop_joints -->
-    <model name="drop_basket">
-      <static>true</static>
-      <pose>0.37 0.27 0.0 0 0 0</pose>
-      <link name="link">
-        <collision name="floor"><pose>0 0 0.006 0 0 0</pose><geometry><box><size>0.18 0.18 0.012</size></box></geometry></collision>
-        <visual name="floor_vis"><pose>0 0 0.006 0 0 0</pose><geometry><box><size>0.18 0.18 0.012</size></box></geometry>
-          <material><ambient>0.12 0.16 0.22 1</ambient><diffuse>0.16 0.20 0.28 1</diffuse></material></visual>
-        <collision name="wall_xp"><pose>0.086 0 0.040 0 0 0</pose><geometry><box><size>0.008 0.18 0.068</size></box></geometry></collision>
-        <visual name="wall_xp_vis"><pose>0.086 0 0.040 0 0 0</pose><geometry><box><size>0.008 0.18 0.068</size></box></geometry>
-          <material><ambient>0.12 0.34 0.65 1</ambient><diffuse>0.16 0.44 0.82 1</diffuse></material></visual>
-        <collision name="wall_xm"><pose>-0.086 0 0.040 0 0 0</pose><geometry><box><size>0.008 0.18 0.068</size></box></geometry></collision>
-        <visual name="wall_xm_vis"><pose>-0.086 0 0.040 0 0 0</pose><geometry><box><size>0.008 0.18 0.068</size></box></geometry>
-          <material><ambient>0.12 0.34 0.65 1</ambient><diffuse>0.16 0.44 0.82 1</diffuse></material></visual>
-        <collision name="wall_yp"><pose>0 0.086 0.040 0 0 0</pose><geometry><box><size>0.18 0.008 0.068</size></box></geometry></collision>
-        <visual name="wall_yp_vis"><pose>0 0.086 0.040 0 0 0</pose><geometry><box><size>0.18 0.008 0.068</size></box></geometry>
-          <material><ambient>0.12 0.34 0.65 1</ambient><diffuse>0.16 0.44 0.82 1</diffuse></material></visual>
-        <collision name="wall_ym"><pose>0 -0.086 0.040 0 0 0</pose><geometry><box><size>0.18 0.008 0.068</size></box></geometry></collision>
-        <visual name="wall_ym_vis"><pose>0 -0.086 0.040 0 0 0</pose><geometry><box><size>0.18 0.008 0.068</size></box></geometry>
-          <material><ambient>0.12 0.34 0.65 1</ambient><diffuse>0.16 0.44 0.82 1</diffuse></material></visual>
-      </link>
     </model>
   </world>
 </sdf>
