@@ -13,6 +13,7 @@
 #include <opencv2/core.hpp>
 #include <rclcpp/rclcpp.hpp>
 
+#include "umeonigiri_webnav/arm_worker.hpp"
 #include "umeonigiri_webnav/http_app.hpp"
 #include "umeonigiri_webnav/map_listener.hpp"
 #include "umeonigiri_webnav/mode_worker.hpp"
@@ -64,12 +65,14 @@ int main(int argc, char** argv) {
 
   umeonigiri_webnav::NavWorker nav_worker;
   nav_worker.Start();
+  umeonigiri_webnav::ArmWorker arm_worker;
+  arm_worker.Start();
   umeonigiri_webnav::ModeWorker mode_worker;
   umeonigiri_webnav::ParamWorker param_worker;
 
   httplib::Server server;
   umeonigiri_webnav::RegisterRoutes(server, *webui_dir, *map_listener, nav_worker,
-                                    *vision_listener, mode_worker, param_worker);
+                                    *vision_listener, mode_worker, param_worker, &arm_worker);
 
   // Stop httplib so listen_after_bind() returns on SIGINT.
   rclcpp::on_shutdown([&server] { server.stop(); });
@@ -80,6 +83,7 @@ int main(int argc, char** argv) {
               << " を listen できない" << std::endl;
     mode_worker.Stop();
     param_worker.Stop();
+    arm_worker.Stop();
     nav_worker.Stop();
     ros_executor.cancel();
     ros_thread.join();
@@ -94,6 +98,7 @@ int main(int argc, char** argv) {
   // Stop worker threads before rclcpp::shutdown().
   mode_worker.Stop();
   param_worker.Stop();
+  arm_worker.Stop();
   nav_worker.Stop();
   ros_executor.cancel();
   ros_thread.join();
