@@ -294,5 +294,66 @@ TEST(ShortestSmoothPlannerCore, NoEndpointHookCurvatureSpikeNearInflatedGoal) {
   EXPECT_LT(res.max_curvature_inv_m, 2.0) << "Endpoint hook spike: maxK=" << res.max_curvature_inv_m;
 }
 
+TEST(ShortestSmoothPlannerCore, PathHysteresisKeepsSmoothCornerAndReplansOnObstacle) {
+  const int w = 120, h = 120;
+  std::vector<uint8_t> data(w * h, 0);
+  for (int y = 0; y < 55; ++y) {
+    for (int x = 55; x < w; ++x) data[y * w + x] = 254;
+  }
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+  const Point2D goal{4.5, 4.5};
+
+  const auto p0 = PlanShortestSmoothPath(grid, {1.0, 1.0}, goal);
+  ASSERT_TRUE(p0.success);
+  ASSERT_GT(p0.poses.size(), 20u);
+
+  // Robot advances halfway toward the corner: hysteresis must keep the exact smooth tail (zero jump).
+  const std::size_t mid_idx = p0.poses.size() / 3;
+  const Point2D mid_start{p0.poses[mid_idx].x, p0.poses[mid_idx].y};
+  const auto p1 = PlanWithPathHysteresis(grid, mid_start, goal, p0.poses, goal);
+  ASSERT_TRUE(p1.success);
+  EXPECT_LE(p1.max_curvature_inv_m, p0.max_curvature_inv_m + 1e-6);
+  // Tail midpoint must stay identical to the original smooth curve.
+  const auto& check_pt = p1.poses[p1.poses.size() / 2];
+  std::vector<Point2D> orig_pts;
+  orig_pts.reserve(p0.poses.size());
+  for (const auto& q : p0.poses) orig_pts.push_back({q.x, q.y});
+  EXPECT_LT(PointToPolylineDist(check_pt.x, check_pt.y, orig_pts), 1e-6);
+
+  // Now drop a new lethal obstacle directly onto the cached tail -> must immediately replan around it.
+  const int ox = static_cast<int>(std::floor(check_pt.x / grid.resolution));
+  const int oy = static_cast<int>(std::floor(check_pt.y / grid.resolution));
+  for (int dy = -3; dy <= 3; ++dy) {
+    for (int dx = -3; dx <= 3; ++dx) {
+      data[(oy + dy) * w + (ox + dx)] = 254;
+    }
+  }
+  const auto p2 = PlanWithPathHysteresis(grid, mid_start, goal, p1.poses, goal);
+  ASSERT_TRUE(p2.success);
+  for (const auto& q : p2.poses) {
+    const int mx = static_cast<int>(std::floor(q.x / grid.resolution));
+    const int my = static_cast<int>(std::floor(q.y / grid.resolution));
+    EXPECT_LT(data[my * w + mx], 253);
+  }
+}
+
+TEST(ExactPathTrackerCore, PreservesStartRotationAcrossReplan) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 40; ++i) path.push_back({0.05 * i, 0.0});
+  TrackerConfig cfg;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path);
+
+  // Enter start rotation (120 deg error > enter_rad=1.15).
+  const auto c0 = tracker.ComputeVelocity({0.0, 0.0, 2.1}, 0.025, 0.0, 0.0);
+  ASSERT_TRUE(c0.rotating_to_start);
+
+  // Simulate 1 Hz replan for same goal while heading error is 0.6 rad (between exit and enter).
+  tracker.SetPath(path);
+  const auto c1 = tracker.ComputeVelocity({0.0, 0.0, 0.6}, 0.025, 0.0, -0.5);
+  EXPECT_TRUE(c1.rotating_to_start);
+  EXPECT_DOUBLE_EQ(c1.vx, 0.0);
+}
+
 }  // namespace
 }  // namespace umeonigiri_autonomy
