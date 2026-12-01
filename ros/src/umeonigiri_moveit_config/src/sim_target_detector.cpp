@@ -184,6 +184,12 @@ private:
       }
     }
 
+    // Scale pixel thresholds proportionally from 640px reference so 1080p (EMEET C960)
+    // and 640x480 streams maintain identical physical size and angular ROI gates.
+    const double res_scale = std::max(1.0, static_cast<double>(bgr.cols) / 640.0);
+    const double eff_min_area = min_area_px_ * res_scale * res_scale;
+    const double eff_roi_radius = overhead_roi_radius_px_ * res_scale;
+
     const bool in_visual_align = (state_copy.rfind("VISUAL_ALIGN", 0) == 0);
     std::vector<umeonigiri_grasp::VisualLandmark> landmarks;
     std::string active_mode_tag = "YOLO+SUBPIXEL";
@@ -192,7 +198,7 @@ private:
       // Phase-aware overhead IBVS lock: always publish the center-ROI physical landmark
       // first so unrelated/out-of-class YOLO boxes can never mask the IBVS target.
       if (auto center_lm = detector_.detect_overhead_center_landmark(
-              bgr, overhead_roi_radius_px_, min_area_px_, max_area_ratio_))
+              bgr, eff_roi_radius, eff_min_area, max_area_ratio_))
       {
         landmarks.push_back(std::move(*center_lm));
       }
@@ -202,13 +208,13 @@ private:
       }
       active_mode_tag = yolo_lms.empty() ? "IBVS-ROI" : "YOLO+IBVS-ROI";
     } else if (mode_ == "vision") {
-      landmarks = detector_.detect_structural_landmarks(bgr, min_area_px_, max_area_ratio_);
+      landmarks = detector_.detect_structural_landmarks(bgr, eff_min_area, max_area_ratio_);
       active_mode_tag = "VISION-STRUCT";
     } else if (mode_ == "yolo_or_vision") {
       // Spatial fusion: keep all YOLO detections (semantic priority) and supplement any
       // missed/out-of-domain physical objects via shadow-rejected structural landmarks.
       const auto struct_lms =
-        detector_.detect_structural_landmarks(bgr, min_area_px_, max_area_ratio_);
+        detector_.detect_structural_landmarks(bgr, eff_min_area, max_area_ratio_);
       landmarks = umeonigiri_grasp::VisualLandmarkDetector::fuse_yolo_and_structural(
           yolo_lms, struct_lms);
       active_mode_tag = yolo_lms.empty() ? "VISION-STRUCT" : "YOLO+STRUCT";

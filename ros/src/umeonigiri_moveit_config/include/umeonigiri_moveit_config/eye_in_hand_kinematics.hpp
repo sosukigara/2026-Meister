@@ -14,11 +14,12 @@ namespace umeonigiri_grasp
 
 using Mat3 = std::array<std::array<double, 3>, 3>;
 
+// Defaults match EMEET SmartCam C960 (1920x1080, 90 deg dFOV -> 82.15 deg / 1.4338 rad hFOV).
 struct CameraIntrinsics
 {
-  int width = 640;
-  int height = 480;
-  double hfov_rad = 1.047;
+  int width = 1920;
+  int height = 1080;
+  double hfov_rad = 1.4338;
 
   double fx() const noexcept
   {
