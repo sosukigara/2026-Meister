@@ -108,6 +108,14 @@ struct ArmSink {
   virtual std::string SetStopOnDetect(bool enabled) = 0;
 };
 
+struct RosbagSink {
+  virtual ~RosbagSink() = default;
+
+  virtual nlohmann::json Status() const = 0;
+  virtual std::string Start(const std::string& label = "") = 0;
+  virtual std::string Stop() = 0;
+};
+
 }  // namespace umeonigiri_webnav
 
 #endif  // UMEONIGIRI_WEBNAV_PORTS_HPP_

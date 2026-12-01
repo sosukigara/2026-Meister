@@ -3,6 +3,8 @@
 
 import { degrees, meters, position } from './format.js';
 
+const STORAGE_KEY = 'meister.waypoints.v1';
+
 export function createWaypointPanel({
   listEl,
   emptyEl,
@@ -32,6 +34,30 @@ export function createWaypointPanel({
   let active = null;
   let editing = null;
 
+  function persist() {
+    try {
+      if (waypoints.length === 0) {
+        window.localStorage?.removeItem(STORAGE_KEY);
+      } else {
+        window.localStorage?.setItem(STORAGE_KEY, JSON.stringify(waypoints));
+      }
+    } catch {
+    }
+  }
+
+  function restore() {
+    try {
+      const raw = window.localStorage?.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return;
+      waypoints = parsed
+        .filter((p) => p && Number.isFinite(p.x) && Number.isFinite(p.y))
+        .map((p) => ({ x: Number(p.x), y: Number(p.y), yaw: Number.isFinite(p.yaw) ? Number(p.yaw) : 0 }));
+    } catch {
+    }
+  }
+
   function legDistance(index) {
     if (index === 0) return null;
     const previous = waypoints[index - 1];
@@ -56,6 +82,8 @@ export function createWaypointPanel({
       if (index === active) {
         item.classList.add('is-active');
         item.setAttribute('aria-current', 'step');
+      } else if (active !== null && index < active) {
+        item.classList.add('is-done');
       }
 
       const order = document.createElement('span');
@@ -113,6 +141,7 @@ export function createWaypointPanel({
   }
 
   function update() {
+    persist();
     render();
     onCountChange();
   }
@@ -256,6 +285,8 @@ export function createWaypointPanel({
     clearError();
   });
 
+  restore();
+
   return {
     add(point) {
       addPoint(point);
@@ -265,13 +296,18 @@ export function createWaypointPanel({
       waypoints = points.map((point) => ({ ...point }));
       update();
     },
+    reverse() {
+      if (locked || waypoints.length < 2) return;
+      waypoints.reverse();
+      update();
+    },
     undo() {
       if (locked) return;
       waypoints.pop();
       update();
     },
-    clear() {
-      if (locked) return;
+    clear({ force = false } = {}) {
+      if (locked && !force) return;
       waypoints.length = 0;
       active = null;
       update();
@@ -295,10 +331,10 @@ export function createWaypointPanel({
       [...listEl.children].forEach((item, i) => {
         const current = i === active;
         item.classList.toggle('is-active', current);
+        item.classList.toggle('is-done', active !== null && i < active);
         if (current) item.setAttribute('aria-current', 'step');
         else item.removeAttribute('aria-current');
       });
-      // Scroll only the list container, not the page.
       const item = active === null ? null : listEl.children[active];
       if (!item) return;
       const box = listEl.getBoundingClientRect();
@@ -313,5 +349,6 @@ export function createWaypointPanel({
     totalDistance,
     render,
     openAdd,
+    openEdit,
   };
 }

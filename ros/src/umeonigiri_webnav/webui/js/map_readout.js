@@ -4,7 +4,7 @@
 
 import { degrees, meters } from './format.js';
 
-export function createMapReadout(readoutEl) {
+export function createMapReadout(readoutEl, zoomEl) {
   let info = null;
   let frame = 0;
 
@@ -25,7 +25,10 @@ export function createMapReadout(readoutEl) {
       readoutEl.classList.add('is-active');
       return;
     }
-    readoutEl.textContent = `x ${meters(info.x, 2)} / y ${meters(info.y, 2)} m`;
+    const dist = Number.isFinite(info.robotDistance)
+      ? ` · 機体から ${meters(info.robotDistance, 2)} m`
+      : '';
+    readoutEl.textContent = `x ${meters(info.x, 2)} / y ${meters(info.y, 2)} m${dist}`;
     readoutEl.classList.remove('is-active');
   }
 
@@ -34,6 +37,10 @@ export function createMapReadout(readoutEl) {
       info = next;
       if (frame !== 0) return;
       frame = requestAnimationFrame(paint);
+    },
+    setZoom(percent) {
+      if (!zoomEl || !Number.isFinite(percent)) return;
+      zoomEl.textContent = `${Math.round(percent)}%`;
     },
   };
 }
