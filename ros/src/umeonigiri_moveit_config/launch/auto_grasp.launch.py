@@ -75,8 +75,8 @@ def _build_vision_actions(
     use_sim_time: bool,
 ):
     """Create color-agnostic vision nodes: YOLO + sub-pixel landmark refinement (no HSV color)."""
-    vision_share = get_package_share_directory('umeonigiri_vision')
     if mode == 'real':
+        vision_share = get_package_share_directory('umeonigiri_vision')
         return [
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(
@@ -106,6 +106,8 @@ def _build_vision_actions(
                 ],
             )
         ]
+
+    vision_share = get_package_share_directory('umeonigiri_vision')
 
     # Route YOLO output to /yolo/detections so sim_target_detector refines every YOLO box
     # to a sub-pixel grayscale visual landmark (zero HSV color detection).
@@ -345,10 +347,10 @@ def launch_setup(context, *args, **kwargs):
             )
         )
 
-        pose_topic = f'/world/{gz_world_name}/pose/info'
+        # Omit /world/.../pose/info (heavy full-world Pose_V): arm_gazebo_bridge uses
+        # lightweight per-model /gz/model/<name>/pose topics instead.
         control_bridge_args = [
             f'{clock_topic}@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
-            f'{pose_topic}@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
             '/gz/arm/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
         ]
         for joint in ARM_GZ_JOINTS:
@@ -366,7 +368,7 @@ def launch_setup(context, *args, **kwargs):
                 f'/gz/arm/detach/{model}@std_msgs/msg/Empty]gz.msgs.Empty'
             )
 
-        # Isolate real-time control/clock topics from 1080p raw image traffic so large
+        # Isolate real-time control/clock topics from camera image traffic so large
         # camera frames cannot stall joint cmd_pos delivery in a single-threaded bridge.
         actions.append(
             Node(
@@ -376,7 +378,6 @@ def launch_setup(context, *args, **kwargs):
                 arguments=control_bridge_args,
                 remappings=[
                     (clock_topic, '/clock'),
-                    (pose_topic, '/gz/world/poses'),
                 ],
                 parameters=[{'use_sim_time': True}],
                 output='screen',
@@ -574,11 +575,10 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 'detector',
-                default_value='yolo',
+                default_value='vision',
                 description=(
-                    'Color-agnostic target detector: yolo (YOLO + sub-pixel refinement, '
-                    'structural fallback if no model), yolo_strict (YOLO only), '
-                    'or vision (structural).'
+                    'Color-agnostic target detector: vision (lightweight structural landmarks, '
+                    'default), yolo (YOLO + sub-pixel refinement), or yolo_strict (YOLO only).'
                 ),
             ),
             DeclareLaunchArgument(
