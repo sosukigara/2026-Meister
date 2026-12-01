@@ -15,6 +15,7 @@
 
 #include <nlohmann/json.hpp>
 #include "geometry_msgs/msg/pose_stamped.hpp"
+#include "nav2_msgs/action/navigate_through_poses.hpp"
 #include "nav2_msgs/action/navigate_to_pose.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
@@ -22,6 +23,14 @@
 #include "umeonigiri_webnav/ports.hpp"
 
 namespace umeonigiri_webnav {
+
+struct TourLeg {
+  std::size_t start;
+  std::size_t end;  // inclusive
+};
+
+// Groups consecutive pass-through (stop=false) waypoints with the terminating stop or final point.
+std::vector<TourLeg> PartitionTourLegs(const std::vector<Waypoint>& waypoints);
 
 class NavWorker : public NavSink {
  public:
@@ -45,6 +54,8 @@ class NavWorker : public NavSink {
   void RunTour(const std::vector<Waypoint>& waypoints);
   void WaitUntilNav2Active();
   Outcome GoToPose(const Waypoint& waypoint);
+  Outcome GoThroughPoses(const std::vector<Waypoint>& waypoints, std::size_t start_idx,
+                         std::size_t end_idx, int& completed);
   geometry_msgs::msg::PoseStamped ToPoseStamped(const Waypoint& waypoint) const;
   void SetStatus(const nlohmann::json& patch);
   bool WaitFor(std::chrono::milliseconds timeout);
@@ -65,8 +76,11 @@ class NavWorker : public NavSink {
   std::thread thread_;
   rclcpp::Node::SharedPtr node_;
   rclcpp_action::Client<nav2_msgs::action::NavigateToPose>::SharedPtr nav_client_;
+  rclcpp_action::Client<nav2_msgs::action::NavigateThroughPoses>::SharedPtr through_client_;
   std::shared_ptr<rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>>
       goal_handle_;
+  std::shared_ptr<rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateThroughPoses>>
+      through_goal_handle_;
 };
 
 }  // namespace umeonigiri_webnav

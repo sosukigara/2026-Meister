@@ -123,6 +123,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_coverage_planner test/test_coverage_planner.cpp)
   target_link_libraries(test_coverage_planner umeonigiri_webnav_core)
+
+  ament_add_gtest(test_nav_worker test/test_nav_worker.cpp)
+  target_link_libraries(test_nav_worker umeonigiri_webnav_core)
 endif()
 
 ament_export_include_directories(include)

@@ -64,8 +64,15 @@ std::string ParseWaypoints(const std::string& body, std::vector<Waypoint>& waypo
     for (const json& point : points) {
       const double yaw =
           point.contains("yaw") ? ToDouble(point.at("yaw"), "yaw") : 0.0;
+      bool stop = true;
+      if (point.contains("stop")) {
+        if (!point.at("stop").is_boolean()) {
+          throw std::invalid_argument("stop must be a boolean");
+        }
+        stop = point.at("stop").get<bool>();
+      }
       waypoints.push_back(
-          Waypoint{ToDouble(point.at("x"), "x"), ToDouble(point.at("y"), "y"), yaw});
+          Waypoint{ToDouble(point.at("x"), "x"), ToDouble(point.at("y"), "y"), yaw, stop});
     }
   } catch (const std::exception& exc) {
     waypoints.clear();
@@ -314,7 +321,8 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                 for (std::size_t i = 0; i < waypoints.size(); ++i) {
                   wp_json.push_back(json{{"x", waypoints[i].x},
                                          {"y", waypoints[i].y},
-                                         {"yaw", waypoints[i].yaw}});
+                                         {"yaw", waypoints[i].yaw},
+                                         {"stop", waypoints[i].stop}});
                   if (i > 0) {
                     total_dist += std::hypot(waypoints[i].x - waypoints[i - 1].x,
                                              waypoints[i].y - waypoints[i - 1].y);
