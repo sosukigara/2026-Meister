@@ -266,10 +266,24 @@ Visualization Manager:
     Max Value: 1
     Median window: 5
     Min Value: 0
+    Name: EyeInHandCamera
+    Normalize Range: true
+    Topic:
+      Depth: 1
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /arm_camera/image_raw
+    Value: true
+  - Class: rviz_default_plugins/Image
+    Enabled: true
+    Max Value: 1
+    Median window: 5
+    Min Value: 0
     Name: EyeInHandDetectionHUD
     Normalize Range: true
     Topic:
-      Depth: 5
+      Depth: 1
       Durability Policy: Volatile
       History Policy: Keep Last
       Reliability Policy: Reliable
@@ -279,7 +293,7 @@ Visualization Manager:
   Global Options:
     Background Color: 24; 28; 34
     Fixed Frame: virtual_arm_base_link
-    Frame Rate: 60
+    Frame Rate: 20
   Name: root
   Tools:
   - Class: rviz_default_plugins/Interact
@@ -319,11 +333,15 @@ Visualization Manager:
 Window Geometry:
   Displays:
     collapsed: false
+  EyeInHandCamera:
+    collapsed: false
+  EyeInHandDetectionHUD:
+    collapsed: false
   Height: 1016
   Hide Left Dock: false
   Hide Right Dock: false
   MotionPlanning:
-    collapsed: false
+    collapsed: true
   Width: 1850
   X: 70
   Y: 27
