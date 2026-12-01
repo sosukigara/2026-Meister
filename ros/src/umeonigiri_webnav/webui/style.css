@@ -44,10 +44,10 @@
   --fs-lead: 14px;
   --fs-value: 15px;
 
-  --topbar: 56px;
-  --head: 40px;
-  --rail-width: 344px;
-  --map-foot: 30px;
+  --topbar: 48px;
+  --head: 38px;
+  --rail-width: 328px;
+  --map-foot: 28px;
 
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --fast: 120ms;
@@ -230,7 +230,8 @@ h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: var(--fs-meta);
+  font-size: 10px;
+  line-height: 1.15;
   color: var(--ink-3);
   white-space: nowrap;
 }
@@ -253,16 +254,17 @@ h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--font-mono);
-  font-size: var(--fs-value);
+  font-size: 14px;
   font-weight: 500;
-  line-height: 1.2;
+  line-height: 1.15;
   color: var(--ink);
   white-space: nowrap;
 }
 
 .gauge-note {
   font-family: var(--font-mono);
-  font-size: var(--fs-meta);
+  font-size: 10px;
+  line-height: 1.15;
   color: var(--ink-3);
   white-space: nowrap;
 }
@@ -318,9 +320,20 @@ h1, h2 { margin: 0; font-size: inherit; font-weight: inherit; }
 .btn-quiet:hover:not(:disabled) { background: var(--surface-2); }
 
 .btn-toggle.is-active {
-  background: rgba(111, 208, 222, 0.12);
+  background: rgba(111, 208, 222, 0.10);
   border-color: rgba(111, 208, 222, 0.36);
   color: var(--cyan);
+}
+
+.btn-coverage {
+  background: transparent;
+  border-color: rgba(111, 208, 222, 0.38);
+  color: var(--cyan);
+}
+.btn-coverage:hover:not(:disabled) {
+  background: rgba(111, 208, 222, 0.12);
+  border-color: rgba(111, 208, 222, 0.65);
+  color: var(--ink);
 }
 
 .btn-icon {
@@ -999,22 +1012,16 @@ kbd {
 }
 
 .detection {
-  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: var(--s2);
   align-items: center;
   height: 24px;
-  padding: 0 4px;
+  padding: 0 2px;
   font-family: var(--font-mono);
   font-size: var(--fs-meta);
   color: var(--ink-2);
   border-bottom: 1px solid var(--line);
-  background: linear-gradient(
-    90deg,
-    rgba(224, 168, 63, 0.1) var(--conf, 0%),
-    transparent var(--conf, 0%)
-  );
 }
 .detection:last-child { border-bottom: 0; }
 .detection-label { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

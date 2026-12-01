@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "umeonigiri_webnav/map_listener.hpp"
+#include "umeonigiri_webnav/coverage_planner.hpp"
 
 #include <cmath>
 #include <string>
@@ -116,5 +117,18 @@ std::optional<nlohmann::json> MapListener::Metadata() {
 }
 
 std::optional<MapImage> MapListener::RenderPng() { return cache_.RenderPng(); }
+
+std::vector<Waypoint> MapListener::CoverageWaypoints(double spacing_m, double clearance_m) {
+  const MapSnapshot snapshot = cache_.Snapshot();
+  if (!snapshot.grid || snapshot.grid->info.width == 0 ||
+      snapshot.grid->info.height == 0) {
+    return {};
+  }
+  std::optional<std::pair<double, double>> start_xy;
+  if (const auto pose = RobotPose(); pose && pose->contains("x") && pose->contains("y")) {
+    start_xy = std::make_pair((*pose)["x"].get<double>(), (*pose)["y"].get<double>());
+  }
+  return PlanFloorCoverage(*snapshot.grid, spacing_m, clearance_m, start_xy);
+}
 
 }  // namespace umeonigiri_webnav

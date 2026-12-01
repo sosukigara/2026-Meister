@@ -31,12 +31,6 @@ amcl:
     sigma_hit: 0.2
     tf_broadcast: true
     transform_tolerance: 1.0
-    set_initial_pose: true
-    initial_pose:
-      x: 0.0
-      y: 0.0
-      z: 0.0
-      yaw: 0.0
     update_min_a: 0.2
     update_min_d: 0.25
     z_hit: 0.5
@@ -46,8 +40,8 @@ amcl:
     scan_topic: scan
     set_initial_pose: false
     initial_pose:
-      x: -4.0
-      y: -4.0
+      x: 0.0
+      y: 0.0
       z: 0.0
       yaw: 0.0
 
@@ -94,28 +88,30 @@ controller_server:
 
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
-      desired_linear_vel: 0.5
-      lookahead_dist: 0.45
-      min_lookahead_dist: 0.25
-      max_lookahead_dist: 0.8
-      lookahead_time: 1.5
-      rotate_to_heading_angular_vel: 1.0
+      desired_linear_vel: 0.52
+      lookahead_dist: 0.55
+      min_lookahead_dist: 0.35
+      max_lookahead_dist: 0.90
+      lookahead_time: 1.2
+      rotate_to_heading_angular_vel: 0.85
       transform_tolerance: 0.1
-      use_velocity_scaled_lookahead_dist: false
-      min_approach_linear_velocity: 0.05
-      approach_velocity_scaling_dist: 0.6
+      # Velocity-scaled lookahead eliminates high-speed path hunting while keeping tight corners accurate.
+      use_velocity_scaled_lookahead_dist: true
+      min_approach_linear_velocity: 0.08
+      approach_velocity_scaling_dist: 0.70
       use_collision_detection: true
       max_allowed_time_to_collision_up_to_carrot: 1.0
       use_regulated_linear_velocity_scaling: true
       use_fixed_curvature_lookahead: false
-      curvature_scaled_lookahead_dist: 0.6
+      curvature_lookahead_dist: 0.65
       use_cost_regulated_linear_velocity_scaling: true
-      regulated_linear_scaling_min_radius: 0.9
-      regulated_linear_scaling_min_speed: 0.25
+      regulated_linear_scaling_min_radius: 0.85
+      regulated_linear_scaling_min_speed: 0.22
       use_rotate_to_heading: true
       allow_reversing: false
-      rotate_to_heading_min_angle: 0.785
-      max_angular_accel: 3.2
+      # Only stop-and-spin on sharp (>66 deg) turns so gentle/medium corners flow in smooth arcs.
+      rotate_to_heading_min_angle: 1.15
+      max_angular_accel: 1.8
       max_robot_pose_search_dist: 10.0
       use_interpolation: true
 
@@ -137,8 +133,8 @@ planner_server:
       use_final_approach_orientation: false
       smoother:
         max_iterations: 1000
-        w_smooth: 0.3
-        w_data: 0.2
+        w_smooth: 0.45
+        w_data: 0.15
         tolerance: 1.0e-10
 
 behavior_server:
@@ -168,12 +164,13 @@ velocity_smoother:
   ros__parameters:
     use_sim_time: true
     smoothing_frequency: 40.0
-    scale_velocities: false
+    # Preserve turning curvature (v/omega) during acceleration and braking.
+    scale_velocities: true
     feedback: "OPEN_LOOP"
-    max_velocity: [0.5, 0.0, 1.0]
-    min_velocity: [-0.3, 0.0, -1.0]
-    max_accel: [1.0, 0.0, 3.2]
-    max_decel: [-1.0, 0.0, -3.2]
+    max_velocity: [0.55, 0.0, 1.0]
+    min_velocity: [-0.30, 0.0, -1.0]
+    max_accel: [0.65, 0.0, 1.4]
+    max_decel: [-0.75, 0.0, -1.6]
     odom_topic: odom
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]

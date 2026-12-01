@@ -35,6 +35,8 @@ const log = createEventLog({
 const signals = createSignalStrip();
 let busy = false;
 let navReady = false;
+let tourSubmitted = false;
+let coverageBusy = false;
 let mapBusy = false;
 let poseBusy = false;
 let lastMapEtag = null;
@@ -262,27 +264,16 @@ const nav = createNavStatus({
     document.title = `${status.message} — Meister`;
     log.info(`航行: ${status.message}`);
 
-    // Automatically clear the run's waypoints once all destinations are reached.
-    if (status.state === 'succeeded' && wasBusy && waypoints.count() > 0) {
-      const completed = waypoints.list();
-      waypoints.clear({ force: true });
-      log.undoable(
-        '目的地に到達したため、今回の地点をリセットしました',
-        '同じルートを復元',
-        () => {
-          if (busy) {
-            log.warn('航行中は復元できません');
-            return;
-          }
-          if (waypoints.count() > 0) {
-            log.warn('新しい目的地が既にあるため復元しませんでした');
-            return;
-          }
-          waypoints.set(completed);
-          log.info('前回のルートを復元しました');
-        },
-        'ok',
-      );
+    // Unconditionally discard all registered waypoints once all destinations are reached
+    // so the operator starts fresh from waypoint #1.
+    if (status.state === 'succeeded' && (wasBusy || tourSubmitted)) {
+      tourSubmitted = false;
+      if (waypoints.count() > 0) {
+        waypoints.clear({ force: true });
+      }
+      log.ok('全地点に到達しました。登録地点をリセットしました');
+    } else if (status.state === 'canceled' || status.state === 'failed' || status.state === 'error') {
+      tourSubmitted = false;
     }
   },
 });
@@ -302,6 +293,7 @@ function refreshActions() {
   el('btn-clear').disabled = count === 0 || busy;
   el('btn-reverse').disabled = count < 2 || busy;
   el('btn-add-home').disabled = busy;
+  el('btn-coverage').disabled = busy || coverageBusy || !mapView.hasMap();
   const addCoord = el('btn-add-coord');
   addCoord.disabled = busy;
   addCoord.title = busy ? '航行中は目的地を追加できません' : '座標から目的地を追加';
@@ -340,6 +332,7 @@ async function loadMap(force = false) {
     if (!fetched.unchanged) {
       lastMapEtag = fetched.etag;
       mapView.setImage(fetched.image);
+      refreshActions();
       const stamp = el('map-live-stamp');
       stamp.textContent = `更新 ${clock()}`;
       stamp.hidden = false;
@@ -374,9 +367,45 @@ async function sendTour() {
   if (tour.length === 0 || busy) return;
   try {
     const result = await postJson('/api/nav', { waypoints: tour });
+    tourSubmitted = true;
     log.ok(`${result.count} 地点へのルートを送信しました`);
   } catch (error) {
     log.error(`ルートを送信できません: ${error.message}`);
+  }
+}
+
+async function startCoverage() {
+  if (busy || coverageBusy || !mapView.hasMap()) return;
+  coverageBusy = true;
+  refreshActions();
+  try {
+    const submit = navReady;
+    const result = await postJson('/api/coverage', {
+      spacing_m: 0.48,
+      clearance_m: 0.40,
+      submit,
+    });
+    const list = Array.isArray(result.waypoints) ? result.waypoints : [];
+    if (list.length === 0) {
+      log.warn('全面探索の経路を生成できませんでした');
+      return;
+    }
+    waypoints.set(list);
+    if (submit) {
+      tourSubmitted = true;
+      log.ok(
+        `全面探索を開始しました（${list.length} 地点 / 合計 ${meters(result.total_distance_m)} m）`,
+      );
+    } else {
+      log.info(
+        `全面探索ルートを作成しました（${list.length} 地点 / ${meters(result.total_distance_m)} m）。Nav2 準備後に送信できます`,
+      );
+    }
+  } catch (error) {
+    log.error(`全面探索を開始できません: ${error.message}`);
+  } finally {
+    coverageBusy = false;
+    refreshActions();
   }
 }
 
@@ -428,6 +457,7 @@ function toggleGrid() {
 
 el('btn-send').addEventListener('click', sendTour);
 el('btn-cancel').addEventListener('click', cancelTour);
+el('btn-coverage').addEventListener('click', startCoverage);
 el('btn-undo').addEventListener('click', undoLast);
 el('btn-clear').addEventListener('click', clearRoute);
 el('btn-reverse').addEventListener('click', () => {
@@ -470,6 +500,7 @@ createShortcuts({
     fit: () => mapView.fit(),
     toggleFollow,
     toggleGrid,
+    startCoverage,
     undo: undoLast,
     clear: clearRoute,
     toggleVision: () => el('btn-vision-toggle').click(),
