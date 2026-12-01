@@ -9,18 +9,17 @@ namespace umeonigiri_autonomy {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
+constexpr double kTwoPi = 2.0 * kPi;
 
 inline double WrapAngle(double a) {
-  while (a > kPi) a -= 2.0 * kPi;
-  while (a < -kPi) a += 2.0 * kPi;
-  return a;
-}
-
-inline double Sinc(double x) {
-  if (std::abs(x) < 1e-4) {
-    return 1.0 - (x * x) / 6.0;
+  if (a > kPi) {
+    a -= kTwoPi;
+    if (a > kPi) a = std::remainder(a, kTwoPi);
+  } else if (a < -kPi) {
+    a += kTwoPi;
+    if (a < -kPi) a = std::remainder(a, kTwoPi);
   }
-  return std::sin(x) / x;
+  return a;
 }
 
 }  // namespace
@@ -44,65 +43,60 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path) {
     return;
   }
 
-  // Deduplicate near-identical consecutive points to avoid zero-length segments.
-  std::vector<Point2D> pts;
-  pts.reserve(path.size());
-  pts.push_back(path.front());
+  samples_.reserve(path.size());
+  samples_.push_back({path.front().x, path.front().y, 0.0, 0.0, 0.0, 0.0,
+                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
   for (std::size_t i = 1; i < path.size(); ++i) {
-    if (std::hypot(path[i].x - pts.back().x, path[i].y - pts.back().y) > 1e-4) {
-      pts.push_back(path[i]);
+    const double dx = path[i].x - samples_.back().x;
+    const double dy = path[i].y - samples_.back().y;
+    const double l2 = dx * dx + dy * dy;
+    if (l2 > 1e-8) {
+      const double len = std::sqrt(l2);
+      auto& prev = samples_.back();
+      prev.dx = dx;
+      prev.dy = dy;
+      prev.inv_l2 = 1.0 / l2;
+      prev.seg_len = len;
+      prev.inv_seg_len = 1.0 / len;
+      samples_.push_back({path[i].x, path[i].y, prev.s + len, 0.0, 0.0, 0.0,
+                          0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
     }
   }
-  if (pts.size() < 2) {
+  const std::size_t n = samples_.size();
+  if (n < 2) {
+    samples_.clear();
     return;
   }
 
-  const std::size_t n = pts.size();
-  samples_.resize(n);
-  for (std::size_t i = 0; i < n; ++i) {
-    samples_[i].x = pts[i].x;
-    samples_[i].y = pts[i].y;
-    if (i > 0) {
-      samples_[i].s = samples_[i - 1].s +
-                      std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-    }
-  }
-
-  // Tangent yaw via central differences.
   for (std::size_t i = 0; i < n; ++i) {
     const std::size_t i0 = (i == 0) ? 0 : i - 1;
     const std::size_t i1 = (i + 1 < n) ? i + 1 : n - 1;
-    samples_[i].yaw = std::atan2(pts[i1].y - pts[i0].y, pts[i1].x - pts[i0].x);
+    samples_[i].yaw = std::atan2(samples_[i1].y - samples_[i0].y,
+                                 samples_[i1].x - samples_[i0].x);
+  }
+  for (std::size_t i = 0; i + 1 < n; ++i) {
+    samples_[i].dyaw = WrapAngle(samples_[i + 1].yaw - samples_[i].yaw);
   }
 
-  // Signed Menger curvature at interior points, then 3-tap smoothing to suppress grid noise.
-  std::vector<double> raw_k(n, 0.0);
   for (std::size_t i = 1; i + 1 < n; ++i) {
-    const double ax = pts[i].x - pts[i - 1].x;
-    const double ay = pts[i].y - pts[i - 1].y;
-    const double bx = pts[i + 1].x - pts[i].x;
-    const double by = pts[i + 1].y - pts[i].y;
-    const double cx = pts[i + 1].x - pts[i - 1].x;
-    const double cy = pts[i + 1].y - pts[i - 1].y;
-    const double denom = std::hypot(ax, ay) * std::hypot(bx, by) * std::hypot(cx, cy);
+    const double ax = samples_[i - 1].dx;
+    const double ay = samples_[i - 1].dy;
+    const double bx = samples_[i].dx;
+    const double by = samples_[i].dy;
+    const double cx = ax + bx;
+    const double cy = ay + by;
+    const double denom = samples_[i - 1].seg_len * samples_[i].seg_len * std::sqrt(cx * cx + cy * cy);
     if (denom > 1e-9) {
       const double signed_cross2 = 2.0 * (ax * by - ay * bx);
-      raw_k[i] = std::clamp(signed_cross2 / denom, -8.0, 8.0);
+      samples_[i].curvature = std::clamp(signed_cross2 / denom, -8.0, 8.0);
     }
   }
   if (n >= 3) {
-    raw_k.front() = raw_k[1];
-    raw_k.back() = raw_k[n - 2];
-  }
-  for (std::size_t i = 0; i < n; ++i) {
-    if (i == 0 || i + 1 == n) {
-      samples_[i].curvature = raw_k[i];
-    } else {
-      samples_[i].curvature = 0.25 * raw_k[i - 1] + 0.5 * raw_k[i] + 0.25 * raw_k[i + 1];
-    }
+    samples_.front().curvature = samples_[1].curvature;
+    samples_.back().curvature = samples_[n - 2].curvature;
   }
 
-  // Curvature-limited velocity profile (forward + backward pass for non-stop cornering).
+  // Curvature + angular-acceleration feasible velocity profile (forward + backward pass).
   for (std::size_t i = 0; i < n; ++i) {
     const double ak = std::abs(samples_[i].curvature);
     double v_cap = cfg_.max_linear_vel;
@@ -110,81 +104,90 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path) {
       v_cap = std::min(v_cap, std::sqrt(cfg_.max_lateral_accel / ak));
       v_cap = std::min(v_cap, (0.85 * cfg_.max_angular_vel) / ak);
     }
+    if (i > 0 && i + 1 < n) {
+      const double ds_span = samples_[i + 1].s - samples_[i - 1].s;
+      if (ds_span > 1e-6) {
+        const double dk_ds = std::abs(samples_[i + 1].curvature - samples_[i - 1].curvature) / ds_span;
+        if (dk_ds > 1e-3) {
+          v_cap = std::min(v_cap, std::sqrt((0.85 * cfg_.max_angular_accel) / dk_ds));
+        }
+      }
+    }
     samples_[i].v_ref = std::max(cfg_.min_linear_vel, v_cap);
   }
   samples_.back().v_ref = 0.0;
 
-  // Backward deceleration pass so the robot slows down smoothly BEFORE entering corners or goal.
+  const double two_decel = 2.0 * cfg_.max_linear_decel;
   for (std::size_t i = n - 1; i > 0; --i) {
-    const double ds = samples_[i].s - samples_[i - 1].s;
+    const double ds = samples_[i - 1].seg_len;
     const double v_next = samples_[i].v_ref;
-    const double v_allow = std::sqrt(v_next * v_next + 2.0 * cfg_.max_linear_decel * ds);
-    samples_[i - 1].v_ref = std::min(samples_[i - 1].v_ref, v_allow);
+    const double v_allow = std::sqrt(v_next * v_next + two_decel * ds);
+    if (v_allow < samples_[i - 1].v_ref) {
+      samples_[i - 1].v_ref = v_allow;
+    }
   }
 
-  // Forward acceleration pass from current velocity.
   const double v0 = std::max(cfg_.min_linear_vel, std::min(prev_vx_, samples_.front().v_ref));
   samples_.front().v_ref = std::min(samples_.front().v_ref, std::max(v0, cfg_.min_linear_vel));
+  const double two_accel = 2.0 * cfg_.max_linear_accel;
   for (std::size_t i = 1; i < n; ++i) {
-    const double ds = samples_[i].s - samples_[i - 1].s;
+    const double ds = samples_[i - 1].seg_len;
     const double v_prev = samples_[i - 1].v_ref;
-    const double v_allow = std::sqrt(v_prev * v_prev + 2.0 * cfg_.max_linear_accel * ds);
-    samples_[i].v_ref = std::min(samples_[i].v_ref, v_allow);
+    const double v_allow = std::sqrt(v_prev * v_prev + two_accel * ds);
+    if (v_allow < samples_[i].v_ref) {
+      samples_[i].v_ref = v_allow;
+    }
   }
 }
 
-double ExactPathTrackerCore::SampleCurvatureAtArc(double s_query) const {
-  if (samples_.empty()) {
-    return 0.0;
+double ExactPathTrackerCore::SampleYawNear(std::size_t hint_seg, double s_query) const {
+  const std::size_t last = samples_.size() - 1;
+  if (s_query <= samples_[0].s) {
+    return samples_[0].yaw;
   }
-  if (s_query <= samples_.front().s) {
-    return samples_.front().curvature;
+  if (s_query >= samples_[last].s) {
+    return samples_[last].yaw;
   }
-  if (s_query >= samples_.back().s) {
-    return samples_.back().curvature;
+  std::size_t seg = (hint_seg < last) ? hint_seg : (last - 1);
+  while (seg + 1 < last && samples_[seg + 1].s < s_query) {
+    ++seg;
   }
-  auto it = std::lower_bound(
-      samples_.begin(), samples_.end(), s_query,
-      [](const PathSample& a, double s) { return a.s < s; });
-  if (it == samples_.begin()) {
-    return it->curvature;
+  while (seg > 0 && samples_[seg].s > s_query) {
+    --seg;
   }
-  const auto& p1 = *it;
-  const auto& p0 = *(it - 1);
-  const double ds = p1.s - p0.s;
-  const double t = (ds > 1e-9) ? std::clamp((s_query - p0.s) / ds, 0.0, 1.0) : 0.0;
-  return p0.curvature + t * (p1.curvature - p0.curvature);
+  const PathSample& p0 = samples_[seg];
+  const double t = std::clamp((s_query - p0.s) * p0.inv_seg_len, 0.0, 1.0);
+  return WrapAngle(p0.yaw + t * p0.dyaw);
 }
 
 TrackerCommand ExactPathTrackerCore::ComputeVelocity(const Pose2D& robot_pose, double dt_s) {
   TrackerCommand cmd;
-  if (samples_.size() < 2) {
+  const std::size_t n = samples_.size();
+  if (n < 2) {
     prev_vx_ = 0.0;
     prev_wz_ = 0.0;
     return cmd;
   }
   const double dt = std::clamp(dt_s, 0.005, 0.2);
 
-  // Local window closest-segment search; falls back to full scan if far from path.
+  // Tight local-window projection using precomputed segment geometry; falls back if far.
   auto search_range = [&](std::size_t lo, std::size_t hi,
                           std::size_t& best_seg, double& best_t, double& best_d2) {
     best_d2 = std::numeric_limits<double>::infinity();
     best_seg = lo;
     best_t = 0.0;
+    const double rx = robot_pose.x;
+    const double ry = robot_pose.y;
     for (std::size_t i = lo; i < hi; ++i) {
-      const double ax = samples_[i].x;
-      const double ay = samples_[i].y;
-      const double dx = samples_[i + 1].x - ax;
-      const double dy = samples_[i + 1].y - ay;
-      const double l2 = dx * dx + dy * dy;
-      double t = 0.0;
-      if (l2 > 1e-12) {
-        t = std::clamp(((robot_pose.x - ax) * dx + (robot_pose.y - ay) * dy) / l2, 0.0, 1.0);
-      }
-      const double px = ax + t * dx;
-      const double py = ay + t * dy;
-      const double d2 = (robot_pose.x - px) * (robot_pose.x - px) +
-                        (robot_pose.y - py) * (robot_pose.y - py);
+      const PathSample& s = samples_[i];
+      const double ux = rx - s.x;
+      const double uy = ry - s.y;
+      double t = (ux * s.dx + uy * s.dy) * s.inv_l2;
+      if (t < 0.0) t = 0.0;
+      else if (t > 1.0) t = 1.0;
+      const double ex = ux - t * s.dx;
+      const double ey = uy - t * s.dy;
+      const double d2 = ex * ex + ey * ey;
       if (d2 < best_d2) {
         best_d2 = d2;
         best_seg = i;
@@ -193,34 +196,36 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(const Pose2D& robot_pose, d
     }
   };
 
-  const std::size_t max_seg = samples_.size() - 1;
-  const std::size_t win_lo = (last_seg_idx_ > 5) ? (last_seg_idx_ - 5) : 0;
-  const std::size_t win_hi = std::min(max_seg, last_seg_idx_ + 45);
+  const std::size_t max_seg = n - 1;
+  const std::size_t win_lo = (last_seg_idx_ > 2) ? (last_seg_idx_ - 2) : 0;
+  const std::size_t win_hi = std::min(max_seg, last_seg_idx_ + 6);
 
   std::size_t seg = 0;
   double t = 0.0;
   double d2 = 0.0;
   search_range(win_lo, win_hi, seg, t, d2);
-  if (d2 > 0.25 * 0.25) {
+  if (d2 > 0.04 || (seg + 1 == win_hi && win_hi < max_seg)) {
     search_range(0, max_seg, seg, t, d2);
   }
   last_seg_idx_ = seg;
 
   const PathSample& p0 = samples_[seg];
   const PathSample& p1 = samples_[seg + 1];
-  const double ref_x = p0.x + t * (p1.x - p0.x);
-  const double ref_y = p0.y + t * (p1.y - p0.y);
-  const double ref_s = p0.s + t * (p1.s - p0.s);
-  const double ref_yaw = WrapAngle(p0.yaw + t * WrapAngle(p1.yaw - p0.yaw));
+  const double ref_x = p0.x + t * p0.dx;
+  const double ref_y = p0.y + t * p0.dy;
+  const double ref_s = p0.s + t * p0.seg_len;
+  const double ref_yaw = WrapAngle(p0.yaw + t * p0.dyaw);
   const double ref_v = p0.v_ref + t * (p1.v_ref - p0.v_ref);
-  const double rem_dist = std::max(0.0, samples_.back().s - ref_s);
-  const double goal_dist = std::hypot(samples_.back().x - robot_pose.x,
-                                      samples_.back().y - robot_pose.y);
+  const double total_s = samples_.back().s;
+  const double rem_dist = std::max(0.0, total_s - ref_s);
+  const double gdx = samples_.back().x - robot_pose.x;
+  const double gdy = samples_.back().y - robot_pose.y;
+  const double goal_d2 = gdx * gdx + gdy * gdy;
 
   cmd.remaining_dist_m = rem_dist;
 
-  // Goal reached check (stopping accuracy is secondary; stop cleanly within tolerance).
-  if (goal_dist <= cfg_.goal_xy_tolerance && rem_dist <= cfg_.goal_xy_tolerance * 2.0) {
+  if (goal_d2 <= cfg_.goal_xy_tolerance * cfg_.goal_xy_tolerance &&
+      rem_dist <= cfg_.goal_xy_tolerance * 2.0) {
     cmd.goal_reached = true;
     cmd.vx = 0.0;
     cmd.wz = 0.0;
@@ -229,18 +234,16 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(const Pose2D& robot_pose, d
     return cmd;
   }
 
-  // Transform path error into robot body frame.
   const double dx = ref_x - robot_pose.x;
   const double dy = ref_y - robot_pose.y;
-  const double c = std::cos(robot_pose.yaw);
-  const double s = std::sin(robot_pose.yaw);
-  const double e_y = -dx * s + dy * c;
+  const double cy = std::cos(robot_pose.yaw);
+  const double sy = std::sin(robot_pose.yaw);
+  const double e_y = -dx * sy + dy * cy;
   const double e_theta = WrapAngle(ref_yaw - robot_pose.yaw);
 
   cmd.cross_track_error_m = e_y;
   cmd.heading_error_rad = e_theta;
 
-  // Rotate in place ONLY when facing away from the path (typically at mission start).
   if (!rotating_to_start_ && std::abs(e_theta) > cfg_.start_rotate_enter_rad) {
     rotating_to_start_ = true;
   } else if (rotating_to_start_ && std::abs(e_theta) < cfg_.start_rotate_exit_rad) {
@@ -255,8 +258,6 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(const Pose2D& robot_pose, d
     target_vx = 0.0;
     target_wz = std::clamp(2.2 * e_theta, -cfg_.start_rotate_vel, cfg_.start_rotate_vel);
   } else {
-    // Non-stop Kanayama tracking law: curvature FF + lateral & heading error FB.
-    const double k_ff = SampleCurvatureAtArc(ref_s + cfg_.curvature_lookahead_m);
     const double cos_scale = std::max(0.25, std::cos(e_theta));
     target_vx = ref_v * cos_scale;
     if (rem_dist > cfg_.goal_xy_tolerance) {
@@ -264,12 +265,42 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(const Pose2D& robot_pose, d
     }
     target_vx = std::clamp(target_vx, 0.0, cfg_.max_linear_vel);
 
-    target_wz = target_vx * k_ff +
-                cfg_.k_y * target_vx * Sinc(e_theta) * e_y +
-                cfg_.k_theta * e_theta;
+    const double max_dv_up = cfg_.max_linear_accel * dt;
+    const double max_dv_dn = cfg_.max_linear_decel * dt;
+    const double v_exec = std::clamp(target_vx, prev_vx_ - max_dv_dn, prev_vx_ + max_dv_up);
 
-    // Curvature-preserving saturation: if wz saturates, scale vx proportionally so
-    // the robot never swings wide on tight corners.
+    // Exact smooth discrete-time midpoint yaw feedforward eliminates ZOH phase lag
+    // without polyline vertex spikes or atan2 overhead.
+    const double ds_step = v_exec * dt;
+    const double s_mid0 = std::min(total_s, ref_s + 0.5 * ds_step + cfg_.curvature_lookahead_m);
+    // Estimate next-step velocity for exact arc-length midpoint during accel/decel.
+    const double s_next = std::min(total_s, ref_s + ds_step);
+    std::size_t seg_n = seg;
+    while (seg_n + 1 < max_seg && samples_[seg_n + 1].s < s_next) {
+      ++seg_n;
+    }
+    const double tn = std::clamp((s_next - samples_[seg_n].s) * samples_[seg_n].inv_seg_len, 0.0, 1.0);
+    const double v_next_ref = samples_[seg_n].v_ref + tn * (samples_[seg_n + 1].v_ref - samples_[seg_n].v_ref);
+    const double v_next = std::clamp(
+        std::max(rem_dist > cfg_.goal_xy_tolerance ? cfg_.min_linear_vel : 0.0, v_next_ref),
+        v_exec - max_dv_dn, v_exec + max_dv_up);
+    const double s_mid1 = std::min(total_s, s_next + 0.5 * v_next * dt + cfg_.curvature_lookahead_m);
+
+    const double theta_mid0 = SampleYawNear(seg, s_mid0);
+    const double theta_mid1 = SampleYawNear(seg_n, s_mid1);
+    const double w_ff = WrapAngle(theta_mid1 - theta_mid0) / dt;
+
+    // Critically-damped Kanayama feedback in path-midpoint frame.
+    const double e_th_mid = WrapAngle(theta_mid0 - robot_pose.yaw);
+    const double sinc_e = (std::abs(e_th_mid) < 1e-4)
+                              ? (1.0 - (e_th_mid * e_th_mid) * (1.0 / 6.0))
+                              : (std::sin(e_th_mid) / e_th_mid);
+    const double k_y_eff = std::max(cfg_.k_y, 64.0);
+    const double k_th_eff = std::max(cfg_.k_theta, 2.0 * std::sqrt(k_y_eff) * std::max(v_exec, 0.25));
+
+    target_wz = w_ff + k_y_eff * v_exec * sinc_e * e_y + k_th_eff * e_th_mid;
+
+    target_vx = v_exec;
     if (std::abs(target_wz) > cfg_.max_angular_vel) {
       const double scale = cfg_.max_angular_vel / std::abs(target_wz);
       target_wz = std::copysign(cfg_.max_angular_vel, target_wz);
@@ -277,7 +308,6 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(const Pose2D& robot_pose, d
     }
   }
 
-  // Smooth acceleration limiting while keeping responsiveness tight.
   const double max_dv_up = cfg_.max_linear_accel * dt;
   const double max_dv_dn = cfg_.max_linear_decel * dt;
   const double max_dw = cfg_.max_angular_accel * dt;
