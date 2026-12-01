@@ -916,10 +916,14 @@ private:
     if (ibvs_updated && scan_joints.has_value() && scan_u >= 0.0 && scan_v >= 0.0) {
       const auto [scan_cam, scan_ropt] =
         umeonigiri_grasp::eye_in_hand_camera_pose(*scan_joints, arm_geom_, cam_cfg_.to_mount());
+      // Shift Z bounds when virtual_arm_base_link is elevated on a mobile chassis.
+      const double z_shift = grasp_cfg_.grasp_plane_z - 0.042;
       auto z_top = umeonigiri_grasp::estimate_height_from_oblique_ray(
-          scan_u, scan_v, scan_cam, scan_ropt, refined, intr, 0.030, 0.120);
+          scan_u, scan_v, scan_cam, scan_ropt, refined, intr,
+          0.030 + z_shift, 0.120 + z_shift);
       if (z_top.has_value()) {
-        refined[2] = umeonigiri_grasp::compute_safe_grasp_z_from_top(*z_top, 0.032, 0.026, 0.066);
+        refined[2] = umeonigiri_grasp::compute_safe_grasp_z_from_top(
+            *z_top, 0.032, 0.026 + z_shift, 0.066 + z_shift);
         {
           std::lock_guard<std::mutex> lk(mtx_);
           latest_target_xyz_ = refined;

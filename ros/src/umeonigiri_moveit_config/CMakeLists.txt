@@ -32,7 +32,7 @@ target_include_directories(arm_gazebo_bridge PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 ament_target_dependencies(arm_gazebo_bridge
-  rclcpp rclcpp_action control_msgs geometry_msgs sensor_msgs std_msgs tf2_msgs)
+  rclcpp rclcpp_action control_msgs geometry_msgs nav_msgs sensor_msgs std_msgs tf2_msgs)
 
 # 2. C++ ESP32 serial bridge (mode:=real)
 add_executable(arm_serial_bridge src/arm_serial_bridge.cpp)

@@ -1,0 +1,99 @@
+# Autonomous eye-in-hand vision-guided grasping parameters for MOBILE ROBOT + ARM SIMULATION.
+# Arm base (virtual_arm_base_link) is mounted on umeonigiri_bot front at (0.26, 0.0, 0.05) above ground.
+
+auto_grasp_node:
+  ros__parameters:
+    use_sim_time: true
+    auto_start: true
+    init_look_floor: true
+    geometry_verified: true
+    verify_grasp_result: true
+    mission_target_count: 3
+    detection_topic: "/detections"
+    base_frame: "virtual_arm_base_link"
+    arm_group_name: "virtual_arm"
+    gripper_group_name: "gripper"
+    planning_pipeline_transit: "ompl"
+    planner_id_transit: "RRTConnect"
+    planning_pipeline_linear: "pilz_industrial_motion_planner"
+    planner_id_linear: "LIN"
+    use_pilz_lin: true
+    velocity_scaling: 1.0
+    acceleration_scaling: 1.0
+    linear_velocity_scaling: 0.95
+    linear_acceleration_scaling: 0.95
+    rviz_publish_rate_hz: 15.0
+
+    # Eye-in-hand camera intrinsics: EMEET SmartCam C960 (ASIN: B07M6Y7355), 640x360 @ 15 Hz.
+    eye_in_hand: true
+    image_width: 640
+    image_height: 360
+    camera_rate_hz: 15
+    horizontal_fov_rad: 1.4338
+    camera_wrist_xyz: [-0.045, 0.0, 0.030]
+    camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
+
+    # Floor sits at z = -0.05 m in virtual_arm_base_link (mounted 0.05 m above ground).
+    # Object mid-height ~0.042 m above floor -> -0.008 m in virtual_arm_base_link.
+    grasp_plane_z: -0.008
+    approach_height_m: 0.09
+    inspect_height_m: 0.14
+    lift_height_m: 0.15
+    tip_pitch_rad: 3.14159265
+    strict_vertical_pitch: true
+    pitch_search_deg: 0.0
+    workspace_min_r: 0.18
+    workspace_max_r: 0.36
+
+    visual_align_enabled: true
+    align_tolerance_m: 0.00010
+    align_pixel_tolerance_px: 0.8
+    ibvs_gain: 0.96
+    max_align_iters: 6
+    align_settle_sec: 0.04
+    picked_exclusion_radius_m: 0.045
+
+    arm_z0_m: 0.13
+    arm_l1_m: 0.20
+    arm_l2_m: 0.18
+    arm_l3_m: 0.09
+
+    target_classes:
+      - "*"
+    min_confidence: 0.35
+    max_box_width_ratio: 0.55
+    confirm_frames: 2
+    max_pixel_jump: 75.0
+    cooldown_sec: 0.08
+
+    gripper_open_m: 0.04
+    gripper_close_m: 0.0
+
+    # Drop basket at (0.37, 0.27) world -> (0.11, 0.27) in virtual_arm_base_link.
+    look_floor_joints: [0.0, -0.35, 1.55, 1.65]
+    drop_joints: [1.184, 0.793, 1.368, 0.980]
+    stow_joints: [0.0, -0.80, 1.50, 0.90]
+
+arm_gazebo_bridge:
+  ros__parameters:
+    use_sim_time: true
+    control_rate_hz: 50.0
+    cmd_publish_rate_hz: 50.0
+    settle_timeout_sec: 2.5
+    settle_tolerance_rad: 0.0005
+    settle_tcp_tolerance_m: 0.00010
+    settle_pitch_tolerance_rad: 0.0010
+    gripper_settle_sec: 0.10
+    gripper_close_threshold_m: 0.015
+    grasp_xy_tolerance_m: 0.025
+    grasp_z_tolerance_m: 0.045
+    mobile_base_odom_topic: "/odom"
+    arm_mount_xyz: [0.26, 0.0, 0.05]
+    arm_z0_m: 0.13
+    arm_l1_m: 0.20
+    arm_l2_m: 0.18
+    arm_l3_m: 0.09
+    graspable_models:
+      - "grasp_red_can"
+      - "grasp_green_bottle"
+      - "grasp_orange_box"

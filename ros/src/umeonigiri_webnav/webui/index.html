@@ -51,6 +51,11 @@
       <span class="gauge-value" data-value>—</span>
       <span class="gauge-note" data-note>待機</span>
     </div>
+    <div class="gauge" id="gauge-arm" data-tone="idle">
+      <span class="gauge-label">アーム</span>
+      <span class="gauge-value" data-value>—</span>
+      <span class="gauge-note" data-note>未接続</span>
+    </div>
   </div>
 
   <div class="topbar-tools">
@@ -200,6 +205,23 @@
 
       <ol class="detections" id="vision-detections"></ol>
       <p class="vision-source" id="vision-source">配信 —</p>
+    </section>
+
+    <section class="panel arm-panel" aria-labelledby="arm-title">
+      <div class="panel-head">
+        <h2 class="panel-title" id="arm-title">アーム制御</h2>
+        <span class="badge" id="arm-badge" data-tone="idle">未接続</span>
+      </div>
+      <dl class="vision-stats arm-stats">
+        <div><dt>ステート</dt><dd id="arm-state-raw">OFFLINE</dd></div>
+        <div><dt>対象</dt><dd id="arm-target">—</dd></div>
+        <div><dt>回収数</dt><dd id="arm-collected">—</dd></div>
+        <div><dt>精度</dt><dd id="arm-accuracy">—</dd></div>
+      </dl>
+      <div class="btn-row arm-actions">
+        <button id="btn-arm-trigger" class="btn btn-primary" type="button" disabled>自動把持 開始</button>
+        <button id="btn-arm-reset" class="btn btn-quiet" type="button" disabled>探索リセット</button>
+      </div>
     </section>
 
     <section class="panel event-panel" aria-labelledby="event-title">
