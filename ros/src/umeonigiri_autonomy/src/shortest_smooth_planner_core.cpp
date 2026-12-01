@@ -565,9 +565,13 @@ inline std::array<Point2D, 6> MakeQuinticFillet(const Point2D& corner,
 
 bool FilletIsCollisionFree(const CostGridView& g, const std::array<Point2D, 6>& q,
                            uint8_t allowed_cost, bool allow_unknown) {
-  constexpr int kChecks = 11;
-  for (int k = 1; k < kChecks; ++k) {
-    const double u = static_cast<double>(k) / static_cast<double>(kChecks);
+  double approx_len = 0.0;
+  for (int k = 0; k < 5; ++k) {
+    approx_len += std::hypot(q[k + 1].x - q[k].x, q[k + 1].y - q[k].y);
+  }
+  const int checks = std::clamp(static_cast<int>(std::ceil(approx_len / 0.025)), 11, 31);
+  for (int k = 1; k < checks; ++k) {
+    const double u = static_cast<double>(k) / static_cast<double>(checks);
     Point2D p, d;
     EvalQuinticBezier(q, u, p, d);
     int mx = 0, my = 0;
@@ -883,6 +887,38 @@ PlanResult PlanShortestSmoothPath(
     }
   }
 
+  // Prune short start/goal hook segments created by snapping exact endpoints to grid centers.
+  auto line_clear_world = [&](const Point2D& a, const Point2D& b) -> bool {
+    int ax = 0, ay = 0, bx = 0, by = 0;
+    return WorldToMap(grid, a.x, a.y, ax, ay) &&
+           WorldToMap(grid, b.x, b.y, bx, by) &&
+           LineOfSightClear(grid, ax, ay, bx, by, cfg.obstacle_cost, cfg.allow_unknown);
+  };
+  while (poly.size() >= 3) {
+    const double d_start = std::hypot(poly[1].x - poly[0].x, poly[1].y - poly[0].y);
+    if (d_start < 0.16 && line_clear_world(poly[0], poly[2])) {
+      poly.erase(poly.begin() + 1);
+      continue;
+    }
+    const std::size_t k = poly.size();
+    const double d_end = std::hypot(poly[k - 1].x - poly[k - 2].x, poly[k - 1].y - poly[k - 2].y);
+    if (d_end < 0.16 && line_clear_world(poly[k - 3], poly[k - 1])) {
+      poly.erase(poly.end() - 2);
+      continue;
+    }
+    break;
+  }
+  // Remove any remaining interior micro-kinks (< 6 cm) when direct line-of-sight is obstacle-free.
+  for (std::size_t i = 1; i + 1 < poly.size();) {
+    const double d_prev = std::hypot(poly[i].x - poly[i - 1].x, poly[i].y - poly[i - 1].y);
+    const double d_next = std::hypot(poly[i + 1].x - poly[i].x, poly[i + 1].y - poly[i].y);
+    if ((d_prev < 0.06 || d_next < 0.06) && line_clear_world(poly[i - 1], poly[i + 1])) {
+      poly.erase(poly.begin() + static_cast<std::ptrdiff_t>(i));
+    } else {
+      ++i;
+    }
+  }
+
   CollapseChamferedCorners(grid, poly, cfg.obstacle_cost, cfg.allow_unknown);
 
   // Push wall-hugging corner vertices slightly outward into free space so fillets clear obstacles.
@@ -931,7 +967,7 @@ PlanResult PlanShortestSmoothPath(
   std::vector<CornerFillet> fillets(m);
 
   if (m >= 3 && cfg.smooth_iterations > 0) {
-    constexpr double kMaxFilletSetbackM = 1.05;
+    const double max_fillet_setback_m = std::max(1.05, 1.8 * cfg.min_turning_radius_m);
     for (std::size_t i = 1; i + 1 < m; ++i) {
       const double ax = poly[i].x - poly[i - 1].x;
       const double ay = poly[i].y - poly[i - 1].y;
@@ -949,7 +985,7 @@ PlanResult PlanShortestSmoothPath(
         continue;
       }
 
-      const double d_max = std::min({0.48 * la, 0.48 * lb, kMaxFilletSetbackM});
+      const double d_max = std::min({0.48 * la, 0.48 * lb, max_fillet_setback_m});
       double lo = 0.0;
       double hi = d_max;
       std::array<Point2D, 6> best_q{};

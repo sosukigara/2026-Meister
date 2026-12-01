@@ -160,7 +160,11 @@ double ExactPathTrackerCore::SampleYawNear(std::size_t hint_seg, double s_query)
   return WrapAngle(p0.yaw + t * p0.dyaw);
 }
 
-TrackerCommand ExactPathTrackerCore::ComputeVelocity(const Pose2D& robot_pose, double dt_s) {
+TrackerCommand ExactPathTrackerCore::ComputeVelocity(
+    const Pose2D& robot_pose,
+    double dt_s,
+    double meas_vx,
+    double meas_wz) {
   TrackerCommand cmd;
   const std::size_t n = samples_.size();
   if (n < 2) {
@@ -171,53 +175,51 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(const Pose2D& robot_pose, d
   const double dt = std::clamp(dt_s, 0.005, 0.2);
 
   // Tight local-window projection using precomputed segment geometry; falls back if far.
-  auto search_range = [&](std::size_t lo, std::size_t hi,
+  auto project_pose = [&](const Pose2D& p, std::size_t hint,
                           std::size_t& best_seg, double& best_t, double& best_d2) {
-    best_d2 = std::numeric_limits<double>::infinity();
-    best_seg = lo;
-    best_t = 0.0;
-    const double rx = robot_pose.x;
-    const double ry = robot_pose.y;
-    for (std::size_t i = lo; i < hi; ++i) {
-      const PathSample& s = samples_[i];
-      const double ux = rx - s.x;
-      const double uy = ry - s.y;
-      double t = (ux * s.dx + uy * s.dy) * s.inv_l2;
-      if (t < 0.0) t = 0.0;
-      else if (t > 1.0) t = 1.0;
-      const double ex = ux - t * s.dx;
-      const double ey = uy - t * s.dy;
-      const double d2 = ex * ex + ey * ey;
-      if (d2 < best_d2) {
-        best_d2 = d2;
-        best_seg = i;
-        best_t = t;
+    auto search_range = [&](std::size_t lo, std::size_t hi) {
+      best_d2 = std::numeric_limits<double>::infinity();
+      best_seg = lo;
+      best_t = 0.0;
+      const double rx = p.x;
+      const double ry = p.y;
+      for (std::size_t i = lo; i < hi; ++i) {
+        const PathSample& s = samples_[i];
+        const double ux = rx - s.x;
+        const double uy = ry - s.y;
+        double t = (ux * s.dx + uy * s.dy) * s.inv_l2;
+        if (t < 0.0) t = 0.0;
+        else if (t > 1.0) t = 1.0;
+        const double ex = ux - t * s.dx;
+        const double ey = uy - t * s.dy;
+        const double d2 = ex * ex + ey * ey;
+        if (d2 < best_d2) {
+          best_d2 = d2;
+          best_seg = i;
+          best_t = t;
+        }
       }
+    };
+    const std::size_t max_seg = n - 1;
+    const std::size_t win_lo = (hint > 2) ? (hint - 2) : 0;
+    const std::size_t win_hi = std::min(max_seg, hint + 6);
+    search_range(win_lo, win_hi);
+    if (best_d2 > 0.04 || (best_seg + 1 == win_hi && win_hi < max_seg)) {
+      search_range(0, max_seg);
     }
   };
 
   const std::size_t max_seg = n - 1;
-  const std::size_t win_lo = (last_seg_idx_ > 2) ? (last_seg_idx_ - 2) : 0;
-  const std::size_t win_hi = std::min(max_seg, last_seg_idx_ + 6);
+  std::size_t raw_seg = 0;
+  double raw_t = 0.0;
+  double raw_d2 = 0.0;
+  project_pose(robot_pose, last_seg_idx_, raw_seg, raw_t, raw_d2);
+  last_seg_idx_ = raw_seg;
 
-  std::size_t seg = 0;
-  double t = 0.0;
-  double d2 = 0.0;
-  search_range(win_lo, win_hi, seg, t, d2);
-  if (d2 > 0.04 || (seg + 1 == win_hi && win_hi < max_seg)) {
-    search_range(0, max_seg, seg, t, d2);
-  }
-  last_seg_idx_ = seg;
-
-  const PathSample& p0 = samples_[seg];
-  const PathSample& p1 = samples_[seg + 1];
-  const double ref_x = p0.x + t * p0.dx;
-  const double ref_y = p0.y + t * p0.dy;
-  const double ref_s = p0.s + t * p0.seg_len;
-  const double ref_yaw = WrapAngle(p0.yaw + t * p0.dyaw);
-  const double ref_v = p0.v_ref + t * (p1.v_ref - p0.v_ref);
+  const PathSample& rp0 = samples_[raw_seg];
+  const double raw_s = rp0.s + raw_t * rp0.seg_len;
   const double total_s = samples_.back().s;
-  const double rem_dist = std::max(0.0, total_s - ref_s);
+  const double rem_dist = std::max(0.0, total_s - raw_s);
   const double gdx = samples_.back().x - robot_pose.x;
   const double gdy = samples_.back().y - robot_pose.y;
   const double goal_d2 = gdx * gdx + gdy * gdy;
@@ -234,19 +236,23 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(const Pose2D& robot_pose, d
     return cmd;
   }
 
-  const double dx = ref_x - robot_pose.x;
-  const double dy = ref_y - robot_pose.y;
-  const double cy = std::cos(robot_pose.yaw);
-  const double sy = std::sin(robot_pose.yaw);
-  const double e_y = -dx * sy + dy * cy;
-  const double e_theta = WrapAngle(ref_yaw - robot_pose.yaw);
+  // Raw-pose error for telemetry and start-rotation state machine.
+  const double raw_ref_x = rp0.x + raw_t * rp0.dx;
+  const double raw_ref_y = rp0.y + raw_t * rp0.dy;
+  const double raw_ref_yaw = WrapAngle(rp0.yaw + raw_t * rp0.dyaw);
+  const double raw_dx = raw_ref_x - robot_pose.x;
+  const double raw_dy = raw_ref_y - robot_pose.y;
+  const double raw_cy = std::cos(robot_pose.yaw);
+  const double raw_sy = std::sin(robot_pose.yaw);
+  const double raw_e_y = -raw_dx * raw_sy + raw_dy * raw_cy;
+  const double raw_e_theta = WrapAngle(raw_ref_yaw - robot_pose.yaw);
 
-  cmd.cross_track_error_m = e_y;
-  cmd.heading_error_rad = e_theta;
+  cmd.cross_track_error_m = raw_e_y;
+  cmd.heading_error_rad = raw_e_theta;
 
-  if (!rotating_to_start_ && std::abs(e_theta) > cfg_.start_rotate_enter_rad) {
+  if (!rotating_to_start_ && std::abs(raw_e_theta) > cfg_.start_rotate_enter_rad) {
     rotating_to_start_ = true;
-  } else if (rotating_to_start_ && std::abs(e_theta) < cfg_.start_rotate_exit_rad) {
+  } else if (rotating_to_start_ && std::abs(raw_e_theta) < cfg_.start_rotate_exit_rad) {
     rotating_to_start_ = false;
   }
 
@@ -256,8 +262,50 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(const Pose2D& robot_pose, d
   if (rotating_to_start_) {
     cmd.rotating_to_start = true;
     target_vx = 0.0;
-    target_wz = std::clamp(2.2 * e_theta, -cfg_.start_rotate_vel, cfg_.start_rotate_vel);
+    // Deceleration-bounded heading alignment prevents overshoot when exiting in-place spin.
+    const double lag = std::clamp(cfg_.actuator_lag_s, 0.0, 0.25);
+    const double wz_est = std::isfinite(meas_wz) ? (0.5 * (meas_wz + prev_wz_)) : prev_wz_;
+    const double yaw_pred = WrapAngle(robot_pose.yaw + wz_est * lag);
+    const double e_th_pred = WrapAngle(raw_ref_yaw - yaw_pred);
+    const double abs_e = std::abs(e_th_pred);
+    const double w_brake = std::sqrt(2.0 * (0.70 * cfg_.max_angular_accel) * abs_e);
+    const double w_mag = std::min({cfg_.start_rotate_vel, 3.0 * abs_e, w_brake});
+    target_wz = std::copysign(w_mag, e_th_pred);
   } else {
+    // Smith-predictor forward pose rollout cancels velocity_smoother & actuator phase lag.
+    Pose2D ctrl_pose = robot_pose;
+    const double lag = std::clamp(cfg_.actuator_lag_s, 0.0, 0.25);
+    if (lag > 1e-4) {
+      const double vx_est = std::isfinite(meas_vx) ? (0.5 * (meas_vx + prev_vx_)) : prev_vx_;
+      const double wz_est = std::isfinite(meas_wz) ? (0.5 * (meas_wz + prev_wz_)) : prev_wz_;
+      const double mid_yaw = ctrl_pose.yaw + 0.5 * wz_est * lag;
+      ctrl_pose.x += vx_est * std::cos(mid_yaw) * lag;
+      ctrl_pose.y += vx_est * std::sin(mid_yaw) * lag;
+      ctrl_pose.yaw = WrapAngle(ctrl_pose.yaw + wz_est * lag);
+    }
+
+    std::size_t seg = raw_seg;
+    double t = raw_t;
+    double d2 = raw_d2;
+    if (lag > 1e-4) {
+      project_pose(ctrl_pose, raw_seg, seg, t, d2);
+    }
+
+    const PathSample& p0 = samples_[seg];
+    const PathSample& p1 = samples_[seg + 1];
+    const double ref_x = p0.x + t * p0.dx;
+    const double ref_y = p0.y + t * p0.dy;
+    const double ref_s = p0.s + t * p0.seg_len;
+    const double ref_yaw = WrapAngle(p0.yaw + t * p0.dyaw);
+    const double ref_v = p0.v_ref + t * (p1.v_ref - p0.v_ref);
+
+    const double dx = ref_x - ctrl_pose.x;
+    const double dy = ref_y - ctrl_pose.y;
+    const double cy = std::cos(ctrl_pose.yaw);
+    const double sy = std::sin(ctrl_pose.yaw);
+    const double e_y = -dx * sy + dy * cy;
+    const double e_theta = WrapAngle(ref_yaw - ctrl_pose.yaw);
+
     const double cos_scale = std::max(0.25, std::cos(e_theta));
     target_vx = ref_v * cos_scale;
     if (rem_dist > cfg_.goal_xy_tolerance) {
@@ -273,7 +321,6 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(const Pose2D& robot_pose, d
     // without polyline vertex spikes or atan2 overhead.
     const double ds_step = v_exec * dt;
     const double s_mid0 = std::min(total_s, ref_s + 0.5 * ds_step + cfg_.curvature_lookahead_m);
-    // Estimate next-step velocity for exact arc-length midpoint during accel/decel.
     const double s_next = std::min(total_s, ref_s + ds_step);
     std::size_t seg_n = seg;
     while (seg_n + 1 < max_seg && samples_[seg_n + 1].s < s_next) {
@@ -290,17 +337,26 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(const Pose2D& robot_pose, d
     const double theta_mid1 = SampleYawNear(seg_n, s_mid1);
     const double w_ff = WrapAngle(theta_mid1 - theta_mid0) / dt;
 
-    // Critically-damped Kanayama feedback in path-midpoint frame.
-    const double e_th_mid = WrapAngle(theta_mid0 - robot_pose.yaw);
+    // Overdamped Kanayama feedback using configured gains (no hardcoded gain floor).
+    const double e_th_mid = WrapAngle(theta_mid0 - ctrl_pose.yaw);
     const double sinc_e = (std::abs(e_th_mid) < 1e-4)
                               ? (1.0 - (e_th_mid * e_th_mid) * (1.0 / 6.0))
                               : (std::sin(e_th_mid) / e_th_mid);
-    const double k_y_eff = std::max(cfg_.k_y, 64.0);
-    const double k_th_eff = std::max(cfg_.k_theta, 2.0 * std::sqrt(k_y_eff) * std::max(v_exec, 0.25));
+    const double k_y_eff = std::max(0.5, cfg_.k_y);
+    const double zeta = std::max(0.7, cfg_.damping_ratio);
+    const double k_th_eff = std::max(cfg_.k_theta, 2.0 * zeta * std::sqrt(k_y_eff) * std::max(v_exec, 0.25));
 
     target_wz = w_ff + k_y_eff * v_exec * sinc_e * e_y + k_th_eff * e_th_mid;
-
     target_vx = v_exec;
+
+    // Enforce minimum turning radius constraint when configured (e.g. 6W 4WS real robot).
+    if (cfg_.min_turning_radius_m > 1e-3 && target_vx > 1e-4) {
+      const double max_wz_radius = target_vx / cfg_.min_turning_radius_m;
+      if (std::abs(target_wz) > max_wz_radius) {
+        target_wz = std::copysign(max_wz_radius, target_wz);
+      }
+    }
+
     if (std::abs(target_wz) > cfg_.max_angular_vel) {
       const double scale = cfg_.max_angular_vel / std::abs(target_wz);
       target_wz = std::copysign(cfg_.max_angular_vel, target_wz);
