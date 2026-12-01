@@ -25,12 +25,14 @@
 #include "control_msgs/action/follow_joint_trajectory.hpp"
 #include "control_msgs/action/gripper_command.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
+#include "geometry_msgs/msg/twist.hpp"
 #include "moveit_msgs/msg/display_robot_state.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "std_msgs/msg/string.hpp"
+#include "std_srvs/srv/set_bool.hpp"
 #include "std_srvs/srv/trigger.hpp"
 #include "trajectory_msgs/msg/joint_trajectory.hpp"
 #include "trajectory_msgs/msg/joint_trajectory_point.hpp"
@@ -110,6 +112,7 @@ public:
     cb_group_ = this->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
 
     auto_start_ = this->declare_parameter<bool>("auto_start", true);
+    stop_on_detect_ = this->declare_parameter<bool>("stop_on_detect", true);
     init_look_floor_ = this->declare_parameter<bool>("init_look_floor", true);
     geometry_verified_ = this->declare_parameter<bool>("geometry_verified", true);
     verify_grasp_ = this->declare_parameter<bool>("verify_grasp_result", true);
@@ -214,6 +217,7 @@ public:
         "/auto_grasp/goal_robot_state", 10);
     cmd_traj_pub_ = this->create_publisher<trajectory_msgs::msg::JointTrajectory>(
         "/auto_grasp/commanded_trajectory", 10);
+    cmd_vel_pub_ = this->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
 
     // Action clients directly to arm & gripper controllers (fast, deterministic C++ trajectories)
     arm_client_ = rclcpp_action::create_client<FollowJointTrajectory>(
@@ -257,6 +261,25 @@ public:
       [this](
         const std::shared_ptr<std_srvs::srv::Trigger::Request>,
         std::shared_ptr<std_srvs::srv::Trigger::Response> res) {on_reset_search(res);},
+        rclcpp::ServicesQoS(),
+        cb_group_);
+
+    stop_on_detect_srv_ = this->create_service<std_srvs::srv::SetBool>(
+        "/auto_grasp/set_stop_on_detect",
+      [this](
+        const std::shared_ptr<std_srvs::srv::SetBool::Request> req,
+        std::shared_ptr<std_srvs::srv::SetBool::Response> res) {
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          stop_on_detect_ = req->data;
+        }
+        RCLCPP_INFO(
+            this->get_logger(),
+            "Stop-on-detect auto grasp set to %s",
+            req->data ? "ON" : "OFF");
+        res->success = true;
+        res->message = req->data ? "stop_on_detect enabled" : "stop_on_detect disabled";
+        },
         rclcpp::ServicesQoS(),
         cb_group_);
 
@@ -498,8 +521,16 @@ private:
 
     const auto [locked, streak] = gate_.update(best->item);
     (void)streak;
-    if (!locked || !auto_start_) {return;}
+    bool stop_detect_enabled = true;
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      stop_detect_enabled = stop_on_detect_;
+    }
+    if (!locked || !auto_start_ || !stop_detect_enabled) {return;}
     if (monotonic_sec() - last_cycle_end_ < cooldown_sec_) {return;}
+
+    // Stop mobile base immediately when an object is locked during patrol driving.
+    cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
 
     // Pass the upper quarter of the oblique bounding box so ray intersection estimates the
     // physical top of the object (z_top) without over-biasing toward the far edge.
@@ -1130,10 +1161,13 @@ private:
       {
         std::lock_guard<std::mutex> lk(mtx_);
         picked_models_.push_back(label);
-        picked_positions_.push_back(refined_xyz);
+        if (grasp_cfg_.mission_target_count > 0) {
+          picked_positions_.push_back(refined_xyz);
+        }
         spatial_tracker_.remove_near(refined_xyz, grasp_cfg_.picked_exclusion_radius_m);
         mission_done =
-          static_cast<int>(picked_models_.size()) >= grasp_cfg_.mission_target_count;
+          (grasp_cfg_.mission_target_count > 0 &&
+          static_cast<int>(picked_models_.size()) >= grasp_cfg_.mission_target_count);
       }
 
       cycle_completed = true;
@@ -1340,11 +1374,17 @@ cleanup:
     const int telem_div = std::max(1, static_cast<int>(std::llround(rviz_rate_hz_ / 15.0)));
     if (telem_counter_ >= telem_div) {
       telem_counter_ = 0;
+      bool stop_detect_copy = true;
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        stop_detect_copy = stop_on_detect_;
+      }
       std::ostringstream oss;
       oss << std::fixed << std::setprecision(1)
           << "{\"state\":\"" << state << "\""
           << ",\"target\":\"" << label << "\""
           << ",\"busy\":" << (busy ? "true" : "false")
+          << ",\"stop_on_detect\":" << (stop_detect_copy ? "true" : "false")
           << ",\"stationary\":" << (stationary ? "true" : "false")
           << ",\"picked_count\":" << picked.size()
           << ",\"mission_total\":" << grasp_cfg_.mission_target_count
@@ -1389,6 +1429,7 @@ cleanup:
   std::mutex mtx_;
 
   bool auto_start_ = true;
+  bool stop_on_detect_ = true;
   bool init_look_floor_ = true;
   bool geometry_verified_ = true;
   bool verify_grasp_ = true;
@@ -1445,6 +1486,7 @@ cleanup:
   rclcpp::Publisher<moveit_msgs::msg::DisplayRobotState>::SharedPtr start_state_pub_;
   rclcpp::Publisher<moveit_msgs::msg::DisplayRobotState>::SharedPtr goal_state_pub_;
   rclcpp::Publisher<trajectory_msgs::msg::JointTrajectory>::SharedPtr cmd_traj_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_pub_;
 
   rclcpp_action::Client<FollowJointTrajectory>::SharedPtr arm_client_;
   rclcpp_action::Client<GripperCommand>::SharedPtr grip_client_;
@@ -1455,6 +1497,7 @@ cleanup:
 
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr trigger_srv_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_srv_;
+  rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr stop_on_detect_srv_;
   rclcpp::TimerBase::SharedPtr rviz_timer_;
 };
 

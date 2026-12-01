@@ -352,6 +352,7 @@ const arm = createArmPanel({
   accuracyEl: el('arm-accuracy'),
   triggerEl: el('btn-arm-trigger'),
   resetEl: el('btn-arm-reset'),
+  stopToggleEl: el('btn-arm-stop-toggle'),
   onNotice: (message, kind) => {
     if (kind === 'error') log.error(message);
     else if (kind === 'warn') log.warn(message);
@@ -359,9 +360,10 @@ const arm = createArmPanel({
     else log.info(message);
   },
   onState: (status) => {
-    const value = status.collected !== null
-      ? `${status.collected}/${status.targetCount}`
-      : (status.available ? status.label : '—');
+    let value = status.available ? status.label : '—';
+    if (status.collected !== null) {
+      value = status.targetCount > 0 ? `${status.collected}/${status.targetCount}` : `${status.collected}件`;
+    }
     signals.setArm({
       value,
       note: status.label,

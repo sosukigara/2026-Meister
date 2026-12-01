@@ -5,10 +5,12 @@ auto_grasp_node:
   ros__parameters:
     use_sim_time: true
     auto_start: true
+    stop_on_detect: true
     init_look_floor: true
     geometry_verified: true
     verify_grasp_result: true
-    mission_target_count: 3
+    # 0 = continuous patrol pickup (no fixed 3/3 mission limit).
+    mission_target_count: 0
     detection_topic: "/detections"
     base_frame: "virtual_arm_base_link"
     arm_group_name: "virtual_arm"
@@ -69,9 +71,10 @@ auto_grasp_node:
     gripper_open_m: 0.04
     gripper_close_m: 0.0
 
-    # Drop basket at (0.37, 0.27) world -> (0.11, 0.27) in virtual_arm_base_link.
+    # Drops directly into the chassis-mounted onboard bin at (0.12, 0.18) in base_link
+    # -> (-0.14, 0.18, 0.22) in virtual_arm_base_link, valid at any arena location.
     look_floor_joints: [0.0, -0.35, 1.55, 1.65]
-    drop_joints: [1.184, 0.793, 1.368, 0.980]
+    drop_joints: [2.232, 0.245, 1.403, 1.494]
     stow_joints: [0.0, -0.80, 1.50, 0.90]
 
 arm_gazebo_bridge:

@@ -211,6 +211,11 @@
       <div class="panel-head">
         <h2 class="panel-title" id="arm-title">アーム制御</h2>
         <span class="badge" id="arm-badge" data-tone="idle">未接続</span>
+        <button id="btn-arm-stop-toggle" class="switch" type="button" role="switch"
+                aria-checked="true" aria-label="検出時に停止して自動回収" disabled>
+          <span class="switch-label">検出時停止</span>
+          <span class="switch-track" aria-hidden="true"><span class="switch-dot"></span></span>
+        </button>
       </div>
       <dl class="vision-stats arm-stats">
         <div><dt>ステート</dt><dd id="arm-state-raw">OFFLINE</dd></div>
