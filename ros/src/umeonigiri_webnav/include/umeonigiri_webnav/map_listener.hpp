@@ -37,6 +37,7 @@ class MapListener : public rclcpp::Node, public MapSource {
   std::optional<nlohmann::json> Metadata() override;
   std::optional<MapImage> RenderPng() override;
   std::optional<nlohmann::json> RobotPose() override;
+  std::vector<Waypoint> CoverageWaypoints(double spacing_m, double clearance_m) override;
 
  private:
   void OnTf(const tf2_msgs::msg::TFMessage& msg);

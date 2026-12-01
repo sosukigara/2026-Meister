@@ -271,6 +271,64 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
     nav_sink.Cancel();
     SendJson(res, json{{"status", "cancel_requested"}});
   });
+
+  server.Post("/api/coverage",
+              [&map_source, &nav_sink](const httplib::Request& req, httplib::Response& res) {
+                double spacing_m = 0.48;
+                double clearance_m = 0.40;
+                bool submit = false;
+                if (!req.body.empty()) {
+                  const json body = json::parse(req.body, nullptr, false);
+                  if (body.is_discarded()) {
+                    SendJson(res, json{{"error", "invalid json"}}, 400);
+                    return;
+                  }
+                  try {
+                    if (body.contains("spacing_m")) {
+                      spacing_m = ToDouble(body.at("spacing_m"), "spacing_m");
+                    }
+                    if (body.contains("clearance_m")) {
+                      clearance_m = ToDouble(body.at("clearance_m"), "clearance_m");
+                    }
+                    if (body.contains("submit") && body["submit"].is_boolean()) {
+                      submit = body["submit"].get<bool>();
+                    }
+                  } catch (const std::exception& exc) {
+                    SendJson(res, json{{"error", exc.what()}}, 400);
+                    return;
+                  }
+                }
+                const std::vector<Waypoint> waypoints =
+                    map_source.CoverageWaypoints(spacing_m, clearance_m);
+                if (waypoints.empty()) {
+                  SendJson(res,
+                           json{{"error", "走行可能な床領域が地図上に見つかりません"}},
+                           409);
+                  return;
+                }
+                if (submit) {
+                  nav_sink.Submit(waypoints);
+                }
+                json wp_json = json::array();
+                double total_dist = 0.0;
+                for (std::size_t i = 0; i < waypoints.size(); ++i) {
+                  wp_json.push_back(json{{"x", waypoints[i].x},
+                                         {"y", waypoints[i].y},
+                                         {"yaw", waypoints[i].yaw}});
+                  if (i > 0) {
+                    total_dist += std::hypot(waypoints[i].x - waypoints[i - 1].x,
+                                             waypoints[i].y - waypoints[i - 1].y);
+                  }
+                }
+                SendJson(res, json{
+                                  {"status", submit ? "submitted" : "planned"},
+                                  {"count", static_cast<int>(waypoints.size())},
+                                  {"spacing_m", spacing_m},
+                                  {"clearance_m", clearance_m},
+                                  {"total_distance_m", total_dist},
+                                  {"waypoints", wp_json},
+                              });
+              });
 }
 
 }  // namespace umeonigiri_webnav
