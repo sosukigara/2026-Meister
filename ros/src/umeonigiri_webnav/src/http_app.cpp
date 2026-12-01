@@ -15,6 +15,7 @@
 #include "umeonigiri_webnav/http_support.hpp"
 #include "umeonigiri_webnav/map_store.hpp"
 #include "umeonigiri_webnav/param_routes.hpp"
+#include "umeonigiri_webnav/rosbag_routes.hpp"
 #include "umeonigiri_webnav/vision_routes.hpp"
 
 namespace umeonigiri_webnav {
@@ -88,7 +89,8 @@ void ConfigureServer(httplib::Server& server) {
 void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_dir,
                     MapSource& map_source, NavSink& nav_sink,
                     VisionSource& vision_source, ModeSink& mode_sink,
-                    ParamSource& param_source, ArmSink* arm_sink) {
+                    ParamSource& param_source, ArmSink* arm_sink,
+                    RosbagSink* rosbag_sink) {
   ConfigureServer(server);
   // Held by shared_ptr since webui_dir may be a temporary.
   const auto files = std::make_shared<StaticFiles>(webui_dir);
@@ -245,6 +247,7 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
   RegisterVisionRoutes(server, vision_source);
   RegisterParamRoutes(server, param_source);
   RegisterArmRoutes(server, arm_sink);
+  RegisterRosbagRoutes(server, rosbag_sink);
 
   // Catch-all static route must be registered last.
   server.Get(R"(/.*)", [files](const httplib::Request& req, httplib::Response& res) {

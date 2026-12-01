@@ -19,6 +19,7 @@
 #include "umeonigiri_webnav/mode_worker.hpp"
 #include "umeonigiri_webnav/nav_worker.hpp"
 #include "umeonigiri_webnav/param_worker.hpp"
+#include "umeonigiri_webnav/rosbag_worker.hpp"
 #include "umeonigiri_webnav/vision_listener.hpp"
 
 namespace {
@@ -69,10 +70,13 @@ int main(int argc, char** argv) {
   arm_worker.Start();
   umeonigiri_webnav::ModeWorker mode_worker;
   umeonigiri_webnav::ParamWorker param_worker;
+  umeonigiri_webnav::RosbagWorker rosbag_worker(
+      umeonigiri_webnav::RosbagWorker::ResolveDefaultBagRoot(*webui_dir));
 
   httplib::Server server;
   umeonigiri_webnav::RegisterRoutes(server, *webui_dir, *map_listener, nav_worker,
-                                    *vision_listener, mode_worker, param_worker, &arm_worker);
+                                    *vision_listener, mode_worker, param_worker, &arm_worker,
+                                    &rosbag_worker);
 
   // Stop httplib so listen_after_bind() returns on SIGINT.
   rclcpp::on_shutdown([&server] { server.stop(); });
@@ -96,6 +100,7 @@ int main(int argc, char** argv) {
   server.listen_after_bind();
 
   // Stop worker threads before rclcpp::shutdown().
+  rosbag_worker.Stop();
   mode_worker.Stop();
   param_worker.Stop();
   arm_worker.Stop();
