@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -244,6 +245,124 @@ public:
         return da < db;
       });
     return results;
+  }
+
+  // Dedicated overhead center-ROI landmark tracker for VISUAL_ALIGN IBVS.
+  // Keeps sub-pixel lock directly under the optical center even when top-down COCO YOLO
+  // drops out, handling both bright objects (shadow-rejected) and dark high-edge objects.
+  std::optional<VisualLandmark> detect_overhead_center_landmark(
+    const cv::Mat & bgr,
+    double search_radius_px = 150.0,
+    double min_area_px = 350.0,
+    double max_area_ratio = 0.25) const
+  {
+    if (bgr.empty()) {
+      return std::nullopt;
+    }
+    const double img_cx = (static_cast<double>(bgr.cols) - 1.0) * 0.5;
+    const double img_cy = (static_cast<double>(bgr.rows) - 1.0) * 0.5;
+
+    // Pass 1: shadow-rejected positive-luminance structural landmarks (sub-pixel accurate).
+    const auto structural = detect_structural_landmarks(bgr, min_area_px, max_area_ratio);
+    for (const auto & lm : structural) {
+      if (std::hypot(lm.cx - img_cx, lm.cy - img_cy) <= search_radius_px) {
+        return lm;
+      }
+    }
+
+    // Pass 2: fallback for dark objects on bright backgrounds via closed Canny edges inside ROI.
+    const int rad = std::max(32, static_cast<int>(std::round(search_radius_px)));
+    const int x0 = std::max(0, static_cast<int>(std::floor(img_cx)) - rad);
+    const int y0 = std::max(0, static_cast<int>(std::floor(img_cy)) - rad);
+    const int x1 = std::min(bgr.cols, static_cast<int>(std::ceil(img_cx)) + rad);
+    const int y1 = std::min(bgr.rows, static_cast<int>(std::ceil(img_cy)) + rad);
+    if (x1 - x0 < 24 || y1 - y0 < 24) {
+      return std::nullopt;
+    }
+
+    cv::Mat gray;
+    if (bgr.channels() >= 3) {
+      cv::cvtColor(bgr(cv::Rect(x0, y0, x1 - x0, y1 - y0)), gray, cv::COLOR_BGR2GRAY);
+    } else {
+      gray = bgr(cv::Rect(x0, y0, x1 - x0, y1 - y0)).clone();
+    }
+    cv::GaussianBlur(gray, gray, cv::Size(5, 5), 0.0);
+    cv::Mat edges;
+    cv::Canny(gray, edges, 55.0, 150.0);
+    cv::morphologyEx(edges, edges, cv::MORPH_CLOSE, kernel_close_);
+
+    std::vector<std::vector<cv::Point>> contours;
+    cv::findContours(edges, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+    const double max_area = static_cast<double>(bgr.cols * bgr.rows) * max_area_ratio;
+
+    std::optional<VisualLandmark> best;
+    double best_dist = search_radius_px;
+    for (const auto & cnt : contours) {
+      const double area = cv::contourArea(cnt);
+      if (area < min_area_px || area > max_area) {
+        continue;
+      }
+      const cv::Rect box = cv::boundingRect(cnt);
+      const double aspect = static_cast<double>(std::max(box.width, box.height)) /
+        std::max(1.0, static_cast<double>(std::min(box.width, box.height)));
+      if (aspect > 3.6) {
+        continue;
+      }
+      const cv::Moments m = cv::moments(cnt);
+      if (m.m00 <= 1e-6) {
+        continue;
+      }
+      const double cx = static_cast<double>(x0) + (m.m10 / m.m00);
+      const double cy = static_cast<double>(y0) + (m.m01 / m.m00);
+      const double dist = std::hypot(cx - img_cx, cy - img_cy);
+      if (dist < best_dist) {
+        best_dist = dist;
+        VisualLandmark lm;
+        lm.label = "visual_object";
+        lm.class_id = "object";
+        lm.score = 0.85;
+        lm.cx = cx;
+        lm.cy = cy;
+        lm.width = static_cast<double>(box.width);
+        lm.height = static_cast<double>(box.height);
+        lm.area = area;
+        lm.refined_subpixel = true;
+        best = std::move(lm);
+      }
+    }
+    return best;
+  }
+
+  // Spatially fuse YOLO detections (semantic priority) with structural landmarks
+  // so missed/out-of-domain objects are never hidden by unrelated or oversized YOLO boxes.
+  static std::vector<VisualLandmark> fuse_yolo_and_structural(
+    const std::vector<VisualLandmark> & yolo_lms,
+    const std::vector<VisualLandmark> & struct_lms,
+    double dedup_radius_scale = 0.45)
+  {
+    std::vector<VisualLandmark> out = yolo_lms;
+    out.reserve(yolo_lms.size() + struct_lms.size());
+    for (const auto & s : struct_lms) {
+      bool duplicate = false;
+      const double s_dim = std::max(s.width, s.height);
+      const double s_area = std::max(1.0, s.width * s.height);
+      for (const auto & y : yolo_lms) {
+        const double y_area = std::max(1.0, y.width * y.height);
+        // Never suppress a compact physical object because of an oversized background YOLO box.
+        if (y_area > 3.5 * s_area || s_area > 3.5 * y_area) {
+          continue;
+        }
+        const double gate_px = std::clamp(dedup_radius_scale * s_dim, 18.0, 48.0);
+        if (std::hypot(s.cx - y.cx, s.cy - y.cy) <= gate_px) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (!duplicate) {
+        out.push_back(s);
+      }
+    }
+    return out;
   }
 
   void draw_hud(

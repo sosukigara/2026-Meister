@@ -42,6 +42,8 @@ public:
     min_area_px_ = this->declare_parameter<double>("min_area_px", 350.0);
     max_area_ratio_ = this->declare_parameter<double>("max_area_ratio", 0.25);
     yolo_stale_sec_ = this->declare_parameter<double>("yolo_stale_sec", 0.45);
+    overhead_roi_lock_ = this->declare_parameter<bool>("overhead_roi_lock", true);
+    overhead_roi_radius_px_ = this->declare_parameter<double>("overhead_roi_radius_px", 150.0);
     publish_hud_ = this->declare_parameter<bool>("publish_hud", true);
     compressed_hud_rate_hz_ = this->declare_parameter<double>("compressed_hud_rate_hz", 2.0);
     compressed_hud_jpeg_quality_ = this->declare_parameter<int>("compressed_hud_jpeg_quality", 75);
@@ -161,16 +163,16 @@ private:
       }
     }
 
-    std::vector<umeonigiri_grasp::VisualLandmark> landmarks;
-    std::string active_mode_tag = "YOLO+SUBPIXEL";
-
-    if (mode_ != "vision" && yolo_fresh && !yolo_copy.detections.empty()) {
-      landmarks.reserve(yolo_copy.detections.size());
+    std::vector<umeonigiri_grasp::VisualLandmark> yolo_lms;
+    const bool has_fresh_yolo =
+      (mode_ != "vision" && yolo_fresh && !yolo_copy.detections.empty());
+    if (has_fresh_yolo) {
+      yolo_lms.reserve(yolo_copy.detections.size());
       for (const auto & ydet : yolo_copy.detections) {
         if (ydet.results.empty()) {continue;}
         const auto & hyp = ydet.results[0].hypothesis;
         const std::string lbl = ydet.id.empty() ? hyp.class_id : ydet.id;
-        landmarks.push_back(detector_.refine_yolo_box(
+        yolo_lms.push_back(detector_.refine_yolo_box(
             bgr,
             lbl,
             hyp.class_id,
@@ -180,10 +182,39 @@ private:
             ydet.bbox.size_x,
             ydet.bbox.size_y));
       }
-    } else if (mode_ == "vision" || mode_ == "yolo_or_vision") {
-      // Pure grayscale/structural visual landmark detection (zero HSV color thresholds).
+    }
+
+    const bool in_visual_align = (state_copy.rfind("VISUAL_ALIGN", 0) == 0);
+    std::vector<umeonigiri_grasp::VisualLandmark> landmarks;
+    std::string active_mode_tag = "YOLO+SUBPIXEL";
+
+    if (in_visual_align && overhead_roi_lock_) {
+      // Phase-aware overhead IBVS lock: always publish the center-ROI physical landmark
+      // first so unrelated/out-of-class YOLO boxes can never mask the IBVS target.
+      if (auto center_lm = detector_.detect_overhead_center_landmark(
+              bgr, overhead_roi_radius_px_, min_area_px_, max_area_ratio_))
+      {
+        landmarks.push_back(std::move(*center_lm));
+      }
+      if (!yolo_lms.empty()) {
+        landmarks = umeonigiri_grasp::VisualLandmarkDetector::fuse_yolo_and_structural(
+            landmarks, yolo_lms);
+      }
+      active_mode_tag = yolo_lms.empty() ? "IBVS-ROI" : "YOLO+IBVS-ROI";
+    } else if (mode_ == "vision") {
       landmarks = detector_.detect_structural_landmarks(bgr, min_area_px_, max_area_ratio_);
       active_mode_tag = "VISION-STRUCT";
+    } else if (mode_ == "yolo_or_vision") {
+      // Spatial fusion: keep all YOLO detections (semantic priority) and supplement any
+      // missed/out-of-domain physical objects via shadow-rejected structural landmarks.
+      const auto struct_lms =
+        detector_.detect_structural_landmarks(bgr, min_area_px_, max_area_ratio_);
+      landmarks = umeonigiri_grasp::VisualLandmarkDetector::fuse_yolo_and_structural(
+          yolo_lms, struct_lms);
+      active_mode_tag = yolo_lms.empty() ? "VISION-STRUCT" : "YOLO+STRUCT";
+    } else {
+      landmarks = std::move(yolo_lms);
+      active_mode_tag = "YOLO-STRICT";
     }
 
     vision_msgs::msg::Detection2DArray out;
@@ -266,6 +297,8 @@ private:
   double min_area_px_ = 350.0;
   double max_area_ratio_ = 0.25;
   double yolo_stale_sec_ = 0.45;
+  bool overhead_roi_lock_ = true;
+  double overhead_roi_radius_px_ = 150.0;
   bool publish_hud_ = true;
   double compressed_hud_rate_hz_ = 2.0;
   int compressed_hud_jpeg_quality_ = 75;

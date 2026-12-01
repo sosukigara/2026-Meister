@@ -775,6 +775,7 @@ private:
     Vec3 refined = current_target;
     const double obj_z = current_target[2];
     const auto intr = cam_cfg_.to_intrinsics();
+    bool ibvs_updated = false;
 
     for (int iter = 0; iter < grasp_cfg_.max_align_iters; ++iter) {
       std::this_thread::sleep_for(
@@ -863,6 +864,7 @@ private:
       // Use undamped ray hit once converged (or on final iteration) to remove residual gain lag.
       refined = (converged || iter + 1 == grasp_cfg_.max_align_iters) ?
         ibvs.raw_target_xy_est : ibvs.target_xy_est;
+      ibvs_updated = true;
 
       RCLCPP_INFO(
           this->get_logger(),
@@ -907,7 +909,7 @@ private:
       }
     }
 
-    if (scan_joints.has_value() && scan_u >= 0.0 && scan_v >= 0.0) {
+    if (ibvs_updated && scan_joints.has_value() && scan_u >= 0.0 && scan_v >= 0.0) {
       const auto [scan_cam, scan_ropt] =
         umeonigiri_grasp::eye_in_hand_camera_pose(*scan_joints, arm_geom_, cam_cfg_.to_mount());
       auto z_top = umeonigiri_grasp::estimate_height_from_oblique_ray(
@@ -937,6 +939,7 @@ private:
     const std::optional<Joint4> & scan_joints = std::nullopt)
   {
     bool mission_done = false;
+    bool cycle_completed = false;
     try {
       Joint4 cur_q{};
       size_t picked_so_far = 0;
@@ -1125,6 +1128,7 @@ private:
           static_cast<int>(picked_models_.size()) >= grasp_cfg_.mission_target_count;
       }
 
+      cycle_completed = true;
       if (mission_done) {
         set_state("MISSION_COMPLETE");
         RCLCPP_INFO(
@@ -1141,6 +1145,11 @@ private:
     }
 
 cleanup:
+    if (!cycle_completed && !mission_done && rclcpp::ok()) {
+      set_state("RECOVERY");
+      command_gripper(grasp_cfg_.gripper_open_m);
+      move_joint_quintic(grasp_cfg_.look_floor_joints);
+    }
     gate_.reset();
     last_cycle_end_ = monotonic_sec();
     {

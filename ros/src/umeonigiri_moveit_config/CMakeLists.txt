@@ -71,7 +71,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_grasp_core test/test_grasp_core.cpp)
   if(TARGET test_grasp_core)
     target_include_directories(test_grasp_core PUBLIC
-      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+      ${OpenCV_INCLUDE_DIRS})
+    target_link_libraries(test_grasp_core ${OpenCV_LIBS})
   endif()
 endif()
 
