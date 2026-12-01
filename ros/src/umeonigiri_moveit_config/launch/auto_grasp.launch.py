@@ -160,8 +160,8 @@ def _build_vision_actions(
                             'image_topic': '/arm_camera/image_raw',
                             'conf_threshold': 0.35,
                             'iou_threshold': 0.45,
-                            'rate': 15.0,
-                            'inference_threads': 2,
+                            'rate': 5.0,
+                            'inference_threads': 1,
                             'use_sim_time': use_sim_time,
                         }
                     ],
@@ -186,8 +186,8 @@ def _build_vision_actions(
                             'image_topic': '/arm_camera/image_raw',
                             'conf_threshold': 0.35,
                             'iou_threshold': 0.45,
-                            'rate': 15.0,
-                            'inference_threads': 2,
+                            'rate': 5.0,
+                            'inference_threads': 1,
                             'use_sim_time': use_sim_time,
                         }
                     ],
@@ -346,35 +346,51 @@ def launch_setup(context, *args, **kwargs):
         )
 
         pose_topic = f'/world/{gz_world_name}/pose/info'
-        bridge_args = [
+        control_bridge_args = [
             f'{clock_topic}@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
             f'{pose_topic}@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
-            '/arm_camera_image@sensor_msgs/msg/Image[gz.msgs.Image',
             '/gz/arm/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
         ]
         for joint in ARM_GZ_JOINTS:
-            bridge_args.append(
+            control_bridge_args.append(
                 f'/gz/arm/{joint}/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double'
             )
         for model in graspable_models:
-            bridge_args.append(
+            control_bridge_args.append(
                 f'/gz/model/{model}/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose'
             )
-            bridge_args.append(
+            control_bridge_args.append(
                 f'/gz/arm/attach/{model}@std_msgs/msg/Empty]gz.msgs.Empty'
             )
-            bridge_args.append(
+            control_bridge_args.append(
                 f'/gz/arm/detach/{model}@std_msgs/msg/Empty]gz.msgs.Empty'
             )
 
+        # Isolate real-time control/clock topics from 1080p raw image traffic so large
+        # camera frames cannot stall joint cmd_pos delivery in a single-threaded bridge.
         actions.append(
             Node(
                 package='ros_gz_bridge',
                 executable='parameter_bridge',
-                arguments=bridge_args,
+                name='gz_control_bridge',
+                arguments=control_bridge_args,
                 remappings=[
                     (clock_topic, '/clock'),
                     (pose_topic, '/gz/world/poses'),
+                ],
+                parameters=[{'use_sim_time': True}],
+                output='screen',
+            )
+        )
+        actions.append(
+            Node(
+                package='ros_gz_bridge',
+                executable='parameter_bridge',
+                name='gz_camera_bridge',
+                arguments=[
+                    '/arm_camera_image@sensor_msgs/msg/Image[gz.msgs.Image',
+                ],
+                remappings=[
                     ('/arm_camera_image', '/arm_camera/image_raw'),
                 ],
                 parameters=[{'use_sim_time': True}],
@@ -434,7 +450,7 @@ def launch_setup(context, *args, **kwargs):
             output='screen',
             parameters=[
                 moveit_config.robot_description,
-                {'use_sim_time': use_sim_time, 'publish_frequency': 60.0},
+                {'use_sim_time': use_sim_time, 'publish_frequency': 30.0},
             ],
         )
     )

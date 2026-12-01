@@ -57,6 +57,8 @@ public:
     cb_group_ = this->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
 
     rate_hz_ = this->declare_parameter<double>("control_rate_hz", 100.0);
+    cmd_rate_hz_ = this->declare_parameter<double>("cmd_publish_rate_hz", 50.0);
+    cmd_keepalive_sec_ = this->declare_parameter<double>("cmd_keepalive_sec", 0.5);
     graspable_models_ = this->declare_parameter<std::vector<std::string>>(
         "graspable_models",
         std::vector<std::string>{"grasp_red_can", "grasp_green_bottle", "grasp_orange_box"});
@@ -82,9 +84,10 @@ public:
     cmd_pos_["virtual_gripper_right_joint"] = 0.04;
     gz_pos_ = cmd_pos_;
 
+    const auto cmd_qos = rclcpp::QoS(rclcpp::KeepLast(1));
     for (const char * j : kAllJoints) {
       cmd_pubs_[j] = this->create_publisher<std_msgs::msg::Float64>(
-          std::string("/gz/arm/") + j + "/cmd_pos", 10);
+          std::string("/gz/arm/") + j + "/cmd_pos", cmd_qos);
     }
     for (const auto & m : graspable_models_) {
       attach_pubs_[m] = this->create_publisher<std_msgs::msg::Empty>("/gz/arm/attach/" + m, 10);
@@ -228,6 +231,29 @@ private:
     }
   }
 
+  void publish_cmd_if_needed(size_t idx, double value, bool force)
+  {
+    const auto now_wall = std::chrono::steady_clock::now();
+    const double min_period = 1.0 / std::max(1.0, cmd_rate_hz_);
+    bool should_pub = force || !cmd_pub_init_[idx];
+    if (!should_pub) {
+      const double elapsed_wall =
+        std::chrono::duration<double>(now_wall - last_pub_wall_[idx]).count();
+      const bool changed = std::abs(value - last_pub_cmd_[idx]) > 1e-6;
+      if ((changed && elapsed_wall >= min_period) || elapsed_wall >= cmd_keepalive_sec_) {
+        should_pub = true;
+      }
+    }
+    if (should_pub) {
+      std_msgs::msg::Float64 fmsg;
+      fmsg.data = value;
+      cmd_pubs_[kAllJoints[idx]]->publish(fmsg);
+      last_pub_cmd_[idx] = value;
+      last_pub_wall_[idx] = now_wall;
+      cmd_pub_init_[idx] = true;
+    }
+  }
+
   void publish_loop()
   {
     std::array<double, 6> cmds{};
@@ -243,10 +269,13 @@ private:
       }
     }
 
-    std_msgs::msg::Float64 fmsg;
-    for (size_t i = 0; i < kAllJoints.size(); ++i) {
-      fmsg.data = cmds[i];
-      cmd_pubs_[kAllJoints[i]]->publish(fmsg);
+    // Avoid flooding ros_gz_bridge / gz-transport with duplicate cmd_pos messages,
+    // which otherwise builds a multi-second FIFO backlog under GUI/RViz/rosbag load.
+    {
+      std::lock_guard<std::mutex> clk(cmd_pub_mtx_);
+      for (size_t i = 0; i < kAllJoints.size(); ++i) {
+        publish_cmd_if_needed(i, cmds[i], false);
+      }
     }
 
     sensor_msgs::msg::JointState js;
@@ -357,6 +386,14 @@ private:
       std::this_thread::sleep_for(sleep_dur);
     }
 
+    // Flush exact final target immediately so settling never waits on throttle/keepalive.
+    {
+      std::lock_guard<std::mutex> clk(cmd_pub_mtx_);
+      for (size_t j = 0; j < 4; ++j) {
+        publish_cmd_if_needed(j, positions.back()[j], true);
+      }
+    }
+
     bool has_gz = false;
     {
       std::lock_guard<std::mutex> lk(mtx_);
@@ -439,6 +476,11 @@ private:
       cmd_pos_["virtual_gripper_joint"] = target;
       cmd_pos_["virtual_gripper_right_joint"] = target;
       label = active_target_label_;
+    }
+    {
+      std::lock_guard<std::mutex> clk(cmd_pub_mtx_);
+      publish_cmd_if_needed(4, target, true);
+      publish_cmd_if_needed(5, target, true);
     }
 
     const double wait_end = now_sec() + gripper_settle_sec_;
@@ -541,9 +583,15 @@ private:
 
   rclcpp::CallbackGroup::SharedPtr cb_group_;
   std::mutex mtx_;
+  std::mutex cmd_pub_mtx_;
   std::atomic<uint64_t> traj_gen_{0};
 
   double rate_hz_ = 100.0;
+  double cmd_rate_hz_ = 50.0;
+  double cmd_keepalive_sec_ = 0.5;
+  std::array<double, 6> last_pub_cmd_{};
+  std::array<std::chrono::steady_clock::time_point, 6> last_pub_wall_{};
+  std::array<bool, 6> cmd_pub_init_{false, false, false, false, false, false};
   std::vector<std::string> graspable_models_;
   double gripper_close_threshold_ = 0.015;
   double settle_timeout_sec_ = 1.5;
