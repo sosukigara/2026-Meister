@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: MIT
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+#include "umeonigiri_autonomy/exact_path_tracker_core.hpp"
+#include "umeonigiri_autonomy/shortest_smooth_planner_core.hpp"
+
+namespace umeonigiri_autonomy {
+namespace {
+
+double PointToPolylineDist(double px, double py, const std::vector<Point2D>& pts) {
+  double best = 1e9;
+  for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+    const double dx = pts[i + 1].x - pts[i].x;
+    const double dy = pts[i + 1].y - pts[i].y;
+    const double l2 = dx * dx + dy * dy;
+    double t = 0.0;
+    if (l2 > 1e-12) {
+      t = std::clamp(((px - pts[i].x) * dx + (py - pts[i].y) * dy) / l2, 0.0, 1.0);
+    }
+    const double qx = pts[i].x + t * dx;
+    const double qy = pts[i].y + t * dy;
+    best = std::min(best, std::hypot(px - qx, py - qy));
+  }
+  return best;
+}
+
+TEST(ShortestSmoothPlannerCore, StraightLineIsExactEuclideanShortest) {
+  const int w = 100, h = 100;
+  std::vector<uint8_t> data(w * h, 0);
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+
+  const auto res = PlanShortestSmoothPath(grid, {0.5, 0.5}, {4.0, 2.5});
+  ASSERT_TRUE(res.success);
+  const double euclid = std::hypot(3.5, 2.0);
+  EXPECT_NEAR(res.path_length_m, euclid, 0.02);
+  EXPECT_LT(res.max_curvature_inv_m, 0.05);
+}
+
+TEST(ShortestSmoothPlannerCore, AvoidsObstacleAndSmoothsCornerWithoutCollision) {
+  const int w = 120, h = 120;
+  std::vector<uint8_t> data(w * h, 0);
+  // Place a vertical wall at x in [2.5, 3.0], y in [0.0, 3.5]
+  for (int y = 0; y < 70; ++y) {
+    for (int x = 50; x <= 60; ++x) {
+      data[y * w + x] = 254;
+    }
+  }
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto res = PlanShortestSmoothPath(grid, {1.0, 1.0}, {4.5, 1.0});
+  const auto t1 = std::chrono::steady_clock::now();
+  const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+  ASSERT_TRUE(res.success);
+  EXPECT_LT(ms, 20.0);
+  // Every pose must stay strictly out of the lethal obstacle.
+  for (const auto& p : res.poses) {
+    const int mx = static_cast<int>(std::floor(p.x / grid.resolution));
+    const int my = static_cast<int>(std::floor(p.y / grid.resolution));
+    ASSERT_GE(mx, 0);
+    ASSERT_LT(mx, w);
+    ASSERT_GE(my, 0);
+    ASSERT_LT(my, h);
+    EXPECT_LT(data[my * w + mx], 253);
+  }
+  // Corner should be smoothed (finite, moderate curvature).
+  EXPECT_LT(res.max_curvature_inv_m, 4.0);
+}
+
+TEST(ExactPathTrackerCore, TracksSmoothCornerNonStopWithSub2cmRmseAndMicrosecondLatency) {
+  // Build an L-shaped path smoothed by our planner.
+  const int w = 120, h = 120;
+  std::vector<uint8_t> data(w * h, 0);
+  for (int y = 0; y < 55; ++y) {
+    for (int x = 55; x < w; ++x) {
+      data[y * w + x] = 254;
+    }
+  }
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+  const auto plan = PlanShortestSmoothPath(grid, {1.0, 1.0}, {4.5, 4.5});
+  ASSERT_TRUE(plan.success);
+
+  std::vector<Point2D> path;
+  for (const auto& p : plan.poses) {
+    path.push_back({p.x, p.y});
+  }
+
+  TrackerConfig cfg;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path);
+
+  Pose2D robot{plan.poses.front().x, plan.poses.front().y, plan.poses.front().yaw};
+  constexpr double kDt = 0.04;  // 25 Hz
+  double sum_e2 = 0.0;
+  double max_e = 0.0;
+  double min_corner_v = 1e9;
+  int steps = 0;
+  bool reached = false;
+
+  const auto t0 = std::chrono::steady_clock::now();
+  for (int k = 0; k < 400; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, kDt);
+    if (cmd.goal_reached) {
+      reached = true;
+      break;
+    }
+    const double e = PointToPolylineDist(robot.x, robot.y, path);
+    sum_e2 += e * e;
+    max_e = std::max(max_e, e);
+    if (k > 10 && cmd.remaining_dist_m > 0.35) {
+      min_corner_v = std::min(min_corner_v, cmd.vx);
+    }
+    // Ideal unicycle integration
+    robot.x += cmd.vx * std::cos(robot.yaw) * kDt;
+    robot.y += cmd.vx * std::sin(robot.yaw) * kDt;
+    robot.yaw += cmd.wz * kDt;
+    ++steps;
+  }
+  const auto t1 = std::chrono::steady_clock::now();
+  const double us_per_tick =
+      std::chrono::duration<double, std::micro>(t1 - t0).count() / std::max(1, steps);
+
+  ASSERT_TRUE(reached);
+  const double rmse = std::sqrt(sum_e2 / std::max(1, steps));
+  EXPECT_LT(rmse, 0.015) << "RMSE=" << rmse;
+  EXPECT_LT(max_e, 0.035) << "MaxCTE=" << max_e;
+  EXPECT_GT(min_corner_v, 0.15) << "Stopped or slowed too much in corner";
+  EXPECT_LT(us_per_tick, 100.0) << "Too slow: " << us_per_tick << " us/tick";
+}
+
+}  // namespace
+}  // namespace umeonigiri_autonomy

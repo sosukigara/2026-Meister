@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <cstddef>
+#include <vector>
+
+#include "umeonigiri_autonomy/shortest_smooth_planner_core.hpp"
+
+namespace umeonigiri_autonomy {
+
+struct TrackerConfig {
+  double max_linear_vel{0.50};
+  double min_linear_vel{0.08};
+  double max_angular_vel{1.40};
+  double max_linear_accel{0.90};
+  double max_linear_decel{1.10};
+  double max_angular_accel{2.40};
+  // Centripetal acceleration cap for non-stop cornering speed profile.
+  double max_lateral_accel{0.45};
+  // Kanayama feedback gains (ey [1/m^2], etheta [1/s]).
+  double k_y{8.0};
+  double k_theta{3.2};
+  // Short curvature preview distance [m] to compensate actuator lag without corner cutting.
+  double curvature_lookahead_m{0.08};
+  // Only rotate in place when starting facing away from the path (> enter_rad).
+  double start_rotate_enter_rad{1.15};
+  double start_rotate_exit_rad{0.25};
+  double start_rotate_vel{1.00};
+  // Distance from goal to begin final deceleration and stop.
+  double goal_xy_tolerance{0.12};
+};
+
+struct TrackerCommand {
+  double vx{0.0};
+  double wz{0.0};
+  double cross_track_error_m{0.0};
+  double heading_error_rad{0.0};
+  double remaining_dist_m{0.0};
+  bool rotating_to_start{false};
+  bool goal_reached{false};
+};
+
+class ExactPathTrackerCore {
+ public:
+  explicit ExactPathTrackerCore(const TrackerConfig& cfg = TrackerConfig{});
+
+  void SetConfig(const TrackerConfig& cfg);
+  const TrackerConfig& Config() const { return cfg_; }
+
+  void SetPath(const std::vector<Point2D>& path);
+  void Reset();
+
+  TrackerCommand ComputeVelocity(const Pose2D& robot_pose, double dt_s);
+
+ private:
+  struct PathSample {
+    double x{0.0};
+    double y{0.0};
+    double s{0.0};
+    double yaw{0.0};
+    double curvature{0.0};
+    double v_ref{0.0};
+  };
+
+  double SampleCurvatureAtArc(double s_query) const;
+
+  TrackerConfig cfg_;
+  std::vector<PathSample> samples_;
+  std::size_t last_seg_idx_{0};
+  bool rotating_to_start_{false};
+  double prev_vx_{0.0};
+  double prev_wz_{0.0};
+};
+
+}  // namespace umeonigiri_autonomy
