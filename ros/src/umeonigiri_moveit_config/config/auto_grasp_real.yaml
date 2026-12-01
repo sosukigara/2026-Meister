@@ -32,12 +32,14 @@ auto_grasp_node:
     linear_acceleration_scaling: 0.20
     rviz_publish_rate_hz: 60.0
 
-    # TODO(calibrate): Real USB eye-in-hand webcam resolution, HFOV, and wrist mount pose.
+    # Eye-in-hand camera intrinsics: EMEET SmartCam C960 (ASIN: B07M6Y7355).
+    # 1920x1080 @ 30 FPS, 90 deg diagonal FoV -> 82.15 deg (1.4338 rad) horizontal @ 16:9.
+    # TODO(calibrate): Measure physical wrist mount pose (camera_wrist_xyz / camera_wrist_rpy).
     eye_in_hand: true
-    image_width: 640
-    image_height: 480
-    camera_rate_hz: 20
-    horizontal_fov_rad: 1.047
+    image_width: 1920
+    image_height: 1080
+    camera_rate_hz: 30
+    horizontal_fov_rad: 1.4338
     camera_wrist_xyz: [-0.045, 0.0, 0.030]
     camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
 
