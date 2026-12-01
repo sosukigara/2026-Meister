@@ -27,7 +27,6 @@ virtual_arm_controller:
       - virtual_joint1
       - virtual_joint2
       - virtual_joint3
-      - virtual_joint4
     state_publish_rate: 25.0
     action_monitor_rate: 20.0
     allow_partial_joints_goal: false

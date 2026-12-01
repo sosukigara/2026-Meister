@@ -13,7 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "umeonigiri_moveit_config/arm_ik_4dof.hpp"
+#include "umeonigiri_moveit_config/arm_ik_3dof.hpp"
 #include "umeonigiri_moveit_config/eye_in_hand_kinematics.hpp"
 
 namespace umeonigiri_grasp
@@ -88,9 +88,9 @@ struct GraspConfig
   double inspect_height_m = 0.16;
   double lift_height_m = 0.17;
   double tip_pitch_rad = kPi;
-  bool strict_vertical_pitch = true;
+  bool strict_vertical_pitch = false;
   double pitch_search_deg = 0.0;
-  // r >= 0.18 m guarantees exact pitch = pi reachability across z in [0.02, 0.05] m.
+  // r in [0.18, 0.36] m keeps 3-DOF arm within provisional reachable workspace.
   double workspace_min_r = 0.18;
   double workspace_max_r = 0.36;
   double gripper_open_m = 0.04;
@@ -103,9 +103,9 @@ struct GraspConfig
   double align_settle_sec = 0.12;
   double picked_exclusion_radius_m = 0.045;
   int mission_target_count = 3;
-  Joint4 look_floor_joints = {0.0, -0.35, 1.55, 1.65};
-  Joint4 drop_joints = {1.571, 0.466, 1.437, 1.239};
-  Joint4 stow_joints = {0.0, -0.80, 1.50, 0.90};
+  Joint3 look_floor_joints = {0.0, 0.40, 2.30};
+  Joint3 drop_joints = {1.571, 1.014, 1.941};
+  Joint3 stow_joints = {0.0, -0.75, 2.15};
 };
 
 struct GraspPlan
@@ -113,13 +113,13 @@ struct GraspPlan
   Vec3 target_xyz{};
   Vec3 pre_grasp_xyz{};
   Vec3 lift_xyz{};
-  Joint4 pre_grasp_joints{};
-  Joint4 grasp_joints{};
-  Joint4 lift_joints{};
-  Joint4 drop_joints{};
-  Joint4 stow_joints{};
+  Joint3 pre_grasp_joints{};
+  Joint3 grasp_joints{};
+  Joint3 lift_joints{};
+  Joint3 drop_joints{};
+  Joint3 stow_joints{};
   std::optional<Vec3> inspect_xyz;
-  std::optional<Joint4> inspect_joints;
+  std::optional<Joint3> inspect_joints;
 };
 
 class StabilityGate {
@@ -165,7 +165,7 @@ public:
   explicit JointStateInterpolator(size_t max_samples = 256)
   : max_samples_(max_samples) {}
 
-  void push(double stamp_sec, const Joint4 & joints)
+  void push(double stamp_sec, const Joint3 & joints)
   {
     if (!stamps_.empty() && stamp_sec < stamps_.back()) {
       stamps_.clear();
@@ -179,7 +179,7 @@ public:
     joints_.push_back(joints);
   }
 
-  Joint4 lookup(double stamp_sec, const Joint4 & fallback, double max_extrap_sec = 0.15) const
+  Joint3 lookup(double stamp_sec, const Joint3 & fallback, double max_extrap_sec = 0.15) const
   {
     const size_t n = stamps_.size();
     if (n == 0) {return fallback;}
@@ -205,13 +205,12 @@ public:
     const double dt = t1 - t0;
     if (dt <= 1e-9) {return joints_[idx];}
     const double alpha = (stamp_sec - t0) / dt;
-    const Joint4 & q0 = joints_[idx - 1];
-    const Joint4 & q1 = joints_[idx];
-    return Joint4{
+    const Joint3 & q0 = joints_[idx - 1];
+    const Joint3 & q1 = joints_[idx];
+    return Joint3{
       q0[0] + alpha * (q1[0] - q0[0]),
       q0[1] + alpha * (q1[1] - q0[1]),
       q0[2] + alpha * (q1[2] - q0[2]),
-      q0[3] + alpha * (q1[3] - q0[3]),
     };
   }
 
@@ -219,13 +218,13 @@ public:
   {
     if (stamps_.size() < 2) {return true;}
     const double latest_t = stamps_.back();
-    const Joint4 & latest_q = joints_.back();
+    const Joint3 & latest_q = joints_.back();
     for (size_t i = stamps_.size() - 1; i > 0; --i) {
       const size_t idx = i - 1;
       if (latest_t - stamps_[idx] >= window_sec) {
-        const Joint4 & q_prev = joints_[idx];
+        const Joint3 & q_prev = joints_[idx];
         double md = 0.0;
-        for (int j = 0; j < 4; ++j) {
+        for (int j = 0; j < 3; ++j) {
           md = std::max(md, std::abs(latest_q[j] - q_prev[j]));
         }
         return md <= max_delta_rad;
@@ -237,7 +236,7 @@ public:
 private:
   size_t max_samples_;
   std::deque<double> stamps_;
-  std::deque<Joint4> joints_;
+  std::deque<Joint3> joints_;
 };
 
 class TargetPoseEstimator {
@@ -438,7 +437,7 @@ inline std::optional<ProjectedDetection> project_detection_with_weight(
   const DetectionItem & item,
   const CameraConfig & cam_cfg,
   double plane_z,
-  const Joint4 & joints,
+  const Joint3 & joints,
   const ArmGeometry & geom = ArmGeometry(),
   double min_r = 0.18,
   double max_r = 0.36) noexcept
@@ -535,7 +534,7 @@ inline std::optional<DetectionItem> select_nearest_visual_landmark(
   double min_confidence,
   double max_width_ratio,
   const CameraConfig & cam_cfg,
-  const Joint4 & joints,
+  const Joint3 & joints,
   const Vec3 & ref_target_xyz,
   const ArmGeometry & geom = ArmGeometry(),
   double max_xy_dist_m = 0.075)
@@ -580,7 +579,7 @@ inline std::optional<GraspPlan> build_grasp_plan(
   const Vec3 & target_xyz,
   const GraspConfig & cfg,
   const ArmGeometry & geom = ArmGeometry(),
-  const std::optional<Joint4> & ref_joints = std::nullopt,
+  const std::optional<Joint3> & ref_joints = std::nullopt,
   const EyeInHandMount & mount = EyeInHandMount()) noexcept
 {
   const double r = std::sqrt(target_xyz[0] * target_xyz[0] + target_xyz[1] * target_xyz[1]);
@@ -589,22 +588,17 @@ inline std::optional<GraspPlan> build_grasp_plan(
   }
   const Vec3 pre_xyz{target_xyz[0], target_xyz[1], target_xyz[2] + cfg.approach_height_m};
   const Vec3 lift_xyz{target_xyz[0], target_xyz[1], target_xyz[2] + cfg.lift_height_m};
-  const double eff_pitch_search = cfg.strict_vertical_pitch ? 0.0 : cfg.pitch_search_deg;
-
-  auto pre_q = solve_ik_4dof(
-      pre_xyz, geom, cfg.tip_pitch_rad, eff_pitch_search, 2.5, true, ref_joints);
+  auto pre_q = solve_ik_3dof(pre_xyz, geom, true, ref_joints);
   if (!pre_q.has_value()) {
     return std::nullopt;
   }
 
-  auto grasp_q = solve_ik_4dof(
-      target_xyz, geom, cfg.tip_pitch_rad, eff_pitch_search, 2.5, true, *pre_q);
+  auto grasp_q = solve_ik_3dof(target_xyz, geom, true, *pre_q);
   if (!grasp_q.has_value()) {
     return std::nullopt;
   }
 
-  auto lift_q = solve_ik_4dof(
-      lift_xyz, geom, cfg.tip_pitch_rad, eff_pitch_search, 2.5, true, *grasp_q);
+  auto lift_q = solve_ik_3dof(lift_xyz, geom, true, *grasp_q);
   if (!lift_q.has_value()) {
     return std::nullopt;
   }
@@ -621,8 +615,7 @@ inline std::optional<GraspPlan> build_grasp_plan(
 
   const Vec3 insp_xyz = compute_camera_centered_hover_xyz(
       target_xyz, cfg.inspect_height_m, geom, mount);
-  auto insp_q = solve_ik_4dof(
-      insp_xyz, geom, cfg.tip_pitch_rad, eff_pitch_search, 2.5, true, ref_joints);
+  auto insp_q = solve_ik_3dof(insp_xyz, geom, true, ref_joints);
   if (insp_q.has_value()) {
     plan.inspect_xyz = insp_xyz;
     plan.inspect_joints = *insp_q;
@@ -630,13 +623,13 @@ inline std::optional<GraspPlan> build_grasp_plan(
   return plan;
 }
 
-inline Joint4 interpolate_trajectory(
+inline Joint3 interpolate_trajectory(
   const std::vector<double> & times_s,
-  const std::vector<Joint4> & positions,
+  const std::vector<Joint3> & positions,
   double query_t) noexcept
 {
   if (times_s.empty() || positions.empty()) {
-    return Joint4{};
+    return Joint3{};
   }
   if (query_t <= times_s.front() || times_s.size() == 1) {
     return positions.front();
@@ -653,28 +646,27 @@ inline Joint4 interpolate_trajectory(
   const size_t lo = hi - 1;
   const double span = times_s[hi] - times_s[lo];
   const double alpha = (span <= 1e-9) ? 0.0 : (query_t - times_s[lo]) / span;
-  const Joint4 & p0 = positions[lo];
-  const Joint4 & p1 = positions[hi];
-  return Joint4{
+  const Joint3 & p0 = positions[lo];
+  const Joint3 & p1 = positions[hi];
+  return Joint3{
     p0[0] + alpha * (p1[0] - p0[0]),
     p0[1] + alpha * (p1[1] - p0[1]),
     p0[2] + alpha * (p1[2] - p0[2]),
-    p0[3] + alpha * (p1[3] - p0[3]),
   };
 }
 
 // C1-continuous cubic Hermite interpolation using both waypoint positions and velocities.
-inline Joint4 interpolate_trajectory_hermite(
+inline Joint3 interpolate_trajectory_hermite(
   const std::vector<double> & times_s,
-  const std::vector<Joint4> & positions,
-  const std::vector<Joint4> & velocities,
+  const std::vector<Joint3> & positions,
+  const std::vector<Joint3> & velocities,
   double query_t) noexcept
 {
   if (velocities.size() != positions.size()) {
     return interpolate_trajectory(times_s, positions, query_t);
   }
   if (times_s.empty() || positions.empty()) {
-    return Joint4{};
+    return Joint3{};
   }
   if (query_t <= times_s.front() || times_s.size() == 1) {
     return positions.front();
@@ -701,15 +693,14 @@ inline Joint4 interpolate_trajectory_hermite(
   const double h01 = -2.0 * u3 + 3.0 * u2;
   const double h11 = (u3 - u2) * dt;
 
-  const Joint4 & p0 = positions[lo];
-  const Joint4 & p1 = positions[hi];
-  const Joint4 & v0 = velocities[lo];
-  const Joint4 & v1 = velocities[hi];
-  return Joint4{
+  const Joint3 & p0 = positions[lo];
+  const Joint3 & p1 = positions[hi];
+  const Joint3 & v0 = velocities[lo];
+  const Joint3 & v1 = velocities[hi];
+  return Joint3{
     h00 * p0[0] + h10 * v0[0] + h01 * p1[0] + h11 * v1[0],
     h00 * p0[1] + h10 * v0[1] + h01 * p1[1] + h11 * v1[1],
     h00 * p0[2] + h10 * v0[2] + h01 * p1[2] + h11 * v1[2],
-    h00 * p0[3] + h10 * v0[3] + h01 * p1[3] + h11 * v1[3],
   };
 }
 

@@ -70,10 +70,10 @@ TEST(Frames, SteeringClampsToFirmwareRange) {
 
 TEST(Frames, ArmAndGripperLayout) {
   msb::ArmArray arm{};
-  arm = {0, 900, 1800, 2500};
+  arm = {0, 900, 2500};
   uint8_t buf[proto::kMaxFrameSize];
   const auto arm_n = msb::EncodeArm(buf, sizeof(buf), arm);
-  EXPECT_EQ(arm_n, 11u);
+  EXPECT_EQ(arm_n, 9u);
   EXPECT_EQ(buf[1], static_cast<uint8_t>(proto::kCmdArmAngle));
 
   const auto gripper_n = msb::EncodeGripper(buf, sizeof(buf), proto::kGripperOpen);
@@ -85,14 +85,14 @@ TEST(Frames, ArmAndGripperLayout) {
 }
 
 TEST(Frames, ArmClampsToJointRange) {
-  msb::ArmArray arm{0, 900, 1800, 2500};
+  msb::ArmArray arm{0, 900, 2500};
   uint8_t buf[proto::kMaxFrameSize];
   msb::EncodeArm(buf, sizeof(buf), arm);
   msb::StreamFrameParser parser;
   std::vector<proto::Frame> out;
-  parser.Feed(buf, 11, &out);
+  parser.Feed(buf, 9, &out);
   ASSERT_EQ(out.size(), 1u);
-  EXPECT_EQ(ReadChannels(out[0], 4), (std::vector<int16_t>{0, 900, 1800, 1800}));
+  EXPECT_EQ(ReadChannels(out[0], 3), (std::vector<int16_t>{0, 900, 1800}));
 }
 
 TEST(StreamParser, RestoresFramesSplitByteByByte) {

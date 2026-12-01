@@ -1,4 +1,4 @@
-// High-speed C++17 Gazebo Harmonic bridge for 4-DOF arm + strict 3D grasp verification.
+// High-speed C++17 Gazebo Harmonic bridge for 3-DOF arm + strict 3D grasp verification.
 // Uses C1 cubic Hermite trajectory playback and sub-millimeter + wrist-pitch settling gates.
 
 #include <algorithm>
@@ -27,7 +27,7 @@
 #include "std_msgs/msg/string.hpp"
 #include "tf2_msgs/msg/tf_message.hpp"
 
-#include "umeonigiri_moveit_config/arm_ik_4dof.hpp"
+#include "umeonigiri_moveit_config/arm_ik_3dof.hpp"
 #include "umeonigiri_moveit_config/grasp_core.hpp"
 
 namespace
@@ -38,15 +38,14 @@ using GripperCommand = control_msgs::action::GripperCommand;
 using GoalHandleArm = rclcpp_action::ServerGoalHandle<FollowJointTrajectory>;
 using GoalHandleGrip = rclcpp_action::ServerGoalHandle<GripperCommand>;
 
-constexpr std::array<const char *, 4> kArmJoints = {
-  "virtual_joint1", "virtual_joint2", "virtual_joint3", "virtual_joint4"};
+constexpr std::array<const char *, 3> kArmJoints = {
+  "virtual_joint1", "virtual_joint2", "virtual_joint3"};
 constexpr std::array<const char *, 2> kGripperJoints = {
   "virtual_gripper_joint", "virtual_gripper_right_joint"};
-constexpr std::array<const char *, 6> kAllJoints = {
+constexpr std::array<const char *, 5> kAllJoints = {
   "virtual_joint1",
   "virtual_joint2",
   "virtual_joint3",
-  "virtual_joint4",
   "virtual_gripper_joint",
   "virtual_gripper_right_joint"};
 
@@ -72,9 +71,8 @@ public:
     grasp_xy_tol_ = this->declare_parameter<double>("grasp_xy_tolerance_m", 0.042);
     grasp_z_tol_ = this->declare_parameter<double>("grasp_z_tolerance_m", 0.055);
     arm_geom_.z0 = this->declare_parameter<double>("arm_z0_m", 0.13);
-    arm_geom_.l1 = this->declare_parameter<double>("arm_l1_m", 0.20);
-    arm_geom_.l2 = this->declare_parameter<double>("arm_l2_m", 0.18);
-    arm_geom_.l3 = this->declare_parameter<double>("arm_l3_m", 0.09);
+    arm_geom_.l1 = this->declare_parameter<double>("arm_l1_m", 0.28);
+    arm_geom_.l2 = this->declare_parameter<double>("arm_l2_m", 0.12);
     mobile_odom_topic_ = this->declare_parameter<std::string>("mobile_base_odom_topic", "");
     const auto mount_vec = this->declare_parameter<std::vector<double>>(
         "arm_mount_xyz", std::vector<double>{0.0, 0.0, 0.0});
@@ -281,9 +279,9 @@ private:
 
   void publish_loop()
   {
-    std::array<double, 6> cmds{};
-    std::array<double, 6> positions{};
-    std::array<double, 6> velocities{};
+    std::array<double, 5> cmds{};
+    std::array<double, 5> positions{};
+    std::array<double, 5> velocities{};
     {
       std::lock_guard<std::mutex> lk(mtx_);
       const auto & pos_src = gz_received_ ? gz_pos_ : cmd_pos_;
@@ -321,9 +319,9 @@ private:
       return;
     }
 
-    std::array<int, 4> idx_map = {-1, -1, -1, -1};
+    std::array<int, 3> idx_map = {-1, -1, -1};
     for (size_t i = 0; i < traj.joint_names.size(); ++i) {
-      for (size_t j = 0; j < 4; ++j) {
+      for (size_t j = 0; j < 3; ++j) {
         if (traj.joint_names[i] == kArmJoints[j]) {
           idx_map[j] = static_cast<int>(i);
         }
@@ -339,8 +337,8 @@ private:
     }
 
     std::vector<double> times_s;
-    std::vector<umeonigiri_grasp::Joint4> positions;
-    std::vector<umeonigiri_grasp::Joint4> velocities;
+    std::vector<umeonigiri_grasp::Joint3> positions;
+    std::vector<umeonigiri_grasp::Joint3> velocities;
     times_s.reserve(traj.points.size());
     positions.reserve(traj.points.size());
     velocities.reserve(traj.points.size());
@@ -350,16 +348,16 @@ private:
       times_s.push_back(
           static_cast<double>(pt.time_from_start.sec) +
           static_cast<double>(pt.time_from_start.nanosec) * 1e-9);
-      umeonigiri_grasp::Joint4 q{};
-      for (size_t j = 0; j < 4; ++j) {
+      umeonigiri_grasp::Joint3 q{};
+      for (size_t j = 0; j < 3; ++j) {
         q[j] = pt.positions[static_cast<size_t>(idx_map[j])];
       }
       positions.push_back(q);
 
       if (has_all_vel) {
-        umeonigiri_grasp::Joint4 v{};
+        umeonigiri_grasp::Joint3 v{};
         bool ok = true;
-        for (size_t j = 0; j < 4; ++j) {
+        for (size_t j = 0; j < 3; ++j) {
           const size_t idx = static_cast<size_t>(idx_map[j]);
           if (idx >= pt.velocities.size()) {
             ok = false;
@@ -404,7 +402,7 @@ private:
         umeonigiri_grasp::interpolate_trajectory(times_s, positions, t_query);
       {
         std::lock_guard<std::mutex> lk(mtx_);
-        for (size_t j = 0; j < 4; ++j) {
+        for (size_t j = 0; j < 3; ++j) {
           cmd_pos_[kArmJoints[j]] = sample[j];
         }
       }
@@ -417,7 +415,7 @@ private:
     // Flush exact final target immediately so settling never waits on throttle/keepalive.
     {
       std::lock_guard<std::mutex> clk(cmd_pub_mtx_);
-      for (size_t j = 0; j < 4; ++j) {
+      for (size_t j = 0; j < 3; ++j) {
         publish_cmd_if_needed(j, positions.back()[j], true);
       }
     }
@@ -438,23 +436,23 @@ private:
 
     const double settle_deadline = now_sec() + settle_timeout_sec_;
     const auto final_target = positions.back();
-    const auto target_fk = umeonigiri_grasp::forward_kinematics_4dof(final_target, arm_geom_);
+    const auto target_fk = umeonigiri_grasp::forward_kinematics_3dof(final_target, arm_geom_);
     const double target_pitch = umeonigiri_grasp::wrist_pitch_rad(final_target);
 
     bool converged = false;
-    umeonigiri_grasp::Joint4 last_errs{};
+    umeonigiri_grasp::Joint3 last_errs{};
     while (rclcpp::ok() && now_sec() < settle_deadline) {
-      umeonigiri_grasp::Joint4 cur_q{};
+      umeonigiri_grasp::Joint3 cur_q{};
       double max_vel = 0.0;
       {
         std::lock_guard<std::mutex> lk(mtx_);
-        for (size_t j = 0; j < 4; ++j) {
+        for (size_t j = 0; j < 3; ++j) {
           cur_q[j] = gz_pos_[kArmJoints[j]];
           max_vel = std::max(max_vel, std::abs(gz_vel_[kArmJoints[j]]));
         }
       }
       double max_err = 0.0;
-      for (size_t j = 0; j < 4; ++j) {
+      for (size_t j = 0; j < 3; ++j) {
         last_errs[j] = cur_q[j] - final_target[j];
         max_err = std::max(max_err, std::abs(last_errs[j]));
       }
@@ -465,7 +463,7 @@ private:
         break;
       }
       if (max_err < 0.008 && pitch_err < settle_pitch_tol_rad_ && max_vel < 0.02) {
-        const auto cur_fk = umeonigiri_grasp::forward_kinematics_4dof(cur_q, arm_geom_);
+        const auto cur_fk = umeonigiri_grasp::forward_kinematics_3dof(cur_q, arm_geom_);
         const double tcp_err = std::sqrt(
           (cur_fk.x - target_fk.x) * (cur_fk.x - target_fk.x) +
           (cur_fk.y - target_fk.y) * (cur_fk.y - target_fk.y) +
@@ -485,11 +483,10 @@ private:
     if (!converged) {
       RCLCPP_ERROR(
           this->get_logger(),
-          "Gazebo joints did not converge (j1=%+.4f, j2=%+.4f, j3=%+.4f, j4=%+.4f rad); aborting.",
+          "Gazebo joints did not converge (j1=%+.4f, j2=%+.4f, j3=%+.4f rad); aborting.",
           last_errs[0],
           last_errs[1],
-          last_errs[2],
-          last_errs[3]);
+          last_errs[2]);
       result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
       gh->abort(result);
       return;
@@ -511,8 +508,8 @@ private:
     }
     {
       std::lock_guard<std::mutex> clk(cmd_pub_mtx_);
+      publish_cmd_if_needed(3, target, true);
       publish_cmd_if_needed(4, target, true);
-      publish_cmd_if_needed(5, target, true);
     }
 
     const double wait_end = now_sec() + gripper_settle_sec_;
@@ -521,13 +518,13 @@ private:
     }
 
     if (target <= gripper_close_threshold_) {
-      umeonigiri_grasp::Joint4 joints{};
+      umeonigiri_grasp::Joint3 joints{};
       std::unordered_map<std::string, umeonigiri_grasp::Vec3> poses;
       double bx = 0.0, by = 0.0, bz = 0.0, byaw = 0.0;
       {
         std::lock_guard<std::mutex> lk(mtx_);
         const auto & src = gz_received_ ? gz_pos_ : cmd_pos_;
-        for (size_t j = 0; j < 4; ++j) {
+        for (size_t j = 0; j < 3; ++j) {
           joints[j] = src.at(kArmJoints[j]);
         }
         poses = model_poses_;
@@ -537,7 +534,7 @@ private:
         byaw = base_yaw_;
       }
 
-      const auto fk = umeonigiri_grasp::forward_kinematics_4dof(joints, arm_geom_);
+      const auto fk = umeonigiri_grasp::forward_kinematics_3dof(joints, arm_geom_);
       // Transform TCP from virtual_arm_base_link into Gazebo world frame when mounted on a mobile base.
       const double local_x = arm_mount_xyz_[0] + fk.x;
       const double local_y = arm_mount_xyz_[1] + fk.y;
@@ -639,9 +636,9 @@ private:
   double rate_hz_ = 100.0;
   double cmd_rate_hz_ = 50.0;
   double cmd_keepalive_sec_ = 0.5;
-  std::array<double, 6> last_pub_cmd_{};
-  std::array<std::chrono::steady_clock::time_point, 6> last_pub_wall_{};
-  std::array<bool, 6> cmd_pub_init_{false, false, false, false, false, false};
+  std::array<double, 5> last_pub_cmd_{};
+  std::array<std::chrono::steady_clock::time_point, 5> last_pub_wall_{};
+  std::array<bool, 5> cmd_pub_init_{false, false, false, false, false};
   std::vector<std::string> graspable_models_;
   double gripper_close_threshold_ = 0.015;
   double settle_timeout_sec_ = 1.5;

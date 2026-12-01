@@ -56,7 +56,7 @@ hal/bus_protocol ← Arduino-independent (testable with pio test -e native)
 | `main.cpp` | `setup`/`loop` and wiring only | ~50 lines; no business logic |
 | `command_dispatch` | RX FSM (header → type → payload → checksum) and dispatch to mechanisms | Holds chassis and arm as member instances |
 | `base_chassis` | Drive base (6 motors + steering) | No static instances |
-| `arm` | 4-DOF arm + gripper | Same as above |
+| `arm` | 3-DOF arm (yaw, shoulder, wrist) + gripper | Same as above |
 | `feedback` | Periodic `FB_STATE` transmission | Interval defined by `config::kFeedbackIntervalMs` |
 | `hal/ledc_pwm` | LEDC wrapper (supports both arduino-esp32 2.x and 3.x) | Isolates API differences here |
 | `hal/pwm_servo` | PWM servo (50 Hz LEDC) | DS 150kg, etc. |
@@ -116,7 +116,7 @@ hal/bus_protocol ← Arduino-independent (testable with pio test -e native)
 | Rocker / bogie axes | DS servo 150kg | 4 | PWM (user-confirmed) |
 | Steering | STS3215 12V | 4 | Bus |
 | Arm shoulder | DS servo 150kg (`rds51150`) | 1 | PWM (user-confirmed) |
-| Arm shoulder (azimuth) / distal (elbow, wrist) / gripper 1 & 2 | STS3215 12V | 1 + 2 + 2 | Bus |
+| Arm azimuth / wrist / gripper 1 & 2 | STS3215 12V | 1 + 1 + 2 | Bus |
 
 > The current protocol uses `steering 6ch` / `arm 4ch` / `gripper 1ch`, which mismatches the BOM. Axis counts are derived from constants in `meister_config.h` (R7).
 

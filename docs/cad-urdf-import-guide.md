@@ -16,7 +16,7 @@ The remaining 117 `.SLDPRT` and 11 `.SLDASM` files (including `A0000_2026マイ�
 1. **In SOLIDWORKS (Windows)**, open `A0000_2026マイスター_全体.SLDASM` (chassis) and `A0001_2026マイスター_アーム.SLDASM` (arm).
 2. Export either:
    - **Option A (Recommended)**: Use the `sw_urdf_exporter` add-in (`File -> Export as URDF`) to generate `.urdf` + binary `.stl` meshes per moving link.
-   - **Option B**: Export each rigid link sub-assembly (`base_link`, `shoulder`, `upper_arm`, `forearm`, `wrist`, `finger_left`, `finger_right`) via `File -> Save As -> STEP AP214 (*.step)` or `STL (*.stl)` (Binary, millimeters).
+   - **Option B**: Export each rigid link sub-assembly (`base_link`, `shoulder`, `upper_arm`, `wrist`, `finger_left`, `finger_right`) via `File -> Save As -> STEP AP214 (*.step)` or `STL (*.stl)` (Binary, millimeters).
 3. Drop the exported `.stl` files into `ros/src/umeonigiri_description/meshes/` (installed automatically by `CMakeLists.txt`).
 
 ## URDF / MoveIt Swap Contract
@@ -24,14 +24,13 @@ The remaining 117 `.SLDPRT` and 11 `.SLDASM` files (including `A0000_2026マイ�
 Keep the following link and joint names unchanged when substituting mechanical meshes so MoveIt 2, `auto_grasp_node`, and `arm_gazebo_bridge` continue working without code changes:
 
 - **Chassis**: `base_footprint` -> `base_link` -> `lidar_link` (`lidar_joint`)
-- **4-DOF Arm**:
+- **3-DOF Arm (yaw, shoulder, wrist)**:
   - `virtual_arm_base_link` -> (`virtual_joint1`, Z-axis yaw) -> `virtual_arm_shoulder_link`
   - `virtual_arm_shoulder_link` -> (`virtual_joint2`, Y-axis pitch) -> `virtual_arm_upper_link`
-  - `virtual_arm_upper_link` -> (`virtual_joint3`, Y-axis pitch) -> `virtual_arm_forearm_link`
-  - `virtual_arm_forearm_link` -> (`virtual_joint4`, Y-axis pitch) -> `virtual_arm_wrist_link`
+  - `virtual_arm_upper_link` -> (`virtual_joint3`, Y-axis wrist pitch) -> `virtual_arm_wrist_link`
 - **Gripper & Eye-in-Hand Camera**:
   - `virtual_arm_wrist_link` -> (`virtual_gripper_joint`, prismatic) -> `virtual_arm_tcp_link`
   - `virtual_arm_wrist_link` -> (`virtual_gripper_right_joint`, mimic prismatic) -> `virtual_arm_right_finger_link`
   - `virtual_arm_wrist_link` -> (`virtual_arm_pinch_center_joint`, fixed) -> `virtual_arm_pinch_center_link`
   - `virtual_arm_wrist_link` -> (`virtual_arm_camera_joint`, fixed) -> `virtual_arm_camera_link`
-- After replacing arm link lengths (`z0`, `l1`, `l2`, `l3`) or camera mount (`camera_wrist_xyz`, `camera_wrist_rpy`), update the matching parameters in `ros/src/umeonigiri_moveit_config/config/auto_grasp_sim.yaml` and `auto_grasp_real.yaml`.
+- After replacing arm link lengths (`z0`, `l1`, `l2`) or camera mount (`camera_wrist_xyz`, `camera_wrist_rpy`), update the matching parameters in `ros/src/umeonigiri_moveit_config/config/auto_grasp_sim.yaml` and `auto_grasp_real.yaml`.
