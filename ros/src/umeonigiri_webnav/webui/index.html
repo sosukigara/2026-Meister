@@ -174,12 +174,15 @@
         <span class="nav-message" id="nav-message" role="status">—</span>
       </div>
       <div class="panel-tools">
+        <button id="btn-coverage" class="btn btn-coverage" type="button"
+                title="床全体をカメラで1回以上通過する往復経路を自動生成して開始 (S)">全面探索</button>
+        <span class="rule" aria-hidden="true"></span>
         <button id="btn-add-home" class="btn btn-quiet" type="button"
                 title="原点 (0, 0) を目的地に追加">原点</button>
         <button id="btn-reverse" class="btn btn-quiet" type="button"
                 title="目的地の順番を逆転" disabled>逆順</button>
         <button id="btn-add-coord" class="btn btn-quiet" type="button"
-                title="座標から目的地を追加" aria-label="座標から目的地を追加">座標追加</button>
+                title="座標から目的地を追加" aria-label="座標から目的地を追加">座標</button>
         <span class="rule" aria-hidden="true"></span>
         <button id="btn-undo" class="btn btn-icon" type="button"
                 title="1つ戻す (Z)" aria-label="1つ戻す">
@@ -193,7 +196,7 @@
     </div>
 
     <ol class="waypoint-list" id="waypoint-list"></ol>
-    <p class="empty-note" id="waypoint-empty">地図をクリック、または「座標追加」「原点」から目的地を置けます（到達時に自動リセット）</p>
+    <p class="empty-note" id="waypoint-empty">地図をクリックして目的地を置くか、「全面探索」で床全体を巡回できます</p>
 
     <div class="route-foot">
       <div class="shortcut-note" aria-label="キーボード操作">
@@ -413,6 +416,7 @@
       <div><dt><kbd>Z</kbd></dt><dd>最後の目的地を取り消す</dd></div>
       <div><dt><kbd>C</kbd></dt><dd>目的地をすべて消去</dd></div>
       <div><dt><kbd>Enter</kbd></dt><dd>ルートを送信</dd></div>
+      <div><dt><kbd>S</kbd></dt><dd>全面探索（床全体の往復巡回）</dd></div>
       <div><dt><kbd>Esc</kbd></dt><dd>航行を緊急停止</dd></div>
       <div><dt><kbd>V</kbd></dt><dd>認識モニター ON / OFF</dd></div>
       <div><dt><kbd>R</kbd></dt><dd>ROSBAG 録画 開始 / 停止</dd></div>

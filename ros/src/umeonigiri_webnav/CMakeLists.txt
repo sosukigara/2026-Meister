@@ -35,6 +35,7 @@ pkg_check_modules(HTTPLIB REQUIRED IMPORTED_TARGET cpp-httplib)
 add_library(umeonigiri_webnav_core SHARED
   src/arm_routes.cpp
   src/arm_worker.cpp
+  src/coverage_planner.cpp
   src/http_app.cpp
   src/http_support.cpp
   src/map_cache.cpp
@@ -119,6 +120,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_rosbag_routes test/test_rosbag_routes.cpp)
   target_link_libraries(test_rosbag_routes umeonigiri_webnav_core)
+
+  ament_add_gtest(test_coverage_planner test/test_coverage_planner.cpp)
+  target_link_libraries(test_coverage_planner umeonigiri_webnav_core)
 endif()
 
 ament_export_include_directories(include)
