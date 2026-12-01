@@ -48,7 +48,7 @@ void VisionListener::ApplyEnabled() {
     const rclcpp::QoS image_qos = rclcpp::SensorDataQoS();
     image_sub_ = create_subscription<sensor_msgs::msg::Image>(
         kImageTopic, image_qos,
-        [this](sensor_msgs::msg::Image::ConstSharedPtr msg) { cache_.SetFrame(*msg); });
+        [this](sensor_msgs::msg::Image::ConstSharedPtr msg) { cache_.SetFrame(std::move(msg)); });
     const rclcpp::QoS detection_qos = rclcpp::SensorDataQoS();
     detections_sub_ = create_subscription<vision_msgs::msg::Detection2DArray>(
         kDetectionsTopic, detection_qos,
