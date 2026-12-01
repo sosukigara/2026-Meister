@@ -4,13 +4,14 @@
 
 void FocDrive::stop() {
   // Only start the 10 s open-loop cooldown if open loop was actually enabled,
-  // so calling stop() after diagnose() doesn't overwrite its 2 s cooldown.
+  // so calling stop() after diagnose()/probeCurrents() doesn't overwrite their 2 s cooldown.
   const bool was_openloop = motor_.enabled && openLoopActive();
   motor_.disable();
   resetVelocityPid();
   if (was_openloop) openloop_cool_until_ = millis() + foc_cfg::kOpenLoopCooldownMs;
   target_ = 0.0f;
   current_over_ = false;
+  current_sat_ = false;
   cs_suspect_ = false;
   phase_current_max_ = 0.0f;
   motor_.voltage_limit = foc_cfg::kVoltageLimitVolts;
@@ -37,14 +38,22 @@ float FocDrive::readPhaseCurrentMax() {
 }
 
 bool FocDrive::checkOverCurrent(uint32_t now, float trip_amps, uint32_t trip_ms) {
-  if (phase_current_max_ >= foc_cfg::kCurrentSenseFullScaleAmps * 0.98f) {
-    const float seen = phase_current_max_;
-    emergencyStop();
-    printPrefix();
-    Serial.print(F("OC_SAT current sense at full scale, I="));
-    Serial.print(seen, 2);
-    Serial.println(F(" A"));
-    return false;
+  // Debounce ADC full-scale saturation because switching transients can rail both shunts briefly.
+  if (phase_current_max_ >= foc_cfg::kAdcSatTripAmps) {
+    if (!current_sat_) {
+      current_sat_ = true;
+      current_sat_since_ms_ = now;
+    } else if (foc::timeoutElapsed(now, current_sat_since_ms_, foc_cfg::kAdcSatTripMs)) {
+      const float seen = phase_current_max_;
+      emergencyStop();
+      printPrefix();
+      Serial.print(F("OC_SAT current sense at full scale, I="));
+      Serial.print(seen, 2);
+      Serial.println(F(" A"));
+      return false;
+    }
+  } else {
+    current_sat_ = false;
   }
   if (phase_current_max_ > trip_amps) {
     if (!current_over_) {

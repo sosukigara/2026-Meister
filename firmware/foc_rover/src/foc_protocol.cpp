@@ -27,6 +27,7 @@ Command verbOf(char c) {
     case 'A': return Command::kAngle;
     case 'O': return Command::kOpenLoop;
     case 'D': return Command::kDiagnose;
+    case 'I': return Command::kProbeCurrent;
     case 'P': return Command::kSetPolePairs;
     case 'V': return Command::kSetOpenLoopVoltage;
     case 'M': return Command::kSelectChannel;
