@@ -10,10 +10,10 @@
 
   <!-- Procedural LD-D500 LiDAR turret + mast (avoids missing external STL mesh warnings) -->
   <link name="lidar_link">
-    <!-- Aluminum mast down to chassis top shroud (z = -0.20..0.0) -->
+    <!-- Aluminum mast down to chassis top shroud (z = -0.34..0.0) -->
     <visual name="mast">
-      <origin xyz="0 0 -0.115" rpy="0 0 0"/>
-      <geometry><cylinder radius="0.014" length="0.185"/></geometry>
+      <origin xyz="0 0 -0.185" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.014" length="0.325"/></geometry>
       <material name="lidar_silver"><color rgba="0.68 0.72 0.78 1"/></material>
     </visual>
     <visual name="mast_collar">
@@ -43,14 +43,14 @@
     </collision>
   </link>
 
-  <!-- lidar は base_link の天面 (half-height 0.1) から十分上に離す。
-       すぐ上 (0.15) に置くと水平レイが箱の角を捉えて 0.17m の擬似障害物になり、
-       global_costmap の inflation がロボット自身の開始セルを埋めて
-       "Start occupied" になる。 -->
+  <!-- lidar は base_link 天面 (z=0.1) および前部アーム (look_floor 時肘が z_base≈0.31) より
+       十分上に離す。z=0.30 のままだと水平レイがアーム肘 (x≈0.19m) を捉え、
+       global_costmap の inflation (robot_radius=0.35m) が開始セルを埋めて
+       "Start occupied" (Goal failed) になる。 -->
   <joint name="lidar_joint" type="fixed">
     <parent link="base_link"/>
     <child link="lidar_link"/>
-    <origin xyz="0 0 0.30" rpy="0 0 0"/>
+    <origin xyz="0 0 0.44" rpy="0 0 0"/>
   </joint>
 
   <gazebo reference="lidar_link">
@@ -68,7 +68,7 @@
           </horizontal>
         </scan>
         <range>
-          <min>0.08</min>
+          <min>0.36</min>
           <max>10.0</max>
           <resolution>0.01</resolution>
         </range>
