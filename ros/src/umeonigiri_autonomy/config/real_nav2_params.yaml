@@ -61,8 +61,8 @@ bt_navigator:
 controller_server:
   ros__parameters:
     use_sim_time: false
-    # 20 Hz MPPI aligned with model_dt=0.05 s for low-latency path tracking
-    controller_frequency: 20.0
+    # 25 Hz ExactPathTracker unified with Gazebo (mapping_nav_params.yaml).
+    controller_frequency: 25.0
     min_x_velocity_threshold: 0.005
     min_y_velocity_threshold: 0.05
     min_theta_velocity_threshold: 0.005
@@ -83,137 +83,43 @@ controller_server:
       xy_goal_tolerance: 0.06
       yaw_goal_tolerance: 0.08
 
-    # Ackermann MPPI tuned for tight tracking within RK3588 CPU budget.
+    # Unified custom C++17 tracker with real 6W 4WS velocity/accel limits (no in-place spin).
     FollowPath:
-      plugin: "nav2_mppi_controller::MPPIController"
-      time_steps: 40
-      model_dt: 0.05
-      batch_size: 800
-      iteration_count: 1
-      prune_distance: 1.5
+      plugin: "umeonigiri_autonomy::ExactPathTracker"
+      max_linear_vel: 0.25
+      min_linear_vel: 0.06
+      max_angular_vel: 0.60
+      max_linear_accel: 0.40
+      max_linear_decel: 0.60
+      max_angular_accel: 0.80
+      max_lateral_accel: 0.15
+      k_y: 12.0
+      k_theta: 4.5
+      curvature_lookahead_m: 0.0
+      # > pi disables in-place spin because 6W 4WS cannot turn in place.
+      start_rotate_enter_rad: 3.20
+      start_rotate_exit_rad: 0.25
+      start_rotate_vel: 0.40
+      goal_xy_tolerance: 0.06
       transform_tolerance: 0.15
-      temperature: 0.25
-      gamma: 0.015
-      motion_model: "Ackermann"
-      visualize: false
-      vx_std: 0.07
-      vy_std: 0.0
-      wz_std: 0.22
-      vx_max: 0.25
-      vx_min: -0.15
-      vy_max: 0.0
-      wz_max: 0.60
-      ax_max: 0.40
-      ax_min: -0.60
-      az_max: 0.80
-      AckermannConstraints:
-        # [m] min 4WS turning radius (TODO(calibrate): match meister_robot.yaml)
-        min_turning_r: 0.60
-
-      critics:
-        [
-          "ConstraintCritic",
-          "ObstaclesCritic",
-          "GoalCritic",
-          "GoalAngleCritic",
-          "PreferForwardCritic",
-          "TwirlingCritic",
-          "PathAlignCritic",
-          "PathFollowCritic",
-          "PathAngleCritic",
-        ]
-
-      ConstraintCritic:
-        enabled: true
-        cost_power: 1
-        cost_weight: 4.0
-      ObstaclesCritic:
-        enabled: true
-        cost_power: 1
-        consider_footprint: true
-        repulsion_weight: 2.0
-        critical_weight: 25.0
-        collision_cost: 10000.0
-        collision_margin_distance: 0.12
-        near_goal_distance: 0.4
-      GoalCritic:
-        enabled: true
-        cost_power: 1
-        cost_weight: 6.0
-        threshold_to_consider: 1.0
-      GoalAngleCritic:
-        enabled: true
-        cost_power: 1
-        cost_weight: 4.0
-        threshold_to_consider: 0.4
-      PreferForwardCritic:
-        enabled: true
-        cost_power: 1
-        cost_weight: 3.0
-        threshold_to_consider: 0.5
-      TwirlingCritic:
-        enabled: true
-        cost_power: 1
-        cost_weight: 8.0
-      PathAlignCritic:
-        enabled: true
-        cost_power: 1
-        cost_weight: 16.0
-        max_path_occupancy_ratio: 0.05
-        trajectory_point_step: 2
-        threshold_to_consider: 0.4
-        offset_from_furthest: 16
-        use_path_orientations: true
-      PathFollowCritic:
-        enabled: true
-        cost_power: 1
-        cost_weight: 6.0
-        offset_from_furthest: 5
-        threshold_to_consider: 1.0
-      PathAngleCritic:
-        enabled: true
-        cost_power: 1
-        cost_weight: 2.5
-        offset_from_furthest: 4
-        threshold_to_consider: 0.4
-        max_angle_to_furthest: 1.0
-        mode: 2
+      collision_check_time_s: 0.65
 
 planner_server:
   ros__parameters:
     use_sim_time: false
-    expected_planner_frequency: 2.0
+    expected_planner_frequency: 5.0
     planner_plugins: ["GridBased"]
-    # Reeds-Shepp Hybrid-A* with enlarged heuristic LUT and higher analytic expansion ratio
+    # Unified custom C++17 SWAR JPS + G2 quintic fillet planner (matches mapping_nav_params.yaml).
     GridBased:
-      plugin: "nav2_smac_planner::SmacPlannerHybrid"
-      downsample_costmap: false
-      downsampling_factor: 1
-      tolerance: 0.15
+      plugin: "umeonigiri_autonomy::ShortestSmoothPlanner"
       allow_unknown: true
-      max_iterations: 200000
-      max_on_approach_iterations: 1000
-      max_planning_time: 1.5
-      motion_model_for_search: "REEDS_SHEPP"
-      angle_quantization_bins: 72
-      analytic_expansion_ratio: 4.5
-      analytic_expansion_max_length: 3.0
-      minimum_turning_radius: 0.60
-      reverse_penalty: 2.0
-      change_penalty: 0.15
-      non_straight_penalty: 1.2
-      cost_penalty: 2.5
-      retrospective_penalty: 0.015
-      lookup_table_size: 20.0
-      cache_obstacle_heuristic: true
-      smooth_path: true
-      smoother:
-        max_iterations: 500
-        w_smooth: 0.35
-        w_data: 0.20
-        tolerance: 1.0e-7
-        do_refinement: true
-        refinement_num: 2
+      cost_weight: 0.35
+      safety_cost: 180
+      goal_tolerance_m: 0.15
+      sample_spacing_m: 0.05
+      smooth_iterations: 160
+      smooth_weight: 0.45
+      data_weight: 0.015
 
 behavior_server:
   ros__parameters:
@@ -241,7 +147,8 @@ velocity_smoother:
   ros__parameters:
     use_sim_time: false
     smoothing_frequency: 40.0
-    scale_velocities: false
+    # Preserve turning curvature (v/omega) during acceleration and braking.
+    scale_velocities: true
     feedback: "CLOSED_LOOP"
     max_velocity: [0.25, 0.0, 0.60]
     min_velocity: [-0.15, 0.0, -0.60]
