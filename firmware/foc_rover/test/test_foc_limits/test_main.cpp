@@ -7,6 +7,8 @@
 namespace {
 
 void test_current_limit_validation() {
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 1.0f, foc::kCurrentLimitDefault);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 5.0f, foc::kCurrentLimitMax);
   TEST_ASSERT_FALSE(foc::validCurrentLimit(0.0f));
   TEST_ASSERT_FALSE(foc::validCurrentLimit(-1.0f));
   TEST_ASSERT_FALSE(foc::validCurrentLimit(foc::kCurrentLimitMin - 0.01f));
@@ -39,11 +41,14 @@ void test_open_loop_voltage_clamp() {
 }
 
 void test_speed_clamp() {
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 14.0f, foc::kClosedLoopMaxRps);
   constexpr float limit = foc::kOpenLoopMaxRps;
   TEST_ASSERT_FLOAT_WITHIN(1e-6f, limit, foc::clampSpeedRps(1e9f, limit));
   TEST_ASSERT_FLOAT_WITHIN(1e-6f, -limit, foc::clampSpeedRps(-1e9f, limit));
   TEST_ASSERT_FLOAT_WITHIN(1e-6f, 2.0f, foc::clampSpeedRps(2.0f, limit));
   TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, foc::clampSpeedRps(NAN, limit));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, foc::kClosedLoopMaxRps,
+                           foc::clampSpeedRps(20.0f, foc::kClosedLoopMaxRps));
 }
 
 void test_angle_clamp() {
