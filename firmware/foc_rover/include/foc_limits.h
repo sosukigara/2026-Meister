@@ -8,18 +8,27 @@ namespace foc {
 
 constexpr float kCurrentLimitDefault = 1.0f;
 constexpr float kCurrentLimitMin = 0.1f;
-constexpr float kCurrentLimitMax = 5.0f;  // 83% of 6 A/ch board rating; ADC full scale is 6.6 A
+// Hard 33% safety margin below the 6 A/ch MOSFET burnout threshold.
+constexpr float kCurrentLimitMax = 4.0f;
 
 constexpr float kAlignVoltageMin = 0.10f;
-constexpr float kAlignVoltageMax = 0.60f;
+constexpr float kAlignVoltageMax = 0.50f;
 
 constexpr float kOpenLoopVoltageMin = 0.10f;
-constexpr float kOpenLoopVoltageMax = 0.60f;
-constexpr float kOpenLoopVoltageWarn = 0.45f;
+// 0.50 V / 0.14 ohm ~ 3.57 A max; keeps open-loop well below 6 A burnout.
+constexpr float kOpenLoopVoltageMax = 0.50f;
+constexpr float kOpenLoopVoltageWarn = 0.40f;
 
 constexpr float kOpenLoopMaxRps = 5.0f;
-constexpr float kClosedLoopMaxRps = 14.0f;  // ~13.8 rps no-load plateau on 12 V rail (LA8308 KV90)
+// Leaves back-EMF headroom below the ~13.8 rps 12 V plateau to prevent saturation desync.
+constexpr float kClosedLoopMaxRps = 12.0f;
 constexpr float kMaxAngleRad = 100.0f;
+
+// Speed-aware Vq ceiling for LA8308 KV90 (~0.67 V/rps back-EMF, 0.14 ohm) on 12 V rail:
+// bounds standstill fault current while preserving headroom for back-EMF + IR drop at speed.
+constexpr float kSafeVoltageBaseV = 2.2f;
+constexpr float kSafeVoltagePerRpsV = 0.75f;
+constexpr float kSafeVoltageMaxV = 10.5f;
 
 constexpr int kMinPolePairs = 1;
 constexpr int kMaxPolePairs = 50;
@@ -47,6 +56,13 @@ inline float clampSpeedRps(float rps, float limit) {
 }
 
 inline float clampAngleRad(float rad) { return clampSpeedRps(rad, kMaxAngleRad); }
+
+inline float safeVoltageLimit(float vel_rps) {
+  if (!std::isfinite(vel_rps)) return kSafeVoltageBaseV;
+  const float speed = vel_rps >= 0.0f ? vel_rps : -vel_rps;
+  const float v = kSafeVoltageBaseV + speed * kSafeVoltagePerRpsV;
+  return v > kSafeVoltageMaxV ? kSafeVoltageMaxV : v;
+}
 
 constexpr bool validPolePairs(int pairs) {
   return pairs >= kMinPolePairs && pairs <= kMaxPolePairs;

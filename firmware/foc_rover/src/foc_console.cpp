@@ -21,25 +21,49 @@ void FocConsole::begin() {
   Serial.println(board_.vinVolts(), 2);
   Serial.println(F("#CH 0 (M command selects the channel; M0 = left, M1 = right)"));
   Serial.println(F("#Gate: S stops BOTH channels and clears a fault. No holding brake."));
-  Serial.println(F("#SAFE P=20 (40 magnets); L<=5A (def 1.0A) Z<=0.60V V<=0.60V O<=5rps W<=14rps"));
-  Serial.println(F("#SAFE Dual-channel M0+M1 enabled; shared GPIO12 drops both on stop/fault."));
+  Serial.println(F("#SAFE P=20; L<=4A (def 1.0A) OC=5.0A/50ms HARD=5.6A/5ms TOT=8A/100ms W<=12rps"));
+  Serial.println(F("#SAFE Dual-channel M0+M1 enabled; SVPWM + non-blocking UART + Id desync guard."));
   Serial.println(F("#SAFE C is required for closed loop; S clears a fault."));
   Serial.println(F("#SF lines are SimpleFOC diagnostics; all other '#' lines are one-shot."));
   Serial.println(foc::kCsvHeader);
   guard_.begin();
 }
 
-void FocConsole::poll() {
-  if (Serial.available() > 0) {
-    const String line = Serial.readStringUntil('\n');
-    dispatch(foc::classify(line.c_str()));
+void FocConsole::pollSerialRx() {
+  // Non-blocking byte-by-byte parser: never stalls loopFOC() waiting for '\n'.
+  while (Serial.available() > 0) {
+    const int c = Serial.read();
+    if (c < 0) break;
+    if (c == '\r') continue;
+    if (c == '\n') {
+      if (rx_overflow_) {
+        rx_len_ = 0;
+        rx_overflow_ = false;
+        Serial.println(F("#ERR line too long"));
+        continue;
+      }
+      rx_buf_[rx_len_] = '\0';
+      rx_len_ = 0;
+      dispatch(foc::classify(rx_buf_));
+      return;  // handle at most one command per loop() to keep FOC latency bounded
+    }
+    if (rx_len_ + 1 < kRxBufCap) {
+      rx_buf_[rx_len_++] = static_cast<char>(c);
+    } else {
+      rx_overflow_ = true;
+    }
   }
+}
+
+void FocConsole::poll() {
+  pollSerialRx();
   serviceTelemetry();
 }
 
 void FocConsole::stopBoth(bool clear_fault) {
   // Disarm before blocking calibration/initFOC so the guard doesn't drop ENABLE mid-align.
   guard_.disarm();
+  total_over_ = false;
   if (clear_fault) {
     drive0_.clearFault();
     drive1_.clearFault();
@@ -172,27 +196,25 @@ void FocConsole::dispatch(const foc::Request& req) {
 
 void FocConsole::printHelp() {
   Serial.println(F("#HELP M <0|1>   select channel (0 = M0/left, 1 = M1/right)"));
-  Serial.println(F("#HELP C         recalibrate selected channel (needs AS5600; P=20 preset)"));
-  Serial.println(F("#HELP L <amps>  closed-loop current limit, 0.1-5.0, default 1.0"));
-  Serial.println(F("#HELP Z <volts> alignment voltage, 0.10-0.60, default 0.30"));
+  Serial.println(F("#HELP C         recalibrate selected channel (needs AS5600 + magnet MD=1)"));
+  Serial.println(F("#HELP L <amps>  closed-loop current limit, 0.1-4.0, default 1.0"));
+  Serial.println(F("#HELP Z <volts> alignment voltage, 0.10-0.50, default 0.30"));
   Serial.println(F("#HELP T <torque> torque mode (closed loop)"));
-  Serial.println(F("#HELP W <rps>   velocity mode |rps|<=14. W 0 = ACTIVE BRAKING"));
+  Serial.println(F("#HELP W <rps>   velocity mode |rps|<=12. W 0 = ACTIVE BRAKING"));
   Serial.println(F("#HELP A <rad>   angle mode |rad|<=100"));
   Serial.println(F("#HELP O <rps>   SENSORLESS velocity |rps|<=5, 10 s run then 10 s cooldown"));
   Serial.println(F("#HELP P <pairs> set pole pairs 1-50; pre-set to 20 (40 magnets)"));
-  Serial.println(F("#HELP V <volts> open-loop voltage, 0.10-0.60, default 0.30"));
+  Serial.println(F("#HELP V <volts> open-loop voltage, 0.10-0.50, default 0.30"));
   Serial.println(F("#HELP D         current-sense/winding diagnosis (2 s cooldown)"));
   Serial.println(F("#HELP I         per-phase current split probe A/B/C (~2:1 ratio check, 2 s cooldown)"));
   Serial.println(F("#HELP S         STOP BOTH + clear fault. This is the only stop."));
   Serial.println(F("#HELP ?         this help"));
   Serial.println(F("#HELP"));
-  Serial.println(F("#HELP WARN 1: 0.30 V start. Raise with V while watching #IOL. 0.60 V is the ceiling."));
-  Serial.println(F("#HELP WARN 2: 5 A is the user ceiling; 6 A/200 ms OC and 6.47 A/10 ms OC_SAT backstops."));
-  Serial.println(F("#HELP WARN 3: verify the shunt marking is R010 (10 mohm), not R001."));
+  Serial.println(F("#HELP WARN 1: Sub-6A protection: L<=4A, OC=5.0A/50ms, HARD=5.6A/5ms, total=8A/100ms."));
+  Serial.println(F("#HELP WARN 2: Always use a 5-6 A inline fuse + current-limited supply on bench."));
+  Serial.println(F("#HELP WARN 3: Verify shunt marking is R010 (10 mohm), not R001."));
   Serial.println(F("#HELP WARN 4: M0/M1 share GPIO12 ENABLE; both can run together, any stop/fault stops both."));
-  Serial.println(F("#HELP WARN 5: opening the serial monitor resets the ESP32. Never do it while spinning."));
-  Serial.println(F("#HELP WARN 6: W/T/A are deadman commands; resend at >=5 Hz or the axle stops."));
-  Serial.println(F("#HELP WARN 7: a fault latches; S clears it. Re-motoring a short is not safe."));
+  Serial.println(F("#HELP WARN 5: W/T/A are deadman commands; resend at >=5 Hz or the axle stops."));
 }
 
 void FocConsole::serviceTelemetry() {
@@ -216,6 +238,30 @@ void FocConsole::serviceTelemetry() {
     drive1_.stop();
   }
 
+  const uint32_t now = millis();
+
+  // Combined 2-channel board thermal/current guard.
+  if (drive0_.enabled() && drive1_.enabled()) {
+    const float total_i = drive0_.phaseCurrentMax() + drive1_.phaseCurrentMax();
+    if (total_i >= foc_cfg::kTotalBoardOcTripAmps) {
+      if (!total_over_) {
+        total_over_ = true;
+        total_over_since_ms_ = now;
+      } else if (foc::timeoutElapsed(now, total_over_since_ms_,
+                                     foc_cfg::kTotalBoardOcTripMs)) {
+        drive0_.emergencyStop();
+        drive1_.emergencyStop();
+        Serial.print(F("#OC_TOTAL board current trip, I_tot="));
+        Serial.print(total_i, 2);
+        Serial.println(F(" A"));
+      }
+    } else {
+      total_over_ = false;
+    }
+  } else {
+    total_over_ = false;
+  }
+
   if (guard_.tripped()) {
     drive0_.emergencyStop();
     drive1_.emergencyStop();
@@ -237,17 +283,15 @@ void FocConsole::serviceTelemetry() {
     fault_reported_ = false;
   }
 
-  const uint32_t now = millis();
-
   // 2 Hz phase current monitor during open-loop runs (no active current limit).
   if (static_cast<int32_t>(now - next_iol_ms_) >= 0) {
     next_iol_ms_ = now + 500;
-    if (drive0_.openLoopActive() && drive0_.enabled()) {
+    if (drive0_.openLoopActive() && drive0_.enabled() && Serial.availableForWrite() >= 24) {
       Serial.print(F("#IOL0 "));
       Serial.print(drive0_.phaseCurrentMax(), 2);
       Serial.println(F(" A"));
     }
-    if (drive1_.openLoopActive() && drive1_.enabled()) {
+    if (drive1_.openLoopActive() && drive1_.enabled() && Serial.availableForWrite() >= 24) {
       Serial.print(F("#IOL1 "));
       Serial.print(drive1_.phaseCurrentMax(), 2);
       Serial.println(F(" A"));
@@ -255,16 +299,22 @@ void FocConsole::serviceTelemetry() {
   }
 
   if (static_cast<int32_t>(now - next_telemetry_ms_) < 0) return;
-  next_telemetry_ms_ = now + foc_cfg::kTelemetryPeriodMs;
+  next_telemetry_ms_ = now + foc_cfg::kTelemetrySlotMs;
 
-  if (drive0_.enabled() || foc_cfg::kTelemetryWhileDisabled) printRow(0, drive0_, now);
-  if (drive1_.enabled() || foc_cfg::kTelemetryWhileDisabled) printRow(1, drive1_, now);
+  // Interleave M0 and M1 (10 ms apart = 50 Hz per channel) so each ~65 B row fits in the
+  // 128 B ESP32 UART TX FIFO without ever blocking loopFOC().
+  const uint8_t ch = next_telemetry_ch_;
+  next_telemetry_ch_ ^= 1u;
+  FocDrive& d = drive(ch);
+  if (d.enabled() || foc_cfg::kTelemetryWhileDisabled) printRow(ch, d, now);
 }
 
 void FocConsole::printRow(uint8_t ch, FocDrive& d, uint32_t now_ms) {
   char row[foc::kCsvRowCap];
-  foc::formatCsvRow(row, sizeof(row), now_ms * 0.001f, ch, d.angleForTelemetry(),
-                    d.shaftVelocityRps(), d.currentQ(), d.modeCode(), d.currentD(),
-                    d.voltageQ(), d.voltageD());
+  const size_t len = foc::formatCsvRow(row, sizeof(row), now_ms * 0.001f, ch,
+                                       d.angleForTelemetry(), d.shaftVelocityRps(),
+                                       d.currentQ(), d.modeCode(), d.currentD(),
+                                       d.voltageQ(), d.voltageD());
+  if (len == 0 || Serial.availableForWrite() < static_cast<int>(len + 2)) return;
   Serial.println(row);
 }

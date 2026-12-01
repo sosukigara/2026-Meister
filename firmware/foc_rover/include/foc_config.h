@@ -21,7 +21,7 @@ constexpr char kRoleName[] = "MID";
 constexpr char kRoleName[] = "REAR";
 #endif
 
-constexpr char kFirmwareVersion[] = "0.3.0";
+constexpr char kFirmwareVersion[] = "0.4.0";
 
 constexpr bool kInvertM0 = false;  // TODO: set per role after bench direction test
 constexpr bool kInvertM1 = false;  // TODO: set per role after bench direction test
@@ -52,6 +52,8 @@ constexpr bool kOneChannelAtATime = false;
 
 // Hardware target: MKS ESP32 FOC V2.0 + LA8308 KV90 on 12 V rail.
 constexpr float kSupplyVolts = 12.0f;
+// Cap PWM duty < ~92% so EG2133 high-side bootstrap capacitors always recharge.
+constexpr float kDriverVoltageLimitVolts = 11.0f;
 constexpr float kUndervoltageVolts = 10.0f;         // start gate; TODO: verify under 12 V load
 constexpr float kRuntimeUndervoltageVolts = 9.0f;   // lower than start gate for load sag
 constexpr uint32_t kRuntimeUndervoltageMs = 500;
@@ -59,8 +61,23 @@ constexpr uint32_t kRuntimeUndervoltageMs = 500;
 constexpr float kShuntOhms = 0.01f;
 constexpr float kCurrentSenseGain = 50.0f;
 constexpr float kCurrentSenseFullScaleAmps = 6.6f;
-constexpr float kAdcSatTripAmps = kCurrentSenseFullScaleAmps * 0.98f;  // 6.468 A
-constexpr uint32_t kAdcSatTripMs = 10;  // debounce single-sample switching transients
+
+// Strict sub-6 A multi-layer backstops:
+//   - user cap L <= 4.0 A
+//   - closed-loop OC >= 5.0 A for 50 ms
+//   - hard fast trip >= 5.6 A for 5 ms (below 6.0 A MOSFET limit, debounces single-sample spikes)
+//   - combined M0+M1 board total >= 8.0 A for 100 ms
+constexpr float kOpenLoopOcTripAmps = 3.5f;
+constexpr uint32_t kOpenLoopOcTripMs = 100;
+
+constexpr float kClosedLoopOcTripAmps = 5.0f;
+constexpr uint32_t kClosedLoopOcTripMs = 50;
+
+constexpr float kHardOcTripAmps = 5.6f;
+constexpr uint32_t kHardOcTripMs = 5;
+
+constexpr float kTotalBoardOcTripAmps = 8.0f;
+constexpr uint32_t kTotalBoardOcTripMs = 100;
 
 // Measured 2026-11-09: 0.30 V drew 2.13 A (~0.14 ohm effective path; 0.186 ohm is line-to-line).
 constexpr float kPhaseResistanceOhms = 0.14f;
@@ -70,10 +87,14 @@ constexpr float kVinDividerRatio = 8.5f;
 
 constexpr int kI2cClockHz = 400000;
 
-// AS5600 CONF is volatile; write on every boot before first angle read.
+// AS5600 registers (ams/Infineon AS5600 datasheet): CONF is volatile; STATUS holds MD/ML/MH.
 constexpr uint8_t kAs5600Address = 0x36;
 constexpr uint8_t kAs5600ConfRegister = 0x07;
 constexpr uint8_t kAs5600ConfFastMask = 0x03;
+constexpr uint8_t kAs5600StatusRegister = 0x0B;
+constexpr uint8_t kAs5600StatusMdMask = 0x20;  // bit 5: magnet detected
+constexpr uint8_t kAs5600StatusMlMask = 0x10;  // bit 4: magnet too weak
+constexpr uint8_t kAs5600StatusMhMask = 0x08;  // bit 3: magnet too strong
 
 // SimpleFOC alignSensor() returns success even on PP mismatch; confirm magnets/2 on hardware.
 constexpr int kDefaultPolePairs = 20;
@@ -83,20 +104,13 @@ constexpr bool kAutoAlignOnBoot = false;  // keep wheels still at boot; align vi
 
 constexpr float kCurrentLimitAmps = foc::kCurrentLimitDefault;
 
-constexpr float kOpenLoopOcTripAmps = 4.0f;
-constexpr uint32_t kOpenLoopOcTripMs = 500;
-
-// 6 A sits at the board's per-channel rating and 0.47 A below the 6.47 A ADC saturation guard.
-constexpr float kClosedLoopOcTripAmps = 6.0f;
-constexpr uint32_t kClosedLoopOcTripMs = 200;
-
 constexpr float kOpenLoopVoltageVolts = 0.30f;
 constexpr uint32_t kOpenLoopTimeoutMs = 10000;
 constexpr uint32_t kOpenLoopCooldownMs = 10000;
 
 constexpr uint32_t kCommandTimeoutMs = 500;  // deadman timeout; PC must resend >= 5 Hz
 
-constexpr float kVoltageLimitVolts = 12.0f;
+constexpr float kVoltageLimitVolts = foc::kSafeVoltageMaxV;
 constexpr float kAlignVoltageVolts = 0.30f;
 
 // SimpleFOC velocity_limit is in rad/s.
@@ -113,21 +127,30 @@ constexpr float kCsCheckMinRatio = 0.25f;
 constexpr float kCsLossVoltageVolts = 6.0f;  // > half 12 V rail with ~0 A indicates dead sense
 constexpr float kCsLossCurrentAmps = 0.2f;
 constexpr uint32_t kCsCheckMs = 200;
+
+// Closed-loop desync (pole-slip) guard: synchronized FOC keeps |Id| near 0 A.
+constexpr float kDesyncIdAmps = 2.5f;
+constexpr uint32_t kDesyncMs = 150;
+
 constexpr uint32_t kHealthPeriodMs = 50;
 constexpr uint32_t kDiagnoseCooldownMs = 2000;
 
+// Current & velocity loop tuning for LA8308 KV90 on MKS ESP32 FOC V2.0 (12 V).
 constexpr float kPidCurrentP = 1.0f;
 constexpr float kPidCurrentI = 500.0f;
+constexpr float kPidCurrentRampVps = 500.0f;  // V/s voltage slew limit curbs current spikes
+constexpr float kPidCurrentDLimitV = 2.0f;    // d-axis only cancels stray flux; never needs 12 V
 constexpr float kPidVelP = 0.2f;
 constexpr float kPidVelI = 2.0f;
 constexpr float kPidVelD = 0.0f;       // TODO: bench-tune on LA8308 KV90
-constexpr float kPidVelRamp = 30.0f;   // rad/s^2 accel ramp to curb inrush on 0.14 ohm motor
+constexpr float kPidVelRamp = 25.0f;   // rad/s^2 accel ramp prevents torque/inrush spikes
 constexpr float kPidAngleP = 8.0f;
 constexpr float kLpfCurrentTf = 0.002f;
+constexpr float kLpfVelTf = 0.010f;    // 10 ms smooths AS5600 I2C velocity quantization noise
+constexpr unsigned int kMotionDownsample = 4;  // keep loopFOC() fast for 20-pole-pair sync
 
 constexpr uint32_t kSerialBaud = 115200;
-constexpr uint32_t kLineTimeoutMs = 20;
-constexpr uint32_t kTelemetryPeriodMs = 20;  // 50 Hz; ~7.5 kB/s across both channels
+constexpr uint32_t kTelemetrySlotMs = 10;  // alternate M0/M1 every 10 ms -> 50 Hz/ch, 0-block TX
 constexpr bool kTelemetryWhileDisabled = false;
 
 }  // namespace foc_cfg

@@ -8,7 +8,7 @@ namespace {
 
 void test_current_limit_validation() {
   TEST_ASSERT_FLOAT_WITHIN(1e-6f, 1.0f, foc::kCurrentLimitDefault);
-  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 5.0f, foc::kCurrentLimitMax);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 4.0f, foc::kCurrentLimitMax);
   TEST_ASSERT_FALSE(foc::validCurrentLimit(0.0f));
   TEST_ASSERT_FALSE(foc::validCurrentLimit(-1.0f));
   TEST_ASSERT_FALSE(foc::validCurrentLimit(foc::kCurrentLimitMin - 0.01f));
@@ -41,7 +41,7 @@ void test_open_loop_voltage_clamp() {
 }
 
 void test_speed_clamp() {
-  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 14.0f, foc::kClosedLoopMaxRps);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 12.0f, foc::kClosedLoopMaxRps);
   constexpr float limit = foc::kOpenLoopMaxRps;
   TEST_ASSERT_FLOAT_WITHIN(1e-6f, limit, foc::clampSpeedRps(1e9f, limit));
   TEST_ASSERT_FLOAT_WITHIN(1e-6f, -limit, foc::clampSpeedRps(-1e9f, limit));
@@ -49,6 +49,15 @@ void test_speed_clamp() {
   TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, foc::clampSpeedRps(NAN, limit));
   TEST_ASSERT_FLOAT_WITHIN(1e-6f, foc::kClosedLoopMaxRps,
                            foc::clampSpeedRps(20.0f, foc::kClosedLoopMaxRps));
+}
+
+void test_safe_voltage_limit() {
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, foc::kSafeVoltageBaseV, foc::safeVoltageLimit(0.0f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, foc::kSafeVoltageBaseV, foc::safeVoltageLimit(NAN));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 6.7f, foc::safeVoltageLimit(6.0f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 6.7f, foc::safeVoltageLimit(-6.0f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, foc::kSafeVoltageMaxV, foc::safeVoltageLimit(12.0f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, foc::kSafeVoltageMaxV, foc::safeVoltageLimit(100.0f));
 }
 
 void test_angle_clamp() {
@@ -83,7 +92,6 @@ void test_pole_pair_arg_validation() {
 }
 
 void test_cooldown_wraps_at_49_days() {
-  // until is in the future across the millis() wrap.
   TEST_ASSERT_TRUE(foc::cooldownActive(0xFFFFFF00u, 0x100u));
   TEST_ASSERT_FALSE(foc::cooldownActive(0x200u, 0x100u));
   TEST_ASSERT_FALSE(foc::cooldownActive(0x100u, 0x100u));
@@ -103,6 +111,7 @@ int main() {
   RUN_TEST(test_align_voltage_validation);
   RUN_TEST(test_open_loop_voltage_clamp);
   RUN_TEST(test_speed_clamp);
+  RUN_TEST(test_safe_voltage_limit);
   RUN_TEST(test_angle_clamp);
   RUN_TEST(test_pole_pair_validation);
   RUN_TEST(test_pole_pair_arg_validation);
