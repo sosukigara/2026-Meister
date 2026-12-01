@@ -2,11 +2,11 @@
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <!-- センサの重さ。ソフトウェア描画 (llvmpipe) の機体では lite を使う。
-       lite: 360 点 / 5 Hz (角分解能 1.0 度)。full: 640 点 / 10 Hz (0.56 度)。 -->
+       lite: 360 点 / 5 Hz (角分解能 1.0 度)。full: 360 点 / 8 Hz (1.0 度、5cm SLAM に十分)。 -->
   <xacro:arg name="sensor_profile" default="full"/>
   <xacro:property name="lidar_lite" value="${'$(arg sensor_profile)' == 'lite'}"/>
-  <xacro:property name="lidar_samples" value="${360 if lidar_lite else 640}"/>
-  <xacro:property name="lidar_rate" value="${5 if lidar_lite else 10}"/>
+  <xacro:property name="lidar_samples" value="${360 if lidar_lite else 360}"/>
+  <xacro:property name="lidar_rate" value="${5 if lidar_lite else 8}"/>
 
   <!-- Procedural LD-D500 LiDAR turret + mast (avoids missing external STL mesh warnings) -->
   <link name="lidar_link">

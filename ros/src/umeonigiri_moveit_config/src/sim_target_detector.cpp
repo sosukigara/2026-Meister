@@ -398,6 +398,8 @@ private:
 
 int main(int argc, char ** argv)
 {
+  // Cap OpenCV worker pool to 1 thread to avoid contending with Gazebo & Nav2.
+  cv::setNumThreads(1);
   rclcpp::init(argc, argv);
   rclcpp::spin(std::make_shared<SimTargetDetectorNode>());
   rclcpp::shutdown();

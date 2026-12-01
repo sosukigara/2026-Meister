@@ -575,24 +575,24 @@ waypoints.render();
 log.info('コンソールを初期化しました');
 refreshAll(true);
 
-// 1 Hz live SLAM map polling (ETag/304 skips unchanged frames at 0 bytes).
-setInterval(() => loadMap(false), 1000);
-setInterval(pollPose, 100);
+// Low-overhead polling (ETag/304 skips unchanged map frames at 0 bytes).
+setInterval(() => loadMap(false), 1500);
+setInterval(pollPose, 250);
 setInterval(() => {
   if (!document.hidden) mode.poll();
-}, 2000);
+}, 3000);
 setInterval(() => {
   if (!document.hidden) nav.poll();
-}, 100);
+}, 400);
 setInterval(() => {
   if (!document.hidden) vision.poll();
-}, 500);
+}, 1000);
 setInterval(() => {
   if (!document.hidden) arm.poll();
-}, 500);
+}, 1000);
 setInterval(() => {
   if (!document.hidden) rosbag.poll();
-}, 1000);
+}, 1500);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
