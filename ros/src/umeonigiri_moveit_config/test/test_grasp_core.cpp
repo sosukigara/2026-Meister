@@ -9,6 +9,7 @@
 #include "umeonigiri_moveit_config/arm_ik_4dof.hpp"
 #include "umeonigiri_moveit_config/eye_in_hand_kinematics.hpp"
 #include "umeonigiri_moveit_config/grasp_core.hpp"
+#include "umeonigiri_moveit_config/visual_landmark_detector.hpp"
 
 #ifndef STANDALONE_TEST
 #include <gtest/gtest.h>
@@ -288,6 +289,61 @@ bool test_all_three_objects_full_pick_place_plan()
   return true;
 }
 
+bool test_hybrid_fusion_and_overhead_roi_lock()
+{
+  VisualLandmarkDetector det;
+
+  // 1. Bright object with cast shadow on dark workbench: shadow must not pull centroid.
+  cv::Mat img_bright(480, 640, CV_8UC3, cv::Scalar(48, 52, 58));
+  cv::circle(img_bright, cv::Point(298, 222), 34, cv::Scalar(16, 18, 20), cv::FILLED);
+  cv::circle(img_bright, cv::Point(320, 240), 34, cv::Scalar(195, 195, 195), cv::FILLED);
+  auto lm_bright = det.detect_overhead_center_landmark(img_bright, 150.0, 350.0, 0.25);
+  if (!lm_bright.has_value() ||
+    std::hypot(lm_bright->cx - 320.0, lm_bright->cy - 240.0) > 1.5)
+  {
+    return false;
+  }
+
+  // 2. Dark object on bright surface: Pass-2 edge fallback must still lock center.
+  cv::Mat img_dark(480, 640, CV_8UC3, cv::Scalar(225, 225, 225));
+  cv::rectangle(
+      img_dark, cv::Rect(285, 205, 70, 70), cv::Scalar(30, 30, 30), cv::FILLED);
+  auto lm_dark = det.detect_overhead_center_landmark(img_dark, 150.0, 350.0, 0.25);
+  if (!lm_dark.has_value() ||
+    std::hypot(lm_dark->cx - 320.0, lm_dark->cy - 240.0) > 2.0)
+  {
+    return false;
+  }
+
+  // 3. Spatial fusion deduplicates overlapping YOLO+structural hit and retains missed object.
+  VisualLandmark y_cup;
+  y_cup.label = "cup";
+  y_cup.class_id = "cup";
+  y_cup.cx = 320.0;
+  y_cup.cy = 240.0;
+  y_cup.width = 60.0;
+  y_cup.height = 60.0;
+
+  VisualLandmark s_dup;
+  s_dup.label = "visual_object";
+  s_dup.cx = 322.0;
+  s_dup.cy = 239.0;
+  s_dup.width = 58.0;
+  s_dup.height = 58.0;
+
+  VisualLandmark s_missed;
+  s_missed.label = "visual_object";
+  s_missed.cx = 160.0;
+  s_missed.cy = 240.0;
+  s_missed.width = 55.0;
+  s_missed.height = 55.0;
+
+  const auto fused = VisualLandmarkDetector::fuse_yolo_and_structural(
+    {y_cup}, {s_dup, s_missed});
+  return fused.size() == 2 && fused[0].label == "cup" &&
+         std::hypot(fused[1].cx - 160.0, fused[1].cy - 240.0) < 1e-6;
+}
+
 }  // namespace
 
 #ifdef STANDALONE_TEST
@@ -312,6 +368,7 @@ int main()
   run("test_eye_in_hand_projection_and_huber_fusion", test_eye_in_hand_projection_and_huber_fusion);
   run("test_grasp_capture_and_interpolator", test_grasp_capture_and_interpolator);
   run("test_all_three_objects_full_pick_place_plan", test_all_three_objects_full_pick_place_plan);
+  run("test_hybrid_fusion_and_overhead_roi_lock", test_hybrid_fusion_and_overhead_roi_lock);
 
   const ArmGeometry geom;
   const GraspConfig cfg;
@@ -371,5 +428,8 @@ TEST(GraspCoreCpp, GraspCaptureAndInterpolator) {
 }
 TEST(GraspCoreCpp, AllThreeObjectsFullPlan) {
   EXPECT_TRUE(test_all_three_objects_full_pick_place_plan());
+}
+TEST(GraspCoreCpp, HybridFusionAndOverheadRoiLock) {
+  EXPECT_TRUE(test_hybrid_fusion_and_overhead_roi_lock());
 }
 #endif
