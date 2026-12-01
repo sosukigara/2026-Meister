@@ -7,22 +7,30 @@
 
 Real-time control runs on the ESP32; perception and decision-making run on the PC (ROS 2).
 
-```
-┌──────────────────── PC (Ubuntu / ROS 2 Jazzy) ────────────────────┐
-│  umeonigiri_webnav       Web UI (HTTP + WebSocket :8088)           │
-│  umeonigiri_autonomy    Nav2 / SLAM / launch                       │
-│  umeonigiri_vision         YOLOv8n ONNX object detection           │
-│  umeonigiri_serial_bridge  ⇅ UART ⇅ ESP32 bridge (sole interface)  │
-└──────────────────────────────┬────────────────────────────────────┘
-                               │ USB-UART, 115200 bps
-                               │ Fixed-length binary + XOR checksum
-┌──────────────────────────────┴────────────────────────────────────┐
-│  firmware/main_board/  (ESP32-WROOM-32, PlatformIO + Arduino)      │
-│  main.cpp  setup/loop and wiring only                              │
-│  command_dispatch  RX FSM → mechanisms                             │
-│  base_chassis / arm / feedback  mechanisms and FB_STATE TX         │
-│  hal/*  LEDC / servo / motor / protocol UART / bus codec           │
-└───────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+  subgraph PC["PC / Orange Pi 5 Max (Ubuntu / ROS 2 Jazzy)"]
+    WEB["umeonigiri_webnav<br/>Web UI (:8088)"]
+    NAV["umeonigiri_autonomy<br/>Nav2 / SLAM / MoveIt 2"]
+    VIS["umeonigiri_vision<br/>YOLOv8n / RKNN"]
+    SB["umeonigiri_serial_bridge<br/>6W 4WS Kinematics / Odom"]
+    FB["umeonigiri_foc_bridge<br/>/cmd_vel -> 6W rps (<=14 rps)<br/>/foc/arm, /foc/stop, /foc/wheel_states"]
+    IB["umeonigiri_imu_bridge<br/>0xA5 0x84 -> /imu/data"]
+    NAV -->|"/cmd_vel, /cmd_arm_joint, /cmd_gripper"| SB
+    NAV -->|"/cmd_vel"| FB
+    IB -->|"/imu/data"| NAV
+    IB -->|"/imu/data"| SB
+  end
+
+  subgraph HW["Real Hardware (All USB Links)"]
+    MAIN["firmware/main_board/ (ESP32)<br/>0xA5 Binary @ 115200<br/>Steer / Arm / Gripper PWM<br/>(MSTE_ENABLE_IMU=0, Bus Phase 2: Waveshare 131227)"]
+    FOC["firmware/foc_rover/ x3 (MKS ESP32 FOC V2.0)<br/>FRONT / MID / REAR (M0/M1)<br/>LA8308 90KV @ 12V, AS5600, 50Hz CSV / #FAULT E-Stop"]
+    M5["firmware/m5stack_imu/ (M5Stack Tab5)<br/>BMI270 -> 0xA5 0x84 (22B, 20Hz)"]
+  end
+
+  SB <-->|"USB-UART 115200 bps"| MAIN
+  FB <-->|"USB x3 (/dev/serial/by-path/*) 115200 bps"| FOC
+  M5 -->|"USB CDC (/dev/ttyACM0) 115200 bps"| IB
 ```
 
 - Simulation (Gazebo) and the physical robot are **different stages of the same robot**, with simulation serving as the pre-stage for hardware development.
