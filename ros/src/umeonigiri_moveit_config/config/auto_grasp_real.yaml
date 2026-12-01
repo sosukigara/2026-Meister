@@ -68,19 +68,11 @@ auto_grasp_node:
     arm_l2_m: 0.18
     arm_l3_m: 0.09
 
-    # Room-tidying pickable COCO classes + color-agnostic visual landmarks.
+    # Class-agnostic grasping: pick any detected object inside the reachable workspace.
     target_classes:
-      - "bottle"
-      - "cup"
-      - "book"
-      - "cell phone"
-      - "remote"
-      - "toothbrush"
-      - "scissors"
-      - "visual_object"
-      - "object"
-    min_confidence: 0.45
-    max_box_width_ratio: 0.60
+      - "*"
+    min_confidence: 0.40
+    max_box_width_ratio: 0.55
     confirm_frames: 5
     max_pixel_jump: 30.0
     cooldown_sec: 4.0

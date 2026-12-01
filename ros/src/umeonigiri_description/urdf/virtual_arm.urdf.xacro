@@ -73,7 +73,7 @@
     <child link="virtual_arm_shoulder_link"/>
     <origin xyz="0 0 0.05" rpy="0 0 0"/>
     <axis xyz="0 0 1"/>
-    <limit lower="-2.5" upper="2.5" effort="50.0" velocity="1.5"/>
+    <limit lower="-2.5" upper="2.5" effort="50.0" velocity="3.0"/>
     <dynamics damping="0.25" friction="0.005"/>
   </joint>
   <link name="virtual_arm_shoulder_link">
@@ -121,7 +121,7 @@
     <child link="virtual_arm_upper_link"/>
     <origin xyz="0 0 0.08" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
-    <limit lower="-1.57" upper="1.57" effort="50.0" velocity="1.5"/>
+    <limit lower="-1.57" upper="1.57" effort="50.0" velocity="3.0"/>
     <dynamics damping="0.25" friction="0.005"/>
   </joint>
   <link name="virtual_arm_upper_link">
@@ -180,7 +180,7 @@
     <child link="virtual_arm_forearm_link"/>
     <origin xyz="0 0 0.20" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
-    <limit lower="-2.2" upper="2.2" effort="35.0" velocity="1.5"/>
+    <limit lower="-2.2" upper="2.2" effort="35.0" velocity="3.0"/>
     <dynamics damping="0.20" friction="0.005"/>
   </joint>
   <link name="virtual_arm_forearm_link">
@@ -236,7 +236,7 @@
     <child link="virtual_arm_wrist_link"/>
     <origin xyz="0 0 0.18" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
-    <limit lower="-2.0" upper="2.0" effort="25.0" velocity="1.5"/>
+    <limit lower="-2.0" upper="2.0" effort="25.0" velocity="3.0"/>
     <dynamics damping="0.12" friction="0.002"/>
   </joint>
   <link name="virtual_arm_wrist_link">
@@ -460,50 +460,50 @@
         <joint_name>virtual_gripper_right_joint</joint_name>
       </plugin>
 
-      <!-- Implicit velocity-command position servos (zero gravity sag, zero 2ms PID limit-cycle chatter). -->
+      <!-- Implicit velocity-command position servos (zero gravity sag, fast sub-0.1mm settling). -->
       <plugin filename="gz-sim-joint-position-controller-system"
               name="gz::sim::systems::JointPositionController">
         <joint_name>virtual_joint1</joint_name>
         <topic>/gz/arm/virtual_joint1/cmd_pos</topic>
         <use_velocity_commands>true</use_velocity_commands>
-        <p_gain>20.0</p_gain>
-        <cmd_max>2.0</cmd_max>
-        <cmd_min>-2.0</cmd_min>
+        <p_gain>24.0</p_gain>
+        <cmd_max>2.8</cmd_max>
+        <cmd_min>-2.8</cmd_min>
       </plugin>
       <plugin filename="gz-sim-joint-position-controller-system"
               name="gz::sim::systems::JointPositionController">
         <joint_name>virtual_joint2</joint_name>
         <topic>/gz/arm/virtual_joint2/cmd_pos</topic>
         <use_velocity_commands>true</use_velocity_commands>
-        <p_gain>20.0</p_gain>
-        <cmd_max>2.0</cmd_max>
-        <cmd_min>-2.0</cmd_min>
+        <p_gain>24.0</p_gain>
+        <cmd_max>2.8</cmd_max>
+        <cmd_min>-2.8</cmd_min>
       </plugin>
       <plugin filename="gz-sim-joint-position-controller-system"
               name="gz::sim::systems::JointPositionController">
         <joint_name>virtual_joint3</joint_name>
         <topic>/gz/arm/virtual_joint3/cmd_pos</topic>
         <use_velocity_commands>true</use_velocity_commands>
-        <p_gain>20.0</p_gain>
-        <cmd_max>2.0</cmd_max>
-        <cmd_min>-2.0</cmd_min>
+        <p_gain>24.0</p_gain>
+        <cmd_max>2.8</cmd_max>
+        <cmd_min>-2.8</cmd_min>
       </plugin>
       <plugin filename="gz-sim-joint-position-controller-system"
               name="gz::sim::systems::JointPositionController">
         <joint_name>virtual_joint4</joint_name>
         <topic>/gz/arm/virtual_joint4/cmd_pos</topic>
         <use_velocity_commands>true</use_velocity_commands>
-        <p_gain>20.0</p_gain>
-        <cmd_max>2.0</cmd_max>
-        <cmd_min>-2.0</cmd_min>
+        <p_gain>24.0</p_gain>
+        <cmd_max>2.8</cmd_max>
+        <cmd_min>-2.8</cmd_min>
       </plugin>
       <plugin filename="gz-sim-joint-position-controller-system"
               name="gz::sim::systems::JointPositionController">
         <joint_name>virtual_gripper_joint</joint_name>
         <topic>/gz/arm/virtual_gripper_joint/cmd_pos</topic>
-        <p_gain>80.0</p_gain>
+        <p_gain>140.0</p_gain>
         <i_gain>0.5</i_gain>
-        <d_gain>5.0</d_gain>
+        <d_gain>6.0</d_gain>
         <cmd_max>25.0</cmd_max>
         <cmd_min>-25.0</cmd_min>
       </plugin>
@@ -511,9 +511,9 @@
               name="gz::sim::systems::JointPositionController">
         <joint_name>virtual_gripper_right_joint</joint_name>
         <topic>/gz/arm/virtual_gripper_right_joint/cmd_pos</topic>
-        <p_gain>80.0</p_gain>
+        <p_gain>140.0</p_gain>
         <i_gain>0.5</i_gain>
-        <d_gain>5.0</d_gain>
+        <d_gain>6.0</d_gain>
         <cmd_max>25.0</cmd_max>
         <cmd_min>-25.0</cmd_min>
       </plugin>

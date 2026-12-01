@@ -19,10 +19,10 @@ auto_grasp_node:
     planning_pipeline_linear: "pilz_industrial_motion_planner"
     planner_id_linear: "LIN"
     use_pilz_lin: true
-    velocity_scaling: 0.85
-    acceleration_scaling: 0.85
-    linear_velocity_scaling: 0.55
-    linear_acceleration_scaling: 0.45
+    velocity_scaling: 1.0
+    acceleration_scaling: 1.0
+    linear_velocity_scaling: 0.95
+    linear_acceleration_scaling: 0.95
     rviz_publish_rate_hz: 60.0
 
     # Eye-in-hand camera intrinsics and wrist extrinsics (matches virtual_arm.urdf.xacro).
@@ -37,9 +37,9 @@ auto_grasp_node:
     # Target picking plane & vertical clearance [m] in virtual_arm_base_link.
     # strict_vertical_pitch: true + pitch_search_deg: 0.0 locks wrist straight down (pitch = pi).
     grasp_plane_z: 0.042
-    approach_height_m: 0.12
-    inspect_height_m: 0.16
-    lift_height_m: 0.17
+    approach_height_m: 0.09
+    inspect_height_m: 0.14
+    lift_height_m: 0.15
     tip_pitch_rad: 3.14159265
     strict_vertical_pitch: true
     pitch_search_deg: 0.0
@@ -48,11 +48,11 @@ auto_grasp_node:
 
     # Stage-2 parallax-free overhead IBVS optical-center lock before vertical descent.
     visual_align_enabled: true
-    align_tolerance_m: 0.00015
-    align_pixel_tolerance_px: 0.6
-    ibvs_gain: 0.85
-    max_align_iters: 8
-    align_settle_sec: 0.12
+    align_tolerance_m: 0.00010
+    align_pixel_tolerance_px: 0.4
+    ibvs_gain: 0.96
+    max_align_iters: 6
+    align_settle_sec: 0.04
     picked_exclusion_radius_m: 0.045
 
     # Virtual arm 4-DOF link lengths [m] (matches virtual_arm.urdf.xacro).
@@ -61,22 +61,14 @@ auto_grasp_node:
     arm_l2_m: 0.18
     arm_l3_m: 0.09
 
-    # Color-agnostic vision candidate classes (YOLO COCO + generic structural landmarks).
+    # Class-agnostic grasping: pick any detected object inside the reachable workspace.
     target_classes:
-      - "visual_object"
-      - "object"
-      - "bottle"
-      - "cup"
-      - "book"
-      - "cell phone"
-      - "remote"
-      - "toothbrush"
-      - "scissors"
+      - "*"
     min_confidence: 0.35
-    max_box_width_ratio: 0.65
+    max_box_width_ratio: 0.55
     confirm_frames: 2
     max_pixel_jump: 35.0
-    cooldown_sec: 0.35
+    cooldown_sec: 0.08
 
     # Gripper opening [m] (matches virtual_arm.srdf).
     gripper_open_m: 0.04
@@ -90,12 +82,12 @@ auto_grasp_node:
 arm_gazebo_bridge:
   ros__parameters:
     use_sim_time: true
-    control_rate_hz: 100.0
+    control_rate_hz: 200.0
     settle_timeout_sec: 1.5
-    settle_tolerance_rad: 0.0006
-    settle_tcp_tolerance_m: 0.00015
+    settle_tolerance_rad: 0.0005
+    settle_tcp_tolerance_m: 0.00010
     settle_pitch_tolerance_rad: 0.0010
-    gripper_settle_sec: 0.20
+    gripper_settle_sec: 0.10
     gripper_close_threshold_m: 0.015
     grasp_xy_tolerance_m: 0.025
     grasp_z_tolerance_m: 0.045
