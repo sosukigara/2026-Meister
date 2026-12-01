@@ -5,6 +5,7 @@ const LETTER_SHORTCUTS = [
   ['f', 'fit'],
   ['t', 'toggleFollow'],
   ['g', 'toggleGrid'],
+  ['s', 'startCoverage'],
   ['z', 'undo'],
   ['c', 'clear'],
   ['v', 'toggleVision'],

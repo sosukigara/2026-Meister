@@ -33,6 +33,11 @@ struct MapSource {
   virtual std::optional<MapImage> RenderPng() = 0;
 
   virtual std::optional<nlohmann::json> RobotPose() = 0;
+
+  virtual std::vector<Waypoint> CoverageWaypoints(double /*spacing_m*/,
+                                                  double /*clearance_m*/) {
+    return {};
+  }
 };
 
 struct NavSink {

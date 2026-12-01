@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <memory>
+
+#include "nav_msgs/msg/occupancy_grid.hpp"
+#include "umeonigiri_webnav/coverage_planner.hpp"
+
+namespace umeonigiri_webnav {
+namespace {
+
+nav_msgs::msg::OccupancyGrid MakeRoom(int w, int h, double res) {
+  nav_msgs::msg::OccupancyGrid grid;
+  grid.info.width = static_cast<uint32_t>(w);
+  grid.info.height = static_cast<uint32_t>(h);
+  grid.info.resolution = static_cast<float>(res);
+  grid.info.origin.position.x = -2.0;
+  grid.info.origin.position.y = -2.0;
+  grid.data.assign(static_cast<std::size_t>(w) * h, 0);
+  // 1-cell border walls
+  for (int c = 0; c < w; ++c) {
+    grid.data[static_cast<std::size_t>(c)] = 100;
+    grid.data[static_cast<std::size_t>(h - 1) * w + c] = 100;
+  }
+  for (int r = 0; r < h; ++r) {
+    grid.data[static_cast<std::size_t>(r) * w] = 100;
+    grid.data[static_cast<std::size_t>(r) * w + (w - 1)] = 100;
+  }
+  return grid;
+}
+
+TEST(CoveragePlanner, SweepsEntireFreeRoomWithWallClearance) {
+  // 4.0m x 4.0m room at 0.05 m/cell (80x80)
+  const auto grid = MakeRoom(80, 80, 0.05);
+  const auto wps = PlanFloorCoverage(grid, 0.48, 0.40);
+  ASSERT_GE(wps.size(), 10u);
+
+  double min_x = 1e9, max_x = -1e9, min_y = 1e9, max_y = -1e9;
+  for (const auto& wp : wps) {
+    // Must stay at least ~0.35m inside [-2.0, +2.0] walls
+    EXPECT_GE(wp.x, -1.65);
+    EXPECT_LE(wp.x, 1.65);
+    EXPECT_GE(wp.y, -1.65);
+    EXPECT_LE(wp.y, 1.65);
+    min_x = std::min(min_x, wp.x);
+    max_x = std::max(max_x, wp.x);
+    min_y = std::min(min_y, wp.y);
+    max_y = std::max(max_y, wp.y);
+  }
+  // Must span most of the navigable 3.2m x 3.2m interior
+  EXPECT_GT(max_x - min_x, 2.8);
+  EXPECT_GT(max_y - min_y, 2.8);
+}
+
+TEST(CoveragePlanner, ReturnsEmptyForAllUnknownMap) {
+  nav_msgs::msg::OccupancyGrid grid;
+  grid.info.width = 20;
+  grid.info.height = 20;
+  grid.info.resolution = 0.05f;
+  grid.data.assign(400, -1);
+  EXPECT_TRUE(PlanFloorCoverage(grid).empty());
+}
+
+}  // namespace
+}  // namespace umeonigiri_webnav
