@@ -1118,18 +1118,19 @@ private:
         goto cleanup;
       }
 
-      // Smooth quintic transport to dedicated slot inside drop basket, then controlled release.
+      // Transport directly over the configured collection bin (derived from drop_joints FK)
+      // so mobile-rover onboard bin and benchtop basket profiles both release inside the bin.
       set_state("DROPPING");
-      constexpr std::array<std::array<double, 2>, 3> kBasketSlots = {{
-        {-0.045, 0.220},
-        {0.045, 0.220},
-        {0.000, 0.295},
+      const auto drop_fk =
+        umeonigiri_grasp::forward_kinematics_4dof(grasp_cfg_.drop_joints, arm_geom_);
+      constexpr std::array<std::array<double, 2>, 3> kBinOffsets = {{
+        {0.000, 0.000},
+        {-0.020, 0.000},
+        {0.020, 0.000},
       }};
-      const auto & slot_xy = kBasketSlots[picked_so_far % kBasketSlots.size()];
-      const double drop_place_z = std::clamp(0.012 + final_plan.target_xyz[2] + 0.018, 0.060,
-          0.110);
-      const Vec3 drop_above{slot_xy[0], slot_xy[1], 0.185};
-      const Vec3 drop_place{slot_xy[0], slot_xy[1], drop_place_z};
+      const auto & off = kBinOffsets[picked_so_far % kBinOffsets.size()];
+      const Vec3 drop_above{drop_fk.x + off[0], drop_fk.y + off[1], drop_fk.z + 0.045};
+      const Vec3 drop_place{drop_fk.x + off[0], drop_fk.y + off[1], drop_fk.z - 0.005};
       const auto drop_above_q = umeonigiri_grasp::solve_ik_4dof(
           drop_above, arm_geom_, grasp_cfg_.tip_pitch_rad, 0.0, 2.5, true, final_plan.lift_joints);
       const auto drop_place_q = drop_above_q.has_value() ?
@@ -1146,25 +1147,25 @@ private:
                 grasp_cfg_.tip_pitch_rad,
                 *drop_place_q,
                 grasp_cfg_.strict_vertical_pitch,
-                0.26))
+                0.24))
         {
           goto cleanup;
         }
         command_gripper(grasp_cfg_.gripper_open_m);
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::this_thread::sleep_for(std::chrono::milliseconds(140));
         // Clear basket rim vertically before rotating back to scan/stow posture.
         move_cartesian_linear(
             drop_above,
             grasp_cfg_.tip_pitch_rad,
             *drop_above_q,
             grasp_cfg_.strict_vertical_pitch,
-            0.32);
+            0.30);
       } else {
         if (!move_joint_quintic(final_plan.drop_joints)) {
           goto cleanup;
         }
         command_gripper(grasp_cfg_.gripper_open_m);
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::this_thread::sleep_for(std::chrono::milliseconds(140));
       }
 
       {
