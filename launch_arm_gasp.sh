@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # One-shot launcher for the articulated eye-in-hand arm grasp simulation in Gazebo Harmonic.
-# Usage: ./launch_arm_gasp.sh [--world grasp] [--detector yolo|yolo_strict|vision|auto] [--no-gz-gui] [--no-rviz] [--no-bag] [--bag-dir <dir>] [-- <extra ros2 args>]
+# Usage: ./launch_arm_gasp.sh [--world grasp] [--detector vision|yolo|yolo_strict|auto] [--no-gz-gui] [--no-rviz] [--bag|--no-bag] [--bag-dir <dir>] [-- <extra ros2 args>]
 set -eo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 WORLD=grasp
-DETECTOR=yolo
+DETECTOR=vision
 GZ_GUI=true
 USE_RVIZ=true
-RECORD_BAG=true
+RECORD_BAG=false
 BAG_DIR=""
 EXTRA=()
 ORIG_ARGS=("$@")
 
 usage() {
-    echo "Usage: $0 [--world grasp] [--detector yolo|yolo_strict|vision|auto] [--no-gz-gui] [--no-rviz] [--no-bag] [--bag-dir <dir>] [-- <extra ros2 args>]"
+    echo "Usage: $0 [--world grasp] [--detector vision|yolo|yolo_strict|auto] [--no-gz-gui] [--no-rviz] [--bag|--no-bag] [--bag-dir <dir>] [-- <extra ros2 args>]"
 }
 
 while [ $# -gt 0 ]; do
@@ -35,11 +35,16 @@ while [ $# -gt 0 ]; do
             USE_RVIZ=false
             shift
             ;;
+        --bag)
+            RECORD_BAG=true
+            shift
+            ;;
         --no-bag)
             RECORD_BAG=false
             shift
             ;;
         --bag-dir)
+            RECORD_BAG=true
             BAG_DIR="${2:?--bag-dir requires a value}"
             shift 2
             ;;
