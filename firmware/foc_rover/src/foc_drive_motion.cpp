@@ -10,7 +10,15 @@ bool FocDrive::motionAllowed() {
   }
   if (!motor_inited_) {
     printPrefix();
-    Serial.println(F("ERR motor not initialized (12V?)"));
+    Serial.println(F("ERR motor not initialized"));
+    return false;
+  }
+  // Enforce 10 V start gate only when starting from stopped; runtime sag is handled by checkHealth().
+  if (!motor_.enabled && board_.undervoltage()) {
+    printPrefix();
+    Serial.print(F("ERR undervoltage, motion refused. vin="));
+    Serial.print(board_.vinVolts(), 2);
+    Serial.println(F(" V"));
     return false;
   }
   return true;
@@ -35,6 +43,7 @@ bool FocDrive::prepareClosedLoop(MotionControlType type) {
   }
   motor_.controller = type;
   motor_.current_limit = user_current_limit_;
+  motor_.PID_velocity.limit = user_current_limit_;
   motor_.voltage_limit = foc_cfg::kVoltageLimitVolts;
   // Reset integrator only on mode entry; resetting on deadman resends pulses PWM.
   if (type == MotionControlType::velocity) resetVelocityPid();
@@ -121,11 +130,6 @@ bool FocDrive::diagnose() {
     Serial.println(F("BUSY cooling, wait"));
     return false;
   }
-  if (board_.undervoltage()) {
-    printPrefix();
-    Serial.println(F("ERR undervoltage, diagnosis refused"));
-    return false;
-  }
 
   motor_.controller = MotionControlType::velocity_openloop;
   motor_.current_limit = user_current_limit_;
@@ -142,8 +146,7 @@ bool FocDrive::diagnose() {
     float peak = ca > cb ? ca : cb;
     if (cc > peak) peak = cc;
     // Blocking loop bypasses poll(), so check OC per sample.
-    if (peak >= foc_cfg::kOpenLoopOcTripAmps ||
-        peak >= foc_cfg::kCurrentSenseFullScaleAmps * 0.98f) {
+    if (peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kAdcSatTripAmps) {
       emergencyStop();
       printPrefix();
       Serial.print(F("DIAG OC aborted, I="));
@@ -179,6 +182,72 @@ bool FocDrive::diagnose() {
   } else {
     Serial.println(F(" CS_OK"));
   }
+  return true;
+}
+
+bool FocDrive::probeCurrents() {
+  if (!motionAllowed()) return false;
+  if (motor_.enabled) {
+    printPrefix();
+    Serial.println(F("ERR probe needs a stopped channel"));
+    return false;
+  }
+  if (foc::cooldownActive(millis(), openloop_cool_until_)) {
+    printPrefix();
+    Serial.println(F("BUSY cooling, wait"));
+    return false;
+  }
+
+  // Mirrors driverAlign() single-phase excitation; driven phase should read ~2x return phase.
+  motor_.enable();
+  delay(50);
+  const PhaseCurrent_s z = cs_.getPhaseCurrents();
+  printPrefix();
+  Serial.print(F("CUR_OFF "));
+  Serial.print(z.a, 3);
+  Serial.print(' ');
+  Serial.println(z.b, 3);
+
+  for (int ph = 0; ph < 3; ++ph) {
+    driver_.setPwm(ph == 0 ? foc_cfg::kAlignVoltageVolts : 0.0f,
+                   ph == 1 ? foc_cfg::kAlignVoltageVolts : 0.0f,
+                   ph == 2 ? foc_cfg::kAlignVoltageVolts : 0.0f);
+    delay(200);
+    PhaseCurrent_s c = cs_.getPhaseCurrents();
+    for (int i = 0; i < 100; ++i) {
+      const PhaseCurrent_s c1 = cs_.getPhaseCurrents();
+      const float ca = fabsf(c1.a);
+      const float cb = fabsf(c1.b);
+      const float cc = fabsf(c1.a + c1.b);
+      float peak = ca > cb ? ca : cb;
+      if (cc > peak) peak = cc;
+      if (peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kAdcSatTripAmps) {
+        driver_.setPwm(0, 0, 0);
+        emergencyStop();
+        printPrefix();
+        Serial.print(F("PROBE OC aborted, I="));
+        Serial.print(peak, 2);
+        Serial.println(F(" A"));
+        return false;
+      }
+      c.a = c.a * 0.6f + 0.4f * c1.a;
+      c.b = c.b * 0.6f + 0.4f * c1.b;
+      delay(3);
+    }
+    driver_.setPwm(0, 0, 0);
+    delay(100);
+    printPrefix();
+    Serial.print(F("CUR_DRIVE_"));
+    Serial.print(ph == 0 ? 'A' : (ph == 1 ? 'B' : 'C'));
+    Serial.print(F(" ia "));
+    Serial.print(c.a, 3);
+    Serial.print(F(" ib "));
+    Serial.print(c.b, 3);
+    Serial.print(F(" ratio "));
+    Serial.println(c.b != 0.0f ? fabsf(c.a / c.b) : 0.0f, 3);
+  }
+  motor_.disable();
+  openloop_cool_until_ = millis() + foc_cfg::kDiagnoseCooldownMs;
   return true;
 }
 

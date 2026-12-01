@@ -30,6 +30,7 @@ void expectArg(const char* line, foc::Command want, float want_arg) {
 void test_no_arg_commands() {
   expectNoArg("C", foc::Command::kCalibrate);
   expectNoArg("D", foc::Command::kDiagnose);
+  expectNoArg("I", foc::Command::kProbeCurrent);
   expectNoArg("S", foc::Command::kStop);
   expectNoArg("?", foc::Command::kHelp);
   expectNoArg("c", foc::Command::kError);
@@ -65,6 +66,7 @@ void test_unknown_and_malformed() {
   expect("P", foc::Command::kError);
   expect("V", foc::Command::kError);
   expect("M", foc::Command::kError);
+  expect("I 1", foc::Command::kError);
   expect("N", foc::Command::kError);
   expect("G", foc::Command::kError);
   expect("N 2", foc::Command::kError);

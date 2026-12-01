@@ -20,8 +20,7 @@ simulation serves as the preliminary stage for real-machine development.
   as ✗ unverified. Where each behaviour lives: [docs/code-map.md](docs/code-map.md).
 
 The MCU layer (ESP32 firmware) is `firmware/main_board/` (PlatformIO + Arduino).
-`firmware/foc_rover/` (rover axle roles, production) and `firmware/foc_test/`
-(spin-test only, fixed envelope) are separate projects (MKS ESP32 FOC V2.0).
+`firmware/foc_rover/` is the unified FOC drive project (MKS ESP32 FOC V2.0, LA8308 90KV @ 12 V, 3 axle roles × M0/M1 dual-channel; `foc_test/` was merged in on 2026-12-02).
 
 Goals: **G1** auto-drive / **G2** retrieve objects with the arm / **G3** manual operation.
 G1 is served by the nav, LiDAR, serial bridge and FOC layers. G2 is unbuilt (G1 first, then

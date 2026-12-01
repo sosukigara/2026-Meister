@@ -27,7 +27,7 @@ Real-time control runs on the ESP32; perception and decision-making run on the P
 
 - Simulation (Gazebo) and the physical robot are **different stages of the same robot**, with simulation serving as the pre-stage for hardware development.
 - The `robot:` section of `ros/config/meister_robot.yaml` is the single source of truth for the physical hardware configuration (6 wheels, 4-wheel front/rear steering = STS3225 12V bus servos, LA8308 1:20 drive motors, 100 mm tire diameter, 12 V power rail). Primary component specs and value sources are in `docs/datasheets/`.
-- `firmware/foc_rover/` (driving) and `firmware/foc_test/` (rotation testing) are separate PlatformIO projects (MKS ESP32 FOC V2.0), independent of `firmware/main_board/`. `foc_winch/` for the single-axis winch was removed on 2026-11-09 (test usage consolidated into `foc_test/`).
+- `firmware/foc_rover/` is the single unified PlatformIO project for **MKS ESP32 FOC V2.0** boards driving **LA8308 90KV** motors on the **12 V** rail (3 axle roles × M0/M1 simultaneous dual-channel, independent of `firmware/main_board/`). `foc_winch/` was removed on 2026-11-09 and `foc_test/` was merged into `foc_rover/` on 2026-12-02.
 
 ## 2. Layers and Dependency Direction (Unidirectional Only)
 

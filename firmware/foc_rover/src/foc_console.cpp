@@ -21,8 +21,9 @@ void FocConsole::begin() {
   Serial.println(board_.vinVolts(), 2);
   Serial.println(F("#CH 0 (M command selects the channel; M0 = left, M1 = right)"));
   Serial.println(F("#Gate: S stops BOTH channels and clears a fault. No holding brake."));
-  Serial.println(F("#SAFE P=20 (40 magnets); L<=4A Z<=0.60V V<=0.60V O/W<=5rps"));
-  Serial.println(F("#SAFE C is still required for closed loop; S clears a fault."));
+  Serial.println(F("#SAFE P=20 (40 magnets); L<=5A (def 1.0A) Z<=0.60V V<=0.60V O<=5rps W<=14rps"));
+  Serial.println(F("#SAFE Dual-channel M0+M1 enabled; shared GPIO12 drops both on stop/fault."));
+  Serial.println(F("#SAFE C is required for closed loop; S clears a fault."));
   Serial.println(F("#SF lines are SimpleFOC diagnostics; all other '#' lines are one-shot."));
   Serial.println(foc::kCsvHeader);
   guard_.begin();
@@ -48,14 +49,12 @@ void FocConsole::stopBoth(bool clear_fault) {
 }
 
 bool FocConsole::prepareMotion(uint8_t ch) {
-  if (!foc_cfg::kOneChannelAtATime) return true;
   FocDrive& other = drive(static_cast<uint8_t>(ch ^ 1));
   if (other.faulted()) {
     Serial.println(F("#ERR sibling channel fault latched, S to clear"));
     return false;
   }
-  if (other.enabled()) {
-    // M0/M1 share ENABLE; stop both so the active command re-enables from a known-off state.
+  if (foc_cfg::kOneChannelAtATime && other.enabled()) {
     stopBoth(false);
   }
   return true;
@@ -83,6 +82,10 @@ void FocConsole::dispatch(const foc::Request& req) {
     case foc::Command::kDiagnose:
       stopBoth(false);
       drive(selected_).diagnose();
+      return;
+    case foc::Command::kProbeCurrent:
+      stopBoth(false);
+      drive(selected_).probeCurrents();
       return;
     default:
       break;
@@ -159,8 +162,7 @@ void FocConsole::dispatch(const foc::Request& req) {
   // Only emit the generic gated error for closed-loop commands; open-loop prints its own.
   const bool needs_closed_loop =
       req.cmd == foc::Command::kTorque || req.cmd == foc::Command::kVelocity ||
-      req.cmd == foc::Command::kAngle || req.cmd == foc::Command::kSetAlignVoltage ||
-      req.cmd == foc::Command::kSetCurrentLimit;
+      req.cmd == foc::Command::kAngle || req.cmd == foc::Command::kSetAlignVoltage;
   if (!ok && needs_closed_loop && !drive(selected_).ready() &&
       !drive(selected_).faulted()) {
     Serial.print(F("#ERR closed loop gated (P/C/no encoder) on "));
@@ -171,24 +173,25 @@ void FocConsole::dispatch(const foc::Request& req) {
 void FocConsole::printHelp() {
   Serial.println(F("#HELP M <0|1>   select channel (0 = M0/left, 1 = M1/right)"));
   Serial.println(F("#HELP C         recalibrate selected channel (needs AS5600; P=20 preset)"));
-  Serial.println(F("#HELP L <amps>  closed-loop current limit, 0.1-4.0, default 3.0"));
+  Serial.println(F("#HELP L <amps>  closed-loop current limit, 0.1-5.0, default 1.0"));
   Serial.println(F("#HELP Z <volts> alignment voltage, 0.10-0.60, default 0.30"));
   Serial.println(F("#HELP T <torque> torque mode (closed loop)"));
-  Serial.println(F("#HELP W <rps>   velocity mode |rps|<=5. W 0 = ACTIVE BRAKING"));
+  Serial.println(F("#HELP W <rps>   velocity mode |rps|<=14. W 0 = ACTIVE BRAKING"));
   Serial.println(F("#HELP A <rad>   angle mode |rad|<=100"));
   Serial.println(F("#HELP O <rps>   SENSORLESS velocity |rps|<=5, 10 s run then 10 s cooldown"));
   Serial.println(F("#HELP P <pairs> set pole pairs 1-50; pre-set to 20 (40 magnets)"));
   Serial.println(F("#HELP V <volts> open-loop voltage, 0.10-0.60, default 0.30"));
   Serial.println(F("#HELP D         current-sense/winding diagnosis (2 s cooldown)"));
+  Serial.println(F("#HELP I         per-phase current split probe A/B/C (~2:1 ratio check, 2 s cooldown)"));
   Serial.println(F("#HELP S         STOP BOTH + clear fault. This is the only stop."));
   Serial.println(F("#HELP ?         this help"));
   Serial.println(F("#HELP"));
   Serial.println(F("#HELP WARN 1: 0.30 V start. Raise with V while watching #IOL. 0.60 V is the ceiling."));
-  Serial.println(F("#HELP WARN 2: 4 A is the hard limit; open loop is bounded by voltage and #OC."));
+  Serial.println(F("#HELP WARN 2: 5 A is the user ceiling; 6 A/200 ms OC and 6.47 A/10 ms OC_SAT backstops."));
   Serial.println(F("#HELP WARN 3: verify the shunt marking is R010 (10 mohm), not R001."));
-  Serial.println(F("#HELP WARN 4: M0/M1 share ENABLE; the bench runs one channel at a time."));
+  Serial.println(F("#HELP WARN 4: M0/M1 share GPIO12 ENABLE; both can run together, any stop/fault stops both."));
   Serial.println(F("#HELP WARN 5: opening the serial monitor resets the ESP32. Never do it while spinning."));
-  Serial.println(F("#HELP WARN 6: W/T/A are deadman commands; resend at >=5 Hz or the board stops."));
+  Serial.println(F("#HELP WARN 6: W/T/A are deadman commands; resend at >=5 Hz or the axle stops."));
   Serial.println(F("#HELP WARN 7: a fault latches; S clears it. Re-motoring a short is not safe."));
 }
 
@@ -200,8 +203,18 @@ void FocConsole::serviceTelemetry() {
     guard_.disarm();
   }
 
+  const bool was_en0 = drive0_.enabled();
+  const bool was_en1 = drive1_.enabled();
   drive0_.poll();
   drive1_.poll();
+
+  // M0/M1 share GPIO12 ENABLE: if one channel timed out and dropped ENABLE, sync-stop its sibling
+  // so software enabled state never diverges from hardware gate state.
+  if ((was_en0 && !drive0_.enabled() && drive1_.enabled()) ||
+      (was_en1 && !drive1_.enabled() && drive0_.enabled())) {
+    drive0_.stop();
+    drive1_.stop();
+  }
 
   if (guard_.tripped()) {
     drive0_.emergencyStop();

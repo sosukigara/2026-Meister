@@ -34,6 +34,7 @@ class FocDrive {
   bool commandOpenLoopVelocity(float vel_rps);
 
   bool diagnose();
+  bool probeCurrents();
 
   void stop();          // does not clear a latched fault; use clearFault() / 'S'
   void emergencyStop(); // stops and latches fault until 'S'
@@ -97,6 +98,8 @@ class FocDrive {
 
   bool current_over_ = false;
   uint32_t current_over_since_ms_ = 0;
+  bool current_sat_ = false;
+  uint32_t current_sat_since_ms_ = 0;
   float phase_current_max_ = 0.0f;
 
   uint32_t last_health_ms_ = 0;

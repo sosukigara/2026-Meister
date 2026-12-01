@@ -6,9 +6,9 @@
 
 namespace foc {
 
-constexpr float kCurrentLimitDefault = 3.0f;
+constexpr float kCurrentLimitDefault = 1.0f;
 constexpr float kCurrentLimitMin = 0.1f;
-constexpr float kCurrentLimitMax = 4.0f;
+constexpr float kCurrentLimitMax = 5.0f;  // 83% of 6 A/ch board rating; ADC full scale is 6.6 A
 
 constexpr float kAlignVoltageMin = 0.10f;
 constexpr float kAlignVoltageMax = 0.60f;
@@ -18,7 +18,7 @@ constexpr float kOpenLoopVoltageMax = 0.60f;
 constexpr float kOpenLoopVoltageWarn = 0.45f;
 
 constexpr float kOpenLoopMaxRps = 5.0f;
-constexpr float kClosedLoopMaxRps = 5.0f;
+constexpr float kClosedLoopMaxRps = 14.0f;  // ~13.8 rps no-load plateau on 12 V rail (LA8308 KV90)
 constexpr float kMaxAngleRad = 100.0f;
 
 constexpr int kMinPolePairs = 1;

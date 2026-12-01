@@ -5,12 +5,13 @@
 bool FocDrive::setCurrentLimit(float amps) {
   if (!foc::validCurrentLimit(amps)) {
     printPrefix();
-    Serial.print(F("ERR L must be >0 and <="));
+    Serial.print(F("ERR L must be "));
+    Serial.print(foc::kCurrentLimitMin, 1);
+    Serial.print(F("-"));
     Serial.print(foc::kCurrentLimitMax, 1);
     Serial.println(F(" A"));
     return false;
   }
-  if (!ready_) return false;
   // PID_velocity.limit is the active Iq ceiling in velocity mode.
   motor_.current_limit = amps;
   motor_.PID_velocity.limit = amps;

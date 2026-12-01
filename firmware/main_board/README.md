@@ -228,16 +228,15 @@ MKS ESP32 FOC V2.0 用の FOC ファームは本ファームウェアとは**独
 プロトコルとは共有するコードがなく、`cd firmware/main_board && pio run` は
 FOC 側を読まない。
 
-- `firmware/foc_rover/` — 走行用 3 役（FRONT/MID/REAR、本番）
-- `firmware/foc_test/` — 回転テスト専用（ベンチで書き込む方）
+- `firmware/foc_rover/` — 走行用・ベンチテスト統合ファーム（3 役 FRONT/MID/REAR × M0/M1 同時駆動、LA8308 90KV @ 12 V。`foc_test/` は 2026-12-02 に統合・削除済み）
 
 ```bash
-cd firmware/foc_test
-pio run -e foc_test_m1 -t upload --upload-port /dev/serial/by-id/<board>
-pio device monitor -b 115200    # O / C / L / W / S / ?
+cd firmware/foc_rover
+pio run -e foc_front -t upload --upload-port /dev/serial/by-path/<board>
+pio device monitor -b 115200    # M / O / I / C / L / W / S / ?
 ```
 
-配線表・コマンド一覧・安全上の注意・要確認値は [`firmware/foc_test/README.md`](../foc_test/README.md) にある。
+配線表・コマンド一覧・安全上の注意・要確認値は [`firmware/foc_rover/README.md`](../foc_rover/README.md) にある。
 
 ## サーボ制御の設計
 
