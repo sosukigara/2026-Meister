@@ -32,6 +32,8 @@ export function createWaypointPanel({
   let waypoints = [];
   let locked = false;
   let active = null;
+  let completedCount = 0;
+  let nextResume = null;
   let editing = null;
 
   function persist() {
@@ -73,22 +75,47 @@ export function createWaypointPanel({
     return sum;
   }
 
+  function applyRowStates() {
+    [...listEl.children].forEach((item, i) => {
+      const isActive = i === active;
+      const isDone = (active !== null && i < active) || i < completedCount;
+      const isNext = active === null && nextResume !== null && i === nextResume;
+      item.classList.toggle('is-active', isActive);
+      item.classList.toggle('is-done', !isActive && isDone);
+      item.classList.toggle('is-next', isNext);
+      if (isActive) item.setAttribute('aria-current', 'step');
+      else item.removeAttribute('aria-current');
+      const order = item.querySelector('.waypoint-order');
+      if (order) {
+        order.textContent = (!isActive && isDone) ? '✓' : String(i + 1);
+      }
+    });
+  }
+
   function render() {
     if (active !== null && active >= waypoints.length) active = null;
+    if (completedCount > waypoints.length) completedCount = 0;
+    if (nextResume !== null && nextResume >= waypoints.length) nextResume = null;
     listEl.replaceChildren();
     waypoints.forEach((point, index) => {
       const item = document.createElement('li');
       item.className = 'waypoint';
-      if (index === active) {
+      const isActive = index === active;
+      const isDone = (active !== null && index < active) || index < completedCount;
+      const isNext = active === null && nextResume !== null && index === nextResume;
+      if (isActive) {
         item.classList.add('is-active');
         item.setAttribute('aria-current', 'step');
-      } else if (active !== null && index < active) {
+      } else if (isDone) {
         item.classList.add('is-done');
+      }
+      if (isNext) {
+        item.classList.add('is-next');
       }
 
       const order = document.createElement('span');
       order.className = 'waypoint-order';
-      order.textContent = String(index + 1);
+      order.textContent = (!isActive && isDone) ? '✓' : String(index + 1);
 
       const body = document.createElement('button');
       body.type = 'button';
@@ -310,6 +337,8 @@ export function createWaypointPanel({
       if (locked && !force) return;
       waypoints.length = 0;
       active = null;
+      completedCount = 0;
+      nextResume = null;
       update();
     },
     setLocked(next) {
@@ -324,25 +353,28 @@ export function createWaypointPanel({
       });
       if (locked && dialogEl.open) dialogEl.close();
     },
+    setProgress({ active: nextActive = null, completed = 0, nextResume: nextIdx = null } = {}) {
+      const a = Number.isInteger(nextActive) ? nextActive : null;
+      const c = Number.isInteger(completed) ? Math.max(0, completed) : 0;
+      const n = Number.isInteger(nextIdx) ? nextIdx : null;
+      if (a === active && c === completedCount && n === nextResume) return;
+      active = a;
+      completedCount = c;
+      nextResume = n;
+      applyRowStates();
+      const focusIdx = active !== null ? active : nextResume;
+      const item = focusIdx === null ? null : listEl.children[focusIdx];
+      if (!item) return;
+      const box = listEl.getBoundingClientRect();
+      const rect = item.getBoundingClientRect();
+      if (rect.top < box.top) listEl.scrollTop -= box.top - rect.top;
+      else if (rect.bottom > box.bottom) listEl.scrollTop += rect.bottom - box.bottom;
+    },
     setActive(index) {
       const next = Number.isInteger(index) ? index : null;
       if (next === active) return;
       active = next;
-      [...listEl.children].forEach((item, i) => {
-        const current = i === active;
-        item.classList.toggle('is-active', current);
-        item.classList.toggle('is-done', active !== null && i < active);
-        if (current) item.setAttribute('aria-current', 'step');
-        else item.removeAttribute('aria-current');
-      });
-      const item = active === null ? null : listEl.children[active];
-      if (!item) return;
-      const box = listEl.getBoundingClientRect();
-      const rect = item.getBoundingClientRect();
-      if (rect.left < box.left) listEl.scrollLeft -= box.left - rect.left;
-      else if (rect.right > box.right) listEl.scrollLeft += rect.right - box.right;
-      if (rect.top < box.top) listEl.scrollTop -= box.top - rect.top;
-      else if (rect.bottom > box.bottom) listEl.scrollTop += rect.bottom - box.bottom;
+      applyRowStates();
     },
     list: () => waypoints.map((point) => ({ ...point })),
     count: () => waypoints.length,

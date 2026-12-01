@@ -173,8 +173,11 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint) {
 
 void NavWorker::RunTour(const std::vector<Waypoint>& waypoints) {
   const std::string count = std::to_string(waypoints.size());
+  int completed = 0;
   SetStatus({{"state", "sending"},
              {"waypoint_count", static_cast<int>(waypoints.size())},
+             {"current_waypoint", 0},
+             {"completed_waypoints", 0},
              {"message", count + " 地点へのルートを送信中..."}});
   // Call /navigate_to_pose per waypoint (waypoint_follower is not in this stack).
   SetStatus({{"state", "navigating"}, {"message", "移動中..."}});
@@ -185,19 +188,28 @@ void NavWorker::RunTour(const std::vector<Waypoint>& waypoints) {
       break;
     }
     SetStatus({{"current_waypoint", static_cast<int>(idx)},
+               {"completed_waypoints", completed},
                {"message", "地点 " + std::to_string(idx + 1) + " へ移動中..."}});
     outcome = GoToPose(waypoints[idx]);
     if (cancel_requested_.load() || outcome != Outcome::kSucceeded) {
       break;
     }
+    completed = static_cast<int>(idx + 1);
+    SetStatus({{"completed_waypoints", completed}});
   }
 
   if (cancel_requested_.load() || stop_requested_.load()) {
-    SetStatus({{"state", "canceled"}, {"message", "キャンセルしました"}});
+    SetStatus({{"state", "canceled"},
+               {"completed_waypoints", completed},
+               {"message", "停止しました"}});
   } else if (outcome == Outcome::kSucceeded) {
-    SetStatus({{"state", "succeeded"}, {"message", "全地点に到着しました"}});
+    SetStatus({{"state", "succeeded"},
+               {"completed_waypoints", completed},
+               {"message", "全地点に到着しました"}});
   } else {
-    SetStatus({{"state", "failed"}, {"message", "ナビゲーションに失敗しました"}});
+    SetStatus({{"state", "failed"},
+               {"completed_waypoints", completed},
+               {"message", "ナビゲーションに失敗しました"}});
   }
 }
 
