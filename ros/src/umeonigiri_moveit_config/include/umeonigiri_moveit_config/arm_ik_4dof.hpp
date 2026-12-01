@@ -25,8 +25,8 @@ struct ArmGeometry
     {-2.2, 2.2},
     {-2.0, 2.0},
   }};
-  std::array<double, 4> max_vel = {1.35, 1.25, 1.35, 1.40};
-  std::array<double, 4> max_acc = {3.2, 3.0, 3.2, 3.5};
+  std::array<double, 4> max_vel = {2.4, 2.2, 2.4, 2.6};
+  std::array<double, 4> max_acc = {6.5, 6.0, 6.5, 7.5};
 };
 
 using Joint4 = std::array<double, 4>;

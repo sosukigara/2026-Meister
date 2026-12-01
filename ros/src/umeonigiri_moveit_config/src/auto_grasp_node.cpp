@@ -652,7 +652,7 @@ private:
         arm_geom_,
         slow ? lin_vel_scale_ : vel_scale_,
         slow ? lin_acc_scale_ : acc_scale_,
-        0.28,
+        0.14,
         32);
     return send_trajectory(traj);
   }
@@ -662,7 +662,7 @@ private:
     double goal_pitch,
     const Joint4 & fallback_q,
     bool strict_vertical = true,
-    double max_cart_vel = 0.12)
+    double max_cart_vel = 0.28)
   {
     Joint4 start_q{};
     {
@@ -677,8 +677,8 @@ private:
         max_cart_vel,
         lin_vel_scale_,
         lin_acc_scale_,
-        0.35,
-        64,
+        0.14,
+        48,
         strict_vertical,
         strict_vertical ? 0.0 : grasp_cfg_.pitch_search_deg);
     if (traj.has_value()) {
@@ -786,8 +786,8 @@ private:
       int clean_hits = 0;
       double last_used_ros = -1.0;
       Joint4 settled_q{};
-      const double deadline = monotonic_sec() + 0.65;
-      while (clean_hits < 5 && monotonic_sec() < deadline && rclcpp::ok()) {
+      const double deadline = monotonic_sec() + 0.45;
+      while (clean_hits < 3 && monotonic_sec() < deadline && rclcpp::ok()) {
         std::vector<DetectionItem> items;
         double stamp = 0.0;
         double det_ros = 0.0;
@@ -799,15 +799,15 @@ private:
           stamp = latest_det_stamp_;
           det_ros = latest_det_ros_sec_;
           joints = joint_interp_.lookup(det_ros, current_joints_);
-          stationary = joint_interp_.is_stationary(0.04, 0.004);
+          stationary = joint_interp_.is_stationary(0.03, 0.004);
         }
         if (monotonic_sec() - stamp > 0.8) {break;}
         if (!stationary) {
-          std::this_thread::sleep_for(std::chrono::milliseconds(15));
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
           continue;
         }
         if (det_ros > 0.0 && det_ros <= last_used_ros) {
-          std::this_thread::sleep_for(std::chrono::milliseconds(15));
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
           continue;
         }
         last_used_ros = det_ros;
@@ -823,7 +823,7 @@ private:
             arm_geom_,
             0.085);
         if (!cand.has_value()) {
-          std::this_thread::sleep_for(std::chrono::milliseconds(15));
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
           continue;
         }
         const double w = umeonigiri_grasp::detection_quality_weight(
@@ -832,7 +832,7 @@ private:
         uv_est.add_observation(label, Vec3{cand->cx, cand->cy, 0.0}, w * 2.5);
         settled_q = joints;
         ++clean_hits;
-        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
       }
 
       auto uv_fused = uv_est.estimate(label);
@@ -900,7 +900,7 @@ private:
                 grasp_cfg_.tip_pitch_rad,
                 *hover_plan->inspect_joints,
                 grasp_cfg_.strict_vertical_pitch,
-                0.10))
+                0.28))
         {
           break;
         }
@@ -1006,7 +1006,7 @@ private:
                 grasp_cfg_.tip_pitch_rad,
                 final_plan.pre_grasp_joints,
                 grasp_cfg_.strict_vertical_pitch,
-                0.10))
+                0.30))
         {
           goto cleanup;
         }
@@ -1019,14 +1019,14 @@ private:
               grasp_cfg_.tip_pitch_rad,
               final_plan.grasp_joints,
               grasp_cfg_.strict_vertical_pitch,
-              0.08))
+              0.22))
       {
         goto cleanup;
       }
 
       const double close_t = monotonic_sec();
       command_gripper(grasp_cfg_.gripper_close_m);
-      std::this_thread::sleep_for(std::chrono::milliseconds(120));
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
 
       if (verify_grasp_) {
         bool fresh = false;
@@ -1065,7 +1065,7 @@ private:
               grasp_cfg_.tip_pitch_rad,
               final_plan.lift_joints,
               grasp_cfg_.strict_vertical_pitch,
-              0.10))
+              0.30))
       {
         goto cleanup;
       }
@@ -1098,25 +1098,25 @@ private:
                 grasp_cfg_.tip_pitch_rad,
                 *drop_place_q,
                 grasp_cfg_.strict_vertical_pitch,
-                0.10))
+                0.26))
         {
           goto cleanup;
         }
         command_gripper(grasp_cfg_.gripper_open_m);
-        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
         // Clear basket rim vertically before rotating back to scan/stow posture.
         move_cartesian_linear(
             drop_above,
             grasp_cfg_.tip_pitch_rad,
             *drop_above_q,
             grasp_cfg_.strict_vertical_pitch,
-            0.12);
+            0.32);
       } else {
         if (!move_joint_quintic(final_plan.drop_joints)) {
           goto cleanup;
         }
         command_gripper(grasp_cfg_.gripper_open_m);
-        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
       }
 
       {
