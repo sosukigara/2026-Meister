@@ -1,0 +1,139 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+
+#include "umeonigiri_serial_bridge/kinematics.hpp"
+#include "umeonigiri_serial_bridge/serial_io.hpp"
+
+namespace umeonigiri_serial_bridge {
+
+/// Physical axle boards mapped to 6-wheel order [FL, FR, ML, MR, RL, RR].
+enum class FocBoardRole : std::size_t {
+  kFront = 0,
+  kMid = 1,
+  kRear = 2,
+};
+
+constexpr std::size_t kFocBoardCount = 3;
+
+inline const char* FocRoleName(FocBoardRole role) noexcept {
+  switch (role) {
+    case FocBoardRole::kFront: return "FRONT";
+    case FocBoardRole::kMid: return "MID";
+    case FocBoardRole::kRear: return "REAR";
+  }
+  return "UNKNOWN";
+}
+
+struct FocBoardConfig {
+  std::string port;
+  bool invert_m0 = false;
+  bool invert_m1 = false;
+};
+
+struct FocBridgeParams {
+  std::array<FocBoardConfig, kFocBoardCount> boards;
+  int baud = 115200;
+  TwistKinematics kinematics = [] {
+    TwistKinematics k;
+    k.wheelbase_m = 0.60;
+    k.track_width_m = 0.50;
+    // LA8308 90KV @ 12V, 20:1 gearbox, phi100mm: 14 rps / 20 * pi * 0.1 = 0.2199 m/s.
+    k.max_linear_vel_mps = 0.22;
+    k.max_steering_deg = 30.0;
+    k.use_4ws_ackermann = true;
+    return k;
+  }();
+  double wheel_diameter_m = 0.10;
+  double gear_ratio = 20.0;
+  double max_motor_rps = 14.0;   // Matches foc_rover W command limit (87.96 rad/s).
+  double current_limit_a = 1.0;  // Safe default matching foc_rover L command.
+  double cmd_timeout_s = 0.5;
+};
+
+struct FocTelemetrySample {
+  double t_s = 0.0;
+  int ch = 0;
+  double mech_rad = 0.0;
+  double vel_rps = 0.0;
+  double iq_a = 0.0;
+  std::string mode;
+};
+
+struct FocParsedLine {
+  bool has_telemetry = false;
+  FocTelemetrySample telemetry;
+  bool is_fault = false;
+  std::string fault_text;
+  std::string role_name;
+};
+
+/// Convert wheel linear speed [m/s] to motor shaft speed [rev/s], clamped to ±max_motor_rps.
+double LinearMpsToMotorRps(double v_mps, double wheel_diameter_m, double gear_ratio,
+                           double max_motor_rps);
+
+/// Convert motor shaft speed [rev/s] back to wheel angular velocity [rad/s].
+double MotorRpsToWheelRadPerSec(double motor_rps, double gear_ratio) noexcept;
+
+/// Format dual-channel foc_rover velocity commands: "M 0\nW <m0>\nM 1\nW <m1>\n".
+std::string FormatWheelVelocityCommands(double rps_m0, double rps_m1);
+
+/// Parse a single newline-stripped line from foc_rover serial output.
+FocParsedLine ParseFocLine(const std::string& line);
+
+class FocBridgeCore {
+ public:
+  using LinkFactory = std::function<std::shared_ptr<SerialIo>(const std::string&, int)>;
+  using Clock = std::function<double()>;
+
+  FocBridgeCore(FocBridgeParams params, LinkFactory factory, Clock clock);
+
+  /// Update target wheel speeds from /cmd_vel using 6W 4WS kinematics.
+  void OnCmdVel(double vx, double wz);
+
+  /// Send S, L <amps>, and C (AS5600 alignment) to all 3 boards.
+  /// Returns false if any board link is unavailable.
+  bool ArmAll(std::string* error = nullptr);
+
+  /// Disarm and send S (stop + clear latch) to all 3 boards.
+  void StopAll();
+
+  /// Periodic deadman refresh (>= 10 Hz recommended; foc_rover times out at 500 ms).
+  void StepControl(double now_s);
+
+  /// Read available bytes from one board; triggers StopAll() if #FAULT or link drop occurs.
+  bool PollRx(std::size_t board_idx, int timeout_ms, std::string* fault_msg = nullptr);
+
+  bool is_armed() const;
+  bool is_faulted() const;
+  std::array<double, 6> target_motor_rps() const;
+  std::array<double, 6> measured_wheel_rad_s() const;
+
+ private:
+  std::shared_ptr<SerialIo> EnsureLink(std::size_t board_idx, std::string* error = nullptr);
+  void DropLink(std::size_t board_idx);
+  bool WriteBoard(std::size_t board_idx, const std::string& text, std::string* error = nullptr);
+  void EmergencyStopAllLocked();
+
+  FocBridgeParams params_;
+  LinkFactory factory_;
+  Clock clock_;
+
+  mutable std::mutex mtx_;
+  std::array<std::shared_ptr<SerialIo>, kFocBoardCount> links_{};
+  std::array<double, kFocBoardCount> next_open_attempt_s_{};
+  std::array<std::string, kFocBoardCount> rx_buffers_{};
+
+  bool armed_ = false;
+  bool faulted_ = false;
+  double last_cmd_time_s_ = 0.0;
+  std::array<double, 6> target_motor_rps_{};
+  std::array<double, 6> measured_motor_rps_{};
+};
+
+}  // namespace umeonigiri_serial_bridge

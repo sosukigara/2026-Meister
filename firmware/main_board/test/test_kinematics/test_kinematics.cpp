@@ -128,8 +128,8 @@ void test_combined_turn_and_straight_is_solvable_without_rocker() {
   RockerPosition* table = MakeTable(front, rear, names);
 
   TwistCommand t;
-  t.vx = 300;
-  t.wz = 400;
+  t.vx = 120;
+  t.wz = 150;
   DriveSetpoint out;
   TEST_ASSERT_EQUAL(SolveStatus::kOk,
                     SolveWithGeometry(t, SyntheticGeometry(), table, kRows, &out, true));
@@ -147,8 +147,8 @@ void test_turn_splits_inner_and_outer_speed() {
   RockerPosition* table = MakeTable(front, rear, names);
 
   TwistCommand t;
-  t.vx = 300;
-  t.wz = 400;
+  t.vx = 120;
+  t.wz = 150;
   DriveSetpoint out;
   TEST_ASSERT_EQUAL(SolveStatus::kOk,
                     SolveWithGeometry(t, SyntheticGeometry(), table, kRows, &out, true));
@@ -213,7 +213,7 @@ void test_inverse_round_trips_straight() {
   const RobotGeometry geo = SyntheticGeometry();
 
   TwistCommand in;
-  in.vx = 600;
+  in.vx = 150;
   in.wz = 0;
   DriveSetpoint sp;
   TEST_ASSERT_EQUAL(SolveStatus::kOk,

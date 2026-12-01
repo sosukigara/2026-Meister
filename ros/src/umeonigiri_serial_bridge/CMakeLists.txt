@@ -14,24 +14,33 @@ find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
 find_package(tf2_msgs REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SERIAL REQUIRED IMPORTED_TARGET libserial)
 
 # Include firmware protocol headers directly (firmware is a PlatformIO tree, not an ament package).
 set(FIRMWARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../firmware/main_board")
+set(M5IMU_FIRMWARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../firmware/m5stack_imu")
 
 add_library(meister_proto STATIC
   ${FIRMWARE_DIR}/src/meister_protocol.cpp)
 target_include_directories(meister_proto SYSTEM PUBLIC
   ${FIRMWARE_DIR}/include)
 
+add_library(m5stack_imu_proto STATIC
+  ${M5IMU_FIRMWARE_DIR}/src/imu_protocol.cpp)
+target_include_directories(m5stack_imu_proto SYSTEM PUBLIC
+  ${M5IMU_FIRMWARE_DIR}/include)
+
 add_library(umeonigiri_serial_bridge_core STATIC
   src/bridge_core.cpp
   src/comm_check.cpp
   src/feedback.cpp
   src/feedback_hz_measure.cpp
+  src/foc_bridge_core.cpp
   src/frames.cpp
+  src/m5stack_imu_parser.cpp
   src/kinematics.cpp
   src/port_name.cpp
   src/serial_link.cpp
@@ -39,7 +48,7 @@ add_library(umeonigiri_serial_bridge_core STATIC
 target_include_directories(umeonigiri_serial_bridge_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_link_libraries(umeonigiri_serial_bridge_core
-  PUBLIC meister_proto
+  PUBLIC meister_proto m5stack_imu_proto
   PRIVATE PkgConfig::SERIAL)
 
 add_executable(umeonigiri_serial_bridge
@@ -57,7 +66,16 @@ target_link_libraries(umeonigiri_comm_check PRIVATE umeonigiri_serial_bridge_cor
 add_executable(umeonigiri_hz_measure src/feedback_hz_measure_main.cpp)
 target_link_libraries(umeonigiri_hz_measure PRIVATE umeonigiri_serial_bridge_core)
 
-install(TARGETS umeonigiri_serial_bridge umeonigiri_comm_check umeonigiri_hz_measure
+add_executable(umeonigiri_foc_bridge src/foc_bridge_node.cpp)
+target_link_libraries(umeonigiri_foc_bridge
+  PRIVATE umeonigiri_serial_bridge_core rclcpp::rclcpp
+          ${geometry_msgs_TARGETS} ${sensor_msgs_TARGETS} ${std_srvs_TARGETS})
+
+add_executable(umeonigiri_imu_bridge src/imu_bridge_node.cpp)
+target_link_libraries(umeonigiri_imu_bridge
+  PRIVATE umeonigiri_serial_bridge_core rclcpp::rclcpp ${sensor_msgs_TARGETS})
+
+install(TARGETS umeonigiri_serial_bridge umeonigiri_foc_bridge umeonigiri_imu_bridge umeonigiri_comm_check umeonigiri_hz_measure
   DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
@@ -81,6 +99,10 @@ if(BUILD_TESTING)
   # Header-only target; includes death tests for main() exit paths.
   ament_add_gtest(test_cli_number test/test_cli_number.cpp)
   target_link_libraries(test_cli_number umeonigiri_serial_bridge_core)
+  ament_add_gtest(test_foc_bridge_core test/test_foc_bridge_core.cpp)
+  target_link_libraries(test_foc_bridge_core umeonigiri_serial_bridge_core)
+  ament_add_gtest(test_m5stack_imu_parser test/test_m5stack_imu_parser.cpp)
+  target_link_libraries(test_m5stack_imu_parser umeonigiri_serial_bridge_core)
 endif()
 
 ament_package()

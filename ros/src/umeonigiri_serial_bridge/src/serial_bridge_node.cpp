@@ -45,7 +45,7 @@ class SerialBridgeNode final : public rclcpp::Node {
     params.kinematics.track_width_m = declare_parameter<double>("track_width", 0.50);
     params.kinematics.use_4ws_ackermann = declare_parameter<bool>("use_4ws_ackermann", true);
     // [m/s] nominal no-load max for LA8308 KV90 / 12V / 20:1 / phi100mm; override via launch
-    params.kinematics.max_linear_vel_mps = declare_parameter<double>("max_linear_vel", 0.28);
+    params.kinematics.max_linear_vel_mps = declare_parameter<double>("max_linear_vel", 0.22);
     params.kinematics.max_steering_deg =
         declare_parameter<double>("max_steering_deg", 30.0);
     params.kinematics.steer_invert = declare_parameter<bool>("steer_invert", false);

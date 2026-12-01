@@ -55,8 +55,22 @@ def generate_launch_description():
         description='前後ステア間ホイールベース [m]（実測後に上書き）')
 
     max_linear_vel_arg = DeclareLaunchArgument(
-        'max_linear_vel', default_value='0.28',
-        description='駆動上限速度 [m/s]（LA8308 KV90 / 12V / 20:1 / φ100mm 理論上限 0.283）')
+        'max_linear_vel', default_value='0.22',
+        description='駆動上限速度 [m/s]（foc_rover 閉ループ上限 14 rps / 20:1 / φ100mm -> 0.220）')
+
+    enable_foc_bridge_arg = DeclareLaunchArgument(
+        'enable_foc_bridge', default_value='false',
+        description='foc_rover 3基板ブリッジ (umeonigiri_foc_bridge) を起動するか')
+    foc_front_port_arg = DeclareLaunchArgument('foc_front_port', default_value='')
+    foc_mid_port_arg = DeclareLaunchArgument('foc_mid_port', default_value='')
+    foc_rear_port_arg = DeclareLaunchArgument('foc_rear_port', default_value='')
+
+    enable_m5_imu_arg = DeclareLaunchArgument(
+        'enable_m5_imu', default_value='true',
+        description='M5Stack Tab5 USB IMU ブリッジ (umeonigiri_imu_bridge) を起動するか')
+    imu_port_arg = DeclareLaunchArgument(
+        'imu_port', default_value='/dev/ttyACM0',
+        description='M5Stack Tab5 USB CDC デバイス')
 
     use_encoder_feedback_arg = DeclareLaunchArgument(
         'use_encoder_feedback', default_value='false',
@@ -259,6 +273,34 @@ def generate_launch_description():
         }],
     )
 
+    foc_bridge = Node(
+        package='umeonigiri_serial_bridge',
+        executable='umeonigiri_foc_bridge',
+        name='umeonigiri_foc_bridge',
+        prefix=little_core_prefix,
+        condition=IfCondition(LaunchConfiguration('enable_foc_bridge')),
+        output='screen',
+        parameters=[{
+            'front_port': LaunchConfiguration('foc_front_port'),
+            'mid_port': LaunchConfiguration('foc_mid_port'),
+            'rear_port': LaunchConfiguration('foc_rear_port'),
+            'wheelbase': LaunchConfiguration('wheelbase'),
+            'max_linear_vel': LaunchConfiguration('max_linear_vel'),
+        }],
+    )
+
+    imu_bridge = Node(
+        package='umeonigiri_serial_bridge',
+        executable='umeonigiri_imu_bridge',
+        name='umeonigiri_imu_bridge',
+        prefix=little_core_prefix,
+        condition=IfCondition(LaunchConfiguration('enable_m5_imu')),
+        output='screen',
+        parameters=[{
+            'serial_port': LaunchConfiguration('imu_port'),
+        }],
+    )
+
     # /cmd_vel -> ESP32 UART (steering angle + motor PWM frames)
     serial_bridge = Node(
         package='umeonigiri_serial_bridge',
@@ -393,6 +435,12 @@ def generate_launch_description():
         map_arg,
         wheelbase_arg,
         max_linear_vel_arg,
+        enable_foc_bridge_arg,
+        foc_front_port_arg,
+        foc_mid_port_arg,
+        foc_rear_port_arg,
+        enable_m5_imu_arg,
+        imu_port_arg,
         use_encoder_feedback_arg,
         vision_model_arg,
         vision_backend_arg,
@@ -416,6 +464,8 @@ def generate_launch_description():
         lifecycle_manager_loc,
 
         serial_bridge,
+        foc_bridge,
+        imu_bridge,
 
         TimerAction(period=6.0, actions=[
             controller_server_mppi,

@@ -103,7 +103,7 @@ pins:
   arm_pwm_provisional: [22, 23, 32, 33]
   bus_tx: 27
   bus_rx: 13
-  bus_dir: -1                # アダプタが半二重を持つなら -1 のまま
+  bus_dir: -1                # Waveshare シリアルバスサーボドライバーボード (秋月 131227 / 25514, 9-12.6V) 使用のため -1
 
 pwm:
   servo_freq_hz: 50
@@ -152,7 +152,7 @@ kinematics:
   # 出所は robot.drive.wheel_diameter_mm（唯一の出所）。ここは同値の派生値。
   wheel_radius: 0.05   # == robot.drive.wheel_diameter_mm / 2000
   # 直线速度の上限 [mm/s]。-twist はこれに相対して千分率へ正規化する
-  max_linear_mm_per_sec: 800
+  max_linear_mm_per_sec: 220  # foc_rover 閉ループ上限 14 rev/s (1:20, φ100mm -> 0.220 m/s) に整合
   wheels:
     # x, y, steerable（ボギー位置によって舵角が変わるか）, rocker_group
     # 舵角は 4 輪（前後 2 対）で確定。中間 2 輪は固定。

@@ -1,0 +1,167 @@
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <exception>
+#include <memory>
+#include <string>
+#include <thread>
+
+#include <geometry_msgs/msg/twist.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/joint_state.hpp>
+#include <std_srvs/srv/trigger.hpp>
+
+#include "umeonigiri_serial_bridge/foc_bridge_core.hpp"
+#include "umeonigiri_serial_bridge/frames.hpp"
+
+namespace umeonigiri_serial_bridge {
+namespace {
+
+constexpr char kNodeName[] = "umeonigiri_foc_bridge";
+
+double NowSeconds() {
+  using namespace std::chrono;
+  return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+class FocBridgeNode final : public rclcpp::Node {
+ public:
+  FocBridgeNode() : Node(kNodeName) {
+    FocBridgeParams params;
+    params.boards[0].port = declare_parameter<std::string>("front_port", "");
+    params.boards[1].port = declare_parameter<std::string>("mid_port", "");
+    params.boards[2].port = declare_parameter<std::string>("rear_port", "");
+    params.boards[0].invert_m0 = declare_parameter<bool>("front_invert_m0", false);
+    params.boards[0].invert_m1 = declare_parameter<bool>("front_invert_m1", false);
+    params.boards[1].invert_m0 = declare_parameter<bool>("mid_invert_m0", false);
+    params.boards[1].invert_m1 = declare_parameter<bool>("mid_invert_m1", false);
+    params.boards[2].invert_m0 = declare_parameter<bool>("rear_invert_m0", false);
+    params.boards[2].invert_m1 = declare_parameter<bool>("rear_invert_m1", false);
+    params.baud = declare_parameter<int>("baud", 115200);
+    params.kinematics.wheelbase_m = declare_parameter<double>("wheelbase", 0.60);
+    params.kinematics.track_width_m = declare_parameter<double>("track_width", 0.50);
+    params.kinematics.use_4ws_ackermann = declare_parameter<bool>("use_4ws_ackermann", true);
+    params.kinematics.max_linear_vel_mps = declare_parameter<double>("max_linear_vel", 0.22);
+    params.kinematics.max_steering_deg = declare_parameter<double>("max_steering_deg", 30.0);
+    params.wheel_diameter_m = declare_parameter<double>("wheel_diameter_m", 0.10);
+    params.gear_ratio = declare_parameter<double>("gear_ratio", 20.0);
+    params.max_motor_rps = declare_parameter<double>("max_motor_rps", 14.0);
+    params.current_limit_a = declare_parameter<double>("current_limit_a", 1.0);
+    params.cmd_timeout_s = declare_parameter<double>("cmd_timeout", 0.5);
+    const double control_hz = std::max(5.0, declare_parameter<double>("control_hz", 20.0));
+
+    core_ = std::make_unique<FocBridgeCore>(
+        params,
+        [this](const std::string& path, int baud) -> std::shared_ptr<SerialIo> {
+          try {
+            return std::shared_ptr<SerialIo>(OpenSerialPort(path, baud));
+          } catch (const std::exception& e) {
+            RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
+                                  "FOC serial open failed (%s): %s", path.c_str(), e.what());
+            return nullptr;
+          }
+        },
+        [] { return NowSeconds(); });
+
+    cmd_sub_ = create_subscription<geometry_msgs::msg::Twist>(
+        "/cmd_vel", 10, [this](const geometry_msgs::msg::Twist& msg) {
+          core_->OnCmdVel(msg.linear.x, msg.angular.z);
+        });
+
+    wheel_pub_ = create_publisher<sensor_msgs::msg::JointState>("/foc/wheel_states", 10);
+
+    arm_srv_ = create_service<std_srvs::srv::Trigger>(
+        "/foc/arm",
+        [this](const std::shared_ptr<std_srvs::srv::Trigger::Request>,
+               std::shared_ptr<std_srvs::srv::Trigger::Response> res) {
+          std::string err;
+          res->success = core_->ArmAll(&err);
+          res->message = res->success ? "All 3 FOC boards armed (C + L)" : err;
+        });
+
+    stop_srv_ = create_service<std_srvs::srv::Trigger>(
+        "/foc/stop",
+        [this](const std::shared_ptr<std_srvs::srv::Trigger::Request>,
+               std::shared_ptr<std_srvs::srv::Trigger::Response> res) {
+          core_->StopAll();
+          res->success = true;
+          res->message = "All 3 FOC boards stopped (S)";
+        });
+
+    const auto period = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::duration<double>(1.0 / control_hz));
+    ctrl_timer_ = create_wall_timer(period, [this] {
+      core_->StepControl(NowSeconds());
+      PublishWheelStates();
+    });
+
+    rx_stop_ = false;
+    for (std::size_t i = 0; i < kFocBoardCount; ++i) {
+      rx_threads_[i] = std::thread([this, i] { RxLoop(i); });
+    }
+
+    RCLCPP_INFO(get_logger(),
+                "FOC bridge ready (front=%s mid=%s rear=%s max_vel=%.2fm/s max_rps=%.1f)",
+                params.boards[0].port.c_str(), params.boards[1].port.c_str(),
+                params.boards[2].port.c_str(), params.kinematics.max_linear_vel_mps,
+                params.max_motor_rps);
+  }
+
+  ~FocBridgeNode() override {
+    rx_stop_ = true;
+    for (auto& t : rx_threads_) {
+      if (t.joinable()) {
+        t.join();
+      }
+    }
+    if (core_) {
+      core_->StopAll();
+    }
+  }
+
+ private:
+  void PublishWheelStates() {
+    const auto rad_s = core_->measured_wheel_rad_s();
+    sensor_msgs::msg::JointState msg;
+    msg.header.stamp = now();
+    msg.name = {"fl_wheel", "fr_wheel", "ml_wheel", "mr_wheel", "rl_wheel", "rr_wheel"};
+    msg.velocity.assign(rad_s.begin(), rad_s.end());
+    wheel_pub_->publish(msg);
+  }
+
+  void RxLoop(std::size_t idx) {
+    while (!rx_stop_) {
+      std::string fault;
+      if (!core_->PollRx(idx, 20, &fault)) {
+        if (!fault.empty()) {
+          RCLCPP_ERROR(get_logger(), "FOC E-STOP: %s", fault.c_str());
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        continue;
+      }
+      if (!fault.empty()) {
+        RCLCPP_ERROR(get_logger(), "FOC E-STOP: %s", fault.c_str());
+      }
+    }
+  }
+
+  std::unique_ptr<FocBridgeCore> core_;
+  std::atomic<bool> rx_stop_{false};
+  std::array<std::thread, kFocBoardCount> rx_threads_;
+  rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_sub_;
+  rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr wheel_pub_;
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr arm_srv_;
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr stop_srv_;
+  rclcpp::TimerBase::SharedPtr ctrl_timer_;
+};
+
+}  // namespace
+}  // namespace umeonigiri_serial_bridge
+
+int main(int argc, char** argv) {
+  rclcpp::init(argc, argv);
+  auto node = std::make_shared<umeonigiri_serial_bridge::FocBridgeNode>();
+  rclcpp::spin(node);
+  rclcpp::shutdown();
+  return 0;
+}
