@@ -26,7 +26,7 @@ def generate_launch_description():
     def controller_node(context, extra, condition):
         params = [nav2_params_file] + (extra or [])
         remappings = []
-        if context.launch_configurations.get('use_smoother_path', 'false') == 'true':
+        if context.launch_configurations.get('use_smoother_path', 'true') == 'true':
             remappings = [('cmd_vel', 'cmd_vel_nav')]
         return [Node(package='nav2_controller', executable='controller_server',
                      name='controller_server', output='screen', parameters=params,
@@ -38,11 +38,19 @@ def generate_launch_description():
     def mppi_controller(context):
         return controller_node(context, [mppi_overlay], use_mppi)
 
+    def behavior_node(context):
+        remappings = []
+        if context.launch_configurations.get('use_smoother_path', 'true') == 'true':
+            remappings = [('cmd_vel', 'cmd_vel_nav')]
+        return [Node(package='nav2_behaviors', executable='behavior_server',
+                     name='behavior_server', output='screen',
+                     parameters=[nav2_params_file], remappings=remappings)]
+
     def smoother_node(context):
         overlay = context.launch_configurations.get('nav_overlay', '')
         params = [nav2_params_file] + ([overlay] if overlay else [])
         remappings = []
-        if context.launch_configurations.get('use_smoother_path', 'false') == 'true':
+        if context.launch_configurations.get('use_smoother_path', 'true') == 'true':
             # Jazzy velocity_smoother subscribes to cmd_vel and publishes cmd_vel_smoothed.
             remappings = [('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel')]
         return [Node(package='nav2_velocity_smoother',
@@ -56,8 +64,7 @@ def generate_launch_description():
         OpaqueFunction(function=mppi_controller),
         Node(package='nav2_planner', executable='planner_server',
              name='planner_server', output='screen', parameters=[nav2_params_file]),
-        Node(package='nav2_behaviors', executable='behavior_server',
-             name='behavior_server', output='screen', parameters=[nav2_params_file]),
+        OpaqueFunction(function=behavior_node),
         Node(package='nav2_bt_navigator', executable='bt_navigator',
              name='bt_navigator', output='screen', parameters=[nav2_params_file]),
         OpaqueFunction(function=smoother_node),
@@ -102,7 +109,7 @@ def generate_launch_description():
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('nav_overlay', default_value='',
                               description='走行計測用の velocity_smoother 上書き yaml (空なら既定)'),
-        DeclareLaunchArgument('use_smoother_path', default_value='false',
+        DeclareLaunchArgument('use_smoother_path', default_value='true',
                               description='controller -> smoother -> /cmd_vel の経路を使う'),
         DeclareLaunchArgument('map', default_value=default_map,
                               description='保存地図モードで使う map yaml'),
