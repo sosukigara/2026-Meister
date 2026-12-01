@@ -21,8 +21,8 @@ import time
 import serial
 
 DEADMAN_PERIOD_S = 0.1  # 10 Hz (>= 5 Hz required by foc_rover 500 ms deadman)
-MAX_CLOSED_LOOP_RPS = 14.0
-MAX_CURRENT_LIMIT_A = 5.0
+MAX_CLOSED_LOOP_RPS = 12.0
+MAX_CURRENT_LIMIT_A = 4.0
 
 
 def drain(ser: serial.Serial, duration_s: float) -> list[str]:
@@ -132,8 +132,8 @@ def main() -> int:
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--channel", type=int, choices=[0, 1], default=1, help="motor channel (0=M0, 1=M1)")
     ap.add_argument("--hold", type=float, default=6.0, help="seconds to hold each speed")
-    ap.add_argument("--current-limit", type=float, default=1.0, help="closed-loop L limit in amps (0.1-5.0)")
-    ap.add_argument("--ramp", default="1,3,5,8,12", help="W setpoints in rps (within +-14)")
+    ap.add_argument("--current-limit", type=float, default=1.0, help="closed-loop L limit in amps (0.1-4.0)")
+    ap.add_argument("--ramp", default="1,3,5,8,10", help="W setpoints in rps (within +-12)")
     ap.add_argument("--skip-probe", action="store_true", help="skip the I 3-phase current probe")
     args = ap.parse_args()
 

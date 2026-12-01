@@ -10,7 +10,31 @@ void FocDrive::reportZeroElec(const char* tag) {
   Serial.println(F(" rad (LA8308 reference value unknown; verify PP and direction)"));
 }
 
+bool FocDrive::checkMagnetBeforeAlign() {
+  const As5600MagnetStatus mag = board_.readAs5600MagnetStatus();
+  if (!mag.i2c_ok) {
+    printPrefix();
+    Serial.println(F("ERR AS5600 STATUS read failed, alignment refused"));
+    return false;
+  }
+  if (!mag.detected) {
+    printPrefix();
+    Serial.println(F("ERR AS5600 magnet NOT detected (MD=0), alignment refused"));
+    return false;
+  }
+  if (mag.too_weak) {
+    printPrefix();
+    Serial.println(F("WARN AS5600 magnet too weak (ML=1); reduce gap to prevent desync"));
+  }
+  if (mag.too_strong) {
+    printPrefix();
+    Serial.println(F("WARN AS5600 magnet too strong (MH=1); increase gap to prevent desync"));
+  }
+  return true;
+}
+
 bool FocDrive::alignNow(float volts, const char* ok_tag) {
+  if (!checkMagnetBeforeAlign()) return false;
   // Clear both fields so initFOC() does not skip alignment.
   motor_.voltage_sensor_align = volts;
   motor_.zero_electric_angle = NOT_SET;
@@ -45,11 +69,6 @@ bool FocDrive::calibrate() {
     Serial.println(F("ERR calibrate needs a stopped channel"));
     return false;
   }
-  if (board_.undervoltage()) {
-    printPrefix();
-    Serial.println(F("ERR undervoltage, calibrate refused"));
-    return false;
-  }
   return alignNow(foc_cfg::kAlignVoltageVolts, "CAL_OK");
 }
 
@@ -77,11 +96,6 @@ bool FocDrive::setAlignVoltage(float volts) {
   if (motor_.enabled) {
     printPrefix();
     Serial.println(F("ERR alignment needs a stopped channel"));
-    return false;
-  }
-  if (board_.undervoltage()) {
-    printPrefix();
-    Serial.println(F("ERR undervoltage, alignment refused"));
     return false;
   }
   const bool ok = alignNow(volts, "ALIGN_OK");

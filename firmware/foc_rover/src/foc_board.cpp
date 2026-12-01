@@ -32,6 +32,20 @@ bool FocBoard::as5600Alive() {
   return i2c_.endTransmission(true) == 0;
 }
 
+As5600MagnetStatus FocBoard::readAs5600MagnetStatus() {
+  As5600MagnetStatus st;
+  i2c_.beginTransmission(foc_cfg::kAs5600Address);
+  i2c_.write(foc_cfg::kAs5600StatusRegister);
+  if (i2c_.endTransmission(false) != 0) return st;
+  if (i2c_.requestFrom(static_cast<int>(foc_cfg::kAs5600Address), 1) != 1) return st;
+  st.i2c_ok = true;
+  st.raw = static_cast<uint8_t>(i2c_.read());
+  st.detected = (st.raw & foc_cfg::kAs5600StatusMdMask) != 0;
+  st.too_weak = (st.raw & foc_cfg::kAs5600StatusMlMask) != 0;
+  st.too_strong = (st.raw & foc_cfg::kAs5600StatusMhMask) != 0;
+  return st;
+}
+
 float FocBoard::vinVolts() const {
   return analogReadMilliVolts(foc_cfg::kVinSensePin) * foc_cfg::kVinDividerRatio / 1000.0f;
 }

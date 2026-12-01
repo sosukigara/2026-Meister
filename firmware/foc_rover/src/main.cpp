@@ -20,7 +20,6 @@ FocConsole console(drive0, drive1, board0);
 
 void setup() {
   Serial.begin(foc_cfg::kSerialBaud);
-  Serial.setTimeout(foc_cfg::kLineTimeoutMs);
 
   board0.begin();
   board1.begin();
