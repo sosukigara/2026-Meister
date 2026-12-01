@@ -1235,6 +1235,14 @@ cleanup:
 
   void publish_rviz_visuals()
   {
+    const bool want_markers = marker_pub_->get_subscription_count() > 0;
+    const bool want_tcp_path = tcp_path_pub_->get_subscription_count() > 0;
+    const bool want_planned_path = planned_path_pub_->get_subscription_count() > 0;
+    const bool want_telemetry = telemetry_pub_->get_subscription_count() > 0;
+    if (!want_markers && !want_tcp_path && !want_planned_path && !want_telemetry) {
+      return;
+    }
+
     Joint4 joints{};
     std::vector<Vec3> trail_pts;
     std::vector<Vec3> planned_pts;
@@ -1257,10 +1265,16 @@ cleanup:
       gripper_m = gripper_pos_m_;
       busy = busy_;
       stationary = joint_interp_.is_stationary(0.05, 0.005);
-      trail_pts.assign(tcp_trail_.begin(), tcp_trail_.end());
-      planned_pts = planned_tcp_pts_;
-      waypoints = planned_waypoints_;
-      det3d = latest_detected_3d_;
+      if (want_tcp_path) {
+        trail_pts.assign(tcp_trail_.begin(), tcp_trail_.end());
+      }
+      if (want_planned_path) {
+        planned_pts = planned_tcp_pts_;
+      }
+      if (want_markers) {
+        waypoints = planned_waypoints_;
+        det3d = latest_detected_3d_;
+      }
       state = state_;
       label = latest_label_;
       picked = picked_models_;
@@ -1276,162 +1290,170 @@ cleanup:
       std::abs(umeonigiri_grasp::wrist_pitch_error_rad(joints, grasp_cfg_.tip_pitch_rad)) *
       (180.0 / umeonigiri_grasp::kPi);
 
-    visualization_msgs::msg::MarkerArray ma;
-    int id = 0;
+    if (want_markers) {
+      visualization_msgs::msg::MarkerArray ma;
+      int id = 0;
 
-    // 1. Live TCP marker
-    {
-      visualization_msgs::msg::Marker m;
-      m.header.stamp = now;
-      m.header.frame_id = base_frame_;
-      m.ns = "tcp";
-      m.id = id++;
-      m.type = visualization_msgs::msg::Marker::SPHERE;
-      m.action = visualization_msgs::msg::Marker::ADD;
-      m.pose.position.x = fk.x;
-      m.pose.position.y = fk.y;
-      m.pose.position.z = fk.z;
-      m.pose.orientation.w = 1.0;
-      m.scale.x = m.scale.y = m.scale.z = 0.016;
-      m.color.r = 0.05f;
-      m.color.g = 0.90f;
-      m.color.b = 1.0f;
-      m.color.a = 0.95f;
-      ma.markers.push_back(std::move(m));
-    }
-
-    // 2. Detected 3D targets
-    for (const auto & [dlabel, score, xyz, active] : det3d) {
-      visualization_msgs::msg::Marker m;
-      m.header.stamp = now;
-      m.header.frame_id = base_frame_;
-      m.ns = "targets";
-      m.id = id++;
-      m.type = visualization_msgs::msg::Marker::CYLINDER;
-      m.action = visualization_msgs::msg::Marker::ADD;
-      m.pose.position.x = xyz[0];
-      m.pose.position.y = xyz[1];
-      m.pose.position.z = xyz[2];
-      m.pose.orientation.w = 1.0;
-      m.scale.x = m.scale.y = 0.052;
-      m.scale.z = 0.010;
-      m.color.r = active ? 0.10f : 0.45f;
-      m.color.g = active ? 0.95f : 0.45f;
-      m.color.b = active ? 0.35f : 0.45f;
-      m.color.a = 0.85f;
-      ma.markers.push_back(std::move(m));
-      (void)dlabel;
-      (void)score;
-    }
-
-    // 3. Planned waypoints
-    for (const auto & [wname, wxyz] : waypoints) {
-      visualization_msgs::msg::Marker m;
-      m.header.stamp = now;
-      m.header.frame_id = base_frame_;
-      m.ns = "waypoints";
-      m.id = id++;
-      m.type = visualization_msgs::msg::Marker::SPHERE;
-      m.action = visualization_msgs::msg::Marker::ADD;
-      m.pose.position.x = wxyz[0];
-      m.pose.position.y = wxyz[1];
-      m.pose.position.z = wxyz[2];
-      m.pose.orientation.w = 1.0;
-      m.scale.x = m.scale.y = m.scale.z = 0.018;
-      m.color.r = 1.0f;
-      m.color.g = 0.72f;
-      m.color.b = 0.08f;
-      m.color.a = 0.90f;
-      ma.markers.push_back(std::move(m));
-      (void)wname;
-    }
-
-    // 4. Floating HUD text
-    {
-      visualization_msgs::msg::Marker m;
-      m.header.stamp = now;
-      m.header.frame_id = base_frame_;
-      m.ns = "hud";
-      m.id = id++;
-      m.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
-      m.action = visualization_msgs::msg::Marker::ADD;
-      m.pose.position.x = 0.0;
-      m.pose.position.y = 0.0;
-      m.pose.position.z = 0.48;
-      m.pose.orientation.w = 1.0;
-      m.scale.z = 0.032;
-      m.color.r = 0.95f;
-      m.color.g = 0.98f;
-      m.color.b = 1.0f;
-      m.color.a = 1.0f;
-      std::ostringstream oss;
-      oss << state << " [" << picked.size() << "/" << grasp_cfg_.mission_target_count << "]";
-      if (!label.empty()) {oss << " " << label;}
-      if (align_mm.has_value()) {
-        oss << " align=" << std::fixed << std::setprecision(2) << *align_mm << "mm";
-      }
-      oss << " pitch_err=" << std::fixed << std::setprecision(2) << pitch_err_deg << "deg";
-      m.text = oss.str();
-      ma.markers.push_back(std::move(m));
-    }
-
-    marker_pub_->publish(ma);
-    tcp_path_pub_->publish(to_path_msg(trail_pts, now));
-    planned_path_pub_->publish(to_path_msg(planned_pts, now));
-
-    // Publish telemetry JSON at ~15 Hz
-    ++telem_counter_;
-    const int telem_div = std::max(1, static_cast<int>(std::llround(rviz_rate_hz_ / 15.0)));
-    if (telem_counter_ >= telem_div) {
-      telem_counter_ = 0;
-      bool stop_detect_copy = true;
+      // 1. Live TCP marker
       {
-        std::lock_guard<std::mutex> lk(mtx_);
-        stop_detect_copy = stop_on_detect_;
+        visualization_msgs::msg::Marker m;
+        m.header.stamp = now;
+        m.header.frame_id = base_frame_;
+        m.ns = "tcp";
+        m.id = id++;
+        m.type = visualization_msgs::msg::Marker::SPHERE;
+        m.action = visualization_msgs::msg::Marker::ADD;
+        m.pose.position.x = fk.x;
+        m.pose.position.y = fk.y;
+        m.pose.position.z = fk.z;
+        m.pose.orientation.w = 1.0;
+        m.scale.x = m.scale.y = m.scale.z = 0.016;
+        m.color.r = 0.05f;
+        m.color.g = 0.90f;
+        m.color.b = 1.0f;
+        m.color.a = 0.95f;
+        ma.markers.push_back(std::move(m));
       }
-      std::ostringstream oss;
-      oss << std::fixed << std::setprecision(1)
-          << "{\"state\":\"" << state << "\""
-          << ",\"target\":\"" << label << "\""
-          << ",\"busy\":" << (busy ? "true" : "false")
-          << ",\"stop_on_detect\":" << (stop_detect_copy ? "true" : "false")
-          << ",\"stationary\":" << (stationary ? "true" : "false")
-          << ",\"picked_count\":" << picked.size()
-          << ",\"mission_total\":" << grasp_cfg_.mission_target_count
-          << ",\"picked\":[";
-      for (size_t i = 0; i < picked.size(); ++i) {
-        if (i > 0) {oss << ",";}
-        oss << "\"" << picked[i] << "\"";
+
+      // 2. Detected 3D targets
+      for (const auto & [dlabel, score, xyz, active] : det3d) {
+        visualization_msgs::msg::Marker m;
+        m.header.stamp = now;
+        m.header.frame_id = base_frame_;
+        m.ns = "targets";
+        m.id = id++;
+        m.type = visualization_msgs::msg::Marker::CYLINDER;
+        m.action = visualization_msgs::msg::Marker::ADD;
+        m.pose.position.x = xyz[0];
+        m.pose.position.y = xyz[1];
+        m.pose.position.z = xyz[2];
+        m.pose.orientation.w = 1.0;
+        m.scale.x = m.scale.y = 0.052;
+        m.scale.z = 0.010;
+        m.color.r = active ? 0.10f : 0.45f;
+        m.color.g = active ? 0.95f : 0.45f;
+        m.color.b = active ? 0.35f : 0.45f;
+        m.color.a = 0.85f;
+        ma.markers.push_back(std::move(m));
+        (void)dlabel;
+        (void)score;
       }
-      oss << "],\"tcp_mm\":[" << fk.x * 1000.0 << "," << fk.y * 1000.0 << "," << fk.z * 1000.0
-          << "],\"wrist_pitch_err_deg\":" << std::setprecision(3) << pitch_err_deg
-          << ",\"target_xyz_mm\":";
-      if (target_xyz.has_value()) {
-        oss << std::setprecision(1)
-            << "[" << (*target_xyz)[0] * 1000.0 << "," << (*target_xyz)[1] * 1000.0 << ","
-            << (*target_xyz)[2] * 1000.0 << "]";
-      } else {
-        oss << "null";
+
+      // 3. Planned waypoints
+      for (const auto & [wname, wxyz] : waypoints) {
+        visualization_msgs::msg::Marker m;
+        m.header.stamp = now;
+        m.header.frame_id = base_frame_;
+        m.ns = "waypoints";
+        m.id = id++;
+        m.type = visualization_msgs::msg::Marker::SPHERE;
+        m.action = visualization_msgs::msg::Marker::ADD;
+        m.pose.position.x = wxyz[0];
+        m.pose.position.y = wxyz[1];
+        m.pose.position.z = wxyz[2];
+        m.pose.orientation.w = 1.0;
+        m.scale.x = m.scale.y = m.scale.z = 0.018;
+        m.color.r = 1.0f;
+        m.color.g = 0.72f;
+        m.color.b = 0.08f;
+        m.color.a = 0.90f;
+        ma.markers.push_back(std::move(m));
+        (void)wname;
       }
-      oss << ",\"align_err_mm\":";
-      if (align_mm.has_value()) {
-        oss << std::setprecision(2) << *align_mm;
-      } else {
-        oss << "null";
+
+      // 4. Floating HUD text
+      {
+        visualization_msgs::msg::Marker m;
+        m.header.stamp = now;
+        m.header.frame_id = base_frame_;
+        m.ns = "hud";
+        m.id = id++;
+        m.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
+        m.action = visualization_msgs::msg::Marker::ADD;
+        m.pose.position.x = 0.0;
+        m.pose.position.y = 0.0;
+        m.pose.position.z = 0.48;
+        m.pose.orientation.w = 1.0;
+        m.scale.z = 0.032;
+        m.color.r = 0.95f;
+        m.color.g = 0.98f;
+        m.color.b = 1.0f;
+        m.color.a = 1.0f;
+        std::ostringstream oss;
+        oss << state << " [" << picked.size() << "/" << grasp_cfg_.mission_target_count << "]";
+        if (!label.empty()) {oss << " " << label;}
+        if (align_mm.has_value()) {
+          oss << " align=" << std::fixed << std::setprecision(2) << *align_mm << "mm";
+        }
+        oss << " pitch_err=" << std::fixed << std::setprecision(2) << pitch_err_deg << "deg";
+        m.text = oss.str();
+        ma.markers.push_back(std::move(m));
       }
-      oss << ",\"ibvs_px_err\":";
-      if (ibvs_px.has_value()) {
-        oss << std::setprecision(2) << *ibvs_px;
-      } else {
-        oss << "null";
+
+      marker_pub_->publish(ma);
+    }
+    if (want_tcp_path) {
+      tcp_path_pub_->publish(to_path_msg(trail_pts, now));
+    }
+    if (want_planned_path) {
+      planned_path_pub_->publish(to_path_msg(planned_pts, now));
+    }
+
+    // Publish telemetry JSON only when subscribed
+    if (want_telemetry) {
+      ++telem_counter_;
+      const int telem_div = std::max(1, static_cast<int>(std::llround(rviz_rate_hz_ / 15.0)));
+      if (telem_counter_ >= telem_div) {
+        telem_counter_ = 0;
+        bool stop_detect_copy = true;
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          stop_detect_copy = stop_on_detect_;
+        }
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(1)
+            << "{\"state\":\"" << state << "\""
+            << ",\"target\":\"" << label << "\""
+            << ",\"busy\":" << (busy ? "true" : "false")
+            << ",\"stop_on_detect\":" << (stop_detect_copy ? "true" : "false")
+            << ",\"stationary\":" << (stationary ? "true" : "false")
+            << ",\"picked_count\":" << picked.size()
+            << ",\"mission_total\":" << grasp_cfg_.mission_target_count
+            << ",\"picked\":[";
+        for (size_t i = 0; i < picked.size(); ++i) {
+          if (i > 0) {oss << ",";}
+          oss << "\"" << picked[i] << "\"";
+        }
+        oss << "],\"tcp_mm\":[" << fk.x * 1000.0 << "," << fk.y * 1000.0 << "," << fk.z * 1000.0
+            << "],\"wrist_pitch_err_deg\":" << std::setprecision(3) << pitch_err_deg
+            << ",\"target_xyz_mm\":";
+        if (target_xyz.has_value()) {
+          oss << std::setprecision(1)
+              << "[" << (*target_xyz)[0] * 1000.0 << "," << (*target_xyz)[1] * 1000.0 << ","
+              << (*target_xyz)[2] * 1000.0 << "]";
+        } else {
+          oss << "null";
+        }
+        oss << ",\"align_err_mm\":";
+        if (align_mm.has_value()) {
+          oss << std::setprecision(2) << *align_mm;
+        } else {
+          oss << "null";
+        }
+        oss << ",\"ibvs_px_err\":";
+        if (ibvs_px.has_value()) {
+          oss << std::setprecision(2) << *ibvs_px;
+        } else {
+          oss << "null";
+        }
+        oss << ",\"joints_rad\":[" << std::setprecision(4)
+            << joints[0] << "," << joints[1] << "," << joints[2] << "," << joints[3]
+            << "],\"gripper_m\":" << gripper_m
+            << ",\"last_grasp\":\"" << grasp_summary << "\"}";
+        std_msgs::msg::String tmsg;
+        tmsg.data = oss.str();
+        telemetry_pub_->publish(tmsg);
       }
-      oss << ",\"joints_rad\":[" << std::setprecision(4)
-          << joints[0] << "," << joints[1] << "," << joints[2] << "," << joints[3]
-          << "],\"gripper_m\":" << gripper_m
-          << ",\"last_grasp\":\"" << grasp_summary << "\"}";
-      std_msgs::msg::String tmsg;
-      tmsg.data = oss.str();
-      telemetry_pub_->publish(tmsg);
     }
   }
 
@@ -1518,7 +1540,7 @@ int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
   auto node = std::make_shared<AutoGraspNode>();
-  rclcpp::executors::MultiThreadedExecutor exec(rclcpp::ExecutorOptions(), 4);
+  rclcpp::executors::MultiThreadedExecutor exec(rclcpp::ExecutorOptions(), 2);
   exec.add_node(node);
   exec.spin();
   rclcpp::shutdown();

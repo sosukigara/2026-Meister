@@ -24,13 +24,13 @@ auto_grasp_node:
     acceleration_scaling: 1.0
     linear_velocity_scaling: 0.95
     linear_acceleration_scaling: 0.95
-    rviz_publish_rate_hz: 15.0
+    rviz_publish_rate_hz: 5.0
 
-    # Eye-in-hand camera intrinsics: EMEET SmartCam C960 (ASIN: B07M6Y7355), 640x360 @ 15 Hz.
+    # Eye-in-hand camera intrinsics: EMEET SmartCam C960 (ASIN: B07M6Y7355), 640x360 @ 10 Hz.
     eye_in_hand: true
     image_width: 640
     image_height: 360
-    camera_rate_hz: 15
+    camera_rate_hz: 10
     horizontal_fov_rad: 1.4338
     camera_wrist_xyz: [-0.045, 0.0, 0.030]
     camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
@@ -81,8 +81,8 @@ auto_grasp_node:
 arm_gazebo_bridge:
   ros__parameters:
     use_sim_time: true
-    control_rate_hz: 50.0
-    cmd_publish_rate_hz: 50.0
+    control_rate_hz: 25.0
+    cmd_publish_rate_hz: 25.0
     settle_timeout_sec: 2.5
     settle_tolerance_rad: 0.0005
     settle_tcp_tolerance_m: 0.00010

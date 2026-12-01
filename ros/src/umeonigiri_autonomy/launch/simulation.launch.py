@@ -176,18 +176,18 @@ def _build_bridges(context):
         parameters=[{'use_sim_time': True}],
         output='screen',
     )
+    camera_args = ['/arm_camera_image@sensor_msgs/msg/Image[gz.msgs.Image']
+    camera_remappings = [('/arm_camera_image', '/arm_camera/image_raw')]
+    if not with_arm:
+        camera_args.insert(0, '/camera_image@sensor_msgs/msg/Image[gz.msgs.Image')
+        camera_remappings.insert(0, ('/camera_image', '/camera/image_raw'))
+
     camera_bridge = Node(
         package='ros_gz_bridge',
         executable='parameter_bridge',
         name='gz_camera_bridge',
-        arguments=[
-            '/camera_image@sensor_msgs/msg/Image[gz.msgs.Image',
-            '/arm_camera_image@sensor_msgs/msg/Image[gz.msgs.Image',
-        ],
-        remappings=[
-            ('/camera_image', '/camera/image_raw'),
-            ('/arm_camera_image', '/arm_camera/image_raw'),
-        ],
+        arguments=camera_args,
+        remappings=camera_remappings,
         parameters=[{'use_sim_time': True}],
         output='screen',
     )
