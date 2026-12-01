@@ -33,13 +33,15 @@ struct PlannerConfig {
   // Line-of-sight and smoothing avoid cells >= safety_cost to keep clearance from walls.
   uint8_t safety_cost{180};
   bool allow_unknown{true};
-  // Soft penalty weight for inflated cells during A* (small to keep near-shortest paths).
+  // Soft penalty weight for inflated cells during A*/JPS (small to keep near-shortest paths).
   double cost_weight{0.35};
   // Snap radius [m] if start/goal falls slightly inside an inflated obstacle cell.
   double goal_tolerance_m{0.25};
   // Output point spacing [m].
   double sample_spacing_m{0.05};
-  // Smoothing parameters (smooth corners for non-stop turning while preserving straight segments).
+  // Optional minimum turning radius [m] to scale G2 fillet setback for real-robot kinematics.
+  double min_turning_radius_m{0.0};
+  // Smoothing parameters (>0 enables analytical G2 quintic Bezier corner fillets).
   int smooth_iterations{160};
   double smooth_weight{0.45};
   double data_weight{0.015};
@@ -54,9 +56,9 @@ struct PlanResult {
 };
 
 // Pure C++17 shortest-and-smooth path planner (ROS-independent):
-// 1) Cost-aware 8-connected A*
-// 2) Supercover line-of-sight string pulling (Euclidean shortest polyline)
-// 3) Collision-guarded corner smoothing + fixed-spacing resampling
+// 1) Cost-accumulating SWAR Jump Point Search
+// 2) Supercover line-of-sight string pulling + endpoint hook pruning
+// 3) Collision-guarded G2 quintic Bezier corner filleting + fixed-spacing resampling
 PlanResult PlanShortestSmoothPath(
     const CostGridView& grid,
     const Point2D& start,

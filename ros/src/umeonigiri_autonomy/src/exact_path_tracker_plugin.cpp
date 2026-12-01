@@ -51,15 +51,18 @@ class ExactPathTracker : public nav2_core::Controller {
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_linear_decel", rclcpp::ParameterValue(1.10));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_angular_accel", rclcpp::ParameterValue(2.40));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_lateral_accel", rclcpp::ParameterValue(0.45));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_y", rclcpp::ParameterValue(12.0));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_theta", rclcpp::ParameterValue(4.5));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_y", rclcpp::ParameterValue(18.0));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_theta", rclcpp::ParameterValue(4.6));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".damping_ratio", rclcpp::ParameterValue(1.05));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".actuator_lag_s", rclcpp::ParameterValue(0.08));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".curvature_lookahead_m", rclcpp::ParameterValue(0.0));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".min_turning_radius_m", rclcpp::ParameterValue(0.0));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".start_rotate_enter_rad", rclcpp::ParameterValue(1.15));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".start_rotate_exit_rad", rclcpp::ParameterValue(0.25));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".start_rotate_exit_rad", rclcpp::ParameterValue(0.10));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".start_rotate_vel", rclcpp::ParameterValue(1.00));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".goal_xy_tolerance", rclcpp::ParameterValue(0.12));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".transform_tolerance", rclcpp::ParameterValue(0.15));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".collision_check_time_s", rclcpp::ParameterValue(0.60));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".collision_check_time_s", rclcpp::ParameterValue(0.55));
 
     node->get_parameter(name_ + ".max_linear_vel", base_cfg_.max_linear_vel);
     node->get_parameter(name_ + ".min_linear_vel", base_cfg_.min_linear_vel);
@@ -70,7 +73,10 @@ class ExactPathTracker : public nav2_core::Controller {
     node->get_parameter(name_ + ".max_lateral_accel", base_cfg_.max_lateral_accel);
     node->get_parameter(name_ + ".k_y", base_cfg_.k_y);
     node->get_parameter(name_ + ".k_theta", base_cfg_.k_theta);
+    node->get_parameter(name_ + ".damping_ratio", base_cfg_.damping_ratio);
+    node->get_parameter(name_ + ".actuator_lag_s", base_cfg_.actuator_lag_s);
     node->get_parameter(name_ + ".curvature_lookahead_m", base_cfg_.curvature_lookahead_m);
+    node->get_parameter(name_ + ".min_turning_radius_m", base_cfg_.min_turning_radius_m);
     node->get_parameter(name_ + ".start_rotate_enter_rad", base_cfg_.start_rotate_enter_rad);
     node->get_parameter(name_ + ".start_rotate_exit_rad", base_cfg_.start_rotate_exit_rad);
     node->get_parameter(name_ + ".start_rotate_vel", base_cfg_.start_rotate_vel);
@@ -100,7 +106,6 @@ class ExactPathTracker : public nav2_core::Controller {
       const geometry_msgs::msg::PoseStamped& pose,
       const geometry_msgs::msg::Twist& velocity,
       nav2_core::GoalChecker* goal_checker) override {
-    (void)velocity;
     (void)goal_checker;
 
     geometry_msgs::msg::PoseStamped plan_pose = pose;
@@ -129,9 +134,11 @@ class ExactPathTracker : public nav2_core::Controller {
         plan_pose.pose.position.y,
         tf2::getYaw(plan_pose.pose.orientation)};
 
-    const TrackerCommand cmd = core_.ComputeVelocity(robot, dt);
+    const TrackerCommand cmd = core_.ComputeVelocity(
+        robot, dt, velocity.linear.x, velocity.angular.z);
 
-    if (cmd.vx > 0.02 && collision_check_time_s_ > 0.0 && IsForwardPathBlocked(pose, cmd.vx, cmd.wz)) {
+    if (cmd.vx > 0.02 && collision_check_time_s_ > 0.0 &&
+        IsForwardPathBlocked(pose, cmd.vx, cmd.wz, cmd.remaining_dist_m)) {
       throw nav2_core::NoValidControl("ExactPathTracker detected imminent obstacle collision");
     }
 
@@ -162,11 +169,18 @@ class ExactPathTracker : public nav2_core::Controller {
 
  private:
   bool IsForwardPathBlocked(const geometry_msgs::msg::PoseStamped& local_pose,
-                            double vx, double wz) const {
+                            double vx, double wz, double remaining_dist_m) const {
     auto* costmap = costmap_ros_->getCostmap();
     if (!costmap) {
       return false;
     }
+    // Clamp collision horizon to remaining distance so walls past the goal do not false-trigger.
+    const double max_check_dist = std::max(0.05, remaining_dist_m - 0.04);
+    const double check_time = std::min(collision_check_time_s_, max_check_dist / std::max(vx, 0.05));
+    if (check_time <= 0.02) {
+      return false;
+    }
+
     std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> lock(*(costmap->getMutex()));
     const unsigned char* char_map = costmap->getCharMap();
     const int size_x = static_cast<int>(costmap->getSizeInCellsX());
@@ -187,7 +201,7 @@ class ExactPathTracker : public nav2_core::Controller {
         char_map[my0 * size_x + mx0] >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE;
 
     constexpr double kSimDt = 0.05;
-    const int steps = std::max(1, static_cast<int>(std::ceil(collision_check_time_s_ / kSimDt)));
+    const int steps = std::max(1, static_cast<int>(std::ceil(check_time / kSimDt)));
     const double half_dyaw = 0.5 * wz * kSimDt;
     const double ds = vx * kSimDt;
     for (int i = 1; i <= steps; ++i) {
@@ -228,7 +242,7 @@ class ExactPathTracker : public nav2_core::Controller {
   ExactPathTrackerCore core_;
   rclcpp::Time last_cmd_time_{0, 0, RCL_ROS_TIME};
   double transform_tolerance_{0.15};
-  double collision_check_time_s_{0.60};
+  double collision_check_time_s_{0.55};
 };
 
 }  // namespace umeonigiri_autonomy

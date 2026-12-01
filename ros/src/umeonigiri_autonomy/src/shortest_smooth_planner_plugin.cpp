@@ -41,9 +41,10 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".safety_cost", rclcpp::ParameterValue(180));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".goal_tolerance_m", rclcpp::ParameterValue(0.25));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".sample_spacing_m", rclcpp::ParameterValue(0.05));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".smooth_iterations", rclcpp::ParameterValue(120));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".smooth_weight", rclcpp::ParameterValue(0.35));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".data_weight", rclcpp::ParameterValue(0.08));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".min_turning_radius_m", rclcpp::ParameterValue(0.0));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".smooth_iterations", rclcpp::ParameterValue(160));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".smooth_weight", rclcpp::ParameterValue(0.45));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".data_weight", rclcpp::ParameterValue(0.015));
 
     int safety_cost = 180;
     node->get_parameter(name_ + ".allow_unknown", cfg_.allow_unknown);
@@ -52,6 +53,7 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
     cfg_.safety_cost = static_cast<uint8_t>(std::clamp(safety_cost, 1, 252));
     node->get_parameter(name_ + ".goal_tolerance_m", cfg_.goal_tolerance_m);
     node->get_parameter(name_ + ".sample_spacing_m", cfg_.sample_spacing_m);
+    node->get_parameter(name_ + ".min_turning_radius_m", cfg_.min_turning_radius_m);
     node->get_parameter(name_ + ".smooth_iterations", cfg_.smooth_iterations);
     node->get_parameter(name_ + ".smooth_weight", cfg_.smooth_weight);
     node->get_parameter(name_ + ".data_weight", cfg_.data_weight);
