@@ -57,8 +57,9 @@ void SlDrive::recomputeObserverFluxLinkage() {
 
 float SlDrive::estimateBemfVolts(float motor_rad_s) const {
   if (motor_.KV_rating <= 0.0f) return 0.0f;
+  // Matches BLDCMotor::estimateBEMF(): phase-to-neutral peak Uq = rpm / (KV * sqrt(3)).
   const float rpm = motor_rad_s * (60.0f / _2PI);
-  return rpm / motor_.KV_rating;
+  return rpm / (motor_.KV_rating * _SQRT3);
 }
 
 float SlDrive::measuredLoopFocHz() const {
