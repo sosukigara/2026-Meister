@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Meister — ロッカーボギー階段登坂 2D 運動学</title>
+  <style>
+    :root {
+      --bg: #f4f3ef;
+      --surface: #fbfaf7;
+      --well: #eae8e2;
+      --line: #d6d3cb;
+      --line-strong: #b8b4aa;
+      --ink: #141619;
+      --ink-2: #474d56;
+      --ink-3: #6b727c;
+      --accent: #d94326;
+      --cyan: #1d5fa8;
+      --green: #1f7a4d;
+      --red: #c62828;
+      --sans: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", system-ui, sans-serif;
+      --mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .studio {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      min-height: 580px;
+    }
+
+    /* 46px Command Rail */
+    .rail {
+      height: 46px;
+      flex-shrink: 0;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      gap: 12px;
+    }
+
+    .rail-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      white-space: nowrap;
+    }
+
+    .brand-mark {
+      font-weight: 500;
+      font-size: 14px;
+      letter-spacing: 0;
+      color: var(--ink);
+    }
+
+    .brand-sep {
+      color: var(--line-strong);
+    }
+
+    .brand-sub {
+      font-size: 13px;
+      color: var(--ink-2);
+    }
+
+    .rail-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      max-width: 560px;
+    }
+
+    .btn {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 4px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .btn:hover { background: var(--well); }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: #c2381d;
+      border-color: #c2381d;
+    }
+
+    .btn[aria-pressed="true"] {
+      background: var(--well);
+      border-color: var(--ink-2);
+    }
+
+    .scrub-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      min-width: 140px;
+    }
+
+    .scrub-label {
+      font-size: 12px;
+      color: var(--ink-3);
+      white-space: nowrap;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      background: var(--line);
+      border-radius: 2px;
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
+      background: var(--ink);
+      border: 1px solid var(--surface);
+      cursor: pointer;
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
+      background: var(--ink);
+      border: 1px solid var(--surface);
+      cursor: pointer;
+    }
+
+    .mono {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Full-Bleed Drafting Viewport */
+    .viewport {
+      position: relative;
+      flex: 1;
+      min-height: 260px;
+      background: var(--well);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .stage-svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .hud-strip {
+      position: absolute;
+      left: 12px;
+      bottom: 10px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 2px;
+      padding: 4px 10px;
+      font-size: 12px;
+      color: var(--ink-2);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      max-width: calc(100% - 24px);
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 2px;
+      background: var(--green);
+      flex-shrink: 0;
+    }
+
+    .status-dot.is-warn { background: var(--red); }
+
+    /* 216px Operations Deck */
+    .deck {
+      height: 216px;
+      flex-shrink: 0;
+      background: var(--surface);
+      border-top: 1px solid var(--line);
+      display: grid;
+      grid-template-columns: 1.05fr 1.25fr 1fr;
+    }
+
+    .deck-col {
+      padding: 12px 16px;
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+      overflow-y: auto;
+    }
+
+    .deck-col:last-child { border-right: none; }
+
+    .col-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .telem-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .telem-table tr {
+      border-bottom: 1px solid var(--line);
+    }
+
+    .telem-table tr:last-child { border-bottom: none; }
+
+    .telem-table td {
+      padding: 5px 0;
+      font-size: 12px;
+    }
+
+    .telem-name { color: var(--ink-2); }
+
+    .telem-val {
+      text-align: right;
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .telem-val.is-accent { color: var(--accent); }
+    .telem-val.is-cyan { color: var(--cyan); }
+    .telem-val.is-green { color: var(--green); }
+
+    .param-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px 16px;
+    }
+
+    .param-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .param-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12px;
+    }
+
+    .param-label { color: var(--ink-2); }
+
+    .param-num {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .eq-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+
+    .eq-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 3px 6px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 2px;
+    }
+
+    .eq-key { color: var(--ink-3); }
+
+    .check-banner {
+      margin-top: auto;
+      padding: 5px 8px;
+      border-radius: 2px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      font-size: 12px;
+      color: var(--green);
+    }
+
+    .check-banner.is-warn {
+      border-color: var(--red);
+      color: var(--red);
+    }
+
+    @media (max-width: 860px) {
+      .studio { height: auto; min-height: 100dvh; }
+      .viewport { height: 340px; flex: none; }
+      .deck { height: auto; grid-template-columns: 1fr; }
+      .deck-col { border-right: none; border-bottom: 1px solid var(--line); }
+      .brand-sub, .brand-sep { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="studio">
+    <header class="rail">
+      <div class="rail-brand">
+        <span class="brand-mark">Meister</span>
+        <span class="brand-sep">/</span>
+        <span class="brand-sub">ロッカーボギー階段登坂 2D 運動学</span>
+      </div>
+
+      <div class="rail-controls">
+        <button type="button" id="btn-play" class="btn btn-primary">一時停止</button>
+        <button type="button" id="btn-reset" class="btn">リセット</button>
+        <div class="scrub-wrap">
+          <span class="scrub-label">進行</span>
+          <input id="in-progress" type="range" min="0" max="1" step="0.004" value="0.24" aria-label="登坂進行度">
+          <span id="val-progress" class="mono">24%</span>
+        </div>
+      </div>
+
+      <button type="button" id="btn-grid" class="btn" aria-pressed="true">格子</button>
+    </header>
+
+    <main class="viewport">
+      <svg id="stage" class="stage-svg" viewBox="0 0 960 380" preserveAspectRatio="xMidYMid meet" role="img" aria-label="ロッカーボギー階段登坂の2D製図ビュー">
+        <defs>
+          <pattern id="draft-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+            <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#d6d3cb" stroke-width="0.7"/>
+          </pattern>
+        </defs>
+        <rect id="grid-bg" x="0" y="0" width="960" height="380" fill="url(#draft-grid)"/>
+        <g id="layer-stairs"></g>
+        <g id="layer-guides"></g>
+        <g id="layer-robot"></g>
+        <g id="layer-labels"></g>
+      </svg>
+
+      <div class="hud-strip">
+        <span id="status-dot" class="status-dot"></span>
+        <span id="hud-phase">フェーズ 1: 1段目アプローチ</span>
+        <span class="mono" style="color: var(--ink-3);">Space: 再生/停止 · ←/→: コマ送り</span>
+      </div>
+    </main>
+
+    <section class="deck" aria-label="計測・パラメータ・運動学">
+      <div class="deck-col">
+        <div class="col-title">
+          <span>角度計測</span>
+          <span id="phase-tag" class="mono" style="font-size: 11px; color: var(--ink-3);">PHASE 1</span>
+        </div>
+        <table class="telem-table">
+          <tbody>
+            <tr>
+              <td class="telem-name">ボギーサーボ角 φ (θB − ΔθR)</td>
+              <td id="val-phi" class="telem-val is-accent">+0.0°</td>
+            </tr>
+            <tr>
+              <td class="telem-name">ボギー対地角 θB</td>
+              <td id="val-tb" class="telem-val is-cyan">+0.0°</td>
+            </tr>
+            <tr>
+              <td class="telem-name">ロッカー傾き ΔθR</td>
+              <td id="val-tr" class="telem-val is-green">+0.0°</td>
+            </tr>
+            <tr>
+              <td class="telem-name">階段勾配 α = atan(H/D)</td>
+              <td id="val-alpha" class="telem-val">34.7°</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="deck-col">
+        <div class="col-title">
+          <span>階段・機体寸法</span>
+          <span class="mono" style="font-size: 11px; color: var(--ink-3);">mm</span>
+        </div>
+        <div class="param-grid">
+          <div class="param-item">
+            <div class="param-head">
+              <span class="param-label">段差高さ H</span>
+              <span id="num-h" class="param-num">180</span>
+            </div>
+            <input id="in-h" type="range" min="80" max="220" step="10" value="180">
+          </div>
+          <div class="param-item">
+            <div class="param-head">
+              <span class="param-label">踏面奥行き D</span>
+              <span id="num-d" class="param-num">260</span>
+            </div>
+            <input id="in-d" type="range" min="200" max="360" step="10" value="260">
+          </div>
+          <div class="param-item">
+            <div class="param-head">
+              <span class="param-label">前中輪間距離 d12</span>
+              <span id="num-d12" class="param-num">280</span>
+            </div>
+            <input id="in-d12" type="range" min="160" max="400" step="10" value="280">
+          </div>
+          <div class="param-item">
+            <div class="param-head">
+              <span class="param-label">車輪半径 R</span>
+              <span id="num-r" class="param-num">60</span>
+            </div>
+            <input id="in-r" type="range" min="35" max="90" step="5" value="60">
+          </div>
+        </div>
+      </div>
+
+      <div class="deck-col">
+        <div class="col-title">
+          <span>2D 閉ループ運動学</span>
+          <span class="mono" style="font-size: 11px; color: var(--ink-3);">L3B = 340 mm</span>
+        </div>
+        <div class="eq-list">
+          <div class="eq-row">
+            <span class="eq-key">サーボ指令角</span>
+            <span class="mono">φ = θB − ΔθR</span>
+          </div>
+          <div class="eq-row">
+            <span class="eq-key">前輪上げ下限</span>
+            <span id="eq-lift" class="mono">θB ≥ asin(H/d12) = 40.0°</span>
+          </div>
+          <div class="eq-row">
+            <span class="eq-key">定常登坂目標</span>
+            <span class="mono">θB ≈ ΔθR ≈ α ⇒ φ ≈ 0°</span>
+          </div>
+        </div>
+        <div id="check-banner" class="check-banner">
+          幾何条件 OK: d12 &gt; H（前輪クリアランス確保）
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const gridBg = document.getElementById('grid-bg');
+    const layerStairs = document.getElementById('layer-stairs');
+    const layerGuides = document.getElementById('layer-guides');
+    const layerRobot = document.getElementById('layer-robot');
+    const layerLabels = document.getElementById('layer-labels');
+
+    const btnPlay = document.getElementById('btn-play');
+    const btnReset = document.getElementById('btn-reset');
+    const btnGrid = document.getElementById('btn-grid');
+    const inProg = document.getElementById('in-progress');
+    const valProg = document.getElementById('val-progress');
+
+    const inH = document.getElementById('in-h');
+    const inD = document.getElementById('in-d');
+    const inD12 = document.getElementById('in-d12');
+    const inR = document.getElementById('in-r');
+
+    const numH = document.getElementById('num-h');
+    const numD = document.getElementById('num-d');
+    const numD12 = document.getElementById('num-d12');
+    const numR = document.getElementById('num-r');
+
+    const valPhi = document.getElementById('val-phi');
+    const valTb = document.getElementById('val-tb');
+    const valTr = document.getElementById('val-tr');
+    const valAlpha = document.getElementById('val-alpha');
+    const eqLift = document.getElementById('eq-lift');
+    const checkBanner = document.getElementById('check-banner');
+    const statusDot = document.getElementById('status-dot');
+    const hudPhase = document.getElementById('hud-phase');
+    const phaseTag = document.getElementById('phase-tag');
+
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let progress = 0.24;
+    let playing = !reducedMotion;
+    let showGrid = true;
+    let rafId = 0;
+    let prevMs = 0;
+
+    // 幾何定数 (mm): ピボット高さと後輪-ボギー間スパン
+    const hb = 85;
+    const L3B = 340;
+    const xStart = 380;
+
+    function el(tag, attrs, parent) {
+      const node = document.createElementNS(svgNS, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      if (parent) parent.appendChild(node);
+      return node;
+    }
+
+    // 段差角を車輪半径 R のオフセット軌道として平滑化し、接地点の連続解を得る
+    function wheelCenterY(wx, H, D, R) {
+      if (wx <= xStart - R) return R;
+      const dx = wx - xStart;
+      const k = Math.max(0, Math.floor((dx + R) / D));
+      const xEdge = xStart + k * D;
+      const distToEdge = wx - xEdge;
+      if (distToEdge < 0) {
+        const u = (distToEdge + R) / R;
+        const s = u * u * (3 - 2 * u);
+        return k * H + R + s * H;
+      }
+      return (k + 1) * H + R;
+    }
+
+    function solveRearWheel(jx, jy, H, D, R) {
+      let lo = jx - L3B;
+      let hi = jx - 40;
+      for (let i = 0; i < 24; i++) {
+        const mid = 0.5 * (lo + hi);
+        const ym = wheelCenterY(mid, H, D, R);
+        if (Math.hypot(jx - mid, jy - ym) > L3B) lo = mid;
+        else hi = mid;
+      }
+      const x3 = 0.5 * (lo + hi);
+      return { x: x3, y: wheelCenterY(x3, H, D, R) };
+    }
+
+    function fmtDeg(rad, signed = true) {
+      const deg = (rad * 180) / Math.PI;
+      if (!signed) return `${deg.toFixed(1)}°`;
+      const sign = deg >= 0.05 ? '+' : (deg <= -0.05 ? '−' : '');
+      return `${sign}${Math.abs(deg).toFixed(1)}°`;
+    }
+
+    function render() {
+      const H = parseFloat(inH.value);
+      const D = parseFloat(inD.value);
+      const d12 = parseFloat(inD12.value);
+      const R = parseFloat(inR.value);
+
+      valProg.textContent = `${Math.round(progress * 100)}%`;
+      numH.textContent = H;
+      numD.textContent = D;
+      numD12.textContent = d12;
+      numR.textContent = R;
+
+      const alpha = Math.atan2(H, D);
+      valAlpha.textContent = fmtDeg(alpha, false);
+
+      const tr0 = Math.asin(hb / L3B);
+      const x2Min = 60;
+      const x2Max = xStart + 2.3 * D;
+      const x2 = x2Min + progress * (x2Max - x2Min);
+      const y2 = wheelCenterY(x2, H, D, R);
+
+      let lo = x2 + 20;
+      let hi = x2 + d12;
+      for (let i = 0; i < 24; i++) {
+        const mid = 0.5 * (lo + hi);
+        const ym = wheelCenterY(mid, H, D, R);
+        if (Math.hypot(mid - x2, ym - y2) < d12) lo = mid;
+        else hi = mid;
+      }
+      const x1 = 0.5 * (lo + hi);
+      const y1 = wheelCenterY(x1, H, D, R);
+
+      const thetaB = Math.atan2(y1 - y2, x1 - x2);
+      const jbx = 0.5 * (x1 + x2) - hb * Math.sin(thetaB);
+      const jby = 0.5 * (y1 + y2) + hb * Math.cos(thetaB);
+
+      const w3 = solveRearWheel(jbx, jby, H, D, R);
+      const thetaR = Math.atan2(jby - w3.y, jbx - w3.x);
+      const dThetaR = thetaR - tr0;
+      const phi = thetaB - dThetaR;
+
+      const jrx = w3.x + 0.45 * (jbx - w3.x) - 35 * Math.sin(thetaR);
+      const jry = w3.y + 0.45 * (jby - w3.y) + 35 * Math.cos(thetaR);
+      const bodyPitch = 0.5 * dThetaR;
+
+      valPhi.textContent = fmtDeg(phi, true);
+      valTb.textContent = fmtDeg(thetaB, true);
+      valTr.textContent = fmtDeg(dThetaR, true);
+
+      const impossible = d12 <= H + 5;
+      if (impossible) {
+        eqLift.textContent = `θB ≥ asin(H/d12) (到達不可)`;
+        checkBanner.textContent = `干渉警告: d12 (${d12} mm) ≤ H (${H} mm) のため前輪が段上に届きません`;
+        checkBanner.classList.add('is-warn');
+        statusDot.classList.add('is-warn');
+      } else {
+        const liftDeg = (Math.asin(H / d12) * 180) / Math.PI;
+        eqLift.textContent = `θB ≥ asin(H/d12) = ${liftDeg.toFixed(1)}°`;
+        checkBanner.textContent = `幾何条件 OK: d12 (${d12} mm) > H (${H} mm)`;
+        checkBanner.classList.remove('is-warn');
+        statusDot.classList.remove('is-warn');
+      }
+
+      if (x1 < xStart - R) {
+        hudPhase.textContent = 'フェーズ 0: 平地走行 · φ = 0° (中立)';
+        phaseTag.textContent = 'PHASE 0';
+      } else if (x2 < xStart - R) {
+        hudPhase.textContent = `フェーズ 1: 1段目アプローチ · 前輪上げ φ = ${fmtDeg(phi)}`;
+        phaseTag.textContent = 'PHASE 1';
+      } else if (w3.x < xStart - R) {
+        hudPhase.textContent = `フェーズ 2: 中輪・後輪遷移 · サーボ追従 φ = ${fmtDeg(phi)}`;
+        phaseTag.textContent = 'PHASE 2';
+      } else {
+        hudPhase.textContent = `フェーズ 3: 定常登坂 · 階段勾配 α = ${fmtDeg(alpha, false)} に整定`;
+        phaseTag.textContent = 'PHASE 3';
+      }
+
+      const scale = 0.44;
+      const ox = 110;
+      const oy = 335;
+      const sx = x => ox + x * scale;
+      const sy = y => oy - y * scale;
+
+      layerStairs.replaceChildren();
+      layerGuides.replaceChildren();
+      layerRobot.replaceChildren();
+      layerLabels.replaceChildren();
+
+      // 階段断面
+      let stairPath = `M 0 ${sy(0)} L ${sx(xStart)} ${sy(0)}`;
+      const numSteps = 5;
+      for (let k = 0; k < numSteps; k++) {
+        const xs = xStart + k * D;
+        const ys = (k + 1) * H;
+        stairPath += ` L ${sx(xs)} ${sy(ys)} L ${sx(xs + D)} ${sy(ys)}`;
+      }
+      stairPath += ` L 960 ${sy(numSteps * H)} L 960 380 L 0 380 Z`;
+      el('path', {
+        d: stairPath,
+        fill: '#f4f3ef',
+        stroke: '#b8b4aa',
+        'stroke-width': '1.25'
+      }, layerStairs);
+
+      // 階段平均勾配ライン
+      el('line', {
+        x1: sx(xStart), y1: sy(0),
+        x2: sx(xStart + 3.6 * D), y2: sy(3.6 * H),
+        stroke: '#6b727c', 'stroke-width': '1', 'stroke-dasharray': '5 4'
+      }, layerGuides);
+
+      // JB 水平基準線
+      el('line', {
+        x1: sx(jbx) - 52, y1: sy(jby),
+        x2: sx(jbx) + 64, y2: sy(jby),
+        stroke: '#6b727c', 'stroke-width': '1', 'stroke-dasharray': '3 3'
+      }, layerGuides);
+
+      // ボギー弦 W2 -> W1
+      el('line', {
+        x1: sx(x2), y1: sy(y2), x2: sx(x1), y2: sy(y1),
+        stroke: '#1d5fa8', 'stroke-width': '1', 'stroke-dasharray': '3 3', 'stroke-opacity': '0.55'
+      }, layerGuides);
+
+      // ロッカーリンク (W3 -> JR -> JB)
+      el('path', {
+        d: `M ${sx(w3.x)} ${sy(w3.y)} L ${sx(jrx)} ${sy(jry)} L ${sx(jbx)} ${sy(jby)}`,
+        fill: 'none',
+        stroke: '#1f7a4d',
+        'stroke-width': '5.5',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round'
+      }, layerRobot);
+
+      // 車体シャーシ
+      const chW = 140 * scale;
+      const chH = 54 * scale;
+      const degBody = -(bodyPitch * 180) / Math.PI;
+      const chG = el('g', { transform: `translate(${sx(jrx)}, ${sy(jry)}) rotate(${degBody})` }, layerRobot);
+      el('rect', {
+        x: -chW / 2, y: -chH - 7, width: chW, height: chH, rx: 2,
+        fill: '#fbfaf7', stroke: '#141619', 'stroke-width': '1.5'
+      }, chG);
+      el('circle', { cx: 0, cy: 0, r: 4.5, fill: '#141619' }, chG);
+
+      // ボギーリンク (W2 -> JB -> W1)
+      el('path', {
+        d: `M ${sx(x2)} ${sy(y2)} L ${sx(jbx)} ${sy(jby)} L ${sx(x1)} ${sy(y1)}`,
+        fill: 'none',
+        stroke: '#1d5fa8',
+        'stroke-width': '5.5',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round'
+      }, layerRobot);
+
+      // 車輪
+      const wheels = [
+        { x: w3.x, y: w3.y, lbl: 'W3' },
+        { x: x2, y: y2, lbl: 'W2' },
+        { x: x1, y: y1, lbl: 'W1' }
+      ];
+      for (const w of wheels) {
+        const wr = R * scale;
+        el('circle', {
+          cx: sx(w.x), cy: sy(w.y), r: wr,
+          fill: '#fbfaf7', stroke: '#141619', 'stroke-width': '2'
+        }, layerRobot);
+        el('circle', {
+          cx: sx(w.x), cy: sy(w.y), r: 3.5,
+          fill: '#141619'
+        }, layerRobot);
+        const t = el('text', {
+          x: sx(w.x), y: sy(w.y) + wr + 15,
+          'text-anchor': 'middle', 'font-size': '12', 'font-family': 'var(--mono)', fill: '#474d56'
+        }, layerLabels);
+        t.textContent = w.lbl;
+      }
+
+      // ボギーサーボ関節 JB
+      el('circle', {
+        cx: sx(jbx), cy: sy(jby), r: 8,
+        fill: '#fbfaf7', stroke: '#d94326', 'stroke-width': '2.5'
+      }, layerRobot);
+      el('circle', {
+        cx: sx(jbx), cy: sy(jby), r: 2.5,
+        fill: '#d94326'
+      }, layerRobot);
+
+      const tServo = el('text', {
+        x: sx(jbx), y: sy(jby) - 16,
+        'text-anchor': 'middle', 'font-size': '12', 'font-family': 'var(--mono)', fill: '#d94326'
+      }, layerLabels);
+      tServo.textContent = `JB φ=${fmtDeg(phi)}`;
+    }
+
+    function schedule() {
+      if (!rafId && playing) { prevMs = 0; rafId = requestAnimationFrame(tick); }
+    }
+
+    function tick(ts) {
+      rafId = 0;
+      if (!playing) return;
+      const elapsedSec = prevMs ? Math.min(0.05, (ts - prevMs) / 1000) : 1 / 60;
+      prevMs = ts;
+      progress = (progress + elapsedSec * 0.13) % 1;
+      inProg.value = progress.toFixed(3);
+      render();
+      schedule();
+    }
+
+    function togglePlay() {
+      playing = !playing;
+      btnPlay.textContent = playing ? '一時停止' : '再生';
+      schedule();
+    }
+
+    function resetSim() {
+      progress = 0;
+      inProg.value = '0';
+      render();
+    }
+
+    [inH, inD, inD12, inR].forEach(sl => sl.addEventListener('input', render));
+
+    inProg.addEventListener('input', () => {
+      playing = false;
+      btnPlay.textContent = '再生';
+      progress = parseFloat(inProg.value);
+      render();
+    });
+
+    btnPlay.addEventListener('click', togglePlay);
+    btnReset.addEventListener('click', resetSim);
+    btnGrid.addEventListener('click', () => {
+      showGrid = !showGrid;
+      btnGrid.setAttribute('aria-pressed', String(showGrid));
+      gridBg.style.display = showGrid ? 'block' : 'none';
+    });
+
+    document.addEventListener('keydown', e => {
+      if (e.target.tagName === 'INPUT') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.key === 'r' || e.key === 'R') {
+        resetSim();
+      } else if (e.key === 'g' || e.key === 'G') {
+        btnGrid.click();
+      } else if (e.key === 'ArrowRight') {
+        playing = false;
+        btnPlay.textContent = '再生';
+        progress = Math.min(1, progress + 0.02);
+        inProg.value = progress.toFixed(3);
+        render();
+      } else if (e.key === 'ArrowLeft') {
+        playing = false;
+        btnPlay.textContent = '再生';
+        progress = Math.max(0, progress - 0.02);
+        inProg.value = progress.toFixed(3);
+        render();
+      }
+    });
+
+    btnPlay.textContent = playing ? '一時停止' : '再生';
+    render();
+    schedule();
+  </script>
+</body>
+</html>
