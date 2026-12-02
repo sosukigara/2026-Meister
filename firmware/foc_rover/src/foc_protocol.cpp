@@ -86,20 +86,73 @@ Request classify(const char* line) {
   return req;
 }
 
+namespace {
+inline void appendChar(char* out, size_t cap, size_t& pos, char c) {
+  if (out != nullptr && cap > 0 && pos + 1 < cap) {
+    out[pos] = c;
+  }
+  ++pos;
+}
+
+inline void appendUint(char* out, size_t cap, size_t& pos, uint32_t v) {
+  char tmp[12];
+  size_t n = 0;
+  do {
+    tmp[n++] = static_cast<char>('0' + (v % 10u));
+    v /= 10u;
+  } while (v != 0u);
+  while (n > 0) {
+    appendChar(out, cap, pos, tmp[--n]);
+  }
+}
+
+inline void appendFixed(char* out, size_t cap, size_t& pos, float val,
+                        uint32_t scale, uint8_t decimals) {
+  if (!std::isfinite(val)) val = 0.0f;
+  const bool neg = val < 0.0f;
+  const float scaled_f = (neg ? -val : val) * static_cast<float>(scale) + 0.5f;
+  const uint32_t scaled = static_cast<uint32_t>(scaled_f);
+  if (neg && scaled != 0u) {
+    appendChar(out, cap, pos, '-');
+  }
+  appendUint(out, cap, pos, scaled / scale);
+  appendChar(out, cap, pos, '.');
+  uint32_t frac = scaled % scale;
+  char fbuf[8];
+  for (int i = static_cast<int>(decimals) - 1; i >= 0; --i) {
+    fbuf[i] = static_cast<char>('0' + (frac % 10u));
+    frac /= 10u;
+  }
+  for (uint8_t i = 0; i < decimals; ++i) {
+    appendChar(out, cap, pos, fbuf[i]);
+  }
+}
+}  // namespace
+
 size_t formatCsvRow(char* out, size_t cap, float t_s, uint8_t ch, float mech_rad,
                     float vel_rps, float iq, uint8_t mode, float id, float vq, float vd) {
-  const int written =
-      std::snprintf(out, cap, "%.3f,%u,%.4f,%.2f,%.3f,%u,%.3f,%.3f,%.3f",
-                    static_cast<double>(t_s), static_cast<unsigned>(ch),
-                    static_cast<double>(mech_rad), static_cast<double>(vel_rps),
-                    static_cast<double>(iq), static_cast<unsigned>(mode),
-                    static_cast<double>(id), static_cast<double>(vq),
-                    static_cast<double>(vd));
-  if (written < 0) {
-    if (cap > 0) out[0] = '\0';
-    return 0;
+  size_t pos = 0;
+  appendFixed(out, cap, pos, t_s, 1000u, 3);
+  appendChar(out, cap, pos, ',');
+  appendUint(out, cap, pos, ch);
+  appendChar(out, cap, pos, ',');
+  appendFixed(out, cap, pos, mech_rad, 10000u, 4);
+  appendChar(out, cap, pos, ',');
+  appendFixed(out, cap, pos, vel_rps, 10000u, 4);
+  appendChar(out, cap, pos, ',');
+  appendFixed(out, cap, pos, iq, 1000u, 3);
+  appendChar(out, cap, pos, ',');
+  appendUint(out, cap, pos, mode);
+  appendChar(out, cap, pos, ',');
+  appendFixed(out, cap, pos, id, 1000u, 3);
+  appendChar(out, cap, pos, ',');
+  appendFixed(out, cap, pos, vq, 1000u, 3);
+  appendChar(out, cap, pos, ',');
+  appendFixed(out, cap, pos, vd, 1000u, 3);
+  if (out != nullptr && cap > 0) {
+    out[pos < cap ? pos : (cap - 1)] = '\0';
   }
-  return static_cast<size_t>(written);
+  return pos;
 }
 
 size_t csvFieldCount(const char* row, size_t len) {
