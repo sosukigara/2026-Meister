@@ -1,0 +1,93 @@
+#ifndef SL_DRIVE_H
+#define SL_DRIVE_H
+
+#include <Arduino.h>
+#include <SimpleFOC.h>
+
+#if USE_SENSORLESS_OBSERVER
+#include <SimpleFOCDrivers.h>
+#include "encoders/MXLEMMING_observer/MXLEMMINGObserverSensor.h"
+#endif
+
+#include "sl_board.h"
+#include "sl_config.h"
+#include "sl_state_machine.h"
+
+class SlDrive {
+ public:
+  explicit SlDrive(SlBoard& board);
+
+  void begin();
+  void poll();
+
+  // Verification steps:
+  // Step 1: Current-sense offset + 3-phase split probe (no spinning)
+  bool runStep1CurrentSenseCheck();
+  // Step 2: SimpleFOC characteriseMotor(voltage) to measure R and L
+  bool runStep2CharacteriseMotor(float voltage_v);
+  // Step 3: Unloaded sensorless startup test (motor rad/s, outer AS5600 loop OFF)
+  bool runStep3NoLoadMotorRps(float motor_rps);
+  // Step 4: Full wheel velocity control with 1/20 AS5600 outer PI + odometry + stall resync
+  bool runStep4WheelRps(float wheel_rps);
+
+  void stop();
+  void emergencyStop(const char* reason);
+  void clearFault();
+
+  // Runtime tuning commands
+  bool setPolePairs(int pp);
+  bool setResistance(float ohms);
+  bool setInductanceMilliHenry(float mh);
+  bool setKvRating(float kv);
+  bool setCurrentLimit(float amps);
+  bool setVoltageLimit(float volts);
+  bool setOpenLoopVoltage(float volts);
+
+  void printStatus();
+  void printEncoderStatus();
+  void printTelemetryIfDue(uint32_t now_ms);
+
+  bool enabled() const { return motor_.enabled != 0; }
+  bool faulted() const { return sm_.state() == sl_ctrl::DriveState::FAULT; }
+
+ private:
+  bool ensureCurrentSenseAligned();
+  void applyGains();
+  void recomputeObserverFluxLinkage();
+  float readPhaseCurrentMax(PhaseCurrent_s& out_raw);
+  bool checkOverCurrent(uint32_t now_ms, float peak_a);
+  bool checkVinRun(uint32_t now_ms);
+
+  SlBoard& board_;
+  BLDCDriver3PWM driver_;
+  InlineCurrentSense cs_;
+  BLDCMotor motor_;
+#if USE_SENSORLESS_OBSERVER
+  MXLEMMINGObserverSensor observer_;
+#endif
+  sl_ctrl::DriveStateMachine sm_;
+
+  bool cs_aligned_ = false;
+  bool outer_loop_enabled_ = false;
+  float cmd_motor_rad_s_ = 0.0f;
+  float user_current_limit_ = sl_cfg::kCurrentLimitDefaultA;
+  float user_voltage_limit_ = sl_cfg::kVoltageLimitDefaultV;
+  float openloop_voltage_ = sl_cfg::kOpenLoopVoltageDefaultV;
+
+  sl_ctrl::StateOutput last_out_;
+  PhaseCurrent_s last_phase_c_{0.0f, 0.0f, 0.0f};
+  float last_peak_a_ = 0.0f;
+  float last_obs_vel_ = 0.0f;
+
+  uint32_t last_outer_ms_ = 0;
+  uint32_t last_telem_ms_ = 0;
+
+  bool oc_active_ = false;
+  uint32_t oc_since_ms_ = 0;
+  bool hard_oc_active_ = false;
+  uint32_t hard_oc_since_ms_ = 0;
+  bool vin_low_ = false;
+  uint32_t vin_low_since_ms_ = 0;
+};
+
+#endif  // SL_DRIVE_H
