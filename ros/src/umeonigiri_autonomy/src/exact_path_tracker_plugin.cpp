@@ -61,6 +61,7 @@ class ExactPathTracker : public nav2_core::Controller {
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".start_rotate_exit_rad", rclcpp::ParameterValue(0.10));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".start_rotate_vel", rclcpp::ParameterValue(1.00));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".goal_xy_tolerance", rclcpp::ParameterValue(0.12));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".goal_yaw_tolerance", rclcpp::ParameterValue(3.15));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".transform_tolerance", rclcpp::ParameterValue(0.15));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".collision_check_time_s", rclcpp::ParameterValue(0.55));
 
@@ -81,6 +82,7 @@ class ExactPathTracker : public nav2_core::Controller {
     node->get_parameter(name_ + ".start_rotate_exit_rad", base_cfg_.start_rotate_exit_rad);
     node->get_parameter(name_ + ".start_rotate_vel", base_cfg_.start_rotate_vel);
     node->get_parameter(name_ + ".goal_xy_tolerance", base_cfg_.goal_xy_tolerance);
+    node->get_parameter(name_ + ".goal_yaw_tolerance", base_cfg_.goal_yaw_tolerance);
     node->get_parameter(name_ + ".transform_tolerance", transform_tolerance_);
     node->get_parameter(name_ + ".collision_check_time_s", collision_check_time_s_);
 
@@ -99,7 +101,10 @@ class ExactPathTracker : public nav2_core::Controller {
     for (const auto& ps : path.poses) {
       pts.push_back({ps.pose.position.x, ps.pose.position.y});
     }
-    core_.SetPath(pts);
+    const double goal_yaw = path.poses.empty()
+        ? std::numeric_limits<double>::quiet_NaN()
+        : tf2::getYaw(path.poses.back().pose.orientation);
+    core_.SetPath(pts, goal_yaw);
   }
 
   geometry_msgs::msg::TwistStamped computeVelocityCommands(

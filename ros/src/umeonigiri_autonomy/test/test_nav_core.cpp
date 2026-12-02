@@ -447,5 +447,46 @@ TEST(ShortestSmoothPlannerCore, HysteresisKeepsValidInflatedPassageWithoutFalseR
   EXPECT_LT(PointToPolylineDist(mid.x, mid.y, orig_pts), 1e-6);
 }
 
+TEST(ExactPathTrackerCore, EnforcesGoalYawBeforeReachingGoal) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 40; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  TrackerConfig cfg;
+  cfg.goal_xy_tolerance = 0.12;
+  cfg.goal_yaw_tolerance = 0.12;
+  cfg.min_turning_radius_m = 0.0;
+  ExactPathTrackerCore tracker(cfg);
+  const double target_yaw = 1.57079632679;  // +90 deg from path tangent
+  tracker.SetPath(path, target_yaw);
+
+  Pose2D robot{0.0, 0.0, 0.0};
+  constexpr double kDt = 0.025;
+  double vx = 0.0, wz = 0.0;
+  bool saw_goal_rotation = false;
+  bool reached = false;
+  for (int k = 0; k < 600; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, kDt, vx, wz);
+    if (cmd.rotating_to_goal) {
+      saw_goal_rotation = true;
+    }
+    if (cmd.goal_reached) {
+      reached = true;
+      break;
+    }
+    vx = cmd.vx;
+    wz = cmd.wz;
+    const double mid_yaw = robot.yaw + 0.5 * wz * kDt;
+    robot.x += vx * std::cos(mid_yaw) * kDt;
+    robot.y += vx * std::sin(mid_yaw) * kDt;
+    robot.yaw += wz * kDt;
+  }
+  ASSERT_TRUE(reached);
+  EXPECT_TRUE(saw_goal_rotation);
+  EXPECT_LE(std::hypot(robot.x - 2.0, robot.y), cfg.goal_xy_tolerance + 0.02);
+  const double yaw_err = std::remainder(target_yaw - robot.yaw, 2.0 * 3.14159265358979323846);
+  EXPECT_LE(std::abs(yaw_err), cfg.goal_yaw_tolerance + 1e-6);
+}
+
 }  // namespace
 }  // namespace umeonigiri_autonomy

@@ -197,7 +197,7 @@ public:
     min_conf_ = this->declare_parameter<double>("min_confidence", 0.35);
     max_width_ratio_ = this->declare_parameter<double>("max_box_width_ratio", 0.65);
     self_mask_bottom_ratio_ = std::clamp(
-        this->declare_parameter<double>("self_mask_bottom_ratio", 0.12), 0.0, 0.45);
+        this->declare_parameter<double>("self_mask_bottom_ratio", 0.22), 0.0, 0.45);
     const int confirm_frames = this->declare_parameter<int>("confirm_frames", 2);
     const double max_pixel_jump = this->declare_parameter<double>("max_pixel_jump", 35.0);
     cooldown_sec_ = this->declare_parameter<double>("cooldown_sec", 0.35);
@@ -1475,7 +1475,7 @@ cleanup:
   std::vector<std::string> target_classes_;
   double min_conf_ = 0.35;
   double max_width_ratio_ = 0.65;
-  double self_mask_bottom_ratio_ = 0.12;
+  double self_mask_bottom_ratio_ = 0.22;
   double cooldown_sec_ = 0.35;
   StabilityGate gate_;
 
