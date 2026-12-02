@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-// 1 = Plan A (MXLEMMINGObserverSensor + foc_current), 0 = Plan B (velocity_openloop + outer AS5600 PID)
+// 1 = Hybrid Observer (I/f low-speed + MXLEMMINGObserverSensor high-speed), 0 = Plan B (open-loop only)
 #ifndef USE_SENSORLESS_OBSERVER
 #define USE_SENSORLESS_OBSERVER 1
 #endif
@@ -18,7 +18,7 @@ static_assert(FOC_ACTIVE_CHANNEL == 0 || FOC_ACTIVE_CHANNEL == 1,
 
 namespace sl_cfg {
 
-constexpr char kFirmwareVersion[] = "0.1.0";
+constexpr char kFirmwareVersion[] = "0.2.0";
 
 struct ChannelPins {
   int pwm_a;
@@ -40,14 +40,27 @@ constexpr ChannelPins kActivePins = (FOC_ACTIVE_CHANNEL == 0) ? kM0Pins : kM1Pin
 constexpr ChannelPins kInactivePins = (FOC_ACTIVE_CHANNEL == 0) ? kM1Pins : kM0Pins;
 constexpr int kSharedEnablePin = 12;
 
-// Power rail & INA240A2 inline current sense (R010 = 10 mOhm confirmed on hardware 2026-12-02, x50 gain -> +/-3.3 A).
+// Power rail: 12 V / 6 A (72 W) supply ceiling + INA240A2 inline current sense (R010 = 10 mOhm, x50 -> +/-3.3 A).
 constexpr float kSupplyVolts = 12.0f;
-// Keep driver PWM ceiling at 11 V (centered at 5.5 V) so motor_.voltage_limit (2-3 V) never clips
+constexpr float kSupplyMaxTotalAmps = 6.0f;
+// Per-motor DC bus current cap: 2.5 A (30 W) for single-wheel bench; 0.85 A (10.2 W x 6 = 5.1 A + logic < 6 A) for 6WD.
+constexpr float kMaxBusCurrentDefaultA = 2.5f;
+constexpr float kMaxBusCurrentSixWheelA = 0.85f;
+constexpr float kMaxBusCurrentMinA = 0.5f;
+constexpr float kMaxBusCurrentMaxA = 3.0f;
+constexpr float kBusPowerMarginFactor = 1.25f;  // Accounts for inverter switching + copper loss
+constexpr float kBusVoltageFloorV = 1.5f;       // Preserves full low-speed climbing torque below 1.5 V
+
+// Keep driver PWM ceiling at 11 V (centered at 5.5 V) so motor_.voltage_limit never clips
 // in setPwm() (which would corrupt MXLEMMINGObserverSensor's Ualpha/Ubeta) and EG2133 bootstrap recharges.
 constexpr float kDriverVoltageLimitV = 11.0f;
 constexpr float kUndervoltageStartVolts = 10.0f;
 constexpr float kUndervoltageRunVolts = 9.0f;
 constexpr uint32_t kUndervoltageRunMs = 500;
+// Linearly derate current before 9.0 V VIN_LOW trip so a 12 V 6 A CC supply does not brown out ESP32.
+constexpr float kVinFoldbackStartV = 10.8f;
+constexpr float kVinFoldbackFullV = 9.5f;
+constexpr float kVinFoldbackMinScale = 0.30f;
 constexpr int kVinSensePin = 13;
 constexpr float kVinDividerRatio = 8.5f;
 
@@ -55,13 +68,13 @@ constexpr float kShuntOhms = 0.01f;
 constexpr float kCurrentSenseGain = 50.0f;
 constexpr float kShuntFullScaleAmps = 3.3f;
 
-// Keep limits strictly below the +/-3.3 A INA240A2 saturation ceiling during bring-up.
+// Keep limits strictly below the +/-3.3 A INA240A2 saturation ceiling.
 constexpr float kCurrentLimitDefaultA = 2.0f;
 constexpr float kCurrentLimitMinA = 0.5f;
 constexpr float kCurrentLimitMaxA = 2.5f;
 
-// Start safely at 2.5 V; allow raising up to 8.0 V via 'V' once Step 3 passes (600 RPM LA8308 needs ~6.7 V BEMF).
-constexpr float kVoltageLimitDefaultV = 2.5f;
+// 5.5 V gives clean BEMF headroom past 12.5 wheel RPM (~2.8 V BEMF) while capping 6WD power on 12 V 6 A.
+constexpr float kVoltageLimitDefaultV = 5.5f;
 constexpr float kVoltageLimitMinV = 1.0f;
 constexpr float kVoltageLimitMaxV = 8.0f;
 
@@ -72,8 +85,7 @@ constexpr uint32_t kOcTripMs = 50;
 constexpr float kHardOcTripAmps = 3.15f;
 constexpr uint32_t kHardOcTripMs = 5;
 
-// LA8308 90KV defaults (official datasheet PDF: 36N40P = 20 PP; Robu.in web table's 36N42P contradicts its own PDF).
-// Runtime override via 'P' remains available.
+// LA8308 90KV defaults (official datasheet PDF: 36N40P = 20 PP; runtime override via 'P' remains available).
 constexpr int kDefaultPolePairs = 20;
 constexpr float kDefaultKvRating = 90.0f;
 // Phase-to-neutral (Y-equivalent) defaults required by MXLEMMINGObserverSensor's Ualpha - R*Ia equation:
@@ -94,11 +106,13 @@ constexpr float kCharVoltageDefaultV = 0.22f;
 constexpr float kCharVoltageMinV = 0.10f;
 constexpr float kCharVoltageMaxV = 0.30f;
 constexpr float kAlignVoltageV = 0.28f;
-// SimpleFOC 2.4.0 runs velocity_openloop with foc_current torque regulation:
-// current_limit caps startup phase current while voltage_limit provides BEMF headroom during ramp.
-constexpr float kOpenLoopCurrentDefaultA = 1.5f;
+
+// Dynamic low-speed I/f current: stay cool at idle/no-load, boost smoothly when AS5600 detects climbing lag.
+constexpr float kOpenLoopCurrentIdleA = 0.9f;
+constexpr float kOpenLoopCurrentDefaultA = 2.0f;
 constexpr float kOpenLoopCurrentMinA = 0.5f;
 constexpr float kOpenLoopCurrentMaxA = 2.2f;
+constexpr float kOpenLoopBoostGainAPerWheelRadS = 2.5f;
 
 // Mechanical transmission: 1/20 reduction between motor shaft and wheel-mounted AS5600.
 constexpr float kGearRatio = 20.0f;
@@ -106,16 +120,31 @@ constexpr bool kInvertWheelEncoderDefault = false;  // Toggle at runtime with 'F
 constexpr float kMaxMotorRps = 12.0f;  // Headroom below ~13.8 rps 12 V plateau (0.60 wheel rps = 36 wheel RPM)
 constexpr float kMaxWheelRps = kMaxMotorRps / kGearRatio;
 
-// Startup & observer handoff state machine thresholds (motor-shaft rad/s).
-// 100 ms lock + ~200 ms ramp to 16 rad/s (~2.55 rps, 1.70 V BEMF -> 0.8 V headroom at 2.5 V limit) + 80 ms hold -> ~0.38 s.
+// Hybrid startup, phase-synchronized observer handoff, and hysteresis fallback thresholds (motor-shaft rad/s).
+// 1 wheel RPM = 2.0944 motor rad/s at 1:20 reduction.
 constexpr uint32_t kAlignLockMs = 100;
-constexpr float kStartupAccelRadS2 = 80.0f;       // Fast, slip-free kick to handoff speed
-constexpr float kHandoffMotorRadS = 16.0f;        // ~2.55 rps motor (~1.70 V BEMF on 90KV)
-constexpr float kHandoffObsStableRadS = 12.0f;    // Observer must track above this before handoff
-constexpr uint32_t kHandoffHoldMs = 80;           // Continuous tracking required before handoff
-constexpr uint32_t kStartupTimeoutMs = 3500;      // Abort startup if observer never locks
-constexpr uint32_t kHandoffGraceMs = 200;         // Ignore 1-tick LPF_velocity zero right after handoff
-constexpr float kClosedLoopMinRadS = 8.0f;        // Below this speed, fall back to open-loop ramp
+constexpr float kStartupAccelRadS2 = 80.0f;       // Fast, slip-free ramp up to handoff speed
+constexpr float kDecelSlewRadS2 = 35.0f;          // Gentler decel ramp to avoid regen OVP on 12 V 6 A supply
+constexpr float kHandoffMotorRadS = 24.0f;        // ~11.5 wheel RPM (~229 motor RPM, ~2.55 V BEMF on 90KV)
+constexpr float kHandoffObsStableRadS = 18.0f;    // ~8.6 wheel RPM observer velocity lock minimum
+constexpr float kHandoffWheelMinRadS = 0.95f;     // ~9.1 wheel RPM AS5600 confirmation when outer loop is ON
+constexpr uint32_t kHandoffHoldMs = 200;          // 200 ms observer warm-up & phase convergence window
+constexpr uint32_t kStartupTimeoutMs = 4000;      // Abort startup if observer never locks
+constexpr uint32_t kHandoffGraceMs = 200;         // Ignore 1-tick LPF_velocity transient right after handoff
+
+// SimpleFOC 2.4.0 velocity_openloop drives +q-axis current (theta_ol + pi/2):
+// rotor flux (theta_obs) equilibrates near +90 deg at no load, shifting toward 0 deg (fwd load) or +180 deg (rev load).
+constexpr float kPhaseFwdMinRad = 0.2618f;        // +15 deg
+constexpr float kPhaseFwdMaxRad = 1.9199f;        // +110 deg
+constexpr float kPhaseRevMinRad = 1.2217f;        // +70 deg
+constexpr float kPhaseRevMaxRad = 2.8798f;        // +165 deg
+constexpr float kPhaseJitterMaxRad = 0.2618f;     // +/-15 deg phase convergence tolerance
+constexpr float kPhaseFilterAlpha = 0.30f;
+
+// Hysteresis lower bounds: fall back smoothly to I/f before BEMF collapses.
+constexpr float kClosedLoopMinRadS = 16.0f;       // ~7.6 wheel RPM (~153 motor RPM) command lower bound
+constexpr float kFallbackWheelMinRadS = 0.78f;    // ~7.5 wheel RPM AS5600 measured speed fallback bound
+constexpr uint32_t kFallbackHoldMs = 100;         // Debounce brief load dips before soft I/f fallback
 
 // Outer wheel-side AS5600 loop (50 Hz) & stall/desync detection.
 constexpr uint32_t kOuterLoopPeriodMs = 20;       // 50 Hz
@@ -129,14 +158,18 @@ constexpr float kStallErrWheelRadS = 0.25f;       // Command vs measured wheel s
 constexpr uint32_t kStallDetectMs = 600;
 constexpr uint8_t kMaxResyncAttempts = 3;
 
-// Inner FOC current / velocity loop initial gains for LA8308 @ 12 V.
-constexpr float kPidCurrentP = 0.8f;
-constexpr float kPidCurrentI = 300.0f;
+// Inner FOC current / velocity loop defaults (LA8308 R_ph=0.11 ohm, Lq=63.1 uH @ 250 Hz BW; auto-tuned from loopFOC Hz).
+constexpr float kCurrentBwRatioOfLoopFoc = 0.06f;  // 6% of measured loopFOC() frequency (within 5-10% spec)
+constexpr float kCurrentBwMinHz = 120.0f;
+constexpr float kCurrentBwDefaultHz = 250.0f;
+constexpr float kCurrentBwMaxHz = 400.0f;
+constexpr float kPidCurrentP = 0.10f;
+constexpr float kPidCurrentI = 175.0f;
 constexpr float kPidCurrentRampVps = 400.0f;
 constexpr float kPidVelP = 0.12f;
 constexpr float kPidVelI = 1.2f;
-constexpr float kPidVelRamp = 25.0f;
-constexpr float kLpfCurrentTf = 0.002f;
+constexpr float kPidVelRamp = 15.0f;
+constexpr float kLpfCurrentTf = 0.00013f;
 constexpr float kLpfVelTf = 0.015f;
 constexpr unsigned int kMotionDownsample = 4;
 

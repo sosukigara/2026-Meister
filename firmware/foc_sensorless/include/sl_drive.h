@@ -46,13 +46,9 @@ class SlDrive {
   void poll();
 
   // Verification steps:
-  // Step 1: Current-sense offset + 3-phase split probe (no spinning)
   bool runStep1CurrentSenseCheck();
-  // Step 2: SimpleFOC characteriseMotor(voltage) to measure R and L
   bool runStep2CharacteriseMotor(float voltage_v);
-  // Step 3: Unloaded sensorless startup test (motor rad/s, outer AS5600 loop OFF)
   bool runStep3NoLoadMotorRps(float motor_rps);
-  // Step 4: Full wheel velocity control with 1/20 AS5600 outer PI + odometry + stall resync
   bool runStep4WheelRps(float wheel_rps);
 
   void stop();
@@ -67,6 +63,8 @@ class SlDrive {
   bool setCurrentLimit(float amps);
   bool setVoltageLimit(float volts);
   bool setOpenLoopCurrent(float amps);
+  bool setMaxBusCurrent(float amps);
+  bool autoTuneCurrentController(float bw_hz_override = 0.0f);
 
   void printStatus();
   void printEncoderStatus();
@@ -83,6 +81,8 @@ class SlDrive {
   void recomputeObserverFluxLinkage();
   void resetObserver();
   void clearRuntimeOutputs();
+  float estimateBemfVolts(float motor_rad_s) const;
+  float measuredLoopFocHz() const;
   float readPhaseCurrentMax(PhaseCurrent_s& out_raw);
   bool checkOverCurrent(uint32_t now_ms, float peak_a);
   bool checkVinRun(uint32_t now_ms);
@@ -103,6 +103,11 @@ class SlDrive {
   float user_current_limit_ = sl_cfg::kCurrentLimitDefaultA;
   float user_voltage_limit_ = sl_cfg::kVoltageLimitDefaultV;
   float openloop_current_ = sl_cfg::kOpenLoopCurrentDefaultA;
+  float max_bus_current_a_ = sl_cfg::kMaxBusCurrentDefaultA;
+  float active_current_limit_ = sl_cfg::kOpenLoopCurrentDefaultA;
+  float last_bus_current_est_ = 0.0f;
+  float last_phase_err_rad_ = 0.0f;
+  bool phase_valid_ = false;
 
   sl_ctrl::StateOutput last_out_;
   PhaseCurrent_s last_phase_c_{0.0f, 0.0f, 0.0f};

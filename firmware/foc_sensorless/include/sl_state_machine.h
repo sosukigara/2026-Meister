@@ -3,6 +3,8 @@
 
 #include <cstdint>
 
+#include "sl_config.h"
+
 namespace sl_ctrl {
 
 enum class DriveState : uint8_t {
@@ -26,24 +28,29 @@ struct StateInput {
   float cmd_motor_rad_s = 0.0f;     // Desired motor-shaft velocity (wheel_rad_s * gear_ratio)
   float observer_rad_s = 0.0f;      // Estimated motor-shaft velocity from MXLEMMING observer
   float wheel_meas_rad_s = 0.0f;    // Measured wheel-shaft velocity from independent AS5600
+  float phase_err_rad = 1.5707963f; // wrap(observer_el - openloop_el); +pi/2 at no-load I/f sync
+  bool phase_valid = true;          // False until observer has run at least once
+  float openloop_current_max_a = sl_cfg::kOpenLoopCurrentDefaultA;
   bool outer_loop_enabled = false;  // Step 3: false (bare motor), Step 4: true (AS5600 integrated)
   bool as5600_ok = false;
-  bool use_observer = true;         // true = Plan A, false = Plan B
+  bool use_observer = true;         // true = Hybrid Observer, false = Plan B open-loop
 };
 
 struct StateOutput {
   DriveState state = DriveState::IDLE;
   FaultReason fault = FaultReason::NONE;
   bool motor_enabled = false;
-  bool closed_loop = false;         // true -> foc_current velocity, false -> velocity_openloop
+  bool closed_loop = false;         // true -> foc_current velocity, false -> velocity_openloop I/f
   float motor_target_rad_s = 0.0f;  // Target fed to motor.move()
+  float openloop_current_a = sl_cfg::kOpenLoopCurrentDefaultA;  // Dynamic I/f current setpoint
   float outer_trim_rad_s = 0.0f;
   uint8_t resync_count = 0;
   bool state_changed = false;
   bool resync_triggered = false;
+  bool soft_fallback_triggered = false;  // True on smooth CLOSEDLOOP -> I/f fallback without ALIGN_LOCK stop
 };
 
-// Pure C++ state machine for sensorless startup, observer handoff, outer AS5600 PI, and stall resync.
+// Pure C++ state machine for hybrid I/f <-> sensorless observer control, outer AS5600 PI, and stall protection.
 class DriveStateMachine {
  public:
   void reset();
@@ -59,6 +66,8 @@ class DriveStateMachine {
  private:
   void enterState(DriveState next, uint32_t now_ms, StateOutput& out);
   float computeOuterTrim(const StateInput& in, float dt_s);
+  float computeDynamicOpenLoopCurrent(const StateInput& in) const;
+  bool checkPhaseSynced(const StateInput& in);
   bool checkStall(const StateInput& in);
 
   DriveState state_ = DriveState::IDLE;
@@ -70,6 +79,11 @@ class DriveStateMachine {
   float ramp_vel_rad_s_ = 0.0f;
   uint32_t obs_stable_since_ms_ = 0;
   bool obs_stable_ = false;
+  float phase_err_lpf_ = 0.0f;
+  bool has_phase_lpf_ = false;
+
+  bool fallback_low_active_ = false;
+  uint32_t fallback_low_since_ms_ = 0;
 
   float outer_integrator_ = 0.0f;
   bool stall_active_ = false;
@@ -79,6 +93,11 @@ class DriveStateMachine {
 
 const char* driveStateName(DriveState s);
 float clampValue(float v, float lo, float hi);
+float wrapAnglePi(float rad);
+
+// Enforces both the 12 V 6 A constant-power DC bus ceiling and VIN sag foldback.
+float computeEffectiveCurrentLimit(float requested_limit_a, float v_dq_mag_v, float vin_v,
+                                   float max_bus_current_a);
 
 }  // namespace sl_ctrl
 
