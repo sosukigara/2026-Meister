@@ -565,7 +565,7 @@ async function startCoverage() {
     const submit = navReady;
     const result = await postJson('/api/coverage', {
       spacing_m: 0.48,
-      clearance_m: 0.40,
+      clearance_m: 0.30,
       submit,
     });
     const list = Array.isArray(result.waypoints) ? result.waypoints : [];
