@@ -39,7 +39,7 @@ void test_roundtrip_steering_angle(void) {
 }
 
 void test_roundtrip_arm_angle(void) {
-  const int16_t ang[proto::kNumArmServos] = {0, 900, 1800};
+  const int16_t ang[proto::kNumArmServos] = {0, 600, 1200, 1800};
   uint8_t buf[proto::kMaxFrameSize];
 
   const size_t n = proto::EncodeArmAngle(buf, sizeof(buf), ang);
@@ -193,7 +193,7 @@ void test_parse_first_frame_only(void) {
 void test_frame_sizes_fixed(void) {
   TEST_ASSERT_EQUAL_UINT(15, proto::FrameSize(proto::kCmdMotorVelocity));
   TEST_ASSERT_EQUAL_UINT(15, proto::FrameSize(proto::kCmdSteeringAngle));
-  TEST_ASSERT_EQUAL_UINT(9, proto::FrameSize(proto::kCmdArmAngle));
+  TEST_ASSERT_EQUAL_UINT(11, proto::FrameSize(proto::kCmdArmAngle));
   TEST_ASSERT_EQUAL_UINT(4, proto::FrameSize(proto::kCmdGripper));
   TEST_ASSERT_EQUAL_UINT(17, proto::FrameSize(proto::kFbState));
   TEST_ASSERT_EQUAL_UINT(4, proto::FrameSize(proto::kFbError));

@@ -79,7 +79,7 @@ To ensure only the **URDF file** needs changing when migrating to physical hardw
 
 | Kind | Names |
 |---|---|
-| Joints | `virtual_joint1`–`virtual_joint3`, `virtual_gripper_joint` |
+| Joints | `virtual_joint1`–`virtual_joint4`, `virtual_gripper_joint` |
 | Links | `virtual_arm_base_link`, `virtual_arm_shoulder_link`, `virtual_arm_upper_link`, `virtual_arm_wrist_link`, `virtual_arm_tcp_link` |
 | Groups | `virtual_arm` (base → wrist chain), `gripper` (gripper joint + tcp link) |
 | Root link | `virtual_arm_base_link` (child of the SRDF fixed `virtual_joint`) |

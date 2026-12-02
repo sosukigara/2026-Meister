@@ -25,7 +25,8 @@ void Gripper::setCommand(proto::GripperCommand cmd) {
 Arm::Arm()
     : armServos_{ArmServoImpl(config::kArmPins[0], proto::kMinArmAngle, proto::kMaxArmAngle),
                  ArmServoImpl(config::kArmPins[1], proto::kMinArmAngle, proto::kMaxArmAngle),
-                 ArmServoImpl(config::kArmPins[2], proto::kMinArmAngle, proto::kMaxArmAngle)},
+                 ArmServoImpl(config::kArmPins[2], proto::kMinArmAngle, proto::kMaxArmAngle),
+                 ArmServoImpl(config::kArmPins[3], proto::kMinArmAngle, proto::kMaxArmAngle)},
       gripperServoChannel_(config::kGripperPin, proto::kMinArmAngle, proto::kMaxArmAngle),
       gripper_(gripperServoChannel_) {}
 

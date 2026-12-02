@@ -30,6 +30,7 @@ ARM_GZ_JOINTS = (
     'virtual_joint1',
     'virtual_joint2',
     'virtual_joint3',
+    'virtual_joint4',
     'virtual_gripper_joint',
     'virtual_gripper_right_joint',
 )

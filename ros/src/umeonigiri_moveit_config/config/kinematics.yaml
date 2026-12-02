@@ -1,4 +1,4 @@
-# 3-DOF arm is over-constrained for 6-DOF pose IK; position_only_ik converges in <1 ms.
+# 4-DOF arm (yaw + shoulder + elbow + wrist) is over-constrained for 6-DOF pose IK; position_only_ik converges in <1 ms.
 virtual_arm:
   kinematics_solver: kdl_kinematics_plugin/KDLKinematicsPlugin
   kinematics_solver_search_resolution: 0.002

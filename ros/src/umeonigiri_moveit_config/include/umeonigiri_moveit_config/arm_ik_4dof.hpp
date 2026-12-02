@@ -1,11 +1,12 @@
-#ifndef UMEONIGIRI_MOVEIT_CONFIG__ARM_IK_3DOF_HPP_
-#define UMEONIGIRI_MOVEIT_CONFIG__ARM_IK_3DOF_HPP_
+#ifndef UMEONIGIRI_MOVEIT_CONFIG__ARM_IK_4DOF_HPP_
+#define UMEONIGIRI_MOVEIT_CONFIG__ARM_IK_4DOF_HPP_
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace umeonigiri_grasp
@@ -13,23 +14,29 @@ namespace umeonigiri_grasp
 
 constexpr double kPi = 3.14159265358979323846;
 
-// 3-DOF arm geometry: J1 = base yaw (Z), J2 = shoulder pitch (Y), J3 = wrist pitch (Y).
+// 4-DOF arm geometry:
+//   J1 = base yaw (Z)
+//   J2 = shoulder pitch (Y), link l1 = 0.14 m (provisional)
+//   J3 = elbow pitch (Y),    link l2 = 0.14 m (provisional)
+//   J4 = wrist pitch (Y),    link l3 = 0.12 m (provisional, wrist -> pinch center)
 // Link lengths below are provisional until mechanical CAD dimensions are finalized.
 struct ArmGeometry
 {
   double z0 = 0.13;  // virtual_arm_base_link -> J2 height [m]
-  double l1 = 0.28;  // J2 shoulder -> J3 wrist [m] (provisional)
-  double l2 = 0.12;  // J3 wrist -> pinch center [m] (provisional)
-  std::array<std::pair<double, double>, 3> limits = {{
+  double l1 = 0.14;  // J2 shoulder -> J3 elbow [m] (provisional)
+  double l2 = 0.14;  // J3 elbow -> J4 wrist [m] (provisional)
+  double l3 = 0.12;  // J4 wrist -> pinch center [m] (provisional)
+  std::array<std::pair<double, double>, 4> limits = {{
     {-2.5, 2.5},
     {-1.57, 1.85},
     {-2.60, 2.60},
+    {-2.60, 2.60},
   }};
-  std::array<double, 3> max_vel = {2.4, 2.2, 2.6};
-  std::array<double, 3> max_acc = {6.5, 6.0, 7.5};
+  std::array<double, 4> max_vel = {2.4, 2.2, 2.4, 2.6};
+  std::array<double, 4> max_acc = {6.5, 6.0, 6.5, 7.5};
 };
 
-using Joint3 = std::array<double, 3>;
+using Joint4 = std::array<double, 4>;
 using Vec3 = std::array<double, 3>;
 
 struct FKResult
@@ -37,15 +44,15 @@ struct FKResult
   double x = 0.0;
   double y = 0.0;
   double z = 0.0;
-  double pitch = 0.0;  // wrist pitch q2 + q3 wrapped to (-pi, pi]
+  double pitch = 0.0;  // wrist pitch q2 + q3 + q4 wrapped to (-pi, pi]
 };
 
-struct TrajectoryPoint3
+struct TrajectoryPoint4
 {
   double time_sec = 0.0;
-  Joint3 positions{};
-  Joint3 velocities{};
-  Joint3 accelerations{};
+  Joint4 positions{};
+  Joint4 velocities{};
+  Joint4 accelerations{};
 };
 
 inline double wrap_angle_pi(double angle) noexcept
@@ -53,38 +60,41 @@ inline double wrap_angle_pi(double angle) noexcept
   return std::remainder(angle, 2.0 * kPi);
 }
 
-inline double wrist_pitch_rad(const Joint3 & q) noexcept
+inline double wrist_pitch_rad(const Joint4 & q) noexcept
 {
-  return wrap_angle_pi(q[1] + q[2]);
+  return wrap_angle_pi(q[1] + q[2] + q[3]);
 }
 
-inline double wrist_pitch_error_rad(const Joint3 & q, double target_pitch_rad = kPi) noexcept
+inline double wrist_pitch_error_rad(const Joint4 & q, double target_pitch_rad = kPi) noexcept
 {
-  return wrap_angle_pi((q[1] + q[2]) - target_pitch_rad);
+  return wrap_angle_pi((q[1] + q[2] + q[3]) - target_pitch_rad);
 }
 
-inline FKResult forward_kinematics_3dof(
-  const Joint3 & q, const ArmGeometry & geom = ArmGeometry()) noexcept
+inline FKResult forward_kinematics_4dof(
+  const Joint4 & q, const ArmGeometry & geom = ArmGeometry()) noexcept
 {
   const double q23 = q[1] + q[2];
-  const double r = geom.l1 * std::sin(q[1]) + geom.l2 * std::sin(q23);
-  const double z = geom.z0 + geom.l1 * std::cos(q[1]) + geom.l2 * std::cos(q23);
+  const double q234 = q23 + q[3];
+  const double r = geom.l1 * std::sin(q[1]) + geom.l2 * std::sin(q23) + geom.l3 * std::sin(q234);
+  const double z = geom.z0 + geom.l1 * std::cos(q[1]) + geom.l2 * std::cos(q23) +
+    geom.l3 * std::cos(q234);
   return FKResult{
     r * std::cos(q[0]),
     r * std::sin(q[0]),
     z,
-    wrap_angle_pi(q23),
+    wrap_angle_pi(q234),
   };
 }
 
-// Closed-form analytical 3-DOF positional IK for (yaw, shoulder pitch, wrist pitch).
-// Because 3-DOF uniquely determines (q1, q2, q3) for a given 3D TCP position (up to
-// elbow-up/down branch), wrist pitch = wrap(q2 + q3) is a consequence of (x, y, z).
-inline std::optional<Joint3> solve_ik_3dof(
+namespace detail
+{
+
+inline std::optional<Joint4> solve_ik_4dof_fixed_pitch(
   const Vec3 & target_xyz,
-  const ArmGeometry & geom = ArmGeometry(),
-  bool elbow_up = true,
-  const std::optional<Joint3> & ref_joints = std::nullopt) noexcept
+  double pitch_rad,
+  const ArmGeometry & geom,
+  bool elbow_up,
+  const std::optional<Joint4> & ref_joints) noexcept
 {
   const double tx = target_xyz[0];
   const double ty = target_xyz[1];
@@ -101,32 +111,42 @@ inline std::optional<Joint3> solve_ik_3dof(
     return std::nullopt;
   }
 
-  const double dz = target_xyz[2] - geom.z0;
-  const double d_sq = r * r + dz * dz;
+  // Wrist center in the vertical (r, dz) plane.
+  const double rw = r - geom.l3 * std::sin(pitch_rad);
+  const double dzw = (target_xyz[2] - geom.z0) - geom.l3 * std::cos(pitch_rad);
+  const double d_sq = rw * rw + dzw * dzw;
+
+  // Guard against the l1 == l2 folded shoulder-wrist singularity (d -> 0).
+  if (d_sq < 1e-8) {
+    return std::nullopt;
+  }
+
   double cos_j3 = (d_sq - geom.l1 * geom.l1 - geom.l2 * geom.l2) / denom;
   if (cos_j3 < -1.0 - 1e-9 || cos_j3 > 1.0 + 1e-9) {
     return std::nullopt;
   }
   cos_j3 = std::clamp(cos_j3, -1.0, 1.0);
-  // Factored (1 - cos_j3)*(1 + cos_j3) avoids catastrophic cancellation near full extension/fold.
+
   const double sin_mag = std::sqrt(std::max(0.0, (1.0 - cos_j3) * (1.0 + cos_j3)));
-  const double base_angle = std::atan2(r, dz);
+  const double base_angle = std::atan2(rw, dzw);
   const double l1_plus_l2c3 = geom.l1 + geom.l2 * cos_j3;
 
   const std::array<double, 2> signs = elbow_up ?
     std::array<double, 2>{1.0, -1.0} :
   std::array<double, 2>{-1.0, 1.0};
-  std::optional<Joint3> best;
+
+  std::optional<Joint4> best;
   double best_cost = std::numeric_limits<double>::infinity();
 
   for (double sgn : signs) {
     const double sin_j3 = sgn * sin_mag;
     const double j3 = std::atan2(sin_j3, cos_j3);
     const double j2 = base_angle - std::atan2(geom.l2 * sin_j3, l1_plus_l2c3);
-    const Joint3 cand{j1, j2, j3};
+    const double j4 = wrap_angle_pi(pitch_rad - j2 - j3);
+    const Joint4 cand{j1, j2, j3, j4};
 
     bool in_limits = true;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
       if (cand[i] < geom.limits[i].first - 1e-9 || cand[i] > geom.limits[i].second + 1e-9) {
         in_limits = false;
         break;
@@ -136,22 +156,22 @@ inline std::optional<Joint3> solve_ik_3dof(
       continue;
     }
 
-    const Joint3 clamped{
+    const Joint4 clamped{
       std::clamp(cand[0], geom.limits[0].first, geom.limits[0].second),
       std::clamp(cand[1], geom.limits[1].first, geom.limits[1].second),
       std::clamp(cand[2], geom.limits[2].first, geom.limits[2].second),
+      std::clamp(cand[3], geom.limits[3].first, geom.limits[3].second),
     };
 
     double cost = 0.0;
     if (ref_joints.has_value()) {
-      for (int i = 0; i < 3; ++i) {
+      for (int i = 0; i < 4; ++i) {
         const double d = clamped[i] - (*ref_joints)[i];
         cost += d * d;
       }
     } else {
-      const double pitch_err = std::abs(wrist_pitch_error_rad(clamped, kPi));
       const double branch_pen = ((elbow_up && sgn > 0.0) || (!elbow_up && sgn < 0.0)) ? 0.0 : 1.0;
-      cost = pitch_err + branch_pen;
+      cost = branch_pen + 0.05 * (clamped[1] * clamped[1] + clamped[2] * clamped[2]);
     }
 
     if (cost < best_cost) {
@@ -162,36 +182,123 @@ inline std::optional<Joint3> solve_ik_3dof(
   return best;
 }
 
-// Exact 3x3 positional Jacobian d(x,y,z)/d(q1,q2,q3) in row-major order.
-inline std::array<std::array<double, 3>, 3> compute_jacobian_3dof(
-  const Joint3 & q, const ArmGeometry & geom = ArmGeometry()) noexcept
+}  // namespace detail
+
+// Closed-form analytical 4-DOF IK for (yaw, shoulder pitch, elbow pitch, wrist pitch).
+// Solves with exact target_pitch_rad (default: pi = straight down) first.
+// When strict_vertical_pitch is false and the exact pitch is unreachable (e.g. far reach
+// beyond l1 + l2 = 0.28 m), searches outward from target_pitch_rad for the closest
+// reachable wrist pitch so workspace reach extends up to ~l1 + l2 + l3 = 0.40 m.
+inline std::optional<Joint4> solve_ik_4dof(
+  const Vec3 & target_xyz,
+  const ArmGeometry & geom = ArmGeometry(),
+  bool elbow_up = true,
+  const std::optional<Joint4> & ref_joints = std::nullopt,
+  double target_pitch_rad = kPi,
+  bool strict_vertical_pitch = false,
+  double pitch_search_deg = 85.0) noexcept
+{
+  if (auto exact = detail::solve_ik_4dof_fixed_pitch(
+        target_xyz, target_pitch_rad, geom, elbow_up, ref_joints);
+    exact.has_value())
+  {
+    return exact;
+  }
+
+  if (strict_vertical_pitch) {
+    return std::nullopt;
+  }
+
+  // Hybrid fallback: find the exact continuous minimum pitch deviation from target_pitch_rad
+  // via coarse 2-deg bracket search + 16-iteration bisection (precision < 3e-5 deg) so
+  // Cartesian trajectories and Hermite interpolation remain C1-smooth across reach boundaries.
+  const double max_rad = std::clamp(std::abs(pitch_search_deg), 1.0, 135.0) * (kPi / 180.0);
+  constexpr double kCoarseStep = 2.0 * (kPi / 180.0);
+
+  std::optional<Joint4> best;
+  double best_score = std::numeric_limits<double>::infinity();
+
+  for (double sgn : {-1.0, 1.0}) {
+    double lo = 0.0;
+    double hi = -1.0;
+    std::optional<Joint4> hi_sol;
+    for (double d = kCoarseStep; d <= max_rad + 1e-9; d += kCoarseStep) {
+      const double clamped_d = std::min(d, max_rad);
+      const double phi = wrap_angle_pi(target_pitch_rad + sgn * clamped_d);
+      auto sol = detail::solve_ik_4dof_fixed_pitch(target_xyz, phi, geom, elbow_up, ref_joints);
+      if (sol.has_value()) {
+        hi = clamped_d;
+        hi_sol = sol;
+        break;
+      }
+      lo = clamped_d;
+    }
+    if (!hi_sol.has_value()) {
+      continue;
+    }
+    // Bisect [lo, hi] to locate the exact continuous reachability boundary.
+    for (int iter = 0; iter < 16; ++iter) {
+      const double mid = 0.5 * (lo + hi);
+      const double phi = wrap_angle_pi(target_pitch_rad + sgn * mid);
+      auto sol = detail::solve_ik_4dof_fixed_pitch(target_xyz, phi, geom, elbow_up, ref_joints);
+      if (sol.has_value()) {
+        hi = mid;
+        hi_sol = sol;
+      } else {
+        lo = mid;
+      }
+    }
+    double score = hi;
+    if (ref_joints.has_value()) {
+      double dq_sq = 0.0;
+      for (int i = 0; i < 4; ++i) {
+        const double diff = (*hi_sol)[i] - (*ref_joints)[i];
+        dq_sq += diff * diff;
+      }
+      score += 0.25 * dq_sq;
+    }
+    if (score < best_score) {
+      best_score = score;
+      best = *hi_sol;
+    }
+  }
+  return best;
+}
+
+// Exact 3x4 positional Jacobian d(x,y,z)/d(q1,q2,q3,q4) in row-major order.
+inline std::array<std::array<double, 4>, 3> compute_jacobian_4dof(
+  const Joint4 & q, const ArmGeometry & geom = ArmGeometry()) noexcept
 {
   const double c1 = std::cos(q[0]);
   const double s1 = std::sin(q[0]);
   const double q23 = q[1] + q[2];
+  const double q234 = q23 + q[3];
 
   const double s2 = std::sin(q[1]), c2 = std::cos(q[1]);
   const double s23 = std::sin(q23), c23 = std::cos(q23);
+  const double s234 = std::sin(q234), c234 = std::cos(q234);
 
-  const double r = geom.l1 * s2 + geom.l2 * s23;
-  const double dr_dq3 = geom.l2 * c23;
+  const double r = geom.l1 * s2 + geom.l2 * s23 + geom.l3 * s234;
+  const double dr_dq4 = geom.l3 * c234;
+  const double dr_dq3 = geom.l2 * c23 + dr_dq4;
   const double dr_dq2 = geom.l1 * c2 + dr_dq3;
 
-  const double dz_dq3 = -geom.l2 * s23;
+  const double dz_dq4 = -geom.l3 * s234;
+  const double dz_dq3 = -geom.l2 * s23 + dz_dq4;
   const double dz_dq2 = -geom.l1 * s2 + dz_dq3;
 
   return {{
-    {-r * s1, dr_dq2 * c1, dr_dq3 * c1},
-    {r * c1, dr_dq2 * s1, dr_dq3 * s1},
-    {0.0, dz_dq2, dz_dq3},
+    {-r * s1, dr_dq2 * c1, dr_dq3 * c1, dr_dq4 * c1},
+    {r * c1, dr_dq2 * s1, dr_dq3 * s1, dr_dq4 * s1},
+    {0.0, dz_dq2, dz_dq3, dz_dq4},
   }};
 }
 
 // Minimum-jerk quintic trajectory in joint space: s(u) = 10u^3 - 15u^4 + 6u^5.
 // Guarantees v(0)=v(T)=0 and a(0)=a(T)=0 so Gazebo PIDs track with <1 mrad error.
-inline std::vector<TrajectoryPoint3> build_quintic_joint_trajectory(
-  const Joint3 & start_q,
-  const Joint3 & goal_q,
+inline std::vector<TrajectoryPoint4> build_quintic_joint_trajectory(
+  const Joint4 & start_q,
+  const Joint4 & goal_q,
   const ArmGeometry & geom = ArmGeometry(),
   double vel_scale = 0.80,
   double acc_scale = 0.75,
@@ -203,7 +310,7 @@ inline std::vector<TrajectoryPoint3> build_quintic_joint_trajectory(
 
   // Peak velocity of quintic is 1.875 * |dq| / T; peak acc is 5.7735 * |dq| / T^2.
   double duration = min_duration_sec;
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < 4; ++i) {
     const double dq = std::abs(goal_q[i] - start_q[i]);
     if (dq < 1e-9) {
       continue;
@@ -218,7 +325,7 @@ inline std::vector<TrajectoryPoint3> build_quintic_joint_trajectory(
   const double inv_dur = 1.0 / duration;
   const double inv_dur_sq = inv_dur * inv_dur;
 
-  std::vector<TrajectoryPoint3> pts;
+  std::vector<TrajectoryPoint4> pts;
   pts.reserve(static_cast<size_t>(steps) + 1);
   for (int k = 0; k <= steps; ++k) {
     const double u = static_cast<double>(k) * inv_steps;
@@ -231,9 +338,9 @@ inline std::vector<TrajectoryPoint3> build_quintic_joint_trajectory(
     const double ds = (30.0 * u2 - 60.0 * u3 + 30.0 * u4) * inv_dur;
     const double dds = (60.0 * u - 180.0 * u2 + 120.0 * u3) * inv_dur_sq;
 
-    TrajectoryPoint3 pt;
+    TrajectoryPoint4 pt;
     pt.time_sec = u * duration;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
       const double dq = goal_q[i] - start_q[i];
       pt.positions[i] = start_q[i] + s * dq;
       pt.velocities[i] = ds * dq;
@@ -244,10 +351,10 @@ inline std::vector<TrajectoryPoint3> build_quintic_joint_trajectory(
   return pts;
 }
 
-// Exact analytical 3-DOF Cartesian-linear trajectory with 2nd-order velocity & acceleration
+// Exact analytical 4-DOF Cartesian-linear trajectory with 2nd-order velocity & acceleration
 // feedforward and per-segment dynamic limit enforcement.
-inline std::optional<std::vector<TrajectoryPoint3>> build_cartesian_linear_trajectory(
-  const Joint3 & start_q,
+inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_trajectory(
+  const Joint4 & start_q,
   const Vec3 & goal_xyz,
   const ArmGeometry & geom = ArmGeometry(),
   double max_cart_vel_mps = 0.14,
@@ -255,9 +362,11 @@ inline std::optional<std::vector<TrajectoryPoint3>> build_cartesian_linear_traje
   double acc_scale = 0.55,
   double min_duration_sec = 0.35,
   int num_steps = 64,
-  bool elbow_up = true)
+  bool elbow_up = true,
+  double target_pitch_rad = kPi,
+  bool strict_vertical_pitch = false)
 {
-  const FKResult start_fk = forward_kinematics_3dof(start_q, geom);
+  const FKResult start_fk = forward_kinematics_4dof(start_q, geom);
   const Vec3 start_xyz{start_fk.x, start_fk.y, start_fk.z};
 
   const double dx_all = goal_xyz[0] - start_xyz[0];
@@ -265,14 +374,24 @@ inline std::optional<std::vector<TrajectoryPoint3>> build_cartesian_linear_traje
   const double dz_all = goal_xyz[2] - start_xyz[2];
   const double cart_dist = std::sqrt(dx_all * dx_all + dy_all * dy_all + dz_all * dz_all);
 
+  // Determine end pitch so wrist pitch interpolates smoothly along the linear segment.
+  auto goal_sol = solve_ik_4dof(
+      goal_xyz, geom, elbow_up, start_q, target_pitch_rad, strict_vertical_pitch);
+  if (!goal_sol.has_value()) {
+    return std::nullopt;
+  }
+  const double start_pitch = start_fk.pitch;
+  const double goal_pitch = wrist_pitch_rad(*goal_sol);
+  const double d_pitch = wrap_angle_pi(goal_pitch - start_pitch);
+
   const int steps = std::max(8, num_steps);
   const double inv_steps = 1.0 / static_cast<double>(steps);
-  std::vector<Joint3> waypoints;
+  std::vector<Joint4> waypoints;
   waypoints.reserve(static_cast<size_t>(steps) + 1);
   waypoints.push_back(start_q);
 
-  Joint3 prev_q = start_q;
-  double max_joint_step[3] = {0.0, 0.0, 0.0};
+  Joint4 prev_q = start_q;
+  double max_joint_step[4] = {0.0, 0.0, 0.0, 0.0};
   for (int k = 1; k <= steps; ++k) {
     const double u = static_cast<double>(k) * inv_steps;
     const double u2 = u * u;
@@ -284,11 +403,12 @@ inline std::optional<std::vector<TrajectoryPoint3>> build_cartesian_linear_traje
       start_xyz[1] + s * dy_all,
       start_xyz[2] + s * dz_all,
     };
-    auto sol = solve_ik_3dof(p, geom, elbow_up, prev_q);
+    const double desired_pitch = wrap_angle_pi(start_pitch + s * d_pitch);
+    auto sol = solve_ik_4dof(p, geom, elbow_up, prev_q, desired_pitch, strict_vertical_pitch);
     if (!sol.has_value()) {
       return std::nullopt;
     }
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
       max_joint_step[i] = std::max(max_joint_step[i], std::abs((*sol)[i] - prev_q[i]));
     }
     waypoints.push_back(*sol);
@@ -301,16 +421,16 @@ inline std::optional<std::vector<TrajectoryPoint3>> build_cartesian_linear_traje
       1.875 * cart_dist / std::max(0.02, max_cart_vel_mps));
 
   // Enforce both per-segment velocity and 2nd-order acceleration limits across all joints.
-  double max_d2q[3] = {0.0, 0.0, 0.0};
+  double max_d2q[4] = {0.0, 0.0, 0.0, 0.0};
   for (int k = 1; k < steps; ++k) {
     const auto & qm = waypoints[static_cast<size_t>(k - 1)];
     const auto & q0 = waypoints[static_cast<size_t>(k)];
     const auto & qp = waypoints[static_cast<size_t>(k + 1)];
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
       max_d2q[i] = std::max(max_d2q[i], std::abs(qp[i] - 2.0 * q0[i] + qm[i]));
     }
   }
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < 4; ++i) {
     const double lim_v = geom.max_vel[i] * vel_scale;
     const double lim_a = geom.max_acc[i] * acc_scale;
     if (max_joint_step[i] > 1e-9) {
@@ -321,20 +441,20 @@ inline std::optional<std::vector<TrajectoryPoint3>> build_cartesian_linear_traje
     }
   }
 
-  std::vector<TrajectoryPoint3> traj;
+  std::vector<TrajectoryPoint4> traj;
   traj.reserve(waypoints.size());
   const double dt = duration * inv_steps;
   const double inv_2dt = 0.5 / dt;
   const double inv_dt_sq = 1.0 / (dt * dt);
   for (int k = 0; k <= steps; ++k) {
-    TrajectoryPoint3 pt;
+    TrajectoryPoint4 pt;
     pt.time_sec = static_cast<double>(k) * dt;
     pt.positions = waypoints[static_cast<size_t>(k)];
     if (k > 0 && k < steps) {
       const auto & qm = waypoints[static_cast<size_t>(k - 1)];
       const auto & q0 = waypoints[static_cast<size_t>(k)];
       const auto & qp = waypoints[static_cast<size_t>(k + 1)];
-      for (int i = 0; i < 3; ++i) {
+      for (int i = 0; i < 4; ++i) {
         pt.velocities[i] = (qp[i] - qm[i]) * inv_2dt;
         pt.accelerations[i] = (qp[i] - 2.0 * q0[i] + qm[i]) * inv_dt_sq;
       }
@@ -346,4 +466,4 @@ inline std::optional<std::vector<TrajectoryPoint3>> build_cartesian_linear_traje
 
 }  // namespace umeonigiri_grasp
 
-#endif  // UMEONIGIRI_MOVEIT_CONFIG__ARM_IK_3DOF_HPP_
+#endif  // UMEONIGIRI_MOVEIT_CONFIG__ARM_IK_4DOF_HPP_

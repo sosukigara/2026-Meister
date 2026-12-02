@@ -48,7 +48,7 @@ def generate_launch_description():
         DeclareLaunchArgument('sensor_profile', default_value='full',
                               description='full=640点/10Hz, lite=360点/5Hz (ソフトウェア描画向け)'),
         DeclareLaunchArgument('with_arm', default_value='false',
-                              description='機体前面に3-DOF手先カメラ付きアームを統合するか'),
+                              description='機体前面に4-DOF手先カメラ付きアームを統合するか'),
         DeclareLaunchArgument('use_gazebo', default_value='true',
                               description='Gazebo プラグインを有効にするか'),
         DeclareLaunchArgument('attach_to_chassis', default_value='true',

@@ -7,7 +7,7 @@
 #include <optional>
 #include <utility>
 
-#include "umeonigiri_moveit_config/arm_ik_3dof.hpp"
+#include "umeonigiri_moveit_config/arm_ik_4dof.hpp"
 
 namespace umeonigiri_grasp
 {
@@ -81,15 +81,16 @@ inline Mat3 rpy_to_mat3(double roll, double pitch, double yaw) noexcept
 }
 
 inline std::pair<Vec3, Mat3> wrist_pose_in_base(
-  const Joint3 & q, const ArmGeometry & geom = ArmGeometry()) noexcept
+  const Joint4 & q, const ArmGeometry & geom = ArmGeometry()) noexcept
 {
   const double q23 = q[1] + q[2];
+  const double q234 = q23 + q[3];
   const double c1 = std::cos(q[0]), s1 = std::sin(q[0]);
-  const double cp = std::cos(q23), sp = std::sin(q23);
-  const double r_w = geom.l1 * std::sin(q[1]);
-  const double z_w = geom.z0 + geom.l1 * std::cos(q[1]);
+  const double cp = std::cos(q234), sp = std::sin(q234);
+  const double r_w = geom.l1 * std::sin(q[1]) + geom.l2 * std::sin(q23);
+  const double z_w = geom.z0 + geom.l1 * std::cos(q[1]) + geom.l2 * std::cos(q23);
   const Vec3 pos{r_w * c1, r_w * s1, z_w};
-  // Direct analytic R_z(q0) * R_y(q23) without temporary 3x3 matrix multiply.
+  // Direct analytic R_z(q0) * R_y(q234) without temporary 3x3 matrix multiply.
   const Mat3 rot{{{c1 * cp, -s1, c1 * sp},
     {s1 * cp, c1, s1 * sp},
     {-sp, 0.0, cp}}};
@@ -98,7 +99,7 @@ inline std::pair<Vec3, Mat3> wrist_pose_in_base(
 
 // Returns (camera_pos_base, R_base_optical) matching ROS optical frame (+Z forward, +X right, +Y down).
 inline std::pair<Vec3, Mat3> eye_in_hand_camera_pose(
-  const Joint3 & q,
+  const Joint4 & q,
   const ArmGeometry & geom = ArmGeometry(),
   const EyeInHandMount & mount = EyeInHandMount()) noexcept
 {
@@ -149,8 +150,8 @@ inline std::optional<Vec3> pixel_to_base_3d(
 }
 
 // Compute TCP hover XYZ so the eye-in-hand camera optical axis intersects target_xyz.
-// Accounts for both wrist-camera mount offset and the 3-DOF natural wrist pitch via
-// 3-step fixed-point refinement with solve_ik_3dof.
+// Accounts for both wrist-camera mount offset and the 4-DOF natural wrist pitch via
+// 3-step fixed-point refinement with solve_ik_4dof.
 inline Vec3 compute_camera_centered_hover_xyz(
   const Vec3 & target_xyz,
   double hover_height_m,
@@ -162,14 +163,26 @@ inline Vec3 compute_camera_centered_hover_xyz(
   const double ux = (r_tgt > 1e-9) ? (target_xyz[0] * inv_r) : 1.0;
   const double uy = (r_tgt > 1e-9) ? (target_xyz[1] * inv_r) : 0.0;
   const double r_tcp = std::max(0.08, r_tgt + mount.xyz_wrist[0]);
+  double hover_z = target_xyz[2] + hover_height_m;
+  // Keep overhead hover strictly vertical (phi = pi -> zero parallax) whenever geometrically
+  // reachable by capping hover_z just inside the l1 + l2 vertical-wrist reach envelope.
+  const double max_reach = (geom.l1 + geom.l2) - 0.002;
+  if (r_tcp < max_reach) {
+    const double max_vertical_z =
+      geom.z0 + std::sqrt(max_reach * max_reach - r_tcp * r_tcp) - geom.l3;
+    const double min_safe_z = target_xyz[2] + 0.06;
+    if (hover_z > max_vertical_z && max_vertical_z >= min_safe_z) {
+      hover_z = max_vertical_z;
+    }
+  }
   Vec3 tcp{
     r_tcp * ux - mount.xyz_wrist[1] * (-uy),
     r_tcp * uy - mount.xyz_wrist[1] * ux,
-    target_xyz[2] + hover_height_m,
+    hover_z,
   };
 
   auto eval_hit = [&](const Vec3 & p, double & hx, double & hy) -> bool {
-      auto q = solve_ik_3dof(p, geom, true);
+      auto q = solve_ik_4dof(p, geom, true);
       if (!q.has_value()) {return false;}
       const auto [cam_pos, r_opt] = eye_in_hand_camera_pose(*q, geom, mount);
       if (r_opt[2][2] >= -0.5) {return false;}

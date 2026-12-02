@@ -59,10 +59,10 @@ protocol:
     # 実機構成（ステアリングは前後 4 輪）は robot.chassis.steering.wheels を参照。
     # ★Phase 2★ フレームを 4ch に縮めるかは未決（破壊的変更。R7）。
     steering: 6
-    # Phase 1 の実態（arm.cpp が 3 本の PWM サーボを組み立てる: 旋回 / 肩 / 手首）。
-    # ★Phase 2★ 3 軸構成（旋回・肩・手首）＋ハンド（グリッパー）へ移行する。
+    # Phase 1 の実態（arm.cpp が 4 本の PWM サーボを組み立てる: 旋回 / 肩 / 肘 / 手首）。
+    # ★Phase 2★ 4 軸構成（旋回・肩・肘・手首）＋ハンド（グリッパー）へ移行する。
     # 移行時は pins.arm_pwm_provisional も同時に見直す。
-    arm: 3
+    arm: 4
     shoulder_pitch: 1  # アーム肩（DS サーボ 150kg、PWM）
     gripper: 1        # 開閉①②を 1 軸（STS3215 バス 2 台）
     rocker: 4          # ロッカー軸ボギー軸（DS サーボ 150kg）の本数
@@ -75,7 +75,7 @@ protocol:
     rocker: [0, 1800]
     shoulder: [0, 1800]
     gripper: [0, 1800]
-    joint: [0, 1800]    # 旋回 / 手首
+    joint: [0, 1800]    # 旋回 / 肘 / 手首
 
 uart:
   proto_baud: 115200
@@ -96,11 +96,11 @@ pins:
 #        リセット時なので動的には問題ないが、実配線時に必ず確認すること。
 #        ここでは firmware/main_board/platformio.ini の値から変更していない。
   steer_pwm: [4, 5, 15, 18, 19, 21]
-  arm_pwm: [22, 23, 32]
+  arm_pwm: [22, 23, 32, 33]
   gripper_pwm: 12
   # ★暫定★ Phase 2 でバス化したらこの 3 本は空きに戻り、軸数に比例しなくなる。
   # arm_pwm の長さは axes.arm とは独立に持つ。Phase 2 で再割当する。
-  arm_pwm_provisional: [22, 23, 32]
+  arm_pwm_provisional: [22, 23, 32, 33]
   bus_tx: 27
   bus_rx: 13
   bus_dir: -1                # Waveshare シリアルバスサーボドライバーボード (秋月 131227 / 25514, 9-12.6V) 使用のため -1
@@ -122,7 +122,7 @@ bus:
   endianness: little      # ★未取得★ STS3215 がどちら側かは未照合
   servo_ids:
     steering: [1, 2, 3, 4]
-    arm: [5, 6, 7]
+    arm: [5, 6, 7, 8]
 
 # ★未実装★ Phase 2 でプロトコルを再設計したときの差分。
 # BOM からはこの台数が要求されるが、
@@ -134,7 +134,7 @@ unused_actuators:
 
 planned:
   steering_count: 4     # BOM のステアリングは 4 個
-  arm_bus_count: 2      # 旋回 / 手首（肩は PWM）
+  arm_bus_count: 3      # 旋回 / 肘 / 手首（肩は PWM）
   gripper_count: 2      # 開閉① / 開閉②
 
 # 運動学（Twist → 各輪の舵角・速度）

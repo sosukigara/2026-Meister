@@ -1,4 +1,4 @@
-// High-speed C++17 ESP32 serial bridge for real-robot 3-DOF arm & gripper control.
+// High-speed C++17 ESP32 serial bridge for real-robot 4-DOF arm & gripper control.
 
 #include <algorithm>
 #include <array>
@@ -27,8 +27,8 @@ using GripperCommand = control_msgs::action::GripperCommand;
 using GoalHandleArm = rclcpp_action::ServerGoalHandle<FollowJointTrajectory>;
 using GoalHandleGrip = rclcpp_action::ServerGoalHandle<GripperCommand>;
 
-constexpr std::array<const char *, 3> kArmJoints = {
-  "virtual_joint1", "virtual_joint2", "virtual_joint3"};
+constexpr std::array<const char *, 4> kArmJoints = {
+  "virtual_joint1", "virtual_joint2", "virtual_joint3", "virtual_joint4"};
 
 class ArmSerialBridgeNode : public rclcpp::Node {
 public:
@@ -39,16 +39,16 @@ public:
     // Default 100 Hz matches ESP32 MSTE_CONTROL_HZ for drift-free Hermite tracking.
     rate_hz_ = this->declare_parameter<double>("control_rate_hz", 100.0);
     const auto centers = this->declare_parameter<std::vector<double>>(
-        "servo_center_deg", {90.0, 90.0, 90.0});
+        "servo_center_deg", {90.0, 90.0, 90.0, 90.0});
     const auto signs =
-      this->declare_parameter<std::vector<double>>("servo_sign", {1.0, 1.0, 1.0});
+      this->declare_parameter<std::vector<double>>("servo_sign", {1.0, 1.0, 1.0, 1.0});
     const auto mins =
-      this->declare_parameter<std::vector<int64_t>>("servo_min_tenths", {0, 0, 0});
+      this->declare_parameter<std::vector<int64_t>>("servo_min_tenths", {0, 0, 0, 0});
     const auto maxs =
-      this->declare_parameter<std::vector<int64_t>>("servo_max_tenths", {1800, 1800, 1800});
+      this->declare_parameter<std::vector<int64_t>>("servo_max_tenths", {1800, 1800, 1800, 1800});
     gripper_close_threshold_ = this->declare_parameter<double>("gripper_close_threshold_m", 0.015);
 
-    for (size_t i = 0; i < 3; ++i) {
+    for (size_t i = 0; i < 4; ++i) {
       axis_maps_[i].center_deg = (i < centers.size()) ? centers[i] : 90.0;
       axis_maps_[i].sign = (i < signs.size()) ? signs[i] : 1.0;
       axis_maps_[i].min_tenths = (i < mins.size()) ? static_cast<int>(mins[i]) : 0;
@@ -100,7 +100,7 @@ public:
 private:
   void publish_joint_states()
   {
-    umeonigiri_grasp::Joint3 q{};
+    umeonigiri_grasp::Joint4 q{};
     double grip = 0.0;
     {
       std::lock_guard<std::mutex> lk(mtx_);
@@ -113,16 +113,17 @@ private:
       "virtual_joint1",
       "virtual_joint2",
       "virtual_joint3",
+      "virtual_joint4",
       "virtual_gripper_joint"};
-    msg.position = {q[0], q[1], q[2], grip};
+    msg.position = {q[0], q[1], q[2], q[3], grip};
     js_pub_->publish(msg);
   }
 
-  void send_arm_radians(const umeonigiri_grasp::Joint3 & q)
+  void send_arm_radians(const umeonigiri_grasp::Joint4 & q)
   {
     std_msgs::msg::Int16MultiArray msg;
-    msg.data.resize(3);
-    for (size_t i = 0; i < 3; ++i) {
+    msg.data.resize(4);
+    for (size_t i = 0; i < 4; ++i) {
       msg.data[i] = umeonigiri_grasp::rad_to_servo_tenths(q[i], axis_maps_[i]);
     }
     arm_pub_->publish(msg);
@@ -132,9 +133,9 @@ private:
   {
     auto result = std::make_shared<FollowJointTrajectory::Result>();
     const auto & traj = gh->get_goal()->trajectory;
-    std::array<int, 3> idx_map = {-1, -1, -1};
+    std::array<int, 4> idx_map = {-1, -1, -1, -1};
     for (size_t i = 0; i < traj.joint_names.size(); ++i) {
-      for (size_t j = 0; j < 3; ++j) {
+      for (size_t j = 0; j < 4; ++j) {
         if (traj.joint_names[i] == kArmJoints[j]) {
           idx_map[j] = static_cast<int>(i);
         }
@@ -149,8 +150,8 @@ private:
     }
 
     std::vector<double> times_s;
-    std::vector<umeonigiri_grasp::Joint3> positions;
-    std::vector<umeonigiri_grasp::Joint3> velocities;
+    std::vector<umeonigiri_grasp::Joint4> positions;
+    std::vector<umeonigiri_grasp::Joint4> velocities;
     times_s.reserve(traj.points.size());
     positions.reserve(traj.points.size());
     velocities.reserve(traj.points.size());
@@ -159,16 +160,16 @@ private:
       times_s.push_back(
           static_cast<double>(pt.time_from_start.sec) +
           static_cast<double>(pt.time_from_start.nanosec) * 1e-9);
-      umeonigiri_grasp::Joint3 q{};
-      for (size_t j = 0; j < 3; ++j) {
+      umeonigiri_grasp::Joint4 q{};
+      for (size_t j = 0; j < 4; ++j) {
         q[j] = pt.positions[static_cast<size_t>(idx_map[j])];
       }
       positions.push_back(q);
 
       if (has_all_vel) {
         bool pt_has_vel = true;
-        umeonigiri_grasp::Joint3 v{};
-        for (size_t j = 0; j < 3; ++j) {
+        umeonigiri_grasp::Joint4 v{};
+        for (size_t j = 0; j < 4; ++j) {
           const size_t idx = static_cast<size_t>(idx_map[j]);
           if (idx >= pt.velocities.size()) {
             pt_has_vel = false;
@@ -240,8 +241,8 @@ private:
   std::mutex mtx_;
   double rate_hz_ = 100.0;
   double gripper_close_threshold_ = 0.015;
-  std::array<umeonigiri_grasp::ServoAxisMap, 3> axis_maps_{};
-  umeonigiri_grasp::Joint3 current_pos_{};
+  std::array<umeonigiri_grasp::ServoAxisMap, 4> axis_maps_{};
+  umeonigiri_grasp::Joint4 current_pos_{};
   double gripper_pos_ = 0.0;
 
   rclcpp::Publisher<std_msgs::msg::Int16MultiArray>::SharedPtr arm_pub_;

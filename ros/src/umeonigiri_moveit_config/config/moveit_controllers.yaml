@@ -19,6 +19,7 @@ moveit_simple_controller_manager:
       - virtual_joint1
       - virtual_joint2
       - virtual_joint3
+      - virtual_joint4
 
   virtual_gripper_controller:
     action_ns: gripper_cmd

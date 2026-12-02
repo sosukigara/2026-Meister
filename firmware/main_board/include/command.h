@@ -26,8 +26,9 @@ struct RockerCommand {
   int16_t angle[2] = {0, 0};  // 0.1 deg (front, rear)
 };
 
-// 4-axis arm (0.1 deg): shoulder is PWM; elbow, wrist, and dual-servo gripper are STS3215 bus.
+// 4-axis arm (0.1 deg: yaw, shoulder_pitch, elbow, wrist) + separate gripper.
 struct ArmCommand {
+  int16_t yaw = 0;
   int16_t shoulder_pitch = 0;
   int16_t elbow = 0;
   int16_t wrist = 0;
@@ -35,7 +36,7 @@ struct ArmCommand {
   bool valid = false;
 };
 
-static constexpr uint8_t kArmAxisCount = 4;
+static constexpr uint8_t kArmAxisCount = config::kNumArmServos;
 
 struct RobotCommand {
   TwistCommand base;
@@ -61,6 +62,7 @@ inline TwistCommand ClampTwist(const TwistCommand& t) {
 
 inline ArmCommand ClampArm(const ArmCommand& a) {
   ArmCommand out = a;
+  out.yaw = Clamp(a.yaw, config::kMinJoint, config::kMaxJoint);
   out.shoulder_pitch = Clamp(a.shoulder_pitch, config::kMinShoulder, config::kMaxShoulder);
   out.elbow = Clamp(a.elbow, config::kMinJoint, config::kMaxJoint);
   out.wrist = Clamp(a.wrist, config::kMinJoint, config::kMaxJoint);

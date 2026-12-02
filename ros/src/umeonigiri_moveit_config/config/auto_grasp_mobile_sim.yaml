@@ -56,8 +56,9 @@ auto_grasp_node:
     picked_exclusion_radius_m: 0.045
 
     arm_z0_m: 0.13
-    arm_l1_m: 0.28
-    arm_l2_m: 0.12
+    arm_l1_m: 0.14
+    arm_l2_m: 0.14
+    arm_l3_m: 0.12
 
     target_classes:
       - "*"
@@ -73,9 +74,9 @@ auto_grasp_node:
 
     # Drops directly into the chassis-mounted onboard bin at (0.12, 0.18) in base_link
     # -> (-0.14, 0.18, 0.22) in virtual_arm_base_link, valid at any arena location.
-    look_floor_joints: [0.0, 0.40, 2.30]
-    drop_joints: [2.232, 0.753, 2.079]
-    stow_joints: [0.0, -0.75, 2.15]
+    look_floor_joints: [0.0, 0.25, 0.55, 1.90]
+    drop_joints: [2.2318, 0.0498, 1.2720, 1.0282]
+    stow_joints: [0.0, -0.75, 1.25, 0.90]
 
 arm_gazebo_bridge:
   ros__parameters:
@@ -93,8 +94,9 @@ arm_gazebo_bridge:
     mobile_base_odom_topic: "/odom"
     arm_mount_xyz: [0.26, 0.0, 0.05]
     arm_z0_m: 0.13
-    arm_l1_m: 0.28
-    arm_l2_m: 0.12
+    arm_l1_m: 0.14
+    arm_l2_m: 0.14
+    arm_l3_m: 0.12
     graspable_models:
       - "grasp_red_can"
       - "grasp_green_bottle"

@@ -52,7 +52,7 @@ enum FbErrorFlags : uint8_t {
 
 constexpr size_t kPayloadMotorVelocity = kNumDriveMotors * sizeof(int16_t);   // 12
 constexpr size_t kPayloadSteeringAngle = kNumSteeringServos * sizeof(int16_t); // 12
-constexpr size_t kPayloadArmAngle      = kNumArmServos * sizeof(int16_t);      // 6
+constexpr size_t kPayloadArmAngle      = kNumArmServos * sizeof(int16_t);      // 8
 constexpr size_t kPayloadGripper       = 1;
 constexpr size_t kPayloadState         = kNumDriveMotors * sizeof(int16_t) + 2; // 14
 constexpr size_t kPayloadError         = 1;

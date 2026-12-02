@@ -97,7 +97,7 @@ Source: `ros/src/umeonigiri_vision/include/umeonigiri_vision/hand_landmark_detec
   - `map_generator.cpp` is compiled with `-ffp-contract=off` so FMA contraction does not shift half-cell boundary rounding by 136 cells vs. the golden `nav_world.pgm`.
   - `worlds.yaml` maps SDF files to `<world name="...">` because mismatches silently stall `/world/<name>/clock` and all `use_sim_time` nodes.
 - **LiDAR (`umeonigiri_lidar`)**: `d500_node.cpp` uses a blocking `poll()` RX thread instead of 500 Hz polling; `scan_processor.hpp` projects ranges via `Ry(pitch) Rx(roll)` and rejects scans exceeding `max_tilt_rad` with `+inf` to protect 2D SLAM maps.
-- **MoveIt (`umeonigiri_moveit_config`)**: `position_only_ik: true` is required for the 3-DOF arm (`virtual_joint1..3`) because 6-DOF pose IK over-constrains KDL and times out; TOTG resampling (`50 ms`) and `controller_manager` (`50 Hz`) match the servo rate and halve RK3588 CPU/DDS load.
+- **MoveIt (`umeonigiri_moveit_config`)**: `position_only_ik: true` is required for the 4-DOF arm (`virtual_joint1..4`) because 6-DOF pose IK over-constrains KDL and times out; TOTG resampling (`50 ms`) and `controller_manager` (`50 Hz`) match the servo rate and halve RK3588 CPU/DDS load.
 
 ---
 

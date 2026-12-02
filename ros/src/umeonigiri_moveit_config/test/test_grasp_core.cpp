@@ -6,7 +6,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "umeonigiri_moveit_config/arm_ik_3dof.hpp"
+#include "umeonigiri_moveit_config/arm_ik_4dof.hpp"
 #include "umeonigiri_moveit_config/eye_in_hand_kinematics.hpp"
 #include "umeonigiri_moveit_config/grasp_core.hpp"
 #include "umeonigiri_moveit_config/visual_landmark_detector.hpp"
@@ -31,11 +31,11 @@ bool test_ik_fk_roundtrip()
     {0.00, 0.260, 0.160},
   };
   for (const auto & t : targets) {
-    auto q = solve_ik_3dof(t, geom, true);
+    auto q = solve_ik_4dof(t, geom, true);
     if (!q.has_value()) {
       return false;
     }
-    const auto fk = forward_kinematics_3dof(*q, geom);
+    const auto fk = forward_kinematics_4dof(*q, geom);
     const double err = std::sqrt(
       (fk.x - t[0]) * (fk.x - t[0]) +
       (fk.y - t[1]) * (fk.y - t[1]) +
@@ -65,7 +65,7 @@ bool test_cartesian_linear_vertical_descent_accuracy()
 
   // Every waypoint must follow a straight vertical TCP descent (XY drift < 0.001 mm).
   for (const auto & pt : *traj) {
-    const auto fk = forward_kinematics_3dof(pt.positions, geom);
+    const auto fk = forward_kinematics_4dof(pt.positions, geom);
     const double xy_err = std::hypot(fk.x - box[0], fk.y - box[1]);
     if (xy_err > 1e-6) {
       return false;
@@ -74,8 +74,8 @@ bool test_cartesian_linear_vertical_descent_accuracy()
 
   // Verify C1 Hermite mid-segment interpolation also preserves strict verticality.
   std::vector<double> times;
-  std::vector<Joint3> pos;
-  std::vector<Joint3> vel;
+  std::vector<Joint4> pos;
+  std::vector<Joint4> vel;
   times.reserve(traj->size());
   pos.reserve(traj->size());
   vel.reserve(traj->size());
@@ -87,8 +87,8 @@ bool test_cartesian_linear_vertical_descent_accuracy()
   const double total_t = times.back();
   for (int i = 1; i < 200; ++i) {
     const double t = total_t * (static_cast<double>(i) / 200.0);
-    const Joint3 q_mid = interpolate_trajectory_hermite(times, pos, vel, t);
-    const auto fk = forward_kinematics_3dof(q_mid, geom);
+    const Joint4 q_mid = interpolate_trajectory_hermite(times, pos, vel, t);
+    const auto fk = forward_kinematics_4dof(q_mid, geom);
     const double xy_err = std::hypot(fk.x - box[0], fk.y - box[1]);
     if (xy_err > 5e-5) {
       return false;
@@ -101,7 +101,7 @@ bool test_cartesian_linear_vertical_descent_accuracy()
     return false;
   }
 
-  const auto end_fk = forward_kinematics_3dof(traj->back().positions, geom);
+  const auto end_fk = forward_kinematics_4dof(traj->back().positions, geom);
   const double end_err = std::sqrt(
     (end_fk.x - box[0]) * (end_fk.x - box[0]) +
     (end_fk.y - box[1]) * (end_fk.y - box[1]) +
@@ -120,7 +120,7 @@ bool test_overhead_ibvs_parallax_free_convergence()
   const Vec3 true_obj{0.248, -0.062, 0.068};
   const double assumed_z = 0.042;
 
-  auto project_ground_truth = [&](const Joint3 & q) -> std::pair<double, double> {
+  auto project_ground_truth = [&](const Joint4 & q) -> std::pair<double, double> {
       const auto [cam_pos, r_opt] = eye_in_hand_camera_pose(q, geom, cam.to_mount());
       const Vec3 d{true_obj[0] - cam_pos[0], true_obj[1] - cam_pos[1], true_obj[2] - cam_pos[2]};
       // p_opt = R_base_opt^T * d
@@ -144,7 +144,7 @@ bool test_overhead_ibvs_parallax_free_convergence()
   for (int iter = 0; iter < 6; ++iter) {
     const Vec3 hover_xyz = compute_camera_centered_hover_xyz(
         est, cfg.inspect_height_m, geom, cam.to_mount());
-    auto hover_q = solve_ik_3dof(hover_xyz, geom, true);
+    auto hover_q = solve_ik_4dof(hover_xyz, geom, true);
     if (!hover_q.has_value()) {
       return false;
     }
@@ -209,7 +209,7 @@ bool test_eye_in_hand_projection_and_huber_fusion()
 {
   const ArmGeometry geom;
   const CameraConfig cam;
-  const Joint3 look_floor{0.0, 0.40, 2.30};
+  const Joint4 look_floor{0.0, 0.25, 0.55, 1.90};
   const auto [cam_pos, r_opt] = eye_in_hand_camera_pose(look_floor, geom, cam.to_mount());
   const auto intr = cam.to_intrinsics();
 
@@ -234,10 +234,12 @@ bool test_eye_in_hand_projection_and_huber_fusion()
 bool test_grasp_capture_and_interpolator()
 {
   JointStateInterpolator interp(64);
-  interp.push(1.0, Joint3{0.0, 0.0, 0.0});
-  interp.push(2.0, Joint3{1.0, 0.5, -0.5});
-  const auto mid = interp.lookup(1.5, Joint3{});
-  if (std::abs(mid[0] - 0.5) > 1e-9 || std::abs(mid[1] - 0.25) > 1e-9) {
+  interp.push(1.0, Joint4{0.0, 0.0, 0.0, 0.0});
+  interp.push(2.0, Joint4{1.0, 0.5, -0.5, 0.8});
+  const auto mid = interp.lookup(1.5, Joint4{});
+  if (std::abs(mid[0] - 0.5) > 1e-9 || std::abs(mid[1] - 0.25) > 1e-9 ||
+    std::abs(mid[3] - 0.4) > 1e-9)
+  {
     return false;
   }
 
@@ -448,7 +450,7 @@ int main()
   const auto t0 = std::chrono::steady_clock::now();
   for (int i = 0; i < kIkIters; ++i) {
     const double dz = (i & 7) * 1e-4;
-    auto q = solve_ik_3dof(Vec3{0.230, 0.095, 0.032 + dz}, geom, true);
+    auto q = solve_ik_4dof(Vec3{0.230, 0.095, 0.032 + dz}, geom, true);
     if (q) {
       sink += (*q)[1];
     }
@@ -470,7 +472,7 @@ int main()
 
   std::printf("\nAll %d C++17 tests passed! (sink=%.3f)\n", passed, static_cast<double>(sink));
   std::printf("BENCHMARK C++17 -O3:\n");
-  std::printf("  solve_ik_3dof (analytical):       %.3f us/call\n", ik_us);
+  std::printf("  solve_ik_4dof (analytical):       %.3f us/call\n", ik_us);
   std::printf("  build_cartesian_linear_traj(65): %.3f us/plan (%.5f ms)\n", traj_us,
     traj_us * 1e-3);
   return 0;

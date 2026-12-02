@@ -27,7 +27,8 @@ Keep the following link and joint names unchanged when substituting mechanical m
 - **3-DOF Arm (yaw, shoulder, wrist)**:
   - `virtual_arm_base_link` -> (`virtual_joint1`, Z-axis yaw) -> `virtual_arm_shoulder_link`
   - `virtual_arm_shoulder_link` -> (`virtual_joint2`, Y-axis pitch) -> `virtual_arm_upper_link`
-  - `virtual_arm_upper_link` -> (`virtual_joint3`, Y-axis wrist pitch) -> `virtual_arm_wrist_link`
+  - `virtual_arm_upper_link` -> (`virtual_joint3`, Y-axis elbow pitch) -> `virtual_arm_forearm_link`
+  - `virtual_arm_forearm_link` -> (`virtual_joint4`, Y-axis wrist pitch) -> `virtual_arm_wrist_link`
 - **Gripper & Eye-in-Hand Camera**:
   - `virtual_arm_wrist_link` -> (`virtual_gripper_joint`, prismatic) -> `virtual_arm_tcp_link`
   - `virtual_arm_wrist_link` -> (`virtual_gripper_right_joint`, mimic prismatic) -> `virtual_arm_right_finger_link`

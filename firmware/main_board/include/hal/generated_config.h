@@ -16,12 +16,12 @@ constexpr uint32_t kControlIntervalUs = 1000000u / kControlHz;
 
 constexpr uint8_t  kNumDriveMotors    = 6;
 constexpr uint8_t  kNumSteeringServos = 6;
-constexpr uint8_t  kNumArmServos      = 3;
+constexpr uint8_t  kNumArmServos      = 4;
 constexpr uint8_t  kNumGripperServos = 1;
 constexpr uint8_t  kNumShoulderPitch = 1;
 // バス軸（旋回・手首・グリッパー）。Phase 2 でバスが有効になると
 // 物理のサーボ台数と一致する。現状は PWM のままなので kNumArmServos を使う。
-constexpr uint8_t  kNumJoints      = 3;  // == kNumArmServos（Phase 1）
+constexpr uint8_t  kNumJoints      = 4;  // == kNumArmServos（Phase 1）
 static_assert(kNumJoints == kNumArmServos,
               "Phase 1 ではバス軸と PWM 軸の区別がない。Phase 2 で実装したらこの assert を外す");
 constexpr uint8_t  kNumRockerAxes = 4;
@@ -53,11 +53,11 @@ constexpr uint8_t  kProtoTxPin = 17;
 
 // 既存コードが使う別名。値が重複定義されないよう using で公開する。
 constexpr uint8_t kNumSteerPwm = 6;  // ★Phase 2 で 0 になる
-constexpr uint8_t kNumArmPwm = 3;
+constexpr uint8_t kNumArmPwm = 4;
 // kNumArmPwm は PWM ピン列の長さであり、バス軸数 (kNumJoints) とは別。
 // Phase 2 でバス化したら PWM 列を再割当する。
 constexpr uint8_t kSteerPins[6] = {4, 5, 15, 18, 19, 21};
-constexpr uint8_t kArmPins[kNumArmPwm] = {22, 23, 32};
+constexpr uint8_t kArmPins[kNumArmPwm] = {22, 23, 32, 33};
 constexpr uint8_t kGripperPin = 12;
 constexpr uint8_t kBusTxPin = 27;
 constexpr uint8_t kBusRxPin = 13;
@@ -93,7 +93,7 @@ constexpr uint8_t  kBusReadChunk  = 2;
 constexpr uint32_t kBusRespTimeoutUs = 3000;
 constexpr uint32_t kBusInterFrameGapUs = 200;
 constexpr uint8_t  kBusSteeringIds[6] = {1, 2, 3, 4};
-constexpr uint8_t  kBusArmIds[3] = {5, 6, 7};
+constexpr uint8_t  kBusArmIds[4] = {5, 6, 7, 8};
 
 // ---- バイト順。判定は feetech::Endianness を使う ----
 constexpr bool kBusLittleEndian = true;
@@ -101,7 +101,7 @@ constexpr bool kBusLittleEndian = true;
 // ---- ★未実装★ Phase 2 の計画値。実装には存在しない軸数 ----
 // 実用の軸数（kNumSteeringServos など）とは別で管理する。
 constexpr uint8_t kPlannedSteeringCount = 4;
-constexpr uint8_t kPlannedArmBusCount   = 2;
+constexpr uint8_t kPlannedArmBusCount   = 3;
 constexpr uint8_t kPlannedGripperCount  = 2;
 
 }  // namespace config

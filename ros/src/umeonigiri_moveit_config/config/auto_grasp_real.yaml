@@ -64,10 +64,11 @@ auto_grasp_node:
     align_settle_sec: 0.25
     picked_exclusion_radius_m: 0.05
 
-    # TODO(calibrate): Real 3-DOF arm link lengths [m] (z0, shoulder->wrist l1, wrist->TCP l2).
+    # TODO(calibrate): Real 4-DOF arm link lengths [m] (z0, shoulder->elbow l1, elbow->wrist l2, wrist->TCP l3).
     arm_z0_m: 0.13
-    arm_l1_m: 0.28
-    arm_l2_m: 0.12
+    arm_l1_m: 0.14
+    arm_l2_m: 0.14
+    arm_l3_m: 0.12
 
     # Class-agnostic grasping: pick any detected object inside the reachable workspace.
     target_classes:
@@ -83,10 +84,10 @@ auto_grasp_node:
     gripper_open_m: 0.04
     gripper_close_m: 0.0
 
-    # TODO(calibrate): Real-arm posture joint targets [rad] (joint1..3: yaw, shoulder, wrist).
-    look_floor_joints: [0.0, 0.40, 2.30]
-    drop_joints: [1.571, 1.014, 1.941]
-    stow_joints: [0.0, -0.75, 2.15]
+    # TODO(calibrate): Real-arm posture joint targets [rad] (joint1..4: yaw, shoulder, elbow, wrist).
+    look_floor_joints: [0.0, 0.25, 0.55, 1.90]
+    drop_joints: [1.5708, 0.3889, 1.1815, 0.9796]
+    stow_joints: [0.0, -0.75, 1.25, 0.90]
 
 arm_serial_bridge:
   ros__parameters:
@@ -94,8 +95,8 @@ arm_serial_bridge:
     control_rate_hz: 100.0
     # TODO(calibrate): Per-joint servo calibration: center angle [deg], rotation sign (+1/-1),
     # and mechanical clamp limits in 0.1-degree units [0..1800].
-    servo_center_deg: [90.0, 90.0, 90.0]
-    servo_sign: [1.0, 1.0, 1.0]
-    servo_min_tenths: [0, 0, 0]
-    servo_max_tenths: [1800, 1800, 1800]
+    servo_center_deg: [90.0, 90.0, 90.0, 90.0]
+    servo_sign: [1.0, 1.0, 1.0, 1.0]
+    servo_min_tenths: [0, 0, 0, 0]
+    servo_max_tenths: [1800, 1800, 1800, 1800]
     gripper_close_threshold_m: 0.015
