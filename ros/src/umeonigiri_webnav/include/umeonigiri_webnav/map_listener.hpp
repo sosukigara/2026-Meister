@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include "geometry_msgs/msg/quaternion.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
+#include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "tf2_msgs/msg/tf_message.hpp"
 
@@ -22,6 +23,12 @@ struct PlanarTransform {
   double tx = 0.0;
   double ty = 0.0;
   double yaw = 0.0;
+};
+
+struct PlanarVelocity {
+  double vx = 0.0;
+  double vy = 0.0;
+  double wz = 0.0;
 };
 
 // Assumes planar motion (roll = pitch = 0).
@@ -41,15 +48,18 @@ class MapListener : public rclcpp::Node, public MapSource {
 
  private:
   void OnTf(const tf2_msgs::msg::TFMessage& msg);
+  void OnOdom(const nav_msgs::msg::Odometry& msg);
 
   std::mutex lock_;
   std::optional<PlanarTransform> map_odom_;
   std::optional<PlanarTransform> odom_base_;
+  std::optional<PlanarVelocity> velocity_;
   MapCache cache_;
   // Keep subscription handles alive; dropping them unsubscribes in Jazzy.
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_sub_;
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_static_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
 };
 
 }  // namespace umeonigiri_webnav

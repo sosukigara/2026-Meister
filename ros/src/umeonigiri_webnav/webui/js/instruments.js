@@ -15,6 +15,7 @@ export function createSignalStrip(root = document) {
   const gauges = {
     map: gauge(root, 'map'),
     pose: gauge(root, 'pose'),
+    velocity: gauge(root, 'velocity'),
     vision: gauge(root, 'vision'),
     nav: gauge(root, 'nav'),
     arm: gauge(root, 'arm'),
@@ -32,6 +33,7 @@ export function createSignalStrip(root = document) {
     set,
     setMap: (state) => set('map', state),
     setPose: (state) => set('pose', state),
+    setVelocity: (state) => set('velocity', state),
     setVision: (state) => set('vision', state),
     setNav: (state) => set('nav', state),
     setArm: (state) => set('arm', state),
