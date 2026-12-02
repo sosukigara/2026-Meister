@@ -396,7 +396,16 @@ bool test_base_motion_compensation_and_backup_recovery()
   // Early stop at x = 0.52 m (> workspace_max_r = 0.36 m) requests +0.25 m forward approach.
   const double fwd = compute_base_reposition_m(Vec3{0.52, 0.0, -0.008}, 0.18, 0.36, 0.45);
   const double rev = compute_base_reposition_m(comp, 0.18, 0.36, 0.45);
-  return no_backup == 0.0 && std::abs(fwd - 0.25) < 1e-6 && std::abs(rev + 0.16) < 1e-6;
+
+  // Off-axis far target at (0.45, +0.25) must request both positive CCW turn and forward drive.
+  const auto m_off = compute_base_alignment_maneuver(
+      Vec3{0.45, 0.25, -0.008}, 0.18, 0.36, 0.26, 0.0);
+  // Already centered in sweet spot (0.27, 0.01) must require no chassis motion.
+  const auto m_ok = compute_base_alignment_maneuver(
+      Vec3{0.27, 0.01, -0.008}, 0.18, 0.36, 0.26, 0.0);
+
+  return no_backup == 0.0 && std::abs(fwd - 0.25) < 1e-6 && std::abs(rev + 0.16) < 1e-6 &&
+         m_off.needed && m_off.turn_rad > 0.25 && m_off.drive_m > 0.15 && !m_ok.needed;
 }
 
 }  // namespace

@@ -692,6 +692,46 @@ private:
     cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
   }
 
+  static double wrap_angle(double a) noexcept
+  {
+    return std::remainder(a, 2.0 * umeonigiri_grasp::kPi);
+  }
+
+  // Rotate the mobile base in place by signed_angle_rad (+CCW) using odometry feedback.
+  void rotate_base_by(double signed_angle_rad, double max_wz = 0.45)
+  {
+    const double abs_target = std::abs(signed_angle_rad);
+    if (abs_target <= 0.025) {return;}
+    BasePose2D start_pose{};
+    bool has_odom = false;
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      start_pose = odom_pose_;
+      has_odom = has_odom_;
+    }
+    const double goal_yaw = wrap_angle(start_pose.yaw + signed_angle_rad);
+    const double max_dur = std::min(5.0, (abs_target / std::max(0.15, max_wz)) + 1.0);
+    const double deadline = monotonic_sec() + max_dur;
+    while (rclcpp::ok() && monotonic_sec() < deadline) {
+      double err = signed_angle_rad;
+      if (has_odom) {
+        BasePose2D cur{};
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          cur = odom_pose_;
+        }
+        err = wrap_angle(goal_yaw - cur.yaw);
+        if (std::abs(err) <= 0.025) {break;}
+      }
+      geometry_msgs::msg::Twist cmd;
+      const double wz_mag = std::clamp(std::abs(err) * 1.8, 0.14, std::abs(max_wz));
+      cmd.angular.z = std::copysign(wz_mag, err);
+      cmd_vel_pub_->publish(cmd);
+      std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    brake_and_settle_base(0.45);
+  }
+
   // Slowly shift the mobile base forward (+distance_m) or reverse (-distance_m) using
   // odometry feedback to place a detected target squarely inside the arm workspace.
   void shift_base_by(double signed_distance_m, double speed_mps = 0.12)
@@ -763,9 +803,11 @@ private:
           }
           const double gz_z =
             umeonigiri_grasp::resolve_target_grasp_z(item.label, grasp_cfg_.grasp_plane_z);
+          const double search_max_r =
+            std::max(grasp_cfg_.workspace_max_r, detect_stop_max_r_);
           auto proj = umeonigiri_grasp::project_detection_with_weight(
               item, cam_cfg_, gz_z, joints, arm_geom_,
-              grasp_cfg_.workspace_min_r, grasp_cfg_.workspace_max_r);
+              0.08, search_max_r);
           if (!proj.has_value()) {continue;}
           const double d = std::hypot(proj->xyz[0] - hint_xyz[0], proj->xyz[1] - hint_xyz[1]);
           if (d < best_dist) {
@@ -971,15 +1013,30 @@ private:
   // When an oblique scan ray is available, intersects it with the locked XY column to
   // estimate object grasp Z automatically (prevents wrist collision on tall objects and
   // eliminates fixed-plane Z error).
-  Vec3 refine_target_eye_in_hand(
+  struct RefineResult
+  {
+    Vec3 xyz{};
+    bool visual_seen = false;
+    bool converged = false;
+    double xy_err_m = 1.0;
+    double px_err = 999.0;
+  };
+
+  RefineResult refine_target_eye_in_hand(
     const Vec3 & current_target,
     const std::string & label,
     double scan_u = -1.0,
     double scan_v = -1.0,
     const std::optional<Joint3> & scan_joints = std::nullopt)
   {
+    RefineResult res{};
+    res.xyz = current_target;
     if (!cam_cfg_.eye_in_hand || !grasp_cfg_.visual_align_enabled) {
-      return current_target;
+      res.visual_seen = true;
+      res.converged = true;
+      res.xy_err_m = 0.0;
+      res.px_err = 0.0;
+      return res;
     }
     Vec3 refined = current_target;
     const double obj_z = current_target[2];
@@ -1078,6 +1135,10 @@ private:
       refined = (converged || iter + 1 == grasp_cfg_.max_align_iters) ?
         ibvs.raw_target_xy_est : ibvs.target_xy_est;
       ibvs_updated = true;
+      res.visual_seen = true;
+      res.converged = converged;
+      res.xy_err_m = ibvs.metric_err_m;
+      res.px_err = ibvs.pixel_err;
 
       RCLCPP_INFO(
           this->get_logger(),
@@ -1145,7 +1206,8 @@ private:
             obj_z * 1000.0);
       }
     }
-    return refined;
+    res.xyz = refined;
+    return res;
   }
 
   void execute_pick_and_place(
@@ -1167,7 +1229,7 @@ private:
         set_state("STOPPING");
         brake_and_settle_base(0.80);
 
-        // 2. Compensate target_xyz for any braking displacement measured on /odom.
+        // Compensate initial target for braking displacement measured on /odom.
         bool has_stop_odom = false;
         BasePose2D odom_at_stop{};
         {
@@ -1178,40 +1240,73 @@ private:
         if (odom_at_det.has_value() && has_stop_odom) {
           target_xyz = umeonigiri_grasp::compensate_target_for_base_motion(
               target_xyz, *odom_at_det, odom_at_stop, arm_mount_x_, arm_mount_y_);
-          const double shift_m = umeonigiri_grasp::compute_base_reposition_m(
-              target_xyz, grasp_cfg_.workspace_min_r, grasp_cfg_.workspace_max_r, 0.45);
-          if (std::abs(shift_m) > 0.02) {
-            RCLCPP_INFO(
-                this->get_logger(),
-                "Repositioning base by %+.3f m (comp_x=%.3f m) to center target in workspace.",
-                shift_m, target_xyz[0]);
-            set_state(shift_m >= 0.0 ? "APPROACHING" : "BACKING_UP");
-            shift_base_by(shift_m, 0.12);
-            BasePose2D odom_after_shift{};
+        }
+
+        // 2. Closed-loop whole-body base alignment (up to 2 turn-then-drive passes) so the
+        //    target sits squarely centered in front of the arm before starting pre-grasp.
+        for (int base_iter = 0; base_iter < 2 && rclcpp::ok(); ++base_iter) {
+          auto fresh = reacquire_stationary_target(target_xyz, 0.30);
+          if (fresh.has_value()) {
+            target_xyz = std::get<0>(*fresh);
+            scan_u = std::get<1>(*fresh);
+            scan_v = std::get<2>(*fresh);
+            scan_joints = std::get<3>(*fresh);
+          }
+
+          const auto maneuver = umeonigiri_grasp::compute_base_alignment_maneuver(
+              target_xyz, grasp_cfg_.workspace_min_r, grasp_cfg_.workspace_max_r,
+              arm_mount_x_, arm_mount_y_, 0.045, 1.20, 0.50);
+          if (!maneuver.needed) {
+            if (fresh.has_value()) {break;}
+            // Target not seen at standstill: back up once to bring an overshot object into FOV.
+            if (base_iter == 0 && odom_at_det.has_value()) {
+              RCLCPP_WARN(
+                  this->get_logger(),
+                  "Target not visible at standstill; backing up 0.14 m to re-acquire.");
+              set_state("BACKING_UP");
+              shift_base_by(-0.14, 0.12);
+              continue;
+            }
+            break;
+          }
+
+          BasePose2D odom_before{};
+          bool have_odom = false;
+          {
+            std::lock_guard<std::mutex> lk(mtx_);
+            odom_before = odom_pose_;
+            have_odom = has_odom_;
+          }
+          RCLCPP_INFO(
+              this->get_logger(),
+              "Base align iter %d: target=(%.3f, %.3f) -> turn=%+.1f deg, drive=%+.3f m",
+              base_iter + 1, target_xyz[0], target_xyz[1],
+              maneuver.turn_rad * (180.0 / umeonigiri_grasp::kPi), maneuver.drive_m);
+          set_state("BASE_ALIGN");
+          if (std::abs(maneuver.turn_rad) > 0.03) {
+            rotate_base_by(maneuver.turn_rad, 0.45);
+          }
+          if (std::abs(maneuver.drive_m) > 0.02) {
+            shift_base_by(maneuver.drive_m, 0.12);
+          }
+          if (have_odom) {
+            BasePose2D odom_after{};
             {
               std::lock_guard<std::mutex> lk(mtx_);
-              odom_after_shift = odom_pose_;
+              odom_after = odom_pose_;
             }
             target_xyz = umeonigiri_grasp::compensate_target_for_base_motion(
-                initial_target_xyz, *odom_at_det, odom_after_shift, arm_mount_x_, arm_mount_y_);
+                target_xyz, odom_before, odom_after, arm_mount_x_, arm_mount_y_);
           }
         }
 
-        // 3. Refresh target pose from a stationary camera frame; if still out of FOV, back up once.
-        auto fresh = reacquire_stationary_target(target_xyz, 0.35);
-        if (!fresh.has_value() && odom_at_det.has_value()) {
-          RCLCPP_WARN(
-              this->get_logger(),
-              "Target lost from camera FOV after stopping; backing up 0.12 m to re-acquire.");
-          set_state("BACKING_UP");
-          shift_base_by(-0.12, 0.12);
-          fresh = reacquire_stationary_target(target_xyz, 0.45);
-        }
-        if (fresh.has_value()) {
-          target_xyz = std::get<0>(*fresh);
-          scan_u = std::get<1>(*fresh);
-          scan_v = std::get<2>(*fresh);
-          scan_joints = std::get<3>(*fresh);
+        // Final stationary visual refresh after chassis alignment.
+        auto final_fresh = reacquire_stationary_target(target_xyz, 0.35);
+        if (final_fresh.has_value()) {
+          target_xyz = std::get<0>(*final_fresh);
+          scan_u = std::get<1>(*final_fresh);
+          scan_v = std::get<2>(*final_fresh);
+          scan_joints = std::get<3>(*final_fresh);
         }
       }
 
@@ -1222,48 +1317,104 @@ private:
         cur_q = current_joints_;
         picked_so_far = picked_models_.size();
       }
-      auto plan = umeonigiri_grasp::build_grasp_plan(
-          target_xyz, grasp_cfg_, arm_geom_, cur_q, cam_cfg_.to_mount());
-      if (!plan.has_value()) {
-        RCLCPP_WARN(
+
+      std::optional<GraspPlan> plan;
+      Vec3 refined_xyz = target_xyz;
+      bool overhead_verified = !grasp_cfg_.visual_align_enabled;
+
+      // Allow up to 2 overhead alignment attempts; if camera cannot confirm we are directly
+      // above the object, reposition the chassis and retry instead of descending blindly.
+      for (int attempt = 0; attempt < 2 && rclcpp::ok(); ++attempt) {
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          cur_q = current_joints_;
+        }
+        plan = umeonigiri_grasp::build_grasp_plan(
+            target_xyz, grasp_cfg_, arm_geom_, cur_q, cam_cfg_.to_mount());
+        if (!plan.has_value()) {
+          RCLCPP_WARN(
+              this->get_logger(),
+              "Target %s at (%.3f, %.3f, %.3f) unreachable with strict vertical wrist.",
+              label.c_str(), target_xyz[0], target_xyz[1], target_xyz[2]);
+          goto cleanup;
+        }
+
+        update_planned_visuals(*plan);
+        {
+          std_msgs::msg::String tmsg;
+          tmsg.data = label;
+          target_pub_->publish(tmsg);
+        }
+        RCLCPP_INFO(
             this->get_logger(),
-            "Target %s at (%.3f, %.3f, %.3f) unreachable with strict vertical wrist.",
+            "Picking [%zu/%d] %s at (%.3f, %.3f, %.3f) (attempt %d)",
+            picked_so_far + 1,
+            grasp_cfg_.mission_target_count,
             label.c_str(),
             target_xyz[0],
             target_xyz[1],
-            target_xyz[2]);
+            target_xyz[2],
+            attempt + 1);
+
+        set_state("PRE_GRASP");
+        command_gripper(grasp_cfg_.gripper_open_m);
+
+        // Move to camera-centered overhead inspection hover (wrist pitch = pi).
+        const Joint3 stage1_q =
+          (grasp_cfg_.visual_align_enabled && plan->inspect_joints.has_value()) ?
+          *plan->inspect_joints :
+          plan->pre_grasp_joints;
+        if (!move_joint_quintic(stage1_q)) {goto cleanup;}
+
+        set_state("VISUAL_ALIGN");
+        const RefineResult ref =
+          refine_target_eye_in_hand(target_xyz, label, scan_u, scan_v, scan_joints);
+        refined_xyz = ref.xyz;
+
+        // Require visual confirmation directly overhead (<= 18 mm residual) before descending.
+        if (ref.visual_seen && (ref.converged || ref.xy_err_m <= 0.018)) {
+          overhead_verified = true;
+          break;
+        }
+
+        RCLCPP_WARN(
+            this->get_logger(),
+            "Overhead alignment not verified (seen=%s, xy_err=%.1f mm); %s",
+            ref.visual_seen ? "true" : "false",
+            ref.xy_err_m * 1000.0,
+          (attempt == 0 && stop_on_detect_) ? "re-aligning mobile base." : "aborting grasp.");
+
+        if (attempt == 0 && stop_on_detect_) {
+          // Return arm to scan posture, shift chassis toward latest estimate, and retry once.
+          move_joint_quintic(grasp_cfg_.look_floor_joints);
+          const Vec3 retry_hint = ref.visual_seen ? refined_xyz : target_xyz;
+          const auto m = umeonigiri_grasp::compute_base_alignment_maneuver(
+              retry_hint, grasp_cfg_.workspace_min_r, grasp_cfg_.workspace_max_r,
+              arm_mount_x_, arm_mount_y_, 0.025, 1.20, 0.45);
+          if (m.needed) {
+            set_state("BASE_ALIGN");
+            if (std::abs(m.turn_rad) > 0.03) {rotate_base_by(m.turn_rad, 0.40);}
+            if (std::abs(m.drive_m) > 0.02) {shift_base_by(m.drive_m, 0.10);}
+          }
+          auto re = reacquire_stationary_target(retry_hint, 0.40);
+          if (re.has_value()) {
+            target_xyz = std::get<0>(*re);
+            scan_u = std::get<1>(*re);
+            scan_v = std::get<2>(*re);
+            scan_joints = std::get<3>(*re);
+            continue;
+          }
+        }
+        break;
+      }
+
+      if (!overhead_verified) {
+        RCLCPP_WARN(
+            this->get_logger(),
+            "Skipping descent for %s because overhead alignment did not converge.",
+            label.c_str());
         goto cleanup;
       }
-
-      update_planned_visuals(*plan);
-      {
-        std_msgs::msg::String tmsg;
-        tmsg.data = label;
-        target_pub_->publish(tmsg);
-      }
-      RCLCPP_INFO(
-          this->get_logger(),
-          "Picking [%zu/%d] %s at (%.3f, %.3f, %.3f)",
-          picked_so_far + 1,
-          grasp_cfg_.mission_target_count,
-          label.c_str(),
-          target_xyz[0],
-          target_xyz[1],
-          target_xyz[2]);
-
-      set_state("PRE_GRASP");
-      command_gripper(grasp_cfg_.gripper_open_m);
-
-      // Move to camera-centered overhead inspection hover (wrist pitch = pi).
-      const Joint3 stage1_q =
-        (grasp_cfg_.visual_align_enabled && plan->inspect_joints.has_value()) ?
-        *plan->inspect_joints :
-        plan->pre_grasp_joints;
-      if (!move_joint_quintic(stage1_q)) {goto cleanup;}
-
-      set_state("VISUAL_ALIGN");
-      const Vec3 refined_xyz =
-        refine_target_eye_in_hand(target_xyz, label, scan_u, scan_v, scan_joints);
       {
         std::lock_guard<std::mutex> lk(mtx_);
         cur_q = current_joints_;
