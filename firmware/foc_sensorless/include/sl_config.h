@@ -70,9 +70,17 @@ constexpr uint32_t kHardOcTripMs = 5;
 // Runtime override via 'P' remains available.
 constexpr int kDefaultPolePairs = 20;
 constexpr float kDefaultKvRating = 90.0f;
-constexpr float kDefaultPhaseResistanceOhms = 0.14f;  // Measured path ~0.14 ohm (0.186 ohm L-L)
-// ★要実測★ Placeholder inductance until Step 2 ('2' characteriseMotor) measures actual value.
-constexpr float kDefaultPhaseInductanceH = 0.00010f;
+// Phase-to-neutral (Y-equivalent) defaults required by MXLEMMINGObserverSensor's Ualpha - R*Ia equation:
+//   - Datasheet L-L R = 0.186 ohm -> R_ph = 0.093 ohm; ODrive LA8308 KV90 measured R_ph = 0.1099 ohm,
+//     L_ph = 63.1 uH (discourse.odriverobotics.com/t/11788). Refine on hardware via Step 2 ('2').
+constexpr float kDefaultPhaseResistanceOhms = 0.110f;
+constexpr float kDefaultPhaseInductanceH = 0.0000631f;
+
+// Sanity check bounds for Step 2 characteriseMotor() on LA8308 KV90 (phase-to-neutral).
+constexpr float kExpectedRphMinOhms = 0.08f;
+constexpr float kExpectedRphMaxOhms = 0.18f;
+constexpr float kExpectedLphMinH = 0.000040f;
+constexpr float kExpectedLphMaxH = 0.000100f;
 
 // Safe DC excitation voltages for LA8308 (~0.14 ohm -> 0.25 V ~ 1.8 A, 0.30 V ~ 2.1 A < 3.3 A).
 constexpr float kProbeVoltageV = 0.25f;

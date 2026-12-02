@@ -28,6 +28,6 @@ pio test -e native
 Wheels off the ground, 12 V current-limited bench supply, serial monitor at `115200` baud:
 
 1. **Step 1 — Current-sense check (`1`)**: Verifies zero offset (~0.00 A) and 3-phase individual excitation at 0.25 V (~1.8 A expected, driven phase ~2× each return phase, peak < 3.3 A).
-2. **Step 2 — R/L measurement (`2` or `2 0.25`)**: Runs `motor.characteriseMotor(0.25f)` (clamped 0.10–0.40 V so LA8308 stays below ±3.3 A) and updates `phase_resistance`, `phase_inductance`, and `observer.flux_linkage`.
+2. **Step 2 — R/L measurement (`2` or `2 0.25`)**: Runs `motor.characteriseMotor(0.25f)` (clamped 0.10–0.40 V so LA8308 stays below ±3.3 A), converts SimpleFOC's line-to-line `R_ll` to phase-to-neutral `R_ph = R_ll / 2` for `MXLEMMINGObserverSensor`, and checks against LA8308 KV90 defaults (`R_ph = 0.110 Ω`, `L_ph = 0.0631 mH`).
 3. **Step 3 — No-load sensorless startup (`3 4.0`)**: Spins the motor at 4.0 motor rps with outer AS5600 loop OFF. Watch `#STATE ALIGN_LOCK -> OPENLOOP_RAMP -> CLOSEDLOOP_OBS` and CSV `obs_m_rps`, `iq`, `id`. Stop with `S`.
 4. **Step 4 — AS5600 outer loop & odometry (`4 0.25`)**: Commands 0.25 wheel rps (5.0 motor rps through 1/20 gear). Verifies `wheel_rad` / `wheel_rps` telemetry, outer PI `trim`, and stall `#RESYNC`.
