@@ -9,6 +9,7 @@
 #include "umeonigiri_moveit_config/arm_ik_4dof.hpp"
 #include "umeonigiri_moveit_config/eye_in_hand_kinematics.hpp"
 #include "umeonigiri_moveit_config/grasp_core.hpp"
+#include "umeonigiri_moveit_config/map_safety.hpp"
 #include "umeonigiri_moveit_config/visual_landmark_detector.hpp"
 
 #ifndef STANDALONE_TEST
@@ -412,6 +413,109 @@ bool test_base_motion_compensation_and_backup_recovery()
 
 }  // namespace
 
+bool test_map_wall_avoidance_base_alignment()
+{
+  // Build a 4.0 m x 4.0 m map (80 x 80 @ 0.05 m/cell), origin at (-2.0, -2.0).
+  OccupancyGrid2D grid;
+  grid.width = 80;
+  grid.height = 80;
+  grid.resolution = 0.05;
+  grid.origin_x = -2.0;
+  grid.origin_y = -2.0;
+  grid.origin_yaw = 0.0;
+  grid.data.assign(static_cast<size_t>(grid.width * grid.height), 0);
+
+  auto set_wall_rect = [&](double x0, double x1, double y0, double y1) {
+      for (int gy = 0; gy < grid.height; ++gy) {
+        const double wy = grid.origin_y + (gy + 0.5) * grid.resolution;
+        if (wy < y0 || wy > y1) {continue;}
+        for (int gx = 0; gx < grid.width; ++gx) {
+          const double wx = grid.origin_x + (gx + 0.5) * grid.resolution;
+          if (wx >= x0 && wx <= x1) {
+            grid.data[static_cast<size_t>(gy * grid.width + gx)] = 100;
+          }
+        }
+      }
+    };
+
+  // Vertical wall at x = +0.50 m (cells in [0.50, 0.55]).
+  set_wall_rect(0.50, 0.55, -2.0, 2.0);
+  // Side wall at y = +0.40 m (cells in [0.40, 0.45]).
+  set_wall_rect(-2.0, 2.0, 0.40, 0.45);
+
+  MapSafetyConfig cfg;
+  cfg.footprint_half_x_m = 0.26;
+  cfg.footprint_half_y_m = 0.25;
+  cfg.safety_margin_m = 0.06;
+  cfg.occupied_threshold = 50;
+  cfg.block_unknown = false;
+  cfg.check_step_m = 0.02;
+  cfg.check_step_rad = 0.04;
+  cfg.stop_lookahead_m = 0.08;
+  cfg.stop_lookahead_rad = 0.08;
+
+  // 1. Open space far from walls: full turn and shift allowed.
+  const BasePose2D open_pose{-0.80, -0.80, 0.0};
+  const auto open_rot = compute_safe_rotation(grid, open_pose, 0.70, cfg);
+  const auto open_shift = compute_safe_shift(grid, open_pose, 0.40, cfg);
+  if (open_rot.clamped || std::abs(open_rot.value - 0.70) > 1e-6) {return false;}
+  if (open_shift.clamped || std::abs(open_shift.value - 0.40) > 1e-6) {return false;}
+
+  // 2. Approaching wall in front at x=0.50: start at x=0.0, y=-0.5, yaw=0.
+  //    Physical front edge is x + 0.26; with 0.06 margin, robot must stop before x <= 0.18.
+  const BasePose2D near_front{0.0, -0.50, 0.0};
+  const auto fwd = compute_safe_shift(grid, near_front, 0.45, cfg);
+  if (!fwd.clamped || fwd.value < 0.08 || fwd.value > 0.19) {return false;}
+  //    Reversing away from the front wall is completely safe.
+  const auto rev = compute_safe_shift(grid, near_front, -0.30, cfg);
+  if (rev.clamped || std::abs(rev.value + 0.30) > 1e-6) {return false;}
+
+  // 3. Wall behind (BACKING_UP guard): facing -x at x=0.14 means rear is at x=0.40 (0.10 m from wall).
+  const BasePose2D wall_behind{0.14, -0.50, kPi};
+  const auto back = compute_safe_shift(grid, wall_behind, -0.20, cfg);
+  if (!back.clamped || std::abs(back.value) > 0.05) {return false;}
+
+  // 4. Rectangular corner swing during in-place rotation near side wall y=0.40:
+  //    At y=0.06, yaw=0: half_y=0.25 -> side is at y=0.31 (clearance ~0.09 m > 0.06 margin).
+  //    At yaw=45 deg, diagonal reaches y = 0.06 + sqrt(0.26^2+0.25^2) = 0.421 m -> hits y=0.40 wall!
+  const BasePose2D near_side{-0.50, 0.06, 0.0};
+  const auto rot_clip = compute_safe_rotation(grid, near_side, 0.785, cfg);
+  if (!rot_clip.clamped || rot_clip.value >= 0.70) {return false;}
+
+  // 5. Wall-escape rule: start slightly inside safety margin (x=0.21 -> clearance ~0.03 m < 0.06).
+  //    Moving further forward must be blocked; backing away (-0.15 m) must be allowed.
+  const BasePose2D inside_margin{0.21, -0.50, 0.0};
+  const auto into_wall = compute_safe_shift(grid, inside_margin, 0.10, cfg);
+  const auto away_wall = compute_safe_shift(grid, inside_margin, -0.15, cfg);
+  if (!into_wall.clamped || std::abs(into_wall.value) > 1e-6) {return false;}
+  if (away_wall.clamped || std::abs(away_wall.value + 0.15) > 1e-6) {return false;}
+
+  // 6. Real-time lookahead guard: unsafe going forward into wall, safe going backward.
+  const BasePose2D close_front{0.15, -0.50, 0.0};
+  if (is_live_motion_safe(grid, close_front, 0.12, 0.0, cfg)) {return false;}
+  if (!is_live_motion_safe(grid, close_front, -0.12, 0.0, cfg)) {return false;}
+
+  // 7. Pose composition (map->odom * odom->base_footprint).
+  const BasePose2D map_odom{1.0, 2.0, kPi * 0.5};
+  const BasePose2D odom_base{0.5, 0.0, 0.25};
+  const BasePose2D map_base = compose_pose_2d(map_odom, odom_base);
+  if (std::abs(map_base.x - 1.0) > 1e-9 || std::abs(map_base.y - 2.5) > 1e-9 ||
+    std::abs(map_base.yaw - (kPi * 0.5 + 0.25)) > 1e-9)
+  {
+    return false;
+  }
+
+  // 8. Unknown cells block only when block_unknown=true.
+  OccupancyGrid2D unk_grid = grid;
+  unk_grid.data.assign(static_cast<size_t>(unk_grid.width * unk_grid.height), -1);
+  MapSafetyConfig strict_cfg = cfg;
+  strict_cfg.block_unknown = true;
+  if (compute_safe_shift(unk_grid, open_pose, 0.20, cfg).clamped) {return false;}
+  if (!compute_safe_shift(unk_grid, open_pose, 0.20, strict_cfg).clamped) {return false;}
+
+  return true;
+}
+
 #ifdef STANDALONE_TEST
 int main()
 {
@@ -439,6 +543,8 @@ int main()
     test_self_arm_bottom_mask_rejects_gripper_tips);
   run("test_base_motion_compensation_and_backup_recovery",
     test_base_motion_compensation_and_backup_recovery);
+  run("test_map_wall_avoidance_base_alignment",
+    test_map_wall_avoidance_base_alignment);
 
   const ArmGeometry geom;
   const GraspConfig cfg;
@@ -507,5 +613,8 @@ TEST(GraspCoreCpp, SelfArmBottomMaskRejectsGripperTips) {
 }
 TEST(GraspCoreCpp, BaseMotionCompensationAndBackupRecovery) {
   EXPECT_TRUE(test_base_motion_compensation_and_backup_recovery());
+}
+TEST(GraspCoreCpp, MapWallAvoidanceBaseAlignment) {
+  EXPECT_TRUE(test_map_wall_avoidance_base_alignment());
 }
 #endif

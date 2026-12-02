@@ -27,6 +27,7 @@
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "moveit_msgs/msg/display_robot_state.hpp"
+#include "nav_msgs/msg/occupancy_grid.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -35,6 +36,7 @@
 #include "std_msgs/msg/string.hpp"
 #include "std_srvs/srv/set_bool.hpp"
 #include "std_srvs/srv/trigger.hpp"
+#include "tf2_msgs/msg/tf_message.hpp"
 #include "trajectory_msgs/msg/joint_trajectory.hpp"
 #include "trajectory_msgs/msg/joint_trajectory_point.hpp"
 #include "vision_msgs/msg/detection2_d_array.hpp"
@@ -44,6 +46,7 @@
 #include "umeonigiri_moveit_config/arm_ik_4dof.hpp"
 #include "umeonigiri_moveit_config/eye_in_hand_kinematics.hpp"
 #include "umeonigiri_moveit_config/grasp_core.hpp"
+#include "umeonigiri_moveit_config/map_safety.hpp"
 
 namespace
 {
@@ -57,6 +60,8 @@ using umeonigiri_grasp::DetectionItem;
 using umeonigiri_grasp::GraspConfig;
 using umeonigiri_grasp::GraspPlan;
 using umeonigiri_grasp::Joint4;
+using umeonigiri_grasp::MapSafetyConfig;
+using umeonigiri_grasp::OccupancyGrid2D;
 using umeonigiri_grasp::JointStateInterpolator;
 using umeonigiri_grasp::SpatialTargetTracker;
 using umeonigiri_grasp::StabilityGate;
@@ -66,6 +71,21 @@ using umeonigiri_grasp::Vec3;
 
 constexpr std::array<const char *, 4> kJointNames = {
   "virtual_joint1", "virtual_joint2", "virtual_joint3", "virtual_joint4"};
+
+std::string normalize_frame_id(const std::string & f)
+{
+  if (!f.empty() && f.front() == '/') {
+    return f.substr(1);
+  }
+  return f;
+}
+
+double quat_to_yaw(const geometry_msgs::msg::Quaternion & q) noexcept
+{
+  const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
+  const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+  return std::atan2(siny_cosp, cosy_cosp);
+}
 
 double stamp_to_sec(const builtin_interfaces::msg::Time & st) noexcept
 {
@@ -193,6 +213,29 @@ public:
       arm_mount_y_ = mount_xyz[1];
     }
     const auto odom_topic = this->declare_parameter<std::string>("mobile_base_odom_topic", "/odom");
+    map_wall_avoidance_enabled_ =
+      this->declare_parameter<bool>("map_wall_avoidance_enabled", true);
+    require_map_for_base_motion_ =
+      this->declare_parameter<bool>("require_map_for_base_motion", false);
+    const auto map_topic = this->declare_parameter<std::string>("map_topic", "/map");
+    map_frame_ = normalize_frame_id(this->declare_parameter<std::string>("map_frame", "map"));
+    odom_frame_ = normalize_frame_id(this->declare_parameter<std::string>("odom_frame", "odom"));
+    robot_base_frame_ = normalize_frame_id(
+        this->declare_parameter<std::string>("robot_base_frame", "base_footprint"));
+    map_safety_cfg_.footprint_half_x_m =
+      this->declare_parameter<double>("footprint_half_x_m", 0.26);
+    map_safety_cfg_.footprint_half_y_m =
+      this->declare_parameter<double>("footprint_half_y_m", 0.25);
+    map_safety_cfg_.safety_margin_m =
+      this->declare_parameter<double>("wall_safety_margin_m", 0.06);
+    map_safety_cfg_.occupied_threshold = static_cast<int8_t>(std::clamp<int64_t>(
+        this->declare_parameter<int>("map_occupied_threshold", 50), 1, 100));
+    map_safety_cfg_.block_unknown =
+      this->declare_parameter<bool>("map_block_unknown", false);
+    map_safety_cfg_.stop_lookahead_m =
+      this->declare_parameter<double>("wall_stop_lookahead_m", 0.08);
+    map_safety_cfg_.stop_lookahead_rad =
+      this->declare_parameter<double>("wall_stop_lookahead_rad", 0.08);
 
     target_classes_ = this->declare_parameter<std::vector<std::string>>(
         "target_classes",
@@ -264,6 +307,28 @@ public:
         20,
       [this](const nav_msgs::msg::Odometry::SharedPtr msg) {on_odom(*msg);},
         sub_opts);
+
+    if (map_wall_avoidance_enabled_) {
+      auto map_qos = rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local();
+      map_sub_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
+          map_topic,
+          map_qos,
+        [this](const nav_msgs::msg::OccupancyGrid::SharedPtr msg) {on_map(*msg);},
+          sub_opts);
+
+      tf_sub_ = this->create_subscription<tf2_msgs::msg::TFMessage>(
+          "/tf",
+          rclcpp::QoS(50),
+        [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) {on_tf(*msg);},
+          sub_opts);
+
+      auto tf_static_qos = rclcpp::QoS(rclcpp::KeepLast(10)).reliable().transient_local();
+      tf_static_sub_ = this->create_subscription<tf2_msgs::msg::TFMessage>(
+          "/tf_static",
+          tf_static_qos,
+        [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) {on_tf(*msg);},
+          sub_opts);
+    }
 
     // Services
     trigger_srv_ = this->create_service<std_srvs::srv::Trigger>(
@@ -413,15 +478,79 @@ private:
 
   void on_odom(const nav_msgs::msg::Odometry & msg)
   {
-    const auto & q = msg.pose.pose.orientation;
-    const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
-    const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
-    const double yaw = std::atan2(siny_cosp, cosy_cosp);
+    const double yaw = quat_to_yaw(msg.pose.pose.orientation);
     std::lock_guard<std::mutex> lk(mtx_);
     odom_pose_ = BasePose2D{msg.pose.pose.position.x, msg.pose.pose.position.y, yaw};
     odom_vx_ = msg.twist.twist.linear.x;
     odom_wz_ = msg.twist.twist.angular.z;
     has_odom_ = true;
+  }
+
+  void on_map(const nav_msgs::msg::OccupancyGrid & msg)
+  {
+    auto grid = std::make_shared<OccupancyGrid2D>();
+    grid->width = static_cast<int>(msg.info.width);
+    grid->height = static_cast<int>(msg.info.height);
+    grid->resolution = static_cast<double>(msg.info.resolution);
+    grid->origin_x = msg.info.origin.position.x;
+    grid->origin_y = msg.info.origin.position.y;
+    grid->origin_yaw = quat_to_yaw(msg.info.origin.orientation);
+    grid->data = msg.data;
+    if (!grid->valid()) {
+      return;
+    }
+    std::lock_guard<std::mutex> lk(mtx_);
+    map_grid_ = std::move(grid);
+  }
+
+  void on_tf(const tf2_msgs::msg::TFMessage & msg)
+  {
+    std::optional<BasePose2D> map_odom_upd;
+    std::optional<BasePose2D> odom_base_upd;
+    for (const auto & t : msg.transforms) {
+      const std::string parent = normalize_frame_id(t.header.frame_id);
+      const std::string child = normalize_frame_id(t.child_frame_id);
+      if (parent == map_frame_ && child == odom_frame_) {
+        map_odom_upd = BasePose2D{
+          t.transform.translation.x,
+          t.transform.translation.y,
+          quat_to_yaw(t.transform.rotation),
+        };
+      } else if (parent == odom_frame_ &&
+        (child == robot_base_frame_ || child == "base_footprint" || child == "base_link"))
+      {
+        odom_base_upd = BasePose2D{
+          t.transform.translation.x,
+          t.transform.translation.y,
+          quat_to_yaw(t.transform.rotation),
+        };
+      }
+    }
+    if (!map_odom_upd.has_value() && !odom_base_upd.has_value()) {
+      return;
+    }
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (map_odom_upd.has_value()) {
+      tf_map_odom_ = *map_odom_upd;
+    }
+    if (odom_base_upd.has_value()) {
+      tf_odom_base_ = *odom_base_upd;
+    }
+  }
+
+  std::pair<std::optional<BasePose2D>, std::shared_ptr<const OccupancyGrid2D>>
+  current_map_pose_and_grid()
+  {
+    std::lock_guard<std::mutex> lk(mtx_);
+    std::optional<BasePose2D> map_pose;
+    if (tf_map_odom_.has_value()) {
+      if (tf_odom_base_.has_value()) {
+        map_pose = umeonigiri_grasp::compose_pose_2d(*tf_map_odom_, *tf_odom_base_);
+      } else if (has_odom_) {
+        map_pose = umeonigiri_grasp::compose_pose_2d(*tf_map_odom_, odom_pose_);
+      }
+    }
+    return {map_pose, map_grid_};
   }
 
   void on_grasp_result(const std_msgs::msg::String & msg)
@@ -698,11 +827,44 @@ private:
     return std::remainder(a, 2.0 * umeonigiri_grasp::kPi);
   }
 
-  // Rotate the mobile base in place by signed_angle_rad (+CCW) using odometry feedback.
-  void rotate_base_by(double signed_angle_rad, double max_wz = 0.45)
+  // Rotate the mobile base in place by signed_angle_rad (+CCW) using odometry feedback,
+  // clamped and guarded in real time against /map walls using live map->base_footprint TF.
+  bool rotate_base_by(double signed_angle_rad, double max_wz = 0.45)
   {
+    if (std::abs(signed_angle_rad) <= 0.025) {return false;}
+
+    if (map_wall_avoidance_enabled_) {
+      const auto [map_pose, grid] = current_map_pose_and_grid();
+      if (!map_pose.has_value() || !grid) {
+        if (require_map_for_base_motion_) {
+          RCLCPP_WARN(
+              this->get_logger(),
+              "Blocking base rotation (%+.1f deg): map or map->%s localization unavailable.",
+              signed_angle_rad * (180.0 / umeonigiri_grasp::kPi),
+              robot_base_frame_.c_str());
+          return false;
+        }
+        RCLCPP_WARN_THROTTLE(
+            this->get_logger(), *this->get_clock(), 5000,
+            "Map/TF unavailable during base rotation; falling back to odometry-only.");
+      } else {
+        const auto safe = umeonigiri_grasp::compute_safe_rotation(
+            *grid, *map_pose, signed_angle_rad, map_safety_cfg_);
+        if (safe.clamped) {
+          RCLCPP_WARN(
+              this->get_logger(),
+              "Wall-avoidance clamped rotation %+.1f deg -> %+.1f deg.",
+              signed_angle_rad * (180.0 / umeonigiri_grasp::kPi),
+              safe.value * (180.0 / umeonigiri_grasp::kPi));
+          signed_angle_rad = safe.value;
+        }
+        if (std::abs(signed_angle_rad) <= 0.025) {
+          return false;
+        }
+      }
+    }
+
     const double abs_target = std::abs(signed_angle_rad);
-    if (abs_target <= 0.025) {return;}
     BasePose2D start_pose{};
     bool has_odom = false;
     {
@@ -713,6 +875,7 @@ private:
     const double goal_yaw = wrap_angle(start_pose.yaw + signed_angle_rad);
     const double max_dur = std::min(5.0, (abs_target / std::max(0.15, max_wz)) + 1.0);
     const double deadline = monotonic_sec() + max_dur;
+    bool moved = false;
     while (rclcpp::ok() && monotonic_sec() < deadline) {
       double err = signed_angle_rad;
       if (has_odom) {
@@ -727,18 +890,65 @@ private:
       geometry_msgs::msg::Twist cmd;
       const double wz_mag = std::clamp(std::abs(err) * 1.8, 0.14, std::abs(max_wz));
       cmd.angular.z = std::copysign(wz_mag, err);
+
+      if (map_wall_avoidance_enabled_) {
+        const auto [live_pose, live_grid] = current_map_pose_and_grid();
+        if (live_pose.has_value() && live_grid &&
+          !umeonigiri_grasp::is_live_motion_safe(
+              *live_grid, *live_pose, 0.0, cmd.angular.z, map_safety_cfg_))
+        {
+          RCLCPP_WARN(
+              this->get_logger(),
+              "Wall-avoidance real-time guard halted in-place rotation near obstacle.");
+          break;
+        }
+      }
+
       cmd_vel_pub_->publish(cmd);
+      moved = true;
       std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
     brake_and_settle_base(0.45);
+    return moved;
   }
 
   // Slowly shift the mobile base forward (+distance_m) or reverse (-distance_m) using
-  // odometry feedback to place a detected target squarely inside the arm workspace.
-  void shift_base_by(double signed_distance_m, double speed_mps = 0.12)
+  // odometry feedback, clamped and guarded in real time against /map walls.
+  bool shift_base_by(double signed_distance_m, double speed_mps = 0.12)
   {
+    if (std::abs(signed_distance_m) <= 0.01) {return false;}
+
+    if (map_wall_avoidance_enabled_) {
+      const auto [map_pose, grid] = current_map_pose_and_grid();
+      if (!map_pose.has_value() || !grid) {
+        if (require_map_for_base_motion_) {
+          RCLCPP_WARN(
+              this->get_logger(),
+              "Blocking base shift (%+.3f m): map or map->%s localization unavailable.",
+              signed_distance_m,
+              robot_base_frame_.c_str());
+          return false;
+        }
+        RCLCPP_WARN_THROTTLE(
+            this->get_logger(), *this->get_clock(), 5000,
+            "Map/TF unavailable during base shift; falling back to odometry-only.");
+      } else {
+        const auto safe = umeonigiri_grasp::compute_safe_shift(
+            *grid, *map_pose, signed_distance_m, map_safety_cfg_);
+        if (safe.clamped) {
+          RCLCPP_WARN(
+              this->get_logger(),
+              "Wall-avoidance clamped base shift %+.3f m -> %+.3f m.",
+              signed_distance_m, safe.value);
+          signed_distance_m = safe.value;
+        }
+        if (std::abs(signed_distance_m) <= 0.01) {
+          return false;
+        }
+      }
+    }
+
     const double distance_m = std::abs(signed_distance_m);
-    if (distance_m <= 0.01) {return;}
     BasePose2D start_pose{};
     bool has_odom = false;
     {
@@ -750,6 +960,7 @@ private:
     const double deadline = monotonic_sec() + max_dur;
     geometry_msgs::msg::Twist cmd;
     cmd.linear.x = (signed_distance_m >= 0.0) ? std::abs(speed_mps) : -std::abs(speed_mps);
+    bool moved = false;
     while (rclcpp::ok() && monotonic_sec() < deadline) {
       if (has_odom) {
         BasePose2D cur{};
@@ -760,10 +971,26 @@ private:
         const double traveled = std::hypot(cur.x - start_pose.x, cur.y - start_pose.y);
         if (traveled >= distance_m) {break;}
       }
+
+      if (map_wall_avoidance_enabled_) {
+        const auto [live_pose, live_grid] = current_map_pose_and_grid();
+        if (live_pose.has_value() && live_grid &&
+          !umeonigiri_grasp::is_live_motion_safe(
+              *live_grid, *live_pose, cmd.linear.x, 0.0, map_safety_cfg_))
+        {
+          RCLCPP_WARN(
+              this->get_logger(),
+              "Wall-avoidance real-time guard halted base shift near obstacle.");
+          break;
+        }
+      }
+
       cmd_vel_pub_->publish(cmd);
+      moved = true;
       std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
     brake_and_settle_base(0.50);
+    return moved;
   }
 
   // Wait briefly for a fresh stationary detection after braking/reversing to refresh target_xyz.
@@ -1286,11 +1513,18 @@ private:
               base_iter + 1, target_xyz[0], target_xyz[1],
               maneuver.turn_rad * (180.0 / umeonigiri_grasp::kPi), maneuver.drive_m);
           set_state("BASE_ALIGN");
+          bool any_moved = false;
           if (std::abs(maneuver.turn_rad) > 0.03) {
-            rotate_base_by(maneuver.turn_rad, 0.45);
+            any_moved = rotate_base_by(maneuver.turn_rad, 0.45) || any_moved;
           }
           if (std::abs(maneuver.drive_m) > 0.02) {
-            shift_base_by(maneuver.drive_m, 0.12);
+            any_moved = shift_base_by(maneuver.drive_m, 0.12) || any_moved;
+          }
+          if (!any_moved) {
+            RCLCPP_WARN(
+                this->get_logger(),
+                "Base alignment blocked by map wall safety guard; attempting arm grasp from current pose.");
+            break;
           }
           if (have_odom) {
             BasePose2D odom_after{};
@@ -1862,6 +2096,15 @@ cleanup:
   double odom_vx_ = 0.0;
   double odom_wz_ = 0.0;
   bool has_odom_ = false;
+  bool map_wall_avoidance_enabled_ = true;
+  bool require_map_for_base_motion_ = false;
+  std::string map_frame_ = "map";
+  std::string odom_frame_ = "odom";
+  std::string robot_base_frame_ = "base_footprint";
+  MapSafetyConfig map_safety_cfg_;
+  std::shared_ptr<const OccupancyGrid2D> map_grid_;
+  std::optional<BasePose2D> tf_map_odom_;
+  std::optional<BasePose2D> tf_odom_base_;
   std::vector<std::string> target_classes_;
   double min_conf_ = 0.35;
   double max_width_ratio_ = 0.65;
@@ -1915,6 +2158,9 @@ cleanup:
   rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr det_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr grasp_res_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
+  rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
+  rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_sub_;
+  rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_static_sub_;
 
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr trigger_srv_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_srv_;

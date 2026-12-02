@@ -10,6 +10,20 @@ auto_grasp_node:
     # Safety default on real hardware: wait for ~/trigger_grasp service unless overridden.
     auto_start: false
     init_look_floor: false
+    # Map-aware wall avoidance during visual-grasp base alignment (matches real_nav2_params.yaml footprint).
+    map_wall_avoidance_enabled: true
+    require_map_for_base_motion: true
+    map_topic: "/map"
+    map_frame: "map"
+    odom_frame: "odom"
+    robot_base_frame: "base_footprint"
+    footprint_half_x_m: 0.38
+    footprint_half_y_m: 0.30
+    wall_safety_margin_m: 0.08
+    map_occupied_threshold: 50
+    map_block_unknown: false
+    wall_stop_lookahead_m: 0.08
+    wall_stop_lookahead_rad: 0.08
     # ★要確認★ Fail-closed gate: stays false until every TODO(calibrate) value below
     # is measured on the real machine. False blocks ALL arm and gripper motion.
     geometry_verified: false

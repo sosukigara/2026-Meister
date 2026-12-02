@@ -6,6 +6,8 @@ auto_grasp_node:
     use_sim_time: true
     auto_start: true
     init_look_floor: true
+    # Benchtop fixed-base arm simulation has no mobile chassis or /map.
+    map_wall_avoidance_enabled: false
     # Sim geometry comes from the URDF/world, not from measured hardware.
     geometry_verified: true
     verify_grasp_result: true
