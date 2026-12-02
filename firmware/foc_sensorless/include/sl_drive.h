@@ -7,6 +7,31 @@
 #if USE_SENSORLESS_OBSERVER
 #include <SimpleFOCDrivers.h>
 #include "encoders/MXLEMMING_observer/MXLEMMINGObserverSensor.h"
+
+// Thin subclass so stop/resync can zero Sensor's protected full_rotations & velocity without delay(1).
+class ResettableMXLEMMINGObserver : public MXLEMMINGObserverSensor {
+ public:
+  explicit ResettableMXLEMMINGObserver(const FOCMotor& m) : MXLEMMINGObserverSensor(m) {}
+
+  void resetState() {
+    flux_alpha = 0.0f;
+    flux_beta = 0.0f;
+    i_alpha_prev = 0.0f;
+    i_beta_prev = 0.0f;
+    electrical_angle = 0.0f;
+    electrical_angle_prev = 0.0f;
+    angle_track = 0.0f;
+    sensor_cnt = 0;
+    velocity = 0.0f;
+    angle_prev = 0.0f;
+    vel_angle_prev = 0.0f;
+    full_rotations = 0;
+    vel_full_rotations = 0;
+    const long now_us = _micros();
+    angle_prev_ts = now_us;
+    vel_angle_prev_ts = now_us;
+  }
+};
 #endif
 
 #include "sl_board.h"
@@ -57,6 +82,7 @@ class SlDrive {
   void applyGains();
   void recomputeObserverFluxLinkage();
   void resetObserver();
+  void clearRuntimeOutputs();
   float readPhaseCurrentMax(PhaseCurrent_s& out_raw);
   bool checkOverCurrent(uint32_t now_ms, float peak_a);
   bool checkVinRun(uint32_t now_ms);
@@ -66,7 +92,7 @@ class SlDrive {
   InlineCurrentSense cs_;
   BLDCMotor motor_;
 #if USE_SENSORLESS_OBSERVER
-  MXLEMMINGObserverSensor observer_;
+  ResettableMXLEMMINGObserver observer_;
 #endif
   sl_ctrl::DriveStateMachine sm_;
 

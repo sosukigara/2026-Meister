@@ -9,7 +9,8 @@ SlDrive::SlDrive(SlBoard& board)
       cs_(sl_cfg::kShuntOhms, sl_cfg::kCurrentSenseGain, sl_cfg::kActivePins.cs_a,
           sl_cfg::kActivePins.cs_b),
       motor_(sl_cfg::kDefaultPolePairs, sl_cfg::kDefaultPhaseResistanceOhms,
-             sl_cfg::kDefaultKvRating, sl_cfg::kDefaultPhaseInductanceH)
+             sl_cfg::kDefaultKvRating, sl_cfg::kDefaultPhaseInductanceH,
+             sl_cfg::kDefaultPhaseInductanceH)
 #if USE_SENSORLESS_OBSERVER
       ,
       observer_(motor_)
@@ -19,16 +20,25 @@ SlDrive::SlDrive(SlBoard& board)
 
 void SlDrive::resetObserver() {
 #if USE_SENSORLESS_OBSERVER
-  observer_.flux_alpha = 0.0f;
-  observer_.flux_beta = 0.0f;
-  observer_.i_alpha_prev = 0.0f;
-  observer_.i_beta_prev = 0.0f;
-  observer_.electrical_angle = 0.0f;
-  observer_.electrical_angle_prev = 0.0f;
-  observer_.angle_track = 0.0f;
-  observer_.init();
+  observer_.resetState();
 #endif
+  motor_.LPF_velocity = LowPassFilter(sl_cfg::kLpfVelTf);
+  motor_.shaft_velocity = 0.0f;
+  motor_.shaft_angle = 0.0f;
   last_obs_vel_ = 0.0f;
+}
+
+void SlDrive::clearRuntimeOutputs() {
+  motor_.target = 0.0f;
+  motor_.current_sp = 0.0f;
+  motor_.current = {0.0f, 0.0f};
+  motor_.voltage = {0.0f, 0.0f};
+  motor_.Ualpha = 0.0f;
+  motor_.Ubeta = 0.0f;
+  last_peak_a_ = 0.0f;
+  oc_active_ = false;
+  hard_oc_active_ = false;
+  vin_low_ = false;
 }
 
 void SlDrive::recomputeObserverFluxLinkage() {
@@ -126,6 +136,8 @@ bool SlDrive::ensureCurrentSenseAligned() {
   motor_.enable();
   const int res = motor_.initFOC();
   motor_.disable();
+  resetObserver();
+  clearRuntimeOutputs();
   cs_aligned_ = (res != 0);
   Serial.println(cs_aligned_ ? F("#CS_ALIGN OK") : F("#ERR CS_ALIGN FAILED (check shunt/wiring)"));
   return cs_aligned_;
@@ -291,9 +303,7 @@ bool SlDrive::runStep2CharacteriseMotor(float voltage_v) {
   const float r_ll = motor_.phase_resistance;
   const float r_ph = r_ll * 0.5f;
   const float l_ph = motor_.phase_inductance;
-#if USE_SENSORLESS_OBSERVER
   motor_.phase_resistance = r_ph;
-#endif
   recomputeObserverFluxLinkage();
 
   Serial.print(F("#STEP2 OK R_ll="));
@@ -364,24 +374,25 @@ void SlDrive::stop() {
   cmd_motor_rad_s_ = 0.0f;
   outer_loop_enabled_ = false;
   motor_.disable();
+  motor_.controller = MotionControlType::velocity_openloop;
   motor_.voltage_limit = user_voltage_limit_;
   motor_.current_limit = openloop_current_;
   resetObserver();
+  clearRuntimeOutputs();
   sm_.reset();
   last_out_ = sl_ctrl::StateOutput{};
-  last_peak_a_ = 0.0f;
-  oc_active_ = false;
-  hard_oc_active_ = false;
-  vin_low_ = false;
 }
 
 void SlDrive::emergencyStop(const char* reason) {
   cmd_motor_rad_s_ = 0.0f;
+  outer_loop_enabled_ = false;
   motor_.disable();
+  motor_.controller = MotionControlType::velocity_openloop;
+  resetObserver();
+  clearRuntimeOutputs();
   sm_.latchExternalFault();
   last_out_ = sl_ctrl::StateOutput{};
   last_out_.state = sl_ctrl::DriveState::FAULT;
-  last_peak_a_ = 0.0f;
   Serial.print(F("#FAULT "));
   Serial.println(reason);
 }
@@ -431,11 +442,17 @@ void SlDrive::poll() {
     }
 
     if (!out.motor_enabled) {
-      if (motor_.enabled) motor_.disable();
+      if (motor_.enabled) {
+        motor_.disable();
+        motor_.controller = MotionControlType::velocity_openloop;
+        resetObserver();
+        clearRuntimeOutputs();
+      }
     } else {
       const MotionControlType want_ctrl =
           out.closed_loop ? MotionControlType::velocity : MotionControlType::velocity_openloop;
       if (motor_.controller != want_ctrl || !motor_.enabled) {
+        const bool was_enabled = (motor_.enabled != 0);
         motor_.controller = want_ctrl;
         motor_.current_limit = out.closed_loop ? user_current_limit_ : openloop_current_;
         motor_.PID_velocity.limit = user_current_limit_;
@@ -443,13 +460,20 @@ void SlDrive::poll() {
         motor_.PID_current_q.limit = user_voltage_limit_;
         motor_.PID_current_d.limit = user_voltage_limit_;
         motor_.PID_velocity.reset();
-        motor_.PID_current_q.reset();
-        motor_.PID_current_d.reset();
         if (out.closed_loop) {
-          // LPF_velocity is already pre-charged during OPENLOOP_RAMP; align shaft_velocity for bumpless handoff.
+          // Keep PID_current_q/d integrators (holding BEMF voltage) across live handoff; align velocity.
           motor_.shaft_velocity = last_obs_vel_;
+        } else if (was_enabled) {
+#if USE_SENSORLESS_OBSERVER
+          // Sync open-loop shaft_angle to observer mechanical angle so fallback/reversal has no phase jump.
+          motor_.shaft_angle = observer_.getMechanicalAngle();
+#endif
         }
-        if (!motor_.enabled) motor_.enable();
+        if (!was_enabled) {
+          motor_.enable();  // Resets all PIDs cleanly on cold start
+        }
+        // Force motor_.move() to run on the very next tick instead of waiting out motion_downsample.
+        motor_.motion_cnt = sl_cfg::kMotionDownsample;
       }
     }
     last_out_ = out;
