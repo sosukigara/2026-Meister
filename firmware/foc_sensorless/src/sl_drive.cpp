@@ -72,7 +72,7 @@ void SlDrive::begin() {
   digitalWrite(sl_cfg::kInactivePins.pwm_c, LOW);
 
   driver_.voltage_power_supply = sl_cfg::kSupplyVolts;
-  driver_.voltage_limit = sl_cfg::kVoltageLimitMaxV;
+  driver_.voltage_limit = sl_cfg::kDriverVoltageLimitV;
   driver_.init();
   motor_.linkDriver(&driver_);
 
@@ -273,6 +273,7 @@ bool SlDrive::runStep2CharacteriseMotor(float voltage_v) {
   motor_.enable();
   const int rc = motor_.characteriseMotor(v);
   motor_.disable();
+  motor_.voltage_limit = user_voltage_limit_;
 
   if (rc != 0) {
     Serial.print(F("#ERR STEP2 characteriseMotor failed, code="));
@@ -379,10 +380,11 @@ void SlDrive::clearFault() {
 void SlDrive::poll() {
   const uint32_t now_ms = millis();
 
-  // Read wheel-side AS5600 and advance state machine at 50 Hz (keeps I2C out of fast FOC loop).
+  // Read wheel-side AS5600, check VIN sag, and advance state machine at 50 Hz (keeps I2C/VIN ADC out of fast loopFOC).
   if (static_cast<uint32_t>(now_ms - last_outer_ms_) >= sl_cfg::kOuterLoopPeriodMs) {
     last_outer_ms_ = now_ms;
     board_.updateWheelEncoder(now_ms);
+    if (motor_.enabled && !checkVinRun(now_ms)) return;
 
     sl_ctrl::StateInput in;
     in.now_ms = now_ms;
@@ -434,15 +436,20 @@ void SlDrive::poll() {
 
   if (!motor_.enabled) return;
 
-  if (!checkVinRun(now_ms)) return;
-
-  last_peak_a_ = readPhaseCurrentMax(last_phase_c_);
-  if (!checkOverCurrent(now_ms, last_peak_a_)) return;
-
   // SimpleFOC 2.4.0 requires loopFOC() in BOTH open-loop and closed-loop:
   // loopFOC() runs foc_current regulation, calls setPhaseVoltage(), and updates sensor/observer.
   motor_.loopFOC();
   motor_.move(last_out_.motor_target_rad_s);
+
+  // Use DQ vector magnitude (0 extra ADC reads) on every tick + 500 Hz raw-phase poll for OC protection.
+  float peak_a = hypotf(motor_.current.q, motor_.current.d);
+  if (static_cast<uint32_t>(now_ms - last_oc_ms_) >= sl_cfg::kOcPollPeriodMs) {
+    last_oc_ms_ = now_ms;
+    const float raw_peak = readPhaseCurrentMax(last_phase_c_);
+    if (raw_peak > peak_a) peak_a = raw_peak;
+  }
+  last_peak_a_ = peak_a;
+  if (!checkOverCurrent(now_ms, last_peak_a_)) return;
 #if USE_SENSORLESS_OBSERVER
   if (last_out_.closed_loop) {
     last_obs_vel_ = motor_.shaft_velocity;

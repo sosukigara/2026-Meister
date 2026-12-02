@@ -84,6 +84,7 @@ class SlDrive {
   float last_obs_vel_ = 0.0f;
 
   uint32_t last_outer_ms_ = 0;
+  uint32_t last_oc_ms_ = 0;
   uint32_t last_telem_ms_ = 0;
 
   bool oc_active_ = false;

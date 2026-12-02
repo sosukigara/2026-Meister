@@ -42,6 +42,9 @@ constexpr int kSharedEnablePin = 12;
 
 // Power rail & INA240A2 inline current sense (R010 = 10 mOhm confirmed on hardware 2026-12-02, x50 gain -> +/-3.3 A).
 constexpr float kSupplyVolts = 12.0f;
+// Keep driver PWM ceiling at 11 V (centered at 5.5 V) so motor_.voltage_limit (2-3 V) never clips
+// in setPwm() (which would corrupt MXLEMMINGObserverSensor's Ualpha/Ubeta) and EG2133 bootstrap recharges.
+constexpr float kDriverVoltageLimitV = 11.0f;
 constexpr float kUndervoltageStartVolts = 10.0f;
 constexpr float kUndervoltageRunVolts = 9.0f;
 constexpr uint32_t kUndervoltageRunMs = 500;
@@ -62,6 +65,7 @@ constexpr float kVoltageLimitMinV = 1.0f;
 constexpr float kVoltageLimitMaxV = 3.0f;
 
 // Software OC backstops below the 3.3 A ADC clip point.
+constexpr uint32_t kOcPollPeriodMs = 2;  // 500 Hz raw-phase OC poll (keeps extra ADC reads out of fast loopFOC)
 constexpr float kOcTripAmps = 2.95f;
 constexpr uint32_t kOcTripMs = 50;
 constexpr float kHardOcTripAmps = 3.15f;
@@ -83,11 +87,11 @@ constexpr float kExpectedRphMaxOhms = 0.18f;
 constexpr float kExpectedLphMinH = 0.000040f;
 constexpr float kExpectedLphMaxH = 0.000100f;
 
-// Safe DC excitation voltages for LA8308 (~0.14 ohm -> 0.25 V ~ 1.8 A, 0.30 V ~ 2.1 A < 3.3 A).
-constexpr float kProbeVoltageV = 0.25f;
-constexpr float kCharVoltageDefaultV = 0.25f;
+// Safe DC excitation voltages for LA8308 (R_ph ~0.11 ohm -> Ud=0.22 V ~ 2.0 A, Ud=0.30 V ~ 2.7 A < 3.3 A clip).
+constexpr float kProbeVoltageV = 0.22f;
+constexpr float kCharVoltageDefaultV = 0.22f;
 constexpr float kCharVoltageMinV = 0.10f;
-constexpr float kCharVoltageMaxV = 0.40f;
+constexpr float kCharVoltageMaxV = 0.30f;
 constexpr float kAlignVoltageV = 0.28f;
 // SimpleFOC 2.4.0 runs velocity_openloop with foc_current torque regulation:
 // current_limit caps startup phase current while voltage_limit provides BEMF headroom during ramp.
@@ -97,6 +101,7 @@ constexpr float kOpenLoopCurrentMaxA = 2.2f;
 
 // Mechanical transmission: 1/20 reduction between motor shaft and wheel-mounted AS5600.
 constexpr float kGearRatio = 20.0f;
+constexpr bool kInvertWheelEncoderDefault = false;  // Toggle at runtime with 'F' if gear stage reverses sign
 constexpr float kMaxMotorRps = 8.0f;  // Conservative bench ceiling (8 rps motor = 0.4 rps wheel)
 constexpr float kMaxWheelRps = kMaxMotorRps / kGearRatio;
 
