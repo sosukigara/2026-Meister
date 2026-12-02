@@ -113,6 +113,7 @@ constexpr float kOpenLoopCurrentDefaultA = 2.0f;
 constexpr float kOpenLoopCurrentMinA = 0.5f;
 constexpr float kOpenLoopCurrentMaxA = 2.2f;
 constexpr float kOpenLoopBoostGainAPerWheelRadS = 2.5f;
+constexpr float kOpenLoopBoostDeadbandWheelRadS = 0.08f;  // > 1 LSB at 50 Hz (0.077 rad/s) to avoid I/f chatter
 
 // Mechanical transmission: 1/20 reduction between motor shaft and wheel-mounted AS5600.
 constexpr float kGearRatio = 20.0f;
@@ -145,6 +146,10 @@ constexpr float kPhaseFilterAlpha = 0.30f;
 constexpr float kClosedLoopMinRadS = 16.0f;       // ~7.6 wheel RPM (~153 motor RPM) command lower bound
 constexpr float kFallbackWheelMinRadS = 0.78f;    // ~7.5 wheel RPM AS5600 measured speed fallback bound
 constexpr uint32_t kFallbackHoldMs = 100;         // Debounce brief load dips before soft I/f fallback
+constexpr float kFallbackLeadAngleRad = 0.6109f;  // +35 deg electrical lead preserves climbing torque on I/f fallback
+constexpr float kHandoffCurrentFfMaxRatio = 0.85f;
+constexpr uint32_t kHandoffCurrentFfDecayMs = 300;  // Linearly hand torque from FF to PID_velocity integrator
+constexpr uint32_t kMaxClimbingOpenLoopMs = 15000;  // Emit warning if observer never locks during sustained I/f climb
 
 // Outer wheel-side AS5600 loop (50 Hz) & stall/desync detection.
 constexpr uint32_t kOuterLoopPeriodMs = 20;       // 50 Hz
@@ -156,6 +161,7 @@ constexpr float kWheelVelFilterAlpha = 0.25f;     // Low-pass smooths 12-bit ste
 constexpr float kStallCmdMinWheelRadS = 0.30f;    // Only check stall above ~0.05 wheel rps
 constexpr float kStallErrWheelRadS = 0.25f;       // Command vs measured wheel speed divergence
 constexpr uint32_t kStallDetectMs = 600;
+constexpr uint32_t kReversalGraceMs = 300;        // Suppress false stall while 1/20 gearbox takes up backlash
 constexpr uint8_t kMaxResyncAttempts = 3;
 
 // Inner FOC current / velocity loop defaults (LA8308 R_ph=0.11 ohm, Lq=63.1 uH @ 250 Hz BW; auto-tuned from loopFOC Hz).

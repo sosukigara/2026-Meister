@@ -231,12 +231,18 @@ void test_plan_a_low_speed_stays_openloop_and_boosts_dynamically() {
   TEST_ASSERT_FLOAT_WITHIN(0.05f, 10.0f, out.motor_target_rad_s);
   TEST_ASSERT_FLOAT_WITHIN(0.05f, sl_cfg::kOpenLoopCurrentIdleA, out.openloop_current_a);
 
-  // Under climbing load (wheel lags to 0.10 rad/s), I/f current boosts automatically.
+  // Small 1-LSB quantization lag (< kOpenLoopBoostDeadbandWheelRadS) stays at idle current.
+  in.wheel_meas_rad_s = 0.44f;
+  in.now_ms += 20;
+  out = sm.step(in);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, sl_cfg::kOpenLoopCurrentIdleA, out.openloop_current_a);
+
+  // Under climbing load (wheel lags to 0.10 rad/s), I/f current boosts automatically without pushing frequency up.
   in.wheel_meas_rad_s = 0.10f;
   in.now_ms += 20;
   out = sm.step(in);
   TEST_ASSERT_TRUE(out.openloop_current_a > sl_cfg::kOpenLoopCurrentIdleA + 0.5f);
-  TEST_ASSERT_TRUE(out.outer_trim_rad_s > 0.0f);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, out.outer_trim_rad_s);
 
   // Raising command into closed-loop range transitions cleanly after phase convergence + 200 ms hold.
   in.cmd_motor_rad_s = 28.0f;
@@ -287,6 +293,71 @@ void test_decel_slew_is_gentler_than_accel() {
                            before.motor_target_rad_s - after.motor_target_rad_s);
 }
 
+void test_handoff_current_ff_forward_and_reverse() {
+  // Forward load: phase_err = +45 deg -> cos(45 deg) * 2.0 A = +1.414 A (capped at 0.85 * 2.0 = 1.7 A).
+  const float fwd = sl_ctrl::computeHandoffCurrentFf(2.0f, 0.785398f, 30.0f, 2.0f);
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 1.414f, fwd);
+
+  // Forward no-load: phase_err = +90 deg -> 0 A.
+  const float noload = sl_ctrl::computeHandoffCurrentFf(2.0f, 1.570796f, 30.0f, 2.0f);
+  TEST_ASSERT_FLOAT_WITHIN(0.02f, 0.0f, noload);
+
+  // Reverse load: phase_err = +135 deg -> cos(135 deg) * 2.0 A = -1.414 A.
+  const float rev = sl_ctrl::computeHandoffCurrentFf(2.0f, 2.356194f, -30.0f, 2.0f);
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, -1.414f, rev);
+}
+
+void test_reversal_grace_suppresses_backlash_false_stall() {
+  DriveStateMachine sm;
+  StateInput in;
+  in.use_observer = false;
+  in.outer_loop_enabled = true;
+  in.as5600_ok = true;
+  in.cmd_motor_rad_s = 20.0f;
+  in.wheel_meas_rad_s = 1.0f;
+
+  in.now_ms = 0;
+  sm.step(in);
+
+  // Reverse direction: wheel still moving +0.5 rad/s during 1/20 gearbox backlash take-up.
+  in.cmd_motor_rad_s = -20.0f;
+  in.wheel_meas_rad_s = 0.5f;
+  in.now_ms = 20;
+  sm.step(in);
+
+  // Even if stall duration is checked right before reversal grace expires, no resync should fire yet.
+  in.now_ms = 20 + sl_cfg::kReversalGraceMs - 20;
+  StateOutput out = sm.step(in);
+  TEST_ASSERT_FALSE(out.resync_triggered);
+  TEST_ASSERT_EQUAL_UINT8(0, out.resync_count);
+}
+
+void test_slow_observer_lock_warning_after_15s() {
+  DriveStateMachine sm;
+  StateInput in;
+  in.use_observer = true;
+  in.outer_loop_enabled = true;
+  in.as5600_ok = true;
+  in.cmd_motor_rad_s = 30.0f;
+  in.observer_rad_s = 5.0f;   // Observer never locks
+  in.wheel_meas_rad_s = 0.3f; // Wheel is making slow climbing progress (>= 0.15 rad/s)
+  in.phase_err_rad = 1.2f;
+
+  in.now_ms = 0;
+  sm.step(in);
+  in.now_ms = sl_cfg::kAlignLockMs;
+  sm.step(in);
+
+  bool warned = false;
+  for (int i = 0; i < 800; ++i) {
+    in.now_ms += 20;
+    StateOutput out = sm.step(in);
+    TEST_ASSERT_EQUAL(DriveState::OPENLOOP_RAMP, out.state);
+    if (out.observer_lock_slow) warned = true;
+  }
+  TEST_ASSERT_TRUE(warned);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_plan_a_startup_handoff_to_closed_loop);
@@ -297,5 +368,8 @@ int main() {
   RUN_TEST(test_plan_a_low_speed_stays_openloop_and_boosts_dynamically);
   RUN_TEST(test_power_cap_12v_6a_and_vin_foldback);
   RUN_TEST(test_decel_slew_is_gentler_than_accel);
+  RUN_TEST(test_handoff_current_ff_forward_and_reverse);
+  RUN_TEST(test_reversal_grace_suppresses_backlash_false_stall);
+  RUN_TEST(test_slow_observer_lock_warning_after_15s);
   return UNITY_END();
 }
