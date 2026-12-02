@@ -29,6 +29,8 @@ class SlBoard {
   // Call at 50-100 Hz (never inside loopFOC) to update wheel odometry & filtered velocity.
   bool updateWheelEncoder(uint32_t now_ms);
   void resetOdometry();
+  void setInvertWheelEncoder(bool inv);
+  bool invertWheelEncoder() const { return invert_wheel_; }
 
   bool as5600Ok() const { return as5600_ok_; }
   uint16_t rawCounts() const { return last_raw_; }
@@ -47,6 +49,7 @@ class SlBoard {
   int scl_pin_;
   bool as5600_ok_ = false;
   bool has_prev_ = false;
+  bool invert_wheel_ = false;
   uint16_t last_raw_ = 0;
   int32_t full_turns_ = 0;
   float raw_total_rad_ = 0.0f;

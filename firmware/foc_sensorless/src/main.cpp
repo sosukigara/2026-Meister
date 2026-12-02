@@ -20,7 +20,7 @@ bool telem_on = true;
 void printHelp() {
   Serial.println(F("#HELP 1ch Sensorless FOC + 1/20 Wheel AS5600"));
   Serial.println(F("#  1            : Step 1 - Current-sense zero-offset & 3-phase split probe"));
-  Serial.println(F("#  2 [V]        : Step 2 - characteriseMotor(V) R/L measurement (default 0.25V)"));
+  Serial.println(F("#  2 [V]        : Step 2 - characteriseMotor(V) R/L measurement (default 0.22V, max 0.30V)"));
   Serial.println(F("#  3 <m_rps>    : Step 3 - No-load motor spin test (outer AS5600 loop OFF)"));
   Serial.println(F("#  4 <w_rps>    : Step 4 - Wheel velocity control (outer AS5600 PI + odom ON)"));
   Serial.println(F("#  S            : STOP & clear latched fault"));
@@ -33,6 +33,7 @@ void printHelp() {
   Serial.println(F("#  U <A>        : Set open-loop startup current (0.5-2.2 A)"));
   Serial.println(F("#  E            : Read independent wheel AS5600 status & angle"));
   Serial.println(F("#  Z            : Reset wheel AS5600 odometry to 0 rad"));
+  Serial.println(F("#  F            : Flip wheel AS5600 sign (use if 1/20 gear stage reverses direction)"));
   Serial.println(F("#  T            : Toggle continuous 20 Hz AS5600 odometry/FOC CSV stream"));
   Serial.println(F("#  ?            : Print help & parameters"));
   Serial.println(F("#CSV t_s,state,cmd_m_rps,obs_m_rps,wheel_rad,wheel_rps,iq,id,vq,ipeak,trim"));
@@ -105,6 +106,11 @@ void handleLine(const char* line) {
       break;
     case 'Z':
       drive.resetOdometry();
+      break;
+    case 'F':
+      board.setInvertWheelEncoder(!board.invertWheelEncoder());
+      Serial.print(F("#AS5600_INVERT "));
+      Serial.println(board.invertWheelEncoder() ? 1 : 0);
       break;
     case 'T':
       telem_on = !telem_on;

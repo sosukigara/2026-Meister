@@ -10,7 +10,10 @@ constexpr int kWrapHalfCounts = 2048;
 }  // namespace
 
 SlBoard::SlBoard(int i2c_bus, int sda_pin, int scl_pin)
-    : i2c_(i2c_bus), sda_pin_(sda_pin), scl_pin_(scl_pin) {}
+    : i2c_(i2c_bus),
+      sda_pin_(sda_pin),
+      scl_pin_(scl_pin),
+      invert_wheel_(sl_cfg::kInvertWheelEncoderDefault) {}
 
 void SlBoard::begin() {
   i2c_.begin(sda_pin_, scl_pin_, sl_cfg::kI2cClockHz);
@@ -107,7 +110,8 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
   last_raw_ = raw;
   raw_total_rad_ = (static_cast<float>(full_turns_) * 4096.0f + static_cast<float>(raw)) *
                    kCountsToRad;
-  wheel_angle_rad_ = raw_total_rad_ - zero_offset_rad_;
+  const float signed_rad = raw_total_rad_ - zero_offset_rad_;
+  wheel_angle_rad_ = invert_wheel_ ? -signed_rad : signed_rad;
 
   const uint32_t dt_ms = static_cast<uint32_t>(now_ms - prev_ms_);
   if (dt_ms > 0) {
@@ -126,6 +130,14 @@ void SlBoard::resetOdometry() {
   prev_angle_rad_ = 0.0f;
   wheel_vel_rad_s_ = 0.0f;
   prev_ms_ = millis();
+}
+
+void SlBoard::setInvertWheelEncoder(bool inv) {
+  if (invert_wheel_ == inv) return;
+  invert_wheel_ = inv;
+  wheel_angle_rad_ = -wheel_angle_rad_;
+  prev_angle_rad_ = wheel_angle_rad_;
+  wheel_vel_rad_s_ = -wheel_vel_rad_s_;
 }
 
 float SlBoard::vinVolts() const {
