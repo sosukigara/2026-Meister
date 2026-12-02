@@ -24,7 +24,7 @@ auto_grasp_node:
     acceleration_scaling: 1.0
     linear_velocity_scaling: 0.95
     linear_acceleration_scaling: 0.95
-    rviz_publish_rate_hz: 5.0
+    rviz_publish_rate_hz: 2.0
 
     # Eye-in-hand camera intrinsics: EMEET SmartCam C960 (ASIN: B07M6Y7355), 640x360 @ 10 Hz.
     eye_in_hand: true
