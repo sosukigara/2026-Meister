@@ -60,9 +60,10 @@ constexpr float kCurrentLimitDefaultA = 2.0f;
 constexpr float kCurrentLimitMinA = 0.5f;
 constexpr float kCurrentLimitMaxA = 2.5f;
 
+// Start safely at 2.5 V; allow raising up to 8.0 V via 'V' once Step 3 passes (600 RPM LA8308 needs ~6.7 V BEMF).
 constexpr float kVoltageLimitDefaultV = 2.5f;
 constexpr float kVoltageLimitMinV = 1.0f;
-constexpr float kVoltageLimitMaxV = 3.0f;
+constexpr float kVoltageLimitMaxV = 8.0f;
 
 // Software OC backstops below the 3.3 A ADC clip point.
 constexpr uint32_t kOcPollPeriodMs = 2;  // 500 Hz raw-phase OC poll (keeps extra ADC reads out of fast loopFOC)
@@ -102,19 +103,19 @@ constexpr float kOpenLoopCurrentMaxA = 2.2f;
 // Mechanical transmission: 1/20 reduction between motor shaft and wheel-mounted AS5600.
 constexpr float kGearRatio = 20.0f;
 constexpr bool kInvertWheelEncoderDefault = false;  // Toggle at runtime with 'F' if gear stage reverses sign
-constexpr float kMaxMotorRps = 8.0f;  // Conservative bench ceiling (8 rps motor = 0.4 rps wheel)
+constexpr float kMaxMotorRps = 12.0f;  // Headroom below ~13.8 rps 12 V plateau (0.60 wheel rps = 36 wheel RPM)
 constexpr float kMaxWheelRps = kMaxMotorRps / kGearRatio;
 
 // Startup & observer handoff state machine thresholds (motor-shaft rad/s).
-// 100 ms lock + ~275 ms ramp to 22 rad/s + 80 ms hold -> ~0.45 s total startup handoff.
+// 100 ms lock + ~200 ms ramp to 16 rad/s (~2.55 rps, 1.70 V BEMF -> 0.8 V headroom at 2.5 V limit) + 80 ms hold -> ~0.38 s.
 constexpr uint32_t kAlignLockMs = 100;
 constexpr float kStartupAccelRadS2 = 80.0f;       // Fast, slip-free kick to handoff speed
-constexpr float kHandoffMotorRadS = 22.0f;        // ~3.5 rps motor (~2.3 V BEMF on 90KV)
-constexpr float kHandoffObsStableRadS = 16.0f;    // Observer must track above this before handoff
+constexpr float kHandoffMotorRadS = 16.0f;        // ~2.55 rps motor (~1.70 V BEMF on 90KV)
+constexpr float kHandoffObsStableRadS = 12.0f;    // Observer must track above this before handoff
 constexpr uint32_t kHandoffHoldMs = 80;           // Continuous tracking required before handoff
 constexpr uint32_t kStartupTimeoutMs = 3500;      // Abort startup if observer never locks
 constexpr uint32_t kHandoffGraceMs = 200;         // Ignore 1-tick LPF_velocity zero right after handoff
-constexpr float kClosedLoopMinRadS = 10.0f;       // Below this speed, fall back to open-loop ramp
+constexpr float kClosedLoopMinRadS = 8.0f;        // Below this speed, fall back to open-loop ramp
 
 // Outer wheel-side AS5600 loop (50 Hz) & stall/desync detection.
 constexpr uint32_t kOuterLoopPeriodMs = 20;       // 50 Hz

@@ -29,7 +29,7 @@ void printHelp() {
   Serial.println(F("#  H <mH>       : Set phase inductance [mH]"));
   Serial.println(F("#  K <kv>       : Set KV rating [rpm/V]"));
   Serial.println(F("#  L <A>        : Set current limit (0.5-2.5 A)"));
-  Serial.println(F("#  V <V>        : Set closed-loop voltage limit (1.0-3.0 V)"));
+  Serial.println(F("#  V <V>        : Set voltage limit (1.0-8.0 V, default 2.5 V)"));
   Serial.println(F("#  U <A>        : Set open-loop startup current (0.5-2.2 A)"));
   Serial.println(F("#  E            : Read independent wheel AS5600 status & angle"));
   Serial.println(F("#  Z            : Reset wheel AS5600 odometry to 0 rad"));
