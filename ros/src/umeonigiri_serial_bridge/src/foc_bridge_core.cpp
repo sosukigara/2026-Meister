@@ -3,7 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <sstream>
+#include <charconv>
+#include <string_view>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -72,25 +73,40 @@ FocParsedLine ParseFocLine(const std::string& line) {
   }
 
   // Telemetry CSV: t_s,ch,mech_rad,vel_rps,iq_a,mode[,id_a,vq_v,vd_v]
-  std::stringstream ss(line);
-  std::string tok;
-  std::vector<std::string> cols;
-  while (std::getline(ss, tok, ',')) {
-    cols.push_back(tok);
+  std::string_view sv(line);
+  while (!sv.empty() && (sv.back() == '\r' || sv.back() == '\n')) {
+    sv.remove_suffix(1);
   }
-  if (cols.size() < 6) {
+  std::string_view cols[6];
+  std::size_t col_idx = 0;
+  std::size_t start = 0;
+  while (col_idx < 6 && start <= sv.size()) {
+    const std::size_t comma = sv.find(',', start);
+    if (comma == std::string_view::npos) {
+      cols[col_idx++] = sv.substr(start);
+      break;
+    }
+    cols[col_idx++] = sv.substr(start, comma - start);
+    start = comma + 1;
+  }
+  if (col_idx < 6) {
     return out;
   }
-  try {
-    out.telemetry.t_s = std::stod(cols[0]);
-    out.telemetry.ch = std::stoi(cols[1]);
-    out.telemetry.mech_rad = std::stod(cols[2]);
-    out.telemetry.vel_rps = std::stod(cols[3]);
-    out.telemetry.iq_a = std::stod(cols[4]);
-    out.telemetry.mode = cols[5];
+  auto parse_double = [](std::string_view s, double& dst) -> bool {
+    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), dst);
+    return ec == std::errc{} && ptr == s.data() + s.size();
+  };
+  auto parse_int = [](std::string_view s, int& dst) -> bool {
+    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), dst);
+    return ec == std::errc{} && ptr == s.data() + s.size();
+  };
+  if (parse_double(cols[0], out.telemetry.t_s) &&
+      parse_int(cols[1], out.telemetry.ch) &&
+      parse_double(cols[2], out.telemetry.mech_rad) &&
+      parse_double(cols[3], out.telemetry.vel_rps) &&
+      parse_double(cols[4], out.telemetry.iq_a)) {
+    out.telemetry.mode.assign(cols[5].data(), cols[5].size());
     out.has_telemetry = true;
-  } catch (const std::exception&) {
-    out.has_telemetry = false;
   }
   return out;
 }

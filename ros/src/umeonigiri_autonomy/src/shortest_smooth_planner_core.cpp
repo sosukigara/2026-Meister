@@ -1153,26 +1153,30 @@ PlanResult PlanWithPathHysteresis(
       }
 
       if (tail_clear && rem_len > 0.02) {
-        // Only switch if a fresh plan finds a genuinely shorter route (e.g., new shortcut in SLAM).
-        const PlanResult fresh = PlanShortestSmoothPath(grid, start, goal, cfg, cancel_checker);
-        const bool fresh_much_shorter =
-            fresh.success && (fresh.path_length_m < rem_len * switch_improvement_ratio - 0.15);
-        if (!fresh_much_shorter) {
-          PlanResult kept;
-          kept.success = true;
-          // Keep 1 pose behind best_idx when available so the tracker always has a valid projection.
-          const std::size_t start_idx = (best_idx > 0) ? (best_idx - 1) : 0;
-          kept.poses.assign(prev_poses.begin() + static_cast<std::ptrdiff_t>(start_idx),
-                            prev_poses.end());
-          kept.path_length_m = 0.0;
-          for (std::size_t i = 1; i < kept.poses.size(); ++i) {
-            kept.path_length_m += std::hypot(kept.poses[i].x - kept.poses[i - 1].x,
-                                             kept.poses[i].y - kept.poses[i - 1].y);
+        // Skip expensive full replanning when the existing tail is clear and already close to
+        // straight-line lower bound (cannot possibly improve by switch_improvement_ratio).
+        const double straight_lb = std::hypot(goal.x - start.x, goal.y - start.y);
+        const bool shortcut_possible =
+            straight_lb < (rem_len * switch_improvement_ratio - 0.15);
+        if (shortcut_possible) {
+          const PlanResult fresh = PlanShortestSmoothPath(grid, start, goal, cfg, cancel_checker);
+          if (fresh.success && (fresh.path_length_m < rem_len * switch_improvement_ratio - 0.15)) {
+            return fresh;
           }
-          kept.max_curvature_inv_m = ComputeMaxCurvature(kept.poses);
-          return kept;
         }
-        return fresh;
+        PlanResult kept;
+        kept.success = true;
+        // Keep 1 pose behind best_idx when available so the tracker always has a valid projection.
+        const std::size_t start_idx = (best_idx > 0) ? (best_idx - 1) : 0;
+        kept.poses.assign(prev_poses.begin() + static_cast<std::ptrdiff_t>(start_idx),
+                          prev_poses.end());
+        kept.path_length_m = rem_len;
+        if (best_idx > 0) {
+          kept.path_length_m += std::hypot(prev_poses[best_idx].x - prev_poses[best_idx - 1].x,
+                                           prev_poses[best_idx].y - prev_poses[best_idx - 1].y);
+        }
+        kept.max_curvature_inv_m = ComputeMaxCurvature(kept.poses);
+        return kept;
       }
     }
   }

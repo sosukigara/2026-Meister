@@ -168,25 +168,38 @@ inline Vec3 compute_camera_centered_hover_xyz(
     target_xyz[2] + hover_height_m,
   };
 
-  for (int iter = 0; iter < 3; ++iter) {
-    auto q = solve_ik_3dof(tcp, geom, true);
-    if (!q.has_value()) {
-      break;
-    }
+  auto eval_hit = [&](const Vec3 & p, double & hx, double & hy) -> bool {
+    auto q = solve_ik_3dof(p, geom, true);
+    if (!q.has_value()) return false;
     const auto [cam_pos, r_opt] = eye_in_hand_camera_pose(*q, geom, mount);
-    if (r_opt[2][2] >= -0.5) {
-      break;
-    }
+    if (r_opt[2][2] >= -0.5) return false;
     const double t = (target_xyz[2] - cam_pos[2]) / r_opt[2][2];
-    if (t <= 0.02 || t > 2.0) {
-      break;
-    }
-    const double hit_x = cam_pos[0] + t * r_opt[0][2];
-    const double hit_y = cam_pos[1] + t * r_opt[1][2];
+    if (t <= 0.02 || t > 2.0) return false;
+    hx = cam_pos[0] + t * r_opt[0][2];
+    hy = cam_pos[1] + t * r_opt[1][2];
+    return true;
+  };
+
+  constexpr double kEps = 1e-5;
+  for (int iter = 0; iter < 6; ++iter) {
+    double hit_x = 0.0, hit_y = 0.0;
+    if (!eval_hit(tcp, hit_x, hit_y)) break;
     const double err_x = target_xyz[0] - hit_x;
     const double err_y = target_xyz[1] - hit_y;
-    if (std::hypot(err_x, err_y) < 1e-4) {
-      break;
+    if (std::hypot(err_x, err_y) < 1e-9) break;
+    double hx_dx = 0.0, hy_dx = 0.0, hx_dy = 0.0, hy_dy = 0.0;
+    if (eval_hit(Vec3{tcp[0] + kEps, tcp[1], tcp[2]}, hx_dx, hy_dx) &&
+        eval_hit(Vec3{tcp[0], tcp[1] + kEps, tcp[2]}, hx_dy, hy_dy)) {
+      const double j00 = (hx_dx - hit_x) / kEps;
+      const double j10 = (hy_dx - hit_y) / kEps;
+      const double j01 = (hx_dy - hit_x) / kEps;
+      const double j11 = (hy_dy - hit_y) / kEps;
+      const double det = j00 * j11 - j01 * j10;
+      if (std::abs(det) > 1e-9) {
+        tcp[0] += (j11 * err_x - j01 * err_y) / det;
+        tcp[1] += (-j10 * err_x + j00 * err_y) / det;
+        continue;
+      }
     }
     tcp[0] += err_x;
     tcp[1] += err_y;
