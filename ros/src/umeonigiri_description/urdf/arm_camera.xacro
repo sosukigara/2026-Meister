@@ -6,7 +6,7 @@
   <xacro:arg name="arm_camera_rate" default=""/>
   <xacro:arg name="arm_camera_width" default=""/>
   <xacro:arg name="arm_camera_height" default=""/>
-  <xacro:property name="arm_rate" value="${40 if '$(arg arm_camera_rate)' == '' else int('$(arg arm_camera_rate)')}"/>
+  <xacro:property name="arm_rate" value="${12 if '$(arg arm_camera_rate)' == '' else int('$(arg arm_camera_rate)')}"/>
   <xacro:property name="arm_width" value="${320 if '$(arg arm_camera_width)' == '' else int('$(arg arm_camera_width)')}"/>
   <xacro:property name="arm_height" value="${240 if '$(arg arm_camera_height)' == '' else int('$(arg arm_camera_height)')}"/>
 
