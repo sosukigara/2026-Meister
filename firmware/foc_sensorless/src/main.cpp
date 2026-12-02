@@ -46,7 +46,14 @@ void handleLine(const char* line) {
   const char* arg = line + 1;
   while (*arg == ' ' || *arg == '\t') ++arg;
   const bool has_arg = (*arg != '\0');
-  const float val = has_arg ? strtof(arg, nullptr) : 0.0f;
+  char* endptr = nullptr;
+  const float val = has_arg ? strtof(arg, &endptr) : 0.0f;
+  const bool valid_num = has_arg && (endptr != arg);
+  if (has_arg && !valid_num) {
+    Serial.print(F("#ERR invalid number: "));
+    Serial.println(arg);
+    return;
+  }
 
   switch (cmd) {
     case 'S':
@@ -155,8 +162,9 @@ void setup() {
 void loop() {
   pollSerial();
   if (guard.tripped()) {
-    drive.emergencyStop("WATCHDOG_TRIP");
+    guard.clearTrip();
     guard.disarm();
+    drive.emergencyStop("WATCHDOG_TRIP");
   }
   drive.poll();
   if (drive.enabled()) {

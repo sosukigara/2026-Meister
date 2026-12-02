@@ -212,44 +212,54 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
   }
 
   if (state_ == DriveState::OPENLOOP_RAMP) {
+    const bool allow_closed_loop = std::fabs(cmd) >= sl_cfg::kClosedLoopMinRadS;
     const float dir = cmd >= 0.0f ? 1.0f : -1.0f;
-    // Ramp at least to handoff speed so back-EMF gives the flux observer usable SNR.
-    const float ramp_goal =
-        std::fabs(cmd) >= sl_cfg::kHandoffMotorRadS ? cmd : (dir * sl_cfg::kHandoffMotorRadS);
+    // Below kClosedLoopMinRadS BEMF is too weak for sensorless closed loop; hold commanded speed in open loop.
+    const float ramp_goal = !allow_closed_loop
+                                ? cmd
+                                : (std::fabs(cmd) >= sl_cfg::kHandoffMotorRadS
+                                       ? cmd
+                                       : (dir * sl_cfg::kHandoffMotorRadS));
     ramp_vel_rad_s_ = slewToward(ramp_vel_rad_s_, ramp_goal, sl_cfg::kStartupAccelRadS2, dt_s);
 
-    const bool obs_ok = std::fabs(in.observer_rad_s) >= sl_cfg::kHandoffObsStableRadS &&
-                        sameSign(in.observer_rad_s, cmd);
-    if (obs_ok) {
-      if (!obs_stable_) {
-        obs_stable_ = true;
-        obs_stable_since_ms_ = in.now_ms;
-      } else if (static_cast<uint32_t>(in.now_ms - obs_stable_since_ms_) >=
-                 sl_cfg::kHandoffHoldMs) {
-        enterState(DriveState::CLOSEDLOOP_OBSERVER, in.now_ms, out);
-      }
-    } else {
+    if (!allow_closed_loop) {
       obs_stable_ = false;
-    }
+      // Start timeout window only once command rises into the closed-loop speed range.
+      state_enter_ms_ = in.now_ms;
+    } else {
+      const bool obs_ok = std::fabs(in.observer_rad_s) >= sl_cfg::kHandoffObsStableRadS &&
+                          sameSign(in.observer_rad_s, cmd);
+      if (obs_ok) {
+        if (!obs_stable_) {
+          obs_stable_ = true;
+          obs_stable_since_ms_ = in.now_ms;
+        } else if (static_cast<uint32_t>(in.now_ms - obs_stable_since_ms_) >=
+                   sl_cfg::kHandoffHoldMs) {
+          enterState(DriveState::CLOSEDLOOP_OBSERVER, in.now_ms, out);
+        }
+      } else {
+        obs_stable_ = false;
+      }
 
-    if (state_ == DriveState::OPENLOOP_RAMP &&
-        static_cast<uint32_t>(in.now_ms - state_enter_ms_) >= sl_cfg::kStartupTimeoutMs) {
-      if (++resync_count_ > sl_cfg::kMaxResyncAttempts) {
-        fault_ = FaultReason::STARTUP_TIMEOUT;
-        enterState(DriveState::FAULT, in.now_ms, out);
+      if (state_ == DriveState::OPENLOOP_RAMP &&
+          static_cast<uint32_t>(in.now_ms - state_enter_ms_) >= sl_cfg::kStartupTimeoutMs) {
+        if (++resync_count_ > sl_cfg::kMaxResyncAttempts) {
+          fault_ = FaultReason::STARTUP_TIMEOUT;
+          enterState(DriveState::FAULT, in.now_ms, out);
+          out.state = state_;
+          out.fault = fault_;
+          out.resync_count = resync_count_;
+          return out;
+        }
+        out.resync_triggered = true;
+        enterState(DriveState::ALIGN_LOCK, in.now_ms, out);
         out.state = state_;
-        out.fault = fault_;
+        out.motor_enabled = true;
+        out.closed_loop = false;
+        out.motor_target_rad_s = 0.0f;
         out.resync_count = resync_count_;
         return out;
       }
-      out.resync_triggered = true;
-      enterState(DriveState::ALIGN_LOCK, in.now_ms, out);
-      out.state = state_;
-      out.motor_enabled = true;
-      out.closed_loop = false;
-      out.motor_target_rad_s = 0.0f;
-      out.resync_count = resync_count_;
-      return out;
     }
 
     if (state_ == DriveState::OPENLOOP_RAMP) {
@@ -268,7 +278,7 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
   if (std::fabs(cmd) < sl_cfg::kClosedLoopMinRadS ||
       (grace_expired && !sameSign(in.observer_rad_s, cmd))) {
     // Seed ramp velocity from current observer speed so forward<->reverse deceleration is continuous.
-    ramp_vel_rad_s_ = in.observer_rad_s;
+    ramp_vel_rad_s_ = clampValue(in.observer_rad_s, -max_motor_rad_s, max_motor_rad_s);
     enterState(DriveState::OPENLOOP_RAMP, in.now_ms, out);
     out.state = state_;
     out.motor_enabled = true;

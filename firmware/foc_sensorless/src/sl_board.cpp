@@ -83,9 +83,13 @@ bool SlBoard::readRawAngle(uint16_t& out_raw) {
 bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
   uint16_t raw = 0;
   if (!readRawAngle(raw)) {
-    if (++fail_streak_ >= 3) as5600_ok_ = false;
+    if (++fail_streak_ >= 3) {
+      as5600_ok_ = false;
+      wheel_vel_rad_s_ = 0.0f;
+    }
     return false;
   }
+  const bool was_ok = as5600_ok_;
   fail_streak_ = 0;
   as5600_ok_ = true;
 
@@ -113,6 +117,14 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
                    kCountsToRad;
   const float signed_rad = raw_total_rad_ - zero_offset_rad_;
   wheel_angle_rad_ = invert_wheel_ ? -signed_rad : signed_rad;
+
+  if (!was_ok) {
+    // Re-sync velocity baseline after an I2C outage so recovery does not inject a velocity spike.
+    prev_angle_rad_ = wheel_angle_rad_;
+    prev_ms_ = now_ms;
+    wheel_vel_rad_s_ = 0.0f;
+    return true;
+  }
 
   const uint32_t dt_ms = static_cast<uint32_t>(now_ms - prev_ms_);
   if (dt_ms > 0) {
