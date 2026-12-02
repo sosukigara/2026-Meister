@@ -17,7 +17,7 @@ using NavigateThroughPoses = nav2_msgs::action::NavigateThroughPoses;
 
 constexpr auto kNavigationWait = std::chrono::seconds(2);
 constexpr auto kActionServerWait = std::chrono::milliseconds(200);
-constexpr auto kResultPoll = std::chrono::milliseconds(100);
+constexpr auto kResultPoll = std::chrono::milliseconds(10);
 // Bound waits so an unresponsive server cannot hang Stop().
 constexpr auto kGoalResponseWait = std::chrono::seconds(5);
 constexpr auto kCancelResponseWait = std::chrono::seconds(5);

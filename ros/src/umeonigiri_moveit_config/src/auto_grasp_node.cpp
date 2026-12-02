@@ -152,6 +152,7 @@ public:
     grasp_cfg_.pitch_search_deg = this->declare_parameter<double>("pitch_search_deg", 0.0);
     grasp_cfg_.workspace_min_r = this->declare_parameter<double>("workspace_min_r", 0.18);
     grasp_cfg_.workspace_max_r = this->declare_parameter<double>("workspace_max_r", 0.36);
+    detect_stop_max_r_ = this->declare_parameter<double>("detect_stop_max_r", 0.65);
     grasp_cfg_.visual_align_enabled = this->declare_parameter<bool>("visual_align_enabled", true);
     grasp_cfg_.align_tolerance_m = this->declare_parameter<double>("align_tolerance_m", 0.0003);
     grasp_cfg_.align_pixel_tolerance_px =
@@ -503,6 +504,9 @@ private:
 
       const double gz_z =
         umeonigiri_grasp::resolve_target_grasp_z(item.label, grasp_cfg_.grasp_plane_z);
+      const double proj_max_r =
+        (stop_on_detect_ && !busy) ? std::max(grasp_cfg_.workspace_max_r, detect_stop_max_r_) :
+        grasp_cfg_.workspace_max_r;
       auto proj = umeonigiri_grasp::project_detection_with_weight(
           item,
           cam_cfg_,
@@ -510,7 +514,7 @@ private:
           joints,
           arm_geom_,
           grasp_cfg_.workspace_min_r,
-          grasp_cfg_.workspace_max_r);
+          proj_max_r);
       if (!proj.has_value()) {continue;}
 
       const bool already_picked = umeonigiri_grasp::is_position_excluded(
@@ -572,14 +576,14 @@ private:
     if (monotonic_sec() - last_cycle_end_ < cooldown_sec_) {return;}
 
     // Pre-brake on the very first detection frame (streak >= 1) so Nav2 cancels immediately
-    // and the rover does not overshoot the 18 cm arm workspace while waiting for confirm_frames.
+    // and the rover halts before the object exits the camera FOV.
     if (streak >= 1) {
       cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
       if (state_copy != "STOPPING") {
         set_state("STOPPING");
       }
     }
-    if (!locked) {return;}
+    if (!locked && !stop_detect_enabled) {return;}
 
     // Pass the upper quarter of the oblique bounding box so ray intersection estimates the
     // physical top of the object (z_top) without over-biasing toward the far edge.
@@ -688,10 +692,11 @@ private:
     cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
   }
 
-  // Slowly reverse by distance_m [m] using odometry feedback to bring an overshot object
-  // back into the reachable workspace and camera FOV.
-  void reverse_base_by(double distance_m, double speed_mps = 0.12)
+  // Slowly shift the mobile base forward (+distance_m) or reverse (-distance_m) using
+  // odometry feedback to place a detected target squarely inside the arm workspace.
+  void shift_base_by(double signed_distance_m, double speed_mps = 0.12)
   {
+    const double distance_m = std::abs(signed_distance_m);
     if (distance_m <= 0.01) {return;}
     BasePose2D start_pose{};
     bool has_odom = false;
@@ -700,10 +705,10 @@ private:
       start_pose = odom_pose_;
       has_odom = has_odom_;
     }
-    const double max_dur = std::min(3.0, (distance_m / std::max(0.05, speed_mps)) + 0.6);
+    const double max_dur = std::min(4.0, (distance_m / std::max(0.05, speed_mps)) + 0.6);
     const double deadline = monotonic_sec() + max_dur;
-    geometry_msgs::msg::Twist rev;
-    rev.linear.x = -std::abs(speed_mps);
+    geometry_msgs::msg::Twist cmd;
+    cmd.linear.x = (signed_distance_m >= 0.0) ? std::abs(speed_mps) : -std::abs(speed_mps);
     while (rclcpp::ok() && monotonic_sec() < deadline) {
       if (has_odom) {
         BasePose2D cur{};
@@ -714,7 +719,7 @@ private:
         const double traveled = std::hypot(cur.x - start_pose.x, cur.y - start_pose.y);
         if (traveled >= distance_m) {break;}
       }
-      cmd_vel_pub_->publish(rev);
+      cmd_vel_pub_->publish(cmd);
       std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
     brake_and_settle_base(0.50);
@@ -1173,22 +1178,22 @@ private:
         if (odom_at_det.has_value() && has_stop_odom) {
           target_xyz = umeonigiri_grasp::compensate_target_for_base_motion(
               target_xyz, *odom_at_det, odom_at_stop, arm_mount_x_, arm_mount_y_);
-          const double backup_m = umeonigiri_grasp::compute_backup_distance_m(
-              target_xyz, grasp_cfg_.workspace_min_r, grasp_cfg_.workspace_max_r, 0.25);
-          if (backup_m > 0.02) {
+          const double shift_m = umeonigiri_grasp::compute_base_reposition_m(
+              target_xyz, grasp_cfg_.workspace_min_r, grasp_cfg_.workspace_max_r, 0.45);
+          if (std::abs(shift_m) > 0.02) {
             RCLCPP_INFO(
                 this->get_logger(),
-                "Base overshot during braking (comp_x=%.3f m); backing up %.3f m to re-acquire.",
-                target_xyz[0], backup_m);
-            set_state("BACKING_UP");
-            reverse_base_by(backup_m, 0.12);
-            BasePose2D odom_after_back{};
+                "Repositioning base by %+.3f m (comp_x=%.3f m) to center target in workspace.",
+                shift_m, target_xyz[0]);
+            set_state(shift_m >= 0.0 ? "APPROACHING" : "BACKING_UP");
+            shift_base_by(shift_m, 0.12);
+            BasePose2D odom_after_shift{};
             {
               std::lock_guard<std::mutex> lk(mtx_);
-              odom_after_back = odom_pose_;
+              odom_after_shift = odom_pose_;
             }
             target_xyz = umeonigiri_grasp::compensate_target_for_base_motion(
-                initial_target_xyz, *odom_at_det, odom_after_back, arm_mount_x_, arm_mount_y_);
+                initial_target_xyz, *odom_at_det, odom_after_shift, arm_mount_x_, arm_mount_y_);
           }
         }
 
@@ -1199,7 +1204,7 @@ private:
               this->get_logger(),
               "Target lost from camera FOV after stopping; backing up 0.12 m to re-acquire.");
           set_state("BACKING_UP");
-          reverse_base_by(0.12, 0.12);
+          shift_base_by(-0.12, 0.12);
           fresh = reacquire_stationary_target(target_xyz, 0.45);
         }
         if (fresh.has_value()) {
@@ -1696,6 +1701,7 @@ cleanup:
   CameraConfig cam_cfg_;
   GraspConfig grasp_cfg_;
   ArmGeometry arm_geom_;
+  double detect_stop_max_r_ = 0.65;
   double arm_mount_x_ = 0.26;
   double arm_mount_y_ = 0.0;
   BasePose2D odom_pose_{};

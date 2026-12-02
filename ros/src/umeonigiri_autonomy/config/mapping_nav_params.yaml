@@ -162,7 +162,7 @@ velocity_smoother:
     max_velocity: [0.60, 0.0, 1.6]
     min_velocity: [-0.30, 0.0, -1.6]
     max_accel: [1.5, 0.0, 3.5]
-    max_decel: [-1.8, 0.0, -4.0]
+    max_decel: [-6.0, 0.0, -8.0]
     odom_topic: odom
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]
