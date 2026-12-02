@@ -9,6 +9,7 @@ import {
   secondsSinceLastSuccess,
 } from './js/api.js';
 import { createArmPanel } from './js/arm_panel.js';
+import { createDock } from './js/dock.js';
 import { createEventLog } from './js/events.js';
 import { createSignalStrip } from './js/instruments.js';
 import { createMapReadout } from './js/map_readout.js';
@@ -25,24 +26,49 @@ import { clock, degrees, meters, position } from './js/format.js';
 
 const el = (id) => document.getElementById(id);
 
-// Collapsible PiP camera viewfinder
-const camPip = el('cam-pip');
-const camCollapseBtn = el('btn-cam-collapse');
-if (camPip && camCollapseBtn) {
-  camCollapseBtn.addEventListener('click', () => {
-    const collapsed = camPip.classList.toggle('is-collapsed');
-    camCollapseBtn.setAttribute('aria-expanded', String(!collapsed));
-    camCollapseBtn.title = collapsed ? 'カメラ枠を展開' : 'カメラ枠を折りたたむ';
-  });
-}
+const dock = createDock({
+  dockEl: el('inspector-dock'),
+  splitterEl: el('dock-splitter'),
+  camPanelEl: el('cam-panel'),
+  camCollapseBtn: el('btn-cam-collapse'),
+  tabButtons: {
+    route: el('tab-route'),
+    arm: el('tab-arm'),
+    log: el('tab-log'),
+  },
+  tabPanes: {
+    route: el('pane-route'),
+    arm: el('pane-arm'),
+    log: el('pane-log'),
+  },
+  warnBadgeEl: el('log-warn-badge'),
+  jumpButtons: [...document.querySelectorAll('[data-jump-tab]')],
+});
 
-const log = createEventLog({
+const rawLog = createEventLog({
   listEl: el('event-log'),
   toastsEl: el('toasts'),
   clearButton: el('btn-log-clear'),
   filterAllButton: el('btn-log-all'),
   filterWarnButton: el('btn-log-warn'),
 });
+
+const log = {
+  info: (text) => rawLog.info(text),
+  ok: (text) => rawLog.ok(text),
+  warn: (text) => {
+    dock.notifyWarn();
+    rawLog.warn(text);
+  },
+  error: (text) => {
+    dock.notifyWarn();
+    rawLog.error(text);
+  },
+  undoable: (text, label, onClick, kind = 'warn') => {
+    if (kind === 'warn' || kind === 'error') dock.notifyWarn();
+    rawLog.undoable(text, label, onClick, kind);
+  },
+};
 
 const signals = createSignalStrip();
 let busy = false;
@@ -694,25 +720,32 @@ setInterval(() => {
 }, 1000);
 
 createShortcuts({
-  fit: () => {
-    syncFollowButton(false);
-    mapView.fit();
+  actions: {
+    fit: () => {
+      syncFollowButton(false);
+      mapView.fit();
+    },
+    toggleFollow,
+    toggleGrid,
+    zoomIn: () => mapView.zoomBy(1.3),
+    zoomOut: () => mapView.zoomBy(1 / 1.3),
+    undo: undoLast,
+    clear: clearRoute,
+    send: sendTour,
+    startCoverage,
+    cancel: cancelTour,
+    toggleVision: () => vision.toggle(),
+    toggleRosbag: () => rosbag.toggle(),
+    openParams: () => params.open(),
+    tabRoute: () => dock.setTab('route'),
+    tabArm: () => dock.setTab('arm'),
+    tabLog: () => dock.setTab('log'),
+    openHelp: () => {
+      if (!helpDialog.open) helpDialog.showModal();
+    },
   },
-  follow: toggleFollow,
-  grid: toggleGrid,
-  zoomIn: () => mapView.zoomBy(1.3),
-  zoomOut: () => mapView.zoomBy(1 / 1.3),
-  undo: undoLast,
-  clear: clearRoute,
-  send: sendTour,
-  coverage: startCoverage,
-  cancel: cancelTour,
-  toggleVision: () => vision.toggle(),
-  toggleRosbag: () => rosbag.toggle(),
-  openParams: () => params.open(),
-  openHelp: () => {
-    if (!helpDialog.open) helpDialog.showModal();
-  },
+  sendButton: el('btn-send'),
+  cancelButton: el('btn-cancel'),
 });
 
 const arm = createArmPanel({
@@ -736,6 +769,8 @@ const arm = createArmPanel({
     if (status.collected !== null) {
       value = status.targetCount > 0 ? `${status.collected}/${status.targetCount}` : `${status.collected}件`;
     }
+    const armDot = el('arm-tab-dot');
+    if (armDot) armDot.dataset.tone = status.tone;
     signals.setArm({
       value,
       note: status.label,
