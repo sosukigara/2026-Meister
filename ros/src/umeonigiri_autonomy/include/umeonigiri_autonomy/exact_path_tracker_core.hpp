@@ -19,11 +19,15 @@ struct TrackerConfig {
   // Centripetal acceleration cap for non-stop cornering speed profile.
   double max_lateral_accel{0.45};
   // Lateral stiffness and heading feedback gain (k_y sets min convergence length, k_theta [1/s]).
-  double k_y{8.0};
-  double k_theta{2.8};
-  // Overdamped ratio (>= 1.0) prevents overshoot and limit-cycle weaving under lag.
-  double damping_ratio{1.05};
-  // Smith-predictor pose-lead horizon [s] compensating smoother + actuator lag.
+  double k_y{12.0};
+  double k_theta{4.2};
+  // Integral cross-track gain [1/(m*s)] cancels steady-state lateral bias (slope, trim, odom drift).
+  double k_i_lat{0.55};
+  // Anti-windup cap on integral approach heading [rad].
+  double max_lat_integral_rad{0.18};
+  // Damping ratio (>= 0.90) keeps corner convergence crisp without limit-cycle weaving.
+  double damping_ratio{1.00};
+  // Smith-predictor pose-lead and curvature-preview horizon [s] compensating smoother + actuator lag.
   double actuator_lag_s{0.08};
   // Optional extra curvature preview [m] for hardware steering lag.
   double curvature_lookahead_m{0.0};
@@ -104,6 +108,7 @@ class ExactPathTrackerCore {
   double goal_yaw_{0.0};
   double prev_vx_{0.0};
   double prev_wz_{0.0};
+  double lat_integral_{0.0};
   // Fixed-size ring buffer of recent commands for Smith-predictor lag compensation.
   static constexpr std::size_t kCmdHistoryCap = 16;
   CommandRecord cmd_history_[kCmdHistoryCap]{};

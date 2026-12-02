@@ -51,9 +51,11 @@ class ExactPathTracker : public nav2_core::Controller {
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_linear_decel", rclcpp::ParameterValue(1.10));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_angular_accel", rclcpp::ParameterValue(2.40));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_lateral_accel", rclcpp::ParameterValue(0.45));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_y", rclcpp::ParameterValue(8.0));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_theta", rclcpp::ParameterValue(2.8));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".damping_ratio", rclcpp::ParameterValue(1.05));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_y", rclcpp::ParameterValue(12.0));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_theta", rclcpp::ParameterValue(4.2));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_i_lat", rclcpp::ParameterValue(0.55));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_lat_integral_rad", rclcpp::ParameterValue(0.18));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".damping_ratio", rclcpp::ParameterValue(1.00));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".actuator_lag_s", rclcpp::ParameterValue(0.08));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".curvature_lookahead_m", rclcpp::ParameterValue(0.0));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".min_turning_radius_m", rclcpp::ParameterValue(0.0));
@@ -74,6 +76,8 @@ class ExactPathTracker : public nav2_core::Controller {
     node->get_parameter(name_ + ".max_lateral_accel", base_cfg_.max_lateral_accel);
     node->get_parameter(name_ + ".k_y", base_cfg_.k_y);
     node->get_parameter(name_ + ".k_theta", base_cfg_.k_theta);
+    node->get_parameter(name_ + ".k_i_lat", base_cfg_.k_i_lat);
+    node->get_parameter(name_ + ".max_lat_integral_rad", base_cfg_.max_lat_integral_rad);
     node->get_parameter(name_ + ".damping_ratio", base_cfg_.damping_ratio);
     node->get_parameter(name_ + ".actuator_lag_s", base_cfg_.actuator_lag_s);
     node->get_parameter(name_ + ".curvature_lookahead_m", base_cfg_.curvature_lookahead_m);

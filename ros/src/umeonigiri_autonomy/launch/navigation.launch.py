@@ -12,6 +12,7 @@ from launch_ros.actions import LifecycleNode, Node
 def generate_launch_description():
     pkg_nav = get_package_share_directory('umeonigiri_autonomy')
     nav2_params_file = os.path.join(pkg_nav, 'config', 'mapping_nav_params.yaml')
+    bt_xml_file = os.path.join(pkg_nav, 'config', 'bt_precision_replan.xml')
     default_map = os.path.join(pkg_nav, 'maps', 'nav_world.yaml')
 
     mppi_overlay = os.path.join(pkg_nav, 'config', 'mppi_overlay.yaml')
@@ -66,7 +67,8 @@ def generate_launch_description():
              name='planner_server', output='screen', parameters=[nav2_params_file]),
         OpaqueFunction(function=behavior_node),
         Node(package='nav2_bt_navigator', executable='bt_navigator',
-             name='bt_navigator', output='screen', parameters=[nav2_params_file]),
+             name='bt_navigator', output='screen',
+             parameters=[nav2_params_file, {'default_nav_to_pose_bt_xml': bt_xml_file}]),
         OpaqueFunction(function=smoother_node),
     ]
 

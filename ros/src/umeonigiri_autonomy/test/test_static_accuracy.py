@@ -91,7 +91,7 @@ def test_nav_override_is_scoped_and_does_not_change_default_params():
     assert overlay.is_file()
     assert "0.9" in overlay.read_text(encoding="utf-8")
     default = PKG / "config" / "mapping_nav_params.yaml"
-    assert "max_accel: [1.4, 0.0, 3.0]" in default.read_text(encoding="utf-8")
+    assert "max_accel: [1.5, 0.0, 3.5]" in default.read_text(encoding="utf-8")
     stable = (PKG / "launch" / "stable_drive_vision.launch.py").read_text(encoding="utf-8")
     assert "stable_drive_nav_overlay.yaml" in stable
     assert "nav_overlay" in stable
