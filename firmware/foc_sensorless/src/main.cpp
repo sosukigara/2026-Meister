@@ -15,6 +15,7 @@ SlGuard guard(sl_cfg::kSharedEnablePin);
 
 char rx_buf[64];
 size_t rx_len = 0;
+bool telem_on = true;
 
 void printHelp() {
   Serial.println(F("#HELP 1ch Sensorless FOC + 1/20 Wheel AS5600"));
@@ -29,8 +30,10 @@ void printHelp() {
   Serial.println(F("#  K <kv>       : Set KV rating [rpm/V]"));
   Serial.println(F("#  L <A>        : Set current limit (0.5-2.5 A)"));
   Serial.println(F("#  V <V>        : Set closed-loop voltage limit (1.0-3.0 V)"));
-  Serial.println(F("#  U <V>        : Set open-loop startup voltage (0.15-0.45 V)"));
+  Serial.println(F("#  U <A>        : Set open-loop startup current (0.5-2.2 A)"));
   Serial.println(F("#  E            : Read independent wheel AS5600 status & angle"));
+  Serial.println(F("#  Z            : Reset wheel AS5600 odometry to 0 rad"));
+  Serial.println(F("#  T            : Toggle continuous 20 Hz AS5600 odometry/FOC CSV stream"));
   Serial.println(F("#  ?            : Print help & parameters"));
   Serial.println(F("#CSV t_s,state,cmd_m_rps,obs_m_rps,wheel_rad,wheel_rps,iq,id,vq,ipeak,trim"));
 }
@@ -94,11 +97,18 @@ void handleLine(const char* line) {
       if (has_arg) drive.setVoltageLimit(val);
       break;
     case 'U':
-      if (has_arg) drive.setOpenLoopVoltage(val);
+      if (has_arg) drive.setOpenLoopCurrent(val);
       break;
     case 'E':
       board.updateWheelEncoder(millis());
       drive.printEncoderStatus();
+      break;
+    case 'Z':
+      drive.resetOdometry();
+      break;
+    case 'T':
+      telem_on = !telem_on;
+      drive.setTelemetryEnabled(telem_on);
       break;
     case '?':
       drive.printStatus();

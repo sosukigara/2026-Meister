@@ -19,8 +19,10 @@ void SlBoard::begin() {
     uint16_t raw = 0;
     if (readRawAngle(raw)) {
       last_raw_ = raw;
-      wheel_angle_rad_ = static_cast<float>(raw) * kCountsToRad;
-      prev_angle_rad_ = wheel_angle_rad_;
+      raw_total_rad_ = static_cast<float>(raw) * kCountsToRad;
+      zero_offset_rad_ = raw_total_rad_;
+      wheel_angle_rad_ = 0.0f;
+      prev_angle_rad_ = 0.0f;
       prev_ms_ = millis();
       has_prev_ = true;
     }
@@ -86,8 +88,10 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
   if (!has_prev_) {
     last_raw_ = raw;
     full_turns_ = 0;
-    wheel_angle_rad_ = static_cast<float>(raw) * kCountsToRad;
-    prev_angle_rad_ = wheel_angle_rad_;
+    raw_total_rad_ = static_cast<float>(raw) * kCountsToRad;
+    zero_offset_rad_ = raw_total_rad_;
+    wheel_angle_rad_ = 0.0f;
+    prev_angle_rad_ = 0.0f;
     wheel_vel_rad_s_ = 0.0f;
     prev_ms_ = now_ms;
     has_prev_ = true;
@@ -101,8 +105,9 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
     ++full_turns_;
   }
   last_raw_ = raw;
-  wheel_angle_rad_ = (static_cast<float>(full_turns_) * 4096.0f + static_cast<float>(raw)) *
-                     kCountsToRad;
+  raw_total_rad_ = (static_cast<float>(full_turns_) * 4096.0f + static_cast<float>(raw)) *
+                   kCountsToRad;
+  wheel_angle_rad_ = raw_total_rad_ - zero_offset_rad_;
 
   const uint32_t dt_ms = static_cast<uint32_t>(now_ms - prev_ms_);
   if (dt_ms > 0) {
@@ -116,9 +121,9 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
 }
 
 void SlBoard::resetOdometry() {
-  full_turns_ = 0;
-  wheel_angle_rad_ = static_cast<float>(last_raw_) * kCountsToRad;
-  prev_angle_rad_ = wheel_angle_rad_;
+  zero_offset_rad_ = raw_total_rad_;
+  wheel_angle_rad_ = 0.0f;
+  prev_angle_rad_ = 0.0f;
   wheel_vel_rad_s_ = 0.0f;
   prev_ms_ = millis();
 }

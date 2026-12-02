@@ -37,6 +37,7 @@ struct ChannelPins {
 constexpr ChannelPins kM0Pins{32, 33, 25, 12, 39, 36, 0, 19, 18, "M0"};
 constexpr ChannelPins kM1Pins{26, 27, 14, 12, 35, 34, 1, 23, 5, "M1"};
 constexpr ChannelPins kActivePins = (FOC_ACTIVE_CHANNEL == 0) ? kM0Pins : kM1Pins;
+constexpr ChannelPins kInactivePins = (FOC_ACTIVE_CHANNEL == 0) ? kM1Pins : kM0Pins;
 constexpr int kSharedEnablePin = 12;
 
 // Power rail & INA240A2 inline current sense (R010 = 10 mOhm confirmed on hardware 2026-12-02, x50 gain -> +/-3.3 A).
@@ -88,9 +89,11 @@ constexpr float kCharVoltageDefaultV = 0.25f;
 constexpr float kCharVoltageMinV = 0.10f;
 constexpr float kCharVoltageMaxV = 0.40f;
 constexpr float kAlignVoltageV = 0.28f;
-constexpr float kOpenLoopVoltageDefaultV = 0.30f;
-constexpr float kOpenLoopVoltageMinV = 0.15f;
-constexpr float kOpenLoopVoltageMaxV = 0.45f;
+// SimpleFOC 2.4.0 runs velocity_openloop with foc_current torque regulation:
+// current_limit caps startup phase current while voltage_limit provides BEMF headroom during ramp.
+constexpr float kOpenLoopCurrentDefaultA = 1.5f;
+constexpr float kOpenLoopCurrentMinA = 0.5f;
+constexpr float kOpenLoopCurrentMaxA = 2.2f;
 
 // Mechanical transmission: 1/20 reduction between motor shaft and wheel-mounted AS5600.
 constexpr float kGearRatio = 20.0f;
@@ -104,6 +107,7 @@ constexpr float kHandoffMotorRadS = 22.0f;        // ~3.5 rps motor (~2.3 V BEMF
 constexpr float kHandoffObsStableRadS = 16.0f;    // Observer must track above this before handoff
 constexpr uint32_t kHandoffHoldMs = 150;          // Continuous tracking required before handoff
 constexpr uint32_t kStartupTimeoutMs = 3500;      // Abort startup if observer never locks
+constexpr uint32_t kHandoffGraceMs = 200;         // Ignore 1-tick LPF_velocity zero right after handoff
 constexpr float kClosedLoopMinRadS = 10.0f;       // Below this speed, fall back to open-loop ramp
 
 // Outer wheel-side AS5600 loop (50 Hz) & stall/desync detection.

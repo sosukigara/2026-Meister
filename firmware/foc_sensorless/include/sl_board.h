@@ -49,6 +49,8 @@ class SlBoard {
   bool has_prev_ = false;
   uint16_t last_raw_ = 0;
   int32_t full_turns_ = 0;
+  float raw_total_rad_ = 0.0f;
+  float zero_offset_rad_ = 0.0f;
   float wheel_angle_rad_ = 0.0f;
   float prev_angle_rad_ = 0.0f;
   float wheel_vel_rad_s_ = 0.0f;

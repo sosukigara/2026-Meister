@@ -41,10 +41,12 @@ class SlDrive {
   bool setKvRating(float kv);
   bool setCurrentLimit(float amps);
   bool setVoltageLimit(float volts);
-  bool setOpenLoopVoltage(float volts);
+  bool setOpenLoopCurrent(float amps);
 
   void printStatus();
   void printEncoderStatus();
+  void setTelemetryEnabled(bool en);
+  void resetOdometry();
   void printTelemetryIfDue(uint32_t now_ms);
 
   bool enabled() const { return motor_.enabled != 0; }
@@ -54,6 +56,7 @@ class SlDrive {
   bool ensureCurrentSenseAligned();
   void applyGains();
   void recomputeObserverFluxLinkage();
+  void resetObserver();
   float readPhaseCurrentMax(PhaseCurrent_s& out_raw);
   bool checkOverCurrent(uint32_t now_ms, float peak_a);
   bool checkVinRun(uint32_t now_ms);
@@ -69,10 +72,11 @@ class SlDrive {
 
   bool cs_aligned_ = false;
   bool outer_loop_enabled_ = false;
+  bool telemetry_enabled_ = true;
   float cmd_motor_rad_s_ = 0.0f;
   float user_current_limit_ = sl_cfg::kCurrentLimitDefaultA;
   float user_voltage_limit_ = sl_cfg::kVoltageLimitDefaultV;
-  float openloop_voltage_ = sl_cfg::kOpenLoopVoltageDefaultV;
+  float openloop_current_ = sl_cfg::kOpenLoopCurrentDefaultA;
 
   sl_ctrl::StateOutput last_out_;
   PhaseCurrent_s last_phase_c_{0.0f, 0.0f, 0.0f};
