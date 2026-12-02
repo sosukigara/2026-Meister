@@ -59,7 +59,7 @@ target_include_directories(auto_grasp_node PUBLIC
   $<INSTALL_INTERFACE:include>)
 ament_target_dependencies(auto_grasp_node
   rclcpp rclcpp_action control_msgs geometry_msgs moveit_msgs nav_msgs
-  sensor_msgs std_msgs std_srvs trajectory_msgs vision_msgs visualization_msgs)
+  sensor_msgs std_msgs std_srvs tf2_msgs trajectory_msgs vision_msgs visualization_msgs)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
