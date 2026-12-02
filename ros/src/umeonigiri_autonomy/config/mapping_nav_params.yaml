@@ -84,8 +84,7 @@ controller_server:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
       xy_goal_tolerance: 0.12
-      # Stopping heading accuracy is secondary; avoid unnecessary in-place spin at goal.
-      yaw_goal_tolerance: 3.14
+      yaw_goal_tolerance: 0.15
 
     FollowPath:
       plugin: "umeonigiri_autonomy::ExactPathTracker"
@@ -106,6 +105,7 @@ controller_server:
       start_rotate_exit_rad: 0.10
       start_rotate_vel: 1.00
       goal_xy_tolerance: 0.12
+      goal_yaw_tolerance: 0.12
       transform_tolerance: 0.15
       collision_check_time_s: 0.40
 

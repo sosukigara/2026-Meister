@@ -290,8 +290,26 @@ export function createMapView({
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.lineWidth = 1.75;
     const n = trail.length;
+
+    // Light casing beneath the traveled path keeps it legible across white, gray, and black cells.
+    ctx.beginPath();
+    const p0 = mapToScreen(trail[0].x, trail[0].y);
+    ctx.moveTo(p0.x, p0.y);
+    for (let i = 1; i < n; i += 1) {
+      const p = mapToScreen(trail[i].x, trail[i].y);
+      ctx.lineTo(p.x, p.y);
+    }
+    if (hasTip) {
+      const cur = mapToScreen(pose.x, pose.y);
+      ctx.lineTo(cur.x, cur.y);
+    }
+    ctx.strokeStyle = palette.surface;
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 5.0;
+    ctx.stroke();
+
+    ctx.lineWidth = 2.75;
     for (let i = 1; i < n; i += 1) {
       const a = mapToScreen(trail[i - 1].x, trail[i - 1].y);
       const b = mapToScreen(trail[i].x, trail[i].y);
@@ -299,7 +317,7 @@ export function createMapView({
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
       ctx.strokeStyle = palette.cyan;
-      ctx.globalAlpha = 0.12 + 0.44 * (i / n);
+      ctx.globalAlpha = 0.60 + 0.40 * (i / n);
       ctx.stroke();
     }
     if (hasTip) {
@@ -309,7 +327,7 @@ export function createMapView({
       ctx.moveTo(last.x, last.y);
       ctx.lineTo(cur.x, cur.y);
       ctx.strokeStyle = palette.cyan;
-      ctx.globalAlpha = 0.56;
+      ctx.globalAlpha = 1.0;
       ctx.stroke();
     }
     ctx.restore();
@@ -318,6 +336,8 @@ export function createMapView({
   function drawTour() {
     if (waypoints.length === 0) return;
     ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     // Dashed approach line from robot to active (or next resume / first) waypoint.
     const pose = activeRobotPose();
     if (pose) {
@@ -334,10 +354,14 @@ export function createMapView({
         ctx.beginPath();
         ctx.moveTo(rp.x, rp.y);
         ctx.lineTo(tp.x, tp.y);
-        ctx.setLineDash([3, 5]);
+        ctx.setLineDash([6, 6]);
+        ctx.strokeStyle = palette.surface;
+        ctx.globalAlpha = 0.88;
+        ctx.lineWidth = 4.5;
+        ctx.stroke();
         ctx.strokeStyle = palette.cyan;
-        ctx.globalAlpha = 0.45;
-        ctx.lineWidth = 1.25;
+        ctx.globalAlpha = 0.95;
+        ctx.lineWidth = 2.5;
         ctx.stroke();
       }
     }
@@ -349,10 +373,14 @@ export function createMapView({
         if (index === 0) ctx.moveTo(p.x, p.y);
         else ctx.lineTo(p.x, p.y);
       });
-      ctx.setLineDash([6, 4]);
+      ctx.setLineDash([10, 8]);
+      ctx.strokeStyle = palette.surface;
+      ctx.globalAlpha = 0.92;
+      ctx.lineWidth = 6.0;
+      ctx.stroke();
       ctx.strokeStyle = palette.accent;
-      ctx.globalAlpha = 0.78;
-      ctx.lineWidth = 1.5;
+      ctx.globalAlpha = 1.0;
+      ctx.lineWidth = 3.5;
       ctx.stroke();
     }
     ctx.restore();
@@ -538,8 +566,8 @@ export function createMapView({
     ctx.drawImage(image, origin.x, origin.y, meta.width * view.scale, meta.height * view.scale);
     ctx.restore();
     drawGrid();
-    drawTour();
     drawTrail();
+    drawTour();
     drawWaypoints();
     drawPreview();
     drawRobot();

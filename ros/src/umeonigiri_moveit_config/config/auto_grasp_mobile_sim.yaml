@@ -63,7 +63,7 @@ auto_grasp_node:
       - "*"
     min_confidence: 0.35
     max_box_width_ratio: 0.55
-    self_mask_bottom_ratio: 0.12
+    self_mask_bottom_ratio: 0.22
     confirm_frames: 2
     max_pixel_jump: 75.0
     cooldown_sec: 0.08
