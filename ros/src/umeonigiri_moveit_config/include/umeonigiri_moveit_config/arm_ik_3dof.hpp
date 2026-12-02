@@ -89,7 +89,8 @@ inline std::optional<Joint3> solve_ik_3dof(
   const double tx = target_xyz[0];
   const double ty = target_xyz[1];
   const double r = std::sqrt(tx * tx + ty * ty);
-  const double j1 = (r < 1e-9) ? 0.0 : std::atan2(ty, tx);
+  const double j1 = (r < 1e-9) ? (ref_joints.has_value() ? (*ref_joints)[0] : 0.0) :
+    std::atan2(ty, tx);
 
   if (j1 < geom.limits[0].first - 1e-9 || j1 > geom.limits[0].second + 1e-9) {
     return std::nullopt;
@@ -107,7 +108,8 @@ inline std::optional<Joint3> solve_ik_3dof(
     return std::nullopt;
   }
   cos_j3 = std::clamp(cos_j3, -1.0, 1.0);
-  const double sin_mag = std::sqrt(std::max(0.0, 1.0 - cos_j3 * cos_j3));
+  // Factored (1 - cos_j3)*(1 + cos_j3) avoids catastrophic cancellation near full extension/fold.
+  const double sin_mag = std::sqrt(std::max(0.0, (1.0 - cos_j3) * (1.0 + cos_j3)));
   const double base_angle = std::atan2(r, dz);
   const double l1_plus_l2c3 = geom.l1 + geom.l2 * cos_j3;
 

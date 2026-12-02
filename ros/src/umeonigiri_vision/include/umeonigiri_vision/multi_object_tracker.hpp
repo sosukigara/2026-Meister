@@ -211,7 +211,6 @@ private:
     const float a = cfg_.alpha;
     const float one_minus_a = 1.0F - a;
     const float b = cfg_.beta;
-    const float one_minus_b = 1.0F - b;
 
     for (const auto & p : pairs_) {
       if (det_used_[p.det_idx] || tracks_[p.track_idx].matched_this_frame) {
@@ -225,8 +224,15 @@ private:
       const float meas_cx = 0.5F * (d.x0 + d.x1);
       const float meas_cy = 0.5F * (d.y0 + d.y1);
 
-      tr.vx = one_minus_b * tr.vx + b * (meas_cx - pred_cx);
-      tr.vy = one_minus_b * tr.vy + b * (meas_cy - pred_cy);
+      const float rx = meas_cx - pred_cx;
+      const float ry = meas_cy - pred_cy;
+      if (tr.hits == 1) {
+        tr.vx = rx;
+        tr.vy = ry;
+      } else {
+        tr.vx += b * rx;
+        tr.vy += b * ry;
+      }
 
       tr.x0 = a * d.x0 + one_minus_a * tr.x0;
       tr.y0 = a * d.y0 + one_minus_a * tr.y0;

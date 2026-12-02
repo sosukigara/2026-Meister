@@ -66,7 +66,8 @@ size_t EncodeFrame(uint8_t* buf, size_t cap, const Sample& sample) {
 }
 
 bool DecodeFrame(const uint8_t* data, size_t len, Sample* out) {
-  if (out == nullptr || !CheckFrame(data, len) || data[1] != kTypeImu6Axis) {
+  if (out == nullptr || !CheckFrame(data, len) ||
+      data[0] != kHeader || data[1] != kTypeImu6Axis) {
     return false;
   }
 

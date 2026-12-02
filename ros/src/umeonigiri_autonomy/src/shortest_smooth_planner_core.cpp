@@ -366,13 +366,26 @@ inline bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy,
     bool prev_dn_obs = has_dn && !IsTraversable(row_dn[x], obs, allow_unk);
     while (true) {
       if (!prev_up_obs && !prev_dn_obs) {
+        // 64-bit SWAR obstacle detector: skips inflated cells (1..252) at 8 cells/iter instead of breaking on any non-zero cost.
+        auto has_blocked_swar = [obs, allow_unk](uint64_t word) noexcept -> uint64_t {
+          if (obs == 253) {
+            constexpr uint64_t kHigh = 0x8080808080808080ULL;
+            constexpr uint64_t kLow = 0x0101010101010101ULL;
+            const uint64_t ge253 = ((word & ~kHigh) + (3ULL * kLow)) & word & kHigh;
+            if (!allow_unk) return ge253;
+            const uint64_t inv = ~word;
+            const uint64_t is_ff = ((inv - kLow) & ~inv) & kHigh;
+            return ge253 & ~is_ff;
+          }
+          return word;
+        };
         if (dx > 0) {
           while (x + 8 < w && (!goal_on_row || gx <= x || gx > x + 8)) {
             uint64_t m = 0, mu = 0, md = 0;
             std::memcpy(&m, row + x + 1, 8);
             if (has_up) std::memcpy(&mu, row_up + x + 1, 8);
             if (has_dn) std::memcpy(&md, row_dn + x + 1, 8);
-            if ((m | mu | md) != 0) break;
+            if ((has_blocked_swar(m) | has_blocked_swar(mu) | has_blocked_swar(md)) != 0) break;
             x += 8;
           }
         } else {
@@ -381,7 +394,7 @@ inline bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy,
             std::memcpy(&m, row + x - 8, 8);
             if (has_up) std::memcpy(&mu, row_up + x - 8, 8);
             if (has_dn) std::memcpy(&md, row_dn + x - 8, 8);
-            if ((m | mu | md) != 0) break;
+            if ((has_blocked_swar(m) | has_blocked_swar(mu) | has_blocked_swar(md)) != 0) break;
             x -= 8;
           }
         }
@@ -1130,9 +1143,16 @@ PlanResult PlanWithPathHysteresis(
       bool tail_clear = true;
       double rem_len = 0.0;
       const uint8_t interior_warn_cost = static_cast<uint8_t>(std::min<int>(cfg.obstacle_cost, 210));
+      const double inv_res = (grid.resolution > 0.0) ? (1.0 / grid.resolution) : 0.0;
       for (std::size_t i = best_idx; i < prev_poses.size(); ++i) {
-        int mx = 0, my = 0;
-        if (!WorldToMap(grid, prev_poses[i].x, prev_poses[i].y, mx, my)) {
+        if (inv_res <= 0.0 || !grid.data) {
+          tail_clear = false;
+          break;
+        }
+        const int mx = static_cast<int>(std::floor((prev_poses[i].x - grid.origin_x) * inv_res));
+        const int my = static_cast<int>(std::floor((prev_poses[i].y - grid.origin_y) * inv_res));
+        if (static_cast<unsigned>(mx) >= static_cast<unsigned>(grid.width) ||
+            static_cast<unsigned>(my) >= static_cast<unsigned>(grid.height)) {
           tail_clear = false;
           break;
         }
@@ -1147,8 +1167,9 @@ PlanResult PlanWithPathHysteresis(
           break;
         }
         if (i > best_idx) {
-          rem_len += std::hypot(prev_poses[i].x - prev_poses[i - 1].x,
-                                prev_poses[i].y - prev_poses[i - 1].y);
+          const double sdx = prev_poses[i].x - prev_poses[i - 1].x;
+          const double sdy = prev_poses[i].y - prev_poses[i - 1].y;
+          rem_len += std::sqrt(sdx * sdx + sdy * sdy);
         }
       }
 

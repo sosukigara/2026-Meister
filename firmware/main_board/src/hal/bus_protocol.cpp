@@ -267,7 +267,7 @@ size_t StatusParser::drain(Status* out, size_t max_items) {
     Status status;
     if (!ParseStatus(&buffer_[pos], size, &status)) {
       ++dropped_;
-      pos += size;
+      ++pos;
       continue;
     }
     out[count++] = status;

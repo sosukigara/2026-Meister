@@ -13,12 +13,11 @@ constexpr float kTenthsToDeg = 0.1f;
 constexpr float kDegToTenths = 10.0f;
 
 // Wheel steering is relative to the bogie angle (e.g. 30 deg bogie -> 30 +/- 90 deg).
-bool WheelWithinLimits(float heading_deg, float rocker_deg,
-                        int16_t min_steer, int16_t max_steer) {
-  const float relative = heading_deg - rocker_deg;
+bool WheelWithinLimits(float relative_deg,
+                       int16_t min_steer, int16_t max_steer) {
   const float lo = static_cast<float>(min_steer) * kTenthsToDeg;
   const float hi = static_cast<float>(max_steer) * kTenthsToDeg;
-  return relative >= lo - 0.01f && relative <= hi + 0.01f;
+  return relative_deg >= lo - 0.01f && relative_deg <= hi + 0.01f;
 }
 
 int16_t RockerDegForGroup(const RockerPosition& row, uint8_t group) {
@@ -67,32 +66,48 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
     return SolveStatus::kNoSolution;
   }
 
+  // Hoist per-wheel velocity, heading, and magnitude out of the rocker table loop.
+  float vix_arr[config::kNumDriveMotors] = {};
+  float viy_arr[config::kNumDriveMotors] = {};
+  float base_heading[config::kNumDriveMotors] = {};
+  float base_speed[config::kNumDriveMotors] = {};
+  constexpr float kRadToDeg = 180.0f / (float)M_PI;
+  constexpr float kDegToRad = (float)M_PI / 180.0f;
+  for (uint8_t i = 0; i < config::kNumDriveMotors; ++i) {
+    const WheelGeometry& w = geo.wheels[i];
+    vix_arr[i] = vx - wz * w.y;
+    viy_arr[i] = wz * w.x;
+    if (w.steerable) {
+      base_heading[i] = atan2f(viy_arr[i], vix_arr[i]) * kRadToDeg;
+      base_speed[i] = sqrtf(vix_arr[i] * vix_arr[i] + viy_arr[i] * viy_arr[i]);
+    }
+  }
+  const float inv_max_speed_permille = 1000.0f / max_speed;
+
   // Table rows are ordered by priority; pick the first feasible row.
   for (size_t r = 0; r < table_size; ++r) {
     const RockerPosition& row = table[r];
     bool feasible = true;
     float speed[config::kNumDriveMotors] = {};
-    float heading[config::kNumDriveMotors] = {};
+    float rel_steer[config::kNumDriveMotors] = {};
 
     for (uint8_t i = 0; i < config::kNumDriveMotors && feasible; ++i) {
       const WheelGeometry& w = geo.wheels[i];
-      const float vix = vx - wz * w.y;
-      const float viy = wz * w.x;
       const float rocker =
           static_cast<float>(RockerDegForGroup(row, w.rocker_group)) * kTenthsToDeg;
 
       if (w.steerable) {
-        heading[i] = atan2f(viy, vix) * 180.0f / (float)M_PI;
-        speed[i] = sqrtf(vix * vix + viy * viy);
-        if (!WheelWithinLimits(heading[i], rocker, config::kMinSteering,
+        speed[i] = base_speed[i];
+        rel_steer[i] = base_heading[i] - rocker;
+        if (!WheelWithinLimits(rel_steer[i], config::kMinSteering,
                                config::kMaxSteering)) {
           feasible = false;
         }
       } else {
         // Non-steerable wheels project onto the fixed bogie heading.
-        const float rad = rocker * (float)M_PI / 180.0f;
-        heading[i] = rocker;
-        speed[i] = vix * cosf(rad) + viy * sinf(rad);
+        const float rad = rocker * kDegToRad;
+        rel_steer[i] = 0.0f;
+        speed[i] = vix_arr[i] * cosf(rad) + viy_arr[i] * sinf(rad);
       }
     }
     if (!feasible) {
@@ -100,7 +115,7 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
     }
 
     for (uint8_t i = 0; i < config::kNumDriveMotors; ++i) {
-      float permille = speed[i] / max_speed * 1000.0f;
+      float permille = speed[i] * inv_max_speed_permille;
       if (permille > 1000.0f) {
         permille = 1000.0f;
       }
@@ -109,10 +124,10 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
       }
       out->wheel_velocity[i] = static_cast<int16_t>(permille >= 0 ? permille + 0.5f
                                                                   : permille - 0.5f);
-      float rel = heading[i] - static_cast<float>(RockerDegForGroup(row, geo.wheels[i].rocker_group)) * kTenthsToDeg;
+      const float rel_tenths = rel_steer[i] * kDegToTenths;
       out->wheel_steering[i] =
-          static_cast<int16_t>(rel * kDegToTenths >= 0 ? rel * kDegToTenths + 0.5f
-                                                      : rel * kDegToTenths - 0.5f);
+          static_cast<int16_t>(rel_tenths >= 0 ? rel_tenths + 0.5f
+                                               : rel_tenths - 0.5f);
     }
     out->rocker_angle[0] = row.servo_angle[0];
     out->rocker_angle[1] = row.servo_angle[1];
@@ -146,37 +161,45 @@ SolveStatus SolveInverseWithGeometry(const int16_t* wheel_velocity,
     return SolveStatus::kNoSolution;
   }
 
-  float scc = 0.0f, scp = 0.0f, spp = 0.0f, scu = 0.0f, spu = 0.0f;
+  // Accumulate normal equations in FP64 to avoid catastrophic cancellation on ill-conditioned steers.
+  double scc = 0.0, scp = 0.0, spp = 0.0, scu = 0.0, spu = 0.0;
+  constexpr double kTenthsDegToRad = 0.1 * M_PI / 180.0;
   for (uint8_t i = 0; i < config::kNumDriveMotors; ++i) {
     const WheelGeometry& w = geo.wheels[i];
-    const float theta =
-        static_cast<float>(wheel_steering[i]) * kTenthsToDeg * (float)M_PI / 180.0f;
-    const float c = cosf(theta);
-    const float p = -w.y * c + w.x * sinf(theta);
-    const float u = static_cast<float>(wheel_velocity[i]);
+    const double theta = static_cast<double>(wheel_steering[i]) * kTenthsDegToRad;
+    const double c = cos(theta);
+    const double p = -static_cast<double>(w.y) * c + static_cast<double>(w.x) * sin(theta);
+    const double u = static_cast<double>(wheel_velocity[i]);
     scc += c * c;
     scp += c * p;
     spp += p * p;
     scu += c * u;
     spu += p * u;
   }
-  const float det = scc * spp - scp * scp;
-  if (fabsf(det) < 1e-6f) {
+  const double det = scc * spp - scp * scp;
+  if (fabs(det) < 1e-9) {
     return SolveStatus::kNoSolution;
   }
-  const float vx = (scu * spp - spu * scp) / det;
-  const float w = (scc * spu - scp * scu) / det;
+  const double inv_det = 1.0 / det;
+  const double vx = (scu * spp - spu * scp) * inv_det;
+  const double w = (scc * spu - scp * scu) * inv_det;
 
-  const float max_speed = config::kMaxLinearMmPerSec * kMmToM;
-  if (max_speed <= 0.0f) {
+  const double max_speed = static_cast<double>(config::kMaxLinearMmPerSec) * 0.001;
+  if (max_speed <= 0.0) {
     return SolveStatus::kNoSolution;
   }
-  // Convert per-mille wheel_velocity back to mm/s and rad/s.
-  const float to_mm_per_sec = config::kMaxLinearMmPerSec / 1000.0f;
-  const float to_m_per_sec = max_speed * 0.001f;
-  out->vx = static_cast<int16_t>(lroundf(vx * to_mm_per_sec));
+  auto clamp_i16 = [](double val) -> int16_t {
+    const long r = lround(val);
+    if (r > 32767L) return 32767;
+    if (r < -32768L) return -32768;
+    return static_cast<int16_t>(r);
+  };
+  // Convert per-mille wheel_velocity back to mm/s and tenths of deg/s.
+  const double to_mm_per_sec = static_cast<double>(config::kMaxLinearMmPerSec) * 0.001;
+  const double to_m_per_sec = max_speed * 0.001;
+  out->vx = clamp_i16(vx * to_mm_per_sec);
   out->vy = 0;
-  out->wz = static_cast<int16_t>(lroundf((w * to_m_per_sec) * (1800.0f / (float)M_PI)));
+  out->wz = clamp_i16((w * to_m_per_sec) * (1800.0 / M_PI));
   return SolveStatus::kOk;
 }
 
