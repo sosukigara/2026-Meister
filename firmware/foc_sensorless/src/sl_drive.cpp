@@ -262,6 +262,10 @@ bool SlDrive::runStep2CharacteriseMotor(float voltage_v) {
     return false;
   }
   stop();
+  if (board_.undervoltageStart()) {
+    Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
+    return false;
+  }
   if (!ensureCurrentSenseAligned()) return false;
 
   const float v = sl_ctrl::clampValue(voltage_v, sl_cfg::kCharVoltageMinV, sl_cfg::kCharVoltageMaxV);
@@ -316,6 +320,10 @@ bool SlDrive::runStep3NoLoadMotorRps(float motor_rps) {
     Serial.println(F("#ERR fault latched; send S to clear"));
     return false;
   }
+  if (!motor_.enabled && board_.undervoltageStart()) {
+    Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
+    return false;
+  }
   if (!ensureCurrentSenseAligned()) return false;
   const float clamped = sl_ctrl::clampValue(motor_rps, -sl_cfg::kMaxMotorRps, sl_cfg::kMaxMotorRps);
   outer_loop_enabled_ = false;
@@ -329,6 +337,10 @@ bool SlDrive::runStep3NoLoadMotorRps(float motor_rps) {
 bool SlDrive::runStep4WheelRps(float wheel_rps) {
   if (faulted()) {
     Serial.println(F("#ERR fault latched; send S to clear"));
+    return false;
+  }
+  if (!motor_.enabled && board_.undervoltageStart()) {
+    Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
     return false;
   }
   if (!ensureCurrentSenseAligned()) return false;
@@ -356,6 +368,8 @@ void SlDrive::stop() {
   motor_.current_limit = openloop_current_;
   resetObserver();
   sm_.reset();
+  last_out_ = sl_ctrl::StateOutput{};
+  last_peak_a_ = 0.0f;
   oc_active_ = false;
   hard_oc_active_ = false;
   vin_low_ = false;
@@ -365,6 +379,9 @@ void SlDrive::emergencyStop(const char* reason) {
   cmd_motor_rad_s_ = 0.0f;
   motor_.disable();
   sm_.latchExternalFault();
+  last_out_ = sl_ctrl::StateOutput{};
+  last_out_.state = sl_ctrl::DriveState::FAULT;
+  last_peak_a_ = 0.0f;
   Serial.print(F("#FAULT "));
   Serial.println(reason);
 }
@@ -511,7 +528,7 @@ bool SlDrive::setCurrentLimit(float amps) {
     return false;
   }
   user_current_limit_ = amps;
-  motor_.current_limit = amps;
+  if (last_out_.closed_loop) motor_.current_limit = amps;
   motor_.PID_velocity.limit = amps;
   Serial.print(F("#CUR_LIM "));
   Serial.println(amps, 2);
@@ -521,13 +538,13 @@ bool SlDrive::setCurrentLimit(float amps) {
 bool SlDrive::setVoltageLimit(float volts) {
   if (!std::isfinite(volts) || volts < sl_cfg::kVoltageLimitMinV ||
       volts > sl_cfg::kVoltageLimitMaxV) {
-    Serial.println(F("#ERR V must be 1.0-3.0 V"));
+    Serial.println(F("#ERR V must be 1.0-8.0 V (start with 2.0-3.0 V)"));
     return false;
   }
   user_voltage_limit_ = volts;
+  motor_.voltage_limit = volts;
   motor_.PID_current_q.limit = volts;
   motor_.PID_current_d.limit = volts;
-  if (last_out_.closed_loop) motor_.voltage_limit = volts;
   Serial.print(F("#VOLT_LIM "));
   Serial.println(volts, 2);
   return true;

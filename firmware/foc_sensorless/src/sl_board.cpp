@@ -17,6 +17,7 @@ SlBoard::SlBoard(int i2c_bus, int sda_pin, int scl_pin)
 
 void SlBoard::begin() {
   i2c_.begin(sda_pin_, scl_pin_, sl_cfg::kI2cClockHz);
+  i2c_.setTimeOut(5);  // Keep I2C NACK/bus-glitch stalls short relative to FOC loop
   as5600_ok_ = setAs5600FastMode();
   if (as5600_ok_) {
     uint16_t raw = 0;
