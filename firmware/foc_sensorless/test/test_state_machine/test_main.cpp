@@ -105,8 +105,8 @@ void test_plan_b_slew_rate_and_outer_pi_trim() {
   TEST_ASSERT_EQUAL(DriveState::OPENLOOP_GUIDED, out.state);
   TEST_ASSERT_FALSE(out.closed_loop);
   TEST_ASSERT_TRUE(out.outer_trim_rad_s > 0.0f);
-  // Slew rate limits first 20ms step to 25 rad/s^2 * 0.02 s = 0.5 rad/s.
-  TEST_ASSERT_FLOAT_WITHIN(0.05f, 0.5f, out.motor_target_rad_s);
+  // Slew rate limits first 20ms step to kStartupAccelRadS2 * 0.02 s.
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, sl_cfg::kStartupAccelRadS2 * 0.02f, out.motor_target_rad_s);
 }
 
 int main() {

@@ -106,11 +106,12 @@ constexpr float kMaxMotorRps = 8.0f;  // Conservative bench ceiling (8 rps motor
 constexpr float kMaxWheelRps = kMaxMotorRps / kGearRatio;
 
 // Startup & observer handoff state machine thresholds (motor-shaft rad/s).
-constexpr uint32_t kAlignLockMs = 150;
-constexpr float kStartupAccelRadS2 = 25.0f;       // Smooth open-loop ramp to avoid pole slip
+// 100 ms lock + ~275 ms ramp to 22 rad/s + 80 ms hold -> ~0.45 s total startup handoff.
+constexpr uint32_t kAlignLockMs = 100;
+constexpr float kStartupAccelRadS2 = 80.0f;       // Fast, slip-free kick to handoff speed
 constexpr float kHandoffMotorRadS = 22.0f;        // ~3.5 rps motor (~2.3 V BEMF on 90KV)
 constexpr float kHandoffObsStableRadS = 16.0f;    // Observer must track above this before handoff
-constexpr uint32_t kHandoffHoldMs = 150;          // Continuous tracking required before handoff
+constexpr uint32_t kHandoffHoldMs = 80;           // Continuous tracking required before handoff
 constexpr uint32_t kStartupTimeoutMs = 3500;      // Abort startup if observer never locks
 constexpr uint32_t kHandoffGraceMs = 200;         // Ignore 1-tick LPF_velocity zero right after handoff
 constexpr float kClosedLoopMinRadS = 10.0f;       // Below this speed, fall back to open-loop ramp

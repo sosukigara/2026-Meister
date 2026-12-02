@@ -267,6 +267,8 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
       static_cast<uint32_t>(in.now_ms - state_enter_ms_) >= sl_cfg::kHandoffGraceMs;
   if (std::fabs(cmd) < sl_cfg::kClosedLoopMinRadS ||
       (grace_expired && !sameSign(in.observer_rad_s, cmd))) {
+    // Seed ramp velocity from current observer speed so forward<->reverse deceleration is continuous.
+    ramp_vel_rad_s_ = in.observer_rad_s;
     enterState(DriveState::OPENLOOP_RAMP, in.now_ms, out);
     out.state = state_;
     out.motor_enabled = true;

@@ -31,3 +31,10 @@ Wheels off the ground, 12 V current-limited bench supply, serial monitor at `115
 2. **Step 2 — R/L measurement (`2` or `2 0.25`)**: Runs `motor.characteriseMotor(0.25f)` (clamped 0.10–0.40 V so LA8308 stays below ±3.3 A), converts SimpleFOC's line-to-line `R_ll` to phase-to-neutral `R_ph = R_ll / 2` for `MXLEMMINGObserverSensor`, and checks against LA8308 KV90 defaults (`R_ph = 0.110 Ω`, `L_ph = 0.0631 mH`).
 3. **Step 3 — No-load sensorless startup (`3 4.0`)**: Spins the motor at 4.0 motor rps with outer AS5600 loop OFF. Watch `#STATE ALIGN_LOCK -> OPENLOOP_RAMP -> CLOSEDLOOP_OBS` and CSV `obs_m_rps`, `iq`, `id`. Stop with `S`.
 4. **Step 4 — AS5600 outer loop & odometry (`4 0.25`)**: Commands 0.25 wheel rps (5.0 motor rps through 1/20 gear). Verifies `wheel_rad` / `wheel_rps` telemetry, outer PI `trim`, and stall `#RESYNC`.
+
+## Pass / Fail Evaluation Criteria (Wheels Off Ground, 1 Wheel)
+
+1. **Pre-spin baseline**: Zero-offset within `0 ± 0.05 A` (Step 1); Step 2 `R_ph` in `0.08–0.18 Ω` (`R_ll 0.16–0.36 Ω`) and `L_ph` in `40–100 µH`.
+2. **Startup handoff**: Smooth spin-up within **0.3–0.5 s** (`ALIGN_LOCK -> OPENLOOP_RAMP -> CLOSEDLOOP_OBS`) with no kickback, cogging, or sustained current saturation.
+3. **Steady no-load FOC check (key criterion)**: At 30–60 wheel RPM (0.5–1.0 wheel rps / 10–20 motor rps), no-load current stays **0.3–0.8 A** (< 1 A, low `|id|`) and `obs_m_rps / 20.0` matches AS5600 `wheel_rps` within a few percent (if sign is inverted by gear stage, press `F`).
+4. **Load, reversal & min-speed**: Light hand load increases `iq` smoothly without stalling; forward <-> reverse crosses gear backlash cleanly; record lowest stable wheel RPM for upper-layer velocity clamping.
