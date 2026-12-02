@@ -48,6 +48,25 @@ export function createMapView({
     bg: token('--bg') || '#0d0e12',
   };
 
+  // Precomputed 256-entry packed ABGR LUT (little-endian) for zero-float map retheming.
+  const rethemeLut = new Uint32Array(256);
+  for (let g = 0; g < 256; g += 1) {
+    let r;
+    let gr;
+    let b;
+    if (g >= 198 && g <= 212) {
+      r = 17;
+      gr = 19;
+      b = 24;
+    } else {
+      const t = g / 255;
+      r = Math.round(220 + (37 - 220) * t);
+      gr = Math.round(227 + (42 - 227) * t);
+      b = Math.round(238 + (52 - 238) * t);
+    }
+    rethemeLut[g] = (255 << 24) | (b << 16) | (gr << 8) | r;
+  }
+
   // Remap ROS grayscale OccupancyGrid (unknown=205, free=255, wall=0) to dark workbench tones
   // once per ETag update so runtime canvas draws stay zero-overhead.
   function rethemeMapImage(source) {
@@ -60,20 +79,9 @@ export function createMapView({
     const octx = off.getContext('2d', { willReadFrequently: true });
     octx.drawImage(source, 0, 0);
     const imgData = octx.getImageData(0, 0, w, h);
-    const d = imgData.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const g = d[i];
-      if (g >= 198 && g <= 212) {
-        d[i] = 17;
-        d[i + 1] = 19;
-        d[i + 2] = 24;
-      } else {
-        const t = g / 255;
-        d[i] = Math.round(220 + (37 - 220) * t);
-        d[i + 1] = Math.round(227 + (42 - 227) * t);
-        d[i + 2] = Math.round(238 + (52 - 238) * t);
-      }
-      d[i + 3] = 255;
+    const pixels = new Uint32Array(imgData.data.buffer);
+    for (let i = 0; i < pixels.length; i += 1) {
+      pixels[i] = rethemeLut[pixels[i] & 0xff];
     }
     octx.putImageData(imgData, 0, 0);
     return off;

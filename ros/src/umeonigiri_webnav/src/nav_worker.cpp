@@ -16,6 +16,7 @@ using NavigateToPose = nav2_msgs::action::NavigateToPose;
 using NavigateThroughPoses = nav2_msgs::action::NavigateThroughPoses;
 
 constexpr auto kNavigationWait = std::chrono::seconds(2);
+constexpr auto kNavigationPoll = std::chrono::milliseconds(150);
 constexpr auto kActionServerWait = std::chrono::milliseconds(200);
 constexpr auto kResultPoll = std::chrono::milliseconds(10);
 // Bound waits so an unresponsive server cannot hang Stop().
@@ -110,9 +111,13 @@ void NavWorker::WaitUntilNav2Active() {
   // map->odom is provided by slam_toolbox; wait only for bt_navigator (no AMCL at startup).
   auto client =
       node_->create_client<lifecycle_msgs::srv::GetState>("bt_navigator/get_state");
+  bool logged_wait = false;
   while (rclcpp::ok() && !stop_requested_.load()) {
-    if (!client->wait_for_service(std::chrono::seconds(1))) {
-      RCLCPP_INFO(node_->get_logger(), "bt_navigator/get_state を待っています...");
+    if (!client->wait_for_service(std::chrono::milliseconds(200))) {
+      if (!logged_wait) {
+        RCLCPP_INFO(node_->get_logger(), "bt_navigator/get_state を待っています...");
+        logged_wait = true;
+      }
       continue;
     }
     auto request = std::make_shared<lifecycle_msgs::srv::GetState::Request>();
@@ -123,7 +128,7 @@ void NavWorker::WaitUntilNav2Active() {
       RCLCPP_INFO(node_->get_logger(), "Nav2 が起動しました");
       return;
     }
-    WaitFor(kNavigationWait);
+    WaitFor(kNavigationPoll);
   }
 }
 

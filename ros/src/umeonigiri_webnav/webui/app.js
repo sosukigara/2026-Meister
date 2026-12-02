@@ -420,7 +420,11 @@ function refreshActions() {
 async function loadMap(force = false) {
   if (document.hidden || mapBusy) return;
   const now = Date.now();
-  const minInterval = mode.currentMode() === 'mapping' ? 950 : 1900;
+  const minInterval = !mapView.hasMap()
+    ? 220
+    : mode.currentMode() === 'mapping'
+      ? 950
+      : 1900;
   if (!force && now - lastMapPollAt < minInterval) return;
   lastMapPollAt = now;
   mapBusy = true;
@@ -797,16 +801,27 @@ waypoints.render();
 log.info('コンソールを起動しました');
 refreshAll(true);
 
-// Low-overhead polling (ETag/304 skips unchanged map frames at 0 bytes).
-setInterval(() => loadMap(false), 2000);
+// Adaptive map polling: fast 250ms while waiting for initial SLAM map, then 1s/2s with ETag/304.
+(function scheduleMapPoll() {
+  const delay = !mapView.hasMap() ? 250 : mode.currentMode() === 'mapping' ? 1000 : 2000;
+  setTimeout(async () => {
+    await loadMap(false);
+    scheduleMapPoll();
+  }, delay);
+})();
 // 20 Hz pose/velocity polling paired with 60 fps interpolation keeps icon and HUD smooth.
 setInterval(pollPose, 50);
 setInterval(() => {
   if (!document.hidden) mode.poll();
 }, 3000);
-setInterval(() => {
-  if (!document.hidden) nav.poll();
-}, 400);
+// Adaptive nav status polling: 200ms during bringup/navigation, 750ms while idle.
+(function scheduleNavPoll() {
+  const delay = !navReady ? 200 : busy ? 250 : 750;
+  setTimeout(async () => {
+    if (!document.hidden) await nav.poll();
+    scheduleNavPoll();
+  }, delay);
+})();
 setInterval(() => {
   if (!document.hidden) vision.poll();
 }, 1500);
