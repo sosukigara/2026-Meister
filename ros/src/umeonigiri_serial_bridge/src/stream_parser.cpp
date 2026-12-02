@@ -53,8 +53,8 @@ void StreamFrameParser::Feed(const uint8_t* data, std::size_t len,
       head_ += frame_size;
       out->push_back(frame);
     } else {
-      // Advance past corrupt frame on checksum mismatch.
-      head_ += frame_size;
+      // Advance 1 byte to resync so valid frames embedded after a false header are not lost.
+      ++head_;
     }
   }
 

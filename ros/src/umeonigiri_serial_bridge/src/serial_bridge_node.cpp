@@ -74,7 +74,9 @@ class SerialBridgeNode final : public rclcpp::Node {
 
     OdometryConfig odom_cfg{};
     odom_cfg.wheelbase_m = params.kinematics.wheelbase_m;
+    odom_cfg.track_width_m = params.kinematics.track_width_m;
     odom_cfg.max_steering_deg = params.kinematics.max_steering_deg;
+    odom_cfg.four_wheel_steering = params.kinematics.use_4ws_ackermann;
     odom_cfg.cmd_timeout_s = params.cmd_timeout_s;
     odom_cfg.imu_yaw_fusion_gain = declare_parameter<double>("imu_yaw_fusion_gain", 0.85);
     odom_cfg.imu_use_differential_yaw =

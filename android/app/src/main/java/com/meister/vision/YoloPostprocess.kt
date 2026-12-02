@@ -74,13 +74,16 @@ object YoloPostprocess {
         val order = candidates.indices.sortedByDescending { candidates[it].det.score }
         val kept = mutableListOf<Detection>()
         val suppressed = BooleanArray(candidates.size)
-        for (i in order) {
+        for (ii in order.indices) {
+            val i = order[ii]
             if (suppressed[i]) continue
             kept.add(candidates[i].det)
             val a = candidates[i]
-            for (j in order) {
-                if (j == i || suppressed[j]) continue
+            for (jj in (ii + 1) until order.size) {
+                val j = order[jj]
+                if (suppressed[j]) continue
                 val b = candidates[j]
+                if (a.det.classId != b.det.classId) continue
                 if (iou(a.ix1, a.iy1, a.ix2, a.iy2, b.ix1, b.iy1, b.ix2, b.iy2) > iouThreshold) {
                     suppressed[j] = true
                 }

@@ -171,11 +171,12 @@ SolveStatus SolveInverseWithGeometry(const int16_t* wheel_velocity,
   if (max_speed <= 0.0f) {
     return SolveStatus::kNoSolution;
   }
-  // Convert per-mille wheel_velocity back to mm/s.
+  // Convert per-mille wheel_velocity back to mm/s and rad/s.
   const float to_mm_per_sec = config::kMaxLinearMmPerSec / 1000.0f;
-  out->vx = static_cast<int16_t>(vx * to_mm_per_sec);
+  const float to_m_per_sec = max_speed * 0.001f;
+  out->vx = static_cast<int16_t>(lroundf(vx * to_mm_per_sec));
   out->vy = 0;
-  out->wz = static_cast<int16_t>(w * 180.0f / (float)M_PI * 10.0f);
+  out->wz = static_cast<int16_t>(lroundf((w * to_m_per_sec) * (1800.0f / (float)M_PI)));
   return SolveStatus::kOk;
 }
 
