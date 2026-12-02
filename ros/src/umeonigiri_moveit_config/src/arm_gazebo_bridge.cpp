@@ -281,9 +281,9 @@ private:
 
   void publish_loop()
   {
-    std::array<double, 5> cmds{};
-    std::array<double, 5> positions{};
-    std::array<double, 5> velocities{};
+    std::array<double, kAllJoints.size()> cmds{};
+    std::array<double, kAllJoints.size()> positions{};
+    std::array<double, kAllJoints.size()> velocities{};
     {
       std::lock_guard<std::mutex> lk(mtx_);
       const auto & pos_src = gz_received_ ? gz_pos_ : cmd_pos_;
@@ -485,10 +485,11 @@ private:
     if (!converged) {
       RCLCPP_ERROR(
           this->get_logger(),
-          "Gazebo joints did not converge (j1=%+.4f, j2=%+.4f, j3=%+.4f rad); aborting.",
+          "Gazebo joints did not converge (j1=%+.4f, j2=%+.4f, j3=%+.4f, j4=%+.4f rad); aborting.",
           last_errs[0],
           last_errs[1],
-          last_errs[2]);
+          last_errs[2],
+          last_errs[3]);
       result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
       gh->abort(result);
       return;
@@ -510,8 +511,8 @@ private:
     }
     {
       std::lock_guard<std::mutex> clk(cmd_pub_mtx_);
-      publish_cmd_if_needed(3, target, true);
-      publish_cmd_if_needed(4, target, true);
+      publish_cmd_if_needed(kArmJoints.size(), target, true);
+      publish_cmd_if_needed(kArmJoints.size() + 1, target, true);
     }
 
     const double wait_end = now_sec() + gripper_settle_sec_;
@@ -638,9 +639,9 @@ private:
   double rate_hz_ = 100.0;
   double cmd_rate_hz_ = 50.0;
   double cmd_keepalive_sec_ = 0.5;
-  std::array<double, 5> last_pub_cmd_{};
-  std::array<std::chrono::steady_clock::time_point, 5> last_pub_wall_{};
-  std::array<bool, 5> cmd_pub_init_{false, false, false, false, false};
+  std::array<double, kAllJoints.size()> last_pub_cmd_{};
+  std::array<std::chrono::steady_clock::time_point, kAllJoints.size()> last_pub_wall_{};
+  std::array<bool, kAllJoints.size()> cmd_pub_init_{};
   std::vector<std::string> graspable_models_;
   double gripper_close_threshold_ = 0.015;
   double settle_timeout_sec_ = 1.5;
