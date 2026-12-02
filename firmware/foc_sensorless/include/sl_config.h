@@ -48,7 +48,7 @@ constexpr float kMaxBusCurrentDefaultA = 2.5f;
 constexpr float kMaxBusCurrentSixWheelA = 0.85f;
 constexpr float kMaxBusCurrentMinA = 0.5f;
 constexpr float kMaxBusCurrentMaxA = 3.0f;
-constexpr float kBusPowerMarginFactor = 1.25f;  // Accounts for inverter switching + copper loss
+constexpr float kBusPowerMarginFactor = 1.75f;  // 1.5x 3-phase amplitude-invariant Clarke/Park / ~0.86 inverter eta
 constexpr float kBusVoltageFloorV = 1.5f;       // Preserves full low-speed climbing torque below 1.5 V
 
 // Keep driver PWM ceiling at 11 V (centered at 5.5 V) so motor_.voltage_limit never clips

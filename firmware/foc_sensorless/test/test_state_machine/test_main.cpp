@@ -126,6 +126,13 @@ void test_plan_a_soft_fallback_on_load_speed_drop() {
   TEST_ASSERT_TRUE(out.soft_fallback_triggered);
   TEST_ASSERT_FALSE(out.closed_loop);
   TEST_ASSERT_FLOAT_WITHIN(0.05f, 0.50f * sl_cfg::kGearRatio, out.motor_target_rad_s);
+
+  // Sustained slow obstacle climb (> kStartupTimeoutMs) with steady AS5600 motion must stay in I/f without ALIGN_LOCK stop.
+  for (int i = 0; i < 250; ++i) {
+    in.now_ms += 20;
+    out = sm.step(in);
+    TEST_ASSERT_EQUAL(DriveState::OPENLOOP_RAMP, out.state);
+  }
 }
 
 void test_plan_a_stall_resync_and_fault_latch() {
@@ -249,10 +256,10 @@ void test_power_cap_12v_6a_and_vin_foldback() {
   const float low_spd = sl_ctrl::computeEffectiveCurrentLimit(2.2f, 1.2f, 12.0f, sl_cfg::kMaxBusCurrentSixWheelA);
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 2.2f, low_spd);
 
-  // High speed (Vq = 5.5 V) on 6WD 0.85 A bus cap throttles phase current: 12*0.85 / (5.5*1.25) = 1.48 A.
+  // High speed (Vq = 5.5 V) on 6WD 0.85 A bus cap throttles phase current: 12*0.85 / (5.5*1.75) = 1.06 A.
   const float high_spd = sl_ctrl::computeEffectiveCurrentLimit(2.5f, 5.5f, 12.0f, sl_cfg::kMaxBusCurrentSixWheelA);
-  TEST_ASSERT_TRUE(high_spd < 1.55f);
-  TEST_ASSERT_TRUE(high_spd > 1.40f);
+  TEST_ASSERT_TRUE(high_spd < 1.12f);
+  TEST_ASSERT_TRUE(high_spd > 1.00f);
 
   // VIN sag to 9.5 V folds back current to 30% of normal limit.
   const float sag = sl_ctrl::computeEffectiveCurrentLimit(2.0f, 1.2f, 9.5f, sl_cfg::kMaxBusCurrentDefaultA);

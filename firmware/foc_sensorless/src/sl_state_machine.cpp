@@ -355,6 +355,13 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
         obs_stable_ = false;
       }
 
+      const bool climbing_progress = in.outer_loop_enabled && in.as5600_ok &&
+                                     sameSign(in.wheel_meas_rad_s, cmd) &&
+                                     std::fabs(in.wheel_meas_rad_s) >= 0.15f;
+      if (climbing_progress) {
+        state_enter_ms_ = in.now_ms;
+      }
+
       if (state_ == DriveState::OPENLOOP_RAMP &&
           static_cast<uint32_t>(in.now_ms - state_enter_ms_) >= sl_cfg::kStartupTimeoutMs) {
         if (++resync_count_ > sl_cfg::kMaxResyncAttempts) {
