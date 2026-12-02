@@ -540,7 +540,7 @@ void SlDrive::poll() {
           const float ff_q = sl_ctrl::clampValue(estimateBemfVolts(last_obs_vel_) * 0.85f, -ff_max, ff_max);
           motor_.feed_forward_voltage = {0.0f, ff_q};
           const float pid_q_lim = user_voltage_limit_ - fabsf(ff_q);
-          motor_.PID_current_q.limit = pid_q_lim > 1.0f ? pid_q_lim : 1.0f;
+          motor_.PID_current_q.limit = pid_q_lim > 0.25f ? pid_q_lim : 0.25f;
           motor_.PID_current_d.limit = user_voltage_limit_;
           motor_.shaft_velocity = last_obs_vel_;
         } else {
@@ -548,6 +548,9 @@ void SlDrive::poll() {
           motor_.PID_current_q.limit = user_voltage_limit_;
           motor_.PID_current_d.limit = user_voltage_limit_;
           if (was_enabled) {
+            // Refresh protected open_loop_timestamp with 0 velocity so a <0.5 s closed-loop interval cannot jump shaft_angle.
+            motor_.motion_cnt = sl_cfg::kMotionDownsample;
+            motor_.move(0.0f);
 #if USE_SENSORLESS_OBSERVER
             // Align open-loop +q stator field (theta_ol + pi/2) directly with rotor flux (theta_obs) for zero-shock fallback.
             motor_.shaft_angle =
@@ -568,7 +571,7 @@ void SlDrive::poll() {
           const float ff_q = sl_ctrl::clampValue(estimateBemfVolts(last_obs_vel_) * 0.85f, -ff_max, ff_max);
           motor_.feed_forward_voltage = {0.0f, ff_q};
           const float pid_q_lim = user_voltage_limit_ - fabsf(ff_q);
-          motor_.PID_current_q.limit = pid_q_lim > 1.0f ? pid_q_lim : 1.0f;
+          motor_.PID_current_q.limit = pid_q_lim > 0.25f ? pid_q_lim : 0.25f;
         }
       }
     }
