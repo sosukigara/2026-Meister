@@ -216,21 +216,24 @@ public:
 
   bool is_stationary(double window_sec = 0.08, double max_delta_rad = 0.005) const
   {
-    if (stamps_.size() < 2) {return true;}
+    if (stamps_.size() < 2) {return false;}
     const double latest_t = stamps_.back();
-    const Joint3 & latest_q = joints_.back();
+    if (latest_t - stamps_.front() < window_sec) {return false;}
+    Joint3 q_min = joints_.back();
+    Joint3 q_max = joints_.back();
     for (size_t i = stamps_.size() - 1; i > 0; --i) {
       const size_t idx = i - 1;
+      const Joint3 & q = joints_[idx];
+      for (int j = 0; j < 3; ++j) {
+        if (q[j] < q_min[j]) {q_min[j] = q[j];}
+        if (q[j] > q_max[j]) {q_max[j] = q[j];}
+        if (q_max[j] - q_min[j] > max_delta_rad) {return false;}
+      }
       if (latest_t - stamps_[idx] >= window_sec) {
-        const Joint3 & q_prev = joints_[idx];
-        double md = 0.0;
-        for (int j = 0; j < 3; ++j) {
-          md = std::max(md, std::abs(latest_q[j] - q_prev[j]));
-        }
-        return md <= max_delta_rad;
+        return true;
       }
     }
-    return true;
+    return false;
   }
 
 private:

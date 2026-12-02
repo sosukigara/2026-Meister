@@ -121,13 +121,23 @@ void YawTracker::Update(const RawImu& raw) {
       tilt_initialized_ = true;
     }
   } else {
-    float pred_roll = last_roll_ + (gx * config::kDegToRad) * dt;
-    float pred_pitch = last_pitch_ + (gy * config::kDegToRad) * dt;
+    // Full ZYX Euler-rate Jacobian prevents slope-turning roll/pitch coupling error.
+    const float sr_prev = std::sin(last_roll_);
+    const float cr_prev = std::cos(last_roll_);
+    const float cp_safe = std::max(std::cos(last_pitch_), config::kYawMinCosPitch);
+    const float tan_pitch = std::sin(last_pitch_) / cp_safe;
+    const float gx_r = gx * config::kDegToRad;
+    const float gy_r = gy * config::kDegToRad;
+    const float gz_r = gz * config::kDegToRad;
+    float pred_roll = last_roll_ + (gx_r + (gy_r * sr_prev + gz_r * cr_prev) * tan_pitch) * dt;
+    float pred_pitch = last_pitch_ + (gy_r * cr_prev - gz_r * sr_prev) * dt;
     if (accel_valid) {
       const float acc_roll = std::atan2(ay, az);
       const float acc_pitch = std::atan2(-ax, std::sqrt(ay * ay + az * az));
       const float a = config::kTiltComplementaryAlpha;
-      pred_roll = a * pred_roll + (1.0f - a) * acc_roll;
+      constexpr float kTwoPi = 6.28318530718f;
+      const float roll_err = std::remainder(acc_roll - pred_roll, kTwoPi);
+      pred_roll = std::remainder(pred_roll + (1.0f - a) * roll_err, kTwoPi);
       pred_pitch = a * pred_pitch + (1.0f - a) * acc_pitch;
     }
     last_roll_ = pred_roll;

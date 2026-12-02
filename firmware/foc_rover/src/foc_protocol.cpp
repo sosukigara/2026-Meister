@@ -106,18 +106,34 @@ inline void appendUint(char* out, size_t cap, size_t& pos, uint32_t v) {
   }
 }
 
+inline void appendUint64(char* out, size_t cap, size_t& pos, uint64_t v) {
+  char tmp[20];
+  int n = 0;
+  do {
+    tmp[n++] = static_cast<char>('0' + (v % 10u));
+    v /= 10u;
+  } while (v != 0u);
+  while (n > 0) {
+    appendChar(out, cap, pos, tmp[--n]);
+  }
+}
+
 inline void appendFixed(char* out, size_t cap, size_t& pos, float val,
                         uint32_t scale, uint8_t decimals) {
   if (!std::isfinite(val)) val = 0.0f;
   const bool neg = val < 0.0f;
-  const float scaled_f = (neg ? -val : val) * static_cast<float>(scale) + 0.5f;
-  const uint32_t scaled = static_cast<uint32_t>(scaled_f);
+  const double mag = static_cast<double>(neg ? -val : val);
+  constexpr double kMaxScaled = 9.0e15;
+  const double scaled_d = mag * static_cast<double>(scale) + 0.5;
+  const uint64_t scaled = (scaled_d >= kMaxScaled)
+                              ? static_cast<uint64_t>(kMaxScaled)
+                              : static_cast<uint64_t>(scaled_d);
   if (neg && scaled != 0u) {
     appendChar(out, cap, pos, '-');
   }
-  appendUint(out, cap, pos, scaled / scale);
+  appendUint64(out, cap, pos, scaled / static_cast<uint64_t>(scale));
   appendChar(out, cap, pos, '.');
-  uint32_t frac = scaled % scale;
+  uint32_t frac = static_cast<uint32_t>(scaled % static_cast<uint64_t>(scale));
   char fbuf[8];
   for (int i = static_cast<int>(decimals) - 1; i >= 0; --i) {
     fbuf[i] = static_cast<char>('0' + (frac % 10u));

@@ -136,6 +136,14 @@ Target TargetSelector::Select(const std::vector<Detection>& detections,
 
   target.valid = true;
   target.detection = det;
+  if (kept_lock) {
+    const float sx = filtered_cx - meas_cx;
+    const float sy = filtered_cy - meas_cy;
+    target.detection.x1 = std::clamp(det.x1 + sx, 0.0f, static_cast<float>(image_width));
+    target.detection.x2 = std::clamp(det.x2 + sx, 0.0f, static_cast<float>(image_width));
+    target.detection.y1 = std::clamp(det.y1 + sy, 0.0f, static_cast<float>(image_height));
+    target.detection.y2 = std::clamp(det.y2 + sy, 0.0f, static_cast<float>(image_height));
+  }
   target.offset_x = (filtered_cx - center_x) / center_x;
   target.offset_y = (filtered_cy - center_y) / center_y;
   target.locked = kept_lock;
