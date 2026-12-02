@@ -428,6 +428,10 @@ void SlDrive::poll() {
         motor_.PID_velocity.reset();
         motor_.PID_current_q.reset();
         motor_.PID_current_d.reset();
+        if (out.closed_loop) {
+          // LPF_velocity is already pre-charged during OPENLOOP_RAMP; align shaft_velocity for bumpless handoff.
+          motor_.shaft_velocity = last_obs_vel_;
+        }
         if (!motor_.enabled) motor_.enable();
       }
     }
@@ -456,7 +460,8 @@ void SlDrive::poll() {
   } else {
     const float raw_vel = observer_.getVelocity();
     if (std::isfinite(raw_vel)) {
-      last_obs_vel_ += 0.15f * (raw_vel - last_obs_vel_);
+      // Feed motor_.LPF_velocity during open-loop ramp so it is already warmed up at closed-loop handoff.
+      last_obs_vel_ = motor_.LPF_velocity(raw_vel);
     }
   }
 #endif
