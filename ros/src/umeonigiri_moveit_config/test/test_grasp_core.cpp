@@ -376,6 +376,26 @@ bool test_self_arm_bottom_mask_rejects_gripper_tips()
          !VisualLandmarkDetector::is_in_bottom_exclusion(180.0, 360, 0.22);
 }
 
+bool test_base_motion_compensation_and_backup_recovery()
+{
+  // Object detected 0.25 m ahead of arm base; rover brakes forward by 0.14 m.
+  const Vec3 det_xyz{0.25, 0.02, -0.008};
+  const BasePose2D pose_det{1.00, 0.50, 0.0};
+  const BasePose2D pose_stop{1.14, 0.50, 0.0};
+  const Vec3 comp = compensate_target_for_base_motion(det_xyz, pose_det, pose_stop, 0.26, 0.0);
+  if (std::abs(comp[0] - 0.11) > 1e-6 || std::abs(comp[1] - 0.02) > 1e-6) {
+    return false;
+  }
+  // comp_x = 0.11 m is inside workspace_min_r = 0.18 m -> must request backup to ~0.27 m.
+  const double backup = compute_backup_distance_m(comp, 0.18, 0.36, 0.25);
+  if (std::abs(backup - 0.16) > 1e-6) {
+    return false;
+  }
+  // If no overshoot occurred (r = 0.25 m >= 0.195 m), backup must be 0.
+  const double no_backup = compute_backup_distance_m(det_xyz, 0.18, 0.36, 0.25);
+  return no_backup == 0.0;
+}
+
 }  // namespace
 
 #ifdef STANDALONE_TEST
@@ -403,6 +423,8 @@ int main()
   run("test_hybrid_fusion_and_overhead_roi_lock", test_hybrid_fusion_and_overhead_roi_lock);
   run("test_self_arm_bottom_mask_rejects_gripper_tips",
     test_self_arm_bottom_mask_rejects_gripper_tips);
+  run("test_base_motion_compensation_and_backup_recovery",
+    test_base_motion_compensation_and_backup_recovery);
 
   const ArmGeometry geom;
   const GraspConfig cfg;
@@ -468,5 +490,8 @@ TEST(GraspCoreCpp, HybridFusionAndOverheadRoiLock) {
 }
 TEST(GraspCoreCpp, SelfArmBottomMaskRejectsGripperTips) {
   EXPECT_TRUE(test_self_arm_bottom_mask_rejects_gripper_tips());
+}
+TEST(GraspCoreCpp, BaseMotionCompensationAndBackupRecovery) {
+  EXPECT_TRUE(test_base_motion_compensation_and_backup_recovery());
 }
 #endif

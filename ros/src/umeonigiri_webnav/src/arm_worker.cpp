@@ -27,7 +27,9 @@ ArmWorker::ArmWorker(NavSink* nav_sink)
         {
           std::lock_guard<std::mutex> lock(mutex_);
           const std::string base = BaseStateOf(msg->data);
-          if (stop_on_detect_ && base == "PRE_GRASP" && last_base_state_ != "PRE_GRASP") {
+          const bool now_halting = (base == "STOPPING" || base == "PRE_GRASP");
+          const bool was_halting = (last_base_state_ == "STOPPING" || last_base_state_ == "PRE_GRASP");
+          if (stop_on_detect_ && now_halting && !was_halting) {
             should_cancel_nav = true;
           }
           last_base_state_ = base;
