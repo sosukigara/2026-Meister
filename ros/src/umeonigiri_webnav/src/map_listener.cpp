@@ -31,7 +31,9 @@ std::string NormalizeFrameId(const std::string& f) {
 }  // namespace
 
 double YawOf(const geometry_msgs::msg::Quaternion& q) {
-  return 2.0 * std::atan2(q.z, q.w);
+  const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
+  const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+  return std::atan2(siny_cosp, cosy_cosp);
 }
 
 PlanarTransform ComposePose(const PlanarTransform& map_odom,
