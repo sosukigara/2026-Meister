@@ -1,0 +1,153 @@
+#include <Arduino.h>
+
+#include <cstdlib>
+
+#include "sl_board.h"
+#include "sl_config.h"
+#include "sl_drive.h"
+#include "sl_guard.h"
+
+namespace {
+
+SlBoard board(sl_cfg::kActivePins.i2c_bus, sl_cfg::kActivePins.i2c_sda, sl_cfg::kActivePins.i2c_scl);
+SlDrive drive(board);
+SlGuard guard(sl_cfg::kSharedEnablePin);
+
+char rx_buf[64];
+size_t rx_len = 0;
+
+void printHelp() {
+  Serial.println(F("#HELP 1ch Sensorless FOC + 1/20 Wheel AS5600"));
+  Serial.println(F("#  1            : Step 1 - Current-sense zero-offset & 3-phase split probe"));
+  Serial.println(F("#  2 [V]        : Step 2 - characteriseMotor(V) R/L measurement (default 0.25V)"));
+  Serial.println(F("#  3 <m_rps>    : Step 3 - No-load motor spin test (outer AS5600 loop OFF)"));
+  Serial.println(F("#  4 <w_rps>    : Step 4 - Wheel velocity control (outer AS5600 PI + odom ON)"));
+  Serial.println(F("#  S            : STOP & clear latched fault"));
+  Serial.println(F("#  P <pp>       : Set pole pairs (20 or 21)"));
+  Serial.println(F("#  R <ohm>      : Set phase resistance [ohm]"));
+  Serial.println(F("#  H <mH>       : Set phase inductance [mH]"));
+  Serial.println(F("#  K <kv>       : Set KV rating [rpm/V]"));
+  Serial.println(F("#  L <A>        : Set current limit (0.5-2.5 A)"));
+  Serial.println(F("#  V <V>        : Set closed-loop voltage limit (1.0-3.0 V)"));
+  Serial.println(F("#  U <V>        : Set open-loop startup voltage (0.15-0.45 V)"));
+  Serial.println(F("#  E            : Read independent wheel AS5600 status & angle"));
+  Serial.println(F("#  ?            : Print help & parameters"));
+  Serial.println(F("#CSV t_s,state,cmd_m_rps,obs_m_rps,wheel_rad,wheel_rps,iq,id,vq,ipeak,trim"));
+}
+
+void handleLine(const char* line) {
+  while (*line == ' ' || *line == '\t') ++line;
+  if (*line == '\0') return;
+  const char cmd = (*line >= 'a' && *line <= 'z') ? static_cast<char>(*line - 'a' + 'A') : *line;
+  const char* arg = line + 1;
+  while (*arg == ' ' || *arg == '\t') ++arg;
+  const bool has_arg = (*arg != '\0');
+  const float val = has_arg ? strtof(arg, nullptr) : 0.0f;
+
+  switch (cmd) {
+    case 'S':
+      drive.stop();
+      drive.clearFault();
+      guard.disarm();
+      guard.clearTrip();
+      Serial.println(F("#STOPPED"));
+      break;
+    case '1':
+    case 'I':
+      guard.disarm();
+      drive.runStep1CurrentSenseCheck();
+      break;
+    case '2':
+      guard.disarm();
+      drive.runStep2CharacteriseMotor(has_arg ? val : sl_cfg::kCharVoltageDefaultV);
+      break;
+    case '3':
+      if (!has_arg) {
+        Serial.println(F("#ERR usage: 3 <motor_rps>"));
+      } else {
+        drive.runStep3NoLoadMotorRps(val);
+      }
+      break;
+    case '4':
+      if (!has_arg) {
+        Serial.println(F("#ERR usage: 4 <wheel_rps>"));
+      } else {
+        drive.runStep4WheelRps(val);
+      }
+      break;
+    case 'P':
+      if (has_arg) drive.setPolePairs(static_cast<int>(val));
+      break;
+    case 'R':
+      if (has_arg) drive.setResistance(val);
+      break;
+    case 'H':
+      if (has_arg) drive.setInductanceMilliHenry(val);
+      break;
+    case 'K':
+      if (has_arg) drive.setKvRating(val);
+      break;
+    case 'L':
+      if (has_arg) drive.setCurrentLimit(val);
+      break;
+    case 'V':
+      if (has_arg) drive.setVoltageLimit(val);
+      break;
+    case 'U':
+      if (has_arg) drive.setOpenLoopVoltage(val);
+      break;
+    case 'E':
+      board.updateWheelEncoder(millis());
+      drive.printEncoderStatus();
+      break;
+    case '?':
+      drive.printStatus();
+      printHelp();
+      break;
+    default:
+      Serial.print(F("#ERR unknown cmd: "));
+      Serial.println(cmd);
+      break;
+  }
+}
+
+void pollSerial() {
+  while (Serial.available() > 0) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == '\r' || c == '\n') {
+      if (rx_len > 0) {
+        rx_buf[rx_len] = '\0';
+        handleLine(rx_buf);
+        rx_len = 0;
+      }
+    } else if (rx_len + 1 < sizeof(rx_buf)) {
+      rx_buf[rx_len++] = c;
+    }
+  }
+}
+
+}  // namespace
+
+void setup() {
+  Serial.begin(sl_cfg::kSerialBaud);
+  guard.begin();
+  board.begin();
+  drive.begin();
+  printHelp();
+}
+
+void loop() {
+  pollSerial();
+  if (guard.tripped()) {
+    drive.emergencyStop("WATCHDOG_TRIP");
+    guard.disarm();
+  }
+  drive.poll();
+  if (drive.enabled()) {
+    guard.arm();
+    guard.feed();
+  } else {
+    guard.disarm();
+  }
+  drive.printTelemetryIfDue(millis());
+}

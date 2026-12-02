@@ -1,0 +1,567 @@
+#include "sl_drive.h"
+
+#include <cmath>
+
+SlDrive::SlDrive(SlBoard& board)
+    : board_(board),
+      driver_(sl_cfg::kActivePins.pwm_a, sl_cfg::kActivePins.pwm_b, sl_cfg::kActivePins.pwm_c,
+              sl_cfg::kActivePins.enable),
+      cs_(sl_cfg::kShuntOhms, sl_cfg::kCurrentSenseGain, sl_cfg::kActivePins.cs_a,
+          sl_cfg::kActivePins.cs_b),
+      motor_(sl_cfg::kDefaultPolePairs, sl_cfg::kDefaultPhaseResistanceOhms,
+             sl_cfg::kDefaultKvRating, sl_cfg::kDefaultPhaseInductanceH)
+#if USE_SENSORLESS_OBSERVER
+      ,
+      observer_(motor_)
+#endif
+{
+}
+
+void SlDrive::recomputeObserverFluxLinkage() {
+#if USE_SENSORLESS_OBSERVER
+  // MXLEMMINGObserverSensor computes flux_linkage only in its constructor; refresh on PP/KV edits.
+  if (motor_.pole_pairs > 0 && motor_.KV_rating > 0.0f) {
+    observer_.flux_linkage =
+        60.0f / (_SQRT3 * _PI * motor_.KV_rating * static_cast<float>(motor_.pole_pairs) * 2.0f);
+  }
+#endif
+}
+
+void SlDrive::applyGains() {
+  motor_.PID_current_q.P = sl_cfg::kPidCurrentP;
+  motor_.PID_current_q.I = sl_cfg::kPidCurrentI;
+  motor_.PID_current_q.output_ramp = sl_cfg::kPidCurrentRampVps;
+  motor_.PID_current_q.limit = user_voltage_limit_;
+  motor_.PID_current_d.P = sl_cfg::kPidCurrentP;
+  motor_.PID_current_d.I = sl_cfg::kPidCurrentI;
+  motor_.PID_current_d.output_ramp = sl_cfg::kPidCurrentRampVps;
+  motor_.PID_current_d.limit = user_voltage_limit_;
+  motor_.LPF_current_q.Tf = sl_cfg::kLpfCurrentTf;
+  motor_.LPF_current_d.Tf = sl_cfg::kLpfCurrentTf;
+  motor_.PID_velocity.P = sl_cfg::kPidVelP;
+  motor_.PID_velocity.I = sl_cfg::kPidVelI;
+  motor_.PID_velocity.D = 0.0f;
+  motor_.PID_velocity.output_ramp = sl_cfg::kPidVelRamp;
+  motor_.PID_velocity.limit = user_current_limit_;
+  motor_.LPF_velocity.Tf = sl_cfg::kLpfVelTf;
+}
+
+void SlDrive::begin() {
+  SimpleFOCDebug::enable(&Serial);
+
+  driver_.voltage_power_supply = sl_cfg::kSupplyVolts;
+  driver_.voltage_limit = sl_cfg::kVoltageLimitMaxV;
+  driver_.init();
+  motor_.linkDriver(&driver_);
+
+  cs_.linkDriver(&driver_);
+  cs_.init();
+  motor_.linkCurrentSense(&cs_);
+
+#if USE_SENSORLESS_OBSERVER
+  observer_.init();
+  // Link ONLY the flux observer; NEVER link the 1/20 wheel-side AS5600 to motor_.
+  motor_.linkSensor(&observer_);
+  recomputeObserverFluxLinkage();
+#endif
+
+  motor_.torque_controller = TorqueControlType::foc_current;
+  motor_.controller = MotionControlType::velocity_openloop;
+  motor_.foc_modulation = FOCModulationType::SpaceVectorPWM;
+  motor_.modulation_centered = 1;
+  motor_.motion_downsample = sl_cfg::kMotionDownsample;
+  motor_.current_limit = user_current_limit_;
+  motor_.voltage_limit = openloop_voltage_;
+  motor_.velocity_limit = sl_cfg::kMaxMotorRps * _2PI;
+  motor_.voltage_sensor_align = sl_cfg::kAlignVoltageV;
+  // Flux observer estimates electrical angle directly; pre-set zero/direction so initFOC skips sensor align.
+  motor_.zero_electric_angle = 0.0f;
+  motor_.sensor_direction = Direction::CW;
+
+  applyGains();
+  motor_.init();
+  motor_.disable();
+
+  if (!board_.undervoltageStart()) {
+    ensureCurrentSenseAligned();
+  } else {
+    Serial.println(F("#NOTE VIN < 10V at boot; CS alignment deferred until 12V is applied."));
+  }
+  printStatus();
+}
+
+bool SlDrive::ensureCurrentSenseAligned() {
+  if (cs_aligned_) return true;
+  if (board_.undervoltageStart()) {
+    Serial.print(F("#ERR VIN too low ("));
+    Serial.print(board_.vinVolts(), 2);
+    Serial.println(F(" V < 10.0 V)"));
+    return false;
+  }
+  motor_.voltage_sensor_align = sl_cfg::kAlignVoltageV;
+  motor_.zero_electric_angle = 0.0f;
+  motor_.sensor_direction = Direction::CW;
+  motor_.enable();
+  const int res = motor_.initFOC();
+  motor_.disable();
+  cs_aligned_ = (res != 0);
+  Serial.println(cs_aligned_ ? F("#CS_ALIGN OK") : F("#ERR CS_ALIGN FAILED (check shunt/wiring)"));
+  return cs_aligned_;
+}
+
+float SlDrive::readPhaseCurrentMax(PhaseCurrent_s& out_raw) {
+  out_raw = cs_.getPhaseCurrents();
+  const float ia = fabsf(out_raw.a);
+  const float ib = fabsf(out_raw.b);
+  const float ic = fabsf(out_raw.a + out_raw.b);
+  float m = ia > ib ? ia : ib;
+  return ic > m ? ic : m;
+}
+
+bool SlDrive::checkOverCurrent(uint32_t now_ms, float peak_a) {
+  if (peak_a >= sl_cfg::kHardOcTripAmps) {
+    if (!hard_oc_active_) {
+      hard_oc_active_ = true;
+      hard_oc_since_ms_ = now_ms;
+    } else if (static_cast<uint32_t>(now_ms - hard_oc_since_ms_) >= sl_cfg::kHardOcTripMs) {
+      emergencyStop("OC_HARD (>3.15A, near +/-3.3A INA240 clip)");
+      return false;
+    }
+  } else {
+    hard_oc_active_ = false;
+  }
+
+  if (peak_a >= sl_cfg::kOcTripAmps) {
+    if (!oc_active_) {
+      oc_active_ = true;
+      oc_since_ms_ = now_ms;
+    } else if (static_cast<uint32_t>(now_ms - oc_since_ms_) >= sl_cfg::kOcTripMs) {
+      emergencyStop("OC_TRIP (>2.95A / 50ms)");
+      return false;
+    }
+  } else {
+    oc_active_ = false;
+  }
+  return true;
+}
+
+bool SlDrive::checkVinRun(uint32_t now_ms) {
+  if (board_.undervoltageRun()) {
+    if (!vin_low_) {
+      vin_low_ = true;
+      vin_low_since_ms_ = now_ms;
+    } else if (static_cast<uint32_t>(now_ms - vin_low_since_ms_) >= sl_cfg::kUndervoltageRunMs) {
+      emergencyStop("VIN_LOW (<9.0V / 500ms)");
+      return false;
+    }
+  } else {
+    vin_low_ = false;
+  }
+  return true;
+}
+
+bool SlDrive::runStep1CurrentSenseCheck() {
+  if (faulted()) {
+    Serial.println(F("#ERR fault latched; send S to clear"));
+    return false;
+  }
+  if (board_.undervoltageStart()) {
+    Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
+    return false;
+  }
+  stop();
+  Serial.println(F("#STEP1 Current-sense zero-offset & 3-phase split probe"));
+
+  motor_.enable();
+  driver_.setPwm(0.0f, 0.0f, 0.0f);
+  delay(80);
+
+  float off_a = 0.0f, off_b = 0.0f;
+  for (int i = 0; i < 64; ++i) {
+    const PhaseCurrent_s c = cs_.getPhaseCurrents();
+    off_a += c.a;
+    off_b += c.b;
+    delay(1);
+  }
+  off_a /= 64.0f;
+  off_b /= 64.0f;
+  Serial.print(F("#STEP1 ZERO_OFFSET ia="));
+  Serial.print(off_a, 3);
+  Serial.print(F(" A ib="));
+  Serial.print(off_b, 3);
+  Serial.println(F(" A (expect near 0.00 A)"));
+
+  const char phase_names[3] = {'A', 'B', 'C'};
+  for (int ph = 0; ph < 3; ++ph) {
+    driver_.setPwm(ph == 0 ? sl_cfg::kProbeVoltageV : 0.0f,
+                   ph == 1 ? sl_cfg::kProbeVoltageV : 0.0f,
+                   ph == 2 ? sl_cfg::kProbeVoltageV : 0.0f);
+    delay(150);
+    float ia = 0.0f, ib = 0.0f;
+    for (int i = 0; i < 50; ++i) {
+      PhaseCurrent_s raw{};
+      const float peak = readPhaseCurrentMax(raw);
+      if (peak >= sl_cfg::kHardOcTripAmps) {
+        driver_.setPwm(0.0f, 0.0f, 0.0f);
+        emergencyStop("STEP1_OC (>3.15A)");
+        return false;
+      }
+      ia += raw.a;
+      ib += raw.b;
+      delay(2);
+    }
+    driver_.setPwm(0.0f, 0.0f, 0.0f);
+    delay(120);
+    ia /= 50.0f;
+    ib /= 50.0f;
+    const float ic = -(ia + ib);
+    Serial.print(F("#STEP1 DRIVE_"));
+    Serial.print(phase_names[ph]);
+    Serial.print(F(" @"));
+    Serial.print(sl_cfg::kProbeVoltageV, 2);
+    Serial.print(F("V ia="));
+    Serial.print(ia, 3);
+    Serial.print(F(" ib="));
+    Serial.print(ib, 3);
+    Serial.print(F(" ic_est="));
+    Serial.print(ic, 3);
+    Serial.print(F(" ratio(|ia/ib|)="));
+    Serial.println(fabsf(ib) > 0.02f ? fabsf(ia / ib) : 0.0f, 2);
+  }
+
+  motor_.disable();
+  Serial.println(F("#STEP1 DONE (driven phase should be ~2x each return phase, peak < 3.3A)"));
+  return true;
+}
+
+bool SlDrive::runStep2CharacteriseMotor(float voltage_v) {
+  if (faulted()) {
+    Serial.println(F("#ERR fault latched; send S to clear"));
+    return false;
+  }
+  stop();
+  if (!ensureCurrentSenseAligned()) return false;
+
+  const float v = sl_ctrl::clampValue(voltage_v, sl_cfg::kCharVoltageMinV, sl_cfg::kCharVoltageMaxV);
+  Serial.print(F("#STEP2 Running motor.characteriseMotor("));
+  Serial.print(v, 2);
+  Serial.println(F(" V) ... keep rotor stationary"));
+
+  motor_.voltage_limit = sl_cfg::kVoltageLimitMaxV;
+  motor_.enable();
+  const int rc = motor_.characteriseMotor(v);
+  motor_.disable();
+
+  if (rc != 0) {
+    Serial.print(F("#ERR STEP2 characteriseMotor failed, code="));
+    Serial.println(rc);
+    return false;
+  }
+
+  recomputeObserverFluxLinkage();
+  Serial.print(F("#STEP2 OK R="));
+  Serial.print(motor_.phase_resistance, 4);
+  Serial.print(F(" ohm L="));
+  Serial.print(motor_.phase_inductance * 1000.0f, 4);
+  Serial.print(F(" mH (Ld="));
+  Serial.print(motor_.axis_inductance.d * 1000.0f, 4);
+  Serial.print(F(" Lq="));
+  Serial.print(motor_.axis_inductance.q * 1000.0f, 4);
+  Serial.println(F(" mH)"));
+  return true;
+}
+
+bool SlDrive::runStep3NoLoadMotorRps(float motor_rps) {
+  if (faulted()) {
+    Serial.println(F("#ERR fault latched; send S to clear"));
+    return false;
+  }
+  if (!ensureCurrentSenseAligned()) return false;
+  const float clamped = sl_ctrl::clampValue(motor_rps, -sl_cfg::kMaxMotorRps, sl_cfg::kMaxMotorRps);
+  outer_loop_enabled_ = false;
+  cmd_motor_rad_s_ = clamped * _2PI;
+  Serial.print(F("#STEP3 cmd_motor="));
+  Serial.print(clamped, 2);
+  Serial.println(F(" rps (outer AS5600 loop OFF)"));
+  return true;
+}
+
+bool SlDrive::runStep4WheelRps(float wheel_rps) {
+  if (faulted()) {
+    Serial.println(F("#ERR fault latched; send S to clear"));
+    return false;
+  }
+  if (!ensureCurrentSenseAligned()) return false;
+  if (!board_.as5600Ok() && !board_.as5600Alive()) {
+    Serial.println(F("#ERR STEP4 AS5600 not responding on I2C"));
+    return false;
+  }
+  const float clamped_wheel =
+      sl_ctrl::clampValue(wheel_rps, -sl_cfg::kMaxWheelRps, sl_cfg::kMaxWheelRps);
+  outer_loop_enabled_ = true;
+  cmd_motor_rad_s_ = clamped_wheel * sl_cfg::kGearRatio * _2PI;
+  Serial.print(F("#STEP4 cmd_wheel="));
+  Serial.print(clamped_wheel, 3);
+  Serial.print(F(" rps (motor="));
+  Serial.print(clamped_wheel * sl_cfg::kGearRatio, 2);
+  Serial.println(F(" rps, outer AS5600 PI ON)"));
+  return true;
+}
+
+void SlDrive::stop() {
+  cmd_motor_rad_s_ = 0.0f;
+  outer_loop_enabled_ = false;
+  motor_.disable();
+  motor_.voltage_limit = openloop_voltage_;
+  sm_.reset();
+  oc_active_ = false;
+  hard_oc_active_ = false;
+  vin_low_ = false;
+}
+
+void SlDrive::emergencyStop(const char* reason) {
+  cmd_motor_rad_s_ = 0.0f;
+  motor_.disable();
+  sm_.latchExternalFault();
+  Serial.print(F("#FAULT "));
+  Serial.println(reason);
+}
+
+void SlDrive::clearFault() {
+  sm_.clearFault();
+  oc_active_ = false;
+  hard_oc_active_ = false;
+  vin_low_ = false;
+  Serial.println(F("#FAULT_CLEARED"));
+}
+
+void SlDrive::poll() {
+  const uint32_t now_ms = millis();
+
+  // Read wheel-side AS5600 and advance state machine at 50 Hz (keeps I2C out of fast FOC loop).
+  if (static_cast<uint32_t>(now_ms - last_outer_ms_) >= sl_cfg::kOuterLoopPeriodMs) {
+    last_outer_ms_ = now_ms;
+    board_.updateWheelEncoder(now_ms);
+
+    sl_ctrl::StateInput in;
+    in.now_ms = now_ms;
+    in.cmd_motor_rad_s = cmd_motor_rad_s_;
+    in.observer_rad_s = last_obs_vel_;
+    in.wheel_meas_rad_s = board_.wheelVelocityRadS();
+    in.outer_loop_enabled = outer_loop_enabled_;
+    in.as5600_ok = board_.as5600Ok();
+    in.use_observer = (USE_SENSORLESS_OBSERVER != 0);
+
+    const sl_ctrl::StateOutput out = sm_.step(in);
+    if (out.state_changed) {
+      Serial.print(F("#STATE "));
+      Serial.println(sl_ctrl::driveStateName(out.state));
+    }
+    if (out.resync_triggered) {
+      Serial.print(F("#RESYNC attempt="));
+      Serial.println(out.resync_count);
+    }
+    if (out.state == sl_ctrl::DriveState::FAULT && last_out_.state != sl_ctrl::DriveState::FAULT) {
+      motor_.disable();
+      Serial.print(F("#FAULT state_machine code="));
+      Serial.println(static_cast<int>(out.fault));
+    }
+
+    if (!out.motor_enabled) {
+      if (motor_.enabled) motor_.disable();
+    } else {
+      const MotionControlType want_ctrl =
+          out.closed_loop ? MotionControlType::velocity : MotionControlType::velocity_openloop;
+      if (motor_.controller != want_ctrl || !motor_.enabled) {
+        motor_.controller = want_ctrl;
+        motor_.current_limit = user_current_limit_;
+        motor_.PID_velocity.limit = user_current_limit_;
+        motor_.voltage_limit = out.closed_loop ? user_voltage_limit_ : openloop_voltage_;
+        motor_.PID_current_q.limit = user_voltage_limit_;
+        motor_.PID_current_d.limit = user_voltage_limit_;
+        motor_.PID_velocity.reset();
+        motor_.PID_current_q.reset();
+        motor_.PID_current_d.reset();
+        if (!motor_.enabled) motor_.enable();
+      }
+    }
+    last_out_ = out;
+  }
+
+  if (!motor_.enabled) return;
+
+  if (!checkVinRun(now_ms)) return;
+
+  last_peak_a_ = readPhaseCurrentMax(last_phase_c_);
+  if (!checkOverCurrent(now_ms, last_peak_a_)) return;
+
+  if (last_out_.closed_loop) {
+    motor_.loopFOC();
+    motor_.move(last_out_.motor_target_rad_s);
+#if USE_SENSORLESS_OBSERVER
+    last_obs_vel_ = motor_.shaft_velocity;
+#endif
+  } else {
+    motor_.move(last_out_.motor_target_rad_s);
+#if USE_SENSORLESS_OBSERVER
+    // Keep flux observer updated during open-loop ramp so it locks before closed-loop handoff.
+    observer_.update();
+    last_obs_vel_ = observer_.getVelocity();
+#endif
+  }
+}
+
+bool SlDrive::setPolePairs(int pp) {
+  if (pp < 1 || pp > 50) return false;
+  stop();
+  motor_.pole_pairs = pp;
+  recomputeObserverFluxLinkage();
+  Serial.print(F("#POLE_PAIRS "));
+  Serial.println(pp);
+  return true;
+}
+
+bool SlDrive::setResistance(float ohms) {
+  if (!std::isfinite(ohms) || ohms <= 0.01f || ohms > 20.0f) return false;
+  motor_.phase_resistance = ohms;
+  Serial.print(F("#R_OHM "));
+  Serial.println(ohms, 4);
+  return true;
+}
+
+bool SlDrive::setInductanceMilliHenry(float mh) {
+  if (!std::isfinite(mh) || mh <= 0.001f || mh > 100.0f) return false;
+  const float h = mh * 1e-3f;
+  motor_.phase_inductance = h;
+  motor_.axis_inductance = {h, h};
+  Serial.print(F("#L_MH "));
+  Serial.println(mh, 4);
+  return true;
+}
+
+bool SlDrive::setKvRating(float kv) {
+  if (!std::isfinite(kv) || kv < 5.0f || kv > 5000.0f) return false;
+  motor_.KV_rating = kv;
+  recomputeObserverFluxLinkage();
+  Serial.print(F("#KV "));
+  Serial.println(kv, 1);
+  return true;
+}
+
+bool SlDrive::setCurrentLimit(float amps) {
+  if (!std::isfinite(amps) || amps < sl_cfg::kCurrentLimitMinA ||
+      amps > sl_cfg::kCurrentLimitMaxA) {
+    Serial.println(F("#ERR L must be 0.5-2.5 A (below +/-3.3A INA240 clip)"));
+    return false;
+  }
+  user_current_limit_ = amps;
+  motor_.current_limit = amps;
+  motor_.PID_velocity.limit = amps;
+  Serial.print(F("#CUR_LIM "));
+  Serial.println(amps, 2);
+  return true;
+}
+
+bool SlDrive::setVoltageLimit(float volts) {
+  if (!std::isfinite(volts) || volts < sl_cfg::kVoltageLimitMinV ||
+      volts > sl_cfg::kVoltageLimitMaxV) {
+    Serial.println(F("#ERR V must be 1.0-3.0 V"));
+    return false;
+  }
+  user_voltage_limit_ = volts;
+  motor_.PID_current_q.limit = volts;
+  motor_.PID_current_d.limit = volts;
+  if (last_out_.closed_loop) motor_.voltage_limit = volts;
+  Serial.print(F("#VOLT_LIM "));
+  Serial.println(volts, 2);
+  return true;
+}
+
+bool SlDrive::setOpenLoopVoltage(float volts) {
+  if (!std::isfinite(volts) || volts < sl_cfg::kOpenLoopVoltageMinV ||
+      volts > sl_cfg::kOpenLoopVoltageMaxV) {
+    Serial.println(F("#ERR U must be 0.15-0.45 V"));
+    return false;
+  }
+  openloop_voltage_ = volts;
+  if (!last_out_.closed_loop) motor_.voltage_limit = volts;
+  Serial.print(F("#OL_VOLT "));
+  Serial.println(volts, 2);
+  return true;
+}
+
+void SlDrive::printStatus() {
+  Serial.print(F("#BOOT foc_sensorless v"));
+  Serial.print(sl_cfg::kFirmwareVersion);
+  Serial.print(F(" ch="));
+  Serial.print(sl_cfg::kActivePins.name);
+  Serial.print(F(" plan="));
+  Serial.print(USE_SENSORLESS_OBSERVER ? F("A_OBSERVER") : F("B_OPENLOOP"));
+  Serial.print(F(" vin="));
+  Serial.print(board_.vinVolts(), 2);
+  Serial.println(F("V"));
+
+  Serial.print(F("#PARAMS PP="));
+  Serial.print(motor_.pole_pairs);
+  Serial.print(F(" R="));
+  Serial.print(motor_.phase_resistance, 4);
+  Serial.print(F("ohm L="));
+  Serial.print(motor_.phase_inductance * 1000.0f, 4);
+  Serial.print(F("mH KV="));
+  Serial.print(motor_.KV_rating, 1);
+  Serial.print(F(" Ilim="));
+  Serial.print(user_current_limit_, 2);
+  Serial.print(F("A Vlim="));
+  Serial.print(user_voltage_limit_, 2);
+  Serial.print(F("V OLv="));
+  Serial.print(openloop_voltage_, 2);
+  Serial.println(F("V"));
+}
+
+void SlDrive::printEncoderStatus() {
+  const As5600Status st = board_.readMagnetStatus();
+  Serial.print(F("#AS5600 i2c="));
+  Serial.print(st.i2c_ok ? 1 : 0);
+  Serial.print(F(" MD="));
+  Serial.print(st.detected ? 1 : 0);
+  Serial.print(F(" ML="));
+  Serial.print(st.too_weak ? 1 : 0);
+  Serial.print(F(" MH="));
+  Serial.print(st.too_strong ? 1 : 0);
+  Serial.print(F(" raw="));
+  Serial.print(board_.rawCounts());
+  Serial.print(F(" wheel_rad="));
+  Serial.print(board_.wheelAngleRad(), 3);
+  Serial.print(F(" wheel_rps="));
+  Serial.println(board_.wheelVelocityRadS() / _2PI, 3);
+}
+
+void SlDrive::printTelemetryIfDue(uint32_t now_ms) {
+  if (!motor_.enabled) return;
+  if (static_cast<uint32_t>(now_ms - last_telem_ms_) < sl_cfg::kTelemetryPeriodMs) return;
+  if (Serial.availableForWrite() < 96) return;  // Never block loopFOC() on UART TX
+  last_telem_ms_ = now_ms;
+
+  // CSV: t_s,state,cmd_m_rps,obs_m_rps,wheel_rad,wheel_rps,iq,id,vq,ipeak,trim
+  Serial.print(static_cast<float>(now_ms) * 1e-3f, 2);
+  Serial.print(',');
+  Serial.print(sl_ctrl::driveStateName(last_out_.state));
+  Serial.print(',');
+  Serial.print(cmd_motor_rad_s_ / _2PI, 2);
+  Serial.print(',');
+  Serial.print(last_obs_vel_ / _2PI, 2);
+  Serial.print(',');
+  Serial.print(board_.wheelAngleRad(), 3);
+  Serial.print(',');
+  Serial.print(board_.wheelVelocityRadS() / _2PI, 3);
+  Serial.print(',');
+  Serial.print(motor_.current.q, 2);
+  Serial.print(',');
+  Serial.print(motor_.current.d, 2);
+  Serial.print(',');
+  Serial.print(motor_.voltage.q, 2);
+  Serial.print(',');
+  Serial.print(last_peak_a_, 2);
+  Serial.print(',');
+  Serial.println(last_out_.outer_trim_rad_s / _2PI, 2);
+}
