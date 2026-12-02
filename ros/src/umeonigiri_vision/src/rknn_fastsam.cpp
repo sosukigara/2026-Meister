@@ -180,26 +180,35 @@ bool RknnFastSam::SegmentBestMask(
       Dequant(proto[static_cast<size_t>(c) * plane + center_idx], proto_zp_, proto_scale_);
   }
 
-  cv::Mat proto_mask(proto_h_, proto_w_, CV_8UC1);
-  for (int y = 0; y < proto_h_; ++y) {
-    uint8_t * row = proto_mask.ptr<uint8_t>(y);
-    for (int x = 0; x < proto_w_; ++x) {
-      const size_t idx = static_cast<size_t>(y) * proto_w_ + static_cast<size_t>(x);
-      float acc = 0.0F;
-      for (int c = 0; c < proto_c_; ++c) {
-        acc += weights[static_cast<size_t>(c)] *
-          Dequant(proto[static_cast<size_t>(c) * plane + idx], proto_zp_, proto_scale_);
-      }
-      row[x] = Sigmoid(acc) >= 0.55F ? 255 : 0;
+  // Fold proto_scale_ and proto_zp_ outside the pixel loop and avoid 25,600 expf() calls.
+  // Sigmoid(acc) >= 0.55f <=> acc >= ln(0.55 / 0.45) = 0.2006707f.
+  constexpr float kLogitThresh = 0.2006707F;
+  float zp_bias = 0.0F;
+  std::vector<float> scaled_w(static_cast<size_t>(proto_c_), 0.0F);
+  for (int c = 0; c < proto_c_; ++c) {
+    scaled_w[static_cast<size_t>(c)] = weights[static_cast<size_t>(c)] * proto_scale_;
+    zp_bias -= scaled_w[static_cast<size_t>(c)] * static_cast<float>(proto_zp_);
+  }
+
+  cv::Mat proto_logits(proto_h_, proto_w_, CV_32FC1, cv::Scalar(zp_bias));
+  for (int c = 0; c < proto_c_; ++c) {
+    const float w_c = scaled_w[static_cast<size_t>(c)];
+    const int8_t * p_plane = proto + static_cast<size_t>(c) * plane;
+    float * dst = proto_logits.ptr<float>(0);
+    for (size_t idx = 0; idx < plane; ++idx) {
+      dst[idx] += w_c * static_cast<float>(p_plane[idx]);
     }
   }
 
   rknn_outputs_release(*ctx, static_cast<uint32_t>(n_output_), outputs.data());
 
+  // Bilinear upsample in float logit space before thresholding (eliminates 4px staircase error).
   cv::Mat full_in;
-  cv::resize(proto_mask, full_in, cv::Size(input_size_, input_size_), 0, 0, cv::INTER_NEAREST);
+  cv::resize(proto_logits, full_in, cv::Size(input_size_, input_size_), 0, 0, cv::INTER_LINEAR);
   const cv::Mat unpadded = full_in(cv::Rect(pad_x, pad_y, new_w, new_h));
-  cv::resize(unpadded, mask_out, image_bgr.size(), 0, 0, cv::INTER_NEAREST);
+  cv::Mat full_logits;
+  cv::resize(unpadded, full_logits, image_bgr.size(), 0, 0, cv::INTER_LINEAR);
+  cv::compare(full_logits, kLogitThresh, mask_out, cv::CMP_GE);
   return cv::countNonZero(mask_out) > 0;
 }
 

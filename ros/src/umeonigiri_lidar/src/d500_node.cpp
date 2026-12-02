@@ -405,21 +405,19 @@ private:
       return;
     }
 
-    double range_m = static_cast<double>(distance_mm) * 0.001;
-    if (filter_cfg_.tilt_compensation_enabled) {
-      const double beam_rad = (angle_deg + angle_offset_deg_) * kDegToRad;
-      const float proj = tilt.Project(static_cast<float>(range_m), beam_rad);
-      if (!std::isfinite(proj)) {
-        return;
-      }
-      range_m = static_cast<double>(proj);
-    }
-
     if (clockwise_) {
       angle_deg = 360.0 - angle_deg;
     }
 
     double final_deg = angle_deg + angle_offset_deg_;
+    double range_m = static_cast<double>(distance_mm) * 0.001;
+    if (filter_cfg_.tilt_compensation_enabled) {
+      const float proj = tilt.Project(static_cast<float>(range_m), final_deg * kDegToRad);
+      if (!std::isfinite(proj)) {
+        return;
+      }
+      range_m = static_cast<double>(proj);
+    }
     if (filter_cfg_.deskew_enabled) {
       const auto deskewed = umeonigiri_lidar::DeskewPointSE2(
         range_m, final_deg * kDegToRad, point_fraction, scan_time_s, vx, wz,
@@ -463,7 +461,10 @@ private:
 
     const double scan_time_s = currentScanTimeSec(speed);
     scan->scan_time = static_cast<float>(scan_time_s);
-    scan->time_increment = static_cast<float>(scan_time_s / static_cast<double>(bins_));
+    // When SE(2) deskewing aligns all rays to header.stamp, time_increment must be 0.0
+    // so downstream SLAM/AMCL does not double-compensate ray timestamps.
+    scan->time_increment =
+      filter_cfg_.deskew_enabled ? 0.0f : static_cast<float>(scan_time_s / static_cast<double>(bins_));
 
     scan->range_min = static_cast<float>(range_min_);
     scan->range_max = static_cast<float>(range_max_);

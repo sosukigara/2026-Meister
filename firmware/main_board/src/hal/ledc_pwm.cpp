@@ -14,7 +14,11 @@ uint16_t attached = 0;
 uint16_t failed = 0;
 
 #if ESP_ARDUINO_VERSION_MAJOR < 3
-int8_t sChannelOfPin[40];  // -1 = unattached
+int8_t sChannelOfPin[40] = {
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};  // -1 = unattached
 uint8_t sNextChannel = 0;
 #endif
 
