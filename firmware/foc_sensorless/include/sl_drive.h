@@ -78,6 +78,7 @@ class SlDrive {
  private:
   bool ensureCurrentSenseAligned();
   void applyGains();
+  void applyClosedLoopLimits();
   void recomputeObserverFluxLinkage();
   void resetObserver();
   void clearRuntimeOutputs();
@@ -105,6 +106,7 @@ class SlDrive {
   float openloop_current_ = sl_cfg::kOpenLoopCurrentDefaultA;
   float max_bus_current_a_ = sl_cfg::kMaxBusCurrentDefaultA;
   float active_current_limit_ = sl_cfg::kOpenLoopCurrentDefaultA;
+  float handoff_iq_ff_ = 0.0f;
   float last_bus_current_est_ = 0.0f;
   float last_phase_err_rad_ = 0.0f;
   bool phase_valid_ = false;

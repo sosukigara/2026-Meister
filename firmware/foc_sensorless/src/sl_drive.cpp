@@ -36,6 +36,8 @@ void SlDrive::clearRuntimeOutputs() {
   motor_.current = {0.0f, 0.0f};
   motor_.voltage = {0.0f, 0.0f};
   motor_.feed_forward_voltage = {0.0f, 0.0f};
+  motor_.feed_forward_current = {0.0f, 0.0f};
+  handoff_iq_ff_ = 0.0f;
   motor_.Ualpha = 0.0f;
   motor_.Ubeta = 0.0f;
   last_peak_a_ = 0.0f;
@@ -86,6 +88,22 @@ void SlDrive::applyGains() {
   motor_.LPF_velocity.Tf = sl_cfg::kLpfVelTf;
 }
 
+void SlDrive::applyClosedLoopLimits() {
+  const float ff_max = user_voltage_limit_ * 0.75f;
+  const float ff_q = sl_ctrl::clampValue(estimateBemfVolts(last_obs_vel_) * 0.85f, -ff_max, ff_max);
+  motor_.feed_forward_voltage = {0.0f, ff_q};
+  const float pid_q_lim = user_voltage_limit_ - fabsf(ff_q);
+  motor_.PID_current_q.limit = pid_q_lim > 0.25f ? pid_q_lim : 0.25f;
+  motor_.PID_current_d.limit = user_voltage_limit_;
+
+  const float cur_ff_cap = active_current_limit_ * sl_cfg::kHandoffCurrentFfMaxRatio;
+  handoff_iq_ff_ = sl_ctrl::clampValue(handoff_iq_ff_, -cur_ff_cap, cur_ff_cap);
+  motor_.feed_forward_current = {0.0f, handoff_iq_ff_};
+  const float pid_vel_lim = active_current_limit_ - fabsf(handoff_iq_ff_);
+  motor_.current_limit = active_current_limit_;
+  motor_.PID_velocity.limit = pid_vel_lim > 0.25f ? pid_vel_lim : 0.25f;
+}
+
 bool SlDrive::autoTuneCurrentController(float bw_hz_override) {
   const float loop_hz = measuredLoopFocHz();
   float bw_hz = sl_cfg::kCurrentBwDefaultHz;
@@ -107,8 +125,12 @@ bool SlDrive::autoTuneCurrentController(float bw_hz_override) {
   }
   motor_.PID_current_q.output_ramp = sl_cfg::kPidCurrentRampVps;
   motor_.PID_current_d.output_ramp = sl_cfg::kPidCurrentRampVps;
-  motor_.PID_current_q.limit = user_voltage_limit_;
-  motor_.PID_current_d.limit = user_voltage_limit_;
+  if (last_out_.closed_loop) {
+    applyClosedLoopLimits();
+  } else {
+    motor_.PID_current_q.limit = user_voltage_limit_;
+    motor_.PID_current_d.limit = user_voltage_limit_;
+  }
   Serial.print(F("#TUNE_CUR OK bw="));
   Serial.print(bw_hz, 1);
   Serial.print(F("Hz (loopFOC="));
@@ -162,10 +184,12 @@ void SlDrive::begin() {
   motor_.zero_electric_angle = 0.0f;
   motor_.sensor_direction = Direction::CW;
 
-  applyGains();
-  autoTuneCurrentController(sl_cfg::kCurrentBwDefaultHz);
+  // Call motor_.init() before gain tuning because BLDCMotor::init() overwrites controller limits
+  // via updateCurrentLimit()/updateVoltageLimit() and briefly enables the driver.
   motor_.init();
   motor_.disable();
+  applyGains();
+  autoTuneCurrentController(sl_cfg::kCurrentBwDefaultHz);
 
   if (!board_.undervoltageStart()) {
     ensureCurrentSenseAligned();
@@ -496,6 +520,9 @@ void SlDrive::poll() {
     if (out.soft_fallback_triggered) {
       Serial.println(F("#SOFT_FALLBACK -> I/f"));
     }
+    if (out.observer_lock_slow) {
+      Serial.println(F("#WARN observer not locked after 15s of I/f (check R/L/KV or loopFOC Hz)"));
+    }
     if (out.resync_triggered) {
       Serial.print(F("#RESYNC attempt="));
       Serial.println(out.resync_count);
@@ -533,17 +560,17 @@ void SlDrive::poll() {
         motor_.voltage_limit = user_voltage_limit_;
         motor_.PID_velocity.reset();
         if (out.closed_loop) {
-          // Reset 90-deg-rotated open-loop current integrators and preload BEMF feedforward for bumpless handoff.
+          // Reset 90-deg-rotated open-loop current integrators, preload q-axis torque current FF
+          // and BEMF voltage FF for a bumpless handoff without torque drop or chatter.
           motor_.PID_current_q.reset();
           motor_.PID_current_d.reset();
-          const float ff_max = user_voltage_limit_ * 0.75f;
-          const float ff_q = sl_ctrl::clampValue(estimateBemfVolts(last_obs_vel_) * 0.85f, -ff_max, ff_max);
-          motor_.feed_forward_voltage = {0.0f, ff_q};
-          const float pid_q_lim = user_voltage_limit_ - fabsf(ff_q);
-          motor_.PID_current_q.limit = pid_q_lim > 0.25f ? pid_q_lim : 0.25f;
-          motor_.PID_current_d.limit = user_voltage_limit_;
+          handoff_iq_ff_ = sl_ctrl::computeHandoffCurrentFf(
+              active_current_limit_, last_phase_err_rad_, cmd_motor_rad_s_, active_current_limit_);
+          applyClosedLoopLimits();
           motor_.shaft_velocity = last_obs_vel_;
         } else {
+          handoff_iq_ff_ = 0.0f;
+          motor_.feed_forward_current = {0.0f, 0.0f};
           motor_.feed_forward_voltage = {0.0f, 0.0f};
           motor_.PID_current_q.limit = user_voltage_limit_;
           motor_.PID_current_d.limit = user_voltage_limit_;
@@ -552,9 +579,13 @@ void SlDrive::poll() {
             motor_.motion_cnt = sl_cfg::kMotionDownsample;
             motor_.move(0.0f);
 #if USE_SENSORLESS_OBSERVER
-            // Align open-loop +q stator field (theta_ol + pi/2) directly with rotor flux (theta_obs) for zero-shock fallback.
+            // Lead open-loop +q stator field ahead of rotor flux (theta_obs + dir*35 deg) so heavy
+            // climbing load does not push the rotor backward during soft fallback.
+            const float dir = cmd_motor_rad_s_ >= 0.0f ? 1.0f : -1.0f;
             motor_.shaft_angle =
-                _normalizeAngle(observer_.electrical_angle - _PI_2) / static_cast<float>(motor_.pole_pairs);
+                _normalizeAngle(observer_.electrical_angle - _PI_2 +
+                                dir * sl_cfg::kFallbackLeadAngleRad) /
+                static_cast<float>(motor_.pole_pairs);
 #endif
           }
         }
@@ -564,14 +595,22 @@ void SlDrive::poll() {
         motor_.motion_cnt = sl_cfg::kMotionDownsample;
       } else {
         // Apply live 12 V 6 A constant-power cap, VIN foldback, and dynamic I/f boost every 50 Hz tick.
-        motor_.current_limit = active_current_limit_;
-        motor_.PID_velocity.limit = active_current_limit_;
         if (out.closed_loop) {
-          const float ff_max = user_voltage_limit_ * 0.75f;
-          const float ff_q = sl_ctrl::clampValue(estimateBemfVolts(last_obs_vel_) * 0.85f, -ff_max, ff_max);
-          motor_.feed_forward_voltage = {0.0f, ff_q};
-          const float pid_q_lim = user_voltage_limit_ - fabsf(ff_q);
-          motor_.PID_current_q.limit = pid_q_lim > 0.25f ? pid_q_lim : 0.25f;
+          if (handoff_iq_ff_ != 0.0f) {
+            const float decay_step =
+                active_current_limit_ * sl_cfg::kHandoffCurrentFfMaxRatio *
+                (static_cast<float>(sl_cfg::kOuterLoopPeriodMs) /
+                 static_cast<float>(sl_cfg::kHandoffCurrentFfDecayMs));
+            if (fabsf(handoff_iq_ff_) <= decay_step) {
+              handoff_iq_ff_ = 0.0f;
+            } else {
+              handoff_iq_ff_ += (handoff_iq_ff_ > 0.0f) ? -decay_step : decay_step;
+            }
+          }
+          applyClosedLoopLimits();
+        } else {
+          motor_.current_limit = active_current_limit_;
+          motor_.PID_velocity.limit = active_current_limit_;
         }
       }
     }
@@ -670,8 +709,12 @@ bool SlDrive::setVoltageLimit(float volts) {
   }
   user_voltage_limit_ = volts;
   motor_.voltage_limit = volts;
-  motor_.PID_current_q.limit = volts;
-  motor_.PID_current_d.limit = volts;
+  if (last_out_.closed_loop) {
+    applyClosedLoopLimits();
+  } else {
+    motor_.PID_current_q.limit = volts;
+    motor_.PID_current_d.limit = volts;
+  }
   Serial.print(F("#VOLT_LIM "));
   Serial.println(volts, 2);
   return true;

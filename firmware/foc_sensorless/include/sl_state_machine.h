@@ -48,6 +48,7 @@ struct StateOutput {
   bool state_changed = false;
   bool resync_triggered = false;
   bool soft_fallback_triggered = false;  // True on smooth CLOSEDLOOP -> I/f fallback without ALIGN_LOCK stop
+  bool observer_lock_slow = false;       // One-shot warning when climbing I/f exceeds kMaxClimbingOpenLoopMs
 };
 
 // Pure C++ state machine for hybrid I/f <-> sensorless observer control, outer AS5600 PI, and stall protection.
@@ -89,6 +90,10 @@ class DriveStateMachine {
   bool stall_active_ = false;
   uint32_t stall_since_ms_ = 0;
   uint8_t resync_count_ = 0;
+  int8_t last_cmd_sign_ = 0;
+  uint32_t reversal_until_ms_ = 0;
+  uint32_t openloop_total_enter_ms_ = 0;
+  bool slow_lock_warned_ = false;
 };
 
 const char* driveStateName(DriveState s);
@@ -98,6 +103,10 @@ float wrapAnglePi(float rad);
 // Enforces both the 12 V 6 A constant-power DC bus ceiling and VIN sag foldback.
 float computeEffectiveCurrentLimit(float requested_limit_a, float v_dq_mag_v, float vin_v,
                                    float max_bus_current_a);
+
+// Projects pre-handoff I/f current onto the rotor q-axis (I_ol * cos(phase_err)) for bumpless closed-loop entry.
+float computeHandoffCurrentFf(float openloop_current_a, float phase_err_rad, float cmd_motor_rad_s,
+                              float current_limit_a);
 
 }  // namespace sl_ctrl
 
