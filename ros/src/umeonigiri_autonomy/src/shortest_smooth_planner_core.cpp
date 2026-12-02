@@ -860,6 +860,8 @@ PlanResult PlanShortestSmoothPath(
     std::reverse(grid_path.begin(), grid_path.end());
 
     // Line-of-sight string pulling over compact jump-point path.
+    // Prefer safety_cost clearance first so paths stay shortest without grazing walls;
+    // fall back to obstacle_cost in narrow passages.
     if (grid_path.size() > 2) {
       std::vector<std::pair<int, int>> pruned;
       pruned.reserve(grid_path.size());
@@ -870,9 +872,19 @@ PlanResult PlanShortestSmoothPath(
         for (std::size_t cand = grid_path.size() - 1; cand > anchor + 1; --cand) {
           if (LineOfSightClear(grid, grid_path[anchor].first, grid_path[anchor].second,
                                grid_path[cand].first, grid_path[cand].second,
-                               cfg.obstacle_cost, cfg.allow_unknown)) {
+                               cfg.safety_cost, cfg.allow_unknown)) {
             furthest = cand;
             break;
+          }
+        }
+        if (furthest == anchor + 1) {
+          for (std::size_t cand = grid_path.size() - 1; cand > anchor + 1; --cand) {
+            if (LineOfSightClear(grid, grid_path[anchor].first, grid_path[anchor].second,
+                                 grid_path[cand].first, grid_path[cand].second,
+                                 cfg.obstacle_cost, cfg.allow_unknown)) {
+              furthest = cand;
+              break;
+            }
           }
         }
         pruned.push_back(grid_path[furthest]);
@@ -1138,11 +1150,11 @@ PlanResult PlanWithPathHysteresis(
     }
 
     if (best_d2 <= max_deviation_m * max_deviation_m && best_idx + 1 < prev_poses.size()) {
-      // Verify the entire remaining tail is still obstacle-free on the live costmap.
-      // Also trigger an early replan if newly mapped SLAM walls push interior cells near inscribed cost.
+      // Verify the entire remaining tail is still collision-free on the live costmap.
+      // Only invalidate on obstacle_cost (inscribed/lethal) so valid inflated-passage
+      // paths do not trigger 1 Hz replan oscillation.
       bool tail_clear = true;
       double rem_len = 0.0;
-      const uint8_t interior_warn_cost = static_cast<uint8_t>(std::min<int>(cfg.obstacle_cost, 210));
       const double inv_res = (grid.resolution > 0.0) ? (1.0 / grid.resolution) : 0.0;
       for (std::size_t i = best_idx; i < prev_poses.size(); ++i) {
         if (inv_res <= 0.0 || !grid.data) {
@@ -1158,11 +1170,6 @@ PlanResult PlanWithPathHysteresis(
         }
         const uint8_t c = CellCost(grid, mx, my);
         if (!IsTraversable(c, cfg.obstacle_cost, cfg.allow_unknown)) {
-          tail_clear = false;
-          break;
-        }
-        const bool is_interior = (i > best_idx + 5) && (i + 5 < prev_poses.size());
-        if (is_interior && c != kUnknownCost && c >= interior_warn_cost) {
           tail_clear = false;
           break;
         }
