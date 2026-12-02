@@ -921,6 +921,60 @@ inline double compute_base_reposition_m(
   return std::clamp(shift, -std::max(0.0, max_shift_m), std::max(0.0, max_shift_m));
 }
 
+struct BaseAlignmentManeuver
+{
+  double turn_rad = 0.0;   // In-place rotation [rad] (+CCW) to point chassis at target
+  double drive_m = 0.0;    // Forward (+m) / reverse (-m) shift after turning
+  bool needed = false;
+};
+
+// Computes a turn-then-drive chassis maneuver that places a detected target (in
+// virtual_arm_base_link) directly in front of the arm at (x_ideal, y = 0).
+inline BaseAlignmentManeuver compute_base_alignment_maneuver(
+  const Vec3 & target_arm_xyz,
+  double workspace_min_r,
+  double workspace_max_r,
+  double arm_mount_x = 0.26,
+  double arm_mount_y = 0.0,
+  double xy_tol_m = 0.045,
+  double max_turn_rad = 1.20,
+  double max_drive_m = 0.50) noexcept
+{
+  BaseAlignmentManeuver m{};
+  const double ideal_x = 0.5 * (workspace_min_r + workspace_max_r);
+  const double r_arm = std::hypot(target_arm_xyz[0], target_arm_xyz[1]);
+  const bool in_sweet_spot =
+    (r_arm >= workspace_min_r + 0.025) &&
+    (r_arm <= workspace_max_r - 0.025) &&
+    (std::abs(target_arm_xyz[1]) <= xy_tol_m) &&
+    (std::abs(target_arm_xyz[0] - ideal_x) <= xy_tol_m + 0.02);
+  if (in_sweet_spot) {
+    return m;
+  }
+
+  // Express target relative to chassis rotation center (base_footprint).
+  const double px = target_arm_xyz[0] + arm_mount_x;
+  const double py = target_arm_xyz[1] + arm_mount_y;
+  const double dist_from_center = std::hypot(px, py);
+  if (dist_from_center < 1e-4) {
+    return m;
+  }
+
+  const double heading_to_target = std::atan2(py, px);
+  const double ideal_center_dist = ideal_x + arm_mount_x;
+
+  // Only turn if lateral offset is meaningful so tiny noise doesn't cause unnecessary spin.
+  if (std::abs(target_arm_xyz[1]) > 0.030 || std::abs(heading_to_target) > 0.08) {
+    m.turn_rad = std::clamp(heading_to_target, -max_turn_rad, max_turn_rad);
+  }
+  const double raw_drive = dist_from_center - ideal_center_dist;
+  if (std::abs(raw_drive) > 0.020) {
+    m.drive_m = std::clamp(raw_drive, -max_drive_m, max_drive_m);
+  }
+  m.needed = (std::abs(m.turn_rad) > 0.03 || std::abs(m.drive_m) > 0.020);
+  return m;
+}
+
 }  // namespace umeonigiri_grasp
 
 #endif  // UMEONIGIRI_MOVEIT_CONFIG__GRASP_CORE_HPP_
