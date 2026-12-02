@@ -31,6 +31,8 @@ void ExactPathTrackerCore::SetConfig(const TrackerConfig& cfg) { cfg_ = cfg; }
 void ExactPathTrackerCore::Reset() {
   last_seg_idx_ = 0;
   rotating_to_start_ = false;
+  rotating_to_goal_ = false;
+  goal_yaw_ = 0.0;
   prev_vx_ = 0.0;
   prev_wz_ = 0.0;
   cmd_hist_head_ = 0;
@@ -80,8 +82,9 @@ Pose2D ExactPathTrackerCore::PredictPoseWithLag(
   return pred;
 }
 
-void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path) {
-  // Preserve start-rotation state when Nav2 1 Hz replans for the same goal.
+void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal_yaw) {
+  // Preserve rotation states when Nav2 periodically replans for the same goal.
+  const double prev_goal_yaw = goal_yaw_;
   const bool same_goal =
       !samples_.empty() && path.size() >= 2 &&
       std::hypot(path.back().x - samples_.back().x, path.back().y - samples_.back().y) < 0.08;
@@ -89,9 +92,11 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path) {
   last_seg_idx_ = 0;
   if (!same_goal) {
     rotating_to_start_ = false;
+    rotating_to_goal_ = false;
   }
   if (path.size() < 2) {
     rotating_to_start_ = false;
+    rotating_to_goal_ = false;
     return;
   }
 
@@ -128,6 +133,10 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path) {
   }
   for (std::size_t i = 0; i + 1 < n; ++i) {
     samples_[i].dyaw = WrapAngle(samples_[i + 1].yaw - samples_[i].yaw);
+  }
+  goal_yaw_ = std::isfinite(goal_yaw) ? WrapAngle(goal_yaw) : samples_.back().yaw;
+  if (same_goal && std::abs(WrapAngle(goal_yaw_ - prev_goal_yaw)) > 0.08) {
+    rotating_to_goal_ = false;
   }
 
   for (std::size_t i = 1; i + 1 < n; ++i) {
@@ -314,15 +323,60 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
 
   cmd.remaining_dist_m = rem_dist;
 
-  if (goal_d2 <= cfg_.goal_xy_tolerance * cfg_.goal_xy_tolerance &&
-      rem_dist <= cfg_.goal_xy_tolerance * 2.0) {
-    cmd.goal_reached = true;
-    cmd.vx = 0.0;
-    cmd.wz = 0.0;
-    prev_vx_ = 0.0;
-    prev_wz_ = 0.0;
-    cmd_hist_head_ = 0;
-    cmd_hist_count_ = 0;
+  const bool check_goal_yaw =
+      cfg_.goal_yaw_tolerance > 0.0 && cfg_.goal_yaw_tolerance < kPi &&
+      cfg_.min_turning_radius_m <= 1e-3;
+  const bool in_goal_xy =
+      goal_d2 <= cfg_.goal_xy_tolerance * cfg_.goal_xy_tolerance &&
+      rem_dist <= cfg_.goal_xy_tolerance * 2.0;
+
+  if (in_goal_xy || (check_goal_yaw && rotating_to_goal_)) {
+    if (!check_goal_yaw) {
+      cmd.goal_reached = true;
+      cmd.vx = 0.0;
+      cmd.wz = 0.0;
+      prev_vx_ = 0.0;
+      prev_wz_ = 0.0;
+      cmd_hist_head_ = 0;
+      cmd_hist_count_ = 0;
+      return cmd;
+    }
+
+    const double raw_goal_yaw_err = WrapAngle(goal_yaw_ - robot_pose.yaw);
+    cmd.heading_error_rad = raw_goal_yaw_err;
+    if (std::abs(raw_goal_yaw_err) <= cfg_.goal_yaw_tolerance) {
+      rotating_to_goal_ = false;
+      cmd.goal_reached = true;
+      cmd.vx = 0.0;
+      cmd.wz = 0.0;
+      prev_vx_ = 0.0;
+      prev_wz_ = 0.0;
+      cmd_hist_head_ = 0;
+      cmd_hist_count_ = 0;
+      return cmd;
+    }
+
+    rotating_to_goal_ = true;
+    cmd.rotating_to_goal = true;
+    const double lag = std::clamp(cfg_.actuator_lag_s, 0.0, 0.25);
+    const Pose2D pred_pose = PredictPoseWithLag(robot_pose, lag, meas_vx, meas_wz);
+    const double e_th_pred = WrapAngle(goal_yaw_ - pred_pose.yaw);
+    const double abs_e = std::abs(e_th_pred);
+    const double w_brake = std::sqrt(2.0 * (0.70 * cfg_.max_angular_accel) * abs_e);
+    double w_mag = std::min({cfg_.start_rotate_vel, 2.5 * abs_e, w_brake});
+    if (e_th_pred * raw_goal_yaw_err > 0.0 && abs_e > 0.5 * cfg_.goal_yaw_tolerance) {
+      w_mag = std::max(w_mag, std::min(0.18, cfg_.start_rotate_vel));
+    }
+    const double target_wz_goal = std::copysign(w_mag, e_th_pred);
+    const double max_dv_dn = cfg_.max_linear_decel * dt;
+    const double max_dw = cfg_.max_angular_accel * dt;
+    const double vx_cmd = std::clamp(0.0, prev_vx_ - max_dv_dn, prev_vx_ + cfg_.max_linear_accel * dt);
+    const double wz_cmd = std::clamp(target_wz_goal, prev_wz_ - max_dw, prev_wz_ + max_dw);
+    prev_vx_ = vx_cmd;
+    prev_wz_ = wz_cmd;
+    RecordCommand(dt, vx_cmd, wz_cmd);
+    cmd.vx = vx_cmd;
+    cmd.wz = wz_cmd;
     return cmd;
   }
 

@@ -150,6 +150,9 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
       ps.pose.orientation.w = std::cos(p.yaw * 0.5);
       path.poses.push_back(ps);
     }
+    if (!path.poses.empty()) {
+      path.poses.back().pose.orientation = goal.pose.orientation;
+    }
     return path;
   }
 
