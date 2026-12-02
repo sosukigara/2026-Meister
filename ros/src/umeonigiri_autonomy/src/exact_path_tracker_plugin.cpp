@@ -202,13 +202,19 @@ class ExactPathTracker : public nav2_core::Controller {
 
     constexpr double kSimDt = 0.05;
     const int steps = std::max(1, static_cast<int>(std::ceil(check_time / kSimDt)));
-    const double half_dyaw = 0.5 * wz * kSimDt;
+    const double dyaw = wz * kSimDt;
     const double ds = vx * kSimDt;
+    const double cos_d = std::cos(dyaw);
+    const double sin_d = std::sin(dyaw);
+    double cos_mid = std::cos(yaw + 0.5 * dyaw);
+    double sin_mid = std::sin(yaw + 0.5 * dyaw);
     for (int i = 1; i <= steps; ++i) {
-      const double mid_yaw = yaw + half_dyaw;
-      x += ds * std::cos(mid_yaw);
-      y += ds * std::sin(mid_yaw);
-      yaw += wz * kSimDt;
+      x += ds * cos_mid;
+      y += ds * sin_mid;
+      const double next_cos = cos_mid * cos_d - sin_mid * sin_d;
+      const double next_sin = sin_mid * cos_d + cos_mid * sin_d;
+      cos_mid = next_cos;
+      sin_mid = next_sin;
       const int mx = static_cast<int>(std::floor((x - origin_x) * inv_res));
       const int my = static_cast<int>(std::floor((y - origin_y) * inv_res));
       if (static_cast<unsigned>(mx) >= static_cast<unsigned>(size_x) ||

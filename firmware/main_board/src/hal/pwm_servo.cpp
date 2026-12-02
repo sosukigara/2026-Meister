@@ -36,11 +36,18 @@ bool PwmServoChannel::setAngleTenths(int16_t tenths) {
   if (tenths > rangeMaxTenths_) {
     tenths = rangeMaxTenths_;
   }
-  const int32_t span = static_cast<int32_t>(rangeMaxTenths_) - rangeMinTenths_;
-  const uint32_t us = minUs_ + static_cast<uint32_t>(tenths - rangeMinTenths_) *
-                                 (static_cast<uint32_t>(maxUs_) - minUs_) /
-                                 static_cast<uint32_t>(span);
-  ledc::write(pin_, PulseUsToDuty(us));
+  const uint64_t span = static_cast<uint64_t>(
+      static_cast<int32_t>(rangeMaxTenths_) - static_cast<int32_t>(rangeMinTenths_));
+  const uint64_t delta = static_cast<uint64_t>(
+      static_cast<int32_t>(tenths) - static_cast<int32_t>(rangeMinTenths_));
+  const uint64_t scale = (1ULL << config::kServoResolution) * config::kServoFreqHz;
+  const uint64_t num =
+      (static_cast<uint64_t>(minUs_) * span +
+       delta * static_cast<uint64_t>(maxUs_ - minUs_)) *
+      scale;
+  const uint64_t den = span * 1000000ULL;
+  const uint32_t duty = static_cast<uint32_t>((num + den / 2ULL) / den);
+  ledc::write(pin_, duty);
   return true;
 }
 
@@ -51,7 +58,9 @@ void PwmServoChannel::neutral() {
 }
 
 uint32_t PwmServoChannel::PulseUsToDuty(uint32_t us) {
-  return us * (1u << config::kServoResolution) * config::kServoFreqHz / 1000000u;
+  const uint64_t num =
+      static_cast<uint64_t>(us) * (1ULL << config::kServoResolution) * config::kServoFreqHz;
+  return static_cast<uint32_t>((num + 500000ULL) / 1000000ULL);
 }
 
 }  // namespace hal
