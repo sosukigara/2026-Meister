@@ -143,12 +143,20 @@ class ExactPathTracker : public nav2_core::Controller {
         plan_pose.pose.position.y,
         tf2::getYaw(plan_pose.pose.orientation)};
 
-    const TrackerCommand cmd = core_.ComputeVelocity(
+    TrackerCommand cmd = core_.ComputeVelocity(
         robot, dt, velocity.linear.x, velocity.angular.z);
 
-    if (cmd.vx > 0.02 && collision_check_time_s_ > 0.0 &&
-        IsForwardPathBlocked(pose, cmd.vx, cmd.wz, cmd.remaining_dist_m)) {
-      throw nav2_core::NoValidControl("ExactPathTracker detected imminent obstacle collision");
+    if (cmd.vx > 0.02 && collision_check_time_s_ > 0.0) {
+      const ForwardClearance clearance =
+          EvaluateForwardClearance(pose, cmd.vx, cmd.wz, cmd.remaining_dist_m);
+      if (clearance.blocked) {
+        throw nav2_core::NoValidControl("ExactPathTracker detected imminent obstacle collision");
+      }
+      if (clearance.speed_scale < 0.999) {
+        // Scale vx and wz together to preserve path curvature while yielding to high-cost cells.
+        cmd.vx *= clearance.speed_scale;
+        cmd.wz *= clearance.speed_scale;
+      }
     }
 
     geometry_msgs::msg::TwistStamped out;
@@ -177,17 +185,23 @@ class ExactPathTracker : public nav2_core::Controller {
   }
 
  private:
-  bool IsForwardPathBlocked(const geometry_msgs::msg::PoseStamped& local_pose,
-                            double vx, double wz, double remaining_dist_m) const {
+  struct ForwardClearance {
+    bool blocked{false};
+    double speed_scale{1.0};
+  };
+
+  ForwardClearance EvaluateForwardClearance(const geometry_msgs::msg::PoseStamped& local_pose,
+                                            double vx, double wz, double remaining_dist_m) const {
+    ForwardClearance res;
     auto* costmap = costmap_ros_->getCostmap();
     if (!costmap) {
-      return false;
+      return res;
     }
     // Clamp collision horizon to remaining distance so walls past the goal do not false-trigger.
     const double max_check_dist = std::max(0.05, remaining_dist_m - 0.04);
     const double check_time = std::min(collision_check_time_s_, max_check_dist / std::max(vx, 0.05));
     if (check_time <= 0.02) {
-      return false;
+      return res;
     }
 
     std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> lock(*(costmap->getMutex()));
@@ -210,6 +224,7 @@ class ExactPathTracker : public nav2_core::Controller {
         char_map[my0 * size_x + mx0] >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE;
 
     constexpr double kSimDt = 0.05;
+    constexpr unsigned char kSlowdownCostThreshold = 200;
     const int steps = std::max(1, static_cast<int>(std::ceil(check_time / kSimDt)));
     const double dyaw = wz * kSimDt;
     const double ds = vx * kSimDt;
@@ -217,6 +232,7 @@ class ExactPathTracker : public nav2_core::Controller {
     const double sin_d = std::sin(dyaw);
     double cos_mid = std::cos(yaw + 0.5 * dyaw);
     double sin_mid = std::sin(yaw + 0.5 * dyaw);
+    unsigned char max_cost = 0;
     for (int i = 1; i <= steps; ++i) {
       x += ds * cos_mid;
       y += ds * sin_mid;
@@ -239,10 +255,20 @@ class ExactPathTracker : public nav2_core::Controller {
         if (start_in_collision && i <= 2) {
           continue;
         }
-        return true;
+        res.blocked = true;
+        res.speed_scale = 0.0;
+        return res;
+      }
+      if (c > max_cost) {
+        max_cost = c;
       }
     }
-    return false;
+    if (max_cost >= kSlowdownCostThreshold) {
+      const double frac = static_cast<double>(max_cost - kSlowdownCostThreshold) /
+                          static_cast<double>(nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE - kSlowdownCostThreshold);
+      res.speed_scale = std::clamp(1.0 - 0.65 * frac, 0.35, 1.0);
+    }
+    return res;
   }
 
   rclcpp_lifecycle::LifecycleNode::WeakPtr node_;

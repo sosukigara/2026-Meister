@@ -599,5 +599,88 @@ TEST(ExactPathTrackerCore, Sub5mmCornerRmseWithCurvaturePreviewUnder80msLag) {
   EXPECT_LE(goal_err, 0.045) << "Terminal stop error=" << goal_err;
 }
 
+TEST(ShortestSmoothPlannerCore, LocalRepairDetoursAroundNewObstacleAndRejoinsTail) {
+  const int w = 200, h = 120;
+  std::vector<uint8_t> data(w * h, 0);
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+  const Point2D start{1.0, 3.0};
+  const Point2D goal{9.0, 3.0};
+  PlannerConfig pcfg;
+  pcfg.sample_spacing_m = 0.05;
+
+  const auto p0 = PlanShortestSmoothPath(grid, start, goal, pcfg);
+  ASSERT_TRUE(p0.success);
+
+  // Drop a compact obstacle across the path at x in [3.5, 3.9], y in [2.75, 3.25].
+  for (int y = 55; y <= 65; ++y) {
+    for (int x = 70; x <= 78; ++x) {
+      data[y * w + x] = 254;
+    }
+  }
+
+  const auto repaired = PlanWithPathHysteresis(grid, {2.0, 3.0}, goal, p0.poses, goal, pcfg);
+  ASSERT_TRUE(repaired.success);
+  // Every cell on the repaired path must stay out of lethal obstacles.
+  for (const auto& q : repaired.poses) {
+    const int mx = static_cast<int>(std::floor(q.x / grid.resolution));
+    const int my = static_cast<int>(std::floor(q.y / grid.resolution));
+    ASSERT_GE(mx, 0);
+    ASSERT_LT(mx, w);
+    ASSERT_GE(my, 0);
+    ASSERT_LT(my, h);
+    EXPECT_LT(data[my * w + mx], 253);
+  }
+  // Detour should stay compact (not a huge wide swing) and rejoin the original y=3.0 tail.
+  EXPECT_LT(repaired.path_length_m, 7.6);
+  EXPECT_NEAR(repaired.poses[repaired.poses.size() * 3 / 4].y, 3.0, 0.05);
+}
+
+TEST(ShortestSmoothPlannerCore, DenseStringPullAndRubberBandAchieveNearEuclideanShortest) {
+  const int w = 160, h = 120;
+  std::vector<uint8_t> data(w * h, 0);
+  // Wall at x in [3.5, 4.0], y in [0.0, 3.5] -> true Euclidean shortest around tip (3.5, 3.5)-(4.0, 3.5)
+  // from (0.5, 1.0) to (7.5, 1.0) is hypot(3.0, 2.5) + 0.5 + hypot(3.5, 2.5) ~= 8.706 m.
+  for (int y = 0; y < 70; ++y) {
+    for (int x = 70; x <= 80; ++x) {
+      data[y * w + x] = 254;
+    }
+  }
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+  const auto res = PlanShortestSmoothPath(grid, {0.5, 1.0}, {7.5, 1.0});
+  ASSERT_TRUE(res.success);
+  const double lower_bound = std::hypot(3.0, 2.5) + 0.5 + std::hypot(3.5, 2.5);
+  EXPECT_LT(res.path_length_m, lower_bound + 0.35)
+      << "Detour too wide: len=" << res.path_length_m << " lb=" << lower_bound;
+}
+
+TEST(ExactPathTrackerCore, CurvesSmoothlyWithoutStopPivotOnMovingReplanDeflection) {
+  std::vector<Point2D> straight;
+  for (int i = 0; i <= 40; ++i) straight.push_back({0.05 * i, 0.0});
+  TrackerConfig cfg;
+  cfg.start_rotate_enter_rad = 0.40;
+  cfg.start_rotate_exit_rad = 0.06;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(straight);
+
+  // Accelerate to cruising speed along +X.
+  Pose2D robot{0.0, 0.0, 0.0};
+  for (int k = 0; k < 20; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, 0.025, 0.30, 0.0);
+    robot.x += cmd.vx * 0.025;
+  }
+
+  // Replan deflects path by 35 deg (~0.61 rad > 0.40 rad) to avoid a newly detected obstacle.
+  std::vector<Point2D> deflected;
+  const double ang = 0.61;
+  for (int i = 0; i <= 40; ++i) {
+    deflected.push_back({robot.x + 0.05 * i * std::cos(ang),
+                         robot.y + 0.05 * i * std::sin(ang)});
+  }
+  tracker.SetPath(deflected);
+  const auto cmd = tracker.ComputeVelocity(robot, 0.025, 0.30, 0.0);
+  EXPECT_FALSE(cmd.rotating_to_start);
+  EXPECT_GT(cmd.vx, 0.15);
+}
+
 }  // namespace
 }  // namespace umeonigiri_autonomy
