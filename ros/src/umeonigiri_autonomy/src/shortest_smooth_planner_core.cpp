@@ -859,38 +859,73 @@ PlanResult PlanShortestSmoothPath(
     }
     std::reverse(grid_path.begin(), grid_path.end());
 
-    // Line-of-sight string pulling over compact jump-point path.
-    // Prefer safety_cost clearance first so paths stay shortest without grazing walls;
-    // fall back to obstacle_cost in narrow passages.
-    if (grid_path.size() > 2) {
-      std::vector<std::pair<int, int>> pruned;
-      pruned.reserve(grid_path.size());
-      pruned.push_back(grid_path.front());
-      std::size_t anchor = 0;
-      while (anchor + 1 < grid_path.size()) {
-        std::size_t furthest = anchor + 1;
-        for (std::size_t cand = grid_path.size() - 1; cand > anchor + 1; --cand) {
-          if (LineOfSightClear(grid, grid_path[anchor].first, grid_path[anchor].second,
-                               grid_path[cand].first, grid_path[cand].second,
-                               cfg.safety_cost, cfg.allow_unknown)) {
-            furthest = cand;
-            break;
-          }
+    // Expand sparse JPS jump points to dense 1-cell steps so string pulling can cut
+    // corners at any intermediate cell instead of being trapped on L-shaped jump vertices.
+    if (grid_path.size() >= 2) {
+      std::vector<std::pair<int, int>> dense;
+      dense.reserve(grid_path.size() * 8);
+      dense.push_back(grid_path.front());
+      for (std::size_t i = 1; i < grid_path.size(); ++i) {
+        int x = grid_path[i - 1].first;
+        int y = grid_path[i - 1].second;
+        const int tx = grid_path[i].first;
+        const int ty = grid_path[i].second;
+        const int dx = (tx > x) ? 1 : ((tx < x) ? -1 : 0);
+        const int dy = (ty > y) ? 1 : ((ty < y) ? -1 : 0);
+        while (x != tx || y != ty) {
+          if (x != tx) x += dx;
+          if (y != ty) y += dy;
+          dense.emplace_back(x, y);
         }
-        if (furthest == anchor + 1) {
-          for (std::size_t cand = grid_path.size() - 1; cand > anchor + 1; --cand) {
-            if (LineOfSightClear(grid, grid_path[anchor].first, grid_path[anchor].second,
-                                 grid_path[cand].first, grid_path[cand].second,
-                                 cfg.obstacle_cost, cfg.allow_unknown)) {
+      }
+
+      auto run_string_pull = [&](const std::vector<std::pair<int, int>>& pts) {
+        std::vector<std::pair<int, int>> pruned;
+        pruned.reserve(16);
+        pruned.push_back(pts.front());
+        std::size_t anchor = 0;
+        while (anchor + 1 < pts.size()) {
+          std::size_t furthest = anchor + 1;
+          for (std::size_t cand = pts.size() - 1; cand > anchor + 1; --cand) {
+            if (LineOfSightClear(grid, pts[anchor].first, pts[anchor].second,
+                                 pts[cand].first, pts[cand].second,
+                                 cfg.safety_cost, cfg.allow_unknown)) {
               furthest = cand;
               break;
             }
           }
+          if (furthest == anchor + 1) {
+            for (std::size_t cand = pts.size() - 1; cand > anchor + 1; --cand) {
+              if (LineOfSightClear(grid, pts[anchor].first, pts[anchor].second,
+                                   pts[cand].first, pts[cand].second,
+                                   cfg.obstacle_cost, cfg.allow_unknown)) {
+                furthest = cand;
+                break;
+              }
+            }
+          }
+          pruned.push_back(pts[furthest]);
+          anchor = furthest;
         }
-        pruned.push_back(grid_path[furthest]);
-        anchor = furthest;
-      }
-      grid_path = std::move(pruned);
+        return pruned;
+      };
+
+      auto poly_grid_len = [](const std::vector<std::pair<int, int>>& pts) {
+        double len = 0.0;
+        for (std::size_t i = 1; i < pts.size(); ++i) {
+          len += std::hypot(static_cast<double>(pts[i].first - pts[i - 1].first),
+                            static_cast<double>(pts[i].second - pts[i - 1].second));
+        }
+        return len;
+      };
+
+      auto fwd = run_string_pull(dense);
+      std::reverse(dense.begin(), dense.end());
+      auto bwd = run_string_pull(dense);
+      std::reverse(bwd.begin(), bwd.end());
+      grid_path = (poly_grid_len(bwd) + 1e-6 < poly_grid_len(fwd))
+                      ? std::move(bwd)
+                      : std::move(fwd);
     }
   }
 
@@ -946,9 +981,89 @@ PlanResult PlanShortestSmoothPath(
 
   CollapseChamferedCorners(grid, poly, cfg.obstacle_cost, cfg.allow_unknown);
 
-  // Push wall-hugging corner vertices slightly outward into free space so fillets clear obstacles.
+  // Rubber-band vertex tightening: slide intermediate vertices toward the chord connecting
+  // their neighbors while preserving safety_cost line-of-sight to approach Euclidean optimum.
+  auto line_safe_world = [&](const Point2D& a, const Point2D& b) -> bool {
+    int ax = 0, ay = 0, bx = 0, by = 0;
+    return WorldToMap(grid, a.x, a.y, ax, ay) &&
+           WorldToMap(grid, b.x, b.y, bx, by) &&
+           LineOfSightClear(grid, ax, ay, bx, by, cfg.safety_cost, cfg.allow_unknown);
+  };
+  for (int pass = 0; pass < 3 && poly.size() >= 3; ++pass) {
+    bool moved = false;
+    for (std::size_t i = 1; i + 1 < poly.size();) {
+      if (line_safe_world(poly[i - 1], poly[i + 1])) {
+        poly.erase(poly.begin() + static_cast<std::ptrdiff_t>(i));
+        moved = true;
+        continue;
+      }
+      // Only tighten vertices whose incident segments already satisfy safety_cost.
+      if (!line_safe_world(poly[i - 1], poly[i]) || !line_safe_world(poly[i], poly[i + 1])) {
+        ++i;
+        continue;
+      }
+      const double cx = poly[i + 1].x - poly[i - 1].x;
+      const double cy = poly[i + 1].y - poly[i - 1].y;
+      const double c2 = cx * cx + cy * cy;
+      if (c2 < 1e-6) {
+        ++i;
+        continue;
+      }
+      const double t_proj = std::clamp(
+          ((poly[i].x - poly[i - 1].x) * cx + (poly[i].y - poly[i - 1].y) * cy) / c2,
+          0.05, 0.95);
+      const Point2D target{poly[i - 1].x + t_proj * cx, poly[i - 1].y + t_proj * cy};
+      const double pull_dist = std::hypot(target.x - poly[i].x, target.y - poly[i].y);
+      if (pull_dist < 0.02) {
+        ++i;
+        continue;
+      }
+      double lo = 0.0;
+      double hi = 1.0;
+      double best_alpha = 0.0;
+      for (int it = 0; it < 6; ++it) {
+        const double mid = 0.5 * (lo + hi);
+        const Point2D cand{poly[i].x + mid * (target.x - poly[i].x),
+                           poly[i].y + mid * (target.y - poly[i].y)};
+        if (line_safe_world(poly[i - 1], cand) && line_safe_world(cand, poly[i + 1])) {
+          best_alpha = mid;
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      if (best_alpha > 0.02) {
+        poly[i].x += best_alpha * (target.x - poly[i].x);
+        poly[i].y += best_alpha * (target.y - poly[i].y);
+        moved = true;
+      }
+      ++i;
+    }
+    if (!moved) break;
+  }
+
+  // Push only wall-hugging corner vertices slightly outward; open-space corners stay tight.
   if (poly.size() >= 3) {
+    const uint8_t push_threshold = static_cast<uint8_t>(cfg.safety_cost / 2);
+    auto near_obstacle_or_high_cost = [&](int mx, int my) -> bool {
+      for (int dy = -2; dy <= 2; ++dy) {
+        for (int dx = -2; dx <= 2; ++dx) {
+          const int nx = mx + dx;
+          const int ny = my + dy;
+          if (!InBounds(grid, nx, ny)) continue;
+          const uint8_t c = CellCost(grid, nx, ny);
+          if (c != kUnknownCost && c >= push_threshold) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
     for (std::size_t i = 1; i + 1 < poly.size(); ++i) {
+      int vmx = 0, vmy = 0;
+      if (!WorldToMap(grid, poly[i].x, poly[i].y, vmx, vmy)) continue;
+      if (!near_obstacle_or_high_cost(vmx, vmy)) continue;
+
       const double ax = poly[i].x - poly[i - 1].x;
       const double ay = poly[i].y - poly[i - 1].y;
       const double bx = poly[i + 1].x - poly[i].x;
@@ -966,7 +1081,7 @@ PlanResult PlanShortestSmoothPath(
       const bool have_neighbors =
           WorldToMap(grid, poly[i - 1].x, poly[i - 1].y, pmx, pmy) &&
           WorldToMap(grid, poly[i + 1].x, poly[i + 1].y, nmx, nmy);
-      for (double dist = 0.30; dist >= 0.05; dist -= 0.05) {
+      for (double dist = 0.16; dist >= 0.04; dist -= 0.04) {
         const double cx = poly[i].x + ux * dist;
         const double cy = poly[i].y + uy * dist;
         int mx = 0, my = 0;
@@ -992,7 +1107,9 @@ PlanResult PlanShortestSmoothPath(
   std::vector<CornerFillet> fillets(m);
 
   if (m >= 3 && cfg.smooth_iterations > 0) {
-    const double max_fillet_setback_m = std::max(1.05, 1.8 * cfg.min_turning_radius_m);
+    // Keep corner setbacks compact to avoid unnecessary wide detours while honoring R_min.
+    const double max_fillet_setback_m =
+        std::clamp(std::max(0.60, 1.6 * cfg.min_turning_radius_m), 0.60, 0.85);
     for (std::size_t i = 1; i + 1 < m; ++i) {
       const double ax = poly[i].x - poly[i - 1].x;
       const double ay = poly[i].y - poly[i - 1].y;
@@ -1154,11 +1271,13 @@ PlanResult PlanWithPathHysteresis(
       // Only invalidate on obstacle_cost (inscribed/lethal) so valid inflated-passage
       // paths do not trigger 1 Hz replan oscillation.
       bool tail_clear = true;
+      std::size_t first_blocked = prev_poses.size();
       double rem_len = 0.0;
       const double inv_res = (grid.resolution > 0.0) ? (1.0 / grid.resolution) : 0.0;
       for (std::size_t i = best_idx; i < prev_poses.size(); ++i) {
         if (inv_res <= 0.0 || !grid.data) {
           tail_clear = false;
+          first_blocked = i;
           break;
         }
         const int mx = static_cast<int>(std::floor((prev_poses[i].x - grid.origin_x) * inv_res));
@@ -1166,11 +1285,13 @@ PlanResult PlanWithPathHysteresis(
         if (static_cast<unsigned>(mx) >= static_cast<unsigned>(grid.width) ||
             static_cast<unsigned>(my) >= static_cast<unsigned>(grid.height)) {
           tail_clear = false;
+          first_blocked = i;
           break;
         }
         const uint8_t c = CellCost(grid, mx, my);
         if (!IsTraversable(c, cfg.obstacle_cost, cfg.allow_unknown)) {
           tail_clear = false;
+          first_blocked = i;
           break;
         }
         if (i > best_idx) {
@@ -1181,12 +1302,19 @@ PlanResult PlanWithPathHysteresis(
       }
 
       if (tail_clear && rem_len > 0.02) {
-        // Skip expensive full replanning when the existing tail is clear and already close to
-        // straight-line lower bound (cannot possibly improve by switch_improvement_ratio).
+        // Fast O(dist) straight-line shortcut check before considering a full replan.
         const double straight_lb = std::hypot(goal.x - start.x, goal.y - start.y);
-        const bool shortcut_possible =
-            straight_lb < (rem_len * switch_improvement_ratio - 0.15);
-        if (shortcut_possible) {
+        int smx = 0, smy = 0, gmx = 0, gmy = 0;
+        if (straight_lb < rem_len * switch_improvement_ratio - 0.15 &&
+            WorldToMap(grid, start.x, start.y, smx, smy) &&
+            WorldToMap(grid, goal.x, goal.y, gmx, gmy) &&
+            LineOfSightClear(grid, smx, smy, gmx, gmy, cfg.safety_cost, cfg.allow_unknown)) {
+          const PlanResult fresh = PlanShortestSmoothPath(grid, start, goal, cfg, cancel_checker);
+          if (fresh.success && (fresh.path_length_m < rem_len * switch_improvement_ratio - 0.15)) {
+            return fresh;
+          }
+        } else if (rem_len > 1.5 && straight_lb < rem_len * 0.72) {
+          // Only run a full exploratory replan when the cached tail is heavily detoured.
           const PlanResult fresh = PlanShortestSmoothPath(grid, start, goal, cfg, cancel_checker);
           if (fresh.success && (fresh.path_length_m < rem_len * switch_improvement_ratio - 0.15)) {
             return fresh;
@@ -1205,6 +1333,78 @@ PlanResult PlanWithPathHysteresis(
         }
         kept.max_curvature_inv_m = ComputeMaxCurvature(kept.poses);
         return kept;
+      }
+
+      // Local repair: when a new obstacle blocks only a segment of the cached path,
+      // route around it to a clear rejoin point ~1 m past the obstacle to avoid whole-path jumps.
+      if (!tail_clear && first_blocked < prev_poses.size() && inv_res > 0.0) {
+        double clear_dist_m = 0.0;
+        std::size_t rejoin_idx = prev_poses.size();
+        for (std::size_t i = first_blocked + 1; i < prev_poses.size(); ++i) {
+          const int mx = static_cast<int>(std::floor((prev_poses[i].x - grid.origin_x) * inv_res));
+          const int my = static_cast<int>(std::floor((prev_poses[i].y - grid.origin_y) * inv_res));
+          if (static_cast<unsigned>(mx) >= static_cast<unsigned>(grid.width) ||
+              static_cast<unsigned>(my) >= static_cast<unsigned>(grid.height)) {
+            clear_dist_m = 0.0;
+            continue;
+          }
+          const uint8_t c = CellCost(grid, mx, my);
+          if (IsTraversable(c, cfg.safety_cost, cfg.allow_unknown)) {
+            clear_dist_m += std::hypot(prev_poses[i].x - prev_poses[i - 1].x,
+                                       prev_poses[i].y - prev_poses[i - 1].y);
+            if (clear_dist_m >= 1.0) {
+              rejoin_idx = i;
+              break;
+            }
+          } else {
+            clear_dist_m = 0.0;
+          }
+        }
+
+        if (rejoin_idx + 10 < prev_poses.size()) {
+          // Verify the remaining tail after rejoin_idx is completely obstacle-free.
+          bool suffix_clear = true;
+          for (std::size_t i = rejoin_idx; i < prev_poses.size(); ++i) {
+            const int mx = static_cast<int>(std::floor((prev_poses[i].x - grid.origin_x) * inv_res));
+            const int my = static_cast<int>(std::floor((prev_poses[i].y - grid.origin_y) * inv_res));
+            if (static_cast<unsigned>(mx) >= static_cast<unsigned>(grid.width) ||
+                static_cast<unsigned>(my) >= static_cast<unsigned>(grid.height) ||
+                !IsTraversable(CellCost(grid, mx, my), cfg.obstacle_cost, cfg.allow_unknown)) {
+              suffix_clear = false;
+              break;
+            }
+          }
+          if (suffix_clear) {
+            const Point2D rejoin_pt{prev_poses[rejoin_idx].x, prev_poses[rejoin_idx].y};
+            const double direct_to_rejoin = std::hypot(rejoin_pt.x - start.x, rejoin_pt.y - start.y);
+            const PlanResult detour =
+                PlanShortestSmoothPath(grid, start, rejoin_pt, cfg, cancel_checker);
+            if (detour.success && detour.poses.size() >= 2 &&
+                detour.path_length_m < std::max(2.5, 2.2 * direct_to_rejoin)) {
+              const double end_yaw = detour.poses.back().yaw;
+              const double rejoin_yaw = prev_poses[rejoin_idx].yaw;
+              double yaw_diff = std::remainder(rejoin_yaw - end_yaw, 2.0 * 3.14159265358979323846);
+              if (std::abs(yaw_diff) < 0.75) {
+                PlanResult stitched;
+                stitched.success = true;
+                stitched.poses.reserve(detour.poses.size() + (prev_poses.size() - rejoin_idx));
+                stitched.poses.insert(stitched.poses.end(), detour.poses.begin(), detour.poses.end());
+                stitched.poses.insert(
+                    stitched.poses.end(),
+                    prev_poses.begin() + static_cast<std::ptrdiff_t>(rejoin_idx + 1),
+                    prev_poses.end());
+                double len = 0.0;
+                for (std::size_t i = 1; i < stitched.poses.size(); ++i) {
+                  len += std::hypot(stitched.poses[i].x - stitched.poses[i - 1].x,
+                                    stitched.poses[i].y - stitched.poses[i - 1].y);
+                }
+                stitched.path_length_m = len;
+                stitched.max_curvature_inv_m = ComputeMaxCurvature(stitched.poses);
+                return stitched;
+              }
+            }
+          }
+        }
       }
     }
   }

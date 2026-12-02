@@ -118,8 +118,8 @@ planner_server:
     GridBased:
       plugin: "umeonigiri_autonomy::ShortestSmoothPlanner"
       allow_unknown: true
-      cost_weight: 0.35
-      safety_cost: 180
+      cost_weight: 0.15
+      safety_cost: 210
       goal_tolerance_m: 0.15
       sample_spacing_m: 0.025
       min_turning_radius_m: 0.35
@@ -200,16 +200,16 @@ local_costmap:
           obstacle_min_range: 0.12
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 5.0
-        inflation_radius: 0.65
+        cost_scaling_factor: 8.0
+        inflation_radius: 0.48
       always_send_full_costmap: false
 
 global_costmap:
   global_costmap:
     ros__parameters:
       use_sim_time: false
-      update_frequency: 0.5
-      publish_frequency: 0.25
+      update_frequency: 2.0
+      publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_footprint
       footprint: "[[0.38, 0.30], [0.38, -0.30], [-0.38, -0.30], [-0.38, 0.30]]"
@@ -236,8 +236,8 @@ global_costmap:
           obstacle_min_range: 0.12
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 5.0
-        inflation_radius: 0.65
+        cost_scaling_factor: 8.0
+        inflation_radius: 0.48
       always_send_full_costmap: false
 
 map_server:

@@ -396,7 +396,12 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
   cmd.cross_track_error_m = raw_e_y;
   cmd.heading_error_rad = raw_e_theta;
 
-  if (!rotating_to_start_ && std::abs(raw_e_theta) > cfg_.start_rotate_enter_rad) {
+  // Require a wider heading error before stopping to pivot while already moving so
+  // obstacle-avoidance replans curve smoothly instead of halting for small deflections.
+  const double effective_enter_rad =
+      (prev_vx_ > 0.12) ? std::max(cfg_.start_rotate_enter_rad, 1.05)
+                        : cfg_.start_rotate_enter_rad;
+  if (!rotating_to_start_ && std::abs(raw_e_theta) > effective_enter_rad) {
     rotating_to_start_ = true;
   } else if (rotating_to_start_ && std::abs(raw_e_theta) < cfg_.start_rotate_exit_rad) {
     rotating_to_start_ = false;

@@ -119,7 +119,7 @@ planner_server:
     GridBased:
       plugin: "umeonigiri_autonomy::ShortestSmoothPlanner"
       allow_unknown: true
-      cost_weight: 0.35
+      cost_weight: 0.15
       safety_cost: 220
       goal_tolerance_m: 0.05
       sample_spacing_m: 0.025
@@ -208,8 +208,8 @@ global_costmap:
   global_costmap:
     ros__parameters:
       use_sim_time: true
-      update_frequency: 1.0
-      publish_frequency: 0.5
+      update_frequency: 2.0
+      publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_footprint
       footprint: "[[0.26, 0.25], [0.26, -0.25], [-0.26, -0.25], [-0.26, 0.25]]"
