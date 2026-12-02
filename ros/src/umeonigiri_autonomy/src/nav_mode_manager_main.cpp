@@ -19,7 +19,7 @@ using Transition = lifecycle_msgs::msg::Transition;
 
 enum class NavMode { kMapping, kLocalization };
 
-constexpr auto kServiceWait = std::chrono::seconds(3);
+constexpr auto kServiceWait = std::chrono::seconds(15);
 // Lifecycle transitions (e.g. SLAM init) can take several seconds.
 constexpr auto kResponseWait = std::chrono::seconds(40);
 
@@ -64,8 +64,9 @@ class NavModeManager : public rclcpp::Node {
         });
 
     PublishMode();
-    // Activate initial mode owner once executor starts spinning.
-    startup_timer_ = create_wall_timer(std::chrono::seconds(2), [this] {
+    // Activate initial mode owner immediately once executor starts spinning;
+    // wait_for_service() inside ApplyTransition blocks only until the target node appears.
+    startup_timer_ = create_wall_timer(std::chrono::milliseconds(50), [this] {
       startup_timer_->cancel();
       const bool ok = mode_ == NavMode::kMapping
                           ? BringUp(slam_client_)

@@ -5,95 +5,62 @@ set -u
 TARGET_DOMAIN="${ROS_DOMAIN_ID:-5}"
 export ROS_DOMAIN_ID="$TARGET_DOMAIN"
 
-PATTERNS=(
-  "ros-args"
-  "ros2 launch"
-  "ros2 run"
-  "ros2 bag record"
-  "ros2 daemon"
-  "gz sim"
-  "gz launch"
-  "slam_toolbox"
-  "umeonigiri_webnav_server"
-  "robot_state_publisher"
-  "ros_gz_bridge"
-  "parameter_bridge"
-  "rviz2"
-  "component_container"
-  "component_container_mt"
-  "lifecycle_manager"
-  "bt_navigator"
-  "controller_server"
-  "planner_server"
-  "smoother_server"
-  "behavior_server"
-  "waypoint_follower"
-  "velocity_smoother"
-  "map_server"
-  "amcl"
-  "param_dashboard"
-  "smartphone_receiver"
-  "unified_udp_bridge"
-  "gamepad_command_to_joy"
-  "mode_and_goal_manager"
-  "monitor_node"
-  "ros2-daemon"
-  "detection_node"
-  "pc_camera"
-  "d500_node"
-)
+# Collect self + ancestor PIDs so kill.sh never targets its own caller shell (e.g. launch.sh).
+SKIP_PIDS=" $$ "
+_cur="$$"
+while [ "$_cur" -gt 1 ] 2>/dev/null; do
+  _ppid=$(awk '{print $4}' "/proc/$_cur/stat" 2>/dev/null || echo 1)
+  [ -z "$_ppid" ] || [ "$_ppid" = "$_cur" ] && break
+  SKIP_PIDS="${SKIP_PIDS}${_ppid} "
+  _cur="$_ppid"
+done
 
-# Bracket trick prevents pgrep from matching itself; /proc/<pid>/environ scopes kills to TARGET_DOMAIN.
-pid_on_target_domain() {
-  local pid="$1"
-  [ -r "/proc/$pid/environ" ] || return 1
-  tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null \
-    | grep -qx "ROS_DOMAIN_ID=$TARGET_DOMAIN"
-}
+# Combined regex avoids 70+ sequential pgrep forks per invocation.
+PATTERN='ros-args|ros2 launch|ros2 run|ros2 bag record|ros2 daemon|ros2-daemon|gz sim|gz launch|slam_toolbox|umeonigiri_webnav_server|robot_state_publisher|ros_gz_bridge|parameter_bridge|rviz2|component_container|lifecycle_manager|bt_navigator|controller_server|planner_server|smoother_server|behavior_server|waypoint_follower|velocity_smoother|map_server|amcl|param_dashboard|smartphone_receiver|unified_udp_bridge|gamepad_command_to_joy|mode_and_goal_manager|monitor_node|detection_node|pc_camera|d500_node|arm_gazebo_bridge|auto_grasp_node|sim_target_detector|nav_mode_manager'
 
-kill_matches() {
-  local sig="$1"
-  for p in "${PATTERNS[@]}"; do
-    for pid in $(pgrep -f "[${p:0:1}]${p:1}" 2>/dev/null); do
-      if pid_on_target_domain "$pid"; then
-        kill -"$sig" "$pid" 2>/dev/null || true
-      fi
-    done
+list_target_pids() {
+  local pid
+  for pid in $(pgrep -f "$PATTERN" 2>/dev/null); do
+    case "$SKIP_PIDS" in
+      *" $pid "*) continue ;;
+    esac
+    [ -r "/proc/$pid/environ" ] || continue
+    if grep -qz "^ROS_DOMAIN_ID=${TARGET_DOMAIN}$" "/proc/$pid/environ" 2>/dev/null; then
+      echo "$pid"
+    fi
   done
 }
 
-count_left() {
-  local n=0
-  for p in "${PATTERNS[@]}"; do
-    for pid in $(pgrep -f "[${p:0:1}]${p:1}" 2>/dev/null); do
-      if pid_on_target_domain "$pid"; then
-        n=$((n + 1))
-      fi
-    done
-  done
-  echo "$n"
-}
+PIDS=$(list_target_pids)
+if [ -z "$PIDS" ]; then
+  echo "==> domain $TARGET_DOMAIN に残存プロセスはありません"
+  exit 0
+fi
 
 echo "==> ROS 関連プロセスを SIGINT で graceful 終了..."
-kill_matches INT
-sleep 3
+kill -INT $PIDS 2>/dev/null || true
 
-echo "==> 残存プロセスを SIGKILL で強制終了..."
-kill_matches KILL
-sleep 1
+# Poll every 50ms up to 1.5s instead of unconditional sleep 3.
+for _ in $(seq 1 30); do
+  PIDS=$(list_target_pids)
+  [ -z "$PIDS" ] && break
+  sleep 0.05
+done
 
-echo "==> ros2 daemon を停止..."
-ros2 daemon stop 2>/dev/null || true
+if [ -n "$PIDS" ]; then
+  echo "==> 残存プロセスを SIGKILL で強制終了..."
+  kill -KILL $PIDS 2>/dev/null || true
+  for _ in $(seq 1 10); do
+    PIDS=$(list_target_pids)
+    [ -z "$PIDS" ] && break
+    sleep 0.05
+  done
+fi
 
-left=$(count_left)
-if [ "$left" -eq 0 ]; then
+if [ -z "$PIDS" ]; then
   echo "==> domain $TARGET_DOMAIN の ROS 関連プロセスを全て停止しました"
 else
+  left=$(echo "$PIDS" | wc -w)
   echo "==> 警告: domain $TARGET_DOMAIN に $left プロセスが残っています"
-  pgrep -af "ros2|gz sim|slam_toolbox|webnav|bridge|component_container" \
-    | grep -v "kill\.sh" \
-    | while IFS= read -r line; do
-        pid=$(echo "$line" | awk '{print $1}')
-        if pid_on_target_domain "$pid"; then echo "$line"; fi
-      done || true
+  ps -o pid=,args= -p $(echo "$PIDS" | tr ' ' ',') 2>/dev/null || true
 fi

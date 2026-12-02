@@ -139,19 +139,36 @@ else
 fi
 LAUNCH_PID=$!
 
+START_MS=$(date +%s%3N)
+
+# Launch RViz in parallel with Gazebo/Nav2 bringup so window init overlaps node startup.
+if [ "${MEISTER_RVIZ:-1}" = "0" ]; then
+    echo "=== RViz は MEISTER_RVIZ=0 のため起動しません (Web UI で地図と姿勢は見えます) ==="
+else
+    echo "=== RViz を並列起動します ==="
+    "$WORKSPACE_ROOT/ros/src/umeonigiri_autonomy/scripts/rviz.sh" &
+fi
+
 if [ "$SIM" -eq 1 ]; then
-    echo "=== Gazebo の準備ができるまで待機中… ==="
-    echo "   (最大90秒待機。初回はシェーダコンパイルに時間がかかります)"
-    for i in $(seq 1 90); do
-      if timeout 3 ros2 topic list 2>/dev/null | grep -q '^/clock$'; then
-        echo "   Gazebo 準備完了 ($i 秒)"
+    echo "=== Gazebo + SLAM + Nav2 の準備ができるまで待機中… ==="
+    # Poll C++ webnav /api/status (5ms/req, no Python ros2 CLI or daemon startup overhead).
+    READY=0
+    for i in $(seq 1 600); do
+      STATUS_JSON=$(curl -sf --max-time 0.5 http://127.0.0.1:8088/api/status 2>/dev/null || true)
+      if echo "$STATUS_JSON" | grep -q '"nav2_ready":true'; then
+        ELAPSED_MS=$(( $(date +%s%3N) - START_MS ))
+        echo "   全システム準備完了 ($((ELAPSED_MS / 1000)).$(((ELAPSED_MS % 1000) / 100)) 秒)"
+        READY=1
         break
       fi
-      if [ $((i % 10)) -eq 0 ]; then
-        echo "   待機中… ${i}秒経過"
+      if [ $((i % 50)) -eq 0 ]; then
+        echo "   待機中… $((i / 10))秒経過"
       fi
-      sleep 1
+      sleep 0.1
     done
+    if [ "$READY" -eq 0 ]; then
+      echo "   警告: 60秒以内に Nav2 が準備完了になりませんでした。ログを確認してください。"
+    fi
 else
     echo "=== 実機センサ (LD-D500 /scan) の準備ができるまで待機中… (最大30秒) ==="
     for i in $(seq 1 30); do
@@ -164,13 +181,6 @@ else
       fi
       sleep 1
     done
-fi
-
-if [ "${MEISTER_RVIZ:-1}" = "0" ]; then
-    echo "=== RViz は MEISTER_RVIZ=0 のため起動しません (Web UI で地図と姿勢は見えます) ==="
-else
-    echo "=== RViz を起動します ==="
-    "$WORKSPACE_ROOT/ros/src/umeonigiri_autonomy/scripts/rviz.sh" &
 fi
 
 echo "------------------------------------------"
