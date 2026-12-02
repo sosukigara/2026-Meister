@@ -850,6 +850,57 @@ inline uint8_t gripper_pos_to_cmd(double position_m, double close_threshold_m = 
   return (position_m <= close_threshold_m) ? 0U : 1U;
 }
 
+struct BasePose2D
+{
+  double x = 0.0;
+  double y = 0.0;
+  double yaw = 0.0;
+};
+
+// Re-expresses a target detected in virtual_arm_base_link at pose_at_det into
+// virtual_arm_base_link after the mobile base has braked to pose_at_stop.
+inline Vec3 compensate_target_for_base_motion(
+  const Vec3 & target_arm_xyz,
+  const BasePose2D & pose_at_det,
+  const BasePose2D & pose_at_stop,
+  double arm_mount_x = 0.26,
+  double arm_mount_y = 0.0) noexcept
+{
+  const double bx_det = target_arm_xyz[0] + arm_mount_x;
+  const double by_det = target_arm_xyz[1] + arm_mount_y;
+  const double c_det = std::cos(pose_at_det.yaw);
+  const double s_det = std::sin(pose_at_det.yaw);
+  const double wx = pose_at_det.x + c_det * bx_det - s_det * by_det;
+  const double wy = pose_at_det.y + s_det * bx_det + c_det * by_det;
+
+  const double dwx = wx - pose_at_stop.x;
+  const double dwy = wy - pose_at_stop.y;
+  const double c_stop = std::cos(pose_at_stop.yaw);
+  const double s_stop = std::sin(pose_at_stop.yaw);
+  const double bx_stop = c_stop * dwx + s_stop * dwy;
+  const double by_stop = -s_stop * dwx + c_stop * dwy;
+
+  return Vec3{bx_stop - arm_mount_x, by_stop - arm_mount_y, target_arm_xyz[2]};
+}
+
+// Returns the reverse distance [m] needed to bring an overshot target back into
+// the center of the arm's reachable workspace (0 if already comfortably inside).
+inline double compute_backup_distance_m(
+  const Vec3 & comp_target_arm_xyz,
+  double workspace_min_r,
+  double workspace_max_r,
+  double max_backup_m = 0.25) noexcept
+{
+  const double r = std::hypot(comp_target_arm_xyz[0], comp_target_arm_xyz[1]);
+  const double safe_min_r = workspace_min_r + 0.015;
+  if (r >= safe_min_r && comp_target_arm_xyz[0] >= workspace_min_r * 0.85) {
+    return 0.0;
+  }
+  const double ideal_x = 0.5 * (workspace_min_r + workspace_max_r);
+  const double needed = ideal_x - comp_target_arm_xyz[0];
+  return std::clamp(needed, 0.0, std::max(0.0, max_backup_m));
+}
+
 }  // namespace umeonigiri_grasp
 
 #endif  // UMEONIGIRI_MOVEIT_CONFIG__GRASP_CORE_HPP_

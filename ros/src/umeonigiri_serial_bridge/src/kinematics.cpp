@@ -89,20 +89,55 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
       {-half_l, -half_w, true},
   }};
 
-  // Stationary turn request: zero drive, pre-steer 4WS wheels to counter-phase max
+  // Zero-radius in-place pivot turn (ICR at chassis center (0, 0)):
+  // Front/rear steerable wheels align tangent to the turn circle while fixed center wheels
+  // drive counter-rotating, enabling slip-minimized in-place rotation on 6W 4WS.
   if (std::fabs(vx) < kEpsilonVx) {
     if (std::fabs(wz) > 1e-6) {
-      const int sign = wz > 0.0 ? 1 : -1;
-      for (std::size_t i = 0; i < 6 && i < kSteerChannels; ++i) {
-        if (!wheels[i].steerable) {
+      std::array<double, 6> wheel_v{};
+      double peak_v = 0.0;
+      for (std::size_t i = 0; i < 6; ++i) {
+        const double x = wheels[i].x;
+        const double y = wheels[i].y;
+        const double r = std::hypot(x, y);
+        // Base rolling speed along the wheel's forward axis for ICR=(0, 0):
+        // Left wheels (y > 0) reverse for +wz (CCW); right wheels (y < 0) go forward.
+        const double v_sign = (y >= 0.0) ? -1.0 : 1.0;
+        double v_i = v_sign * wz * r;
+
+        if (wheels[i].steerable && i < kSteerChannels && std::fabs(y) > 1e-6) {
+          // Tangent angle to circle centered at (0, 0): delta = -atan(x / y).
+          const double ideal_rad = -std::atan(x / y);
+          const double max_rad = std::min(kin.max_steering_deg, 85.0) * kDegToRad;
+          const double clamped_rad = std::clamp(ideal_rad, -max_rad, max_rad);
+          // Project ideal tangent velocity onto clamped wheel heading to minimize scrubbing.
+          v_i *= std::cos(ideal_rad - clamped_rad);
+          int tenths = RoundHalfToEven(clamped_rad * kRadToTenthsDeg);
+          tenths = std::clamp(tenths, -max_steer_tenths, max_steer_tenths);
+          if (kin.steer_invert) {
+            tenths = -tenths;
+          }
+          out.steering_tenths[i] = static_cast<int16_t>(tenths);
+        } else if (i < kSteerChannels) {
           out.steering_tenths[i] = 0;
-          continue;
         }
-        int angle = (wheels[i].x >= 0.0 ? sign : -sign) * max_steer_tenths;
-        if (kin.steer_invert) {
-          angle = -angle;
+
+        wheel_v[i] = v_i;
+        peak_v = std::max(peak_v, std::fabs(v_i));
+      }
+
+      const double scale = (peak_v > kin.max_linear_vel_mps)
+                               ? (kin.max_linear_vel_mps / peak_v)
+                               : 1.0;
+      const double scale_permille = scale * inv_max_vel_permille;
+      for (std::size_t i = 0; i < 6 && i < kDriveChannels; ++i) {
+        int permille = RoundHalfToEven(wheel_v[i] * scale_permille);
+        permille = std::clamp<int>(permille, meister::proto::kMinVelocity,
+                                   meister::proto::kMaxVelocity);
+        if (kin.drive_invert) {
+          permille = -permille;
         }
-        out.steering_tenths[i] = static_cast<int16_t>(angle);
+        out.velocity_permille[i] = static_cast<int16_t>(permille);
       }
     }
     return out;

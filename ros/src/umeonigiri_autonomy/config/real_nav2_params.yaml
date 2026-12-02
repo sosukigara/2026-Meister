@@ -80,30 +80,32 @@ controller_server:
     general_goal_checker:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.06
-      yaw_goal_tolerance: 0.08
+      xy_goal_tolerance: 0.04
+      yaw_goal_tolerance: 0.06
 
-    # Unified custom C++17 tracker with real 6W 4WS velocity/accel limits (no in-place spin).
+    # Unified custom C++17 tracker tuned for 6W 4WS (front 2 + rear 2 steered, in-place pivot capable).
     FollowPath:
       plugin: "umeonigiri_autonomy::ExactPathTracker"
       max_linear_vel: 0.25
-      min_linear_vel: 0.06
+      min_linear_vel: 0.04
       max_angular_vel: 0.60
       max_linear_accel: 0.40
       max_linear_decel: 0.60
-      max_angular_accel: 0.80
+      max_angular_accel: 1.00
       max_lateral_accel: 0.15
-      k_y: 6.0
-      k_theta: 2.4
-      damping_ratio: 1.15
+      k_y: 10.0
+      k_theta: 3.6
+      k_i_lat: 0.45
+      max_lat_integral_rad: 0.15
+      damping_ratio: 1.00
       actuator_lag_s: 0.10
       curvature_lookahead_m: 0.0
-      min_turning_radius_m: 0.60
-      # > pi disables in-place spin because 6W 4WS cannot turn in place.
-      start_rotate_enter_rad: 3.20
-      start_rotate_exit_rad: 0.10
+      min_turning_radius_m: 0.0
+      start_rotate_enter_rad: 0.40
+      start_rotate_exit_rad: 0.06
       start_rotate_vel: 0.40
-      goal_xy_tolerance: 0.06
+      goal_xy_tolerance: 0.04
+      goal_yaw_tolerance: 0.05
       transform_tolerance: 0.15
       collision_check_time_s: 0.65
 
@@ -119,8 +121,8 @@ planner_server:
       cost_weight: 0.35
       safety_cost: 180
       goal_tolerance_m: 0.15
-      sample_spacing_m: 0.05
-      min_turning_radius_m: 0.60
+      sample_spacing_m: 0.025
+      min_turning_radius_m: 0.35
       smooth_iterations: 160
       smooth_weight: 0.45
       data_weight: 0.015
@@ -131,8 +133,9 @@ behavior_server:
     costmap_topic: local_costmap/costmap_raw
     footprint_topic: local_costmap/published_footprint
     cycle_frequency: 5.0
-    # Omit spin recovery (6W 4WS cannot turn in place); use backup and wait
-    behavior_plugins: ["backup", "drive_on_heading", "wait"]
+    behavior_plugins: ["spin", "backup", "drive_on_heading", "wait"]
+    spin:
+      plugin: "nav2_behaviors::Spin"
     backup:
       plugin: "nav2_behaviors::BackUp"
     drive_on_heading:

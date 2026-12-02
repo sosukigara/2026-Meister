@@ -488,5 +488,116 @@ TEST(ExactPathTrackerCore, EnforcesGoalYawBeforeReachingGoal) {
   EXPECT_LE(std::abs(yaw_err), cfg.goal_yaw_tolerance + 1e-6);
 }
 
+TEST(ExactPathTrackerCore, IntegralTrimCancelsSteadyStateAngularDisturbanceBias) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 240; ++i) {
+    path.push_back({0.025 * i, 0.0});
+  }
+  TrackerConfig cfg;
+  cfg.max_linear_vel = 0.50;
+  cfg.k_y = 12.0;
+  cfg.k_theta = 4.2;
+  cfg.k_i_lat = 0.55;
+  cfg.damping_ratio = 1.00;
+  cfg.actuator_lag_s = 0.04;
+  cfg.goal_xy_tolerance = 0.04;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path);
+
+  Pose2D robot{0.0, 0.0, 0.0};
+  constexpr double kDt = 0.025;
+  double act_vx = 0.0, act_wz = 0.0;
+  double tail_sum_e2 = 0.0;
+  int tail_steps = 0;
+  bool reached = false;
+  for (int k = 0; k < 800; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, kDt, act_vx, act_wz);
+    if (cmd.goal_reached) {
+      reached = true;
+      break;
+    }
+    if (robot.x > 3.5 && robot.x < 5.5) {
+      tail_sum_e2 += robot.y * robot.y;
+      ++tail_steps;
+    }
+    // Persistent +0.08 rad/s yaw-rate trim bias (e.g. tire/steer misalignment or floor slope).
+    act_vx += 0.5 * (cmd.vx - act_vx);
+    act_wz += 0.5 * ((cmd.wz + 0.08) - act_wz);
+    const double mid_yaw = robot.yaw + 0.5 * act_wz * kDt;
+    robot.x += act_vx * std::cos(mid_yaw) * kDt;
+    robot.y += act_vx * std::sin(mid_yaw) * kDt;
+    robot.yaw += act_wz * kDt;
+  }
+  ASSERT_TRUE(reached);
+  ASSERT_GT(tail_steps, 20);
+  const double tail_rmse = std::sqrt(tail_sum_e2 / static_cast<double>(tail_steps));
+  EXPECT_LT(tail_rmse, 0.006) << "Steady-state lateral bias not cancelled: tail_rmse=" << tail_rmse;
+}
+
+TEST(ExactPathTrackerCore, Sub5mmCornerRmseWithCurvaturePreviewUnder80msLag) {
+  const int w = 120, h = 120;
+  std::vector<uint8_t> data(w * h, 0);
+  for (int y = 0; y < 55; ++y) {
+    for (int x = 55; x < w; ++x) data[y * w + x] = 254;
+  }
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+  PlannerConfig pcfg;
+  pcfg.sample_spacing_m = 0.025;
+  const auto plan = PlanShortestSmoothPath(grid, {1.0, 1.0}, {4.5, 4.5}, pcfg);
+  ASSERT_TRUE(plan.success);
+
+  std::vector<Point2D> path;
+  path.reserve(plan.poses.size());
+  for (const auto& p : plan.poses) path.push_back({p.x, p.y});
+
+  TrackerConfig cfg;
+  cfg.max_linear_vel = 0.50;
+  cfg.k_y = 12.0;
+  cfg.k_theta = 4.2;
+  cfg.k_i_lat = 0.55;
+  cfg.damping_ratio = 1.00;
+  cfg.actuator_lag_s = 0.08;
+  cfg.goal_xy_tolerance = 0.04;
+  cfg.goal_yaw_tolerance = 0.05;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path, plan.poses.back().yaw);
+
+  Pose2D robot{plan.poses.front().x, plan.poses.front().y, plan.poses.front().yaw};
+  constexpr double kDt = 0.025;  // 40 Hz
+  double delay_vx[2] = {0.0, 0.0};
+  double delay_wz[2] = {0.0, 0.0};
+  double act_vx = 0.0, act_wz = 0.0;
+  double sum_e2 = 0.0;
+  int steps = 0;
+  bool reached = false;
+  for (int k = 0; k < 1200; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, kDt, act_vx, act_wz);
+    if (cmd.goal_reached) {
+      reached = true;
+      break;
+    }
+    const double e = PointToPolylineDist(robot.x, robot.y, path);
+    sum_e2 += e * e;
+    const double d_vx = delay_vx[0];
+    const double d_wz = delay_wz[0];
+    delay_vx[0] = delay_vx[1];
+    delay_wz[0] = delay_wz[1];
+    delay_vx[1] = cmd.vx;
+    delay_wz[1] = cmd.wz;
+    act_vx += 0.55 * (d_vx - act_vx);
+    act_wz += 0.55 * (d_wz - act_wz);
+    const double mid_yaw = robot.yaw + 0.5 * act_wz * kDt;
+    robot.x += act_vx * std::cos(mid_yaw) * kDt;
+    robot.y += act_vx * std::sin(mid_yaw) * kDt;
+    robot.yaw += act_wz * kDt;
+    ++steps;
+  }
+  ASSERT_TRUE(reached);
+  const double rmse = std::sqrt(sum_e2 / std::max(1, steps));
+  EXPECT_LT(rmse, 0.005) << "80ms-lagged 40Hz corner RMSE=" << rmse;
+  const double goal_err = std::hypot(robot.x - path.back().x, robot.y - path.back().y);
+  EXPECT_LE(goal_err, 0.045) << "Terminal stop error=" << goal_err;
+}
+
 }  // namespace
 }  // namespace umeonigiri_autonomy

@@ -27,6 +27,7 @@
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "moveit_msgs/msg/display_robot_state.hpp"
+#include "nav_msgs/msg/odometry.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
@@ -50,6 +51,7 @@ namespace
 using FollowJointTrajectory = control_msgs::action::FollowJointTrajectory;
 using GripperCommand = control_msgs::action::GripperCommand;
 using umeonigiri_grasp::ArmGeometry;
+using umeonigiri_grasp::BasePose2D;
 using umeonigiri_grasp::CameraConfig;
 using umeonigiri_grasp::DetectionItem;
 using umeonigiri_grasp::GraspConfig;
@@ -182,6 +184,13 @@ public:
     arm_geom_.z0 = this->declare_parameter<double>("arm_z0_m", 0.13);
     arm_geom_.l1 = this->declare_parameter<double>("arm_l1_m", 0.28);
     arm_geom_.l2 = this->declare_parameter<double>("arm_l2_m", 0.12);
+    const auto mount_xyz = this->declare_parameter<std::vector<double>>(
+        "arm_mount_xyz", {0.26, 0.0, 0.05});
+    if (mount_xyz.size() >= 2) {
+      arm_mount_x_ = mount_xyz[0];
+      arm_mount_y_ = mount_xyz[1];
+    }
+    const auto odom_topic = this->declare_parameter<std::string>("mobile_base_odom_topic", "/odom");
 
     target_classes_ = this->declare_parameter<std::vector<std::string>>(
         "target_classes",
@@ -246,6 +255,12 @@ public:
         "/auto_grasp/grasp_result",
         10,
       [this](const std_msgs::msg::String::SharedPtr msg) {on_grasp_result(*msg);},
+        sub_opts);
+
+    odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
+        odom_topic,
+        20,
+      [this](const nav_msgs::msg::Odometry::SharedPtr msg) {on_odom(*msg);},
         sub_opts);
 
     // Services
@@ -394,6 +409,19 @@ private:
     }
   }
 
+  void on_odom(const nav_msgs::msg::Odometry & msg)
+  {
+    const auto & q = msg.pose.pose.orientation;
+    const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
+    const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+    const double yaw = std::atan2(siny_cosp, cosy_cosp);
+    std::lock_guard<std::mutex> lk(mtx_);
+    odom_pose_ = BasePose2D{msg.pose.pose.position.x, msg.pose.pose.position.y, yaw};
+    odom_vx_ = msg.twist.twist.linear.x;
+    odom_wz_ = msg.twist.twist.angular.z;
+    has_odom_ = true;
+  }
+
   void on_grasp_result(const std_msgs::msg::String & msg)
   {
     std::lock_guard<std::mutex> lk(mtx_);
@@ -518,6 +546,9 @@ private:
     }
     if (best == nullptr) {
       gate_.reset();
+      if (state_copy == "STOPPING") {
+        set_state("SEARCHING");
+      }
       return;
     }
 
@@ -528,22 +559,34 @@ private:
     }
 
     const auto [locked, streak] = gate_.update(best->item);
-    (void)streak;
     bool stop_detect_enabled = true;
+    bool has_odom_now = false;
+    BasePose2D odom_at_det{};
     {
       std::lock_guard<std::mutex> lk(mtx_);
       stop_detect_enabled = stop_on_detect_;
+      has_odom_now = has_odom_;
+      odom_at_det = odom_pose_;
     }
-    if (!locked || !auto_start_ || !stop_detect_enabled) {return;}
+    if (!auto_start_ || !stop_detect_enabled) {return;}
     if (monotonic_sec() - last_cycle_end_ < cooldown_sec_) {return;}
 
-    // Stop mobile base immediately when an object is locked during patrol driving.
-    cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
+    // Pre-brake on the very first detection frame (streak >= 1) so Nav2 cancels immediately
+    // and the rover does not overshoot the 18 cm arm workspace while waiting for confirm_frames.
+    if (streak >= 1) {
+      cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
+      if (state_copy != "STOPPING") {
+        set_state("STOPPING");
+      }
+    }
+    if (!locked) {return;}
 
     // Pass the upper quarter of the oblique bounding box so ray intersection estimates the
     // physical top of the object (z_top) without over-biasing toward the far edge.
     const double scan_top_v = std::max(0.0, best->item.cy - 0.25 * best->item.height);
-    start_grasp_async(best->xyz, best->track_key, best->item.cx, scan_top_v, joints);
+    start_grasp_async(
+        best->xyz, best->track_key, best->item.cx, scan_top_v, joints,
+        has_odom_now ? std::optional<BasePose2D>(odom_at_det) : std::nullopt);
   }
 
   void on_trigger(std::shared_ptr<std_srvs::srv::Trigger::Response> res)
@@ -598,7 +641,8 @@ private:
     const std::string & label,
     double scan_u = -1.0,
     double scan_v = -1.0,
-    const std::optional<Joint3> & scan_joints = std::nullopt)
+    const std::optional<Joint3> & scan_joints = std::nullopt,
+    const std::optional<BasePose2D> & odom_at_det = std::nullopt)
   {
     if (!geometry_verified_) {return false;}
     {
@@ -606,10 +650,133 @@ private:
       if (busy_) {return false;}
       busy_ = true;
     }
-    std::thread([this, target_xyz, label, scan_u, scan_v, scan_joints]() {
-        execute_pick_and_place(target_xyz, label, scan_u, scan_v, scan_joints);
+    std::thread([this, target_xyz, label, scan_u, scan_v, scan_joints, odom_at_det]() {
+        execute_pick_and_place(target_xyz, label, scan_u, scan_v, scan_joints, odom_at_det);
       }).detach();
     return true;
+  }
+
+  // Continuously publish zero cmd_vel until the mobile base settles to rest so Nav2 or
+  // momentum does not carry the object out of the eye-in-hand camera FOV before pre-grasp.
+  void brake_and_settle_base(double timeout_sec = 0.80)
+  {
+    const double deadline = monotonic_sec() + timeout_sec;
+    int still_ticks = 0;
+    while (rclcpp::ok() && monotonic_sec() < deadline) {
+      cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
+      bool has_odom = false;
+      double vx = 0.0;
+      double wz = 0.0;
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        has_odom = has_odom_;
+        vx = odom_vx_;
+        wz = odom_wz_;
+      }
+      if (!has_odom) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        if (++still_ticks >= 4) {break;}
+        continue;
+      }
+      if (std::abs(vx) < 0.015 && std::abs(wz) < 0.03) {
+        if (++still_ticks >= 3) {break;}
+      } else {
+        still_ticks = 0;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
+  }
+
+  // Slowly reverse by distance_m [m] using odometry feedback to bring an overshot object
+  // back into the reachable workspace and camera FOV.
+  void reverse_base_by(double distance_m, double speed_mps = 0.12)
+  {
+    if (distance_m <= 0.01) {return;}
+    BasePose2D start_pose{};
+    bool has_odom = false;
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      start_pose = odom_pose_;
+      has_odom = has_odom_;
+    }
+    const double max_dur = std::min(3.0, (distance_m / std::max(0.05, speed_mps)) + 0.6);
+    const double deadline = monotonic_sec() + max_dur;
+    geometry_msgs::msg::Twist rev;
+    rev.linear.x = -std::abs(speed_mps);
+    while (rclcpp::ok() && monotonic_sec() < deadline) {
+      if (has_odom) {
+        BasePose2D cur{};
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          cur = odom_pose_;
+        }
+        const double traveled = std::hypot(cur.x - start_pose.x, cur.y - start_pose.y);
+        if (traveled >= distance_m) {break;}
+      }
+      cmd_vel_pub_->publish(rev);
+      std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    brake_and_settle_base(0.50);
+  }
+
+  // Wait briefly for a fresh stationary detection after braking/reversing to refresh target_xyz.
+  std::optional<std::tuple<Vec3, double, double, Joint3>> reacquire_stationary_target(
+    const Vec3 & hint_xyz,
+    double wait_sec = 0.35)
+  {
+    const double after_t = monotonic_sec();
+    const double deadline = after_t + wait_sec;
+    while (rclcpp::ok() && monotonic_sec() < deadline) {
+      std::vector<DetectionItem> items;
+      double det_stamp = 0.0;
+      double det_ros = 0.0;
+      Joint3 joints{};
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        items = latest_detections_;
+        det_stamp = latest_det_stamp_;
+        det_ros = latest_det_ros_sec_;
+        joints = joint_interp_.lookup(det_ros, current_joints_);
+      }
+      if (det_stamp > after_t && !items.empty()) {
+        const DetectionItem * best_item = nullptr;
+        Vec3 best_xyz{};
+        double best_dist = std::numeric_limits<double>::infinity();
+        for (const auto & item : items) {
+          if (!umeonigiri_grasp::is_class_allowed(item, target_classes_)) {continue;}
+          if (item.score < min_conf_) {continue;}
+          if (cam_cfg_.width > 0 &&
+            (item.width / static_cast<double>(cam_cfg_.width)) > max_width_ratio_)
+          {
+            continue;
+          }
+          if (cam_cfg_.height > 0 && self_mask_bottom_ratio_ > 0.0) {
+            const double valid_h = static_cast<double>(cam_cfg_.height) *
+              (1.0 - self_mask_bottom_ratio_);
+            if (item.cy >= valid_h) {continue;}
+          }
+          const double gz_z =
+            umeonigiri_grasp::resolve_target_grasp_z(item.label, grasp_cfg_.grasp_plane_z);
+          auto proj = umeonigiri_grasp::project_detection_with_weight(
+              item, cam_cfg_, gz_z, joints, arm_geom_,
+              grasp_cfg_.workspace_min_r, grasp_cfg_.workspace_max_r);
+          if (!proj.has_value()) {continue;}
+          const double d = std::hypot(proj->xyz[0] - hint_xyz[0], proj->xyz[1] - hint_xyz[1]);
+          if (d < best_dist) {
+            best_dist = d;
+            best_xyz = proj->xyz;
+            best_item = &item;
+          }
+        }
+        if (best_item != nullptr) {
+          const double top_v = std::max(0.0, best_item->cy - 0.25 * best_item->height);
+          return std::make_tuple(best_xyz, best_item->cx, top_v, joints);
+        }
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    return std::nullopt;
   }
 
   void publish_endpoint_states(const Joint3 & start_q, const Joint3 & goal_q)
@@ -977,15 +1144,72 @@ private:
   }
 
   void execute_pick_and_place(
-    const Vec3 & target_xyz,
+    const Vec3 & initial_target_xyz,
     const std::string & label,
     double scan_u = -1.0,
     double scan_v = -1.0,
-    const std::optional<Joint3> & scan_joints = std::nullopt)
+    const std::optional<Joint3> & scan_joints_in = std::nullopt,
+    const std::optional<BasePose2D> & odom_at_det = std::nullopt)
   {
     bool mission_done = false;
     bool cycle_completed = false;
     try {
+      Vec3 target_xyz = initial_target_xyz;
+      std::optional<Joint3> scan_joints = scan_joints_in;
+
+      // 1. Brake and wait until the mobile base is completely stationary before moving the arm.
+      if (stop_on_detect_) {
+        set_state("STOPPING");
+        brake_and_settle_base(0.80);
+
+        // 2. Compensate target_xyz for any braking displacement measured on /odom.
+        bool has_stop_odom = false;
+        BasePose2D odom_at_stop{};
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          has_stop_odom = has_odom_;
+          odom_at_stop = odom_pose_;
+        }
+        if (odom_at_det.has_value() && has_stop_odom) {
+          target_xyz = umeonigiri_grasp::compensate_target_for_base_motion(
+              target_xyz, *odom_at_det, odom_at_stop, arm_mount_x_, arm_mount_y_);
+          const double backup_m = umeonigiri_grasp::compute_backup_distance_m(
+              target_xyz, grasp_cfg_.workspace_min_r, grasp_cfg_.workspace_max_r, 0.25);
+          if (backup_m > 0.02) {
+            RCLCPP_INFO(
+                this->get_logger(),
+                "Base overshot during braking (comp_x=%.3f m); backing up %.3f m to re-acquire.",
+                target_xyz[0], backup_m);
+            set_state("BACKING_UP");
+            reverse_base_by(backup_m, 0.12);
+            BasePose2D odom_after_back{};
+            {
+              std::lock_guard<std::mutex> lk(mtx_);
+              odom_after_back = odom_pose_;
+            }
+            target_xyz = umeonigiri_grasp::compensate_target_for_base_motion(
+                initial_target_xyz, *odom_at_det, odom_after_back, arm_mount_x_, arm_mount_y_);
+          }
+        }
+
+        // 3. Refresh target pose from a stationary camera frame; if still out of FOV, back up once.
+        auto fresh = reacquire_stationary_target(target_xyz, 0.35);
+        if (!fresh.has_value() && odom_at_det.has_value()) {
+          RCLCPP_WARN(
+              this->get_logger(),
+              "Target lost from camera FOV after stopping; backing up 0.12 m to re-acquire.");
+          set_state("BACKING_UP");
+          reverse_base_by(0.12, 0.12);
+          fresh = reacquire_stationary_target(target_xyz, 0.45);
+        }
+        if (fresh.has_value()) {
+          target_xyz = std::get<0>(*fresh);
+          scan_u = std::get<1>(*fresh);
+          scan_v = std::get<2>(*fresh);
+          scan_joints = std::get<3>(*fresh);
+        }
+      }
+
       Joint3 cur_q{};
       size_t picked_so_far = 0;
       {
@@ -1472,6 +1696,12 @@ cleanup:
   CameraConfig cam_cfg_;
   GraspConfig grasp_cfg_;
   ArmGeometry arm_geom_;
+  double arm_mount_x_ = 0.26;
+  double arm_mount_y_ = 0.0;
+  BasePose2D odom_pose_{};
+  double odom_vx_ = 0.0;
+  double odom_wz_ = 0.0;
+  bool has_odom_ = false;
   std::vector<std::string> target_classes_;
   double min_conf_ = 0.35;
   double max_width_ratio_ = 0.65;
@@ -1524,6 +1754,7 @@ cleanup:
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr js_sub_;
   rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr det_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr grasp_res_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
 
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr trigger_srv_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_srv_;

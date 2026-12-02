@@ -35,6 +35,7 @@ void ExactPathTrackerCore::Reset() {
   goal_yaw_ = 0.0;
   prev_vx_ = 0.0;
   prev_wz_ = 0.0;
+  lat_integral_ = 0.0;
   cmd_hist_head_ = 0;
   cmd_hist_count_ = 0;
 }
@@ -93,6 +94,7 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal
   if (!same_goal) {
     rotating_to_start_ = false;
     rotating_to_goal_ = false;
+    lat_integral_ = 0.0;
   }
   if (path.size() < 2) {
     rotating_to_start_ = false;
@@ -406,13 +408,14 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
   if (rotating_to_start_) {
     cmd.rotating_to_start = true;
     target_vx = 0.0;
+    lat_integral_ = 0.0;
     // Deceleration-bounded heading alignment prevents overshoot when exiting in-place spin.
     const double lag = std::clamp(cfg_.actuator_lag_s, 0.0, 0.25);
     const Pose2D pred_pose = PredictPoseWithLag(robot_pose, lag, meas_vx, meas_wz);
     const double e_th_pred = WrapAngle(raw_ref_yaw - pred_pose.yaw);
     const double abs_e = std::abs(e_th_pred);
     const double w_brake = std::sqrt(2.0 * (0.70 * cfg_.max_angular_accel) * abs_e);
-    const double w_mag = std::min({cfg_.start_rotate_vel, 2.5 * abs_e, w_brake});
+    const double w_mag = std::min({cfg_.start_rotate_vel, 2.8 * abs_e, w_brake});
     target_wz = std::copysign(w_mag, e_th_pred);
   } else {
     // Smith-predictor forward pose rollout over actual recent commands cancels loop phase lag.
@@ -445,7 +448,12 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     const double cos_scale = std::max(0.25, std::cos(e_theta));
     target_vx = ref_v * cos_scale;
     if (rem_dist > cfg_.goal_xy_tolerance) {
-      target_vx = std::max(target_vx, cfg_.min_linear_vel);
+      // Taper minimum creep velocity inside the final 0.35 m to eliminate stop overshoot.
+      const double terminal_min_v =
+          (rem_dist < 0.35)
+              ? std::min(cfg_.min_linear_vel, std::max(0.025, 0.35 * rem_dist))
+              : cfg_.min_linear_vel;
+      target_vx = std::max(target_vx, terminal_min_v);
     }
     target_vx = std::clamp(target_vx, 0.0, cfg_.max_linear_vel);
 
@@ -453,26 +461,38 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     const double max_dv_dn = cfg_.max_linear_decel * dt;
     const double v_exec = std::clamp(target_vx, prev_vx_ - max_dv_dn, prev_vx_ + max_dv_up);
 
-    // Smooth curvature feedforward avoids 1/dt polyline yaw-difference spikes.
-    const double s_mid = std::min(total_s, ref_s + 0.5 * v_exec * dt + cfg_.curvature_lookahead_m);
+    // Preview curvature ahead by actuator_lag_s so steering enters/exits corners in phase.
+    const double s_mid = std::min(
+        total_s, ref_s + v_exec * (0.5 * dt + lag) + cfg_.curvature_lookahead_m);
     const double theta_mid = SampleYawNear(seg, s_mid);
     const double kappa_mid = SampleCurvatureNear(seg, s_mid);
     const double w_ff = v_exec * kappa_mid;
 
-    // Bounded Stanley/LOS approach heading with speed-adaptive overdamping prevents
-    // rate-limiter saturation and continuous weaving under real/Gazebo loop delays.
+    // Bounded Stanley/LOS approach heading with critical-damping lookahead and leaky integral
+    // trim eliminates both steady-state lateral bias and limit-cycle weaving.
     const double k_y_cfg = std::max(0.5, cfg_.k_y);
-    const double k_th_eff = std::clamp(cfg_.k_theta, 0.8, 4.0);
+    const double k_th_eff = std::clamp(cfg_.k_theta, 0.8, 6.0);
     const double zeta = std::max(0.85, cfg_.damping_ratio);
     const double v_nom = std::max(cfg_.max_linear_vel, 0.25);
-    const double v_eff = std::max(v_exec, 0.12);
-    const double l_min = std::clamp(k_th_eff / (k_y_cfg * v_nom), 0.18, 0.65);
+    const double v_eff = std::max(v_exec, 0.10);
+    const double l_min = std::clamp(k_th_eff / (k_y_cfg * v_nom), 0.10, 0.55);
     const double l_damp = (4.0 * zeta * zeta * v_eff) / k_th_eff;
     const double l_cte = std::max(l_min, l_damp);
 
+    if (cfg_.k_i_lat > 0.0 && cfg_.max_lat_integral_rad > 0.0 && v_exec > 0.05 &&
+        std::abs(e_theta) < 0.6) {
+      // Gentle exponential leak prevents stale trim from carrying across unrelated legs.
+      const double leak = std::exp(-0.06 * dt);
+      lat_integral_ = std::clamp(
+          lat_integral_ * leak + cfg_.k_i_lat * e_lat * dt,
+          -cfg_.max_lat_integral_rad, cfg_.max_lat_integral_rad);
+    } else if (v_exec <= 0.05) {
+      lat_integral_ *= std::exp(-2.0 * dt);
+    }
+
     constexpr double kMaxApproachRad = 0.96;  // ~55 deg
-    const double psi_approach =
-        std::clamp(std::atan2(e_lat, l_cte), -kMaxApproachRad, kMaxApproachRad);
+    const double psi_approach = std::clamp(
+        std::atan2(e_lat, l_cte) + lat_integral_, -kMaxApproachRad, kMaxApproachRad);
     const double theta_des = WrapAngle(theta_mid + psi_approach);
     const double e_psi = WrapAngle(theta_des - ctrl_pose.yaw);
 
