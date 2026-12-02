@@ -57,6 +57,20 @@ MapListener::MapListener() : rclcpp::Node("umeonigiri_webnav_map_listener") {
   tf_static_sub_ = create_subscription<tf2_msgs::msg::TFMessage>(
       "/tf_static", StaticTfQos(),
       [this](tf2_msgs::msg::TFMessage::ConstSharedPtr msg) { OnTf(*msg); });
+  odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
+      "/odom", rclcpp::QoS(20),
+      [this](nav_msgs::msg::Odometry::ConstSharedPtr msg) { OnOdom(*msg); });
+}
+
+void MapListener::OnOdom(const nav_msgs::msg::Odometry& msg) {
+  const double vx = msg.twist.twist.linear.x;
+  const double vy = msg.twist.twist.linear.y;
+  const double wz = msg.twist.twist.angular.z;
+  if (!std::isfinite(vx) || !std::isfinite(vy) || !std::isfinite(wz)) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(lock_);
+  velocity_ = PlanarVelocity{vx, vy, wz};
 }
 
 void MapListener::OnTf(const tf2_msgs::msg::TFMessage& msg) {
@@ -96,16 +110,26 @@ void MapListener::OnTf(const tf2_msgs::msg::TFMessage& msg) {
 std::optional<nlohmann::json> MapListener::RobotPose() {
   std::optional<PlanarTransform> map_odom;
   std::optional<PlanarTransform> odom_base;
+  std::optional<PlanarVelocity> velocity;
   {
     std::lock_guard<std::mutex> lock(lock_);
     map_odom = map_odom_;
     odom_base = odom_base_;
+    velocity = velocity_;
   }
   if (!map_odom || !odom_base) {
     return std::nullopt;
   }
   const PlanarTransform pose = ComposePose(*map_odom, *odom_base);
-  return nlohmann::json{{"x", pose.tx}, {"y", pose.ty}, {"yaw", pose.yaw}};
+  nlohmann::json out{{"x", pose.tx}, {"y", pose.ty}, {"yaw", pose.yaw},
+                     {"has_velocity", velocity.has_value()}};
+  if (velocity) {
+    out["vx"] = velocity->vx;
+    out["vy"] = velocity->vy;
+    out["wz"] = velocity->wz;
+    out["speed"] = std::hypot(velocity->vx, velocity->vy);
+  }
+  return out;
 }
 
 std::optional<nlohmann::json> MapListener::Metadata() {

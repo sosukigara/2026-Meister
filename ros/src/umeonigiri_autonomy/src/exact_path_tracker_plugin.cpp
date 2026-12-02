@@ -51,8 +51,8 @@ class ExactPathTracker : public nav2_core::Controller {
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_linear_decel", rclcpp::ParameterValue(1.10));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_angular_accel", rclcpp::ParameterValue(2.40));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_lateral_accel", rclcpp::ParameterValue(0.45));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_y", rclcpp::ParameterValue(18.0));
-    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_theta", rclcpp::ParameterValue(4.6));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_y", rclcpp::ParameterValue(8.0));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".k_theta", rclcpp::ParameterValue(2.8));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".damping_ratio", rclcpp::ParameterValue(1.05));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".actuator_lag_s", rclcpp::ParameterValue(0.08));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".curvature_lookahead_m", rclcpp::ParameterValue(0.0));

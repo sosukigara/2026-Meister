@@ -105,6 +105,9 @@ const mapView = createMapView({
   onCursor: readout.update,
   onZoom: readout.setZoom,
   onFollowChange: syncFollowButton,
+  onDisplayPose: (pose) => {
+    signals.setPose({ value: position(pose.x, pose.y), note: degrees(pose.yaw), tone: 'ok' });
+  },
   onSelectWaypoint: (index) => {
     if (busy) {
       log.warn('航行中は目的地を編集できません');
@@ -432,6 +435,68 @@ async function loadMap(force = false) {
   }
 }
 
+// 60 fps exponential smoother for velocity HUD readout so numeric values glide cleanly.
+const VEL_SMOOTH_TAU_S = 0.08;
+const VEL_EPS_LIN = 0.002;
+const VEL_EPS_ANG = 0.004;
+let targetVel = null;
+let displayVel = null;
+let velFrame = 0;
+let velLastMs = 0;
+let prevRawPose = null;
+
+function formatVelocityHud(vx, wz) {
+  const lin = Math.abs(vx) < 0.005 ? 0 : vx;
+  const angDeg = (Math.abs(wz) < 0.005 ? 0 : wz) * (180 / Math.PI);
+  const sign = angDeg >= 0.5 ? '+' : '';
+  return {
+    value: lin.toFixed(2) + ' m/s',
+    note: sign + Math.round(angDeg) + '°/s',
+    tone: Math.abs(lin) >= 0.02 || Math.abs(angDeg) >= 2 ? 'active' : 'ok',
+  };
+}
+
+function stepVelocitySmoothing(now) {
+  velFrame = 0;
+  if (!targetVel) return;
+  if (!displayVel) {
+    displayVel = { ...targetVel };
+    velLastMs = now;
+    signals.setVelocity(formatVelocityHud(displayVel.vx, displayVel.wz));
+    return;
+  }
+  const dt = velLastMs > 0 ? Math.min(0.1, Math.max(0, (now - velLastMs) / 1000)) : 0;
+  velLastMs = now;
+  const dvx = targetVel.vx - displayVel.vx;
+  const dwz = targetVel.wz - displayVel.wz;
+  if (Math.abs(dvx) < VEL_EPS_LIN && Math.abs(dwz) < VEL_EPS_ANG) {
+    displayVel = { ...targetVel };
+    signals.setVelocity(formatVelocityHud(displayVel.vx, displayVel.wz));
+    return;
+  }
+  const alpha = dt > 0 ? 1 - Math.exp(-dt / VEL_SMOOTH_TAU_S) : 0;
+  if (alpha > 0) {
+    displayVel.vx += dvx * alpha;
+    displayVel.wz += dwz * alpha;
+  }
+  signals.setVelocity(formatVelocityHud(displayVel.vx, displayVel.wz));
+  velFrame = requestAnimationFrame(stepVelocitySmoothing);
+}
+
+function setTargetVelocity(vx, wz) {
+  targetVel = { vx, wz };
+  if (!displayVel) {
+    displayVel = { vx, wz };
+    velLastMs = performance.now();
+    signals.setVelocity(formatVelocityHud(displayVel.vx, displayVel.wz));
+    return;
+  }
+  if (velFrame === 0) {
+    velLastMs = performance.now();
+    velFrame = requestAnimationFrame(stepVelocitySmoothing);
+  }
+}
+
 async function pollPose() {
   if (document.hidden || poseBusy) return;
   poseBusy = true;
@@ -439,12 +504,35 @@ async function pollPose() {
     const pose = await getJson('/api/pose');
     if (!pose.has_pose) {
       signals.setPose({ value: '—', note: '未受信', tone: 'idle' });
+      signals.setVelocity({ value: '—', note: '—', tone: 'idle' });
+      targetVel = null;
+      displayVel = null;
+      prevRawPose = null;
       return;
     }
+    const nowMs = performance.now();
     mapView.setRobot({ x: pose.x, y: pose.y, yaw: pose.yaw });
-    signals.setPose({ value: position(pose.x, pose.y), note: degrees(pose.yaw), tone: 'ok' });
+    if (pose.has_velocity && Number.isFinite(pose.vx) && Number.isFinite(pose.wz)) {
+      setTargetVelocity(pose.vx, pose.wz);
+    } else if (prevRawPose) {
+      const dt = (nowMs - prevRawPose.t) / 1000;
+      if (dt > 0.01 && dt < 1.0) {
+        const dx = pose.x - prevRawPose.x;
+        const dy = pose.y - prevRawPose.y;
+        const fwd = dx * Math.cos(pose.yaw) + dy * Math.sin(pose.yaw);
+        const dyaw = Math.atan2(
+          Math.sin(pose.yaw - prevRawPose.yaw),
+          Math.cos(pose.yaw - prevRawPose.yaw),
+        );
+        setTargetVelocity(fwd / dt, dyaw / dt);
+      }
+    } else {
+      setTargetVelocity(0, 0);
+    }
+    prevRawPose = { x: pose.x, y: pose.y, yaw: pose.yaw, t: nowMs };
   } catch {
     signals.setPose({ value: '—', note: '切断', tone: 'bad' });
+    signals.setVelocity({ value: '—', note: '切断', tone: 'bad' });
   } finally {
     poseBusy = false;
   }
@@ -676,8 +764,8 @@ refreshAll(true);
 
 // Low-overhead polling (ETag/304 skips unchanged map frames at 0 bytes).
 setInterval(() => loadMap(false), 1500);
-// 10 Hz pose polling paired with 60 fps interpolation in map_view.js keeps motion smooth.
-setInterval(pollPose, 100);
+// 20 Hz pose/velocity polling paired with 60 fps interpolation keeps icon and HUD smooth.
+setInterval(pollPose, 50);
 setInterval(() => {
   if (!document.hidden) mode.poll();
 }, 3000);
