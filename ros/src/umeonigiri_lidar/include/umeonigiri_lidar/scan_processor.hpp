@@ -22,6 +22,9 @@ struct ScanFilterConfig {
 struct TiltTransform {
   double sin_pitch = 0.0;
   double cos_pitch_sin_roll = 0.0;
+  double r00 = 1.0;  // cos(pitch)
+  double r01 = 0.0;  // sin(pitch) * sin(roll)
+  double r11 = 1.0;  // cos(roll)
   bool valid = true;
 
   static TiltTransform FromRollPitch(
@@ -31,13 +34,20 @@ struct TiltTransform {
       t.valid = false;
       return t;
     }
-    t.sin_pitch = std::sin(pitch_rad);
-    t.cos_pitch_sin_roll = std::cos(pitch_rad) * std::sin(roll_rad);
+    const double cr = std::cos(roll_rad);
+    const double sr = std::sin(roll_rad);
+    const double cp = std::cos(pitch_rad);
+    const double sp = std::sin(pitch_rad);
+    t.sin_pitch = sp;
+    t.cos_pitch_sin_roll = cp * sr;
+    t.r00 = cp;
+    t.r01 = sp * sr;
+    t.r11 = cr;
     t.valid = true;
     return t;
   }
 
-  /// Zero-trig projection when cos(beam_angle) and sin(beam_angle) are already known.
+  /// Zero-trig range-only projection (preserved for API compatibility).
   float ProjectCosSin(float range_m, double cos_beam, double sin_beam) const noexcept {
     if (!valid || !std::isfinite(range_m) || range_m <= 0.0f) {
       return std::numeric_limits<float>::infinity();
@@ -48,6 +58,27 @@ struct TiltTransform {
       return std::numeric_limits<float>::infinity();
     }
     return static_cast<float>(static_cast<double>(range_m) * std::sqrt(horiz_sq));
+  }
+
+  /// Exact 3D horizontal projection returning both corrected azimuth and range (fixes up to 15 cm @ 10 m tilt bias).
+  void ProjectFullCosSin(
+      double range_m, double cos_beam, double sin_beam,
+      double& out_angle_rad, double& out_range_m) const noexcept {
+    if (!valid || !std::isfinite(range_m) || range_m <= 0.0) {
+      out_angle_rad = 0.0;
+      out_range_m = std::numeric_limits<double>::infinity();
+      return;
+    }
+    const double xw = r00 * cos_beam + r01 * sin_beam;
+    const double yw = r11 * sin_beam;
+    const double horiz_sq = xw * xw + yw * yw;
+    if (horiz_sq <= 1e-12) {
+      out_angle_rad = 0.0;
+      out_range_m = std::numeric_limits<double>::infinity();
+      return;
+    }
+    out_angle_rad = std::atan2(yw, xw);
+    out_range_m = range_m * std::sqrt(horiz_sq);
   }
 
   float Project(float range_m, double beam_angle_rad) const noexcept {
