@@ -246,5 +246,5 @@ export function createVisionPanel({
     }
   });
 
-  return { poll, get: () => current };
+  return { poll, get: () => current, toggle: () => toggleEl.click() };
 }

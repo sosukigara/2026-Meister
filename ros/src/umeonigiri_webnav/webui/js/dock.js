@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: MIT
+'use strict';
+
+const WIDTH_KEY = 'meister.dock.width.v3';
+const CAM_KEY = 'meister.cam.collapsed.v3';
+const MIN_DOCK_W = 280;
+const MAX_DOCK_W = 560;
+
+export function createDock({
+  dockEl,
+  splitterEl,
+  camPanelEl,
+  camCollapseBtn,
+  tabButtons,
+  tabPanes,
+  warnBadgeEl,
+  jumpButtons,
+}) {
+  let activeTab = 'route';
+  let unreadWarns = 0;
+
+  function applyWidth(px) {
+    if (!dockEl) return;
+    const clamped = Math.max(MIN_DOCK_W, Math.min(MAX_DOCK_W, Math.round(px)));
+    dockEl.style.width = `${clamped}px`;
+    try {
+      window.localStorage?.setItem(WIDTH_KEY, String(clamped));
+    } catch {
+    }
+  }
+
+  try {
+    const savedW = Number(window.localStorage?.getItem(WIDTH_KEY));
+    if (Number.isFinite(savedW) && savedW >= MIN_DOCK_W && savedW <= MAX_DOCK_W) {
+      dockEl.style.width = `${savedW}px`;
+    }
+  } catch {
+  }
+
+  function setCamCollapsed(collapsed) {
+    if (!camPanelEl || !camCollapseBtn) return;
+    camPanelEl.classList.toggle('is-collapsed', collapsed);
+    camCollapseBtn.setAttribute('aria-expanded', String(!collapsed));
+    camCollapseBtn.title = collapsed ? 'カメラ枠を展開' : 'カメラ枠を折りたたむ';
+    try {
+      window.localStorage?.setItem(CAM_KEY, collapsed ? '1' : '0');
+    } catch {
+    }
+  }
+
+  if (camPanelEl && camCollapseBtn) {
+    try {
+      if (window.localStorage?.getItem(CAM_KEY) === '1') setCamCollapsed(true);
+    } catch {
+    }
+    camCollapseBtn.addEventListener('click', () => {
+      setCamCollapsed(!camPanelEl.classList.contains('is-collapsed'));
+    });
+  }
+
+  function renderWarnBadge() {
+    if (!warnBadgeEl) return;
+    warnBadgeEl.hidden = unreadWarns === 0;
+    warnBadgeEl.textContent = unreadWarns > 99 ? '99+' : String(unreadWarns);
+  }
+
+  function setTab(name) {
+    if (!tabPanes[name]) return;
+    activeTab = name;
+    Object.entries(tabButtons).forEach(([key, btn]) => {
+      if (!btn) return;
+      const active = key === name;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    Object.entries(tabPanes).forEach(([key, pane]) => {
+      if (!pane) return;
+      const active = key === name;
+      pane.hidden = !active;
+      pane.classList.toggle('is-active', active);
+    });
+    if (name === 'log' && unreadWarns > 0) {
+      unreadWarns = 0;
+      renderWarnBadge();
+    }
+  }
+
+  Object.entries(tabButtons).forEach(([key, btn]) => {
+    btn?.addEventListener('click', () => setTab(key));
+  });
+
+  jumpButtons.forEach((btn) => {
+    const target = btn?.dataset?.jumpTab;
+    if (target) btn.addEventListener('click', () => setTab(target));
+  });
+
+  if (splitterEl && dockEl) {
+    let dragging = false;
+    let startX = 0;
+    let startW = 360;
+
+    splitterEl.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      dragging = true;
+      startX = event.clientX;
+      startW = dockEl.getBoundingClientRect().width;
+      splitterEl.classList.add('is-dragging');
+      splitterEl.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+
+    splitterEl.addEventListener('pointermove', (event) => {
+      if (!dragging) return;
+      applyWidth(startW + (startX - event.clientX));
+    });
+
+    const endDrag = (event) => {
+      if (!dragging) return;
+      dragging = false;
+      splitterEl.classList.remove('is-dragging');
+      if (splitterEl.hasPointerCapture?.(event.pointerId)) {
+        splitterEl.releasePointerCapture(event.pointerId);
+      }
+    };
+    splitterEl.addEventListener('pointerup', endDrag);
+    splitterEl.addEventListener('pointercancel', endDrag);
+
+    splitterEl.addEventListener('keydown', (event) => {
+      const cur = dockEl.getBoundingClientRect().width;
+      if (event.key === 'ArrowLeft') {
+        applyWidth(cur + 24);
+        event.preventDefault();
+      } else if (event.key === 'ArrowRight') {
+        applyWidth(cur - 24);
+        event.preventDefault();
+      }
+    });
+  }
+
+  return {
+    setTab,
+    currentTab: () => activeTab,
+    notifyWarn() {
+      if (activeTab === 'log') return;
+      unreadWarns += 1;
+      renderWarnBadge();
+    },
+  };
+}

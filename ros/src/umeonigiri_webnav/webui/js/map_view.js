@@ -37,15 +37,47 @@ export function createMapView({
   const rootStyle = getComputedStyle(document.documentElement);
   const token = (name) => rootStyle.getPropertyValue(name).trim();
   const palette = {
-    accent: token('--accent') || '#e0a83f',
-    accentStrong: token('--accent-strong') || '#eebc62',
-    cyan: token('--cyan') || '#6fd0de',
-    green: token('--green') || '#57c08a',
-    red: token('--red') || '#e2685c',
-    ink: token('--ink') || '#e9edf2',
-    surface: token('--surface') || '#0e1218',
-    bg: token('--bg') || '#0a0d11',
+    accent: token('--accent') || '#3b82f6',
+    accentStrong: token('--accent-strong') || '#60a5fa',
+    cyan: token('--cyan') || '#38bdf8',
+    green: token('--green') || '#34d399',
+    amber: token('--amber') || '#f59e0b',
+    red: token('--red') || '#ef4444',
+    ink: token('--ink') || '#e4e7ee',
+    surface: token('--surface') || '#181a20',
+    bg: token('--bg') || '#0d0e12',
   };
+
+  // Remap ROS grayscale OccupancyGrid (unknown=205, free=255, wall=0) to dark workbench tones
+  // once per ETag update so runtime canvas draws stay zero-overhead.
+  function rethemeMapImage(source) {
+    const w = source.width || source.naturalWidth;
+    const h = source.height || source.naturalHeight;
+    if (!w || !h) return source;
+    const off = document.createElement('canvas');
+    off.width = w;
+    off.height = h;
+    const octx = off.getContext('2d', { willReadFrequently: true });
+    octx.drawImage(source, 0, 0);
+    const imgData = octx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const g = d[i];
+      if (g >= 198 && g <= 212) {
+        d[i] = 17;
+        d[i + 1] = 19;
+        d[i + 2] = 24;
+      } else {
+        const t = g / 255;
+        d[i] = Math.round(220 + (37 - 220) * t);
+        d[i + 1] = Math.round(227 + (42 - 227) * t);
+        d[i + 2] = Math.round(238 + (52 - 238) * t);
+      }
+      d[i + 3] = 255;
+    }
+    octx.putImageData(imgData, 0, 0);
+    return off;
+  }
   const monoFont = token('--font-mono') || 'monospace';
   const labelFont = (size) => `500 ${size}px ${monoFont}`;
 
@@ -412,16 +444,15 @@ export function createMapView({
       const isPass = point.stop === false;
       const length = isPass ? 15 : 22;
       const highlighted = hovered === index;
-      const current = activeWaypoint === index || (activeWaypoint === null && nextResumeWaypoint === index);
+      const isRunningActive = activeWaypoint === index;
+      const isResumeTarget = activeWaypoint === null && nextResumeWaypoint === index;
+      const current = isRunningActive || isResumeTarget;
       const done =
         (activeWaypoint !== null && index < activeWaypoint) ||
         (index < completedWaypoints && !current);
       const baseColor = isPass ? palette.cyan : palette.accent;
-      const color = done
-        ? palette.green
-        : highlighted || current
-          ? palette.accentStrong
-          : baseColor;
+      const activeColor = isResumeTarget ? palette.amber : isRunningActive ? palette.cyan : palette.accentStrong;
+      const color = done ? palette.green : highlighted || current ? activeColor : baseColor;
 
       drawArrow(
         p,
@@ -433,8 +464,8 @@ export function createMapView({
       if (current) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, MARKER_RADIUS + 5, 0, Math.PI * 2);
-        ctx.strokeStyle = palette.accent;
-        ctx.globalAlpha = 0.45;
+        ctx.strokeStyle = activeColor;
+        ctx.globalAlpha = 0.55;
         ctx.lineWidth = 1.5;
         ctx.stroke();
         ctx.globalAlpha = 1;
@@ -450,11 +481,11 @@ export function createMapView({
       } else {
         ctx.arc(p.x, p.y, MARKER_RADIUS, 0, Math.PI * 2);
       }
-      ctx.fillStyle = highlighted || current ? palette.accent : palette.surface;
+      ctx.fillStyle = highlighted || current ? activeColor : palette.surface;
       ctx.fill();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = color;
-      ctx.globalAlpha = highlighted || current ? 1 : 0.88;
+      ctx.globalAlpha = highlighted || current ? 1 : 0.92;
       ctx.stroke();
       ctx.globalAlpha = 1;
       ctx.fillStyle = highlighted || current ? palette.bg : palette.ink;
@@ -490,16 +521,29 @@ export function createMapView({
     ctx.translate(p.x, p.y);
     ctx.rotate(-pose.yaw);
 
-    // Subtle chassis footprint outline at true scale (minimum visible size).
+    // 6-wheel chassis footprint outline at true scale (minimum visible size).
     ctx.beginPath();
     ctx.rect(-bodyL * 0.5, -bodyW * 0.5, bodyL, bodyW);
     ctx.fillStyle = palette.cyan;
     ctx.globalAlpha = 0.14;
     ctx.fill();
-    ctx.globalAlpha = 0.72;
+    ctx.globalAlpha = 0.8;
     ctx.strokeStyle = palette.cyan;
     ctx.lineWidth = 1.25;
     ctx.stroke();
+
+    // Subtle 6-wheel marks (front, mid, rear axles) when zoomed in enough to read.
+    if (bodyL >= 20) {
+      const wLen = Math.max(3, bodyL * 0.18);
+      const wThick = Math.max(1.5, bodyW * 0.09);
+      ctx.fillStyle = palette.ink;
+      ctx.globalAlpha = 0.7;
+      for (const fx of [-0.34, 0, 0.34]) {
+        const wx = fx * bodyL - wLen * 0.5;
+        ctx.fillRect(wx, -bodyW * 0.5 - wThick, wLen, wThick);
+        ctx.fillRect(wx, bodyW * 0.5, wLen, wThick);
+      }
+    }
 
     // Forward chevron / heading pointer.
     ctx.globalAlpha = 1;
@@ -764,7 +808,11 @@ export function createMapView({
       if (image && image !== next && typeof image.close === 'function') {
         image.close();
       }
-      image = next;
+      const themed = next ? rethemeMapImage(next) : null;
+      if (next && themed !== next && typeof next.close === 'function') {
+        next.close();
+      }
+      image = themed;
       requestDraw();
     },
     setWaypoints(list) {

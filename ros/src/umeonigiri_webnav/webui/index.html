@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#f4f3ef">
+<meta name="theme-color" content="#121318">
 <title>Meister</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
@@ -14,15 +14,15 @@
   サーバーと切断されています（最終受信 <span id="offline-age">—</span>）
 </p>
 
-<!-- 1. Top Command Rail -->
-<header class="cmd-rail">
-  <div class="rail-left">
+<!-- 1. Top Command Bar -->
+<header class="cmd-bar">
+  <div class="bar-left">
     <div class="brand">
       <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <path d="M12 3.1c1 0 1.8.5 2.4 1.4l6.2 10c1.1 1.7.1 3.9-1.9 4.4-.4.1-.8.2-1.3.2H6.6c-1.9 0-3.1-2.1-2-3.7l6.2-10.9c.5-.9 1.2-1.4 2.2-1.4Z"
               fill="currentColor"/>
-        <path d="M8.4 15h7.2v4.2c0 .4-.3.6-.6.6H9c-.3 0-.6-.2-.6-.6V15Z" fill="var(--bg)"/>
-        <circle cx="12" cy="10.2" r="1.5" fill="var(--accent)"/>
+        <path d="M8.4 15h7.2v4.2c0 .4-.3.6-.6.6H9c-.3 0-.6-.2-.6-.6V15Z" fill="var(--chrome)"/>
+        <circle cx="12" cy="10.2" r="1.5" fill="var(--cyan)"/>
       </svg>
       <h1 class="brand-name">Meister</h1>
     </div>
@@ -36,18 +36,16 @@
              autocomplete="off" spellcheck="false" aria-label="保存する地図の名前">
       <button id="btn-save-map" class="btn btn-flat btn-xs" type="button">地図保存</button>
     </div>
-    <span class="live-stamp" id="map-live-stamp" title="SLAM 地図の最終更新時刻" hidden></span>
   </div>
 
-  <!-- Primary Mission Controls (Centered) -->
-  <div class="rail-center" role="group" aria-label="走行操作">
+  <div class="bar-center" role="group" aria-label="走行操作">
     <button id="btn-coverage" class="btn btn-flat" type="button"
             title="床全体をカメラで1回以上通過する往復経路を自動生成して開始 (S)">全面探索</button>
     <button id="btn-send" class="btn btn-primary" type="button">走行開始</button>
-    <button id="btn-cancel" class="btn btn-danger" type="button">停止</button>
+    <button id="btn-cancel" class="btn btn-danger" type="button" title="走行を即時停止 (Esc)">停止</button>
   </div>
 
-  <div class="rail-right">
+  <div class="bar-right">
     <button id="btn-rosbag" class="btn btn-rec" type="button"
             title="ROSBAG 録画を開始 / 停止 (R)" aria-pressed="false">
       <span class="rec-dot" aria-hidden="true"></span>
@@ -66,24 +64,69 @@
   </div>
 </header>
 
-<!-- 2. Full-Width Map Viewport -->
-<main class="studio">
-  <section class="viewport" aria-label="地図ビューポート">
-    <div class="map-stage" id="map-stage">
-      <canvas id="map-canvas" tabindex="0"
-              aria-label="地図キャンバス。クリックで目的地を追加、ドラッグで向きを指定"></canvas>
-      <div class="map-empty" id="map-empty">
-        <p class="map-empty-title">地図データ待機中</p>
-        <p class="map-empty-sub">SLAM が地図を配信すると自動で表示されます</p>
+<!-- 2. Foxglove-style Docked Workbench -->
+<main class="workbench">
+  <!-- Left Primary Panel: 2D Map -->
+  <section class="panel map-pane" aria-label="2D マップ">
+    <div class="panel-head">
+      <span class="panel-title">2D マップ</span>
+      <span class="live-stamp" id="map-live-stamp" title="SLAM 地図の最終更新時刻" hidden></span>
+      <span class="panel-meta" id="gauge-map" data-tone="idle">
+        <span class="pip" aria-hidden="true"></span>
+        <span data-value>—</span>
+        <span class="meta-sub" data-note>未受信</span>
+      </span>
+
+      <div class="panel-tools" role="toolbar" aria-label="地図操作">
+        <button id="btn-follow" class="tool-btn" type="button" title="ロボット追従 (T)" aria-pressed="false">追従</button>
+        <button id="btn-grid" class="tool-btn" type="button" title="1m 格子 (G)" aria-pressed="true">格子</button>
+        <button id="btn-pan" class="tool-btn" type="button" title="移動モード" aria-pressed="false">移動</button>
+        <span class="v-rule-sm" aria-hidden="true"></span>
+        <button id="btn-zoom-in" class="tool-btn tool-icon" type="button" title="拡大 (+)" aria-label="拡大">
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btn-zoom-out" class="tool-btn tool-icon" type="button" title="縮小 (−)" aria-label="縮小">
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btn-fit" class="tool-btn" type="button" title="全体表示 (F)" aria-label="全体表示">全体</button>
+        <button id="btn-clear-trail" class="tool-btn tool-icon" type="button" title="走行軌跡を消去" aria-label="走行軌跡を消去">
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3 12.5 6 8.5l3 2.5 4-7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
       </div>
     </div>
 
-    <!-- Collapsible Picture-in-Picture Camera Viewfinder -->
-    <section class="cam-pip" id="cam-pip" aria-label="認識カメラ">
-      <div class="pip-head">
-        <span class="pip-title">カメラ</span>
+    <div class="viewport">
+      <div class="map-stage" id="map-stage">
+        <canvas id="map-canvas" tabindex="0"
+                aria-label="地図キャンバス。クリックで目的地を追加、ドラッグで向きを指定"></canvas>
+        <div class="map-empty" id="map-empty">
+          <p class="map-empty-title">地図データ待機中</p>
+          <p class="map-empty-sub">SLAM が OccupancyGrid を配信すると自動で表示されます</p>
+        </div>
+      </div>
+
+      <!-- Subtle bottom-left cursor & zoom overlay -->
+      <div class="map-overlay">
+        <span class="ov-key">CURSOR</span>
+        <span class="ov-val" id="map-readout">—</span>
+        <span class="v-rule-sm" aria-hidden="true"></span>
+        <span class="ov-val ov-zoom" id="map-zoom-readout">100%</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Draggable 1px Splitter -->
+  <div class="splitter" id="dock-splitter" role="separator" aria-orientation="vertical"
+       aria-label="サイドパネル幅の調整" tabindex="0"></div>
+
+  <!-- Right Inspector Dock -->
+  <aside class="inspector-dock" id="inspector-dock" aria-label="インスペクタドック">
+    <!-- Top Dock Panel: Vision Camera -->
+    <section class="panel cam-panel" id="cam-panel" aria-label="認識カメラ">
+      <div class="panel-head">
+        <span class="panel-title">認識カメラ</span>
         <span class="status-text" id="vision-badge" data-tone="idle">待機</span>
-        <div class="pip-tools">
+        <div class="panel-tools">
           <button id="btn-vision-expand" class="btn btn-icon btn-xs" type="button"
                   title="拡大表示" aria-label="拡大表示" aria-haspopup="dialog">
             <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
@@ -102,7 +145,8 @@
           </button>
         </div>
       </div>
-      <div class="pip-body" id="cam-pip-body">
+
+      <div class="cam-body" id="cam-panel-body">
         <div class="vision-stage" id="vision-stage">
           <img id="vision-stream" alt="認識カメラ映像" hidden>
           <div class="vision-empty" id="vision-empty">
@@ -111,108 +155,67 @@
           </div>
         </div>
         <div class="cam-meta">
-          <span id="vision-fps">—</span>
-          <span id="vision-size">—</span>
-          <span id="vision-age">—</span>
-          <span id="vision-count">0 件</span>
+          <span><b class="meta-k">FPS</b> <span id="vision-fps">—</span></span>
+          <span><b class="meta-k">RES</b> <span id="vision-size">—</span></span>
+          <span><b class="meta-k">AGE</b> <span id="vision-age">—</span></span>
+          <span><b class="meta-k">DET</b> <span id="vision-count">0 件</span></span>
         </div>
         <ol class="detections" id="vision-detections"></ol>
         <p class="vision-source" id="vision-source" hidden>—</p>
       </div>
     </section>
 
-    <!-- Bottom-left Live Telemetry & Coordinate Strip -->
-    <div class="map-hud map-hud-bl" id="signals">
-      <span class="hud-cell" id="gauge-pose" data-tone="idle">
-        <span class="pip" aria-hidden="true"></span>
-        <span class="hud-key">機体</span>
-        <span class="hud-val" data-value>—</span>
-        <span class="hud-sub" data-note>待機</span>
-      </span>
-      <span class="v-rule-sm" aria-hidden="true"></span>
-      <span class="hud-cell" id="gauge-velocity" data-tone="idle">
-        <span class="hud-key">速度</span>
-        <span class="hud-val" data-value>—</span>
-        <span class="hud-sub" data-note>—</span>
-      </span>
-      <span class="v-rule-sm" aria-hidden="true"></span>
-      <span class="hud-cell" id="gauge-map" data-tone="idle">
-        <span class="hud-key">地図</span>
-        <span class="hud-val" data-value>—</span>
-        <span class="hud-sub" data-note>—</span>
-      </span>
-      <span class="v-rule-sm" aria-hidden="true"></span>
-      <span class="hud-cell">
-        <span class="hud-key">位置</span>
-        <span class="hud-val" id="map-readout">—</span>
-      </span>
-      <span class="v-rule-sm" aria-hidden="true"></span>
-      <span class="hud-val hud-zoom" id="map-zoom-readout">100%</span>
-      <!-- Hidden hook elements kept for instruments.js compatibility -->
-      <span id="gauge-nav" data-tone="idle" hidden><span data-value></span><span data-note></span></span>
-      <span id="gauge-arm" data-tone="idle" hidden><span data-value></span><span data-note></span></span>
-      <span id="gauge-vision" data-tone="idle" hidden><span data-value></span><span data-note></span></span>
-    </div>
+    <!-- Bottom Dock Panel: Tabbed Route / Arm / Log Inspector -->
+    <section class="panel deck-panel" aria-label="制御インスペクタ">
+      <div class="tab-bar" role="tablist" aria-label="インスペクタ切替">
+        <button id="tab-route" class="tab-btn is-active" type="button" role="tab"
+                aria-selected="true" aria-controls="pane-route" data-tab="route">
+          <span>経路</span>
+          <span class="tab-badge" id="tour-count">0</span>
+        </button>
+        <button id="tab-arm" class="tab-btn" type="button" role="tab"
+                aria-selected="false" aria-controls="pane-arm" data-tab="arm">
+          <span class="pip" id="arm-tab-dot" data-tone="idle" aria-hidden="true"></span>
+          <span>アーム</span>
+        </button>
+        <button id="tab-log" class="tab-btn" type="button" role="tab"
+                aria-selected="false" aria-controls="pane-log" data-tab="log">
+          <span>ログ</span>
+          <span class="tab-badge tab-badge-warn" id="log-warn-badge" hidden>0</span>
+        </button>
+      </div>
 
-    <!-- Bottom-right Vertical CAD Tool Strip -->
-    <div class="map-hud map-hud-br" role="toolbar" aria-label="地図操作">
-      <button id="btn-follow" class="tool-btn" type="button" title="ロボット追従 (T)" aria-pressed="false">追従</button>
-      <button id="btn-grid" class="tool-btn" type="button" title="1m 格子 (G)" aria-pressed="true">格子</button>
-      <button id="btn-pan" class="tool-btn" type="button" title="移動モード" aria-pressed="false">移動</button>
-      <span class="h-rule" aria-hidden="true"></span>
-      <button id="btn-zoom-in" class="tool-btn" type="button" title="拡大 (+)" aria-label="拡大">
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-      </button>
-      <button id="btn-zoom-out" class="tool-btn" type="button" title="縮小 (−)" aria-label="縮小">
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-      </button>
-      <button id="btn-fit" class="tool-btn" type="button" title="全体表示 (F)" aria-label="全体表示">全体</button>
-      <button id="btn-clear-trail" class="tool-btn" type="button" title="走行軌跡を消去" aria-label="走行軌跡を消去">
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 12.5 6 8.5l3 2.5 4-7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
-    </div>
-  </section>
-
-  <!-- 3. Bottom 3-Column Operations Deck -->
-  <section class="ops-deck" aria-label="運用デッキ">
-    <div class="route-progress" id="route-progress" aria-hidden="true">
-      <div class="route-progress-bar" id="route-progress-bar"></div>
-    </div>
-
-    <div class="deck-grid">
-      <!-- Column 1: Route & Waypoints -->
-      <section class="deck-col deck-route" aria-labelledby="route-title">
-        <div class="col-head">
-          <h2 class="col-title" id="route-title">経路</h2>
-          <span class="route-summary"><b id="tour-count">0</b> 地点 · <b id="tour-distance">0.0</b> m</span>
+      <!-- Tab Pane 1: Route & Waypoints -->
+      <div id="pane-route" class="tab-pane is-active" role="tabpanel" aria-labelledby="tab-route">
+        <div class="sub-bar">
           <span class="status-text" id="nav-badge" data-tone="idle">—</span>
-          <span class="nav-message" id="nav-message" role="status">—</span>
-          <div class="col-tools">
+          <span class="route-dist"><b id="tour-distance">0.0</b> m</span>
+          <div class="sub-tools">
             <button id="btn-add-home" class="btn btn-ghost btn-xs" type="button" title="原点 (0,0) を追加">原点</button>
             <button id="btn-add-coord" class="btn btn-ghost btn-xs" type="button" title="座標指定で追加">座標</button>
             <button id="btn-reverse" class="btn btn-ghost btn-xs" type="button" title="順番を逆転" disabled>逆順</button>
             <button id="btn-undo" class="btn btn-icon btn-xs" type="button" title="1つ戻す (Z)" aria-label="1つ戻す">
-              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M6.5 4 3 7.5 6.5 11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 7.5h6a3.5 3.5 0 0 1 0 7H7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6.5 4 3 7.5 6.5 11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 7.5h6a3.5 3.5 0 0 1 0 7H7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
             </button>
             <button id="btn-clear" class="btn btn-icon btn-xs" type="button" title="全消去 (C)" aria-label="全消去">
-              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3.5 5h9M6.5 5V3.5h3V5M5 5l.5 7.5h5L11 5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3.5 5h9M6.5 5V3.5h3V5M5 5l.5 7.5h5L11 5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
           </div>
         </div>
+        <p class="nav-msg-bar" id="nav-message" role="status">—</p>
         <div class="route-scroll">
           <ol class="waypoint-list" id="waypoint-list"></ol>
           <p class="empty-note" id="waypoint-empty">
             地図をクリックして目的地を追加するか、上部の「全面探索」で床全体を巡回できます。
           </p>
         </div>
-      </section>
+      </div>
 
-      <!-- Column 2: Arm Control -->
-      <section class="deck-col deck-arm" aria-labelledby="arm-title">
-        <div class="col-head">
-          <h2 class="col-title" id="arm-title">アーム</h2>
+      <!-- Tab Pane 2: Arm Control -->
+      <div id="pane-arm" class="tab-pane" role="tabpanel" aria-labelledby="tab-arm" hidden>
+        <div class="sub-bar">
           <span class="status-text" id="arm-badge" data-tone="idle">未接続</span>
-          <div class="col-tools">
+          <div class="sub-tools">
             <button id="btn-arm-stop-toggle" class="switch" type="button" role="switch"
                     aria-checked="true" aria-label="検出時に停止して自動回収" disabled>
               <span class="switch-label">検出時停止</span>
@@ -236,28 +239,70 @@
           <div><dt>精度</dt><dd id="arm-accuracy">—</dd></div>
         </dl>
         <div class="arm-actions">
-          <button id="btn-arm-trigger" class="btn btn-flat btn-xs" type="button" disabled>自動把持 開始</button>
-          <button id="btn-arm-reset" class="btn btn-ghost btn-xs" type="button" disabled>探索リセット</button>
+          <button id="btn-arm-trigger" class="btn btn-flat" type="button" disabled>自動把持 開始</button>
+          <button id="btn-arm-reset" class="btn btn-ghost" type="button" disabled>探索リセット</button>
         </div>
-      </section>
+      </div>
 
-      <!-- Column 3: Event Log -->
-      <section class="deck-col deck-log" aria-labelledby="event-title">
-        <div class="col-head">
-          <h2 class="col-title" id="event-title">ログ</h2>
-          <div class="col-tools">
-            <div class="segmented" role="group" aria-label="ログ絞り込み">
-              <button id="btn-log-all" class="seg-btn is-active" type="button" aria-pressed="true">すべて</button>
-              <button id="btn-log-warn" class="seg-btn" type="button" aria-pressed="false">警告</button>
-            </div>
+      <!-- Tab Pane 3: Event Log -->
+      <div id="pane-log" class="tab-pane" role="tabpanel" aria-labelledby="tab-log" hidden>
+        <div class="sub-bar">
+          <div class="segmented" role="group" aria-label="ログ絞り込み">
+            <button id="btn-log-all" class="seg-btn is-active" type="button" aria-pressed="true">すべて</button>
+            <button id="btn-log-warn" class="seg-btn" type="button" aria-pressed="false">警告</button>
+          </div>
+          <div class="sub-tools">
             <button id="btn-log-clear" class="btn btn-ghost btn-xs" type="button">消去</button>
           </div>
         </div>
         <ol class="event-log" id="event-log" tabindex="0" aria-label="イベント履歴"></ol>
-      </section>
-    </div>
-  </section>
+      </div>
+    </section>
+  </aside>
 </main>
+
+<!-- 3. Bottom Telemetry Status Bar -->
+<footer class="status-bar" id="signals" aria-label="テレメトリステータス">
+  <div class="route-progress" id="route-progress" aria-hidden="true">
+    <div class="route-progress-bar" id="route-progress-bar"></div>
+  </div>
+  <div class="status-cells">
+    <button class="sb-cell sb-btn" id="gauge-nav" data-tone="idle" data-jump-tab="route" type="button" title="経路パネルを表示">
+      <span class="pip" aria-hidden="true"></span>
+      <span class="sb-k">NAV</span>
+      <span class="sb-v" data-value>—</span>
+      <span class="sb-n" data-note>—</span>
+    </button>
+    <span class="sb-sep" aria-hidden="true"></span>
+    <span class="sb-cell" id="gauge-pose" data-tone="idle">
+      <span class="pip" aria-hidden="true"></span>
+      <span class="sb-k">POSE</span>
+      <span class="sb-v" data-value>—</span>
+      <span class="sb-n" data-note>待機</span>
+    </span>
+    <span class="sb-sep" aria-hidden="true"></span>
+    <span class="sb-cell" id="gauge-velocity" data-tone="idle">
+      <span class="sb-k">VEL</span>
+      <span class="sb-v" data-value>—</span>
+      <span class="sb-n" data-note>—</span>
+    </span>
+    <span class="sb-sep" aria-hidden="true"></span>
+    <button class="sb-cell sb-btn" id="gauge-arm" data-tone="idle" data-jump-tab="arm" type="button" title="アームパネルを表示">
+      <span class="pip" aria-hidden="true"></span>
+      <span class="sb-k">ARM</span>
+      <span class="sb-v" data-value>—</span>
+      <span class="sb-n" data-note>未接続</span>
+    </button>
+    <span class="sb-sep" aria-hidden="true"></span>
+    <span class="sb-cell" id="gauge-vision" data-tone="idle">
+      <span class="pip" aria-hidden="true"></span>
+      <span class="sb-k">CAM</span>
+      <span class="sb-v" data-value>—</span>
+      <span class="sb-n" data-note>待機</span>
+    </span>
+    <span class="sb-hint">Enter 走行 · Esc 停止 · 1-3 パネル · ? 一覧</span>
+  </div>
+</footer>
 
 <!-- 座標の直接入力と並べ替え -->
 <dialog id="point-dialog" class="dialog" aria-labelledby="point-dialog-title" aria-describedby="point-dialog-note">
@@ -366,6 +411,7 @@
       <div><dt><kbd>Enter</kbd></dt><dd>走行開始 / 再開</dd></div>
       <div><dt><kbd>S</kbd></dt><dd>全面探索を開始</dd></div>
       <div><dt><kbd>Esc</kbd></dt><dd>走行を停止</dd></div>
+      <div><dt><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></dt><dd>経路 / アーム / ログ タブ切替</dd></div>
       <div><dt><kbd>V</kbd></dt><dd>カメラ配信 ON / OFF</dd></div>
       <div><dt><kbd>R</kbd></dt><dd>ROSBAG 録画 開始 / 停止</dd></div>
       <div><dt><kbd>P</kbd></dt><dd>ROS パラメータ編集</dd></div>
