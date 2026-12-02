@@ -901,6 +901,26 @@ inline double compute_backup_distance_m(
   return std::clamp(needed, 0.0, std::max(0.0, max_backup_m));
 }
 
+// Returns signed base shift [m] (+forward, -reverse) to bring a detected target into the
+// reachable workspace center when the rover stops early (r > max_r) or overshoots (r < min_r).
+inline double compute_base_reposition_m(
+  const Vec3 & comp_target_arm_xyz,
+  double workspace_min_r,
+  double workspace_max_r,
+  double max_shift_m = 0.45) noexcept
+{
+  const double r = std::hypot(comp_target_arm_xyz[0], comp_target_arm_xyz[1]);
+  const double safe_min_r = workspace_min_r + 0.015;
+  const double safe_max_r = workspace_max_r - 0.015;
+  if (r >= safe_min_r && r <= safe_max_r && comp_target_arm_xyz[0] >= workspace_min_r * 0.85) {
+    return 0.0;
+  }
+  const double ideal_x = 0.5 * (workspace_min_r + workspace_max_r);
+  // Positive shift = drive forward to close gap; negative = reverse to undo overshoot.
+  const double shift = comp_target_arm_xyz[0] - ideal_x;
+  return std::clamp(shift, -std::max(0.0, max_shift_m), std::max(0.0, max_shift_m));
+}
+
 }  // namespace umeonigiri_grasp
 
 #endif  // UMEONIGIRI_MOVEIT_CONFIG__GRASP_CORE_HPP_

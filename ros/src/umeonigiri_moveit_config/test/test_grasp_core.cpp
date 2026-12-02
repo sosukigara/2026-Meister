@@ -393,7 +393,10 @@ bool test_base_motion_compensation_and_backup_recovery()
   }
   // If no overshoot occurred (r = 0.25 m >= 0.195 m), backup must be 0.
   const double no_backup = compute_backup_distance_m(det_xyz, 0.18, 0.36, 0.25);
-  return no_backup == 0.0;
+  // Early stop at x = 0.52 m (> workspace_max_r = 0.36 m) requests +0.25 m forward approach.
+  const double fwd = compute_base_reposition_m(Vec3{0.52, 0.0, -0.008}, 0.18, 0.36, 0.45);
+  const double rev = compute_base_reposition_m(comp, 0.18, 0.36, 0.45);
+  return no_backup == 0.0 && std::abs(fwd - 0.25) < 1e-6 && std::abs(rev + 0.16) < 1e-6;
 }
 
 }  // namespace
