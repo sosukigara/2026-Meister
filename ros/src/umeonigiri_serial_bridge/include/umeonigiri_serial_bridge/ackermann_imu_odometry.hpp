@@ -53,8 +53,10 @@ class AckermannImuOdometry {
     if (std::fabs(vx) >= 0.01) {
       const double max_wz = std::fabs(vx) * max_kappa_;
       cmd_wz_ = std::clamp(wz, -max_wz, +max_wz);
+    } else if (cfg_.four_wheel_steering) {
+      // 6W 4WS (front 2 + rear 2 steered) executes zero-radius pivot turns at vx == 0.
+      cmd_wz_ = wz;
     } else {
-      // Non-holonomic 4WS (fixed center wheels) cannot turn in place at vx == 0
       cmd_wz_ = 0.0;
     }
     last_cmd_time_s_ = now_s;
@@ -162,9 +164,13 @@ class AckermannImuOdometry {
 
     if (enc_fresh) {
       vx = enc_vx_;
-      if (cmd_fresh && std::fabs(vx) >= 0.01) {
-        const double max_wz = std::fabs(vx) * max_kappa_;
-        wz = std::clamp(cmd_wz_, -max_wz, +max_wz);
+      if (cmd_fresh) {
+        if (std::fabs(vx) >= 0.01) {
+          const double max_wz = std::fabs(vx) * max_kappa_;
+          wz = std::clamp(cmd_wz_, -max_wz, +max_wz);
+        } else if (cfg_.four_wheel_steering) {
+          wz = cmd_wz_;
+        }
       }
     } else if (cmd_fresh) {
       vx = cmd_vx_;

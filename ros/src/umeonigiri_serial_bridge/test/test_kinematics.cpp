@@ -194,3 +194,51 @@ TEST(TwistToSixWheelActuators, ScalesAllSixWheelsProportionallyWhenOuterWheelSat
   EXPECT_EQ(sw.velocity_permille[1], 1000);
   EXPECT_LT(sw.velocity_permille[0], 700);
 }
+
+TEST(TwistToSixWheelActuators, InPlacePivotTurnSteersTangentAndCounterRotatesLeftRight) {
+  msb::TwistKinematics k;
+  k.wheelbase_m = 0.60;
+  k.track_width_m = 0.50;
+  k.max_linear_vel_mps = 0.50;
+  k.max_steering_deg = 60.0;
+  k.use_4ws_ackermann = true;
+
+  // CCW pivot turn (vx=0, wz=+0.5 rad/s): FL & RR steer negative, FR & RL steer positive,
+  // left wheels reverse, right wheels drive forward.
+  const auto sw = msb::TwistToSixWheelActuators(0.0, 0.5, k);
+  EXPECT_LT(sw.steering_tenths[0], 0);
+  EXPECT_GT(sw.steering_tenths[1], 0);
+  EXPECT_EQ(sw.steering_tenths[2], 0);
+  EXPECT_EQ(sw.steering_tenths[3], 0);
+  EXPECT_GT(sw.steering_tenths[4], 0);
+  EXPECT_LT(sw.steering_tenths[5], 0);
+  EXPECT_EQ(sw.steering_tenths[0], -sw.steering_tenths[1]);
+  EXPECT_EQ(sw.steering_tenths[0], sw.steering_tenths[5]);
+
+  EXPECT_LT(sw.velocity_permille[0], 0);
+  EXPECT_GT(sw.velocity_permille[1], 0);
+  EXPECT_LT(sw.velocity_permille[2], 0);
+  EXPECT_GT(sw.velocity_permille[3], 0);
+  EXPECT_LT(sw.velocity_permille[4], 0);
+  EXPECT_GT(sw.velocity_permille[5], 0);
+  EXPECT_EQ(sw.velocity_permille[0], -sw.velocity_permille[1]);
+  EXPECT_EQ(sw.velocity_permille[2], -sw.velocity_permille[3]);
+}
+
+TEST(AckermannImuOdometry, IntegratesInPlacePivotTurnWhenFourWheelSteeringEnabled) {
+  msb::OdometryConfig cfg{};
+  cfg.wheelbase_m = 0.60;
+  cfg.track_width_m = 0.50;
+  cfg.four_wheel_steering = true;
+  cfg.cmd_timeout_s = 2.0;
+  msb::AckermannImuOdometry odom(cfg);
+
+  odom.Step(0.0);
+  odom.UpdateTwistCommand(0.0, 0.5, 0.0);
+  for (int i = 1; i <= 20; ++i) {
+    odom.Step(i * 0.05);
+  }
+  EXPECT_NEAR(odom.state().x, 0.0, 1e-6);
+  EXPECT_NEAR(odom.state().y, 0.0, 1e-6);
+  EXPECT_NEAR(odom.state().yaw, 0.5, 1e-3);
+}
