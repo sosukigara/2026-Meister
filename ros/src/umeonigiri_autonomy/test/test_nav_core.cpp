@@ -355,5 +355,97 @@ TEST(ExactPathTrackerCore, PreservesStartRotationAcrossReplan) {
   EXPECT_DOUBLE_EQ(c1.vx, 0.0);
 }
 
+TEST(ExactPathTrackerCore, ZeroContinuousWeavingAfterLargeLateralDisturbanceUnderHeavyLag) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 140; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  TrackerConfig cfg;
+  cfg.max_linear_vel = 0.50;
+  cfg.max_angular_vel = 1.40;
+  cfg.max_angular_accel = 2.00;
+  cfg.k_y = 8.0;
+  cfg.k_theta = 2.8;
+  cfg.damping_ratio = 1.10;
+  cfg.actuator_lag_s = 0.08;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path);
+
+  // Start perturbed 22 cm off-path and 20 deg yawed under 160 ms total loop delay.
+  Pose2D robot{0.0, 0.22, 0.35};
+  constexpr double kDt = 0.04;
+  double delay_vx[3] = {0.0, 0.0, 0.0};
+  double delay_wz[3] = {0.0, 0.0, 0.0};
+  double act_vx = 0.25, act_wz = 0.0;
+
+  int wz_flips = 0;
+  int last_sgn = 0;
+  double max_tail_cte = 0.0;
+  bool reached = false;
+
+  for (int k = 0; k < 500; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, kDt, act_vx, act_wz);
+    if (cmd.goal_reached) {
+      reached = true;
+      break;
+    }
+    if (k > 10 && std::abs(cmd.wz) > 0.06) {
+      const int sgn = (cmd.wz > 0.0) ? 1 : -1;
+      if (last_sgn != 0 && sgn != last_sgn) {
+        ++wz_flips;
+      }
+      last_sgn = sgn;
+    }
+    if (robot.x > 3.5 && robot.x < 6.5) {
+      max_tail_cte = std::max(max_tail_cte, std::abs(robot.y));
+    }
+    // 3-tick transport lag (120 ms) + 1st-order actuator lag (~40 ms) = ~160 ms total.
+    const double d_vx = delay_vx[0];
+    const double d_wz = delay_wz[0];
+    delay_vx[0] = delay_vx[1];
+    delay_wz[0] = delay_wz[1];
+    delay_vx[1] = delay_vx[2];
+    delay_wz[1] = delay_wz[2];
+    delay_vx[2] = cmd.vx;
+    delay_wz[2] = cmd.wz;
+    act_vx += 0.5 * (d_vx - act_vx);
+    act_wz += 0.5 * (d_wz - act_wz);
+    const double mid_yaw = robot.yaw + 0.5 * act_wz * kDt;
+    robot.x += act_vx * std::cos(mid_yaw) * kDt;
+    robot.y += act_vx * std::sin(mid_yaw) * kDt;
+    robot.yaw += act_wz * kDt;
+  }
+
+  ASSERT_TRUE(reached);
+  EXPECT_LE(wz_flips, 2) << "Continuous weaving under heavy lag! wz_flips=" << wz_flips;
+  EXPECT_LT(max_tail_cte, 0.015) << "Did not settle cleanly: max_tail_cte=" << max_tail_cte;
+}
+
+TEST(ShortestSmoothPlannerCore, HysteresisKeepsValidInflatedPassageWithoutFalseReplan) {
+  const int w = 100, h = 100;
+  std::vector<uint8_t> data(w * h, 0);
+  // Narrow corridor with inflated cost 220 (< obstacle_cost 253) in the middle.
+  for (int y = 0; y < h; ++y) {
+    for (int x = 40; x <= 60; ++x) {
+      data[y * w + x] = 220;
+    }
+  }
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+  const Point2D goal{4.5, 2.5};
+  const auto p0 = PlanShortestSmoothPath(grid, {0.5, 2.5}, goal);
+  ASSERT_TRUE(p0.success);
+
+  // Advance partway through: hysteresis must keep the cached tail instead of false-replanning.
+  const std::size_t idx = p0.poses.size() / 4;
+  const Point2D cur{p0.poses[idx].x, p0.poses[idx].y + 0.05};
+  const auto p1 = PlanWithPathHysteresis(grid, cur, goal, p0.poses, goal);
+  ASSERT_TRUE(p1.success);
+  std::vector<Point2D> orig_pts;
+  orig_pts.reserve(p0.poses.size());
+  for (const auto& q : p0.poses) orig_pts.push_back({q.x, q.y});
+  const auto& mid = p1.poses[p1.poses.size() / 2];
+  EXPECT_LT(PointToPolylineDist(mid.x, mid.y, orig_pts), 1e-6);
+}
+
 }  // namespace
 }  // namespace umeonigiri_autonomy

@@ -60,13 +60,13 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
   }
 
   void cleanup() override {
-    last_poses_.clear();
+    cached_plans_.clear();
   }
   void activate() override {
-    last_poses_.clear();
+    cached_plans_.clear();
   }
   void deactivate() override {
-    last_poses_.clear();
+    cached_plans_.clear();
   }
 
   nav_msgs::msg::Path createPlan(
@@ -85,6 +85,21 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
     const Point2D start_pt{start.pose.position.x, start.pose.position.y};
     const Point2D goal_pt{goal.pose.position.x, goal.pose.position.y};
 
+    // Match cached leg by goal position so NavigateThroughPoses preserves hysteresis per leg.
+    std::size_t match_idx = cached_plans_.size();
+    for (std::size_t i = 0; i < cached_plans_.size(); ++i) {
+      if (std::hypot(cached_plans_[i].goal.x - goal_pt.x,
+                     cached_plans_[i].goal.y - goal_pt.y) < 0.05) {
+        match_idx = i;
+        break;
+      }
+    }
+    const std::vector<Pose2D> empty_poses;
+    const std::vector<Pose2D>& prev_poses =
+        (match_idx < cached_plans_.size()) ? cached_plans_[match_idx].poses : empty_poses;
+    const Point2D prev_goal =
+        (match_idx < cached_plans_.size()) ? cached_plans_[match_idx].goal : Point2D{};
+
     PlanResult res;
     {
       std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> lock(*(costmap->getMutex()));
@@ -100,19 +115,29 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
           view,
           start_pt,
           goal_pt,
-          last_poses_,
-          last_goal_,
+          prev_poses,
+          prev_goal,
           cfg_,
           cancel_checker);
     }
 
     if (!res.success || res.poses.empty()) {
-      last_poses_.clear();
+      if (match_idx < cached_plans_.size()) {
+        cached_plans_.erase(cached_plans_.begin() + static_cast<std::ptrdiff_t>(match_idx));
+      }
       throw nav2_core::NoValidPathCouldBeFound("ShortestSmoothPlanner failed to find a path");
     }
 
-    last_poses_ = res.poses;
-    last_goal_ = goal_pt;
+    if (match_idx < cached_plans_.size()) {
+      cached_plans_[match_idx].goal = goal_pt;
+      cached_plans_[match_idx].poses = res.poses;
+    } else {
+      constexpr std::size_t kMaxCachedGoals = 16;
+      if (cached_plans_.size() >= kMaxCachedGoals) {
+        cached_plans_.erase(cached_plans_.begin());
+      }
+      cached_plans_.push_back({goal_pt, res.poses});
+    }
 
     path.poses.reserve(res.poses.size());
     for (const auto& p : res.poses) {
@@ -135,8 +160,11 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
   rclcpp::Clock::SharedPtr clock_;
   rclcpp::Logger logger_{rclcpp::get_logger("ShortestSmoothPlanner")};
   PlannerConfig cfg_;
-  std::vector<Pose2D> last_poses_;
-  Point2D last_goal_{};
+  struct CachedGoalPlan {
+    Point2D goal{};
+    std::vector<Pose2D> poses;
+  };
+  std::vector<CachedGoalPlan> cached_plans_;
 };
 
 }  // namespace umeonigiri_autonomy

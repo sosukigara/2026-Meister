@@ -33,6 +33,51 @@ void ExactPathTrackerCore::Reset() {
   rotating_to_start_ = false;
   prev_vx_ = 0.0;
   prev_wz_ = 0.0;
+  cmd_hist_head_ = 0;
+  cmd_hist_count_ = 0;
+}
+
+void ExactPathTrackerCore::RecordCommand(double dt, double vx, double wz) {
+  cmd_history_[cmd_hist_head_] = {dt, vx, wz};
+  cmd_hist_head_ = (cmd_hist_head_ + 1) % kCmdHistoryCap;
+  if (cmd_hist_count_ < kCmdHistoryCap) {
+    ++cmd_hist_count_;
+  }
+}
+
+Pose2D ExactPathTrackerCore::PredictPoseWithLag(
+    const Pose2D& robot_pose, double lag_s, double meas_vx, double meas_wz) const {
+  Pose2D pred = robot_pose;
+  if (lag_s <= 1e-4) {
+    return pred;
+  }
+  // Collect the most recent commands spanning lag_s and integrate chronologically.
+  CommandRecord slice[kCmdHistoryCap];
+  std::size_t slice_n = 0;
+  double rem = lag_s;
+  for (std::size_t k = 0; k < cmd_hist_count_ && rem > 1e-6; ++k) {
+    const std::size_t idx = (cmd_hist_head_ + kCmdHistoryCap - 1 - k) % kCmdHistoryCap;
+    const CommandRecord& rec = cmd_history_[idx];
+    const double step_dt = std::min(rem, rec.dt);
+    slice[slice_n++] = {step_dt, rec.vx, rec.wz};
+    rem -= step_dt;
+  }
+  if (rem > 1e-6) {
+    const double vx_fb = std::isfinite(meas_vx) ? meas_vx : prev_vx_;
+    const double wz_fb = std::isfinite(meas_wz) ? meas_wz : prev_wz_;
+    const double mid_yaw = pred.yaw + 0.5 * wz_fb * rem;
+    pred.x += vx_fb * std::cos(mid_yaw) * rem;
+    pred.y += vx_fb * std::sin(mid_yaw) * rem;
+    pred.yaw = WrapAngle(pred.yaw + wz_fb * rem);
+  }
+  for (std::size_t k = slice_n; k > 0; --k) {
+    const CommandRecord& rec = slice[k - 1];
+    const double mid_yaw = pred.yaw + 0.5 * rec.wz * rec.dt;
+    pred.x += rec.vx * std::cos(mid_yaw) * rec.dt;
+    pred.y += rec.vx * std::sin(mid_yaw) * rec.dt;
+    pred.yaw = WrapAngle(pred.yaw + rec.wz * rec.dt);
+  }
+  return pred;
 }
 
 void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path) {
@@ -183,6 +228,27 @@ double ExactPathTrackerCore::SampleYawNear(std::size_t hint_seg, double s_query)
   return WrapAngle(p0.yaw + t * p0.dyaw);
 }
 
+double ExactPathTrackerCore::SampleCurvatureNear(std::size_t hint_seg, double s_query) const {
+  const std::size_t last = samples_.size() - 1;
+  if (s_query <= samples_[0].s) {
+    return samples_[0].curvature;
+  }
+  if (s_query >= samples_[last].s) {
+    return samples_[last].curvature;
+  }
+  std::size_t seg = (hint_seg < last) ? hint_seg : (last - 1);
+  while (seg + 1 < last && samples_[seg + 1].s < s_query) {
+    ++seg;
+  }
+  while (seg > 0 && samples_[seg].s > s_query) {
+    --seg;
+  }
+  const PathSample& p0 = samples_[seg];
+  const PathSample& p1 = samples_[seg + 1];
+  const double t = std::clamp((s_query - p0.s) * p0.inv_seg_len, 0.0, 1.0);
+  return p0.curvature + t * (p1.curvature - p0.curvature);
+}
+
 TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     const Pose2D& robot_pose,
     double dt_s,
@@ -232,7 +298,6 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     }
   };
 
-  const std::size_t max_seg = n - 1;
   std::size_t raw_seg = 0;
   double raw_t = 0.0;
   double raw_d2 = 0.0;
@@ -256,6 +321,8 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     cmd.wz = 0.0;
     prev_vx_ = 0.0;
     prev_wz_ = 0.0;
+    cmd_hist_head_ = 0;
+    cmd_hist_count_ = 0;
     return cmd;
   }
 
@@ -287,25 +354,16 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     target_vx = 0.0;
     // Deceleration-bounded heading alignment prevents overshoot when exiting in-place spin.
     const double lag = std::clamp(cfg_.actuator_lag_s, 0.0, 0.25);
-    const double wz_est = std::isfinite(meas_wz) ? (0.5 * (meas_wz + prev_wz_)) : prev_wz_;
-    const double yaw_pred = WrapAngle(robot_pose.yaw + wz_est * lag);
-    const double e_th_pred = WrapAngle(raw_ref_yaw - yaw_pred);
+    const Pose2D pred_pose = PredictPoseWithLag(robot_pose, lag, meas_vx, meas_wz);
+    const double e_th_pred = WrapAngle(raw_ref_yaw - pred_pose.yaw);
     const double abs_e = std::abs(e_th_pred);
     const double w_brake = std::sqrt(2.0 * (0.70 * cfg_.max_angular_accel) * abs_e);
-    const double w_mag = std::min({cfg_.start_rotate_vel, 3.0 * abs_e, w_brake});
+    const double w_mag = std::min({cfg_.start_rotate_vel, 2.5 * abs_e, w_brake});
     target_wz = std::copysign(w_mag, e_th_pred);
   } else {
-    // Smith-predictor forward pose rollout cancels velocity_smoother & actuator phase lag.
-    Pose2D ctrl_pose = robot_pose;
+    // Smith-predictor forward pose rollout over actual recent commands cancels loop phase lag.
     const double lag = std::clamp(cfg_.actuator_lag_s, 0.0, 0.25);
-    if (lag > 1e-4) {
-      const double vx_est = std::isfinite(meas_vx) ? (0.5 * (meas_vx + prev_vx_)) : prev_vx_;
-      const double wz_est = std::isfinite(meas_wz) ? (0.5 * (meas_wz + prev_wz_)) : prev_wz_;
-      const double mid_yaw = ctrl_pose.yaw + 0.5 * wz_est * lag;
-      ctrl_pose.x += vx_est * std::cos(mid_yaw) * lag;
-      ctrl_pose.y += vx_est * std::sin(mid_yaw) * lag;
-      ctrl_pose.yaw = WrapAngle(ctrl_pose.yaw + wz_est * lag);
-    }
+    const Pose2D ctrl_pose = PredictPoseWithLag(robot_pose, lag, meas_vx, meas_wz);
 
     std::size_t seg = raw_seg;
     double t = raw_t;
@@ -322,11 +380,12 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     const double ref_yaw = WrapAngle(p0.yaw + t * p0.dyaw);
     const double ref_v = p0.v_ref + t * (p1.v_ref - p0.v_ref);
 
+    // Path-frame Frenet cross-track error decouples lateral feedback from robot yaw jitter.
     const double dx = ref_x - ctrl_pose.x;
     const double dy = ref_y - ctrl_pose.y;
-    const double cy = std::cos(ctrl_pose.yaw);
-    const double sy = std::sin(ctrl_pose.yaw);
-    const double e_y = -dx * sy + dy * cy;
+    const double rcy = std::cos(ref_yaw);
+    const double rsy = std::sin(ref_yaw);
+    const double e_lat = -dx * rsy + dy * rcy;
     const double e_theta = WrapAngle(ref_yaw - ctrl_pose.yaw);
 
     const double cos_scale = std::max(0.25, std::cos(e_theta));
@@ -340,36 +399,30 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     const double max_dv_dn = cfg_.max_linear_decel * dt;
     const double v_exec = std::clamp(target_vx, prev_vx_ - max_dv_dn, prev_vx_ + max_dv_up);
 
-    // Exact smooth discrete-time midpoint yaw feedforward eliminates ZOH phase lag
-    // without polyline vertex spikes or atan2 overhead.
-    const double ds_step = v_exec * dt;
-    const double s_mid0 = std::min(total_s, ref_s + 0.5 * ds_step + cfg_.curvature_lookahead_m);
-    const double s_next = std::min(total_s, ref_s + ds_step);
-    std::size_t seg_n = seg;
-    while (seg_n + 1 < max_seg && samples_[seg_n + 1].s < s_next) {
-      ++seg_n;
-    }
-    const double tn = std::clamp((s_next - samples_[seg_n].s) * samples_[seg_n].inv_seg_len, 0.0, 1.0);
-    const double v_next_ref = samples_[seg_n].v_ref + tn * (samples_[seg_n + 1].v_ref - samples_[seg_n].v_ref);
-    const double v_next = std::clamp(
-        std::max(rem_dist > cfg_.goal_xy_tolerance ? cfg_.min_linear_vel : 0.0, v_next_ref),
-        v_exec - max_dv_dn, v_exec + max_dv_up);
-    const double s_mid1 = std::min(total_s, s_next + 0.5 * v_next * dt + cfg_.curvature_lookahead_m);
+    // Smooth curvature feedforward avoids 1/dt polyline yaw-difference spikes.
+    const double s_mid = std::min(total_s, ref_s + 0.5 * v_exec * dt + cfg_.curvature_lookahead_m);
+    const double theta_mid = SampleYawNear(seg, s_mid);
+    const double kappa_mid = SampleCurvatureNear(seg, s_mid);
+    const double w_ff = v_exec * kappa_mid;
 
-    const double theta_mid0 = SampleYawNear(seg, s_mid0);
-    const double theta_mid1 = SampleYawNear(seg_n, s_mid1);
-    const double w_ff = WrapAngle(theta_mid1 - theta_mid0) / dt;
+    // Bounded Stanley/LOS approach heading with speed-adaptive overdamping prevents
+    // rate-limiter saturation and continuous weaving under real/Gazebo loop delays.
+    const double k_y_cfg = std::max(0.5, cfg_.k_y);
+    const double k_th_eff = std::clamp(cfg_.k_theta, 0.8, 4.0);
+    const double zeta = std::max(0.85, cfg_.damping_ratio);
+    const double v_nom = std::max(cfg_.max_linear_vel, 0.25);
+    const double v_eff = std::max(v_exec, 0.12);
+    const double l_min = std::clamp(k_th_eff / (k_y_cfg * v_nom), 0.18, 0.65);
+    const double l_damp = (4.0 * zeta * zeta * v_eff) / k_th_eff;
+    const double l_cte = std::max(l_min, l_damp);
 
-    // Overdamped Kanayama feedback using configured gains (no hardcoded gain floor).
-    const double e_th_mid = WrapAngle(theta_mid0 - ctrl_pose.yaw);
-    const double sinc_e = (std::abs(e_th_mid) < 1e-4)
-                              ? (1.0 - (e_th_mid * e_th_mid) * (1.0 / 6.0))
-                              : (std::sin(e_th_mid) / e_th_mid);
-    const double k_y_eff = std::max(0.5, cfg_.k_y);
-    const double zeta = std::max(0.7, cfg_.damping_ratio);
-    const double k_th_eff = std::max(cfg_.k_theta, 2.0 * zeta * std::sqrt(k_y_eff) * std::max(v_exec, 0.25));
+    constexpr double kMaxApproachRad = 0.96;  // ~55 deg
+    const double psi_approach =
+        std::clamp(std::atan2(e_lat, l_cte), -kMaxApproachRad, kMaxApproachRad);
+    const double theta_des = WrapAngle(theta_mid + psi_approach);
+    const double e_psi = WrapAngle(theta_des - ctrl_pose.yaw);
 
-    target_wz = w_ff + k_y_eff * v_exec * sinc_e * e_y + k_th_eff * e_th_mid;
+    target_wz = w_ff + k_th_eff * e_psi;
     target_vx = v_exec;
 
     // Enforce minimum turning radius constraint when configured (e.g. 6W 4WS real robot).
@@ -396,6 +449,7 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
 
   prev_vx_ = vx_cmd;
   prev_wz_ = wz_cmd;
+  RecordCommand(dt, vx_cmd, wz_cmd);
   cmd.vx = vx_cmd;
   cmd.wz = wz_cmd;
   return cmd;

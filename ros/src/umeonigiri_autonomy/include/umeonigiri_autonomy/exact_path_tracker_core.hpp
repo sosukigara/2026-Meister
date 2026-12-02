@@ -18,9 +18,9 @@ struct TrackerConfig {
   double max_angular_accel{2.40};
   // Centripetal acceleration cap for non-stop cornering speed profile.
   double max_lateral_accel{0.45};
-  // Lateral and heading feedback gains (ey [1/m^2], etheta [1/s]).
-  double k_y{18.0};
-  double k_theta{4.6};
+  // Lateral stiffness and heading feedback gain (k_y sets min convergence length, k_theta [1/s]).
+  double k_y{8.0};
+  double k_theta{2.8};
   // Overdamped ratio (>= 1.0) prevents overshoot and limit-cycle weaving under lag.
   double damping_ratio{1.05};
   // Smith-predictor pose-lead horizon [s] compensating smoother + actuator lag.
@@ -80,7 +80,17 @@ class ExactPathTrackerCore {
     double dyaw{0.0};
   };
 
+  struct CommandRecord {
+    double dt{0.0};
+    double vx{0.0};
+    double wz{0.0};
+  };
+
   double SampleYawNear(std::size_t hint_seg, double s_query) const;
+  double SampleCurvatureNear(std::size_t hint_seg, double s_query) const;
+  void RecordCommand(double dt, double vx, double wz);
+  Pose2D PredictPoseWithLag(const Pose2D& robot_pose, double lag_s,
+                            double meas_vx, double meas_wz) const;
 
   TrackerConfig cfg_;
   std::vector<PathSample> samples_;
@@ -88,6 +98,11 @@ class ExactPathTrackerCore {
   bool rotating_to_start_{false};
   double prev_vx_{0.0};
   double prev_wz_{0.0};
+  // Fixed-size ring buffer of recent commands for Smith-predictor lag compensation.
+  static constexpr std::size_t kCmdHistoryCap = 16;
+  CommandRecord cmd_history_[kCmdHistoryCap]{};
+  std::size_t cmd_hist_head_{0};
+  std::size_t cmd_hist_count_{0};
 };
 
 }  // namespace umeonigiri_autonomy
