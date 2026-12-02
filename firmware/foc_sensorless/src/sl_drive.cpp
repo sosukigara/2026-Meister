@@ -17,6 +17,20 @@ SlDrive::SlDrive(SlBoard& board)
 {
 }
 
+void SlDrive::resetObserver() {
+#if USE_SENSORLESS_OBSERVER
+  observer_.flux_alpha = 0.0f;
+  observer_.flux_beta = 0.0f;
+  observer_.i_alpha_prev = 0.0f;
+  observer_.i_beta_prev = 0.0f;
+  observer_.electrical_angle = 0.0f;
+  observer_.electrical_angle_prev = 0.0f;
+  observer_.angle_track = 0.0f;
+  observer_.init();
+#endif
+  last_obs_vel_ = 0.0f;
+}
+
 void SlDrive::recomputeObserverFluxLinkage() {
 #if USE_SENSORLESS_OBSERVER
   // MXLEMMINGObserverSensor computes flux_linkage only in its constructor; refresh on PP/KV edits.
@@ -49,6 +63,14 @@ void SlDrive::applyGains() {
 void SlDrive::begin() {
   SimpleFOCDebug::enable(&Serial);
 
+  // M0 and M1 share GPIO12 ENABLE; park the inactive channel's PWM pins LOW so its gate driver stays off.
+  pinMode(sl_cfg::kInactivePins.pwm_a, OUTPUT);
+  pinMode(sl_cfg::kInactivePins.pwm_b, OUTPUT);
+  pinMode(sl_cfg::kInactivePins.pwm_c, OUTPUT);
+  digitalWrite(sl_cfg::kInactivePins.pwm_a, LOW);
+  digitalWrite(sl_cfg::kInactivePins.pwm_b, LOW);
+  digitalWrite(sl_cfg::kInactivePins.pwm_c, LOW);
+
   driver_.voltage_power_supply = sl_cfg::kSupplyVolts;
   driver_.voltage_limit = sl_cfg::kVoltageLimitMaxV;
   driver_.init();
@@ -70,8 +92,8 @@ void SlDrive::begin() {
   motor_.foc_modulation = FOCModulationType::SpaceVectorPWM;
   motor_.modulation_centered = 1;
   motor_.motion_downsample = sl_cfg::kMotionDownsample;
-  motor_.current_limit = user_current_limit_;
-  motor_.voltage_limit = openloop_voltage_;
+  motor_.current_limit = openloop_current_;
+  motor_.voltage_limit = user_voltage_limit_;
   motor_.velocity_limit = sl_cfg::kMaxMotorRps * _2PI;
   motor_.voltage_sensor_align = sl_cfg::kAlignVoltageV;
   // Flux observer estimates electrical angle directly; pre-set zero/direction so initFOC skips sensor align.
@@ -329,7 +351,9 @@ void SlDrive::stop() {
   cmd_motor_rad_s_ = 0.0f;
   outer_loop_enabled_ = false;
   motor_.disable();
-  motor_.voltage_limit = openloop_voltage_;
+  motor_.voltage_limit = user_voltage_limit_;
+  motor_.current_limit = openloop_current_;
+  resetObserver();
   sm_.reset();
   oc_active_ = false;
   hard_oc_active_ = false;
@@ -373,6 +397,9 @@ void SlDrive::poll() {
     if (out.state_changed) {
       Serial.print(F("#STATE "));
       Serial.println(sl_ctrl::driveStateName(out.state));
+      if (out.state == sl_ctrl::DriveState::ALIGN_LOCK) {
+        resetObserver();
+      }
     }
     if (out.resync_triggered) {
       Serial.print(F("#RESYNC attempt="));
@@ -391,9 +418,9 @@ void SlDrive::poll() {
           out.closed_loop ? MotionControlType::velocity : MotionControlType::velocity_openloop;
       if (motor_.controller != want_ctrl || !motor_.enabled) {
         motor_.controller = want_ctrl;
-        motor_.current_limit = user_current_limit_;
+        motor_.current_limit = out.closed_loop ? user_current_limit_ : openloop_current_;
         motor_.PID_velocity.limit = user_current_limit_;
-        motor_.voltage_limit = out.closed_loop ? user_voltage_limit_ : openloop_voltage_;
+        motor_.voltage_limit = user_voltage_limit_;
         motor_.PID_current_q.limit = user_voltage_limit_;
         motor_.PID_current_d.limit = user_voltage_limit_;
         motor_.PID_velocity.reset();
@@ -412,20 +439,20 @@ void SlDrive::poll() {
   last_peak_a_ = readPhaseCurrentMax(last_phase_c_);
   if (!checkOverCurrent(now_ms, last_peak_a_)) return;
 
+  // SimpleFOC 2.4.0 requires loopFOC() in BOTH open-loop and closed-loop:
+  // loopFOC() runs foc_current regulation, calls setPhaseVoltage(), and updates sensor/observer.
+  motor_.loopFOC();
+  motor_.move(last_out_.motor_target_rad_s);
+#if USE_SENSORLESS_OBSERVER
   if (last_out_.closed_loop) {
-    motor_.loopFOC();
-    motor_.move(last_out_.motor_target_rad_s);
-#if USE_SENSORLESS_OBSERVER
     last_obs_vel_ = motor_.shaft_velocity;
-#endif
   } else {
-    motor_.move(last_out_.motor_target_rad_s);
-#if USE_SENSORLESS_OBSERVER
-    // Keep flux observer updated during open-loop ramp so it locks before closed-loop handoff.
-    observer_.update();
-    last_obs_vel_ = observer_.getVelocity();
-#endif
+    const float raw_vel = observer_.getVelocity();
+    if (std::isfinite(raw_vel)) {
+      last_obs_vel_ += 0.15f * (raw_vel - last_obs_vel_);
+    }
   }
+#endif
 }
 
 bool SlDrive::setPolePairs(int pp) {
@@ -494,16 +521,16 @@ bool SlDrive::setVoltageLimit(float volts) {
   return true;
 }
 
-bool SlDrive::setOpenLoopVoltage(float volts) {
-  if (!std::isfinite(volts) || volts < sl_cfg::kOpenLoopVoltageMinV ||
-      volts > sl_cfg::kOpenLoopVoltageMaxV) {
-    Serial.println(F("#ERR U must be 0.15-0.45 V"));
+bool SlDrive::setOpenLoopCurrent(float amps) {
+  if (!std::isfinite(amps) || amps < sl_cfg::kOpenLoopCurrentMinA ||
+      amps > sl_cfg::kOpenLoopCurrentMaxA) {
+    Serial.println(F("#ERR U must be 0.5-2.2 A"));
     return false;
   }
-  openloop_voltage_ = volts;
-  if (!last_out_.closed_loop) motor_.voltage_limit = volts;
-  Serial.print(F("#OL_VOLT "));
-  Serial.println(volts, 2);
+  openloop_current_ = amps;
+  if (!last_out_.closed_loop) motor_.current_limit = amps;
+  Serial.print(F("#OL_CUR "));
+  Serial.println(amps, 2);
   return true;
 }
 
@@ -530,9 +557,9 @@ void SlDrive::printStatus() {
   Serial.print(user_current_limit_, 2);
   Serial.print(F("A Vlim="));
   Serial.print(user_voltage_limit_, 2);
-  Serial.print(F("V OLv="));
-  Serial.print(openloop_voltage_, 2);
-  Serial.println(F("V"));
+  Serial.print(F("V OLi="));
+  Serial.print(openloop_current_, 2);
+  Serial.println(F("A"));
 }
 
 void SlDrive::printEncoderStatus() {
@@ -553,8 +580,19 @@ void SlDrive::printEncoderStatus() {
   Serial.println(board_.wheelVelocityRadS() / _2PI, 3);
 }
 
+void SlDrive::setTelemetryEnabled(bool en) {
+  telemetry_enabled_ = en;
+  Serial.println(en ? F("#TELEM ON (20 Hz AS5600 odom + FOC)") : F("#TELEM OFF"));
+}
+
+void SlDrive::resetOdometry() {
+  board_.resetOdometry();
+  Serial.println(F("#ODOM_RESET wheel_rad=0.000"));
+}
+
 void SlDrive::printTelemetryIfDue(uint32_t now_ms) {
-  if (!motor_.enabled) return;
+  // Stream AS5600 wheel odometry continuously even while IDLE/disabled (paused only by 'T').
+  if (!telemetry_enabled_) return;
   if (static_cast<uint32_t>(now_ms - last_telem_ms_) < sl_cfg::kTelemetryPeriodMs) return;
   if (Serial.availableForWrite() < 96) return;  // Never block loopFOC() on UART TX
   last_telem_ms_ = now_ms;

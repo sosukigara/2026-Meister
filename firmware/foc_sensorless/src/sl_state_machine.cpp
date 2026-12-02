@@ -263,7 +263,10 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
   }
 
   // CLOSEDLOOP_OBSERVER
-  if (std::fabs(cmd) < sl_cfg::kClosedLoopMinRadS || !sameSign(in.observer_rad_s, cmd)) {
+  const bool grace_expired =
+      static_cast<uint32_t>(in.now_ms - state_enter_ms_) >= sl_cfg::kHandoffGraceMs;
+  if (std::fabs(cmd) < sl_cfg::kClosedLoopMinRadS ||
+      (grace_expired && !sameSign(in.observer_rad_s, cmd))) {
     enterState(DriveState::OPENLOOP_RAMP, in.now_ms, out);
     out.state = state_;
     out.motor_enabled = true;
