@@ -282,7 +282,7 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
   server.Post("/api/coverage",
               [&map_source, &nav_sink](const httplib::Request& req, httplib::Response& res) {
                 double spacing_m = 0.48;
-                double clearance_m = 0.40;
+                double clearance_m = 0.30;
                 bool submit = false;
                 if (!req.body.empty()) {
                   const json body = json::parse(req.body, nullptr, false);
