@@ -18,7 +18,7 @@ namespace umeonigiri_webnav {
 std::vector<Waypoint> PlanFloorCoverage(
     const nav_msgs::msg::OccupancyGrid& grid,
     double spacing_m = 0.48,
-    double clearance_m = 0.40,
+    double clearance_m = 0.30,
     std::optional<std::pair<double, double>> start_xy = std::nullopt);
 
 }  // namespace umeonigiri_webnav
