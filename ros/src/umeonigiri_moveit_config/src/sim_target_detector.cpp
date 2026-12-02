@@ -45,10 +45,10 @@ public:
     yolo_stale_sec_ = this->declare_parameter<double>("yolo_stale_sec", 0.45);
     overhead_roi_lock_ = this->declare_parameter<bool>("overhead_roi_lock", true);
     overhead_roi_radius_px_ = this->declare_parameter<double>("overhead_roi_radius_px", 150.0);
-    // Exclude bottom 12% of the wrist-mounted camera image where the gripper jaws protrude
-    // (empirically ~6% of frame height in Gazebo/EMEET C960) so the arm never self-triggers.
+    // Exclude bottom 22% of the wrist-mounted camera image where the gripper jaws protrude
+    // (jaw tips project up to ~18% from bottom in 640x360 EMEET C960) so the arm never self-triggers.
     self_mask_bottom_ratio_ = std::clamp(
-        this->declare_parameter<double>("self_mask_bottom_ratio", 0.12), 0.0, 0.45);
+        this->declare_parameter<double>("self_mask_bottom_ratio", 0.22), 0.0, 0.45);
     publish_hud_ = this->declare_parameter<bool>("publish_hud", true);
     compressed_hud_rate_hz_ = this->declare_parameter<double>("compressed_hud_rate_hz", 2.0);
     compressed_hud_jpeg_quality_ = this->declare_parameter<int>("compressed_hud_jpeg_quality", 75);
@@ -368,7 +368,7 @@ private:
   double yolo_stale_sec_ = 0.45;
   bool overhead_roi_lock_ = true;
   double overhead_roi_radius_px_ = 150.0;
-  double self_mask_bottom_ratio_ = 0.12;
+  double self_mask_bottom_ratio_ = 0.22;
   bool publish_hud_ = true;
   double compressed_hud_rate_hz_ = 2.0;
   int compressed_hud_jpeg_quality_ = 75;

@@ -35,6 +35,8 @@ struct TrackerConfig {
   double start_rotate_vel{1.00};
   // Distance from goal to begin final deceleration and stop.
   double goal_xy_tolerance{0.12};
+  // Final heading tolerance [rad]; >= pi disables final in-place yaw alignment.
+  double goal_yaw_tolerance{3.15};
 };
 
 struct TrackerCommand {
@@ -44,6 +46,7 @@ struct TrackerCommand {
   double heading_error_rad{0.0};
   double remaining_dist_m{0.0};
   bool rotating_to_start{false};
+  bool rotating_to_goal{false};
   bool goal_reached{false};
 };
 
@@ -54,7 +57,8 @@ class ExactPathTrackerCore {
   void SetConfig(const TrackerConfig& cfg);
   const TrackerConfig& Config() const { return cfg_; }
 
-  void SetPath(const std::vector<Point2D>& path);
+  void SetPath(const std::vector<Point2D>& path,
+               double goal_yaw = std::numeric_limits<double>::quiet_NaN());
   void Reset();
 
   TrackerCommand ComputeVelocity(
@@ -96,6 +100,8 @@ class ExactPathTrackerCore {
   std::vector<PathSample> samples_;
   std::size_t last_seg_idx_{0};
   bool rotating_to_start_{false};
+  bool rotating_to_goal_{false};
+  double goal_yaw_{0.0};
   double prev_vx_{0.0};
   double prev_wz_{0.0};
   // Fixed-size ring buffer of recent commands for Smith-predictor lag compensation.
