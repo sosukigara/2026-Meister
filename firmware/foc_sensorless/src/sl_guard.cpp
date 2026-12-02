@@ -15,7 +15,9 @@ SlGuard::SlGuard(int enable_pin) : pin_(enable_pin) {}
 void IRAM_ATTR SlGuard::onTimer() {
   SlGuard* g = g_guard;
   if (g == nullptr || !g->armed_) return;
-  if (++g->ticks_ >= (sl_cfg::kGuardTimeoutMs / 10u)) {
+  const uint32_t next_ticks = g->ticks_ + 1u;
+  g->ticks_ = next_ticks;
+  if (next_ticks >= (sl_cfg::kGuardTimeoutMs / 10u)) {
     GPIO.out_w1tc = (1u << g->pin_);  // active-high ENABLE; direct register clear in ISR
     g->armed_ = false;
     g->tripped_ = true;

@@ -258,16 +258,33 @@ bool SlDrive::runStep2CharacteriseMotor(float voltage_v) {
     return false;
   }
 
+  // SimpleFOC 2.4.0 characteriseMotor() stores line-to-line (2 * R_ph) in phase_resistance
+  // while storing phase-to-neutral L_ph in phase_inductance. MXLEMMINGObserverSensor uses
+  // phase-to-neutral Ualpha = R_ph * Ia + L_ph * dIa/dt, so convert R_ll -> R_ph = R_ll / 2.
+  const float r_ll = motor_.phase_resistance;
+  const float r_ph = r_ll * 0.5f;
+  const float l_ph = motor_.phase_inductance;
+#if USE_SENSORLESS_OBSERVER
+  motor_.phase_resistance = r_ph;
+#endif
   recomputeObserverFluxLinkage();
-  Serial.print(F("#STEP2 OK R="));
-  Serial.print(motor_.phase_resistance, 4);
-  Serial.print(F(" ohm L="));
-  Serial.print(motor_.phase_inductance * 1000.0f, 4);
+
+  Serial.print(F("#STEP2 OK R_ll="));
+  Serial.print(r_ll, 4);
+  Serial.print(F(" ohm -> R_ph="));
+  Serial.print(r_ph, 4);
+  Serial.print(F(" ohm, L_ph="));
+  Serial.print(l_ph * 1000.0f, 4);
   Serial.print(F(" mH (Ld="));
   Serial.print(motor_.axis_inductance.d * 1000.0f, 4);
   Serial.print(F(" Lq="));
   Serial.print(motor_.axis_inductance.q * 1000.0f, 4);
   Serial.println(F(" mH)"));
+
+  if (r_ph < sl_cfg::kExpectedRphMinOhms || r_ph > sl_cfg::kExpectedRphMaxOhms ||
+      l_ph < sl_cfg::kExpectedLphMinH || l_ph > sl_cfg::kExpectedLphMaxH) {
+    Serial.println(F("#WARN STEP2 outside LA8308 KV90 expected range (R_ph 0.08-0.18 ohm, L_ph 0.040-0.100 mH)"));
+  }
   return true;
 }
 
