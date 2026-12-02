@@ -31,6 +31,7 @@ export function createMapView({
   onCursor,
   onZoom,
   onFollowChange,
+  onDisplayPose,
 }) {
   const ctx = canvas.getContext('2d');
   const rootStyle = getComputedStyle(document.documentElement);
@@ -123,6 +124,7 @@ export function createMapView({
     const dyaw = shortestAngleDiff(displayRobot.yaw, robot.yaw);
     if (Math.hypot(dx, dy) < ROBOT_EPS_DIST_M && Math.abs(dyaw) < ROBOT_EPS_YAW_RAD) {
       displayRobot = { ...robot };
+      onDisplayPose?.(displayRobot);
       return false;
     }
     const alpha = dt > 0 ? 1 - Math.exp(-dt / ROBOT_SMOOTH_TAU_S) : 0;
@@ -131,6 +133,7 @@ export function createMapView({
       displayRobot.y += dy * alpha;
       displayRobot.yaw += dyaw * alpha;
     }
+    onDisplayPose?.(displayRobot);
     return true;
   }
 
@@ -749,6 +752,7 @@ export function createMapView({
       ) {
         displayRobot = { ...pose };
         lastFrameMs = performance.now();
+        onDisplayPose?.(displayRobot);
       } else if (frame === 0) {
         // Anchor frame delta so idle-to-moving transitions do not jump on the first frame.
         lastFrameMs = performance.now();
