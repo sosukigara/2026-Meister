@@ -763,7 +763,7 @@ log.info('コンソールを起動しました');
 refreshAll(true);
 
 // Low-overhead polling (ETag/304 skips unchanged map frames at 0 bytes).
-setInterval(() => loadMap(false), 1500);
+setInterval(() => loadMap(false), 2000);
 // 20 Hz pose/velocity polling paired with 60 fps interpolation keeps icon and HUD smooth.
 setInterval(pollPose, 50);
 setInterval(() => {
@@ -774,13 +774,13 @@ setInterval(() => {
 }, 400);
 setInterval(() => {
   if (!document.hidden) vision.poll();
-}, 1000);
+}, 1500);
 setInterval(() => {
   if (!document.hidden) arm.poll();
-}, 1000);
+}, 1500);
 setInterval(() => {
   if (!document.hidden) rosbag.poll();
-}, 1500);
+}, 2500);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
