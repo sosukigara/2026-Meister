@@ -9,6 +9,7 @@ import {
   secondsSinceLastSuccess,
 } from './js/api.js';
 import { createArmPanel } from './js/arm_panel.js';
+import { createCommandPanel } from './js/command_panel.js';
 import { createDock } from './js/dock.js';
 import { createEventLog } from './js/events.js';
 import { createSignalStrip } from './js/instruments.js';
@@ -34,11 +35,13 @@ const dock = createDock({
   tabButtons: {
     route: el('tab-route'),
     arm: el('tab-arm'),
+    cmd: el('tab-cmd'),
     log: el('tab-log'),
   },
   tabPanes: {
     route: el('pane-route'),
     arm: el('pane-arm'),
+    cmd: el('pane-cmd'),
     log: el('pane-log'),
   },
   warnBadgeEl: el('log-warn-badge'),
@@ -72,6 +75,7 @@ const log = {
 
 const signals = createSignalStrip();
 let busy = false;
+let cmdBusy = false;
 let navReady = false;
 let tourSubmitted = false;
 let coverageBusy = false;
@@ -404,7 +408,7 @@ function refreshActions() {
         ? `通過済みを飛ばして地点 ${resumeIndex + 1}（残り ${count - resumeIndex} 地点）から再開`
         : '登録したルートへ出発 (Enter)';
 
-  el('btn-cancel').disabled = !busy;
+  el('btn-cancel').disabled = !busy && !cmdBusy;
   el('btn-undo').disabled = count === 0 || busy;
   el('btn-clear').disabled = count === 0 || busy;
   el('btn-reverse').disabled = count < 2 || busy;
@@ -621,7 +625,7 @@ async function startCoverage() {
 }
 
 async function cancelTour() {
-  if (!busy) return;
+  if (!busy && !cmdBusy) return;
   try {
     await postJson('/api/cancel');
     log.warn('停止を要求しました');
@@ -743,6 +747,10 @@ createShortcuts({
     openParams: () => params.open(),
     tabRoute: () => dock.setTab('route'),
     tabArm: () => dock.setTab('arm'),
+    tabCmd: () => {
+      dock.setTab('cmd');
+      cmdPanel.focusInput();
+    },
     tabLog: () => dock.setTab('log'),
     openHelp: () => {
       if (!helpDialog.open) helpDialog.showModal();
@@ -783,6 +791,38 @@ const arm = createArmPanel({
   },
 });
 
+const cmdPanel = createCommandPanel({
+  badgeEl: el('cmd-badge'),
+  voiceBtn: el('cmd-voice-btn'),
+  voiceStatusEl: el('cmd-voice-status'),
+  autoExecEl: el('cmd-auto-exec'),
+  formEl: el('cmd-form'),
+  inputEl: el('cmd-input'),
+  cancelEl: el('cmd-cancel-btn'),
+  presetsEl: el('cmd-presets'),
+  previewIntentEl: el('cmd-preview-intent'),
+  previewTierEl: el('cmd-preview-tier'),
+  previewSummaryEl: el('cmd-preview-summary'),
+  previewJsonEl: el('cmd-preview-json'),
+  statusMsgEl: el('cmd-status-msg'),
+  progressBarEl: el('cmd-progress-bar'),
+  historyEl: el('cmd-history'),
+  onNotice: (message, kind) => {
+    if (kind === 'error') log.error(message);
+    else if (kind === 'warn') log.warn(message);
+    else if (kind === 'ok') log.ok(message);
+    else log.info(message);
+  },
+  onState: (status) => {
+    const dot = el('cmd-tab-dot');
+    if (dot) dot.dataset.tone = status.tone;
+    if (status.running !== cmdBusy) {
+      cmdBusy = status.running;
+      refreshActions();
+    }
+  },
+});
+
 function refreshAll(forceMap = false) {
   loadMap(forceMap);
   pollPose();
@@ -790,6 +830,7 @@ function refreshAll(forceMap = false) {
   vision.poll();
   mode.poll();
   arm.poll();
+  cmdPanel.poll();
   rosbag.poll();
 }
 
@@ -828,6 +869,13 @@ setInterval(() => {
 setInterval(() => {
   if (!document.hidden) arm.poll();
 }, 1500);
+(function scheduleCmdPoll() {
+  const delay = cmdBusy ? 250 : 1000;
+  setTimeout(async () => {
+    if (!document.hidden) await cmdPanel.poll();
+    scheduleCmdPoll();
+  }, delay);
+})();
 setInterval(() => {
   if (!document.hidden) rosbag.poll();
 }, 2500);
