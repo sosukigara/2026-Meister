@@ -28,7 +28,8 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                     MapSource& map_source, NavSink& nav_sink,
                     VisionSource& vision_source, ModeSink& mode_sink,
                     ParamSource& param_source, ArmSink* arm_sink = nullptr,
-                    RosbagSink* rosbag_sink = nullptr);
+                    RosbagSink* rosbag_sink = nullptr,
+                    CommandSink* command_sink = nullptr);
 
 }  // namespace umeonigiri_webnav
 

@@ -122,6 +122,15 @@ struct RosbagSink {
   virtual std::string Stop() = 0;
 };
 
+struct CommandSink {
+  virtual ~CommandSink() = default;
+
+  virtual nlohmann::json Status() const = 0;
+  // Validates and schedules a parsed REP-103 command JSON; returns "" on success or error reason.
+  virtual std::string Execute(const nlohmann::json& payload) = 0;
+  virtual void Cancel() = 0;
+};
+
 }  // namespace umeonigiri_webnav
 
 #endif  // UMEONIGIRI_WEBNAV_PORTS_HPP_

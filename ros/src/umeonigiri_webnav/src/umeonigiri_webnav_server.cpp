@@ -14,6 +14,7 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include "umeonigiri_webnav/arm_worker.hpp"
+#include "umeonigiri_webnav/command_worker.hpp"
 #include "umeonigiri_webnav/http_app.hpp"
 #include "umeonigiri_webnav/map_listener.hpp"
 #include "umeonigiri_webnav/mode_worker.hpp"
@@ -68,6 +69,8 @@ int main(int argc, char** argv) {
   nav_worker.Start();
   umeonigiri_webnav::ArmWorker arm_worker(&nav_worker);
   arm_worker.Start();
+  umeonigiri_webnav::CommandWorker command_worker(&nav_worker, &arm_worker);
+  command_worker.Start();
   umeonigiri_webnav::ModeWorker mode_worker;
   umeonigiri_webnav::ParamWorker param_worker;
   umeonigiri_webnav::RosbagWorker rosbag_worker(
@@ -76,7 +79,7 @@ int main(int argc, char** argv) {
   httplib::Server server;
   umeonigiri_webnav::RegisterRoutes(server, *webui_dir, *map_listener, nav_worker,
                                     *vision_listener, mode_worker, param_worker, &arm_worker,
-                                    &rosbag_worker);
+                                    &rosbag_worker, &command_worker);
 
   // Stop httplib so listen_after_bind() returns on SIGINT.
   rclcpp::on_shutdown([&server] { server.stop(); });
@@ -85,6 +88,7 @@ int main(int argc, char** argv) {
   if (!server.bind_to_port(bind_address, kPort)) {
     std::cerr << "[umeonigiri_webnav] " << bind_address << ":" << kPort
               << " を listen できない" << std::endl;
+    command_worker.Stop();
     mode_worker.Stop();
     param_worker.Stop();
     arm_worker.Stop();
@@ -100,6 +104,7 @@ int main(int argc, char** argv) {
   server.listen_after_bind();
 
   // Stop worker threads before rclcpp::shutdown().
+  command_worker.Stop();
   rosbag_worker.Stop();
   mode_worker.Stop();
   param_worker.Stop();
