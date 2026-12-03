@@ -48,12 +48,12 @@
     <joint name="virtual_joint4" value="1.8796"/>
   </group_state>
 
-  <!-- Basket drop posture: rotated over collection basket at (0.0, 0.26, 0.16) -->
+  <!-- Rear-top trash bin P0058 drop posture at (-0.1512, 0.0, 0.48) in base_footprint -->
   <group_state group="virtual_arm" name="drop">
-    <joint name="virtual_joint1" value="1.5708"/>
-    <joint name="virtual_joint2" value="0.3889"/>
-    <joint name="virtual_joint3" value="1.1815"/>
-    <joint name="virtual_joint4" value="0.9796"/>
+    <joint name="virtual_joint1" value="0.0"/>
+    <joint name="virtual_joint2" value="0.2899"/>
+    <joint name="virtual_joint3" value="-2.0616"/>
+    <joint name="virtual_joint4" value="-1.3699"/>
   </group_state>
 
   <group_state group="gripper" name="open">

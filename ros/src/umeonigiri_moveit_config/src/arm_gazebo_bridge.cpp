@@ -71,10 +71,10 @@ public:
     gripper_settle_sec_ = this->declare_parameter<double>("gripper_settle_sec", 0.20);
     grasp_xy_tol_ = this->declare_parameter<double>("grasp_xy_tolerance_m", 0.042);
     grasp_z_tol_ = this->declare_parameter<double>("grasp_z_tolerance_m", 0.055);
-    arm_geom_.z0 = this->declare_parameter<double>("arm_z0_m", 0.13);
-    arm_geom_.l1 = this->declare_parameter<double>("arm_l1_m", 0.14);
-    arm_geom_.l2 = this->declare_parameter<double>("arm_l2_m", 0.14);
-    arm_geom_.l3 = this->declare_parameter<double>("arm_l3_m", 0.12);
+    arm_geom_.z0 = this->declare_parameter<double>("arm_z0_m", 0.1310);
+    arm_geom_.l1 = this->declare_parameter<double>("arm_l1_m", 0.2860);
+    arm_geom_.l2 = this->declare_parameter<double>("arm_l2_m", 0.2805);
+    arm_geom_.l3 = this->declare_parameter<double>("arm_l3_m", 0.1172);
     mobile_odom_topic_ = this->declare_parameter<std::string>("mobile_base_odom_topic", "");
     const auto mount_vec = this->declare_parameter<std::vector<double>>(
         "arm_mount_xyz", std::vector<double>{0.0, 0.0, 0.0});
