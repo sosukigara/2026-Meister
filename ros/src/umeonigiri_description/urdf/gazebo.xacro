@@ -20,6 +20,61 @@
       <odom_frame>odom</odom_frame>
       <robot_base_frame>base_footprint</robot_base_frame>
     </plugin>
+
+    <!-- Publish rocker-bogie, 4WS steering, and 6-wheel joint states -->
+    <plugin
+      filename="gz-sim-joint-state-publisher-system"
+      name="gz::sim::systems::JointStatePublisher">
+      <topic>/model/umeonigiri_bot/joint_states</topic>
+      <joint_name>rocker_left_joint</joint_name>
+      <joint_name>rocker_right_joint</joint_name>
+      <joint_name>bogie_left_joint</joint_name>
+      <joint_name>bogie_right_joint</joint_name>
+      <joint_name>steer_fl_joint</joint_name>
+      <joint_name>steer_fr_joint</joint_name>
+      <joint_name>steer_rl_joint</joint_name>
+      <joint_name>steer_rr_joint</joint_name>
+      <joint_name>wheel_fl_joint</joint_name>
+      <joint_name>wheel_fr_joint</joint_name>
+      <joint_name>wheel_ml_joint</joint_name>
+      <joint_name>wheel_mr_joint</joint_name>
+      <joint_name>wheel_rl_joint</joint_name>
+      <joint_name>wheel_rr_joint</joint_name>
+    </plugin>
+
+    <!-- Hold rocker-bogie and 4WS joints at commanded neutral/target angles under gravity -->
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>rocker_left_joint</joint_name><topic>/gz/chassis/rocker_left/cmd_pos</topic>
+      <p_gain>60.0</p_gain><d_gain>4.0</d_gain><initial_position>0.0</initial_position>
+    </plugin>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>rocker_right_joint</joint_name><topic>/gz/chassis/rocker_right/cmd_pos</topic>
+      <p_gain>60.0</p_gain><d_gain>4.0</d_gain><initial_position>0.0</initial_position>
+    </plugin>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>bogie_left_joint</joint_name><topic>/gz/chassis/bogie_left/cmd_pos</topic>
+      <p_gain>40.0</p_gain><d_gain>3.0</d_gain><initial_position>0.0</initial_position>
+    </plugin>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>bogie_right_joint</joint_name><topic>/gz/chassis/bogie_right/cmd_pos</topic>
+      <p_gain>40.0</p_gain><d_gain>3.0</d_gain><initial_position>0.0</initial_position>
+    </plugin>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>steer_fl_joint</joint_name><topic>/gz/chassis/steer_fl/cmd_pos</topic>
+      <p_gain>20.0</p_gain><d_gain>1.5</d_gain><initial_position>0.0</initial_position>
+    </plugin>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>steer_fr_joint</joint_name><topic>/gz/chassis/steer_fr/cmd_pos</topic>
+      <p_gain>20.0</p_gain><d_gain>1.5</d_gain><initial_position>0.0</initial_position>
+    </plugin>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>steer_rl_joint</joint_name><topic>/gz/chassis/steer_rl/cmd_pos</topic>
+      <p_gain>20.0</p_gain><d_gain>1.5</d_gain><initial_position>0.0</initial_position>
+    </plugin>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>steer_rr_joint</joint_name><topic>/gz/chassis/steer_rr/cmd_pos</topic>
+      <p_gain>20.0</p_gain><d_gain>1.5</d_gain><initial_position>0.0</initial_position>
+    </plugin>
   </gazebo>
 
 </robot>
