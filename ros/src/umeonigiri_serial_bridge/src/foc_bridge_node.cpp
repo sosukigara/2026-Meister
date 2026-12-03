@@ -45,9 +45,13 @@ class FocBridgeNode final : public rclcpp::Node {
     params.kinematics.max_steering_deg = declare_parameter<double>("max_steering_deg", 30.0);
     params.wheel_diameter_m = declare_parameter<double>("wheel_diameter_m", 0.10);
     params.gear_ratio = declare_parameter<double>("gear_ratio", 20.0);
-    params.max_motor_rps = declare_parameter<double>("max_motor_rps", 14.0);
-    params.current_limit_a = declare_parameter<double>("current_limit_a", 1.0);
+    // Plan B (openloop_front/mid/rear) bench-verified 6WD ceiling: 6.0 motor rps, 1.5 A I/f limit.
+    params.max_motor_rps = declare_parameter<double>("max_motor_rps", 6.0);
+    params.current_limit_a = declare_parameter<double>("current_limit_a", 1.5);
     params.cmd_timeout_s = declare_parameter<double>("cmd_timeout", 0.5);
+    params.enable_wheel_sync = declare_parameter<bool>("enable_wheel_sync", true);
+    params.sync_slowdown_min_scale = declare_parameter<double>("sync_slowdown_min_scale", 0.40);
+    params.sync_lag_threshold_ratio = declare_parameter<double>("sync_lag_threshold_ratio", 0.65);
     const double control_hz = std::max(5.0, declare_parameter<double>("control_hz", 20.0));
 
     core_ = std::make_unique<FocBridgeCore>(

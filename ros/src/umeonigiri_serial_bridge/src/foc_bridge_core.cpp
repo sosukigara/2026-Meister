@@ -180,6 +180,8 @@ bool FocBridgeCore::WriteBoard(std::size_t board_idx, const std::string& text,
 void FocBridgeCore::EmergencyStopAllLocked() {
   armed_ = false;
   target_motor_rps_.fill(0.0);
+  wheel_resyncing_.fill(false);
+  last_sync_scale_ = 1.0;
   for (std::size_t i = 0; i < kFocBoardCount; ++i) {
     if (links_[i]) {
       try {
@@ -245,14 +247,54 @@ void FocBridgeCore::StopAll() {
   EmergencyStopAllLocked();
 }
 
+double FocBridgeCore::ComputeCooperativeSyncScaleLocked(
+    double now_s, const std::array<double, 6>& cmd_rps) const {
+  if (!params_.enable_wheel_sync) {
+    return 1.0;
+  }
+  const double min_scale = std::clamp(params_.sync_slowdown_min_scale, 0.1, 1.0);
+  double scale = 1.0;
+  for (std::size_t i = 0; i < 6; ++i) {
+    if (!has_rx_sample_[i] || (now_s - last_rx_time_s_[i]) > params_.sync_stale_timeout_s) {
+      continue;
+    }
+    const double abs_cmd = std::abs(cmd_rps[i]);
+    if (abs_cmd < params_.sync_min_target_rps) {
+      continue;
+    }
+    if (wheel_resyncing_[i]) {
+      scale = std::min(scale, min_scale);
+      continue;
+    }
+    const std::size_t board_idx = i / 2;
+    const bool inv = (i % 2 == 0) ? params_.boards[board_idx].invert_m0
+                                  : params_.boards[board_idx].invert_m1;
+    // cmd_rps[i] is already board-sign-adjusted; measured_motor_rps_[i] is chassis-sign-adjusted.
+    const double meas_board_rps = inv ? -measured_motor_rps_[i] : measured_motor_rps_[i];
+    const bool same_dir = (cmd_rps[i] > 0.0 && meas_board_rps > 0.0) ||
+                          (cmd_rps[i] < 0.0 && meas_board_rps < 0.0);
+    const double ratio = same_dir ? (std::abs(meas_board_rps) / abs_cmd) : 0.0;
+    if (ratio < params_.sync_lag_threshold_ratio) {
+      scale = std::min(scale, std::clamp(ratio, min_scale, 1.0));
+    }
+  }
+  return scale;
+}
+
 void FocBridgeCore::StepControl(double now_s) {
   std::lock_guard<std::mutex> lock(mtx_);
   if (!armed_) {
     return;
   }
   const bool timed_out = (now_s >= last_cmd_time_s_ + params_.cmd_timeout_s);
-  const std::array<double, 6> send_rps =
+  std::array<double, 6> send_rps =
       timed_out ? std::array<double, 6>{0, 0, 0, 0, 0, 0} : target_motor_rps_;
+  last_sync_scale_ = timed_out ? 1.0 : ComputeCooperativeSyncScaleLocked(now_s, send_rps);
+  if (last_sync_scale_ < 1.0) {
+    for (double& v : send_rps) {
+      v *= last_sync_scale_;
+    }
+  }
 
   for (std::size_t i = 0; i < kFocBoardCount; ++i) {
     const std::string cmd = FormatWheelVelocityCommands(send_rps[i * 2], send_rps[i * 2 + 1]);
@@ -322,6 +364,9 @@ bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* f
                                                   : params_.boards[board_idx].invert_m1;
       measured_motor_rps_[wheel_idx] =
           inv ? -parsed.telemetry.vel_rps : parsed.telemetry.vel_rps;
+      last_rx_time_s_[wheel_idx] = clock_();
+      has_rx_sample_[wheel_idx] = true;
+      wheel_resyncing_[wheel_idx] = (parsed.telemetry.mode == "RESYNC");
     }
   }
   return true;
@@ -349,6 +394,11 @@ std::array<double, 6> FocBridgeCore::measured_wheel_rad_s() const {
     out[i] = MotorRpsToWheelRadPerSec(measured_motor_rps_[i], params_.gear_ratio);
   }
   return out;
+}
+
+double FocBridgeCore::last_sync_scale() const {
+  std::lock_guard<std::mutex> lock(mtx_);
+  return last_sync_scale_;
 }
 
 }  // namespace umeonigiri_serial_bridge

@@ -2,12 +2,12 @@
 
 #include <cmath>
 
-SlDrive::SlDrive(SlBoard& board)
+SlDrive::SlDrive(SlBoard& board, const sl_cfg::ChannelPins& pins, int channel_id)
     : board_(board),
-      driver_(sl_cfg::kActivePins.pwm_a, sl_cfg::kActivePins.pwm_b, sl_cfg::kActivePins.pwm_c,
-              sl_cfg::kActivePins.enable),
-      cs_(sl_cfg::kShuntOhms, sl_cfg::kCurrentSenseGain, sl_cfg::kActivePins.cs_a,
-          sl_cfg::kActivePins.cs_b),
+      pins_(pins),
+      channel_id_(channel_id),
+      driver_(pins_.pwm_a, pins_.pwm_b, pins_.pwm_c, pins_.enable),
+      cs_(sl_cfg::kShuntOhms, sl_cfg::kCurrentSenseGain, pins_.cs_a, pins_.cs_b),
       motor_(sl_cfg::kDefaultPolePairs, sl_cfg::kDefaultPhaseResistanceOhms,
              sl_cfg::kDefaultKvRating, sl_cfg::kDefaultPhaseInductanceH,
              sl_cfg::kDefaultPhaseInductanceH)
@@ -144,16 +144,18 @@ bool SlDrive::autoTuneCurrentController(float bw_hz_override) {
   return true;
 }
 
-void SlDrive::begin() {
+void SlDrive::begin(bool park_inactive_pins) {
   SimpleFOCDebug::enable(&Serial);
 
-  // M0 and M1 share GPIO12 ENABLE; park the inactive channel's PWM pins LOW so its gate driver stays off.
-  pinMode(sl_cfg::kInactivePins.pwm_a, OUTPUT);
-  pinMode(sl_cfg::kInactivePins.pwm_b, OUTPUT);
-  pinMode(sl_cfg::kInactivePins.pwm_c, OUTPUT);
-  digitalWrite(sl_cfg::kInactivePins.pwm_a, LOW);
-  digitalWrite(sl_cfg::kInactivePins.pwm_b, LOW);
-  digitalWrite(sl_cfg::kInactivePins.pwm_c, LOW);
+  // M0 and M1 share GPIO12 ENABLE; in 1ch mode park the inactive channel's PWM pins LOW.
+  if (park_inactive_pins) {
+    pinMode(sl_cfg::kInactivePins.pwm_a, OUTPUT);
+    pinMode(sl_cfg::kInactivePins.pwm_b, OUTPUT);
+    pinMode(sl_cfg::kInactivePins.pwm_c, OUTPUT);
+    digitalWrite(sl_cfg::kInactivePins.pwm_a, LOW);
+    digitalWrite(sl_cfg::kInactivePins.pwm_b, LOW);
+    digitalWrite(sl_cfg::kInactivePins.pwm_c, LOW);
+  }
 
   driver_.voltage_power_supply = sl_cfg::kSupplyVolts;
   driver_.voltage_limit = sl_cfg::kDriverVoltageLimitV;
@@ -450,6 +452,29 @@ bool SlDrive::runStep4WheelRps(float wheel_rps) {
   return true;
 }
 
+bool SlDrive::calibrateCurrentSense() {
+  if (faulted()) {
+    Serial.println(F("#ERR fault latched; send S to clear"));
+    return false;
+  }
+  const bool ok = ensureCurrentSenseAligned();
+  Serial.println(ok ? F("#CAL_OK") : F("#CAL_FAIL"));
+  return ok;
+}
+
+bool SlDrive::runBridgeMotorRps(float motor_rps) {
+  if (faulted()) return false;
+  if (!motor_.enabled && board_.undervoltageStart()) {
+    Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
+    return false;
+  }
+  if (!ensureCurrentSenseAligned()) return false;
+  const float clamped = sl_ctrl::clampValue(motor_rps, -sl_cfg::kMaxMotorRps, sl_cfg::kMaxMotorRps);
+  outer_loop_enabled_ = board_.as5600Ok();
+  cmd_motor_rad_s_ = clamped * _2PI;
+  return true;
+}
+
 void SlDrive::stop() {
   cmd_motor_rad_s_ = 0.0f;
   outer_loop_enabled_ = false;
@@ -694,7 +719,16 @@ bool SlDrive::setCurrentLimit(float amps) {
     return false;
   }
   user_current_limit_ = amps;
-  if (last_out_.closed_loop) motor_.current_limit = amps;
+  // In Plan B, L also updates the I/f ceiling so umeonigiri_foc_bridge's L command applies directly.
+  if (USE_SENSORLESS_OBSERVER == 0) {
+    openloop_current_ = sl_ctrl::clampValue(amps, sl_cfg::kOpenLoopCurrentMinA,
+                                            sl_cfg::kOpenLoopCurrentMaxA);
+  }
+  if (last_out_.closed_loop) {
+    motor_.current_limit = amps;
+  } else {
+    motor_.current_limit = openloop_current_;
+  }
   motor_.PID_velocity.limit = amps;
   Serial.print(F("#CUR_LIM "));
   Serial.println(amps, 2);
@@ -750,7 +784,7 @@ void SlDrive::printStatus() {
   Serial.print(F("#BOOT foc_sensorless v"));
   Serial.print(sl_cfg::kFirmwareVersion);
   Serial.print(F(" ch="));
-  Serial.print(sl_cfg::kActivePins.name);
+  Serial.print(pins_.name);
   Serial.print(F(" mode="));
   Serial.print(USE_SENSORLESS_OBSERVER ? F("HYBRID_OBS") : F("B_OPENLOOP"));
   Serial.print(F(" vin="));
@@ -841,4 +875,31 @@ void SlDrive::printTelemetryIfDue(uint32_t now_ms) {
   Serial.print(last_bus_current_est_, 2);
   Serial.print(',');
   Serial.println(active_current_limit_, 2);
+}
+
+void SlDrive::printBridgeTelemetryIfDue(uint32_t now_ms) {
+  if (!telemetry_enabled_) return;
+  if (static_cast<uint32_t>(now_ms - last_telem_ms_) < sl_cfg::kTelemetryPeriodMs) return;
+  if (Serial.availableForWrite() < 64) return;  // Never block loopFOC() on UART TX
+  last_telem_ms_ = now_ms;
+
+  // Bridge CSV (foc_bridge_core::ParseFocLine): t_s,ch,mech_rad,vel_rps,iq_a,mode
+  // vel_rps reports AS5600-measured motor-equivalent rps (wheel_rps * gear_ratio) when available.
+  const float motor_equiv_rps =
+      board_.as5600Ok() ? (board_.wheelVelocityRadS() * sl_cfg::kGearRatio / _2PI)
+                        : (last_out_.motor_target_rad_s / _2PI);
+  const char* mode_str =
+      last_out_.resync_triggered ? "RESYNC" : sl_ctrl::driveStateName(last_out_.state);
+
+  Serial.print(static_cast<float>(now_ms) * 1e-3f, 3);
+  Serial.print(',');
+  Serial.print(channel_id_);
+  Serial.print(',');
+  Serial.print(board_.wheelAngleRad(), 3);
+  Serial.print(',');
+  Serial.print(motor_equiv_rps, 3);
+  Serial.print(',');
+  Serial.print(motor_.current.q, 2);
+  Serial.print(',');
+  Serial.println(mode_str);
 }

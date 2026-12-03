@@ -9,21 +9,66 @@
 
 namespace {
 
-SlBoard board(sl_cfg::kActivePins.i2c_bus, sl_cfg::kActivePins.i2c_sda, sl_cfg::kActivePins.i2c_scl);
-SlDrive drive(board);
+#if FOC_DUAL_CHANNEL
+SlBoard board0(sl_cfg::kM0Pins.i2c_bus, sl_cfg::kM0Pins.i2c_sda, sl_cfg::kM0Pins.i2c_scl);
+SlBoard board1(sl_cfg::kM1Pins.i2c_bus, sl_cfg::kM1Pins.i2c_sda, sl_cfg::kM1Pins.i2c_scl);
+SlDrive drive0(board0, sl_cfg::kM0Pins, 0);
+SlDrive drive1(board1, sl_cfg::kM1Pins, 1);
+int selected_ch = 0;
+
+SlBoard& activeBoard() { return (selected_ch == 0) ? board0 : board1; }
+SlDrive& activeDrive() { return (selected_ch == 0) ? drive0 : drive1; }
+
+void stopAllDrives() {
+  drive0.stop();
+  drive1.stop();
+}
+
+void clearAllFaults() {
+  drive0.clearFault();
+  drive1.clearFault();
+}
+
+void emergencyStopAll(const char* reason) {
+  drive0.emergencyStop(reason);
+  drive1.emergencyStop(reason);
+}
+#else
+SlBoard board0(sl_cfg::kActivePins.i2c_bus, sl_cfg::kActivePins.i2c_sda, sl_cfg::kActivePins.i2c_scl);
+SlDrive drive0(board0, sl_cfg::kActivePins, FOC_ACTIVE_CHANNEL);
+
+SlBoard& activeBoard() { return board0; }
+SlDrive& activeDrive() { return drive0; }
+
+void stopAllDrives() { drive0.stop(); }
+void clearAllFaults() { drive0.clearFault(); }
+void emergencyStopAll(const char* reason) { drive0.emergencyStop(reason); }
+#endif
+
 SlGuard guard(sl_cfg::kSharedEnablePin);
 
 char rx_buf[64];
 size_t rx_len = 0;
 bool telem_on = true;
+bool bridge_cmd_active = false;
+uint32_t last_bridge_cmd_ms = 0;
 
 void printHelp() {
-  Serial.println(F("#HELP 1ch Hybrid Sensorless FOC + 1/20 Wheel AS5600 (12V 6A guarded)"));
+#if FOC_DUAL_CHANNEL
+  Serial.print(F("#ROLE "));
+  Serial.println(sl_cfg::kRoleName);
+  Serial.println(F("#HELP 2ch Plan B FOC + 1/20 Wheel AS5600 (umeonigiri_foc_bridge compatible)"));
+  Serial.println(F("#  M <0|1>      : Select channel M0 (left) or M1 (right)"));
+  Serial.println(F("#  C            : Calibrate / align current sense on selected channel"));
+  Serial.println(F("#  W <m_rps>    : Bridge motor-rps target (500 ms deadman, AS5600 guard ON)"));
+#else
+  Serial.println(F("#HELP 1ch Hybrid Sensorless / Plan B FOC + 1/20 Wheel AS5600 (12V 6A guarded)"));
+#endif
   Serial.println(F("#  1            : Step 1 - Current-sense zero-offset & 3-phase split probe"));
   Serial.println(F("#  2 [V]        : Step 2 - characteriseMotor(V) R/Lq + auto tuneCurrentController (0.22V, max 0.30V)"));
   Serial.println(F("#  3 <m_rps>    : Step 3 - No-load motor spin test (outer AS5600 loop OFF)"));
-  Serial.println(F("#  4 <w_rps>    : Step 4 - Wheel velocity control (outer AS5600 PI + odom + 12V6A guard ON)"));
-  Serial.println(F("#  S            : STOP & clear latched fault"));
+  Serial.println(F("#  4 <w_rps>    : Step 4 - Wheel velocity control (outer AS5600 guard + odom + 12V6A cap ON)"));
+  Serial.println(F("#  S            : STOP all channels & clear latched fault"));
   Serial.println(F("#  A [Hz]       : Auto-tune current PI from measured loopFOC() Hz (or explicit Hz)"));
   Serial.println(F("#  B <A>        : Set per-motor DC bus current cap (0.5-3.0 A; 0.85 for 6WD 12V 6A, 2.5 bench)"));
   Serial.println(F("#  P <pp>       : Set pole pairs (20 or 21)"));
@@ -32,13 +77,17 @@ void printHelp() {
   Serial.println(F("#  K <kv>       : Set KV rating [rpm/V]"));
   Serial.println(F("#  L <A>        : Set phase current limit (0.5-2.5 A)"));
   Serial.println(F("#  V <V>        : Set voltage limit (1.0-8.0 V, default 5.5 V)"));
-  Serial.println(F("#  U <A>        : Set max low-speed I/f current (0.5-2.2 A, idles at 0.9 A)"));
+  Serial.println(F("#  U <A>        : Set max low-speed I/f current (0.5-2.2 A, default 1.5 A)"));
   Serial.println(F("#  E            : Read independent wheel AS5600 status & angle"));
   Serial.println(F("#  Z            : Reset wheel AS5600 odometry to 0 rad"));
   Serial.println(F("#  F            : Flip wheel AS5600 sign (use if 1/20 gear stage reverses direction)"));
-  Serial.println(F("#  T            : Toggle continuous 20 Hz AS5600 odometry/FOC CSV stream"));
+  Serial.println(F("#  T            : Toggle continuous 20 Hz telemetry stream"));
   Serial.println(F("#  ?            : Print help & parameters"));
+#if FOC_DUAL_CHANNEL
+  Serial.println(F("#CSV t_s,ch,mech_rad,vel_rps,iq_a,mode"));
+#else
   Serial.println(F("#CSV t_s,state,cmd_m_rps,obs_m_rps,wheel_rad,wheel_rps,iq,id,vq,ipeak,trim,phase_deg,ibus_a,ilim_a"));
+#endif
 }
 
 void handleLine(const char* line) {
@@ -59,80 +108,116 @@ void handleLine(const char* line) {
 
   switch (cmd) {
     case 'S':
-      drive.stop();
-      drive.clearFault();
+      bridge_cmd_active = false;
+      stopAllDrives();
+      clearAllFaults();
       guard.disarm();
       guard.clearTrip();
       Serial.println(F("#STOPPED"));
       break;
+    case 'M':
+#if FOC_DUAL_CHANNEL
+      if (!has_arg || (static_cast<int>(val) != 0 && static_cast<int>(val) != 1)) {
+        Serial.println(F("#ERR usage: M <0|1>"));
+      } else {
+        selected_ch = static_cast<int>(val);
+      }
+#else
+      Serial.println(F("#NOTE 1ch build ignores M"));
+#endif
+      break;
+    case 'C':
+      guard.disarm();
+      activeDrive().calibrateCurrentSense();
+      break;
+    case 'W':
+      if (!has_arg) {
+        Serial.println(F("#ERR usage: W <motor_rps>"));
+      } else if (activeDrive().runBridgeMotorRps(val)) {
+        bridge_cmd_active = true;
+        last_bridge_cmd_ms = millis();
+      }
+      break;
     case '1':
     case 'I':
+      bridge_cmd_active = false;
       guard.disarm();
-      drive.runStep1CurrentSenseCheck();
+      stopAllDrives();
+      activeDrive().runStep1CurrentSenseCheck();
       break;
     case '2':
+      bridge_cmd_active = false;
       guard.disarm();
-      drive.runStep2CharacteriseMotor(has_arg ? val : sl_cfg::kCharVoltageDefaultV);
+      stopAllDrives();
+      activeDrive().runStep2CharacteriseMotor(has_arg ? val : sl_cfg::kCharVoltageDefaultV);
       break;
     case '3':
+      bridge_cmd_active = false;
       if (!has_arg) {
         Serial.println(F("#ERR usage: 3 <motor_rps>"));
       } else {
-        drive.runStep3NoLoadMotorRps(val);
+        activeDrive().runStep3NoLoadMotorRps(val);
       }
       break;
     case '4':
+      bridge_cmd_active = false;
       if (!has_arg) {
         Serial.println(F("#ERR usage: 4 <wheel_rps>"));
       } else {
-        drive.runStep4WheelRps(val);
+        activeDrive().runStep4WheelRps(val);
       }
       break;
     case 'A':
-      drive.autoTuneCurrentController(has_arg ? val : 0.0f);
+      activeDrive().autoTuneCurrentController(has_arg ? val : 0.0f);
       break;
     case 'B':
-      if (has_arg) drive.setMaxBusCurrent(val);
+      if (has_arg) activeDrive().setMaxBusCurrent(val);
       break;
     case 'P':
-      if (has_arg) drive.setPolePairs(static_cast<int>(val));
+      if (has_arg) activeDrive().setPolePairs(static_cast<int>(val));
       break;
     case 'R':
-      if (has_arg) drive.setResistance(val);
+      if (has_arg) activeDrive().setResistance(val);
       break;
     case 'H':
-      if (has_arg) drive.setInductanceMilliHenry(val);
+      if (has_arg) activeDrive().setInductanceMilliHenry(val);
       break;
     case 'K':
-      if (has_arg) drive.setKvRating(val);
+      if (has_arg) activeDrive().setKvRating(val);
       break;
     case 'L':
-      if (has_arg) drive.setCurrentLimit(val);
+      if (has_arg) activeDrive().setCurrentLimit(val);
       break;
     case 'V':
-      if (has_arg) drive.setVoltageLimit(val);
+      if (has_arg) activeDrive().setVoltageLimit(val);
       break;
     case 'U':
-      if (has_arg) drive.setOpenLoopCurrent(val);
+      if (has_arg) activeDrive().setOpenLoopCurrent(val);
       break;
     case 'E':
-      board.updateWheelEncoder(millis());
-      drive.printEncoderStatus();
+      activeBoard().updateWheelEncoder(millis());
+      activeDrive().printEncoderStatus();
       break;
     case 'Z':
-      drive.resetOdometry();
+      activeDrive().resetOdometry();
       break;
     case 'F':
-      board.setInvertWheelEncoder(!board.invertWheelEncoder());
+      activeBoard().setInvertWheelEncoder(!activeBoard().invertWheelEncoder());
       Serial.print(F("#AS5600_INVERT "));
-      Serial.println(board.invertWheelEncoder() ? 1 : 0);
+      Serial.println(activeBoard().invertWheelEncoder() ? 1 : 0);
       break;
     case 'T':
       telem_on = !telem_on;
-      drive.setTelemetryEnabled(telem_on);
+      drive0.setTelemetryEnabled(telem_on);
+#if FOC_DUAL_CHANNEL
+      drive1.setTelemetryEnabled(telem_on);
+#endif
       break;
     case '?':
-      drive.printStatus();
+      drive0.printStatus();
+#if FOC_DUAL_CHANNEL
+      drive1.printStatus();
+#endif
       printHelp();
       break;
     default:
@@ -162,8 +247,17 @@ void pollSerial() {
 void setup() {
   Serial.begin(sl_cfg::kSerialBaud);
   guard.begin();
-  board.begin();
-  drive.begin();
+  board0.begin();
+#if FOC_DUAL_CHANNEL
+  board1.begin();
+  drive0.begin(false);
+  drive1.begin(false);
+  // Default to 6WD 12 V 6 A per-motor DC bus budget on dual-channel axle boards.
+  drive0.setMaxBusCurrent(sl_cfg::kMaxBusCurrentSixWheelA);
+  drive1.setMaxBusCurrent(sl_cfg::kMaxBusCurrentSixWheelA);
+#else
+  drive0.begin(true);
+#endif
   printHelp();
 }
 
@@ -172,14 +266,42 @@ void loop() {
   if (guard.tripped()) {
     guard.clearTrip();
     guard.disarm();
-    drive.emergencyStop("WATCHDOG_TRIP");
+    bridge_cmd_active = false;
+    emergencyStopAll("WATCHDOG_TRIP");
   }
-  drive.poll();
-  if (drive.enabled()) {
+
+  const uint32_t now_ms = millis();
+  if (bridge_cmd_active && static_cast<uint32_t>(now_ms - last_bridge_cmd_ms) >= sl_cfg::kCmdTimeoutMs) {
+    bridge_cmd_active = false;
+    stopAllDrives();
+    Serial.println(F("#CMD_TIMEOUT"));
+  }
+
+  drive0.poll();
+#if FOC_DUAL_CHANNEL
+  drive1.poll();
+  // M0 and M1 share GPIO12 ENABLE: fault on either channel must immediately stop the peer.
+  if (drive0.faulted() && !drive1.faulted()) {
+    drive1.emergencyStop("PEER_FAULT_M0");
+  } else if (drive1.faulted() && !drive0.faulted()) {
+    drive0.emergencyStop("PEER_FAULT_M1");
+  }
+  const bool any_enabled = drive0.enabled() || drive1.enabled();
+#else
+  const bool any_enabled = drive0.enabled();
+#endif
+
+  if (any_enabled) {
     guard.arm();
     guard.feed();
   } else {
     guard.disarm();
   }
-  drive.printTelemetryIfDue(millis());
+
+#if FOC_DUAL_CHANNEL
+  drive0.printBridgeTelemetryIfDue(now_ms);
+  drive1.printBridgeTelemetryIfDue(now_ms);
+#else
+  drive0.printTelemetryIfDue(now_ms);
+#endif
 }

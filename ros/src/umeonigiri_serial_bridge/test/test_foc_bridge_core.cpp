@@ -148,5 +148,73 @@ TEST(FocBridgeCoreTest, TelemetryUpdatesMeasuredWheelRadPerSec) {
   EXPECT_NEAR(rad_s[1], -3.14159265, 1e-4);
 }
 
+TEST(FocBridgeCoreTest, CooperativeSyncSlowsAllWheelsWhenOneWheelLags) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  auto params = DefaultParams();
+  params.max_motor_rps = 6.0;
+  double now = 5.0;
+  FocBridgeCore core(
+      params,
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [&] { return now; });
+
+  ASSERT_TRUE(core.ArmAll());
+  // Command straight forward at max_motor_rps = 6.0 on all 6 wheels.
+  core.OnCmdVel(0.22, 0.0);
+  // Front-left (ch 0) is lagging at 50% speed (3.0 / 6.0 = 0.50 < 0.65 threshold).
+  boards[0]->rx_queue = "5.000,0,1.0,3.000,1.40,OPENLOOP_PLANB\n";
+  ASSERT_TRUE(core.PollRx(0, 0));
+
+  for (auto& b : boards) b->tx_log.clear();
+  core.StepControl(now);
+
+  EXPECT_NEAR(core.last_sync_scale(), 0.50, 1e-3);
+  for (const auto& b : boards) {
+    // All 6 wheels should be scaled down uniformly from 6.000 to 3.000 rps.
+    EXPECT_NE(b->tx_log.find("W 3.000\n"), std::string::npos);
+  }
+}
+
+TEST(FocBridgeCoreTest, CooperativeSyncSlowsAllWheelsOnResyncMode) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  auto params = DefaultParams();
+  params.max_motor_rps = 6.0;
+  double now = 8.0;
+  FocBridgeCore core(
+      params,
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [&] { return now; });
+
+  ASSERT_TRUE(core.ArmAll());
+  core.OnCmdVel(0.22, 0.0);
+  boards[2]->rx_queue = "8.000,1,2.0,5.500,1.50,RESYNC\n";
+  ASSERT_TRUE(core.PollRx(2, 0));
+
+  for (auto& b : boards) b->tx_log.clear();
+  core.StepControl(now);
+
+  EXPECT_NEAR(core.last_sync_scale(), params.sync_slowdown_min_scale, 1e-3);
+  for (const auto& b : boards) {
+    // 6.000 * 0.40 = 2.400 rps on all 6 wheels while rear-right resyncs.
+    EXPECT_NE(b->tx_log.find("W 2.400\n"), std::string::npos);
+  }
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge
