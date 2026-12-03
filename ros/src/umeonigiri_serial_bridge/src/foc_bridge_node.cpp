@@ -38,12 +38,12 @@ class FocBridgeNode final : public rclcpp::Node {
     params.boards[2].invert_m0 = declare_parameter<bool>("rear_invert_m0", false);
     params.boards[2].invert_m1 = declare_parameter<bool>("rear_invert_m1", false);
     params.baud = declare_parameter<int>("baud", 115200);
-    params.kinematics.wheelbase_m = declare_parameter<double>("wheelbase", 0.60);
-    params.kinematics.track_width_m = declare_parameter<double>("track_width", 0.50);
+    params.kinematics.wheelbase_m = declare_parameter<double>("wheelbase", 0.6075);
+    params.kinematics.track_width_m = declare_parameter<double>("track_width", 0.3425);
     params.kinematics.use_4ws_ackermann = declare_parameter<bool>("use_4ws_ackermann", true);
     params.kinematics.max_linear_vel_mps = declare_parameter<double>("max_linear_vel", 0.22);
     params.kinematics.max_steering_deg = declare_parameter<double>("max_steering_deg", 30.0);
-    params.wheel_diameter_m = declare_parameter<double>("wheel_diameter_m", 0.10);
+    params.wheel_diameter_m = declare_parameter<double>("wheel_diameter_m", 0.180);
     params.gear_ratio = declare_parameter<double>("gear_ratio", 20.0);
     // Plan B (openloop_front/mid/rear) bench-verified 6WD ceiling: 6.0 motor rps, 1.5 A I/f limit.
     params.max_motor_rps = declare_parameter<double>("max_motor_rps", 6.0);

@@ -199,10 +199,12 @@ void test_production_gate_blocks_even_with_geometry() {
   TwistCommand t;
   t.vx = 100;
   DriveSetpoint out;
+  // CAD geometry is now filled (kKinematicsGeometryFilled == true), so production Solve()
+  // succeeds while explicit geometry_filled=false still fails closed with kGeometryNotFilled.
   TEST_ASSERT_EQUAL(SolveStatus::kGeometryNotFilled,
-                    Solve(t, SyntheticGeometry(), table, 1, &out));
+                    SolveWithGeometry(t, SyntheticGeometry(), table, 1, &out, false));
   TEST_ASSERT_EQUAL(SolveStatus::kOk,
-                    SolveWithGeometry(t, SyntheticGeometry(), table, 1, &out, true));
+                    Solve(t, SyntheticGeometry(), table, 1, &out));
 }
 
 void test_inverse_round_trips_straight() {

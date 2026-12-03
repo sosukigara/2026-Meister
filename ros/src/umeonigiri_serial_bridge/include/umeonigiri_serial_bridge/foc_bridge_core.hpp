@@ -41,15 +41,15 @@ struct FocBridgeParams {
   int baud = 115200;
   TwistKinematics kinematics = [] {
     TwistKinematics k;
-    k.wheelbase_m = 0.60;
-    k.track_width_m = 0.50;
-    // LA8308 90KV @ 12V, 20:1 gearbox, phi100mm: 14 rps / 20 * pi * 0.1 = 0.2199 m/s.
-    k.max_linear_vel_mps = 0.22;
+    k.wheelbase_m = 0.6075;
+    k.track_width_m = 0.3425;
+    // LA8308 90KV @ 12V, 20:1 gearbox, phi180mm (CAD P0038_EPDM_T10): 14 rps / 20 * pi * 0.18 = 0.3958 m/s.
+    k.max_linear_vel_mps = 0.396;
     k.max_steering_deg = 30.0;
     k.use_4ws_ackermann = true;
     return k;
   }();
-  double wheel_diameter_m = 0.10;
+  double wheel_diameter_m = 0.180;
   double gear_ratio = 20.0;
   double max_motor_rps = 14.0;   // Matches foc_rover W command limit (87.96 rad/s).
   double current_limit_a = 1.0;  // Safe default matching foc_rover L command.

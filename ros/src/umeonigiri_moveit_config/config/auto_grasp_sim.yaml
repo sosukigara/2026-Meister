@@ -49,7 +49,7 @@ auto_grasp_node:
     strict_vertical_pitch: false
     pitch_search_deg: 0.0
     workspace_min_r: 0.18
-    workspace_max_r: 0.36
+    workspace_max_r: 0.54
 
     # Stage-2 parallax-free overhead IBVS optical-center lock before vertical descent.
     visual_align_enabled: true
@@ -61,10 +61,10 @@ auto_grasp_node:
     picked_exclusion_radius_m: 0.045
 
     # Virtual arm 4-DOF provisional link lengths [m] (z0, shoulder->elbow l1, elbow->wrist l2, wrist->TCP l3).
-    arm_z0_m: 0.13
-    arm_l1_m: 0.14
-    arm_l2_m: 0.14
-    arm_l3_m: 0.12
+    arm_z0_m: 0.1310
+    arm_l1_m: 0.2860
+    arm_l2_m: 0.2805
+    arm_l3_m: 0.1172
 
     # Class-agnostic grasping: pick any detected object inside the reachable workspace.
     target_classes:
@@ -98,10 +98,10 @@ arm_gazebo_bridge:
     gripper_close_threshold_m: 0.015
     grasp_xy_tolerance_m: 0.025
     grasp_z_tolerance_m: 0.045
-    arm_z0_m: 0.13
-    arm_l1_m: 0.14
-    arm_l2_m: 0.14
-    arm_l3_m: 0.12
+    arm_z0_m: 0.1310
+    arm_l1_m: 0.2860
+    arm_l2_m: 0.2805
+    arm_l3_m: 0.1172
     graspable_models:
       - "grasp_red_can"
       - "grasp_green_bottle"

@@ -41,8 +41,8 @@ class SerialBridgeNode final : public rclcpp::Node {
     BridgeParams params;
     params.serial_port = declare_parameter<std::string>("serial_port", kDefaultPort);
     params.baud = declare_parameter<int>("baud", kDefaultBaud);
-    params.kinematics.wheelbase_m = declare_parameter<double>("wheelbase", 0.60);
-    params.kinematics.track_width_m = declare_parameter<double>("track_width", 0.50);
+    params.kinematics.wheelbase_m = declare_parameter<double>("wheelbase", 0.6075);
+    params.kinematics.track_width_m = declare_parameter<double>("track_width", 0.3425);
     params.kinematics.use_4ws_ackermann = declare_parameter<bool>("use_4ws_ackermann", true);
     // [m/s] nominal no-load max for LA8308 KV90 / 12V / 20:1 / phi100mm; override via launch
     params.kinematics.max_linear_vel_mps = declare_parameter<double>("max_linear_vel", 0.22);

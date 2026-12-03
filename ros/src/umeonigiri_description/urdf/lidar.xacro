@@ -8,49 +8,27 @@
   <xacro:property name="lidar_samples" value="${360 if lidar_lite else 360}"/>
   <xacro:property name="lidar_rate" value="${5 if lidar_lite else 8}"/>
 
-  <!-- Procedural LD-D500 LiDAR turret + mast (avoids missing external STL mesh warnings) -->
+  <!-- CAD-derived LD19 LiDAR mesh (A0000_2026マイスター_全体.STEP, centered at emitter plane) -->
   <link name="lidar_link">
-    <!-- Aluminum mast down to chassis top shroud (z = -0.34..0.0) -->
-    <visual name="mast">
-      <origin xyz="0 0 -0.185" rpy="0 0 0"/>
-      <geometry><cylinder radius="0.014" length="0.325"/></geometry>
-      <material name="lidar_silver"><color rgba="0.68 0.72 0.78 1"/></material>
-    </visual>
-    <visual name="mast_collar">
-      <origin xyz="0 0 -0.024" rpy="0 0 0"/>
-      <geometry><cylinder radius="0.032" length="0.012"/></geometry>
+    <visual name="ld19_mesh">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://umeonigiri_description/meshes/ld19_cad.stl"/>
+      </geometry>
       <material name="lidar_dark"><color rgba="0.14 0.16 0.20 1"/></material>
-    </visual>
-    <!-- Optical scanner window band -->
-    <visual name="scanner_window">
-      <origin xyz="0 0 0.0" rpy="0 0 0"/>
-      <geometry><cylinder radius="0.027" length="0.022"/></geometry>
-      <material name="lidar_optic"><color rgba="0.04 0.08 0.14 1"/></material>
-    </visual>
-    <!-- Cobalt ring + top cap -->
-    <visual name="top_cap">
-      <origin xyz="0 0 0.015" rpy="0 0 0"/>
-      <geometry><cylinder radius="0.030" length="0.008"/></geometry>
-      <material name="lidar_dark"><color rgba="0.14 0.16 0.20 1"/></material>
-    </visual>
-    <visual name="top_ring">
-      <origin xyz="0 0 0.019" rpy="0 0 0"/>
-      <geometry><cylinder radius="0.022" length="0.003"/></geometry>
-      <material name="lidar_cyan"><color rgba="0.0 0.82 1.0 1"/></material>
     </visual>
     <collision>
-      <geometry><cylinder radius="0.030" length="0.038"/></geometry>
+      <origin xyz="0 0 -0.010" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.027" length="0.032"/></geometry>
     </collision>
   </link>
 
-  <!-- lidar は base_link 天面 (z=0.1) および前部アーム (look_floor 時肘が z_base≈0.31) より
-       十分上に離す。z=0.30 のままだと水平レイがアーム肘 (x≈0.19m) を捉え、
-       global_costmap の inflation (robot_radius=0.35m) が開始セルを埋めて
-       "Start occupied" (Goal failed) になる。 -->
+  <!-- CAD emitter center in base_footprint: (-0.0577, 0.0, 0.4173) m
+       Relative to base_link (z = 0.3026 m): (-0.0577, 0.0, 0.1147) m -->
   <joint name="lidar_joint" type="fixed">
     <parent link="base_link"/>
     <child link="lidar_link"/>
-    <origin xyz="0 0 0.44" rpy="0 0 0"/>
+    <origin xyz="-0.0577 0.0 0.1147" rpy="0 0 0"/>
   </joint>
 
   <gazebo reference="lidar_link">

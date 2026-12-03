@@ -207,7 +207,7 @@ public:
     arm_geom_.l2 = this->declare_parameter<double>("arm_l2_m", 0.14);
     arm_geom_.l3 = this->declare_parameter<double>("arm_l3_m", 0.12);
     const auto mount_xyz = this->declare_parameter<std::vector<double>>(
-        "arm_mount_xyz", {0.26, 0.0, 0.05});
+        "arm_mount_xyz", {0.0419, 0.0, 0.2481});
     if (mount_xyz.size() >= 2) {
       arm_mount_x_ = mount_xyz[0];
       arm_mount_y_ = mount_xyz[1];
@@ -2090,7 +2090,7 @@ cleanup:
   GraspConfig grasp_cfg_;
   ArmGeometry arm_geom_;
   double detect_stop_max_r_ = 0.65;
-  double arm_mount_x_ = 0.26;
+  double arm_mount_x_ = 0.0419;
   double arm_mount_y_ = 0.0;
   BasePose2D odom_pose_{};
   double odom_vx_ = 0.0;

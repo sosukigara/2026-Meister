@@ -14,18 +14,17 @@ namespace umeonigiri_grasp
 
 constexpr double kPi = 3.14159265358979323846;
 
-// 4-DOF arm geometry:
+// 4-DOF arm geometry from CAD (A0000_2026マイスター_全体.STEP / A0001_2026マイスター_アーム.STEP):
 //   J1 = base yaw (Z)
-//   J2 = shoulder pitch (Y), link l1 = 0.14 m (provisional)
-//   J3 = elbow pitch (Y),    link l2 = 0.14 m (provisional)
-//   J4 = wrist pitch (Y),    link l3 = 0.12 m (provisional, wrist -> pinch center)
-// Link lengths below are provisional until mechanical CAD dimensions are finalized.
+//   J2 = shoulder pitch (Y), link l1 = 0.2860 m (P1001 upper boom)
+//   J3 = elbow pitch (Y),    link l2 = 0.2805 m (P1010 forearm boom)
+//   J4 = wrist pitch (Y),    link l3 = 0.1172 m (wrist -> P1029 finger pinch center)
 struct ArmGeometry
 {
-  double z0 = 0.13;  // virtual_arm_base_link -> J2 height [m]
-  double l1 = 0.14;  // J2 shoulder -> J3 elbow [m] (provisional)
-  double l2 = 0.14;  // J3 elbow -> J4 wrist [m] (provisional)
-  double l3 = 0.12;  // J4 wrist -> pinch center [m] (provisional)
+  double z0 = 0.1310;  // virtual_arm_base_link -> J2 height [m] (CAD)
+  double l1 = 0.2860;  // J2 shoulder -> J3 elbow [m] (CAD)
+  double l2 = 0.2805;  // J3 elbow -> J4 wrist [m] (CAD)
+  double l3 = 0.1172;  // J4 wrist -> pinch center [m] (CAD)
   std::array<std::pair<double, double>, 4> limits = {{
     {-2.5, 2.5},
     {-1.57, 1.85},

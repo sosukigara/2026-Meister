@@ -51,7 +51,7 @@ def generate_launch_description():
         description='事前地図パス（amcl は .yaml、slam_toolbox は posegraph プレフィックス）')
 
     wheelbase_arg = DeclareLaunchArgument(
-        'wheelbase', default_value='0.60',
+        'wheelbase', default_value='0.6075',
         description='前後ステア間ホイールベース [m]（実測後に上書き）')
 
     max_linear_vel_arg = DeclareLaunchArgument(

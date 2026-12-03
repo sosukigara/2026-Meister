@@ -22,22 +22,22 @@
   <joint name="arm_base_joint" type="fixed">
     <parent link="base_link"/>
     <child link="arm_base_link"/>
-    <origin xyz="0.20 0 0.10" rpy="0 0 0"/>
+    <origin xyz="0.0419 0 -0.0545" rpy="0 0 0"/>
   </joint>
 
   <link name="arm_upper_link">
     <visual>
-      <geometry><box size="0.05 0.05 0.20"/></geometry>
+      <geometry><box size="0.05 0.05 0.286"/></geometry>
       <material name="carbon_grey"/>
     </visual>
     <collision>
-      <geometry><box size="0.05 0.05 0.20"/></geometry>
+      <geometry><box size="0.05 0.05 0.286"/></geometry>
     </collision>
   </link>
   <joint name="arm_upper_joint" type="fixed">
     <parent link="arm_base_link"/>
     <child link="arm_upper_link"/>
-    <origin xyz="0 0 0.13" rpy="0 0 0"/>
+    <origin xyz="0 0 0.131" rpy="0 0 0"/>
   </joint>
 
   <link name="arm_end_effector_link">
@@ -52,7 +52,7 @@
   <joint name="arm_end_effector_joint" type="fixed">
     <parent link="arm_upper_link"/>
     <child link="arm_end_effector_link"/>
-    <origin xyz="0.12 0 0.08" rpy="0 0 0"/>
+    <origin xyz="0.208 0 0.094" rpy="0 0 0"/>
   </joint>
 
   <link name="arm_camera_link">
