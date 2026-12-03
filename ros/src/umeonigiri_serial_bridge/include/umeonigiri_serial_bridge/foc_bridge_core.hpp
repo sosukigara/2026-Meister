@@ -54,6 +54,12 @@ struct FocBridgeParams {
   double max_motor_rps = 14.0;   // Matches foc_rover W command limit (87.96 rad/s).
   double current_limit_a = 1.0;  // Safe default matching foc_rover L command.
   double cmd_timeout_s = 0.5;
+  // Cooperative 6-wheel speed sync: slows all 6 wheels uniformly if any wheel lags or resyncs.
+  bool enable_wheel_sync = true;
+  double sync_slowdown_min_scale = 0.40;
+  double sync_lag_threshold_ratio = 0.65;
+  double sync_min_target_rps = 1.0;
+  double sync_stale_timeout_s = 0.5;
 };
 
 struct FocTelemetrySample {
@@ -113,8 +119,11 @@ class FocBridgeCore {
   bool is_faulted() const;
   std::array<double, 6> target_motor_rps() const;
   std::array<double, 6> measured_wheel_rad_s() const;
+  double last_sync_scale() const;
 
  private:
+  double ComputeCooperativeSyncScaleLocked(double now_s,
+                                           const std::array<double, 6>& cmd_rps) const;
   std::shared_ptr<SerialIo> EnsureLink(std::size_t board_idx, std::string* error = nullptr);
   void DropLink(std::size_t board_idx);
   bool WriteBoard(std::size_t board_idx, const std::string& text, std::string* error = nullptr);
@@ -134,6 +143,10 @@ class FocBridgeCore {
   double last_cmd_time_s_ = 0.0;
   std::array<double, 6> target_motor_rps_{};
   std::array<double, 6> measured_motor_rps_{};
+  std::array<double, 6> last_rx_time_s_{};
+  std::array<bool, 6> has_rx_sample_{};
+  std::array<bool, 6> wheel_resyncing_{};
+  double last_sync_scale_ = 1.0;
 };
 
 }  // namespace umeonigiri_serial_bridge
