@@ -110,8 +110,9 @@ constexpr float kCharVoltageMaxV = 0.30f;
 constexpr float kAlignVoltageV = 0.28f;
 
 // Dynamic low-speed I/f current: stay cool at idle/no-load, boost smoothly when AS5600 detects climbing lag.
+// Bench-verified 2026-12-03 (LA8308 R_ph=0.074 ohm): U<=1.5 A runs 2.0-6.5 rps cleanly; U>=1.8 A risks OC_HARD (>3.15 A).
 constexpr float kOpenLoopCurrentIdleA = 0.9f;
-constexpr float kOpenLoopCurrentDefaultA = 2.0f;
+constexpr float kOpenLoopCurrentDefaultA = 1.5f;
 constexpr float kOpenLoopCurrentMinA = 0.5f;
 constexpr float kOpenLoopCurrentMaxA = 2.2f;
 constexpr float kOpenLoopBoostGainAPerWheelRadS = 2.5f;
@@ -166,10 +167,10 @@ constexpr uint32_t kStallDetectMs = 600;
 constexpr uint32_t kReversalGraceMs = 300;        // Suppress false stall while 1/20 gearbox takes up backlash
 constexpr uint8_t kMaxResyncAttempts = 3;
 
-// Inner FOC current / velocity loop defaults (LA8308 R_ph=0.11 ohm, Lq=63.1 uH @ 250 Hz BW; auto-tuned from loopFOC Hz).
+// Inner FOC current / velocity loop defaults (LA8308 measured R_ph=0.075 ohm, Lq=71 uH; auto-tuned from loopFOC Hz).
 constexpr float kCurrentBwRatioOfLoopFoc = 0.06f;  // 6% of measured loopFOC() frequency (within 5-10% spec)
 constexpr float kCurrentBwMinHz = 120.0f;
-constexpr float kCurrentBwDefaultHz = 250.0f;
+constexpr float kCurrentBwDefaultHz = 150.0f;
 constexpr float kCurrentBwMaxHz = 400.0f;
 constexpr float kPidCurrentP = 0.10f;
 constexpr float kPidCurrentI = 175.0f;
