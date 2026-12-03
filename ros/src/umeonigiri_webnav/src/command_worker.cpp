@@ -15,6 +15,10 @@ constexpr double kDegToRad = kPi / 180.0;
 // Server-side safety ceilings mirror NLU config bounds as defense in depth.
 constexpr double kMaxDistanceM = 10.0;
 constexpr double kMaxTurnDeg = 360.0;
+constexpr double kMaxWaitSec = 30.0;
+constexpr double kMinWaitSec = 0.1;
+constexpr double kMaxWaypointCoordM = 1000.0;
+constexpr double kNavTimeoutSec = 180.0;
 constexpr double kLinearTolM = 0.02;
 constexpr double kAngleTolRad = 2.0 * kDegToRad;
 constexpr double kHeadingHoldKp = 1.6;
@@ -73,6 +77,50 @@ std::string ParseSingleCommandObject(const nlohmann::json& cmd,
     steps->push_back(MotionStep{
         MotionStep::Kind::kUnsupportedWork, 0.0, "normal",
         action == "release" ? "グリッパー開放" : "配置"});
+    return "";
+  }
+  if (action == "wait") {
+    const double raw_sec =
+        (cmd.contains("duration_s") && cmd["duration_s"].is_number())
+            ? cmd["duration_s"].get<double>()
+            : 3.0;
+    if (!std::isfinite(raw_sec) || raw_sec <= 0.0) {
+      return "wait command requires positive duration_s";
+    }
+    const double sec = std::clamp(raw_sec, kMinWaitSec, kMaxWaitSec);
+    std::ostringstream os;
+    os << "待機 " << std::fixed << std::setprecision(1) << sec << "秒";
+    steps->push_back(MotionStep{MotionStep::Kind::kWait, sec, "normal", os.str()});
+    return "";
+  }
+  if (action == "goto_waypoint" || action == "navigate") {
+    if (!cmd.contains("x") || !cmd["x"].is_number() ||
+        !cmd.contains("y") || !cmd["y"].is_number()) {
+      return "goto_waypoint requires numeric x and y";
+    }
+    const double x = cmd["x"].get<double>();
+    const double y = cmd["y"].get<double>();
+    if (!std::isfinite(x) || !std::isfinite(y) ||
+        std::abs(x) > kMaxWaypointCoordM || std::abs(y) > kMaxWaypointCoordM) {
+      return "goto_waypoint coordinates out of range";
+    }
+    double yaw = 0.0;
+    if (cmd.contains("yaw_rad") && cmd["yaw_rad"].is_number()) {
+      yaw = NormalizeAngleRad(cmd["yaw_rad"].get<double>());
+    } else if (cmd.contains("yaw_deg") && cmd["yaw_deg"].is_number()) {
+      yaw = NormalizeAngleRad(cmd["yaw_deg"].get<double>() * kDegToRad);
+    }
+    const std::string place =
+        (cmd.contains("label") && cmd["label"].is_string() && !cmd["label"].get<std::string>().empty())
+            ? cmd["label"].get<std::string>()
+            : "指定地点";
+    MotionStep step;
+    step.kind = MotionStep::Kind::kNavigate;
+    step.label = place + "へ移動";
+    step.x = x;
+    step.y = y;
+    step.yaw = yaw;
+    steps->push_back(std::move(step));
     return "";
   }
   if (action != "move") {
@@ -443,6 +491,12 @@ void CommandWorker::ExecuteJob(const Job& job) {
       case MotionStep::Kind::kGrasp:
         err = ExecuteGraspStep();
         break;
+      case MotionStep::Kind::kWait:
+        err = ExecuteWaitStep(step, job.id, i, total);
+        break;
+      case MotionStep::Kind::kNavigate:
+        err = ExecuteNavigateStep(step, job.id, i, total);
+        break;
       case MotionStep::Kind::kUnsupportedWork:
         err = step.label + " は現在のアームサービスで未対応です（把持のみ対応）";
         break;
@@ -579,6 +633,68 @@ std::string CommandWorker::ExecuteTurnStep(const MotionStep& step, std::uint64_t
     std::this_thread::sleep_for(kControlPeriod);
   }
   PublishZeroBurst();
+  return "";
+}
+
+std::string CommandWorker::ExecuteWaitStep(const MotionStep& step, std::uint64_t job_id,
+                                           std::size_t step_idx, std::size_t total_steps) {
+  PublishZeroBurst();
+  const double total_s = std::clamp(step.value, kMinWaitSec, kMaxWaitSec);
+  const auto start = std::chrono::steady_clock::now();
+  while (rclcpp::ok() && !IsCanceled(job_id)) {
+    const double elapsed =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    const double step_prog = std::clamp(elapsed / total_s, 0.0, 1.0);
+    const double overall = (static_cast<double>(step_idx) + step_prog) /
+                           static_cast<double>(std::max<std::size_t>(1, total_steps));
+    SetStatus({{"progress", overall}});
+    if (elapsed >= total_s) return "";
+    std::this_thread::sleep_for(kControlPeriod);
+  }
+  return "";
+}
+
+std::string CommandWorker::ExecuteNavigateStep(const MotionStep& step, std::uint64_t job_id,
+                                               std::size_t step_idx, std::size_t total_steps) {
+  if (nav_sink_ == nullptr) {
+    return "自律移動機能 (Nav2) が利用できません";
+  }
+  PublishZeroBurst();
+  nav_sink_->Submit({Waypoint{step.x, step.y, step.yaw, true}});
+  const auto start = std::chrono::steady_clock::now();
+  bool saw_active = false;
+  while (rclcpp::ok() && !IsCanceled(job_id)) {
+    const nlohmann::json nav_st = nav_sink_->Status();
+    const std::string state = nav_st.value("state", "idle");
+    if (state == "sending" || state == "navigating") {
+      saw_active = true;
+      const double overall = (static_cast<double>(step_idx) + 0.5) /
+                             static_cast<double>(std::max<std::size_t>(1, total_steps));
+      SetStatus({{"progress", overall}});
+    } else if (state == "succeeded") {
+      return "";
+    } else if (state == "failed") {
+      return nav_st.value("message", "自律移動に失敗しました");
+    } else if (state == "canceled") {
+      return "自律移動がキャンセルされました";
+    } else if (saw_active && state == "idle") {
+      return "";
+    }
+    const double elapsed =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    if (elapsed > kNavTimeoutSec) {
+      nav_sink_->Cancel();
+      return step.label + " がタイムアウトしました";
+    }
+    // Avoid returning before NavWorker's async thread flips state from idle -> sending.
+    if (!saw_active && elapsed > 2.0 && state == "idle") {
+      return "";
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  if (IsCanceled(job_id)) {
+    nav_sink_->Cancel();
+  }
   return "";
 }
 

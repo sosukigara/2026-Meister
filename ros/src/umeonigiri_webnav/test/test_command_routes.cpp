@@ -164,6 +164,57 @@ TEST(CommandParserTest, ParsesSequenceStopAndGrasp) {
   EXPECT_TRUE(steps.empty());
 }
 
+TEST(CommandParserTest, ParsesWaitAndGotoWaypointAndDiagonal) {
+  std::vector<MotionStep> steps;
+  bool is_stop = false;
+
+  const json wait_cmd = {
+      {"intent", "wait"},
+      {"command", {{"action", "wait"}, {"duration_s", 5.0}}},
+  };
+  EXPECT_EQ(ParseCommandPayload(wait_cmd, &steps, &is_stop), "");
+  EXPECT_FALSE(is_stop);
+  ASSERT_EQ(steps.size(), 1u);
+  EXPECT_EQ(steps[0].kind, MotionStep::Kind::kWait);
+  EXPECT_DOUBLE_EQ(steps[0].value, 5.0);
+
+  const json long_wait = {
+      {"intent", "wait"},
+      {"command", {{"action", "wait"}, {"duration_s", 999.0}}},
+  };
+  EXPECT_EQ(ParseCommandPayload(long_wait, &steps, &is_stop), "");
+  ASSERT_EQ(steps.size(), 1u);
+  EXPECT_DOUBLE_EQ(steps[0].value, 30.0);
+
+  const json wp_cmd = {
+      {"intent", "navigate"},
+      {"command", {{"action", "goto_waypoint"}, {"x", 1.5}, {"y", -2.0}, {"yaw_deg", 90.0}, {"label", "原点"}}},
+  };
+  EXPECT_EQ(ParseCommandPayload(wp_cmd, &steps, &is_stop), "");
+  ASSERT_EQ(steps.size(), 1u);
+  EXPECT_EQ(steps[0].kind, MotionStep::Kind::kNavigate);
+  EXPECT_DOUBLE_EQ(steps[0].x, 1.5);
+  EXPECT_DOUBLE_EQ(steps[0].y, -2.0);
+  EXPECT_NEAR(steps[0].yaw, M_PI / 2.0, 1e-6);
+
+  const json bad_wp = {
+      {"intent", "navigate"},
+      {"command", {{"action", "goto_waypoint"}, {"x", 5000.0}, {"y", 0.0}}},
+  };
+  EXPECT_FALSE(ParseCommandPayload(bad_wp, &steps, &is_stop).empty());
+
+  const json diag_back = {
+      {"intent", "move"},
+      {"command", {{"action", "move"}, {"direction", "diag_back_left"}, {"angular_z_deg", -45.0}, {"linear_x_m", -0.5}}},
+  };
+  EXPECT_EQ(ParseCommandPayload(diag_back, &steps, &is_stop), "");
+  ASSERT_EQ(steps.size(), 2u);
+  EXPECT_EQ(steps[0].kind, MotionStep::Kind::kTurn);
+  EXPECT_NEAR(steps[0].value, -M_PI / 4.0, 1e-6);
+  EXPECT_EQ(steps[1].kind, MotionStep::Kind::kLinear);
+  EXPECT_DOUBLE_EQ(steps[1].value, -0.5);
+}
+
 TEST(CommandParserTest, ClampsSafetyLimitsAndRejectsUnknown) {
   std::vector<MotionStep> steps;
   bool is_stop = false;
