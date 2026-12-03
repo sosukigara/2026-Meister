@@ -297,8 +297,11 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
       outer_integrator_ = 0.0f;
       out.resync_triggered = true;
     }
-    const float trim = computeOuterTrim(in, dt_s);
-    const float desired = clampValue(cmd + trim, -max_motor_rad_s, max_motor_rad_s);
+    // Plan B synchronous I/f: hold exact commanded frequency so all 6 wheels stay speed-locked;
+    // rely on dynamic I/f current boost rather than outer PI speed-up (which risks synchronous pull-out).
+    outer_integrator_ = 0.0f;
+    const float trim = 0.0f;
+    const float desired = clampValue(cmd, -max_motor_rad_s, max_motor_rad_s);
     ramp_vel_rad_s_ = slewAsymmetric(ramp_vel_rad_s_, desired, sl_cfg::kStartupAccelRadS2,
                                      sl_cfg::kDecelSlewRadS2, dt_s);
     out.state = state_;

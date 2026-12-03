@@ -26,9 +26,18 @@ Separated experimental firmware for driving an **LA8308 90KV** wheel motor on **
 
 ```bash
 cd firmware/foc_sensorless
-pio run -e sensorless_m0 -e sensorless_m1 -e openloop_m0 -e openloop_m1
+# 1-channel bench targets
+pio run -e openloop_m0 -e openloop_m1 -e sensorless_m0 -e sensorless_m1
+# 2-channel 6WD axle targets (M0 + M1 simultaneous, umeonigiri_foc_bridge compatible)
+pio run -e openloop_front -e openloop_mid -e openloop_rear
 pio test -e native
 ```
+
+### 6-Wheel Synchronized Speed Operation (`openloop_front` / `openloop_mid` / `openloop_rear`)
+
+- **Synchronous frequency lock**: Plan B (`OPENLOOP_PLANB`) holds the exact commanded I/f frequency without outer PI speed-up trim (keeping all 6 wheels locked within ±0.1–0.5%), while AS5600 lag triggers dynamic I/f current boost (`0.9 -> 1.5 A`) and stall resync.
+- **2-channel bridge protocol**: Supports `M <0|1>`, `C` (current-sense alignment), `L <amps>`, `W <motor_rps>` (500 ms deadman), and `S` (all-channel stop), streaming `t_s,ch,mech_rad,vel_rps,iq_a,mode` where `vel_rps` is AS5600-measured motor-equivalent rps. Defaults to `B 0.85` (6WD 12 V 6 A budget) and cross-stops both channels on shared-`GPIO12` fault.
+- **PC-side cooperative slowdown (`umeonigiri_foc_bridge`)**: Monitors all 6 wheels' AS5600 telemetry; if any wheel lags below 65% of target or enters `RESYNC`, all 6 wheels are scaled down uniformly (down to 40%) so the rover stays straight while the loaded wheel recovers.
 
 ## 4-Step Bench Verification Procedure
 

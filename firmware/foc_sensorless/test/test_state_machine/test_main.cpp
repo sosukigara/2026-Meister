@@ -191,13 +191,14 @@ void test_plan_b_slew_rate_and_outer_pi_trim() {
   in.outer_loop_enabled = true;
   in.as5600_ok = true;
   in.cmd_motor_rad_s = 20.0f;  // 1.0 rad/s wheel
-  in.wheel_meas_rad_s = 0.5f;  // lagging behind -> positive trim
+  in.wheel_meas_rad_s = 0.5f;  // lagging behind -> boosts I/f current without pushing frequency up
 
   in.now_ms = 0;
   StateOutput out = sm.step(in);
   TEST_ASSERT_EQUAL(DriveState::OPENLOOP_GUIDED, out.state);
   TEST_ASSERT_FALSE(out.closed_loop);
-  TEST_ASSERT_TRUE(out.outer_trim_rad_s > 0.0f);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, out.outer_trim_rad_s);
+  TEST_ASSERT_TRUE(out.openloop_current_a > sl_cfg::kOpenLoopCurrentIdleA + 0.3f);
   TEST_ASSERT_FLOAT_WITHIN(0.05f, sl_cfg::kStartupAccelRadS2 * 0.02f, out.motor_target_rad_s);
 }
 

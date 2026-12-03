@@ -40,9 +40,10 @@ class ResettableMXLEMMINGObserver : public MXLEMMINGObserverSensor {
 
 class SlDrive {
  public:
-  explicit SlDrive(SlBoard& board);
+  SlDrive(SlBoard& board, const sl_cfg::ChannelPins& pins = sl_cfg::kActivePins,
+          int channel_id = FOC_ACTIVE_CHANNEL);
 
-  void begin();
+  void begin(bool park_inactive_pins = true);
   void poll();
 
   // Verification steps:
@@ -50,6 +51,11 @@ class SlDrive {
   bool runStep2CharacteriseMotor(float voltage_v);
   bool runStep3NoLoadMotorRps(float motor_rps);
   bool runStep4WheelRps(float wheel_rps);
+
+  // ROS 2 umeonigiri_foc_bridge protocol helpers (W / C commands):
+  bool runBridgeMotorRps(float motor_rps);
+  bool calibrateCurrentSense();
+  void printBridgeTelemetryIfDue(uint32_t now_ms);
 
   void stop();
   void emergencyStop(const char* reason);
@@ -89,6 +95,8 @@ class SlDrive {
   bool checkVinRun(uint32_t now_ms);
 
   SlBoard& board_;
+  sl_cfg::ChannelPins pins_;
+  int channel_id_ = 0;
   BLDCDriver3PWM driver_;
   InlineCurrentSense cs_;
   BLDCMotor motor_;

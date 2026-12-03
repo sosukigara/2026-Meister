@@ -8,9 +8,18 @@
 #define USE_SENSORLESS_OBSERVER 1
 #endif
 
+// 1 = Dual-channel simultaneous M0+M1 (umeonigiri_foc_bridge compatible), 0 = Single-channel bench test
+#ifndef FOC_DUAL_CHANNEL
+#define FOC_DUAL_CHANNEL 0
+#endif
+
 // Single-channel test target: 0 = M0 (left), 1 = M1 (right)
 #ifndef FOC_ACTIVE_CHANNEL
 #define FOC_ACTIVE_CHANNEL 0
+#endif
+
+#ifndef FOC_ROLE_NAME
+#define FOC_ROLE_NAME "BENCH"
 #endif
 
 static_assert(FOC_ACTIVE_CHANNEL == 0 || FOC_ACTIVE_CHANNEL == 1,
@@ -18,7 +27,9 @@ static_assert(FOC_ACTIVE_CHANNEL == 0 || FOC_ACTIVE_CHANNEL == 1,
 
 namespace sl_cfg {
 
-constexpr char kFirmwareVersion[] = "0.2.0";
+constexpr char kFirmwareVersion[] = "0.3.0";
+constexpr char kRoleName[] = FOC_ROLE_NAME;
+constexpr uint32_t kCmdTimeoutMs = 500;  // Deadman timeout for bridge W commands in dual-channel mode
 
 struct ChannelPins {
   int pwm_a;
