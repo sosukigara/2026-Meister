@@ -189,7 +189,7 @@ public:
     const auto lf = this->declare_parameter<std::vector<double>>(
         "look_floor_joints", {0.0, 0.25, 0.55, 1.90});
     const auto dp = this->declare_parameter<std::vector<double>>(
-        "drop_joints", {1.5708, 0.3889, 1.1815, 0.9796});
+        "drop_joints", {0.0, 0.2899, -2.0616, -1.3699});
     const auto st = this->declare_parameter<std::vector<double>>(
         "stow_joints", {0.0, -0.75, 1.25, 0.90});
     if (lf.size() >= 4) {
@@ -223,9 +223,9 @@ public:
     robot_base_frame_ = normalize_frame_id(
         this->declare_parameter<std::string>("robot_base_frame", "base_footprint"));
     map_safety_cfg_.footprint_half_x_m =
-      this->declare_parameter<double>("footprint_half_x_m", 0.26);
+      this->declare_parameter<double>("footprint_half_x_m", 0.394);
     map_safety_cfg_.footprint_half_y_m =
-      this->declare_parameter<double>("footprint_half_y_m", 0.25);
+      this->declare_parameter<double>("footprint_half_y_m", 0.224);
     map_safety_cfg_.safety_margin_m =
       this->declare_parameter<double>("wall_safety_margin_m", 0.06);
     map_safety_cfg_.occupied_threshold = static_cast<int8_t>(std::clamp<int64_t>(

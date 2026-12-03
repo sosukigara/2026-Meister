@@ -223,6 +223,7 @@ def render_scene(
     bg_color=(0.96, 0.97, 0.985),
     draw_ground: bool = True,
     ground_z: float = -0.001,
+    cull_backfaces: bool = True,
 ):
     cam_pos = np.array(cam_pos, dtype=np.float64)
     target = np.array(target, dtype=np.float64)
@@ -258,6 +259,9 @@ def render_scene(
     normals = np.cross(e1, e2)
     nlen = np.linalg.norm(normals, axis=1, keepdims=True)
     valid = nlen[:, 0] > 1e-10
+    if cull_backfaces:
+        # Keep front-facing triangles (normal dot -fwd > 0), matching Gazebo/OGRE2 back-face culling
+        valid &= ((normals @ (-fwd.astype(np.float32))) > 0.0)
     tris, base_cols, normals = tris[valid], base_cols[valid], normals[valid] / nlen[valid]
 
     L1 = (fwd * -0.55 + right * 0.45 + cam_up * 0.70).astype(np.float32)
