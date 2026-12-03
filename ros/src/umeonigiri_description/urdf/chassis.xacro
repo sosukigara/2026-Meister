@@ -1,6 +1,9 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
+  <xacro:arg name="use_gazebo" default="false"/>
+  <xacro:property name="chassis_is_gz" value="$(arg use_gazebo)"/>
+
   <!-- Materials -->
   <material name="carbon_grey"><color rgba="0.16 0.18 0.21 1"/></material>
   <material name="frame_silver"><color rgba="0.68 0.72 0.78 1"/></material>
@@ -9,10 +12,15 @@
   <material name="cobalt_accent"><color rgba="0.10 0.42 0.90 1"/></material>
   <material name="bin_slate"><color rgba="0.16 0.24 0.36 1"/></material>
 
-  <!-- CAD-derived 6-wheel 4WS wheel macro (A0000_2026マイスター_全体.STEP).
+  <!-- CAD-derived articulated 6-wheel 4WS rocker-bogie wheel & steering macros
+       (A0000_2026マイスター_全体.STEP).
        Wheel outer diameter = 180.0 mm (P0038_EPDM_T10, R = 0.090 m, width = 35/38 mm).
-       Collision stays on base_link for VelocityControl stability. -->
-  <xacro:macro name="rover_wheel" params="name x y is_steer">
+       Wheelbase = 607.5 mm (FL/FR +0.3037, ML/MR -0.0004, RL/RR -0.3037 m).
+       Track width = 342.5 mm (y = +/-0.1713 m).
+       Rocker main axle = (0.0, +/-0.1713, 0.0) in base_link (z = 0.3026 m above ground).
+       Bogie pivot = (-0.1520, +/-0.1713, -0.0500) in base_link (hb = 0.1626 m above wheel axle).
+       Ground contact collision stays on base_link chassis_envelope for VelocityControl stability. -->
+  <xacro:macro name="rover_wheel_continuous" params="name parent x y z">
     <link name="${name}_link">
       <visual name="wheel_mesh">
         <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -21,21 +29,111 @@
         </geometry>
         <material name="tire_rubber"/>
       </visual>
+      <inertial>
+        <mass value="0.55"/>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <inertia ixx="0.0012" ixy="0" ixz="0" iyy="0.0022" iyz="0" izz="0.0012"/>
+      </inertial>
     </link>
-    <joint name="${name}_joint" type="fixed">
-      <parent link="base_link"/>
+    <joint name="${name}_joint" type="continuous">
+      <parent link="${parent}"/>
       <child link="${name}_link"/>
-      <!-- Wheel axle z = 0.0900 m above ground -> -0.2126 m relative to base_link (z = 0.3026 m) -->
-      <origin xyz="${x} ${y} -0.2126" rpy="0 0 0"/>
+      <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <dynamics damping="0.15" friction="0.02"/>
     </joint>
+  </xacro:macro>
+
+  <xacro:macro name="rover_steered_wheel" params="suffix parent x y z">
+    <link name="steer_${suffix}_link">
+      <inertial>
+        <mass value="0.15"/>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <inertia ixx="0.0002" ixy="0" ixz="0" iyy="0.0002" iyz="0" izz="0.0002"/>
+      </inertial>
+    </link>
+    <joint name="steer_${suffix}_joint" type="revolute">
+      <parent link="${parent}"/>
+      <child link="steer_${suffix}_link"/>
+      <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+      <axis xyz="0 0 1"/>
+      <limit lower="-1.5708" upper="1.5708" effort="12.0" velocity="4.0"/>
+      <dynamics damping="0.3" friction="0.02"/>
+    </joint>
+    <xacro:rover_wheel_continuous name="wheel_${suffix}" parent="steer_${suffix}_link" x="0" y="0" z="0"/>
+  </xacro:macro>
+
+  <xacro:macro name="rocker_bogie_side" params="side side_short y_sign">
+    <!-- Rocker arm pivoting on main rocker shaft (P0048) -->
+    <link name="rocker_${side}_link">
+      <visual name="rocker_${side}_mesh">
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry>
+          <mesh filename="package://umeonigiri_description/meshes/rocker_${side}.stl"/>
+        </geometry>
+        <material name="frame_silver"/>
+      </visual>
+      <inertial>
+        <mass value="1.1"/>
+        <origin xyz="0.06 0 -0.07" rpy="0 0 0"/>
+        <inertia ixx="0.008" ixy="0" ixz="0" iyy="0.028" iyz="0" izz="0.024"/>
+      </inertial>
+    </link>
+    <joint name="rocker_${side}_joint" type="revolute">
+      <parent link="base_link"/>
+      <child link="rocker_${side}_link"/>
+      <origin xyz="0.0 ${y_sign * 0.1713} 0.0" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <limit lower="-0.5236" upper="0.5236" effort="40.0" velocity="2.0"/>
+      <xacro:if value="${side == 'right'}">
+        <xacro:unless value="${chassis_is_gz}">
+          <!-- Mechanical differential bar couples left/right rockers symmetrically -->
+          <mimic joint="rocker_left_joint" multiplier="-1.0" offset="0.0"/>
+        </xacro:unless>
+      </xacro:if>
+      <dynamics damping="2.0" friction="0.1"/>
+    </joint>
+
+    <!-- Front steered wheel on rocker front leg: world (0.3037, +/-0.1713, 0.0900) -->
+    <xacro:rover_steered_wheel suffix="f${side_short}" parent="rocker_${side}_link" x="0.3037" y="0.0" z="-0.2126"/>
+
+    <!-- Bogie beam pivoting on rear rocker end: (-0.1520, +/-0.1713, -0.0500) in base_link -->
+    <link name="bogie_${side}_link">
+      <visual name="bogie_${side}_mesh">
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry>
+          <mesh filename="package://umeonigiri_description/meshes/bogie_${side}.stl"/>
+        </geometry>
+        <material name="frame_silver"/>
+      </visual>
+      <inertial>
+        <mass value="0.9"/>
+        <origin xyz="0.0 0 -0.09" rpy="0 0 0"/>
+        <inertia ixx="0.006" ixy="0" ixz="0" iyy="0.018" iyz="0" izz="0.014"/>
+      </inertial>
+    </link>
+    <joint name="bogie_${side}_joint" type="revolute">
+      <parent link="rocker_${side}_link"/>
+      <child link="bogie_${side}_link"/>
+      <origin xyz="-0.1520 0.0 -0.0500" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <limit lower="-0.6109" upper="0.6109" effort="30.0" velocity="2.5"/>
+      <dynamics damping="1.5" friction="0.08"/>
+    </joint>
+
+    <!-- Middle non-steerable wheel on bogie front leg: world (-0.0004, +/-0.1713, 0.0900) -->
+    <xacro:rover_wheel_continuous name="wheel_m${side_short}" parent="bogie_${side}_link" x="0.1516" y="0.0" z="-0.1626"/>
+
+    <!-- Rear steered wheel on bogie rear leg: world (-0.3037, +/-0.1713, 0.0900) -->
+    <xacro:rover_steered_wheel suffix="r${side_short}" parent="bogie_${side}_link" x="-0.1517" y="0.0" z="-0.1626"/>
   </xacro:macro>
 
   <!-- Base Link: 2026 Meister 6-wheel rocker-bogie 4WS rover (origin at rocker axle z = 0.3026 m) -->
   <link name="base_link">
-    <visual name="chassis_mesh">
+    <visual name="chassis_body_mesh">
       <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <mesh filename="package://umeonigiri_description/meshes/chassis.stl"/>
+        <mesh filename="package://umeonigiri_description/meshes/chassis_body.stl"/>
       </geometry>
       <material name="frame_silver"/>
     </visual>
@@ -68,19 +166,15 @@
       <geometry><box size="0.120 0.006 0.0783"/></geometry>
     </collision>
     <inertial>
-      <mass value="10.0"/>
-      <origin xyz="-0.04 0 -0.05" rpy="0 0 0"/>
-      <inertia ixx="0.22" ixy="0" ixz="0" iyy="0.56" iyz="0" izz="0.65"/>
+      <mass value="6.0"/>
+      <origin xyz="-0.04 0 -0.03" rpy="0 0 0"/>
+      <inertia ixx="0.14" ixy="0" ixz="0" iyy="0.32" iyz="0" izz="0.38"/>
     </inertial>
   </link>
 
-  <!-- 6-Wheel 4WS layout from CAD (wheelbase = 0.6075 m, track_width = 0.3425 m) -->
-  <xacro:rover_wheel name="wheel_fl" x="0.3037"  y="0.1713"  is_steer="true"/>
-  <xacro:rover_wheel name="wheel_fr" x="0.3037"  y="-0.1713" is_steer="true"/>
-  <xacro:rover_wheel name="wheel_ml" x="-0.0004" y="0.1713"  is_steer="false"/>
-  <xacro:rover_wheel name="wheel_mr" x="-0.0004" y="-0.1713" is_steer="false"/>
-  <xacro:rover_wheel name="wheel_rl" x="-0.3037" y="0.1713"  is_steer="true"/>
-  <xacro:rover_wheel name="wheel_rr" x="-0.3037" y="-0.1713" is_steer="true"/>
+  <!-- Left & Right articulated rocker-bogie + 4WS + 6WD assemblies -->
+  <xacro:rocker_bogie_side side="left"  side_short="l" y_sign="1"/>
+  <xacro:rocker_bogie_side side="right" side_short="r" y_sign="-1"/>
 
   <gazebo reference="base_link">
     <mu1>0.0</mu1>

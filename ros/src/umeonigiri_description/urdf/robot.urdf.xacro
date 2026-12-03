@@ -2,6 +2,7 @@
 <robot name="umeonigiri_bot" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <xacro:arg name="with_arm" default="false"/>
+  <xacro:arg name="attach_to_chassis" default="$(arg with_arm)"/>
   <xacro:property name="has_arm" value="$(arg with_arm)"/>
 
   <!-- Include component Xacro files -->

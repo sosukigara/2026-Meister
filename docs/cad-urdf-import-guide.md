@@ -22,7 +22,9 @@ All meshes below are binary STLs pre-transformed into ROS REP-103 meters and zer
 
 | Mesh File | URDF Link | Source CAD Components |
 | :--- | :--- | :--- |
-| `chassis.stl` | `base_link` | Main frame, body panels, trash bin `P0058`, monitor `P0072`, rocker-bogie linkages `A0003` & drive motors |
+| `chassis_body.stl` | `base_link` | Main frame, body panels, trash bin `P0058`, monitor `P0072` (segmented from `chassis.stl`) |
+| `rocker_left.stl` / `rocker_right.stl` | `rocker_{left,right}_link` | Left/right rocker arms pivoting at main rocker shaft `(0, ±0.1713, 0)` in `base_link` |
+| `bogie_left.stl` / `bogie_right.stl` | `bogie_{left,right}_link` | Left/right bogie beams pivoting at `(-0.1520, ±0.1713, -0.0500)` (`hb = 162.6 mm`) |
 | `wheel.stl` | `wheel_{fl,fr,ml,mr,rl,rr}_link` | `P0064_3dp_pla_車輪ブラシレス用` + `P0038_EPDM_T10` (180 mm OD) |
 | `ld19_cad.stl` | `lidar_link` | `LD19` assembly centered at `LD19_EMITTER_1` optical plane |
 | `arm_base.stl` | `virtual_arm_base_link` | `A0005_マイスター_アーム_方位拡張性` yaw base & belt drive |
