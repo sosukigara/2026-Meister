@@ -222,6 +222,7 @@ def render_scene(
     fov_deg: float = 35.0,
     bg_color=(0.96, 0.97, 0.985),
     draw_ground: bool = True,
+    ground_z: float = -0.001,
 ):
     cam_pos = np.array(cam_pos, dtype=np.float64)
     target = np.array(target, dtype=np.float64)
@@ -242,7 +243,7 @@ def render_scene(
     all_cols = []
     if draw_ground:
         s = 0.65
-        all_tris.append(np.array([[[-s, -s, -0.001], [s, -s, -0.001], [s, s, -0.001]], [[-s, -s, -0.001], [s, s, -0.001], [-s, s, -0.001]]], dtype=np.float32))
+        all_tris.append(np.array([[[-s, -s, ground_z], [s, -s, ground_z], [s, s, ground_z]], [[-s, -s, ground_z], [s, s, ground_z], [-s, s, ground_z]]], dtype=np.float32))
         all_cols.append(np.array([(0.90, 0.92, 0.94)] * 2, dtype=np.float32))
 
     for tris, rgb, _ in meshes:
@@ -324,7 +325,7 @@ def render_scene(
             w0 = ((a1 - pxf) * (b2 - pyf) - (a2 - pxf) * (b1 - pyf)) * inv_a
             w1 = ((a2 - pxf) * (b0 - pyf) - (a0 - pxf) * (b2 - pyf)) * inv_a
             w2 = 1.0 - w0 - w1
-            inside = in_box & (w0 >= -1e-4) & (w1 >= -1e-4) & (w2 >= -1e-4)
+            inside = in_box & (w0 >= -5e-3) & (w1 >= -5e-3) & (w2 >= -5e-3)
             bi, pi = np.nonzero(inside)
             if len(bi) == 0:
                 continue
@@ -346,7 +347,8 @@ def render_scene(
         w0 = ((u1[i] - PX) * (v2[i] - PY) - (u2[i] - PX) * (v1[i] - PY)) * inv_a
         w1 = ((u2[i] - PX) * (v0[i] - PY) - (u0[i] - PX) * (v2[i] - PY)) * inv_a
         w2 = 1.0 - w0 - w1
-        mask = (w0 >= -1e-4) & (w1 >= -1e-4) & (w2 >= -1e-4)
+        tol = -1.5e-2 if min(umax[i]-umin[i], vmax[i]-vmin[i]) <= 2 else -2e-3
+        mask = (w0 >= tol) & (w1 >= tol) & (w2 >= tol)
         if not np.any(mask):
             continue
         gz = w0[mask] * z0[i] + w1[mask] * z1[i] + w2[mask] * z2[i]
@@ -540,7 +542,7 @@ def main() -> None:
         steer_rr=math.radians(-25.0),
         with_arm=True,
     )
-    img_art, _ = render_scene(meshes_art, cam_pos=(1.35, -1.15, 0.90), target=(0.0, 0.0, 0.34), ortho_scale=1.18)
+    img_art, _ = render_scene(meshes_art, cam_pos=(1.35, -1.15, 0.90), target=(0.0, 0.0, 0.34), ortho_scale=1.18, ground_z=-0.085)
     ax = axes[1]
     ax.imshow(img_art)
     ax.set_title("B. Articulated Test: Rocker ±12° (Diff) + Bogie ∓15° + 4WS ±25°", fontsize=11, fontweight="bold", pad=6)
