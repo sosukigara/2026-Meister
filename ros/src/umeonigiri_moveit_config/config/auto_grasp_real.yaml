@@ -17,8 +17,8 @@ auto_grasp_node:
     map_frame: "map"
     odom_frame: "odom"
     robot_base_frame: "base_footprint"
-    footprint_half_x_m: 0.38
-    footprint_half_y_m: 0.30
+    footprint_half_x_m: 0.394
+    footprint_half_y_m: 0.224
     wall_safety_margin_m: 0.08
     map_occupied_threshold: 50
     map_block_unknown: false
@@ -67,7 +67,7 @@ auto_grasp_node:
     strict_vertical_pitch: false
     pitch_search_deg: 0.0
     workspace_min_r: 0.18
-    workspace_max_r: 0.35
+    workspace_max_r: 0.54
 
     # Stage-2 parallax-free overhead IBVS optical-center lock before vertical descent.
     visual_align_enabled: true
@@ -78,11 +78,11 @@ auto_grasp_node:
     align_settle_sec: 0.25
     picked_exclusion_radius_m: 0.05
 
-    # TODO(calibrate): Real 4-DOF arm link lengths [m] (z0, shoulder->elbow l1, elbow->wrist l2, wrist->TCP l3).
-    arm_z0_m: 0.13
-    arm_l1_m: 0.14
-    arm_l2_m: 0.14
-    arm_l3_m: 0.12
+    # CAD 4-DOF arm link lengths [m] from A0000_2026マイスター_全体.STEP (z0, l1, l2, l3).
+    arm_z0_m: 0.1310
+    arm_l1_m: 0.2860
+    arm_l2_m: 0.2805
+    arm_l3_m: 0.1172
 
     # Class-agnostic grasping: pick any detected object inside the reachable workspace.
     target_classes:

@@ -34,8 +34,8 @@ struct OccupancyGrid2D
 struct MapSafetyConfig
 {
   // Half-dimensions of the physical robot chassis in base_footprint frame [m].
-  double footprint_half_x_m = 0.26;
-  double footprint_half_y_m = 0.25;
+  double footprint_half_x_m = 0.394;
+  double footprint_half_y_m = 0.224;
   // Extra clearance buffer around the physical footprint [m].
   double safety_margin_m = 0.06;
   // OccupancyGrid cells with value >= occupied_threshold are treated as walls/obstacles.

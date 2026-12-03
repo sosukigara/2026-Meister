@@ -869,7 +869,7 @@ inline Vec3 compensate_target_for_base_motion(
   const Vec3 & target_arm_xyz,
   const BasePose2D & pose_at_det,
   const BasePose2D & pose_at_stop,
-  double arm_mount_x = 0.26,
+  double arm_mount_x = 0.0419,
   double arm_mount_y = 0.0) noexcept
 {
   const double bx_det = target_arm_xyz[0] + arm_mount_x;
@@ -940,7 +940,7 @@ inline BaseAlignmentManeuver compute_base_alignment_maneuver(
   const Vec3 & target_arm_xyz,
   double workspace_min_r,
   double workspace_max_r,
-  double arm_mount_x = 0.26,
+  double arm_mount_x = 0.0419,
   double arm_mount_y = 0.0,
   double xy_tol_m = 0.045,
   double max_turn_rad = 1.20,

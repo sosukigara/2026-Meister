@@ -34,12 +34,12 @@ robot:
     motor: LA8308
     motor_variant: KV90      # KV 値は未確定（★要確認★。KV90 は reseller 表記）
     gear_ratio: 20           # 1:20。モータ側 20 回転で車軸 1 回転（トルク 20 倍・回転 1/20）
-    # タイヤ直径 100 mm。
+    # タイヤ外径 180 mm（出所: A0000_2026マイスター_全体.STEP / P0038_EPDM_T10 外径180mm, P0064ハブ160mm）。
     # R3: KV と定格から出る想定速度をここに残す（車軸側が遅いことの根拠）。
     #   KV90 x 12 V / 60 = 18 rev/s（モータ、無負荷）
-    #   -> 1:20 で車軸 0.90 rev/s -> 直径 0.1 m で 0.283 m/s（無負荷）
-    #   負荷と電圧降下でこれより落ちる。★要確認★ 実測はまだ無い。
-    wheel_diameter_mm: 100
+    #   -> 1:20 で車軸 0.90 rev/s -> 直径 0.18 m で 0.509 m/s（無負荷）
+    #   14 motor rps 上限時: 14 / 20 * pi * 0.180 = 0.396 m/s。負荷と電圧降下でこれより落ちる。
+    wheel_diameter_mm: 180
   power:
     # 依頼者による宣言 2026-11-22（STS3225 の 12V 版に合わせる）。
     # ★要確認★ どの系が 12 V か（サーボバス / モータ母線 / 両方）は図面待ち。
@@ -146,24 +146,21 @@ planned:
 # 幾何を解いても、数値が入らなければ解は意味を持たない。
 # （今回見つけた「kGripperPin = 0」「無言の attach failures」と同じ型。）
 kinematics:
-  # 幾何係数が実測値（図面または計測）で確定したか。
-  # false の間 kinematics.cpp は拘束を解かず kGeometryNotFilled を返す。
-  geometry_filled: false
+  # 幾何係数が CAD（A0000_2026マイスター_全体.STEP）で確定済み。
+  geometry_filled: true
   # 出所は robot.drive.wheel_diameter_mm（唯一の出所）。ここは同値の派生値。
-  wheel_radius: 0.05   # == robot.drive.wheel_diameter_mm / 2000
-  # 直线速度の上限 [mm/s]。-twist はこれに相対して千分率へ正規化する
-  max_linear_mm_per_sec: 220  # foc_rover 閉ループ上限 14 rev/s (1:20, φ100mm -> 0.220 m/s) に整合
+  wheel_radius: 0.09   # == robot.drive.wheel_diameter_mm / 2000 (180 mm / 2)
+  # 直進速度の上限 [mm/s]。-twist はこれに相対して千分率へ正規化する
+  max_linear_mm_per_sec: 396  # foc_rover 上限 14 rev/s (1:20, φ180mm -> 0.396 m/s) に整合
   wheels:
     # x, y, steerable（ボギー位置によって舵角が変わるか）, rocker_group
-    # 舵角は 4 輪（前後 2 対）で確定。中間 2 輪は固定。
-    # 出所: 依頼者への確認 2026-11-19「旋回は4つ、6輪中前後4輪」。
-    # ただし x/y の数値自体はまだ★要確認★（下の座標値をそのまま使わないこと）。
-    - {x:  0.30, y:  0.25, steerable: true,  rocker_group: 0}
-    - {x:  0.30, y: -0.25, steerable: true,  rocker_group: 1}
-    - {x:  0.00, y:  0.25, steerable: false, rocker_group: 0}
-    - {x:  0.00, y: -0.25, steerable: false, rocker_group: 1}
-    - {x: -0.30, y:  0.25, steerable: true,  rocker_group: 0}
-    - {x: -0.30, y: -0.25, steerable: true,  rocker_group: 1}
+    # 出所: A0000_2026マイスター_全体.STEP（ホイールベース 607.5 mm, トレッド幅 342.5 mm）
+    - {x:  0.3037, y:  0.1713, steerable: true,  rocker_group: 0}
+    - {x:  0.3037, y: -0.1713, steerable: true,  rocker_group: 1}
+    - {x: -0.0004, y:  0.1713, steerable: false, rocker_group: 0}
+    - {x: -0.0004, y: -0.1713, steerable: false, rocker_group: 1}
+    - {x: -0.3037, y:  0.1713, steerable: true,  rocker_group: 0}
+    - {x: -0.3037, y: -0.1713, steerable: true,  rocker_group: 1}
 
   # ボギー軸の位置表。拘束を解く対象はこの各行。
   # ★要確認★ 「ロッカー軸ボギー軸 DS サーボ 150kg × 4」の解釈が未確定。

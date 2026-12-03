@@ -12,8 +12,8 @@ auto_grasp_node:
     map_frame: "map"
     odom_frame: "odom"
     robot_base_frame: "base_footprint"
-    footprint_half_x_m: 0.26
-    footprint_half_y_m: 0.25
+    footprint_half_x_m: 0.394
+    footprint_half_y_m: 0.224
     wall_safety_margin_m: 0.06
     map_occupied_threshold: 50
     map_block_unknown: false
@@ -48,9 +48,9 @@ auto_grasp_node:
     camera_wrist_xyz: [-0.045, 0.0, 0.030]
     camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
 
-    # Floor sits at z = -0.05 m in virtual_arm_base_link (mounted 0.05 m above ground).
-    # Object mid-height ~0.042 m above floor -> -0.008 m in virtual_arm_base_link.
-    grasp_plane_z: -0.008
+    # Floor sits at z = -0.2481 m in virtual_arm_base_link (mounted 0.2481 m above ground in CAD).
+    # Object mid-height ~0.042 m above floor -> -0.206 m in virtual_arm_base_link.
+    grasp_plane_z: -0.206
     approach_height_m: 0.09
     inspect_height_m: 0.14
     lift_height_m: 0.15
@@ -58,7 +58,7 @@ auto_grasp_node:
     strict_vertical_pitch: false
     pitch_search_deg: 0.0
     workspace_min_r: 0.18
-    workspace_max_r: 0.36
+    workspace_max_r: 0.54
 
     visual_align_enabled: true
     align_tolerance_m: 0.00010
@@ -68,10 +68,10 @@ auto_grasp_node:
     align_settle_sec: 0.04
     picked_exclusion_radius_m: 0.045
 
-    arm_z0_m: 0.13
-    arm_l1_m: 0.14
-    arm_l2_m: 0.14
-    arm_l3_m: 0.12
+    arm_z0_m: 0.1310
+    arm_l1_m: 0.2860
+    arm_l2_m: 0.2805
+    arm_l3_m: 0.1172
 
     target_classes:
       - "*"
@@ -105,11 +105,11 @@ arm_gazebo_bridge:
     grasp_xy_tolerance_m: 0.025
     grasp_z_tolerance_m: 0.045
     mobile_base_odom_topic: "/odom"
-    arm_mount_xyz: [0.26, 0.0, 0.05]
-    arm_z0_m: 0.13
-    arm_l1_m: 0.14
-    arm_l2_m: 0.14
-    arm_l3_m: 0.12
+    arm_mount_xyz: [0.0419, 0.0, 0.2481]
+    arm_z0_m: 0.1310
+    arm_l1_m: 0.2860
+    arm_l2_m: 0.2805
+    arm_l3_m: 0.1172
     graspable_models:
       - "grasp_red_can"
       - "grasp_green_bottle"

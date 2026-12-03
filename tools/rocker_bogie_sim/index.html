@@ -443,16 +443,16 @@
           <div class="param-item">
             <div class="param-head">
               <span class="param-label">前中輪間距離 d12</span>
-              <span id="num-d12" class="param-num">280</span>
+              <span id="num-d12" class="param-num">304</span>
             </div>
-            <input id="in-d12" type="range" min="160" max="400" step="10" value="280">
+            <input id="in-d12" type="range" min="160" max="400" step="2" value="304">
           </div>
           <div class="param-item">
             <div class="param-head">
               <span class="param-label">車輪半径 R</span>
-              <span id="num-r" class="param-num">60</span>
+              <span id="num-r" class="param-num">90</span>
             </div>
-            <input id="in-r" type="range" min="35" max="90" step="5" value="60">
+            <input id="in-r" type="range" min="35" max="120" step="5" value="90">
           </div>
         </div>
       </div>
@@ -460,7 +460,7 @@
       <div class="deck-col">
         <div class="col-title">
           <span>2D 閉ループ運動学</span>
-          <span class="mono" style="font-size: 11px; color: var(--ink-3);">L3B = 340 mm</span>
+          <span class="mono" style="font-size: 11px; color: var(--ink-3);">L3B = 303 mm</span>
         </div>
         <div class="eq-list">
           <div class="eq-row">
@@ -524,9 +524,9 @@
     let rafId = 0;
     let prevMs = 0;
 
-    // 幾何定数 (mm): ピボット高さと後輪-ボギー間スパン
-    const hb = 85;
-    const L3B = 340;
+    // 幾何定数 (mm): CAD (A0000_2026マイスター_全体.STEP) 準拠のピボット高さと後輪-ボギー間スパン
+    const hb = 163;
+    const L3B = 303;
     const xStart = 380;
 
     function el(tag, attrs, parent) {

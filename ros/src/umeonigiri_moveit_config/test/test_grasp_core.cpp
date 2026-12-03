@@ -118,7 +118,7 @@ bool test_overhead_ibvs_parallax_free_convergence()
   const CameraConfig cam;
   const GraspConfig cfg;
   const auto intr = cam.to_intrinsics();
-  const Vec3 true_obj{0.248, -0.062, 0.068};
+  const Vec3 true_obj{0.420, -0.080, 0.068};
   const double assumed_z = 0.042;
 
   auto project_ground_truth = [&](const Joint4 & q) -> std::pair<double, double> {
@@ -134,7 +134,7 @@ bool test_overhead_ibvs_parallax_free_convergence()
   // Initial tilted scan from look_floor suffers significant parallax error due to +26 mm Z error.
   const auto [u0, v0] = project_ground_truth(cfg.look_floor_joints);
   const auto [c0, r0] = eye_in_hand_camera_pose(cfg.look_floor_joints, geom, cam.to_mount());
-  auto init_est = pixel_to_base_3d(u0, v0, assumed_z, c0, r0, intr, 0.10, 0.55);
+  auto init_est = pixel_to_base_3d(u0, v0, assumed_z, c0, r0, intr, 0.10, 0.65);
   if (!init_est.has_value()) {
     return false;
   }
