@@ -145,6 +145,7 @@ def build_robot_scene(
 
             T_sf = T_rk @ tf_matrix((0.3037, 0.0, -0.2126)) @ rot_axis((0, 0, 1), sf_ang)
             frames[f"wheel_f{sshort}"] = T_sf
+            meshes.append((transform_tris(load_stl(f"steer_f{sshort}.stl"), T_sf), (0.52, 0.58, 0.68), f"steer_f{sshort}"))
             meshes.append((transform_tris(w_stl, T_sf), (0.15, 0.16, 0.19), f"wheel_f{sshort}"))
 
             T_bg = T_rk @ tf_matrix((-0.1520, 0.0, -0.0500)) @ rot_axis((0, 1, 0), bg_ang)
@@ -157,6 +158,7 @@ def build_robot_scene(
 
             T_sr = T_bg @ tf_matrix((-0.1517, 0.0, -0.1626)) @ rot_axis((0, 0, 1), sr_ang)
             frames[f"wheel_r{sshort}"] = T_sr
+            meshes.append((transform_tris(load_stl(f"steer_r{sshort}.stl"), T_sr), (0.52, 0.58, 0.68), f"steer_r{sshort}"))
             meshes.append((transform_tris(w_stl, T_sr), (0.15, 0.16, 0.19), f"wheel_r{sshort}"))
 
         T_lidar = T_base @ tf_matrix((-0.0577, 0.0, 0.1147))
