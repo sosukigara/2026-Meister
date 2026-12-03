@@ -1,0 +1,593 @@
+// SPDX-License-Identifier: MIT
+#include "umeonigiri_webnav/command_worker.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <sstream>
+#include <utility>
+
+namespace umeonigiri_webnav {
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kDegToRad = kPi / 180.0;
+// Server-side safety ceilings mirror NLU config bounds as defense in depth.
+constexpr double kMaxDistanceM = 10.0;
+constexpr double kMaxTurnDeg = 360.0;
+constexpr double kLinearTolM = 0.02;
+constexpr double kAngleTolRad = 2.0 * kDegToRad;
+constexpr double kHeadingHoldKp = 1.6;
+constexpr double kHeadingHoldMaxWz = 0.5;
+constexpr auto kControlPeriod = std::chrono::milliseconds(50);
+constexpr auto kOdomMaxAge = std::chrono::milliseconds(1500);
+constexpr double kMinTimeoutSec = 5.0;
+
+double YawFromQuaternion(const geometry_msgs::msg::Quaternion& q) {
+  const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
+  const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+  return std::atan2(siny_cosp, cosy_cosp);
+}
+
+std::string FormatMeters(double m) {
+  std::ostringstream os;
+  os << std::fixed << std::setprecision(2) << std::abs(m) << "m";
+  return os.str();
+}
+
+std::string FormatDegrees(double deg) {
+  std::ostringstream os;
+  os << std::fixed << std::setprecision(0) << std::abs(deg) << "°";
+  return os.str();
+}
+
+double ClampFinite(double v, double lo, double hi) {
+  if (!std::isfinite(v)) return 0.0;
+  return std::clamp(v, lo, hi);
+}
+
+std::string ExtractSpeed(const nlohmann::json& cmd) {
+  if (cmd.contains("speed") && cmd["speed"].is_string()) {
+    const std::string s = cmd["speed"].get<std::string>();
+    if (s == "slow" || s == "fast") return s;
+  }
+  return "normal";
+}
+
+std::string ParseSingleCommandObject(const nlohmann::json& cmd,
+                                     std::vector<MotionStep>* steps,
+                                     bool* is_stop) {
+  if (!cmd.is_object() || !cmd.contains("action") || !cmd["action"].is_string()) {
+    return "command.action (string) is required";
+  }
+  const std::string action = cmd["action"].get<std::string>();
+  if (action == "emergency_stop" || action == "stop") {
+    *is_stop = true;
+    return "";
+  }
+  if (action == "grasp") {
+    steps->push_back(MotionStep{MotionStep::Kind::kGrasp, 0.0, "normal", "自動把持"});
+    return "";
+  }
+  if (action == "release" || action == "place") {
+    steps->push_back(MotionStep{
+        MotionStep::Kind::kUnsupportedWork, 0.0, "normal",
+        action == "release" ? "グリッパー開放" : "配置"});
+    return "";
+  }
+  if (action != "move") {
+    return "unsupported command action: " + action;
+  }
+
+  const std::string speed = ExtractSpeed(cmd);
+  const std::string direction =
+      (cmd.contains("direction") && cmd["direction"].is_string())
+          ? cmd["direction"].get<std::string>()
+          : "";
+
+  const double linear_x =
+      (cmd.contains("linear_x_m") && cmd["linear_x_m"].is_number())
+          ? ClampFinite(cmd["linear_x_m"].get<double>(), -kMaxDistanceM, kMaxDistanceM)
+          : 0.0;
+  const double linear_y =
+      (cmd.contains("linear_y_m") && cmd["linear_y_m"].is_number())
+          ? ClampFinite(cmd["linear_y_m"].get<double>(), -kMaxDistanceM, kMaxDistanceM)
+          : 0.0;
+  const double angular_z_deg =
+      (cmd.contains("angular_z_deg") && cmd["angular_z_deg"].is_number())
+          ? ClampFinite(cmd["angular_z_deg"].get<double>(), -kMaxTurnDeg, kMaxTurnDeg)
+          : 0.0;
+
+  // 6W 4WS chassis cannot strafe laterally; decompose into turn +/-90 -> drive -> turn back.
+  if (std::abs(linear_y) > 1e-4 && std::abs(linear_x) <= 1e-4 &&
+      std::abs(angular_z_deg) <= 1e-4) {
+    const double turn_sign = linear_y > 0.0 ? 1.0 : -1.0;
+    const std::string dir_label = linear_y > 0.0 ? "左横移動 " : "右横移動 ";
+    steps->push_back(MotionStep{MotionStep::Kind::kTurn, turn_sign * 90.0 * kDegToRad, speed,
+                                dir_label + "(旋回)"});
+    steps->push_back(MotionStep{MotionStep::Kind::kLinear, std::abs(linear_y), speed,
+                                dir_label + FormatMeters(linear_y)});
+    steps->push_back(MotionStep{MotionStep::Kind::kTurn, -turn_sign * 90.0 * kDegToRad, speed,
+                                dir_label + "(姿勢復帰)"});
+    return "";
+  }
+
+  bool added = false;
+  if (std::abs(angular_z_deg) > 1e-3) {
+    const std::string label =
+        (direction == "turn_around")
+            ? ("反転 " + FormatDegrees(angular_z_deg))
+            : ((angular_z_deg > 0.0 ? "左旋回 " : "右旋回 ") + FormatDegrees(angular_z_deg));
+    steps->push_back(MotionStep{MotionStep::Kind::kTurn, angular_z_deg * kDegToRad, speed, label});
+    added = true;
+    // Some turn commands also specify a forward travel distance (e.g. "右に曲がって1m進んで").
+    if (cmd.contains("distance_m") && cmd["distance_m"].is_number()) {
+      const double dist = ClampFinite(cmd["distance_m"].get<double>(), 0.0, kMaxDistanceM);
+      if (dist > 1e-4) {
+        steps->push_back(
+            MotionStep{MotionStep::Kind::kLinear, dist, speed, "前進 " + FormatMeters(dist)});
+      }
+    }
+  }
+  if (std::abs(linear_x) > 1e-4) {
+    const std::string label =
+        (linear_x > 0.0 ? "前進 " : "後退 ") + FormatMeters(linear_x);
+    steps->push_back(MotionStep{MotionStep::Kind::kLinear, linear_x, speed, label});
+    added = true;
+  }
+  if (!added) {
+    return "move command has zero displacement";
+  }
+  return "";
+}
+
+}  // namespace
+
+double NormalizeAngleRad(double rad) {
+  while (rad > kPi) rad -= 2.0 * kPi;
+  while (rad < -kPi) rad += 2.0 * kPi;
+  return rad;
+}
+
+std::string ParseCommandPayload(const nlohmann::json& payload, std::vector<MotionStep>* steps,
+                                bool* is_stop) {
+  if (steps == nullptr || is_stop == nullptr) {
+    return "internal null output";
+  }
+  steps->clear();
+  *is_stop = false;
+
+  if (!payload.is_object()) {
+    return "payload must be a JSON object";
+  }
+  const std::string intent =
+      (payload.contains("intent") && payload["intent"].is_string())
+          ? payload["intent"].get<std::string>()
+          : "";
+
+  if (intent == "stop") {
+    *is_stop = true;
+    return "";
+  }
+  if (intent == "unknown") {
+    return "認識できない指令です (intent=unknown)";
+  }
+
+  if (intent == "sequence") {
+    const nlohmann::json* list = nullptr;
+    if (payload.contains("commands") && payload["commands"].is_array()) {
+      list = &payload["commands"];
+    } else if (payload.contains("command") && payload["command"].is_object() &&
+               payload["command"].contains("steps") && payload["command"]["steps"].is_array()) {
+      list = &payload["command"]["steps"];
+    }
+    if (list == nullptr || list->empty()) {
+      return "sequence command requires non-empty steps";
+    }
+    for (const auto& item : *list) {
+      bool step_stop = false;
+      const std::string err = ParseSingleCommandObject(item, steps, &step_stop);
+      if (!err.empty()) return err;
+      if (step_stop) {
+        steps->clear();
+        *is_stop = true;
+        return "";
+      }
+    }
+    return steps->empty() ? "sequence produced no executable steps" : "";
+  }
+
+  if (payload.contains("command") && payload["command"].is_object()) {
+    return ParseSingleCommandObject(payload["command"], steps, is_stop);
+  }
+  // Also accept a bare command object with "action" directly.
+  if (payload.contains("action") && payload["action"].is_string()) {
+    return ParseSingleCommandObject(payload, steps, is_stop);
+  }
+  return "command object is required";
+}
+
+double ComputeLinearSpeed(double remaining_m, const std::string& speed, bool backward) {
+  // Limits stay inside mapping_nav_params.yaml (forward <= 0.50, backward >= -0.30).
+  double max_v = backward ? 0.22 : 0.25;
+  if (speed == "slow") {
+    max_v = backward ? 0.12 : 0.14;
+  } else if (speed == "fast") {
+    max_v = backward ? 0.28 : 0.40;
+  }
+  constexpr double kMinV = 0.06;
+  constexpr double kRampKp = 1.2;
+  const double mag = std::clamp(std::abs(remaining_m) * kRampKp, kMinV, max_v);
+  return backward ? -mag : mag;
+}
+
+double ComputeAngularSpeed(double remaining_rad, const std::string& speed) {
+  double max_w = 0.65;
+  if (speed == "slow") {
+    max_w = 0.38;
+  } else if (speed == "fast") {
+    max_w = 1.00;
+  }
+  constexpr double kMinW = 0.20;
+  constexpr double kRampKp = 1.8;
+  const double mag = std::clamp(std::abs(remaining_rad) * kRampKp, kMinW, max_w);
+  return remaining_rad >= 0.0 ? mag : -mag;
+}
+
+CommandWorker::CommandWorker(NavSink* nav_sink, ArmSink* arm_sink)
+    : nav_sink_(nav_sink),
+      arm_sink_(arm_sink),
+      node_(std::make_shared<rclcpp::Node>("umeonigiri_webnav_command")) {
+  odom_sub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
+      "/odom", rclcpp::QoS(20),
+      [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
+        const double x = msg->pose.pose.position.x;
+        const double y = msg->pose.pose.position.y;
+        const double yaw = YawFromQuaternion(msg->pose.pose.orientation);
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(yaw)) return;
+        std::lock_guard<std::mutex> lock(odom_lock_);
+        odom_ = OdomPose{x, y, yaw, std::chrono::steady_clock::now()};
+      });
+  cmd_vel_pub_ = node_->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
+  executor_.add_node(node_);
+}
+
+CommandWorker::~CommandWorker() { Stop(); }
+
+void CommandWorker::Start() {
+  if (started_.exchange(true)) return;
+  stop_requested_.store(false);
+  ros_thread_ = std::thread([this] { executor_.spin(); });
+  worker_thread_ = std::thread([this] { RunMotionLoop(); });
+}
+
+void CommandWorker::Stop() {
+  if (!started_.exchange(false)) return;
+  stop_requested_.store(true);
+  canceled_up_to_.store(job_seq_.load());
+  wakeup_.notify_all();
+  if (worker_thread_.joinable()) {
+    worker_thread_.join();
+  }
+  executor_.cancel();
+  if (ros_thread_.joinable()) {
+    ros_thread_.join();
+  }
+}
+
+nlohmann::json CommandWorker::Status() const {
+  std::lock_guard<std::mutex> lock(lock_);
+  return status_;
+}
+
+bool CommandWorker::IsCanceled(std::uint64_t job_id) const {
+  return stop_requested_.load() || canceled_up_to_.load() >= job_id;
+}
+
+void CommandWorker::SetStatus(const nlohmann::json& patch) {
+  std::lock_guard<std::mutex> lock(lock_);
+  status_.update(patch);
+}
+
+std::string CommandWorker::Execute(const nlohmann::json& payload) {
+  std::vector<MotionStep> steps;
+  bool is_stop = false;
+  const std::string err = ParseCommandPayload(payload, &steps, &is_stop);
+  if (!err.empty()) {
+    return err;
+  }
+
+  const std::string raw_text =
+      (payload.contains("raw_text") && payload["raw_text"].is_string())
+          ? payload["raw_text"].get<std::string>()
+          : "";
+  const std::string intent =
+      (payload.contains("intent") && payload["intent"].is_string())
+          ? payload["intent"].get<std::string>()
+          : (is_stop ? "stop" : "move");
+  const std::string nlu_tier =
+      (payload.contains("nlu_tier") && payload["nlu_tier"].is_string())
+          ? payload["nlu_tier"].get<std::string>()
+          : "";
+  const double confidence =
+      (payload.contains("confidence") && payload["confidence"].is_number())
+          ? payload["confidence"].get<double>()
+          : 0.0;
+
+  if (is_stop) {
+    Cancel();
+    SetStatus({
+        {"state", "stopped"},
+        {"message", "緊急停止しました"},
+        {"raw_text", raw_text},
+        {"intent", "stop"},
+        {"nlu_tier", nlu_tier},
+        {"step_index", 0},
+        {"step_count", 0},
+        {"current_action", "緊急停止"},
+        {"progress", 0.0},
+    });
+    return "";
+  }
+
+  const std::uint64_t id = job_seq_.fetch_add(1) + 1;
+  // Preempt any earlier in-flight job without canceling this newly queued job.
+  canceled_up_to_.store(id - 1);
+  if (nav_sink_ != nullptr) {
+    nav_sink_->Cancel();
+  }
+
+  Job job{id, raw_text, intent, nlu_tier, confidence, std::move(steps)};
+  {
+    std::lock_guard<std::mutex> lock(lock_);
+    queue_.clear();
+    status_.update({
+        {"state", "running"},
+        {"message", "指令を受け付けました"},
+        {"raw_text", job.raw_text},
+        {"intent", job.intent},
+        {"nlu_tier", job.nlu_tier},
+        {"step_index", 0},
+        {"step_count", static_cast<int>(job.steps.size())},
+        {"current_action", job.steps.front().label},
+        {"progress", 0.0},
+    });
+    queue_.push_back(std::move(job));
+  }
+  wakeup_.notify_one();
+  return "";
+}
+
+void CommandWorker::Cancel() {
+  canceled_up_to_.store(job_seq_.load());
+  {
+    std::lock_guard<std::mutex> lock(lock_);
+    queue_.clear();
+  }
+  if (nav_sink_ != nullptr) {
+    nav_sink_->Cancel();
+  }
+  PublishZeroBurst();
+  SetStatus({
+      {"state", "canceled"},
+      {"message", "指令を停止しました"},
+      {"current_action", ""},
+  });
+}
+
+void CommandWorker::PublishTwist(double vx, double wz) {
+  geometry_msgs::msg::Twist msg;
+  msg.linear.x = vx;
+  msg.angular.z = wz;
+  cmd_vel_pub_->publish(msg);
+}
+
+void CommandWorker::PublishZeroBurst() {
+  for (int i = 0; i < 3; ++i) {
+    PublishTwist(0.0, 0.0);
+    if (i < 2) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+  }
+}
+
+std::optional<CommandWorker::OdomPose> CommandWorker::LatestOdom(
+    std::chrono::milliseconds max_age) const {
+  std::lock_guard<std::mutex> lock(odom_lock_);
+  if (!odom_) return std::nullopt;
+  if (std::chrono::steady_clock::now() - odom_->stamp > max_age) {
+    return std::nullopt;
+  }
+  return odom_;
+}
+
+void CommandWorker::RunMotionLoop() {
+  while (!stop_requested_.load()) {
+    Job job;
+    {
+      std::unique_lock<std::mutex> lock(lock_);
+      wakeup_.wait(lock, [this] { return stop_requested_.load() || !queue_.empty(); });
+      if (stop_requested_.load()) return;
+      job = std::move(queue_.front());
+      queue_.pop_front();
+    }
+    if (IsCanceled(job.id)) continue;
+    ExecuteJob(job);
+  }
+}
+
+void CommandWorker::ExecuteJob(const Job& job) {
+  const std::size_t total = job.steps.size();
+  for (std::size_t i = 0; i < total; ++i) {
+    if (IsCanceled(job.id)) {
+      PublishZeroBurst();
+      return;
+    }
+    const MotionStep& step = job.steps[i];
+    SetStatus({
+        {"state", "running"},
+        {"step_index", static_cast<int>(i)},
+        {"step_count", static_cast<int>(total)},
+        {"current_action", step.label},
+        {"message", step.label + " を実行中..."},
+    });
+
+    std::string err;
+    switch (step.kind) {
+      case MotionStep::Kind::kLinear:
+        err = ExecuteLinearStep(step, job.id, i, total);
+        break;
+      case MotionStep::Kind::kTurn:
+        err = ExecuteTurnStep(step, job.id, i, total);
+        break;
+      case MotionStep::Kind::kGrasp:
+        err = ExecuteGraspStep();
+        break;
+      case MotionStep::Kind::kUnsupportedWork:
+        err = step.label + " は現在のアームサービスで未対応です（把持のみ対応）";
+        break;
+    }
+
+    if (IsCanceled(job.id)) {
+      PublishZeroBurst();
+      return;
+    }
+    if (!err.empty()) {
+      PublishZeroBurst();
+      SetStatus({
+          {"state", "failed"},
+          {"message", err},
+          {"current_action", step.label},
+      });
+      return;
+    }
+  }
+
+  PublishZeroBurst();
+  if (!IsCanceled(job.id)) {
+    SetStatus({
+        {"state", "succeeded"},
+        {"step_index", static_cast<int>(total)},
+        {"step_count", static_cast<int>(total)},
+        {"current_action", ""},
+        {"progress", 1.0},
+        {"message", "指令が完了しました"},
+    });
+  }
+}
+
+std::string CommandWorker::ExecuteLinearStep(const MotionStep& step, std::uint64_t job_id,
+                                             std::size_t step_idx, std::size_t total_steps) {
+  const auto start_pose = LatestOdom(kOdomMaxAge);
+  if (!start_pose) {
+    return "オドメトリ (/odom) が未受信のため移動できません";
+  }
+
+  const double target_dist = std::abs(step.value);
+  const bool backward = step.value < 0.0;
+  const double dir_sign = backward ? -1.0 : 1.0;
+  const double cos_yaw = std::cos(start_pose->yaw);
+  const double sin_yaw = std::sin(start_pose->yaw);
+  const double nominal_v = std::abs(ComputeLinearSpeed(target_dist, step.speed, backward));
+  const double timeout_s = std::max(kMinTimeoutSec, (target_dist / std::max(0.08, nominal_v)) * 2.5 + 3.0);
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(timeout_s * 1000.0));
+
+  while (rclcpp::ok() && !IsCanceled(job_id)) {
+    const auto cur = LatestOdom(kOdomMaxAge);
+    if (!cur) {
+      PublishZeroBurst();
+      return "移動中にオドメトリ (/odom) が途絶えました";
+    }
+    const double dx = cur->x - start_pose->x;
+    const double dy = cur->y - start_pose->y;
+    const double traveled = dir_sign * (dx * cos_yaw + dy * sin_yaw);
+    const double remaining = target_dist - traveled;
+
+    const double step_prog = std::clamp(traveled / std::max(1e-4, target_dist), 0.0, 1.0);
+    const double overall = (static_cast<double>(step_idx) + step_prog) /
+                           static_cast<double>(std::max<std::size_t>(1, total_steps));
+    SetStatus({{"progress", overall}});
+
+    if (remaining <= kLinearTolM) {
+      PublishZeroBurst();
+      return "";
+    }
+    if (std::chrono::steady_clock::now() > deadline) {
+      PublishZeroBurst();
+      return step.label + " がタイムアウトしました";
+    }
+
+    const double vx = ComputeLinearSpeed(remaining, step.speed, backward);
+    const double yaw_err = NormalizeAngleRad(start_pose->yaw - cur->yaw);
+    const double wz = std::clamp(kHeadingHoldKp * yaw_err, -kHeadingHoldMaxWz, kHeadingHoldMaxWz);
+    PublishTwist(vx, wz);
+    std::this_thread::sleep_for(kControlPeriod);
+  }
+  PublishZeroBurst();
+  return "";
+}
+
+std::string CommandWorker::ExecuteTurnStep(const MotionStep& step, std::uint64_t job_id,
+                                           std::size_t step_idx, std::size_t total_steps) {
+  const auto start_pose = LatestOdom(kOdomMaxAge);
+  if (!start_pose) {
+    return "オドメトリ (/odom) が未受信のため旋回できません";
+  }
+
+  const double target_rad = step.value;
+  const double target_abs = std::abs(target_rad);
+  const double nominal_w = std::abs(ComputeAngularSpeed(target_rad, step.speed));
+  const double timeout_s = std::max(kMinTimeoutSec, (target_abs / std::max(0.2, nominal_w)) * 2.5 + 3.0);
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(timeout_s * 1000.0));
+
+  double prev_yaw = start_pose->yaw;
+  double accum_yaw = 0.0;
+
+  while (rclcpp::ok() && !IsCanceled(job_id)) {
+    const auto cur = LatestOdom(kOdomMaxAge);
+    if (!cur) {
+      PublishZeroBurst();
+      return "旋回中にオドメトリ (/odom) が途絶えました";
+    }
+    const double dyaw = NormalizeAngleRad(cur->yaw - prev_yaw);
+    prev_yaw = cur->yaw;
+    accum_yaw += dyaw;
+
+    const double remaining = target_rad - accum_yaw;
+    const double signed_progress =
+        (target_rad >= 0.0 ? accum_yaw : -accum_yaw) / std::max(1e-4, target_abs);
+    const double step_prog = std::clamp(signed_progress, 0.0, 1.0);
+    const double overall = (static_cast<double>(step_idx) + step_prog) /
+                           static_cast<double>(std::max<std::size_t>(1, total_steps));
+    SetStatus({{"progress", overall}});
+
+    if (std::abs(remaining) <= kAngleTolRad ||
+        (target_rad > 0.0 && remaining <= 0.0) ||
+        (target_rad < 0.0 && remaining >= 0.0)) {
+      PublishZeroBurst();
+      return "";
+    }
+    if (std::chrono::steady_clock::now() > deadline) {
+      PublishZeroBurst();
+      return step.label + " がタイムアウトしました";
+    }
+
+    const double wz = ComputeAngularSpeed(remaining, step.speed);
+    PublishTwist(0.0, wz);
+    std::this_thread::sleep_for(kControlPeriod);
+  }
+  PublishZeroBurst();
+  return "";
+}
+
+std::string CommandWorker::ExecuteGraspStep() {
+  if (arm_sink_ == nullptr) {
+    return "アーム制御機能が利用できません";
+  }
+  PublishZeroBurst();
+  return arm_sink_->Trigger();
+}
+
+}  // namespace umeonigiri_webnav

@@ -35,6 +35,8 @@ pkg_check_modules(HTTPLIB REQUIRED IMPORTED_TARGET cpp-httplib)
 add_library(umeonigiri_webnav_core SHARED
   src/arm_routes.cpp
   src/arm_worker.cpp
+  src/command_routes.cpp
+  src/command_worker.cpp
   src/coverage_planner.cpp
   src/http_app.cpp
   src/http_support.cpp
@@ -126,6 +128,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_nav_worker test/test_nav_worker.cpp)
   target_link_libraries(test_nav_worker umeonigiri_webnav_core)
+
+  ament_add_gtest(test_command_routes test/test_command_routes.cpp)
+  target_link_libraries(test_command_routes umeonigiri_webnav_core)
 endif()
 
 ament_export_include_directories(include)

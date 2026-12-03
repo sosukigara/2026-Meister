@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 #include "umeonigiri_webnav/arm_routes.hpp"
+#include "umeonigiri_webnav/command_routes.hpp"
 #include "umeonigiri_webnav/http_support.hpp"
 #include "umeonigiri_webnav/map_store.hpp"
 #include "umeonigiri_webnav/param_routes.hpp"
@@ -97,7 +98,7 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                     MapSource& map_source, NavSink& nav_sink,
                     VisionSource& vision_source, ModeSink& mode_sink,
                     ParamSource& param_source, ArmSink* arm_sink,
-                    RosbagSink* rosbag_sink) {
+                    RosbagSink* rosbag_sink, CommandSink* command_sink) {
   ConfigureServer(server);
   // Held by shared_ptr since webui_dir may be a temporary.
   const auto files = std::make_shared<StaticFiles>(webui_dir);
@@ -255,6 +256,7 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
   RegisterParamRoutes(server, param_source);
   RegisterArmRoutes(server, arm_sink);
   RegisterRosbagRoutes(server, rosbag_sink);
+  RegisterCommandRoutes(server, command_sink);
 
   // Catch-all static route must be registered last.
   server.Get(R"(/.*)", [files](const httplib::Request& req, httplib::Response& res) {
@@ -274,10 +276,14 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                                    {"count", static_cast<int>(waypoints.size())}});
               });
 
-  server.Post("/api/cancel", [&nav_sink](const httplib::Request&, httplib::Response& res) {
-    nav_sink.Cancel();
-    SendJson(res, json{{"status", "cancel_requested"}});
-  });
+  server.Post("/api/cancel",
+              [&nav_sink, command_sink](const httplib::Request&, httplib::Response& res) {
+                nav_sink.Cancel();
+                if (command_sink != nullptr) {
+                  command_sink->Cancel();
+                }
+                SendJson(res, json{{"status", "cancel_requested"}});
+              });
 
   server.Post("/api/coverage",
               [&map_source, &nav_sink](const httplib::Request& req, httplib::Response& res) {

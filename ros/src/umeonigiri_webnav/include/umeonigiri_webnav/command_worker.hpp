@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: MIT
+// Executes parsed REP-103 voice/text commands via /odom closed-loop /cmd_vel, NavSink, and ArmSink.
+#ifndef UMEONIGIRI_WEBNAV_COMMAND_WORKER_HPP_
+#define UMEONIGIRI_WEBNAV_COMMAND_WORKER_HPP_
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <geometry_msgs/msg/twist.hpp>
+#include <nav_msgs/msg/odometry.hpp>
+#include <nlohmann/json.hpp>
+#include <rclcpp/rclcpp.hpp>
+
+#include "umeonigiri_webnav/ports.hpp"
+
+namespace umeonigiri_webnav {
+
+struct MotionStep {
+  enum class Kind { kLinear, kTurn, kGrasp, kUnsupportedWork };
+  Kind kind = Kind::kLinear;
+  double value = 0.0;            // signed meters (kLinear) or signed radians (kTurn)
+  std::string speed = "normal";  // "slow", "normal", "fast"
+  std::string label;
+};
+
+// Pure helpers exposed for unit testing without ROS.
+double NormalizeAngleRad(double rad);
+std::string ParseCommandPayload(const nlohmann::json& payload, std::vector<MotionStep>* steps,
+                                bool* is_stop);
+double ComputeLinearSpeed(double remaining_m, const std::string& speed, bool backward);
+double ComputeAngularSpeed(double remaining_rad, const std::string& speed);
+
+class CommandWorker : public CommandSink {
+ public:
+  CommandWorker(NavSink* nav_sink = nullptr, ArmSink* arm_sink = nullptr);
+  ~CommandWorker() override;
+
+  CommandWorker(const CommandWorker&) = delete;
+  CommandWorker& operator=(const CommandWorker&) = delete;
+
+  void Start();
+  void Stop();
+
+  nlohmann::json Status() const override;
+  std::string Execute(const nlohmann::json& payload) override;
+  void Cancel() override;
+
+ private:
+  struct OdomPose {
+    double x = 0.0;
+    double y = 0.0;
+    double yaw = 0.0;
+    std::chrono::steady_clock::time_point stamp{};
+  };
+
+  struct Job {
+    std::uint64_t id = 0;
+    std::string raw_text;
+    std::string intent;
+    std::string nlu_tier;
+    double confidence = 0.0;
+    std::vector<MotionStep> steps;
+  };
+
+  bool IsCanceled(std::uint64_t job_id) const;
+  void RunMotionLoop();
+  void ExecuteJob(const Job& job);
+  std::string ExecuteLinearStep(const MotionStep& step, std::uint64_t job_id,
+                                std::size_t step_idx, std::size_t total_steps);
+  std::string ExecuteTurnStep(const MotionStep& step, std::uint64_t job_id,
+                              std::size_t step_idx, std::size_t total_steps);
+  std::string ExecuteGraspStep();
+  void PublishTwist(double vx, double wz);
+  void PublishZeroBurst();
+  std::optional<OdomPose> LatestOdom(std::chrono::milliseconds max_age) const;
+  void SetStatus(const nlohmann::json& patch);
+
+  NavSink* nav_sink_ = nullptr;
+  ArmSink* arm_sink_ = nullptr;
+
+  std::shared_ptr<rclcpp::Node> node_;
+  rclcpp::executors::SingleThreadedExecutor executor_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
+  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_pub_;
+
+  mutable std::mutex odom_lock_;
+  std::optional<OdomPose> odom_;
+
+  mutable std::mutex lock_;
+  std::condition_variable wakeup_;
+  std::deque<Job> queue_;
+  std::atomic<bool> started_{false};
+  std::atomic<bool> stop_requested_{false};
+  std::atomic<std::uint64_t> job_seq_{0};
+  std::atomic<std::uint64_t> canceled_up_to_{0};
+
+  nlohmann::json status_ = nlohmann::json{
+      {"state", "idle"},
+      {"message", "待機中"},
+      {"raw_text", ""},
+      {"intent", ""},
+      {"nlu_tier", ""},
+      {"step_index", 0},
+      {"step_count", 0},
+      {"current_action", ""},
+      {"progress", 0.0},
+  };
+
+  std::thread ros_thread_;
+  std::thread worker_thread_;
+};
+
+}  // namespace umeonigiri_webnav
+
+#endif  // UMEONIGIRI_WEBNAV_COMMAND_WORKER_HPP_

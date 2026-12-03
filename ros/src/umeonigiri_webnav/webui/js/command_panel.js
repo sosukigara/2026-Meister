@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: MIT
+'use strict';
+
+import { getJson, postJson } from './api.js';
+import { parseCommand } from './nlu/nlu.js';
+
+const INTENT_LABELS = {
+  move: '移動',
+  stop: '停止',
+  work: '作業',
+  sequence: '連続',
+  unknown: '不明',
+};
+
+const STATE_META = {
+  idle: { label: '待機', tone: 'idle' },
+  running: { label: '実行中', tone: 'active' },
+  succeeded: { label: '完了', tone: 'ok' },
+  stopped: { label: '緊急停止', tone: 'warn' },
+  canceled: { label: '停止', tone: 'warn' },
+  failed: { label: '失敗', tone: 'bad' },
+  unavailable: { label: '無効', tone: 'idle' },
+};
+
+const TIER_LABELS = {
+  rule: 'Rule',
+  semantic: 'N-gram TF-IDF',
+};
+
+function summarizeStep(cmd) {
+  if (!cmd || typeof cmd !== 'object') return '—';
+  if (cmd.action === 'emergency_stop') return '緊急停止';
+  if (cmd.action === 'grasp') return '自動把持';
+  if (cmd.action === 'release') return 'グリッパー開放';
+  if (cmd.action === 'place') return '配置';
+  if (cmd.action === 'move') {
+    const parts = [];
+    if (cmd.angular_z_deg) {
+      const dir = cmd.direction === 'turn_around'
+        ? '反転'
+        : cmd.angular_z_deg > 0 ? '左旋回' : '右旋回';
+      parts.push(`${dir} ${Math.abs(cmd.angular_z_deg)}°`);
+      if (cmd.distance_m) parts.push(`前進 ${cmd.distance_m}m`);
+    } else if (cmd.linear_y_m) {
+      const dir = cmd.linear_y_m > 0 ? '左横移動' : '右横移動';
+      parts.push(`${dir} ${Math.abs(cmd.linear_y_m)}m`);
+    } else if (cmd.linear_x_m) {
+      const dir = cmd.linear_x_m > 0 ? '前進' : '後退';
+      parts.push(`${dir} ${Math.abs(cmd.linear_x_m)}m`);
+    }
+    if (cmd.speed === 'slow') parts.push('(低速)');
+    else if (cmd.speed === 'fast') parts.push('(高速)');
+    return parts.join(' + ') || '移動';
+  }
+  return cmd.action || '—';
+}
+
+export function summarizeParsed(parsed) {
+  if (!parsed || parsed.intent === 'unknown') return '指令として認識できません';
+  if (parsed.intent === 'sequence' && Array.isArray(parsed.commands)) {
+    return parsed.commands.map(summarizeStep).join(' → ');
+  }
+  return summarizeStep(parsed.command);
+}
+
+export function createCommandPanel({
+  badgeEl,
+  voiceBtn,
+  voiceStatusEl,
+  autoExecEl,
+  formEl,
+  inputEl,
+  cancelEl,
+  presetsEl,
+  previewIntentEl,
+  previewTierEl,
+  previewSummaryEl,
+  previewJsonEl,
+  statusMsgEl,
+  progressBarEl,
+  historyEl,
+  onNotice,
+  onState,
+}) {
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  let recognition = null;
+  let listening = false;
+  let running = false;
+  let lastState = 'idle';
+  let history = [];
+
+  function setVoiceStatus(text, tone = 'idle') {
+    if (!voiceStatusEl) return;
+    voiceStatusEl.textContent = text;
+    voiceStatusEl.dataset.tone = tone;
+  }
+
+  function renderPreview(text) {
+    const trimmed = (text || '').trim();
+    if (!trimmed) {
+      previewIntentEl.textContent = '待機';
+      previewIntentEl.dataset.tone = 'idle';
+      previewTierEl.textContent = 'N-gram TF-IDF';
+      previewSummaryEl.textContent = '音声またはテキストで指示を入力してください';
+      previewJsonEl.textContent = '{}';
+      return null;
+    }
+    const parsed = parseCommand(trimmed);
+    const intentLabel = INTENT_LABELS[parsed.intent] || parsed.intent;
+    const confPct = Math.round((parsed.confidence || 0) * 100);
+    previewIntentEl.textContent = parsed.intent === 'unknown'
+      ? '不明'
+      : `${intentLabel} (${confPct}%)`;
+    previewIntentEl.dataset.tone =
+      parsed.intent === 'stop' ? 'bad'
+        : parsed.intent === 'unknown' ? 'warn'
+          : 'ok';
+    previewTierEl.textContent = TIER_LABELS[parsed.nlu_tier] || parsed.nlu_tier || 'Rule';
+    previewSummaryEl.textContent = summarizeParsed(parsed);
+    previewJsonEl.textContent = JSON.stringify(parsed, null, 2);
+    return parsed;
+  }
+
+  function pushHistory(text, parsed, statusText, tone) {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    history.unshift({
+      time: `${hh}:${mm}:${ss}`,
+      text,
+      summary: summarizeParsed(parsed),
+      tier: TIER_LABELS[parsed.nlu_tier] || parsed.nlu_tier || 'Rule',
+      statusText,
+      tone,
+    });
+    if (history.length > 20) history = history.slice(0, 20);
+    renderHistory();
+  }
+
+  function renderHistory() {
+    if (!historyEl) return;
+    historyEl.innerHTML = '';
+    if (history.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'cmd-history-empty';
+      li.textContent = '実行履歴はありません';
+      historyEl.appendChild(li);
+      return;
+    }
+    for (const item of history) {
+      const li = document.createElement('li');
+      li.className = 'cmd-history-item';
+      li.dataset.tone = item.tone;
+      li.innerHTML = '';
+      const meta = document.createElement('div');
+      meta.className = 'cmd-history-meta';
+      const t = document.createElement('time');
+      t.textContent = item.time;
+      const tier = document.createElement('span');
+      tier.className = 'cmd-history-tier';
+      tier.textContent = item.tier;
+      const st = document.createElement('span');
+      st.className = 'cmd-history-status';
+      st.textContent = item.statusText;
+      meta.append(t, tier, st);
+
+      const main = document.createElement('div');
+      main.className = 'cmd-history-text';
+      main.textContent = `「${item.text}」 → ${item.summary}`;
+      li.append(meta, main);
+      historyEl.appendChild(li);
+    }
+  }
+
+  async function executeText(rawText, source = 'text') {
+    const text = (rawText || '').trim();
+    if (!text) return;
+    const parsed = renderPreview(text);
+    if (!parsed || parsed.intent === 'unknown') {
+      const reason = parsed?.reason === 'negated_command'
+        ? '否定表現のため実行しませんでした'
+        : 'ロボット指令として解釈できませんでした';
+      onNotice?.(`指令: ${reason}（「${text}」）`, 'warn');
+      pushHistory(text, parsed || { intent: 'unknown' }, '未実行', 'warn');
+      return;
+    }
+
+    try {
+      const resp = await postJson('/api/command', parsed);
+      const summary = summarizeParsed(parsed);
+      const prefix = source === 'voice' ? '音声指令' : 'テキスト指令';
+      onNotice?.(`${prefix}: ${summary}`, parsed.intent === 'stop' ? 'warn' : 'ok');
+      pushHistory(text, parsed, parsed.intent === 'stop' ? '停止' : '送信', parsed.intent === 'stop' ? 'warn' : 'ok');
+      if (resp && resp.command) {
+        applyStatus(resp.command);
+      }
+    } catch (error) {
+      onNotice?.(`指令を実行できません: ${error.message}`, 'error');
+      pushHistory(text, parsed, 'エラー', 'bad');
+    }
+  }
+
+  async function cancelCommand() {
+    try {
+      const resp = await postJson('/api/command/cancel');
+      onNotice?.('音声/テキスト指令を停止しました', 'warn');
+      if (resp && resp.command) applyStatus(resp.command);
+    } catch (error) {
+      onNotice?.(`指令を停止できません: ${error.message}`, 'error');
+    }
+  }
+
+  function applyStatus(st) {
+    if (!st || typeof st !== 'object') return;
+    const state = st.state || 'idle';
+    const meta = STATE_META[state] || STATE_META.idle;
+    running = state === 'running';
+
+    if (badgeEl) {
+      badgeEl.textContent = meta.label;
+      badgeEl.dataset.tone = meta.tone;
+    }
+    if (statusMsgEl) {
+      const stepInfo = st.step_count > 1 && running
+        ? ` [${(st.step_index || 0) + 1}/${st.step_count}]`
+        : '';
+      statusMsgEl.textContent = (st.message || '待機中') + stepInfo;
+    }
+    if (progressBarEl) {
+      const pct = running ? Math.max(4, Math.min(100, Math.round((st.progress || 0) * 100)))
+        : state === 'succeeded' ? 100 : 0;
+      progressBarEl.style.width = `${pct}%`;
+    }
+    if (cancelEl) {
+      cancelEl.disabled = !running;
+    }
+    if (state !== lastState) {
+      if (lastState === 'running' && state === 'succeeded') {
+        onNotice?.(`指令完了: ${st.raw_text || st.message}`, 'ok');
+      } else if (lastState === 'running' && state === 'failed') {
+        onNotice?.(`指令失敗: ${st.message}`, 'error');
+      }
+      lastState = state;
+    }
+    onState?.({ running, state, label: meta.label, tone: meta.tone, message: st.message || '' });
+  }
+
+  async function poll() {
+    try {
+      const st = await getJson('/api/command/status');
+      applyStatus(st);
+    } catch {
+      // Offline banner is handled globally by api.js.
+    }
+  }
+
+  function stopVoice() {
+    if (!listening) return;
+    listening = false;
+    voiceBtn?.classList.remove('is-listening');
+    voiceBtn?.setAttribute('aria-pressed', 'false');
+    if (voiceBtn) voiceBtn.textContent = '音声入力';
+    try {
+      recognition?.stop();
+    } catch {
+    }
+  }
+
+  function startVoice() {
+    if (!SpeechRec) {
+      onNotice?.('このブラウザは音声認識 API に未対応です。テキスト入力をご利用ください', 'warn');
+      return;
+    }
+    if (listening) {
+      stopVoice();
+      return;
+    }
+    if (!recognition) {
+      recognition = new SpeechRec();
+      recognition.lang = 'ja-JP';
+      recognition.interimResults = true;
+      recognition.continuous = false;
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => {
+        listening = true;
+        voiceBtn?.classList.add('is-listening');
+        voiceBtn?.setAttribute('aria-pressed', 'true');
+        if (voiceBtn) voiceBtn.textContent = '聞き取り停止';
+        setVoiceStatus('聞き取り中...', 'active');
+      };
+
+      recognition.onresult = (event) => {
+        let interim = '';
+        let finalText = '';
+        for (let i = event.resultIndex; i < event.results.length; i += 1) {
+          const transcript = event.results[i][0]?.transcript || '';
+          if (event.results[i].isFinal) {
+            finalText += transcript;
+          } else {
+            interim += transcript;
+          }
+        }
+        const shown = (finalText || interim).trim();
+        if (shown && inputEl) {
+          inputEl.value = shown;
+          renderPreview(shown);
+        }
+        if (finalText.trim()) {
+          setVoiceStatus(`認識: ${finalText.trim()}`, 'ok');
+          if (!autoExecEl || autoExecEl.checked) {
+            executeText(finalText.trim(), 'voice');
+          }
+        }
+      };
+
+      recognition.onerror = (event) => {
+        const msg = event.error === 'not-allowed'
+          ? 'マイク権限が拒否されました'
+          : event.error === 'no-speech'
+            ? '音声が検出されませんでした'
+            : `音声認識エラー (${event.error})`;
+        setVoiceStatus(msg, 'warn');
+        if (event.error !== 'no-speech' && event.error !== 'aborted') {
+          onNotice?.(msg, 'warn');
+        }
+      };
+
+      recognition.onend = () => {
+        listening = false;
+        voiceBtn?.classList.remove('is-listening');
+        voiceBtn?.setAttribute('aria-pressed', 'false');
+        if (voiceBtn) voiceBtn.textContent = '音声入力';
+        if (voiceStatusEl && voiceStatusEl.dataset.tone === 'active') {
+          setVoiceStatus('音声待機 (ja-JP)', 'idle');
+        }
+      };
+    }
+
+    try {
+      recognition.start();
+    } catch (error) {
+      setVoiceStatus(`開始失敗: ${error.message}`, 'bad');
+    }
+  }
+
+  if (SpeechRec) {
+    setVoiceStatus('音声待機 (ja-JP)', 'idle');
+    voiceBtn?.addEventListener('click', startVoice);
+  } else {
+    setVoiceStatus('音声未対応（テキスト可）', 'idle');
+    if (voiceBtn) {
+      voiceBtn.disabled = true;
+      voiceBtn.title = 'このブラウザでは Web Speech API が利用できません';
+    }
+  }
+
+  inputEl?.addEventListener('input', () => {
+    renderPreview(inputEl.value);
+  });
+
+  formEl?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    executeText(inputEl?.value || '', 'text');
+  });
+
+  cancelEl?.addEventListener('click', cancelCommand);
+
+  presetsEl?.addEventListener('click', (event) => {
+    const btn = event.target.closest('button[data-cmd]');
+    if (!btn) return;
+    const text = btn.dataset.cmd || '';
+    if (inputEl) inputEl.value = text;
+    executeText(text, 'text');
+  });
+
+  renderPreview('');
+  renderHistory();
+
+  return {
+    poll,
+    cancel: cancelCommand,
+    isRunning: () => running,
+    focusInput: () => inputEl?.focus(),
+    toggleVoice: startVoice,
+  };
+}

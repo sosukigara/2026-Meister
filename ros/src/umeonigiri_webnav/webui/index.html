@@ -178,6 +178,11 @@
           <span class="pip" id="arm-tab-dot" data-tone="idle" aria-hidden="true"></span>
           <span>アーム</span>
         </button>
+        <button id="tab-cmd" class="tab-btn" type="button" role="tab"
+                aria-selected="false" aria-controls="pane-cmd" data-tab="cmd">
+          <span class="pip" id="cmd-tab-dot" data-tone="idle" aria-hidden="true"></span>
+          <span>指令</span>
+        </button>
         <button id="tab-log" class="tab-btn" type="button" role="tab"
                 aria-selected="false" aria-controls="pane-log" data-tab="log">
           <span>ログ</span>
@@ -244,7 +249,61 @@
         </div>
       </div>
 
-      <!-- Tab Pane 3: Event Log -->
+      <!-- Tab Pane 3: Voice & Text Command Console (N-gram TF-IDF NLU) -->
+      <div id="pane-cmd" class="tab-pane" role="tabpanel" aria-labelledby="tab-cmd" hidden>
+        <div class="sub-bar">
+          <span class="status-text" id="cmd-badge" data-tone="idle">待機</span>
+          <span class="cmd-voice-status" id="cmd-voice-status" data-tone="idle">音声待機</span>
+          <div class="sub-tools">
+            <label class="cmd-auto-label" title="音声認識の確定時に自動でロボットへ送信">
+              <input id="cmd-auto-exec" type="checkbox" checked>
+              <span>自動実行</span>
+            </label>
+          </div>
+        </div>
+        <div class="cmd-progress" aria-hidden="true">
+          <div class="cmd-progress-bar" id="cmd-progress-bar"></div>
+        </div>
+        <p class="nav-msg-bar" id="cmd-status-msg" role="status">待機中</p>
+
+        <form class="cmd-form" id="cmd-form">
+          <div class="cmd-input-row">
+            <input id="cmd-input" class="cmd-input" type="text"
+                   placeholder="例: 2メートル前に進んで / 右に90度回って / 取って"
+                   autocomplete="off" spellcheck="false" aria-label="音声またはテキスト指令">
+            <button id="cmd-submit" class="btn btn-primary btn-xs" type="submit">実行</button>
+          </div>
+          <div class="cmd-controls-row">
+            <button id="cmd-voice-btn" class="btn btn-flat btn-xs cmd-voice-btn" type="button" aria-pressed="false">音声入力</button>
+            <button id="cmd-cancel-btn" class="btn btn-danger btn-xs" type="button" disabled>指令停止</button>
+          </div>
+        </form>
+
+        <div class="cmd-presets" id="cmd-presets" role="group" aria-label="クイック指令">
+          <button type="button" class="cmd-chip" data-cmd="50センチ前に進んで">前進0.5m</button>
+          <button type="button" class="cmd-chip" data-cmd="50センチ後ろに下がって">後退0.5m</button>
+          <button type="button" class="cmd-chip" data-cmd="左に90度回って">左90°</button>
+          <button type="button" class="cmd-chip" data-cmd="右に90度回って">右90°</button>
+          <button type="button" class="cmd-chip" data-cmd="あそこにあるもの取って">把持</button>
+          <button type="button" class="cmd-chip cmd-chip-stop" data-cmd="ストップ">停止</button>
+        </div>
+
+        <div class="cmd-preview" aria-label="NLU 解析プレビュー">
+          <div class="cmd-preview-head">
+            <span class="cmd-intent-tag" id="cmd-preview-intent" data-tone="idle">待機</span>
+            <span class="cmd-tier-tag" id="cmd-preview-tier">N-gram TF-IDF</span>
+          </div>
+          <p class="cmd-preview-summary" id="cmd-preview-summary">音声またはテキストで指示を入力してください</p>
+          <details class="cmd-json-details">
+            <summary>指令 JSON (REP-103)</summary>
+            <pre class="cmd-json-pre" id="cmd-preview-json">{}</pre>
+          </details>
+        </div>
+
+        <ol class="cmd-history" id="cmd-history" aria-label="指令履歴"></ol>
+      </div>
+
+      <!-- Tab Pane 4: Event Log -->
       <div id="pane-log" class="tab-pane" role="tabpanel" aria-labelledby="tab-log" hidden>
         <div class="sub-bar">
           <div class="segmented" role="group" aria-label="ログ絞り込み">
@@ -300,7 +359,7 @@
       <span class="sb-v" data-value>—</span>
       <span class="sb-n" data-note>待機</span>
     </span>
-    <span class="sb-hint">Enter 走行 · Esc 停止 · 1-3 パネル · ? 一覧</span>
+    <span class="sb-hint">Enter 走行 · Esc 停止 · 1-4 パネル · ? 一覧</span>
   </div>
 </footer>
 
@@ -411,7 +470,7 @@
       <div><dt><kbd>Enter</kbd></dt><dd>走行開始 / 再開</dd></div>
       <div><dt><kbd>S</kbd></dt><dd>全面探索を開始</dd></div>
       <div><dt><kbd>Esc</kbd></dt><dd>走行を停止</dd></div>
-      <div><dt><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></dt><dd>経路 / アーム / ログ タブ切替</dd></div>
+      <div><dt><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> / <kbd>4</kbd></dt><dd>経路 / アーム / 指令 / ログ タブ切替</dd></div>
       <div><dt><kbd>V</kbd></dt><dd>カメラ配信 ON / OFF</dd></div>
       <div><dt><kbd>R</kbd></dt><dd>ROSBAG 録画 開始 / 停止</dd></div>
       <div><dt><kbd>P</kbd></dt><dd>ROS パラメータ編集</dd></div>
