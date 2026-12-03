@@ -88,14 +88,16 @@ constexpr uint32_t kHardOcTripMs = 5;
 // LA8308 90KV defaults (official datasheet PDF: 36N40P = 20 PP; runtime override via 'P' remains available).
 constexpr int kDefaultPolePairs = 20;
 constexpr float kDefaultKvRating = 90.0f;
-// Phase-to-neutral (Y-equivalent) defaults required by MXLEMMINGObserverSensor's Ualpha - R*Ia equation:
-//   - Datasheet L-L R = 0.186 ohm -> R_ph = 0.093 ohm; ODrive LA8308 KV90 measured R_ph = 0.1099 ohm,
-//     L_ph = 63.1 uH (discourse.odriverobotics.com/t/11788). Refine on hardware via Step 2 ('2').
-constexpr float kDefaultPhaseResistanceOhms = 0.110f;
-constexpr float kDefaultPhaseInductanceH = 0.0000631f;
+// Phase-to-neutral (Y-equivalent) defaults required by MXLEMMINGObserverSensor's Ualpha - R*Ia equation.
+// Measured on the bench LA8308 KV90 2026-12-03 (MKS ESP32 FOC V2.0, 12 V, 0.22 V characteriseMotor):
+//   R_ph 0.0760 -> 0.0734 ohm and Lq 0.0705 -> 0.0722 mH over two runs; defaults use the second pair.
+// These supersede the datasheet/ODrive references (R_ph 0.093-0.110 ohm, L_ph 63.1 uH), which run
+// ~45% high on R_ph for this motor and bias the observer's Ualpha - R*Ia term.
+constexpr float kDefaultPhaseResistanceOhms = 0.075f;
+constexpr float kDefaultPhaseInductanceH = 0.000071f;
 
 // Sanity check bounds for Step 2 characteriseMotor() on LA8308 KV90 (phase-to-neutral).
-constexpr float kExpectedRphMinOhms = 0.08f;
+constexpr float kExpectedRphMinOhms = 0.06f;
 constexpr float kExpectedRphMaxOhms = 0.18f;
 constexpr float kExpectedLphMinH = 0.000040f;
 constexpr float kExpectedLphMaxH = 0.000100f;
@@ -117,7 +119,7 @@ constexpr float kOpenLoopBoostDeadbandWheelRadS = 0.08f;  // > 1 LSB at 50 Hz (0
 
 // Mechanical transmission: 1/20 reduction between motor shaft and wheel-mounted AS5600.
 constexpr float kGearRatio = 20.0f;
-constexpr bool kInvertWheelEncoderDefault = false;  // Toggle at runtime with 'F' if gear stage reverses sign
+constexpr bool kInvertWheelEncoderDefault = true;  // Measured 2026-12-03: direct-drive AS5600 reads opposite to cmd
 constexpr float kMaxMotorRps = 12.0f;  // Headroom below ~13.8 rps 12 V plateau (0.60 wheel rps = 36 wheel RPM)
 constexpr float kMaxWheelRps = kMaxMotorRps / kGearRatio;
 
@@ -177,7 +179,11 @@ constexpr float kPidVelI = 1.2f;
 constexpr float kPidVelRamp = 15.0f;
 constexpr float kLpfCurrentTf = 0.00013f;
 constexpr float kLpfVelTf = 0.015f;
-constexpr unsigned int kMotionDownsample = 4;
+// 0 keeps FOCMotor::move() running every loopFOC() tick so the open-loop shaft angle never goes
+// stale. move() returns early while motion_cnt < motion_downsample, and motor_.electrical_angle is
+// only refreshed when move() reaches velocityOpenloop(); with 4 the angle lagged up to 21 deg at
+// 6536 Hz / 76.4 Hz electrical, which is what the 15 deg phase-jitter gate was seeing.
+constexpr unsigned int kMotionDownsample = 0;
 
 // AS5600 I2C constants (ams/Infineon datasheet).
 constexpr int kI2cClockHz = 400000;
