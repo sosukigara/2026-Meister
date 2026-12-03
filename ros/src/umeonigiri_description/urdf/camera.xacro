@@ -11,36 +11,43 @@
   <xacro:property name="cam_height" value="${240 if cam_lite else 480}"/>
   <xacro:property name="cam_rate" value="${int('$(arg base_camera_rate)') if '$(arg base_camera_rate)' != '' else (5 if cam_lite else 10)}"/>
 
-  <!-- Front navigation camera pod (facing forward +X) -->
+  <!-- Front navigation camera pod (facing forward +X), mounted to front chassis rail -->
   <link name="camera_link">
+    <visual name="mount_bracket">
+      <origin xyz="-0.016 0 0"/>
+      <geometry><box size="0.018 0.056 0.022"/></geometry>
+      <material name="cam_silver"><color rgba="0.68 0.72 0.78 1"/></material>
+    </visual>
     <visual name="pod_body">
-      <geometry><box size="0.036 0.095 0.030"/></geometry>
+      <geometry><box size="0.030 0.095 0.030"/></geometry>
       <material name="cam_dark"><color rgba="0.14 0.16 0.20 1"/></material>
     </visual>
     <visual name="pod_trim">
-      <origin xyz="0.018 0 0"/>
+      <origin xyz="0.015 0 0"/>
       <geometry><box size="0.004 0.088 0.024"/></geometry>
       <material name="cam_silver"><color rgba="0.68 0.72 0.78 1"/></material>
     </visual>
     <visual name="lens_left">
-      <origin xyz="0.021 0.022 0" rpy="0 1.5707963 0"/>
+      <origin xyz="0.018 0.022 0" rpy="0 1.5707963 0"/>
       <geometry><cylinder radius="0.009" length="0.006"/></geometry>
       <material name="cam_glass"><color rgba="0.04 0.08 0.14 1"/></material>
     </visual>
     <visual name="lens_right">
-      <origin xyz="0.021 -0.022 0" rpy="0 1.5707963 0"/>
+      <origin xyz="0.018 -0.022 0" rpy="0 1.5707963 0"/>
       <geometry><cylinder radius="0.009" length="0.006"/></geometry>
       <material name="cam_glass"><color rgba="0.04 0.08 0.14 1"/></material>
     </visual>
     <collision>
-      <geometry><box size="0.04 0.095 0.032"/></geometry>
+      <geometry><box size="0.036 0.095 0.032"/></geometry>
     </collision>
   </link>
 
+  <!-- Mounted on front chassis cross-member (x=[0.075, 0.087], z=[-0.048, -0.023] in base_link),
+       clear of the 4-DOF arm base and swing envelope. -->
   <joint name="camera_joint" type="fixed">
     <parent link="base_link"/>
     <child link="camera_link"/>
-    <origin xyz="0.105 0 0.065" rpy="0 0 0"/>
+    <origin xyz="0.096 0.0 -0.035" rpy="0 0 0"/>
   </joint>
 
   <!-- When with_arm=true, perception uses /arm_camera/image_raw only; skip unused OGRE2 front camera render. -->
