@@ -269,7 +269,7 @@
         <form class="cmd-form" id="cmd-form">
           <div class="cmd-input-row">
             <input id="cmd-input" class="cmd-input" type="text"
-                   placeholder="例: 2メートル前に進んで / 右に90度回って / 取って"
+                   placeholder="例: ゆっくり前に1m / 斜め左前 / 3秒待って / 原点に戻って"
                    autocomplete="off" spellcheck="false" aria-label="音声またはテキスト指令">
             <button id="cmd-submit" class="btn btn-primary btn-xs" type="submit">実行</button>
           </div>
@@ -294,6 +294,7 @@
             <span class="cmd-tier-tag" id="cmd-preview-tier">N-gram TF-IDF</span>
           </div>
           <p class="cmd-preview-summary" id="cmd-preview-summary">音声またはテキストで指示を入力してください</p>
+          <div class="cmd-candidates" id="cmd-candidates" hidden role="group" aria-label="候補指令"></div>
           <details class="cmd-json-details">
             <summary>指令 JSON (REP-103)</summary>
             <pre class="cmd-json-pre" id="cmd-preview-json">{}</pre>

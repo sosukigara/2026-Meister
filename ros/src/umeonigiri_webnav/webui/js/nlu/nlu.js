@@ -1,8 +1,11 @@
 import { CONFIG } from './config.js';
+import { lookupAlias } from './nlu_aliases.js';
 import {
   ASR_REPLACEMENTS,
+  EXPLICIT_WAIT_PATTERN,
   FILLER_PATTERNS,
   FUZZY_KEYWORDS,
+  HISTORY_PATTERNS,
   KANA_NUM_TOKENS,
   KANJI_DIGITS,
   KANJI_SMALL_UNITS,
@@ -13,9 +16,11 @@ import {
   STOP_PATTERNS,
   TARGET_COLORS,
   TARGET_REGIONS,
+  TIMED_WAIT_PATTERN,
+  WAYPOINT_NAV_PATTERNS,
   WORK_ACTIONS,
 } from './nlu_dict.js';
-import { classifySemanticIntent } from './nlu_semantic.js';
+import { classifySemanticEnsemble } from './nlu_semantic.js';
 
 // Pre-compiled unit extraction regexes (avoids new RegExp() on every parseCommand call).
 const NUM_SRC =
@@ -26,13 +31,17 @@ const RE_CM = new RegExp(`${NUM_SRC}\\s*(?:センチ|cm)`, 'i');
 const RE_MM = new RegExp(`${NUM_SRC}\\s*(?:ミリ|mm)`, 'i');
 const RE_STEP = new RegExp(`${NUM_SRC}\\s*歩`, 'i');
 const RE_DEG = new RegExp(`${NUM_SRC}\\s*(?:度|°|ど)`, 'i');
+const RE_SEC = new RegExp(`${NUM_SRC}\\s*(?:秒|sec|s(?![a-z]))`, 'i');
+const RE_MIN = new RegExp(`${NUM_SRC}\\s*分`, 'i');
 const RE_SELF_CORRECTION =
   /^(?:.+?)(?:じゃなくて|ではなくて|じゃなく|ではなく|いや、?|やっぱり|やっぱ|違う、?|ちがう、?)(.+)$/;
+const RE_NEGATION_CONTRAST =
+  /^(?:.+?)(?:進ま|動か|曲がら|回ら|下がら|戻ら|行か|近づか|離れ|寄ら|避け)ないで[、,\s]*(.+)$/;
 const RE_TARGET_TEXT =
   /(.+?)(?:を|の)?(?:取って|取れ|取る|掴んで|掴め|掴む|握って|拾って|拾え|拾う|持ってきて|持って|持ち上げて|離して|放して|置いて|下ろして|降ろして|片付けて|どかして)/;
-const RE_COMPOUND_CONNECTOR = /(?:それから|その後|そのあと|次に|つぎに|そして)/g;
+const RE_COMPOUND_CONNECTOR = /(?:それから|その後|そのあと|次に|つぎに|そして|そしたら|ついでに)/g;
 const RE_COMPOUND_VERB =
-  /(進んで|下がって|戻って|回って|曲がって|近づいて|離れて|避けて|前進して|後退して|旋回して|横移動して|スライドして|取って|掴んで|拾って|置いて|離して|下ろして)(?:から|、|\s+)?(?=\S)/g;
+  /(進んで|下がって|戻って|回って|曲がって|近づいて|離れて|避けて|前進して|後退して|旋回して|横移動して|スライドして|待機して|待って|取って|掴んで|拾って|置いて|離して|下ろして|行って)(?:から|、|\s+)(?=\S)/g;
 const RE_KANA_ONLY = /^[\u3041-\u3096ー]+$/;
 const VAGUE_DIST_ENTRIES = Object.entries(CONFIG.vagueDistancesM);
 const VAGUE_ANG_ENTRIES = Object.entries(CONFIG.vagueAnglesDeg);
@@ -41,7 +50,6 @@ const VAGUE_ANG_ENTRIES = Object.entries(CONFIG.vagueAnglesDeg);
 let levPrev = new Int16Array(32);
 let levCurr = new Int16Array(32);
 
-// Small LRU cache for O(1) repeated partial/voice command parsing.
 const CACHE_LIMIT = 256;
 const parseCache = new Map();
 
@@ -95,7 +103,6 @@ function boundedLevenshtein(a, b, maxDist) {
   return prev[lb];
 }
 
-// Recover minor 1-2 char kana ASR typos when exact rules don't match.
 function applyFuzzyKanaRecovery(text) {
   const hira = toHiragana(text);
   let out = text;
@@ -109,7 +116,8 @@ function applyFuzzyKanaRecovery(text) {
     let bestEnd = -1;
     let bestDist = maxDist + 1;
 
-    const minWin = kLen - maxDist > 2 ? kLen - maxDist : 2;
+    // For short 3-4 char keywords, disallow length-shrinking deletions that match unrelated verb endings (e.g. 繋がって -> さがって).
+    const minWin = kLen <= 4 ? kLen : (kLen - maxDist > 2 ? kLen - maxDist : 2);
     const maxWin = kLen + maxDist < hira.length ? kLen + maxDist : hira.length;
     for (let winLen = minWin; winLen <= maxWin; winLen += 1) {
       const limit = hira.length - winLen;
@@ -136,9 +144,17 @@ function applyFuzzyKanaRecovery(text) {
 
 function resolveSelfCorrection(text) {
   const replaceMatch = text.match(RE_SELF_CORRECTION);
-  if (!replaceMatch) return text;
-  const tail = replaceMatch[1].trim();
-  return tail.length >= 2 ? tail : text;
+  if (replaceMatch) {
+    const tail = replaceMatch[1].trim();
+    if (tail.length >= 2) return tail;
+  }
+  // Handle "前に行かないで後ろに下がって" while leaving standalone "前に行かないで" negated.
+  const contrastMatch = text.match(RE_NEGATION_CONTRAST);
+  if (contrastMatch) {
+    const tail = contrastMatch[1].trim();
+    if (tail.length >= 2) return tail;
+  }
+  return text;
 }
 
 export function normalizeText(raw) {
@@ -308,33 +324,27 @@ function extractDistanceM(text) {
   if (meterHalf !== null) {
     return { distanceM: roundMetric(meterHalf + 0.5), inferred: false, source: 'explicit' };
   }
-
   const meters = matchCompiledUnit(text, RE_METER);
   if (meters !== null) {
     return { distanceM: roundMetric(meters), inferred: false, source: 'explicit' };
   }
-
   const cm = matchCompiledUnit(text, RE_CM);
   if (cm !== null) {
     return { distanceM: roundMetric(cm / 100), inferred: false, source: 'explicit' };
   }
-
   const mm = matchCompiledUnit(text, RE_MM);
   if (mm !== null) {
     return { distanceM: roundMetric(mm / 1000), inferred: false, source: 'explicit' };
   }
-
   const steps = matchCompiledUnit(text, RE_STEP);
   if (steps !== null) {
     return { distanceM: roundMetric(steps * 0.3), inferred: false, source: 'vague' };
   }
-
   for (let i = 0; i < VAGUE_DIST_ENTRIES.length; i += 1) {
     if (text.includes(VAGUE_DIST_ENTRIES[i][0])) {
       return { distanceM: VAGUE_DIST_ENTRIES[i][1], inferred: false, source: 'vague' };
     }
   }
-
   return { distanceM: CONFIG.defaultDistanceM, inferred: true, source: 'default' };
 }
 
@@ -342,10 +352,13 @@ function extractAngleDeg(text, direction) {
   if (direction === 'turn_around') {
     return { angleDeg: 180, inferred: false, source: 'explicit' };
   }
-  if (text.includes('直角')) {
+  if (direction === 'spin_left' || direction === 'spin_right') {
+    return { angleDeg: 360, inferred: false, source: 'explicit' };
+  }
+  if (text.includes('直角') || text.includes('3時の方向') || text.includes('9時の方向')) {
     return { angleDeg: 90, inferred: false, source: 'explicit' };
   }
-  if (text.includes('一回転') || text.includes('1回転')) {
+  if (text.includes('一回転') || text.includes('1回転') || text.includes('一周')) {
     return { angleDeg: 360, inferred: false, source: 'explicit' };
   }
   const deg = matchCompiledUnit(text, RE_DEG);
@@ -360,9 +373,217 @@ function extractAngleDeg(text, direction) {
   return { angleDeg: CONFIG.defaultTurnDeg, inferred: true, source: 'default' };
 }
 
+function extractDurationSec(text) {
+  const sec = matchCompiledUnit(text, RE_SEC);
+  if (sec !== null) {
+    const bounded = clampMetric(sec, CONFIG.maxWaitSec);
+    return { durationS: Math.max(0.1, roundMetric(bounded.value)), inferred: false, clamped: bounded.clamped };
+  }
+  const min = matchCompiledUnit(text, RE_MIN);
+  if (min !== null) {
+    const bounded = clampMetric(min * 60, CONFIG.maxWaitSec);
+    return { durationS: Math.max(0.1, roundMetric(bounded.value)), inferred: false, clamped: bounded.clamped };
+  }
+  if (text.includes('しばらく')) return { durationS: 5.0, inferred: false, clamped: false };
+  if (text.includes('ちょっと') || text.includes('少し')) return { durationS: 2.0, inferred: false, clamped: false };
+  return { durationS: CONFIG.defaultWaitSec, inferred: true, clamped: false };
+}
+
 function extractSpeedHint(text) {
   for (let i = 0; i < SPEED_HINTS.length; i += 1) {
     if (SPEED_HINTS[i].pattern.test(text)) return SPEED_HINTS[i].speed;
+  }
+  return null;
+}
+
+// Mask concrete numbers/units/places/speed before semantic classification so
+// arbitrary numbers or waypoint labels never dilute the intent skeleton.
+export function maskSlotsForClassifier(text) {
+  let out = text;
+  out = out.replace(RE_METER_HALF, '<DIST>');
+  out = out.replace(RE_METER, '<DIST>');
+  out = out.replace(RE_CM, '<DIST>');
+  out = out.replace(RE_MM, '<DIST>');
+  out = out.replace(RE_STEP, '<DIST>');
+  out = out.replace(RE_DEG, '<ANGLE>');
+  out = out.replace(RE_SEC, '<TIME>');
+  out = out.replace(RE_MIN, '<TIME>');
+  out = out.replace(/(?:目的地|ポイント|地点)\s*[0-9〇零一二三四五六七八九十]+|[0-9〇零一二三四五六七八九十]+\s*(?:番目|番)/g, '<PLACE>');
+  for (let i = 0; i < SPEED_HINTS.length; i += 1) {
+    out = out.replace(SPEED_HINTS[i].pattern, '<SPEED>');
+  }
+  return out;
+}
+
+function buildWaitCommand(text) {
+  const dur = extractDurationSec(text);
+  return {
+    intent: 'wait',
+    command: {
+      action: 'wait',
+      duration_s: dur.durationS,
+      ...(dur.inferred ? { duration_inferred: true } : {}),
+      ...(dur.clamped ? { clamped: true } : {}),
+    },
+    confidence: dur.inferred ? 0.85 : 0.96,
+  };
+}
+
+function extractWaitCommand(text) {
+  if (TIMED_WAIT_PATTERN.test(text) || EXPLICIT_WAIT_PATTERN.test(text)) {
+    return buildWaitCommand(text);
+  }
+  return null;
+}
+
+function buildWaypointCommand(target, label) {
+  return {
+    intent: 'navigate',
+    command: {
+      action: 'goto_waypoint',
+      x: roundMetric(target.x),
+      y: roundMetric(target.y),
+      yaw_rad: roundMetric(target.yaw || 0),
+      label,
+    },
+    confidence: 0.94,
+  };
+}
+
+function extractWaypointCommand(text, waypoints = []) {
+  for (let i = 0; i < WAYPOINT_NAV_PATTERNS.length; i += 1) {
+    const entry = WAYPOINT_NAV_PATTERNS[i];
+    const m = entry.pattern.exec(text);
+    if (!m) continue;
+    if (entry.kind === 'origin') {
+      return buildWaypointCommand({ x: 0, y: 0, yaw: 0 }, '原点');
+    }
+    if (entry.kind === 'first' && waypoints.length > 0) {
+      return buildWaypointCommand(waypoints[0], '目的地1');
+    }
+    if (entry.kind === 'last' && waypoints.length > 0) {
+      return buildWaypointCommand(waypoints[waypoints.length - 1], `目的地${waypoints.length}`);
+    }
+    if (entry.kind === 'indexed') {
+      const numTok = m[1] || m[2] || '';
+      const idx = parseJapaneseNumber(numTok);
+      if (idx !== null && Number.isInteger(idx) && idx >= 1 && idx <= waypoints.length) {
+        return buildWaypointCommand(waypoints[idx - 1], `目的地${idx}`);
+      }
+      if (idx !== null && idx >= 1) {
+        return { missingWaypoint: idx };
+      }
+    }
+  }
+  return null;
+}
+
+function invertCommandForUndo(cmd) {
+  if (!cmd || typeof cmd !== 'object') return null;
+  if (cmd.action === 'sequence' && Array.isArray(cmd.steps)) {
+    const invSteps = [];
+    for (let i = cmd.steps.length - 1; i >= 0; i -= 1) {
+      const inv = invertCommandForUndo(cmd.steps[i]);
+      if (!inv) return null;
+      invSteps.push(inv);
+    }
+    return { action: 'sequence', step_count: invSteps.length, steps: invSteps };
+  }
+  if (cmd.action !== 'move') return null;
+  const out = { ...cmd };
+  if (out.linear_x_m) out.linear_x_m = roundMetric(-out.linear_x_m);
+  if (out.linear_y_m) out.linear_y_m = roundMetric(-out.linear_y_m);
+  if (out.angular_z_deg) out.angular_z_deg = roundMetric(-out.angular_z_deg);
+  if (out.direction === 'forward') out.direction = 'backward';
+  else if (out.direction === 'backward') out.direction = 'forward';
+  else if (out.direction === 'turn_left') out.direction = 'turn_right';
+  else if (out.direction === 'turn_right') out.direction = 'turn_left';
+  else if (out.direction === 'strafe_left') out.direction = 'strafe_right';
+  else if (out.direction === 'strafe_right') out.direction = 'strafe_left';
+  return out;
+}
+
+function buildMoreCommand(lastParsed) {
+  const prev = lastParsed?.command;
+  if (!prev || prev.action !== 'move') return null;
+  if (prev.angular_z_deg && !prev.linear_x_m && !prev.linear_y_m) {
+    const sign = prev.angular_z_deg >= 0 ? 1 : -1;
+    return {
+      intent: 'move',
+      command: {
+        action: 'move',
+        direction: sign > 0 ? 'turn_left' : 'turn_right',
+        angle_deg: 15,
+        angular_z_deg: sign * 15,
+        linear_x_m: 0,
+        ...(prev.speed ? { speed: prev.speed } : {}),
+      },
+      confidence: 0.9,
+    };
+  }
+  if (prev.linear_y_m) {
+    const sign = prev.linear_y_m >= 0 ? 1 : -1;
+    return {
+      intent: 'move',
+      command: {
+        action: 'move',
+        direction: sign > 0 ? 'strafe_left' : 'strafe_right',
+        distance_m: 0.2,
+        linear_x_m: 0,
+        linear_y_m: roundMetric(sign * 0.2),
+        angular_z_deg: 0,
+        ...(prev.speed ? { speed: prev.speed } : {}),
+      },
+      confidence: 0.9,
+    };
+  }
+  const sign = (prev.linear_x_m || 1) >= 0 ? 1 : -1;
+  return {
+    intent: 'move',
+    command: {
+      action: 'move',
+      direction: sign > 0 ? 'forward' : 'backward',
+      distance_m: 0.2,
+      linear_x_m: roundMetric(sign * 0.2),
+      angular_z_deg: 0,
+      ...(prev.speed ? { speed: prev.speed } : {}),
+    },
+    confidence: 0.9,
+  };
+}
+
+function extractHistoryCommand(text, lastCommand) {
+  for (let i = 0; i < HISTORY_PATTERNS.length; i += 1) {
+    const entry = HISTORY_PATTERNS[i];
+    if (!entry.pattern.test(text)) continue;
+    if (!lastCommand || !lastCommand.command) {
+      return { missingHistory: entry.action };
+    }
+    if (entry.action === 'repeat') {
+      return {
+        intent: lastCommand.intent,
+        command: lastCommand.command,
+        ...(Array.isArray(lastCommand.commands) ? { commands: lastCommand.commands } : {}),
+        confidence: 0.95,
+        history_action: 'repeat',
+      };
+    }
+    if (entry.action === 'undo') {
+      const inv = invertCommandForUndo(lastCommand.command);
+      if (!inv) return { missingHistory: 'undo_unsupported' };
+      return {
+        intent: inv.action === 'sequence' ? 'sequence' : 'move',
+        command: inv,
+        ...(inv.action === 'sequence' ? { commands: inv.steps } : {}),
+        confidence: 0.94,
+        history_action: 'undo',
+      };
+    }
+    if (entry.action === 'more') {
+      const more = buildMoreCommand(lastCommand);
+      if (!more) return { missingHistory: 'more_unsupported' };
+      return { ...more, history_action: 'more' };
+    }
   }
   return null;
 }
@@ -393,7 +614,7 @@ function buildWorkCommandFromAction(action, text) {
       ...(colorEntry ? { target_color: colorEntry.color } : {}),
       ...(targetText ? { target_text: targetText } : {}),
     },
-    confidence: regionEntry || objectEntry || colorEntry ? 0.92 : 0.8,
+    confidence: regionEntry || objectEntry || colorEntry ? 0.92 : 0.82,
   };
 }
 
@@ -408,14 +629,38 @@ function extractWorkCommand(text) {
 
 function buildMoveCommandFromDirection(direction, text) {
   const speed = extractSpeedHint(text);
-  const isTurn = direction.startsWith('turn_');
-  const isStrafe = direction.startsWith('strafe_');
   const dist = extractDistanceM(text);
+
+  if (direction.startsWith('diag_')) {
+    const boundedDist = clampMetric(dist.distanceM, CONFIG.maxDistanceM);
+    const isLeft = direction.endsWith('_left');
+    const isBack = direction.includes('_back_');
+    const yawDeg = isBack ? (isLeft ? -45 : 45) : (isLeft ? 45 : -45);
+    const signedDist = isBack ? -boundedDist.value : boundedDist.value;
+    return {
+      intent: 'move',
+      command: {
+        action: 'move',
+        direction,
+        angle_deg: 45,
+        angular_z_deg: yawDeg,
+        distance_m: boundedDist.value,
+        linear_x_m: roundMetric(signedDist),
+        distance_inferred: dist.inferred,
+        ...(speed ? { speed } : {}),
+        ...(boundedDist.clamped ? { clamped: true } : {}),
+      },
+      confidence: dist.inferred ? 0.86 : 0.95,
+    };
+  }
+
+  const isTurn = direction.startsWith('turn_') || direction.startsWith('spin_');
+  const isStrafe = direction.startsWith('strafe_');
 
   if (isTurn) {
     const ang = extractAngleDeg(text, direction);
     const boundedAng = clampMetric(ang.angleDeg, CONFIG.maxTurnDeg);
-    const sign = direction === 'turn_right' ? -1 : 1;
+    const sign = (direction === 'turn_right' || direction === 'spin_right') ? -1 : 1;
     const command = {
       action: 'move',
       direction,
@@ -434,7 +679,7 @@ function buildMoveCommandFromDirection(direction, text) {
     return {
       intent: 'move',
       command,
-      confidence: ang.inferred ? 0.82 : 0.95,
+      confidence: ang.inferred ? 0.84 : 0.95,
     };
   }
 
@@ -454,7 +699,7 @@ function buildMoveCommandFromDirection(direction, text) {
         ...(speed ? { speed } : {}),
         ...(boundedDist.clamped ? { clamped: true } : {}),
       },
-      confidence: dist.inferred ? 0.8 : 0.94,
+      confidence: dist.inferred ? 0.82 : 0.94,
     };
   }
 
@@ -471,7 +716,7 @@ function buildMoveCommandFromDirection(direction, text) {
       ...(speed ? { speed } : {}),
       ...(boundedDist.clamped ? { clamped: true } : {}),
     },
-    confidence: dist.inferred ? 0.8 : 0.95,
+    confidence: dist.inferred ? 0.82 : 0.95,
   };
 }
 
@@ -505,10 +750,62 @@ function matchesAny(patterns, text) {
   return false;
 }
 
-function parseSingleClause(clause) {
+function buildFromSemanticEntry(entry, clause, context) {
+  if (entry.intent === 'stop') {
+    return {
+      intent: 'stop',
+      command: { action: 'emergency_stop', priority: 'immediate', linear_x_m: 0, angular_z_deg: 0 },
+      confidence: roundMetric(Math.min(0.94, 0.55 + entry.score * 0.45)),
+    };
+  }
+  if (entry.intent === 'wait') {
+    const w = buildWaitCommand(clause);
+    return { ...w, confidence: roundMetric(Math.min(0.90, 0.5 + entry.score * 0.45)) };
+  }
+  if (entry.intent === 'navigate') {
+    return {
+      ...buildWaypointCommand({ x: 0, y: 0, yaw: 0 }, '原点'),
+      confidence: roundMetric(Math.min(0.90, 0.5 + entry.score * 0.45)),
+    };
+  }
+  if (entry.intent === 'history') {
+    const h = extractHistoryCommand(entry.canonicalText, context.lastCommand);
+    if (h && !h.missingHistory) return { ...h, confidence: roundMetric(Math.min(0.90, 0.5 + entry.score * 0.45)) };
+    return null;
+  }
+  if (entry.intent === 'work') {
+    const w = buildWorkCommandFromAction(entry.action, clause);
+    return { ...w, confidence: roundMetric(Math.min(0.90, 0.5 + entry.score * 0.45)) };
+  }
+  if (entry.intent === 'move') {
+    const m = buildMoveCommandFromDirection(entry.direction, clause);
+    return { ...m, confidence: roundMetric(Math.min(0.90, 0.5 + entry.score * 0.45)) };
+  }
+  return null;
+}
+
+function parseSingleClause(clause, context) {
   if (matchesAny(NEGATION_PATTERNS, clause)) {
     return { negated: true };
   }
+
+  const waitCmd = extractWaitCommand(clause);
+  if (waitCmd) return { ...waitCmd, nlu_tier: 'rule' };
+
+  if (matchesAny(STOP_PATTERNS, clause)) {
+    return {
+      intent: 'stop',
+      command: { action: 'emergency_stop', priority: 'immediate', linear_x_m: 0, angular_z_deg: 0 },
+      confidence: 1.0,
+      nlu_tier: 'rule',
+    };
+  }
+
+  const hist = extractHistoryCommand(clause, context.lastCommand);
+  if (hist) return { ...hist, nlu_tier: 'rule' };
+
+  const wp = extractWaypointCommand(clause, context.waypoints);
+  if (wp) return { ...wp, nlu_tier: 'rule' };
 
   const work = extractWorkCommand(clause);
   if (work) return { ...work, nlu_tier: 'rule' };
@@ -521,16 +818,15 @@ function parseSingleClause(clause) {
     if (matchesAny(STOP_PATTERNS, fuzzy.text)) {
       return {
         intent: 'stop',
-        command: {
-          action: 'emergency_stop',
-          priority: 'immediate',
-          linear_x_m: 0,
-          angular_z_deg: 0,
-        },
+        command: { action: 'emergency_stop', priority: 'immediate', linear_x_m: 0, angular_z_deg: 0 },
         confidence: 0.95,
         fuzzy_repaired: true,
         nlu_tier: 'rule',
       };
+    }
+    const fWp = extractWaypointCommand(fuzzy.text, context.waypoints);
+    if (fWp && !fWp.missingWaypoint) {
+      return { ...fWp, confidence: roundMetric(fWp.confidence * 0.92), fuzzy_repaired: true, nlu_tier: 'rule' };
     }
     const fWork = extractWorkCommand(fuzzy.text);
     if (fWork) {
@@ -542,45 +838,55 @@ function parseSingleClause(clause) {
     }
   }
 
-  const sem = classifySemanticIntent(clause);
-  if (sem) {
-    if (sem.intent === 'stop') {
-      return {
-        intent: 'stop',
-        command: {
-          action: 'emergency_stop',
-          priority: 'immediate',
-          linear_x_m: 0,
-          angular_z_deg: 0,
-        },
-        confidence: roundMetric(Math.min(0.92, 0.55 + sem.similarity * 0.45)),
-        nlu_tier: 'semantic',
-      };
+  const masked = maskSlotsForClassifier(clause);
+  const ens = classifySemanticEnsemble(masked);
+  if (ens) {
+    if (ens.confident) {
+      const built = buildFromSemanticEntry(ens.best, clause, context);
+      if (built) {
+        return {
+          ...built,
+          nlu_tier: 'semantic',
+          margin: ens.margin,
+        };
+      }
     }
-    if (sem.intent === 'work') {
-      const w = buildWorkCommandFromAction(sem.action, clause);
-      return {
-        ...w,
-        confidence: roundMetric(Math.min(0.88, 0.5 + sem.similarity * 0.45)),
-        nlu_tier: 'semantic',
-      };
+    // Low-margin or medium-confidence match: surface safe Top-2 confirmation chips instead of firing.
+    const candidates = [];
+    for (let i = 0; i < ens.candidates.length; i += 1) {
+      const c = ens.candidates[i];
+      const built = buildFromSemanticEntry(c, clause, context);
+      if (built && built.command) {
+        candidates.push({
+          id: c.id,
+          canonical_text: c.canonicalText,
+          intent: built.intent,
+          command: built.command,
+          score: c.score,
+        });
+      }
     }
-    if (sem.intent === 'move') {
-      const m = buildMoveCommandFromDirection(sem.direction, clause);
-      return {
-        ...m,
-        confidence: roundMetric(Math.min(0.88, 0.5 + sem.similarity * 0.45)),
-        nlu_tier: 'semantic',
-      };
+    if (candidates.length > 0) {
+      return { ambiguous: true, candidates, margin: ens.margin };
     }
   }
 
   return null;
 }
 
-function parseCommandUncached(rawText) {
-  const normalized = normalizeText(rawText);
+function parseCommandUncached(rawText, context) {
+  const aliasTarget = lookupAlias(rawText, context.aliases);
+  if (aliasTarget) {
+    const resolved = parseCommandUncached(aliasTarget, { ...context, aliases: {} });
+    return {
+      ...resolved,
+      raw_text: rawText,
+      nlu_tier: 'alias',
+      alias_target: aliasTarget,
+    };
+  }
 
+  const normalized = normalizeText(rawText);
   if (!normalized) {
     return {
       schema_version: CONFIG.schemaVersion,
@@ -594,16 +900,12 @@ function parseCommandUncached(rawText) {
     };
   }
 
-  if (matchesAny(STOP_PATTERNS, normalized)) {
+  // Emergency stop bypass runs before everything else, EXCEPT explicit wait commands (e.g. "3秒待って", "ちょっと待ってて").
+  if (!TIMED_WAIT_PATTERN.test(normalized) && !EXPLICIT_WAIT_PATTERN.test(normalized) && matchesAny(STOP_PATTERNS, normalized)) {
     return {
       schema_version: CONFIG.schemaVersion,
       intent: 'stop',
-      command: {
-        action: 'emergency_stop',
-        priority: 'immediate',
-        linear_x_m: 0,
-        angular_z_deg: 0,
-      },
+      command: { action: 'emergency_stop', priority: 'immediate', linear_x_m: 0, angular_z_deg: 0 },
       raw_text: rawText,
       normalized_text: normalized,
       confidence: 1.0,
@@ -631,7 +933,7 @@ function parseCommandUncached(rawText) {
   if (clauses.length > 1) {
     const parsedSteps = [];
     for (let i = 0; i < clauses.length; i += 1) {
-      const step = parseSingleClause(clauses[i]);
+      const step = parseSingleClause(clauses[i], context);
       if (step && step.negated) {
         return {
           schema_version: CONFIG.schemaVersion,
@@ -652,7 +954,7 @@ function parseCommandUncached(rawText) {
           normalized_text: cleaned,
         };
       }
-      if (step) parsedSteps.push(step);
+      if (step && step.command) parsedSteps.push(step);
     }
     if (parsedSteps.length >= 2) {
       let minConf = 1;
@@ -684,8 +986,48 @@ function parseCommandUncached(rawText) {
     }
   }
 
-  const single = parseSingleClause(cleaned);
-  if (single && !single.negated) {
+  const single = parseSingleClause(cleaned, context);
+  if (single && single.missingWaypoint) {
+    return {
+      schema_version: CONFIG.schemaVersion,
+      intent: 'unknown',
+      command: null,
+      raw_text: rawText,
+      normalized_text: cleaned,
+      confidence: 0,
+      reason: 'missing_waypoint',
+      missing_waypoint: single.missingWaypoint,
+      nlu_tier: 'rule',
+    };
+  }
+  if (single && single.missingHistory) {
+    return {
+      schema_version: CONFIG.schemaVersion,
+      intent: 'unknown',
+      command: null,
+      raw_text: rawText,
+      normalized_text: cleaned,
+      confidence: 0,
+      reason: 'no_previous_command',
+      nlu_tier: 'rule',
+    };
+  }
+  if (single && single.ambiguous) {
+    return {
+      schema_version: CONFIG.schemaVersion,
+      intent: 'unknown',
+      command: null,
+      raw_text: rawText,
+      normalized_text: cleaned,
+      confidence: single.candidates[0]?.score || 0,
+      reason: 'ambiguous_command',
+      needs_confirmation: true,
+      candidates: single.candidates,
+      margin: single.margin,
+      nlu_tier: 'semantic',
+    };
+  }
+  if (single && !single.negated && single.command) {
     const { fuzzy_repaired: fuzzyRepaired, ...rest } = single;
     if (fuzzyRepaired && rest.command) {
       rest.command = { ...rest.command, fuzzy_repaired: true };
@@ -710,25 +1052,46 @@ function parseCommandUncached(rawText) {
   };
 }
 
-export function parseCommand(rawText, now = new Date()) {
-  const timestamp = now instanceof Date ? now.toISOString() : new Date().toISOString();
+export function parseCommand(rawText, nowOrOptions = new Date()) {
+  const isDate = nowOrOptions instanceof Date;
+  const options = isDate ? {} : (nowOrOptions && typeof nowOrOptions === 'object' ? nowOrOptions : {});
+  const now = isDate ? nowOrOptions : (options.now instanceof Date ? options.now : new Date());
+  const timestamp = now.toISOString();
   const key = typeof rawText === 'string' ? rawText : '';
 
-  const cached = parseCache.get(key);
-  if (cached !== undefined) {
-    // Refresh LRU order.
-    parseCache.delete(key);
-    parseCache.set(key, cached);
-    return { ...cached, timestamp };
+  const hasDynamicCtx = Boolean(
+    (Array.isArray(options.waypoints) && options.waypoints.length > 0) ||
+    options.lastCommand ||
+    options.aliases
+  );
+
+  if (!hasDynamicCtx) {
+    const cached = parseCache.get(key);
+    if (cached !== undefined) {
+      parseCache.delete(key);
+      parseCache.set(key, cached);
+      return { ...cached, timestamp };
+    }
   }
 
-  const parsed = parseCommandUncached(rawText);
-  if (parseCache.size >= CACHE_LIMIT) {
-    const oldestKey = parseCache.keys().next().value;
-    parseCache.delete(oldestKey);
+  const parsed = parseCommandUncached(rawText, {
+    waypoints: Array.isArray(options.waypoints) ? options.waypoints : [],
+    lastCommand: options.lastCommand || null,
+    aliases: options.aliases || null,
+  });
+
+  if (!hasDynamicCtx) {
+    if (parseCache.size >= CACHE_LIMIT) {
+      const oldestKey = parseCache.keys().next().value;
+      parseCache.delete(oldestKey);
+    }
+    parseCache.set(key, parsed);
   }
-  parseCache.set(key, parsed);
   return { ...parsed, timestamp };
+}
+
+export function clearParseCache() {
+  parseCache.clear();
 }
 
 export function buildCommandForResolvedIntent(
@@ -747,12 +1110,7 @@ export function buildCommandForResolvedIntent(
       schema_version: CONFIG.schemaVersion,
       timestamp,
       intent: 'stop',
-      command: {
-        action: 'emergency_stop',
-        priority: 'immediate',
-        linear_x_m: 0,
-        angular_z_deg: 0,
-      },
+      command: { action: 'emergency_stop', priority: 'immediate', linear_x_m: 0, angular_z_deg: 0 },
       raw_text: rawText,
       normalized_text: normalizedText,
       confidence: Math.max(0.9, conf),

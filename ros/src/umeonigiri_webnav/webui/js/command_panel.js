@@ -2,12 +2,15 @@
 'use strict';
 
 import { getJson, postJson } from './api.js';
-import { parseCommand } from './nlu/nlu.js';
+import { clearParseCache, parseCommand } from './nlu/nlu.js';
+import { saveAlias } from './nlu/nlu_aliases.js';
 
 const INTENT_LABELS = {
   move: '移動',
   stop: '停止',
   work: '作業',
+  wait: '待機',
+  navigate: '自律移動',
   sequence: '連続',
   unknown: '不明',
 };
@@ -24,7 +27,8 @@ const STATE_META = {
 
 const TIER_LABELS = {
   rule: 'Rule',
-  semantic: 'N-gram TF-IDF',
+  semantic: 'Linear+TF-IDF',
+  alias: '学習済',
 };
 
 function summarizeStep(cmd) {
@@ -33,14 +37,24 @@ function summarizeStep(cmd) {
   if (cmd.action === 'grasp') return '自動把持';
   if (cmd.action === 'release') return 'グリッパー開放';
   if (cmd.action === 'place') return '配置';
+  if (cmd.action === 'wait') return `待機 ${cmd.duration_s ?? 3}秒`;
+  if (cmd.action === 'goto_waypoint' || cmd.action === 'navigate') {
+    return `${cmd.label || '指定地点'}へ移動 (${cmd.x ?? 0}, ${cmd.y ?? 0})`;
+  }
   if (cmd.action === 'move') {
     const parts = [];
     if (cmd.angular_z_deg) {
       const dir = cmd.direction === 'turn_around'
         ? '反転'
-        : cmd.angular_z_deg > 0 ? '左旋回' : '右旋回';
+        : cmd.direction?.startsWith('spin_')
+          ? '一回転'
+          : cmd.angular_z_deg > 0 ? '左旋回' : '右旋回';
       parts.push(`${dir} ${Math.abs(cmd.angular_z_deg)}°`);
-      if (cmd.distance_m) parts.push(`前進 ${cmd.distance_m}m`);
+      if (cmd.linear_x_m) {
+        parts.push(`${cmd.linear_x_m > 0 ? '前進' : '後退'} ${Math.abs(cmd.linear_x_m)}m`);
+      } else if (cmd.distance_m) {
+        parts.push(`前進 ${cmd.distance_m}m`);
+      }
     } else if (cmd.linear_y_m) {
       const dir = cmd.linear_y_m > 0 ? '左横移動' : '右横移動';
       parts.push(`${dir} ${Math.abs(cmd.linear_y_m)}m`);
@@ -75,7 +89,9 @@ export function createCommandPanel({
   previewIntentEl,
   previewTierEl,
   previewSummaryEl,
+  candidatesEl,
   previewJsonEl,
+  getWaypoints,
   statusMsgEl,
   progressBarEl,
   historyEl,
@@ -87,6 +103,7 @@ export function createCommandPanel({
   let listening = false;
   let running = false;
   let lastState = 'idle';
+  let lastExecuted = null;
   let history = [];
 
   function setVoiceStatus(text, tone = 'idle') {
@@ -95,29 +112,71 @@ export function createCommandPanel({
     voiceStatusEl.dataset.tone = tone;
   }
 
+  function renderCandidates(rawText, parsed) {
+    if (!candidatesEl) return;
+    candidatesEl.replaceChildren();
+    if (!parsed || !parsed.needs_confirmation || !Array.isArray(parsed.candidates) || parsed.candidates.length === 0) {
+      candidatesEl.hidden = true;
+      return;
+    }
+    const lbl = document.createElement('span');
+    lbl.className = 'cmd-cand-label';
+    lbl.textContent = 'もしかして:';
+    candidatesEl.appendChild(lbl);
+    for (const cand of parsed.candidates) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cmd-cand-chip';
+      btn.textContent = summarizeStep(cand.command);
+      btn.title = `「${rawText}」を「${cand.canonical_text}」として学習・実行`;
+      btn.addEventListener('click', () => {
+        saveAlias(rawText, cand.canonical_text);
+        clearParseCache();
+        onNotice?.(`学習しました: 「${rawText}」→ ${summarizeStep(cand.command)}`, 'ok');
+        executeParsed(rawText, {
+          ...parsed,
+          intent: cand.intent,
+          command: cand.command,
+          confidence: cand.score,
+          needs_confirmation: false,
+          nlu_tier: 'alias',
+        }, 'text');
+      });
+      candidatesEl.appendChild(btn);
+    }
+    candidatesEl.hidden = false;
+  }
+
   function renderPreview(text) {
     const trimmed = (text || '').trim();
     if (!trimmed) {
       previewIntentEl.textContent = '待機';
       previewIntentEl.dataset.tone = 'idle';
-      previewTierEl.textContent = 'N-gram TF-IDF';
+      previewTierEl.textContent = 'Linear+TF-IDF';
       previewSummaryEl.textContent = '音声またはテキストで指示を入力してください';
       previewJsonEl.textContent = '{}';
+      renderCandidates('', null);
       return null;
     }
-    const parsed = parseCommand(trimmed);
+    const parsed = parseCommand(trimmed, {
+      waypoints: getWaypoints?.() || [],
+      lastCommand: lastExecuted,
+    });
     const intentLabel = INTENT_LABELS[parsed.intent] || parsed.intent;
     const confPct = Math.round((parsed.confidence || 0) * 100);
     previewIntentEl.textContent = parsed.intent === 'unknown'
-      ? '不明'
+      ? (parsed.needs_confirmation ? '要確認' : '不明')
       : `${intentLabel} (${confPct}%)`;
     previewIntentEl.dataset.tone =
       parsed.intent === 'stop' ? 'bad'
         : parsed.intent === 'unknown' ? 'warn'
           : 'ok';
     previewTierEl.textContent = TIER_LABELS[parsed.nlu_tier] || parsed.nlu_tier || 'Rule';
-    previewSummaryEl.textContent = summarizeParsed(parsed);
+    previewSummaryEl.textContent = parsed.needs_confirmation
+      ? '候補からタップして実行（次回から自動記憶）'
+      : summarizeParsed(parsed);
     previewJsonEl.textContent = JSON.stringify(parsed, null, 2);
+    renderCandidates(trimmed, parsed);
     return parsed;
   }
 
@@ -173,21 +232,13 @@ export function createCommandPanel({
     }
   }
 
-  async function executeText(rawText, source = 'text') {
-    const text = (rawText || '').trim();
-    if (!text) return;
-    const parsed = renderPreview(text);
-    if (!parsed || parsed.intent === 'unknown') {
-      const reason = parsed?.reason === 'negated_command'
-        ? '否定表現のため実行しませんでした'
-        : 'ロボット指令として解釈できませんでした';
-      onNotice?.(`指令: ${reason}（「${text}」）`, 'warn');
-      pushHistory(text, parsed || { intent: 'unknown' }, '未実行', 'warn');
-      return;
-    }
-
+  async function executeParsed(text, parsed, source = 'text') {
     try {
       const resp = await postJson('/api/command', parsed);
+      if (parsed.intent !== 'stop') {
+        lastExecuted = parsed;
+      }
+      renderCandidates('', null);
       const summary = summarizeParsed(parsed);
       const prefix = source === 'voice' ? '音声指令' : 'テキスト指令';
       onNotice?.(`${prefix}: ${summary}`, parsed.intent === 'stop' ? 'warn' : 'ok');
@@ -199,6 +250,27 @@ export function createCommandPanel({
       onNotice?.(`指令を実行できません: ${error.message}`, 'error');
       pushHistory(text, parsed, 'エラー', 'bad');
     }
+  }
+
+  async function executeText(rawText, source = 'text') {
+    const text = (rawText || '').trim();
+    if (!text) return;
+    const parsed = renderPreview(text);
+    if (!parsed || parsed.intent === 'unknown') {
+      const reason = parsed?.reason === 'negated_command'
+        ? '否定表現のため実行しませんでした'
+        : parsed?.reason === 'missing_waypoint'
+          ? `目的地 ${parsed.missing_waypoint} が登録されていません`
+          : parsed?.reason === 'no_previous_command'
+            ? '直前の指令履歴がありません'
+            : parsed?.needs_confirmation
+              ? '候補チップから意図を選択してください'
+              : 'ロボット指令として解釈できませんでした';
+      onNotice?.(`指令: ${reason}（「${text}」）`, 'warn');
+      pushHistory(text, parsed || { intent: 'unknown' }, parsed?.needs_confirmation ? '要確認' : '未実行', 'warn');
+      return;
+    }
+    await executeParsed(text, parsed, source);
   }
 
   async function cancelCommand() {

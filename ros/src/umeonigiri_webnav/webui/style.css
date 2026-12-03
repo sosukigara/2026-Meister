@@ -1073,6 +1073,32 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   font-size: 11.5px;
   color: var(--ink);
 }
+.cmd-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+.cmd-cand-label {
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.cmd-cand-chip {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: var(--r-xs);
+  background: rgba(56, 189, 248, 0.12);
+  color: var(--cyan);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.cmd-cand-chip:hover {
+  background: rgba(56, 189, 248, 0.24);
+  color: var(--ink);
+}
 .cmd-json-details {
   font-size: 10.5px;
   color: var(--ink-3);

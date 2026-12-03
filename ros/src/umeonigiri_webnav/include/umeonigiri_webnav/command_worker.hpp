@@ -25,11 +25,14 @@
 namespace umeonigiri_webnav {
 
 struct MotionStep {
-  enum class Kind { kLinear, kTurn, kGrasp, kUnsupportedWork };
+  enum class Kind { kLinear, kTurn, kGrasp, kUnsupportedWork, kWait, kNavigate };
   Kind kind = Kind::kLinear;
-  double value = 0.0;            // signed meters (kLinear) or signed radians (kTurn)
+  double value = 0.0;            // signed meters (kLinear), signed radians (kTurn), or seconds (kWait)
   std::string speed = "normal";  // "slow", "normal", "fast"
   std::string label;
+  double x = 0.0;                // map-frame target pose for kNavigate
+  double y = 0.0;
+  double yaw = 0.0;
 };
 
 // Pure helpers exposed for unit testing without ROS.
@@ -78,6 +81,10 @@ class CommandWorker : public CommandSink {
                                 std::size_t step_idx, std::size_t total_steps);
   std::string ExecuteTurnStep(const MotionStep& step, std::uint64_t job_id,
                               std::size_t step_idx, std::size_t total_steps);
+  std::string ExecuteWaitStep(const MotionStep& step, std::uint64_t job_id,
+                              std::size_t step_idx, std::size_t total_steps);
+  std::string ExecuteNavigateStep(const MotionStep& step, std::uint64_t job_id,
+                                  std::size_t step_idx, std::size_t total_steps);
   std::string ExecuteGraspStep();
   void PublishTwist(double vx, double wz);
   void PublishZeroBurst();
