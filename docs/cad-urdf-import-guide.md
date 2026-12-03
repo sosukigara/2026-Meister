@@ -1,30 +1,43 @@
 # Mechanical CAD to URDF/STL Integration Guide
 
+## Verified CAD Dimensions (`A0000_2026マイスター_全体.STEP`)
+
+All URDF geometry, meshes, navigation footprints, and 6W/4WS + 4-DOF arm kinematics are derived directly from `A0000_2026マイスター_全体.STEP` (Y-up SOLIDWORKS assembly transformed to ROS REP-103: `x = +Z_cad`, `y = +X_cad`, `z = +Y_cad`, origin at ground contact plane `Y_cad = -392.72 mm`, lateral center `X_cad = -134.00 mm`, front-rear axle midpoint `Z_cad = -103.29 mm`):
+
+| Parameter | CAD Value | Notes |
+| :--- | :--- | :--- |
+| Wheel outer diameter | **180.0 mm** (`R = 0.090 m`) | `P0038_EPDM_T10` rubber tire (35 mm wide) over 160 mm hub `P0064` |
+| Wheelbase (front-to-rear) | **607.5 mm** (`0.6075 m`) | FL/FR `x = +0.3037`, ML/MR `x = -0.0004`, RL/RR `x = -0.3037 m` |
+| Track width (center-to-center) | **342.5 mm** (`0.3425 m`) | Left `y = +0.1713 m`, Right `y = -0.1713 m` |
+| Overall footprint (L × W) | **787.5 × 447.1 mm** | Nav2 footprint `±0.394 × ±0.224 m`, circumscribed `R = 0.453 m` |
+| `base_footprint` → `base_link` | `z = 0.3026 m` | Rocker main axle (`P0048`) height above ground |
+| LiDAR (`LD19`) emitter plane | `(-0.0577, 0.0, 0.4173) m` | `lidar_joint` = `(-0.0577, 0.0, 0.1147)` from `base_link` |
+| Onboard trash bin (`P0058`) | `x ∈ [-0.211, -0.091], y ∈ [-0.107, 0.107], z ∈ [0.343, 0.421] m` | Rear-top mounted (`120 × 214 × 78 mm`) |
+| Arm base mount (`virtual_arm_base_link`) | `(0.0419, 0.0, 0.2481) m` | `chassis_to_arm_base` = `(0.0419, 0.0, -0.0545)` from `base_link` |
+| Arm link lengths (`z0, l1, l2, l3`) | `0.1310, 0.2860, 0.2805, 0.1172 m` | `J1 = 0.0469 m`, `J2 = 0.0841 m` (shoulder), `l1` P1001, `l2` P1010, `l3` gripper TCP |
+
 ## Registered Meshes (`umeonigiri_description/meshes/`)
 
-Converted from the STEP files included in the mechanical team's archive (`1126_A0000_2026マイスター_全体.zip`):
+All meshes below are binary STLs pre-transformed into ROS REP-103 meters and zero-pose aligned (arm links stand along `+Z` at `q = [0,0,0,0]`):
 
-| Mesh File | Source CAD | Units | Integration Status |
-| :--- | :--- | :--- | :--- |
-| `ld19.stl` | `LD19.step` | mm (`scale="0.001 0.001 0.001"`) | Active in `urdf/lidar.xacro` (`lidar_link` visual) |
-| `as5600_magnetic_encoder.stl` | `AS5600_magnetic_encoder.step` | mm (`scale="0.001 0.001 0.001"`) | Registered in `meshes/` for steering encoder assemblies |
-
-## Remaining SOLIDWORKS Assemblies (`.SLDASM` / `.SLDPRT`)
-
-The remaining 117 `.SLDPRT` and 11 `.SLDASM` files (including `A0000_2026マイスター_全体.SLDASM` and `A0001_2026マイスター_アーム.SLDASM`) are stored in SOLIDWORKS's proprietary binary format and cannot be decoded by open-source Linux tools. To complete the chassis and arm mesh swap:
-
-1. **In SOLIDWORKS (Windows)**, open `A0000_2026マイスター_全体.SLDASM` (chassis) and `A0001_2026マイスター_アーム.SLDASM` (arm).
-2. Export either:
-   - **Option A (Recommended)**: Use the `sw_urdf_exporter` add-in (`File -> Export as URDF`) to generate `.urdf` + binary `.stl` meshes per moving link.
-   - **Option B**: Export each rigid link sub-assembly (`base_link`, `shoulder`, `upper_arm`, `wrist`, `finger_left`, `finger_right`) via `File -> Save As -> STEP AP214 (*.step)` or `STL (*.stl)` (Binary, millimeters).
-3. Drop the exported `.stl` files into `ros/src/umeonigiri_description/meshes/` (installed automatically by `CMakeLists.txt`).
+| Mesh File | URDF Link | Source CAD Components |
+| :--- | :--- | :--- |
+| `chassis.stl` | `base_link` | Main frame, body panels, trash bin `P0058`, monitor `P0072`, rocker-bogie linkages `A0003` & drive motors |
+| `wheel.stl` | `wheel_{fl,fr,ml,mr,rl,rr}_link` | `P0064_3dp_pla_車輪ブラシレス用` + `P0038_EPDM_T10` (180 mm OD) |
+| `ld19_cad.stl` | `lidar_link` | `LD19` assembly centered at `LD19_EMITTER_1` optical plane |
+| `arm_base.stl` | `virtual_arm_base_link` | `A0005_マイスター_アーム_方位拡張性` yaw base & belt drive |
+| `arm_shoulder.stl` | `virtual_arm_shoulder_link` | `P1027`, `P1022_RDS5160`, `P1028`, `SSCMW10_1` |
+| `arm_upper.stl` | `virtual_arm_upper_link` | `P1002`, `P1001_CFRP_丸パイプ_1`, `P1006/P1008`, elbow `STS3215` |
+| `arm_forearm.stl` | `virtual_arm_forearm_link` | `P1009`, `P1010_CFRP_丸パイプ_2`, wrist `STS3215` |
+| `arm_wrist.stl` | `virtual_arm_wrist_link` | `P1014`, `P1015`, `P1020`, `P1016/P1017` gears, gripper `STS3215` |
+| `arm_finger_left.stl` / `arm_finger_right.stl` | `virtual_arm_tcp_link` / `virtual_arm_right_finger_link` | `P1029_3DP_PETCF_ハンドサーボ側` jaws |
 
 ## URDF / MoveIt Swap Contract
 
-Keep the following link and joint names unchanged when substituting mechanical meshes so MoveIt 2, `auto_grasp_node`, and `arm_gazebo_bridge` continue working without code changes:
+All original link and joint names are preserved so MoveIt 2, `auto_grasp_node`, and `arm_gazebo_bridge` work without code changes:
 
 - **Chassis**: `base_footprint` -> `base_link` -> `lidar_link` (`lidar_joint`)
-- **3-DOF Arm (yaw, shoulder, wrist)**:
+- **4-DOF Arm (yaw, shoulder, elbow, wrist)**:
   - `virtual_arm_base_link` -> (`virtual_joint1`, Z-axis yaw) -> `virtual_arm_shoulder_link`
   - `virtual_arm_shoulder_link` -> (`virtual_joint2`, Y-axis pitch) -> `virtual_arm_upper_link`
   - `virtual_arm_upper_link` -> (`virtual_joint3`, Y-axis elbow pitch) -> `virtual_arm_forearm_link`
@@ -34,4 +47,3 @@ Keep the following link and joint names unchanged when substituting mechanical m
   - `virtual_arm_wrist_link` -> (`virtual_gripper_right_joint`, mimic prismatic) -> `virtual_arm_right_finger_link`
   - `virtual_arm_wrist_link` -> (`virtual_arm_pinch_center_joint`, fixed) -> `virtual_arm_pinch_center_link`
   - `virtual_arm_wrist_link` -> (`virtual_arm_camera_joint`, fixed) -> `virtual_arm_camera_link`
-- After replacing arm link lengths (`z0`, `l1`, `l2`) or camera mount (`camera_wrist_xyz`, `camera_wrist_rpy`), update the matching parameters in `ros/src/umeonigiri_moveit_config/config/auto_grasp_sim.yaml` and `auto_grasp_real.yaml`.

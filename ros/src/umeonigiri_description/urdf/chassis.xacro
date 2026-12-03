@@ -2,180 +2,98 @@
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <!-- Materials -->
-  <material name="carbon_grey"><color rgba="0.14 0.16 0.19 1"/></material>
+  <material name="carbon_grey"><color rgba="0.16 0.18 0.21 1"/></material>
   <material name="frame_silver"><color rgba="0.68 0.72 0.78 1"/></material>
-  <material name="tire_rubber"><color rgba="0.07 0.07 0.08 1"/></material>
+  <material name="tire_rubber"><color rgba="0.10 0.10 0.12 1"/></material>
   <material name="neon_blue"><color rgba="0.0 0.82 1.0 1"/></material>
   <material name="cobalt_accent"><color rgba="0.10 0.42 0.90 1"/></material>
   <material name="bin_slate"><color rgba="0.16 0.24 0.36 1"/></material>
 
-  <!-- Visual 6-wheel 4WS wheel macro (collision stays on base_link for VelocityControl stability) -->
+  <!-- CAD-derived 6-wheel 4WS wheel macro (A0000_2026マイスター_全体.STEP).
+       Wheel outer diameter = 180.0 mm (P0038_EPDM_T10, R = 0.090 m, width = 35/38 mm).
+       Collision stays on base_link for VelocityControl stability. -->
   <xacro:macro name="rover_wheel" params="name x y is_steer">
     <link name="${name}_link">
-      <visual name="tire">
-        <origin rpy="1.5707963 0 0"/>
-        <geometry><cylinder radius="0.056" length="0.038"/></geometry>
+      <visual name="wheel_mesh">
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry>
+          <mesh filename="package://umeonigiri_description/meshes/wheel.stl"/>
+        </geometry>
         <material name="tire_rubber"/>
       </visual>
-      <visual name="rim">
-        <origin rpy="1.5707963 0 0"/>
-        <geometry><cylinder radius="0.032" length="0.041"/></geometry>
-        <material name="frame_silver"/>
-      </visual>
-      <visual name="hub">
-        <origin rpy="1.5707963 0 0"/>
-        <geometry><cylinder radius="0.015" length="0.044"/></geometry>
-        <material name="cobalt_accent"/>
-      </visual>
-      <xacro:if value="${is_steer}">
-        <visual name="knuckle">
-          <origin xyz="0 ${-0.028 if y > 0 else 0.028} 0.036"/>
-          <geometry><box size="0.042 0.036 0.056"/></geometry>
-          <material name="carbon_grey"/>
-        </visual>
-      </xacro:if>
     </link>
     <joint name="${name}_joint" type="fixed">
       <parent link="base_link"/>
       <child link="${name}_link"/>
-      <origin xyz="${x} ${y} -0.044" rpy="0 0 0"/>
+      <!-- Wheel axle z = 0.0900 m above ground -> -0.2126 m relative to base_link (z = 0.3026 m) -->
+      <origin xyz="${x} ${y} -0.2126" rpy="0 0 0"/>
     </joint>
   </xacro:macro>
 
-  <!-- Base Link: sculpted 6-wheel 4WS autonomous trash-collection rover -->
+  <!-- Base Link: 2026 Meister 6-wheel rocker-bogie 4WS rover (origin at rocker axle z = 0.3026 m) -->
   <link name="base_link">
-    <!-- Lower armored skid-plate chassis -->
-    <visual name="lower_chassis">
-      <origin xyz="0 0 -0.015" rpy="0 0 0"/>
-      <geometry><box size="0.46 0.36 0.11"/></geometry>
-      <material name="carbon_grey"/>
-    </visual>
-    <!-- Upper beveled aluminum deck -->
-    <visual name="upper_deck">
-      <origin xyz="-0.01 0 0.058" rpy="0 0 0"/>
-      <geometry><box size="0.48 0.42 0.036"/></geometry>
+    <visual name="chassis_mesh">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://umeonigiri_description/meshes/chassis.stl"/>
+      </geometry>
       <material name="frame_silver"/>
-    </visual>
-    <!-- Top matte carbon shroud -->
-    <visual name="top_shroud">
-      <origin xyz="-0.02 0 0.084" rpy="0 0 0"/>
-      <geometry><box size="0.44 0.38 0.024"/></geometry>
-      <material name="carbon_grey"/>
-    </visual>
-    <!-- Front aluminum bumper bar & status LED strip -->
-    <visual name="front_bumper">
-      <origin xyz="0.245 0 0.015" rpy="0 0 0"/>
-      <geometry><box size="0.022 0.40 0.042"/></geometry>
-      <material name="frame_silver"/>
-    </visual>
-    <visual name="front_led_strip">
-      <origin xyz="0.257 0 0.022" rpy="0 0 0"/>
-      <geometry><box size="0.006 0.32 0.012"/></geometry>
-      <material name="neon_blue"/>
-    </visual>
-    <!-- Side accent rails -->
-    <visual name="rail_left">
-      <origin xyz="0 0.214 0.058" rpy="0 0 0"/>
-      <geometry><box size="0.44 0.012 0.018"/></geometry>
-      <material name="cobalt_accent"/>
-    </visual>
-    <visual name="rail_right">
-      <origin xyz="0 -0.214 0.058" rpy="0 0 0"/>
-      <geometry><box size="0.44 0.012 0.018"/></geometry>
-      <material name="cobalt_accent"/>
-    </visual>
-    <!-- Rear compute / battery enclosure (Orange Pi 5 Max bay) -->
-    <visual name="compute_pod">
-      <origin xyz="-0.14 0 0.126" rpy="0 0 0"/>
-      <geometry><box size="0.16 0.24 0.064"/></geometry>
-      <material name="carbon_grey"/>
-    </visual>
-    <visual name="compute_heatsink">
-      <origin xyz="-0.14 0 0.162" rpy="0 0 0"/>
-      <geometry><box size="0.14 0.20 0.010"/></geometry>
-      <material name="frame_silver"/>
-    </visual>
-    <!-- Rear tail LED -->
-    <visual name="rear_led">
-      <origin xyz="-0.232 0 0.058" rpy="0 0 0"/>
-      <geometry><box size="0.008 0.28 0.012"/></geometry>
-      <material name="neon_blue"/>
     </visual>
 
-    <!-- Onboard collection bin (front-left deck, aligned with mobile drop_joints) -->
-    <visual name="bin_floor">
-      <origin xyz="0.12 0.18 0.102"/>
-      <geometry><box size="0.14 0.14 0.008"/></geometry>
-      <material name="bin_slate"/>
-    </visual>
-    <visual name="bin_wall_xp">
-      <origin xyz="0.188 0.18 0.132"/>
-      <geometry><box size="0.006 0.14 0.056"/></geometry>
-      <material name="cobalt_accent"/>
-    </visual>
-    <visual name="bin_wall_xm">
-      <origin xyz="0.052 0.18 0.132"/>
-      <geometry><box size="0.006 0.14 0.056"/></geometry>
-      <material name="cobalt_accent"/>
-    </visual>
-    <visual name="bin_wall_yp">
-      <origin xyz="0.12 0.248 0.132"/>
-      <geometry><box size="0.14 0.006 0.056"/></geometry>
-      <material name="cobalt_accent"/>
-    </visual>
-    <visual name="bin_wall_ym">
-      <origin xyz="0.12 0.112 0.132"/>
-      <geometry><box size="0.14 0.006 0.056"/></geometry>
-      <material name="cobalt_accent"/>
-    </visual>
-
-    <!-- Collision box preserved at 0.5x0.5x0.2 for VelocityControl & Nav2 footprint parity -->
-    <collision>
-      <geometry><box size="0.5 0.5 0.2"/></geometry>
+    <!-- Overall wheel-to-wheel collision box (787.5 x 447.1 x 302.6 mm) touching ground at z = -0.3026 m -->
+    <collision name="chassis_envelope">
+      <origin xyz="0 0 -0.1513" rpy="0 0 0"/>
+      <geometry><box size="0.7875 0.4471 0.3026"/></geometry>
     </collision>
-    <!-- Physical containment walls for the onboard collection bin so dropped items stay inside -->
+    <!-- Physical containment walls for rear-top onboard collection bin (P0058_3dp_pla_ゴミ箱_2)
+         CAD bounds in base_footprint: x=[-0.2112,-0.0912], y=[-0.107,0.107], z=[0.3427,0.4210] -->
+    <collision name="bin_floor_col">
+      <origin xyz="-0.1512 0.0 0.0441"/>
+      <geometry><box size="0.120 0.214 0.008"/></geometry>
+    </collision>
     <collision name="bin_wall_xp_col">
-      <origin xyz="0.188 0.18 0.132"/>
-      <geometry><box size="0.008 0.14 0.056"/></geometry>
+      <origin xyz="-0.0942 0.0 0.0793"/>
+      <geometry><box size="0.006 0.214 0.0783"/></geometry>
     </collision>
     <collision name="bin_wall_xm_col">
-      <origin xyz="0.052 0.18 0.132"/>
-      <geometry><box size="0.008 0.14 0.056"/></geometry>
+      <origin xyz="-0.2082 0.0 0.0793"/>
+      <geometry><box size="0.006 0.214 0.0783"/></geometry>
     </collision>
     <collision name="bin_wall_yp_col">
-      <origin xyz="0.12 0.248 0.132"/>
-      <geometry><box size="0.14 0.008 0.056"/></geometry>
+      <origin xyz="-0.1512 0.104 0.0793"/>
+      <geometry><box size="0.120 0.006 0.0783"/></geometry>
     </collision>
     <collision name="bin_wall_ym_col">
-      <origin xyz="0.12 0.112 0.132"/>
-      <geometry><box size="0.14 0.008 0.056"/></geometry>
+      <origin xyz="-0.1512 -0.104 0.0793"/>
+      <geometry><box size="0.120 0.006 0.0783"/></geometry>
     </collision>
     <inertial>
       <mass value="10.0"/>
-      <origin xyz="0 0 0" rpy="0 0 0"/>
-      <inertia ixx="0.2" ixy="0" ixz="0" iyy="0.2" iyz="0" izz="0.4"/>
+      <origin xyz="-0.04 0 -0.05" rpy="0 0 0"/>
+      <inertia ixx="0.22" ixy="0" ixz="0" iyy="0.56" iyz="0" izz="0.65"/>
     </inertial>
   </link>
 
-  <!-- 6-Wheel 4WS layout: front/rear steered corners + middle drive wheels -->
-  <xacro:rover_wheel name="wheel_fl" x="0.175"  y="0.232"  is_steer="true"/>
-  <xacro:rover_wheel name="wheel_fr" x="0.175"  y="-0.232" is_steer="true"/>
-  <xacro:rover_wheel name="wheel_ml" x="0.0"    y="0.232"  is_steer="false"/>
-  <xacro:rover_wheel name="wheel_mr" x="0.0"    y="-0.232" is_steer="false"/>
-  <xacro:rover_wheel name="wheel_rl" x="-0.175" y="0.232"  is_steer="true"/>
-  <xacro:rover_wheel name="wheel_rr" x="-0.175" y="-0.232" is_steer="true"/>
+  <!-- 6-Wheel 4WS layout from CAD (wheelbase = 0.6075 m, track_width = 0.3425 m) -->
+  <xacro:rover_wheel name="wheel_fl" x="0.3037"  y="0.1713"  is_steer="true"/>
+  <xacro:rover_wheel name="wheel_fr" x="0.3037"  y="-0.1713" is_steer="true"/>
+  <xacro:rover_wheel name="wheel_ml" x="-0.0004" y="0.1713"  is_steer="false"/>
+  <xacro:rover_wheel name="wheel_mr" x="-0.0004" y="-0.1713" is_steer="false"/>
+  <xacro:rover_wheel name="wheel_rl" x="-0.3037" y="0.1713"  is_steer="true"/>
+  <xacro:rover_wheel name="wheel_rr" x="-0.3037" y="-0.1713" is_steer="true"/>
 
   <gazebo reference="base_link">
     <mu1>0.0</mu1>
     <mu2>0.0</mu2>
   </gazebo>
 
-  <!-- Footprint (Ground projection) -->
+  <!-- Footprint (Ground projection at Y_cad = -392.72 mm, Z_cad = -103.29 mm, X_cad = -134.00 mm) -->
   <link name="base_footprint"/>
   <joint name="base_footprint_joint" type="fixed">
     <parent link="base_footprint"/>
     <child link="base_link"/>
-    <origin xyz="0 0 0.1" rpy="0 0 0"/>
+    <!-- Rocker main axle (P0048) height above ground plane = 302.6 mm -->
+    <origin xyz="0 0 0.3026" rpy="0 0 0"/>
   </joint>
 
 </robot>

@@ -1,20 +1,20 @@
 <?xml version="1.0"?>
 <robot name="virtual_arm" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
-  <!-- Detailed 4-DOF manipulator (yaw + shoulder pitch + elbow pitch + wrist pitch) + 2-finger parallel
-       gripper + eye-in-hand camera.
+  <!-- CAD-derived 4-DOF manipulator (yaw + shoulder pitch + elbow pitch + wrist pitch) + 2-finger
+       parallel gripper + eye-in-hand camera from A0000_2026マイスター_全体.STEP / A0001_2026マイスター_アーム.STEP.
        Preserves the MoveIt URDF swap contract (virtual_joint1..4, virtual_gripper_joint,
-       virtual_arm_base_link..virtual_arm_tcp_link) and synthetic kinematics (R4).
-       Link lengths (z0=0.13 m, l1=0.14 m, l2=0.14 m, l3=0.12 m), masses, inertias, friction and PD
-       gains below are synthetic staging values pending mechanical CAD: [NEEDS VERIFICATION] / ★要確認★. -->
+       virtual_arm_base_link..virtual_arm_tcp_link).
+       Verified CAD link lengths: z0 = 0.1310 m (J1=0.0469 + J2=0.0841), l1 = 0.2860 m,
+       l2 = 0.2805 m, l3 = 0.1172 m. Masses/inertias/PD gains remain simulation estimates. -->
   <!-- Default eye-in-hand camera matches EMEET SmartCam C960 (ASIN: B07M6Y7355):
        1920x1080 @ 30 FPS, 90 deg diagonal FoV (82.15 deg = 1.4338 rad horizontal @ 16:9),
        fixed focus, 1/3" CMOS, f = 2.88 mm, 125 g. Source: emeet.com/products/webcam-c960 -->
   <xacro:arg name="use_gazebo" default="false"/>
   <xacro:arg name="attach_to_chassis" default="false"/>
-  <xacro:arg name="arm_mount_x" default="0.26"/>
+  <xacro:arg name="arm_mount_x" default="0.0419"/>
   <xacro:arg name="arm_mount_y" default="0.0"/>
-  <xacro:arg name="arm_mount_z" default="-0.05"/>
+  <xacro:arg name="arm_mount_z" default="-0.0545"/>
   <xacro:arg name="arm_camera_rate" default="10"/>
   <xacro:arg name="arm_camera_width" default="640"/>
   <xacro:arg name="arm_camera_height" default="360"/>
@@ -54,284 +54,166 @@
     </xacro:if>
   </xacro:unless>
 
-  <!-- 1. Flanged pedestal base (height = 0.05 m to J1) -->
+  <!-- 1. Yaw base assembly (A0005, height = 0.0469 m to J1) -->
   <link name="virtual_arm_base_link">
-    <visual>
-      <origin xyz="0 0 0.008"/>
-      <geometry><cylinder radius="0.085" length="0.016"/></geometry>
+    <visual name="arm_base_mesh">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://umeonigiri_description/meshes/arm_base.stl"/>
+      </geometry>
       <material name="anodized_dark"/>
     </visual>
-    <visual>
-      <origin xyz="0 0 0.028"/>
-      <geometry><cylinder radius="0.062" length="0.028"/></geometry>
-      <material name="machined_silver"/>
-    </visual>
-    <visual>
-      <origin xyz="0 0 0.045"/>
-      <geometry><cylinder radius="0.050" length="0.010"/></geometry>
-      <material name="servo_cobalt"/>
-    </visual>
-    <!-- Corner mounting bolts -->
-    <visual><origin xyz="0.064 0.0 0.018"/><geometry><cylinder radius="0.006" length="0.006"/></geometry><material name="machined_silver"/></visual>
-    <visual><origin xyz="-0.064 0.0 0.018"/><geometry><cylinder radius="0.006" length="0.006"/></geometry><material name="machined_silver"/></visual>
-    <visual><origin xyz="0.0 0.064 0.018"/><geometry><cylinder radius="0.006" length="0.006"/></geometry><material name="machined_silver"/></visual>
-    <visual><origin xyz="0.0 -0.064 0.018"/><geometry><cylinder radius="0.006" length="0.006"/></geometry><material name="machined_silver"/></visual>
     <collision>
-      <origin xyz="0 0 0.025"/>
-      <geometry><cylinder radius="0.075" length="0.05"/></geometry>
+      <origin xyz="0 0 0.0235"/>
+      <geometry><cylinder radius="0.060" length="0.047"/></geometry>
     </collision>
     <inertial>
-      <origin xyz="0 0 0.025"/>
+      <origin xyz="0 0 0.0235"/>
       <mass value="4.0"/>
       <inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.015"/>
     </inertial>
   </link>
 
-  <!-- 2. Shoulder turret (J1: Z-axis yaw) + J2 shoulder pitch servo housing (height = 0.08 m to J2) -->
+  <!-- 2. Shoulder turret (J1: Z-axis yaw) + RDS5160 shoulder pitch servo housing (height = 0.0841 m to J2) -->
   <joint name="virtual_joint1" type="revolute">
     <parent link="virtual_arm_base_link"/>
     <child link="virtual_arm_shoulder_link"/>
-    <origin xyz="0 0 0.05" rpy="0 0 0"/>
+    <origin xyz="0 0 0.0469" rpy="0 0 0"/>
     <axis xyz="0 0 1"/>
     <limit lower="-2.5" upper="2.5" effort="50.0" velocity="3.0"/>
     <dynamics damping="0.25" friction="0.005"/>
   </joint>
   <link name="virtual_arm_shoulder_link">
-    <visual>
-      <origin xyz="0 0 0.020"/>
-      <geometry><cylinder radius="0.044" length="0.040"/></geometry>
-      <material name="anodized_dark"/>
-    </visual>
-    <!-- Dual clevis cheeks holding J2 -->
-    <visual>
-      <origin xyz="0 0.030 0.060"/>
-      <geometry><box size="0.046 0.012 0.052"/></geometry>
+    <visual name="arm_shoulder_mesh">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://umeonigiri_description/meshes/arm_shoulder.stl"/>
+      </geometry>
       <material name="machined_silver"/>
-    </visual>
-    <visual>
-      <origin xyz="0 -0.030 0.060"/>
-      <geometry><box size="0.046 0.012 0.052"/></geometry>
-      <material name="machined_silver"/>
-    </visual>
-    <!-- J2 shoulder servo motor barrel -->
-    <visual>
-      <origin xyz="0 0 0.080" rpy="1.5707963 0 0"/>
-      <geometry><cylinder radius="0.028" length="0.078"/></geometry>
-      <material name="anodized_dark"/>
-    </visual>
-    <visual>
-      <origin xyz="0 0 0.080" rpy="1.5707963 0 0"/>
-      <geometry><cylinder radius="0.020" length="0.084"/></geometry>
-      <material name="servo_cobalt"/>
     </visual>
     <collision>
-      <origin xyz="0 0 0.04"/>
-      <geometry><cylinder radius="0.045" length="0.08"/></geometry>
+      <origin xyz="0 0 0.042"/>
+      <geometry><cylinder radius="0.045" length="0.084"/></geometry>
     </collision>
     <inertial>
-      <origin xyz="0 0 0.04"/>
+      <origin xyz="0 0 0.042"/>
       <mass value="0.6"/>
       <inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.001"/>
     </inertial>
   </link>
 
-  <!-- 3. Upper arm boom (J2: Y-axis shoulder pitch, l1 = 0.14 m provisional) -> J3 elbow servo housing -->
+  <!-- 3. Upper arm CFRP boom (J2: Y-axis shoulder pitch, l1 = 0.2860 m from CAD) -> J3 elbow servo -->
   <joint name="virtual_joint2" type="revolute">
     <parent link="virtual_arm_shoulder_link"/>
     <child link="virtual_arm_upper_link"/>
-    <origin xyz="0 0 0.08" rpy="0 0 0"/>
+    <origin xyz="0 0 0.0841" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
     <limit lower="-1.57" upper="1.85" effort="50.0" velocity="3.0"/>
     <dynamics damping="0.25" friction="0.005"/>
   </joint>
   <link name="virtual_arm_upper_link">
-    <!-- Dual side rails -->
-    <visual>
-      <origin xyz="0 0.018 0.07"/>
-      <geometry><box size="0.030 0.008 0.130"/></geometry>
-      <material name="machined_silver"/>
-    </visual>
-    <visual>
-      <origin xyz="0 -0.018 0.07"/>
-      <geometry><box size="0.030 0.008 0.130"/></geometry>
-      <material name="machined_silver"/>
-    </visual>
-    <!-- Carbon-fiber center tube + rib -->
-    <visual>
-      <origin xyz="0 0 0.07"/>
-      <geometry><cylinder radius="0.013" length="0.115"/></geometry>
+    <visual name="arm_upper_mesh">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://umeonigiri_description/meshes/arm_upper.stl"/>
+      </geometry>
       <material name="carbon_matte"/>
     </visual>
-    <visual>
-      <origin xyz="0 0 0.070"/>
-      <geometry><box size="0.034 0.042 0.012"/></geometry>
-      <material name="anodized_dark"/>
-    </visual>
-    <!-- J3 elbow servo barrel -->
-    <visual>
-      <origin xyz="0 0 0.14" rpy="1.5707963 0 0"/>
-      <geometry><cylinder radius="0.025" length="0.066"/></geometry>
-      <material name="anodized_dark"/>
-    </visual>
-    <visual>
-      <origin xyz="0 0 0.14" rpy="1.5707963 0 0"/>
-      <geometry><cylinder radius="0.017" length="0.072"/></geometry>
-      <material name="servo_cobalt"/>
-    </visual>
     <collision>
-      <origin xyz="0 0 0.07"/>
-      <geometry><box size="0.040 0.044 0.14"/></geometry>
+      <origin xyz="0 0 0.1430"/>
+      <geometry><box size="0.045 0.050 0.286"/></geometry>
     </collision>
     <inertial>
-      <origin xyz="0 0 0.07"/>
+      <origin xyz="0 0 0.1430"/>
       <mass value="0.35"/>
-      <inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.0003"/>
+      <inertia ixx="0.0025" ixy="0" ixz="0" iyy="0.0025" iyz="0" izz="0.0003"/>
     </inertial>
   </link>
 
-  <!-- 4. Forearm boom (J3: Y-axis elbow pitch, l2 = 0.14 m provisional) -> J4 wrist servo housing -->
+  <!-- 4. Forearm CFRP boom (J3: Y-axis elbow pitch, l2 = 0.2805 m from CAD) -> J4 wrist servo -->
   <joint name="virtual_joint3" type="revolute">
     <parent link="virtual_arm_upper_link"/>
     <child link="virtual_arm_forearm_link"/>
-    <origin xyz="0 0 0.14" rpy="0 0 0"/>
+    <origin xyz="0 0 0.2860" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
     <limit lower="-2.60" upper="2.60" effort="40.0" velocity="3.0"/>
     <dynamics damping="0.20" friction="0.004"/>
   </joint>
   <link name="virtual_arm_forearm_link">
-    <!-- Dual side rails -->
-    <visual>
-      <origin xyz="0 0.016 0.07"/>
-      <geometry><box size="0.026 0.007 0.130"/></geometry>
-      <material name="machined_silver"/>
-    </visual>
-    <visual>
-      <origin xyz="0 -0.016 0.07"/>
-      <geometry><box size="0.026 0.007 0.130"/></geometry>
-      <material name="machined_silver"/>
-    </visual>
-    <!-- Carbon-fiber center tube + rib -->
-    <visual>
-      <origin xyz="0 0 0.07"/>
-      <geometry><cylinder radius="0.011" length="0.115"/></geometry>
+    <visual name="arm_forearm_mesh">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://umeonigiri_description/meshes/arm_forearm.stl"/>
+      </geometry>
       <material name="carbon_matte"/>
     </visual>
-    <visual>
-      <origin xyz="0 0 0.070"/>
-      <geometry><box size="0.030 0.038 0.010"/></geometry>
-      <material name="anodized_dark"/>
-    </visual>
-    <!-- J4 wrist servo barrel -->
-    <visual>
-      <origin xyz="0 0 0.14" rpy="1.5707963 0 0"/>
-      <geometry><cylinder radius="0.023" length="0.060"/></geometry>
-      <material name="anodized_dark"/>
-    </visual>
-    <visual>
-      <origin xyz="0 0 0.14" rpy="1.5707963 0 0"/>
-      <geometry><cylinder radius="0.015" length="0.066"/></geometry>
-      <material name="servo_cobalt"/>
-    </visual>
     <collision>
-      <origin xyz="0 0 0.07"/>
-      <geometry><box size="0.036 0.040 0.14"/></geometry>
+      <origin xyz="0 0 0.1402"/>
+      <geometry><box size="0.040 0.045 0.280"/></geometry>
     </collision>
     <inertial>
-      <origin xyz="0 0 0.07"/>
+      <origin xyz="0 0 0.1402"/>
       <mass value="0.30"/>
-      <inertia ixx="0.0008" ixy="0" ixz="0" iyy="0.0008" iyz="0" izz="0.0002"/>
+      <inertia ixx="0.0020" ixy="0" ixz="0" iyy="0.0020" iyz="0" izz="0.0002"/>
     </inertial>
   </link>
 
-  <!-- 5. Wrist actuator (J4: Y-axis wrist pitch) + parallel-gripper linear guide rail -->
+  <!-- 5. Wrist actuator (J4: Y-axis wrist pitch) + geared gripper base (l3 = 0.1172 m to pinch center) -->
   <joint name="virtual_joint4" type="revolute">
     <parent link="virtual_arm_forearm_link"/>
     <child link="virtual_arm_wrist_link"/>
-    <origin xyz="0 0 0.14" rpy="0 0 0"/>
+    <origin xyz="0 0 0.2805" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
     <limit lower="-2.60" upper="2.60" effort="30.0" velocity="3.0"/>
     <dynamics damping="0.14" friction="0.003"/>
   </joint>
   <link name="virtual_arm_wrist_link">
-    <!-- Wrist flange neck -->
-    <visual>
-      <origin xyz="0 0 0.030"/>
-      <geometry><cylinder radius="0.018" length="0.060"/></geometry>
+    <visual name="arm_wrist_mesh">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://umeonigiri_description/meshes/arm_wrist.stl"/>
+      </geometry>
       <material name="anodized_dark"/>
-    </visual>
-    <!-- Parallel gripper actuator housing -->
-    <visual>
-      <origin xyz="0 0 0.068"/>
-      <geometry><box size="0.036 0.114 0.020"/></geometry>
-      <material name="machined_silver"/>
-    </visual>
-    <!-- Dark center guide track -->
-    <visual>
-      <origin xyz="0 0 0.079"/>
-      <geometry><box size="0.016 0.106 0.006"/></geometry>
-      <material name="anodized_dark"/>
-    </visual>
-    <!-- End-stop caps -->
-    <visual>
-      <origin xyz="0 0.056 0.072"/>
-      <geometry><box size="0.038 0.006 0.024"/></geometry>
-      <material name="servo_cobalt"/>
-    </visual>
-    <visual>
-      <origin xyz="0 -0.056 0.072"/>
-      <geometry><box size="0.038 0.006 0.024"/></geometry>
-      <material name="servo_cobalt"/>
     </visual>
     <collision>
-      <origin xyz="0 0 0.045"/>
-      <geometry><box size="0.038 0.105 0.072"/></geometry>
+      <origin xyz="0 0 0.055"/>
+      <geometry><box size="0.055 0.055 0.100"/></geometry>
     </collision>
     <inertial>
-      <origin xyz="0 0 0.045"/>
+      <origin xyz="0 0 0.055"/>
       <mass value="0.22"/>
       <inertia ixx="0.0004" ixy="0" ixz="0" iyy="0.0004" iyz="0" izz="0.0003"/>
     </inertial>
   </link>
 
-  <!-- Grasp TCP reference frame at the center between both finger pads (l3 = 0.12 m provisional). -->
+  <!-- Grasp TCP reference frame at the center between both finger tips (l3 = 0.1172 m from CAD). -->
   <link name="virtual_arm_pinch_center_link"/>
   <joint name="virtual_arm_pinch_center_joint" type="fixed">
     <parent link="virtual_arm_wrist_link"/>
     <child link="virtual_arm_pinch_center_link"/>
-    <origin xyz="0 0 0.12" rpy="0 0 0"/>
+    <origin xyz="0 0 0.1172" rpy="0 0 0"/>
   </joint>
 
-  <!-- 5a. Left parallel finger (preserves virtual_gripper_joint / virtual_arm_tcp_link) -->
+  <!-- 5a. Left gripper finger (preserves virtual_gripper_joint / virtual_arm_tcp_link) -->
   <joint name="virtual_gripper_joint" type="prismatic">
     <parent link="virtual_arm_wrist_link"/>
     <child link="virtual_arm_tcp_link"/>
-    <origin xyz="0 0.011 0.105" rpy="0 0 0"/>
+    <origin xyz="0 0.011 0.1172" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
     <limit lower="0.0" upper="0.04" effort="25.0" velocity="0.08"/>
     <dynamics damping="0.5" friction="0.05"/>
   </joint>
   <link name="virtual_arm_tcp_link">
-    <!-- Slider carriage block -->
-    <visual>
-      <origin xyz="0 0.004 -0.020"/>
-      <geometry><box size="0.024 0.016 0.014"/></geometry>
-      <material name="anodized_dark"/>
-    </visual>
-    <!-- Machined aluminum jaw blade -->
-    <visual>
-      <origin xyz="0 0.003 0.005"/>
-      <geometry><box size="0.022 0.008 0.056"/></geometry>
-      <material name="machined_silver"/>
-    </visual>
-    <!-- Textured dark rubber inner grip pad -->
-    <visual>
-      <origin xyz="0 -0.003 0.014"/>
-      <geometry><box size="0.020 0.005 0.036"/></geometry>
-      <material name="rubber_pad"/>
+    <visual name="arm_finger_left_mesh">
+      <origin xyz="0 -0.011 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://umeonigiri_description/meshes/arm_finger_left.stl"/>
+      </geometry>
+      <material name="servo_cobalt"/>
     </visual>
     <collision>
-      <origin xyz="0 0 0.005"/>
-      <geometry><box size="0.022 0.012 0.058"/></geometry>
+      <origin xyz="0 0 0"/>
+      <geometry><box size="0.014 0.016 0.064"/></geometry>
     </collision>
     <inertial>
       <mass value="0.05"/>
@@ -339,11 +221,11 @@
     </inertial>
   </link>
 
-  <!-- 5b. Symmetric right parallel finger -->
+  <!-- 5b. Symmetric right gripper finger -->
   <joint name="virtual_gripper_right_joint" type="prismatic">
     <parent link="virtual_arm_wrist_link"/>
     <child link="virtual_arm_right_finger_link"/>
-    <origin xyz="0 -0.011 0.105" rpy="0 0 0"/>
+    <origin xyz="0 -0.011 0.1172" rpy="0 0 0"/>
     <axis xyz="0 -1 0"/>
     <limit lower="0.0" upper="0.04" effort="25.0" velocity="0.08"/>
     <xacro:unless value="${is_gz}">
@@ -352,24 +234,16 @@
     <dynamics damping="0.5" friction="0.05"/>
   </joint>
   <link name="virtual_arm_right_finger_link">
-    <visual>
-      <origin xyz="0 -0.004 -0.020"/>
-      <geometry><box size="0.024 0.016 0.014"/></geometry>
-      <material name="anodized_dark"/>
-    </visual>
-    <visual>
-      <origin xyz="0 -0.003 0.005"/>
-      <geometry><box size="0.022 0.008 0.056"/></geometry>
-      <material name="machined_silver"/>
-    </visual>
-    <visual>
-      <origin xyz="0 0.003 0.014"/>
-      <geometry><box size="0.020 0.005 0.036"/></geometry>
-      <material name="rubber_pad"/>
+    <visual name="arm_finger_right_mesh">
+      <origin xyz="0 0.011 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://umeonigiri_description/meshes/arm_finger_right.stl"/>
+      </geometry>
+      <material name="servo_cobalt"/>
     </visual>
     <collision>
-      <origin xyz="0 0 0.005"/>
-      <geometry><box size="0.022 0.012 0.058"/></geometry>
+      <origin xyz="0 0 0"/>
+      <geometry><box size="0.014 0.016 0.064"/></geometry>
     </collision>
     <inertial>
       <mass value="0.05"/>
