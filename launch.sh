@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: ./launch.sh [--gazebo|--sim [grasp_arena|warehouse|maze|empty]]
+# Usage: ./launch.sh [--gazebo|--sim [grasp_arena|warehouse|maze|empty|stairs]]
 # Real mode (default) requires LD-D500 + ESP32. Run ./build.sh first.
 set -eo pipefail
 
@@ -12,9 +12,9 @@ fi
 if [ "$SIM" -eq 1 ]; then
     WORLD="${1:-grasp_arena}"
     case "$WORLD" in
-        grasp_arena|warehouse|maze|empty) ;;
+        grasp_arena|warehouse|maze|empty|stairs) ;;
         *)
-            echo "Usage: $0 --gazebo [grasp_arena|warehouse|maze|empty]"
+            echo "Usage: $0 --gazebo [grasp_arena|warehouse|maze|empty|stairs]"
             exit 1
             ;;
     esac

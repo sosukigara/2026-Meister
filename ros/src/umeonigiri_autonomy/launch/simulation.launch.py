@@ -17,6 +17,7 @@ SPAWN = {
     'warehouse': (0, 0, 0.1),
     'maze': (-4.0, -4.0, 0.1),
     'empty': (0, 0, 0.1),
+    'stairs': (0.0, 0.0, 0.1),
 }
 
 ARM_GZ_JOINTS = (
@@ -150,6 +151,8 @@ def _build_bridges(context):
         '/model/umeonigiri_bot/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
         '/model/umeonigiri_bot/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
     ]
+    for susp in ('rocker_left', 'rocker_right', 'bogie_left', 'bogie_right'):
+        control_args.append(f'/gz/chassis/{susp}/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double')
     for steer in ('steer_fl', 'steer_fr', 'steer_rl', 'steer_rr'):
         control_args.append(f'/gz/chassis/{steer}/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double')
     for wheel in ('wheel_fl', 'wheel_fr', 'wheel_ml', 'wheel_mr', 'wheel_rl', 'wheel_rr'):
@@ -222,7 +225,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument('world', default_value='grasp_arena',
-                              description='World to load: grasp_arena, warehouse, maze, or empty'),
+                              description='World to load: grasp_arena, warehouse, maze, empty, or stairs'),
         DeclareLaunchArgument('gui', default_value='true',
                               description='Gazebo GUI を出すか。false でサーバ単体 (ヘッドレス)'),
         DeclareLaunchArgument('with_arm', default_value='false',

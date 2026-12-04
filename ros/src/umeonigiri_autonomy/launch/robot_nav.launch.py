@@ -29,6 +29,7 @@ SPAWN = {
     'warehouse': (0, 0, 0.5),
     'maze': (-4.0, -4.0, 0.1),
     'empty': (0, 0, 0.1),
+    'stairs': (0.0, 0.0, 0.1),
 }
 
 
@@ -76,7 +77,7 @@ def generate_launch_description():
         ]
 
     declare_world_arg = DeclareLaunchArgument('world', default_value='warehouse',
-                                              description='World to load: warehouse, maze, or empty')
+                                              description='World to load: warehouse, maze, empty, or stairs')
 
 
     robot_state_publisher = Node(

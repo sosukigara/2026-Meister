@@ -1,0 +1,206 @@
+<?xml version="1.0" ?>
+<sdf version="1.8">
+  <world name="stairs">
+    <!-- Rocker-bogie stair-climbing test course for 2026-Meister (R=90mm, wheelbase=607.5mm, track=342.5mm).
+         Robot spawns at (0, 0, 0.1) facing +X toward the main 60mm-riser staircase. -->
+    <physics name="4ms" type="ignored">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin filename="gz-sim-physics-system"
+            name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system"
+            name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system"
+            name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-imu-system"
+            name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-sensors-system"
+            name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <scene>
+      <ambient>0.68 0.70 0.74 1.0</ambient>
+      <background>0.11 0.13 0.17 1.0</background>
+      <shadows>false</shadows>
+    </scene>
+
+    <light type="directional" name="key_light">
+      <cast_shadows>false</cast_shadows>
+      <pose>2.0 -1.5 5.0 0 0 0</pose>
+      <diffuse>0.95 0.96 0.98 1</diffuse>
+      <specular>0.25 0.25 0.28 1</specular>
+      <direction>-0.35 0.25 -0.90</direction>
+    </light>
+
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>30 30</size></plane></geometry>
+          <surface><friction><ode><mu>1.2</mu><mu2>1.2</mu2></ode></friction></surface>
+        </collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>30 30</size></plane></geometry>
+          <material>
+            <ambient>0.24 0.26 0.30 1</ambient>
+            <diffuse>0.30 0.33 0.38 1</diffuse>
+            <specular>0.08 0.08 0.10 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 14m x 10m perimeter walls for LiDAR SLAM localization while testing stairs -->
+    <model name="arena_walls">
+      <static>true</static>
+      <link name="walls">
+        <collision name="north_c"><pose>3.0 5.0 0.45 0 0 0</pose><geometry><box><size>14.2 0.16 0.9</size></box></geometry></collision>
+        <visual name="north_v"><pose>3.0 5.0 0.45 0 0 0</pose><geometry><box><size>14.2 0.16 0.9</size></box></geometry>
+          <material><ambient>0.30 0.34 0.40 1</ambient><diffuse>0.38 0.43 0.50 1</diffuse></material></visual>
+        <collision name="south_c"><pose>3.0 -5.0 0.45 0 0 0</pose><geometry><box><size>14.2 0.16 0.9</size></box></geometry></collision>
+        <visual name="south_v"><pose>3.0 -5.0 0.45 0 0 0</pose><geometry><box><size>14.2 0.16 0.9</size></box></geometry>
+          <material><ambient>0.30 0.34 0.40 1</ambient><diffuse>0.38 0.43 0.50 1</diffuse></material></visual>
+        <collision name="east_c"><pose>10.0 0 0.45 0 0 0</pose><geometry><box><size>0.16 10.2 0.9</size></box></geometry></collision>
+        <visual name="east_v"><pose>10.0 0 0.45 0 0 0</pose><geometry><box><size>0.16 10.2 0.9</size></box></geometry>
+          <material><ambient>0.30 0.34 0.40 1</ambient><diffuse>0.38 0.43 0.50 1</diffuse></material></visual>
+        <collision name="west_c"><pose>-4.0 0 0.45 0 0 0</pose><geometry><box><size>0.16 10.2 0.9</size></box></geometry></collision>
+        <visual name="west_v"><pose>-4.0 0 0.45 0 0 0</pose><geometry><box><size>0.16 10.2 0.9</size></box></geometry>
+          <material><ambient>0.30 0.34 0.40 1</ambient><diffuse>0.38 0.43 0.50 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- Course 1 (Center, y=0): Main 5-step staircase (60mm riser x 320mm tread, 1.6m wide) + landing + 5 steps down -->
+    <model name="main_staircase">
+      <static>true</static>
+      <link name="steps">
+        <!-- Ascending steps: x = 1.50 .. 3.10, z_top = 0.06 .. 0.30 -->
+        <collision name="up1_c"><pose>1.66 0 0.03 0 0 0</pose><geometry><box><size>0.32 1.60 0.06</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="up1_v"><pose>1.66 0 0.03 0 0 0</pose><geometry><box><size>0.32 1.60 0.06</size></box></geometry>
+          <material><ambient>0.36 0.42 0.50 1</ambient><diffuse>0.46 0.52 0.62 1</diffuse></material></visual>
+
+        <collision name="up2_c"><pose>1.98 0 0.06 0 0 0</pose><geometry><box><size>0.32 1.60 0.12</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="up2_v"><pose>1.98 0 0.06 0 0 0</pose><geometry><box><size>0.32 1.60 0.12</size></box></geometry>
+          <material><ambient>0.46 0.50 0.56 1</ambient><diffuse>0.56 0.62 0.70 1</diffuse></material></visual>
+
+        <collision name="up3_c"><pose>2.30 0 0.09 0 0 0</pose><geometry><box><size>0.32 1.60 0.18</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="up3_v"><pose>2.30 0 0.09 0 0 0</pose><geometry><box><size>0.32 1.60 0.18</size></box></geometry>
+          <material><ambient>0.36 0.42 0.50 1</ambient><diffuse>0.46 0.52 0.62 1</diffuse></material></visual>
+
+        <collision name="up4_c"><pose>2.62 0 0.12 0 0 0</pose><geometry><box><size>0.32 1.60 0.24</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="up4_v"><pose>2.62 0 0.12 0 0 0</pose><geometry><box><size>0.32 1.60 0.24</size></box></geometry>
+          <material><ambient>0.46 0.50 0.56 1</ambient><diffuse>0.56 0.62 0.70 1</diffuse></material></visual>
+
+        <collision name="up5_c"><pose>2.94 0 0.15 0 0 0</pose><geometry><box><size>0.32 1.60 0.30</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="up5_v"><pose>2.94 0 0.15 0 0 0</pose><geometry><box><size>0.32 1.60 0.30</size></box></geometry>
+          <material><ambient>0.36 0.42 0.50 1</ambient><diffuse>0.46 0.52 0.62 1</diffuse></material></visual>
+
+        <!-- Top flat landing: x = 3.10 .. 4.50, z_top = 0.30 -->
+        <collision name="landing_c"><pose>3.80 0 0.15 0 0 0</pose><geometry><box><size>1.40 1.60 0.30</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="landing_v"><pose>3.80 0 0.15 0 0 0</pose><geometry><box><size>1.40 1.60 0.30</size></box></geometry>
+          <material><ambient>0.26 0.44 0.56 1</ambient><diffuse>0.32 0.54 0.68 1</diffuse></material></visual>
+
+        <!-- Descending steps: x = 4.50 .. 6.10, z_top = 0.24 .. 0.06 -->
+        <collision name="dn1_c"><pose>4.66 0 0.12 0 0 0</pose><geometry><box><size>0.32 1.60 0.24</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="dn1_v"><pose>4.66 0 0.12 0 0 0</pose><geometry><box><size>0.32 1.60 0.24</size></box></geometry>
+          <material><ambient>0.46 0.50 0.56 1</ambient><diffuse>0.56 0.62 0.70 1</diffuse></material></visual>
+
+        <collision name="dn2_c"><pose>4.98 0 0.09 0 0 0</pose><geometry><box><size>0.32 1.60 0.18</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="dn2_v"><pose>4.98 0 0.09 0 0 0</pose><geometry><box><size>0.32 1.60 0.18</size></box></geometry>
+          <material><ambient>0.36 0.42 0.50 1</ambient><diffuse>0.46 0.52 0.62 1</diffuse></material></visual>
+
+        <collision name="dn3_c"><pose>5.30 0 0.06 0 0 0</pose><geometry><box><size>0.32 1.60 0.12</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="dn3_v"><pose>5.30 0 0.06 0 0 0</pose><geometry><box><size>0.32 1.60 0.12</size></box></geometry>
+          <material><ambient>0.46 0.50 0.56 1</ambient><diffuse>0.56 0.62 0.70 1</diffuse></material></visual>
+
+        <collision name="dn4_c"><pose>5.62 0 0.03 0 0 0</pose><geometry><box><size>0.32 1.60 0.06</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="dn4_v"><pose>5.62 0 0.03 0 0 0</pose><geometry><box><size>0.32 1.60 0.06</size></box></geometry>
+          <material><ambient>0.36 0.42 0.50 1</ambient><diffuse>0.46 0.52 0.62 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- Course 2 (North, y=+2.5): Steeper 4-step challenge stairs (80mm riser x 320mm tread, 1.4m wide) -->
+    <model name="steep_staircase">
+      <static>true</static>
+      <link name="steps">
+        <collision name="s1_c"><pose>1.66 2.5 0.04 0 0 0</pose><geometry><box><size>0.32 1.40 0.08</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="s1_v"><pose>1.66 2.5 0.04 0 0 0</pose><geometry><box><size>0.32 1.40 0.08</size></box></geometry>
+          <material><ambient>0.50 0.36 0.24 1</ambient><diffuse>0.64 0.46 0.30 1</diffuse></material></visual>
+
+        <collision name="s2_c"><pose>1.98 2.5 0.08 0 0 0</pose><geometry><box><size>0.32 1.40 0.16</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="s2_v"><pose>1.98 2.5 0.08 0 0 0</pose><geometry><box><size>0.32 1.40 0.16</size></box></geometry>
+          <material><ambient>0.60 0.44 0.28 1</ambient><diffuse>0.74 0.54 0.34 1</diffuse></material></visual>
+
+        <collision name="s3_c"><pose>2.30 2.5 0.12 0 0 0</pose><geometry><box><size>0.32 1.40 0.24</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="s3_v"><pose>2.30 2.5 0.12 0 0 0</pose><geometry><box><size>0.32 1.40 0.24</size></box></geometry>
+          <material><ambient>0.50 0.36 0.24 1</ambient><diffuse>0.64 0.46 0.30 1</diffuse></material></visual>
+
+        <collision name="s4_c"><pose>2.62 2.5 0.16 0 0 0</pose><geometry><box><size>0.32 1.40 0.32</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="s4_v"><pose>2.62 2.5 0.16 0 0 0</pose><geometry><box><size>0.32 1.40 0.32</size></box></geometry>
+          <material><ambient>0.60 0.44 0.28 1</ambient><diffuse>0.74 0.54 0.34 1</diffuse></material></visual>
+
+        <collision name="top_c"><pose>3.38 2.5 0.16 0 0 0</pose><geometry><box><size>1.20 1.40 0.32</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="top_v"><pose>3.38 2.5 0.16 0 0 0</pose><geometry><box><size>1.20 1.40 0.32</size></box></geometry>
+          <material><ambient>0.42 0.34 0.28 1</ambient><diffuse>0.54 0.44 0.36 1</diffuse></material></visual>
+
+        <collision name="d1_c"><pose>4.14 2.5 0.12 0 0 0</pose><geometry><box><size>0.32 1.40 0.24</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="d1_v"><pose>4.14 2.5 0.12 0 0 0</pose><geometry><box><size>0.32 1.40 0.24</size></box></geometry>
+          <material><ambient>0.50 0.36 0.24 1</ambient><diffuse>0.64 0.46 0.30 1</diffuse></material></visual>
+
+        <collision name="d2_c"><pose>4.46 2.5 0.08 0 0 0</pose><geometry><box><size>0.32 1.40 0.16</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="d2_v"><pose>4.46 2.5 0.08 0 0 0</pose><geometry><box><size>0.32 1.40 0.16</size></box></geometry>
+          <material><ambient>0.60 0.44 0.28 1</ambient><diffuse>0.74 0.54 0.34 1</diffuse></material></visual>
+
+        <collision name="d3_c"><pose>4.78 2.5 0.04 0 0 0</pose><geometry><box><size>0.32 1.40 0.08</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="d3_v"><pose>4.78 2.5 0.04 0 0 0</pose><geometry><box><size>0.32 1.40 0.08</size></box></geometry>
+          <material><ambient>0.50 0.36 0.24 1</ambient><diffuse>0.64 0.46 0.30 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- Course 3 (South, y=-2.5): Asymmetric left/right staggered blocks for differential rocker-bogie testing -->
+    <model name="asymmetric_steps">
+      <static>true</static>
+      <link name="blocks">
+        <collision name="b1_l_c"><pose>1.75 -2.25 0.03 0 0 0</pose><geometry><box><size>0.50 0.50 0.06</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="b1_l_v"><pose>1.75 -2.25 0.03 0 0 0</pose><geometry><box><size>0.50 0.50 0.06</size></box></geometry>
+          <material><ambient>0.24 0.48 0.40 1</ambient><diffuse>0.30 0.60 0.50 1</diffuse></material></visual>
+
+        <collision name="b2_r_c"><pose>2.35 -2.75 0.04 0 0 0</pose><geometry><box><size>0.50 0.50 0.08</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="b2_r_v"><pose>2.35 -2.75 0.04 0 0 0</pose><geometry><box><size>0.50 0.50 0.08</size></box></geometry>
+          <material><ambient>0.30 0.54 0.46 1</ambient><diffuse>0.38 0.68 0.58 1</diffuse></material></visual>
+
+        <collision name="b3_l_c"><pose>2.95 -2.25 0.04 0 0 0</pose><geometry><box><size>0.50 0.50 0.08</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="b3_l_v"><pose>2.95 -2.25 0.04 0 0 0</pose><geometry><box><size>0.50 0.50 0.08</size></box></geometry>
+          <material><ambient>0.24 0.48 0.40 1</ambient><diffuse>0.30 0.60 0.50 1</diffuse></material></visual>
+
+        <collision name="b4_r_c"><pose>3.55 -2.75 0.03 0 0 0</pose><geometry><box><size>0.50 0.50 0.06</size></box></geometry>
+          <surface><friction><ode><mu>1.3</mu><mu2>1.2</mu2></ode></friction></surface></collision>
+        <visual name="b4_r_v"><pose>3.55 -2.75 0.03 0 0 0</pose><geometry><box><size>0.50 0.50 0.06</size></box></geometry>
+          <material><ambient>0.30 0.54 0.46 1</ambient><diffuse>0.38 0.68 0.58 1</diffuse></material></visual>
+      </link>
+    </model>
+  </world>
+</sdf>

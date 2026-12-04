@@ -12,3 +12,6 @@ maze:
 empty:
   sdf: empty.sdf
   world_name: empty
+stairs:
+  sdf: stairs.sdf
+  world_name: stairs

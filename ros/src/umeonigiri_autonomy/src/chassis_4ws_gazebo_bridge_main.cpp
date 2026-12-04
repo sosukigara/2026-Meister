@@ -41,6 +41,22 @@ constexpr double kControlPeriodSec = 0.02;  // 50 Hz
 // Realistic FOC wheel angular acceleration cap (12 rad/s^2 ~= 1.08 m/s^2 linear).
 constexpr double kMaxWheelAccelRadS2 = 12.0;
 
+struct SuspensionSpec {
+  const char* topic_stem;
+  const char* joint_name;
+  double limit_rad;
+};
+
+// Matches chassis.xacro rocker (+/-30 deg) and bogie (+/-35 deg) joint limits.
+constexpr std::array<SuspensionSpec, 4> kSuspensionJoints = {{
+    {"rocker_left",  "rocker_left_joint",  0.5236},
+    {"rocker_right", "rocker_right_joint", 0.5236},
+    {"bogie_left",   "bogie_left_joint",   0.6109},
+    {"bogie_right",  "bogie_right_joint",  0.6109},
+}};
+// Slew-rate limit avoids impulsive ground-reaction spikes during stair articulation.
+constexpr double kMaxSuspSpeedRadS = 1.5;
+
 }  // namespace
 
 class Chassis4wsGazeboBridge : public rclcpp::Node {
@@ -60,6 +76,10 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
       }
       last_steer_cmd_[i] = 0.0;
       actual_steer_[i] = 0.0;
+    }
+    for (size_t i = 0; i < kSuspensionJoints.size(); ++i) {
+      susp_pubs_[i] = create_publisher<std_msgs::msg::Float64>(
+          std::string("/gz/chassis/") + kSuspensionJoints[i].topic_stem + "/cmd_pos", cmd_qos);
     }
 
     if (publish_joint_states_) {
@@ -81,6 +101,12 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
           OnGzJointStates(*msg);
         });
 
+    susp_cmd_sub_ = create_subscription<sensor_msgs::msg::JointState>(
+        "/chassis/suspension_cmd", 10,
+        [this](const sensor_msgs::msg::JointState::SharedPtr msg) {
+          OnSuspensionCmd(*msg);
+        });
+
     timer_ = create_wall_timer(
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::duration<double>(kControlPeriodSec)),
@@ -92,6 +118,21 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
   }
 
  private:
+  void OnSuspensionCmd(const sensor_msgs::msg::JointState& msg) {
+    const size_t n = std::min(msg.name.size(), msg.position.size());
+    for (size_t k = 0; k < n; ++k) {
+      const double pos = msg.position[k];
+      if (!std::isfinite(pos)) continue;
+      for (size_t i = 0; i < kSuspensionJoints.size(); ++i) {
+        if (msg.name[k] == kSuspensionJoints[i].joint_name ||
+            msg.name[k] == kSuspensionJoints[i].topic_stem) {
+          target_susp_[i] = std::clamp(pos, -kSuspensionJoints[i].limit_rad,
+                                       kSuspensionJoints[i].limit_rad);
+        }
+      }
+    }
+  }
+
   void OnGzJointStates(const sensor_msgs::msg::JointState& msg) {
     const size_t n = std::min(msg.name.size(), msg.position.size());
     for (size_t k = 0; k < n; ++k) {
@@ -183,6 +224,15 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
         steer_pubs_[i]->publish(s_msg);
       }
     }
+
+    const double max_ds = kMaxSuspSpeedRadS * kControlPeriodSec;
+    for (size_t i = 0; i < kSuspensionJoints.size(); ++i) {
+      const double ds = std::clamp(target_susp_[i] - last_susp_cmd_[i], -max_ds, max_ds);
+      last_susp_cmd_[i] += ds;
+      std_msgs::msg::Float64 susp_msg;
+      susp_msg.data = last_susp_cmd_[i];
+      susp_pubs_[i]->publish(susp_msg);
+    }
   }
 
   double max_wheel_speed_mps_{0.396};
@@ -195,12 +245,16 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
   std::array<double, 6> last_steer_cmd_{};
   std::array<double, 6> last_wheel_w_{};
   std::array<double, 6> actual_steer_{};
+  std::array<double, 4> target_susp_{};
+  std::array<double, 4> last_susp_cmd_{};
 
   std::array<rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr, 6> wheel_pubs_;
   std::array<rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr, 6> steer_pubs_;
+  std::array<rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr, 4> susp_pubs_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr js_pub_;
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_sub_;
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr gz_js_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr susp_cmd_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
 

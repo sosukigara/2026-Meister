@@ -26,6 +26,7 @@ WORLDS = {
     'warehouse': {'sdf': 'warehouse.sdf', 'world_name': 'warehouse', 'spawn': (0, 0, 0.5)},
     'maze': {'sdf': 'maze.sdf', 'world_name': 'my_custom_world', 'spawn': (-4.0, -4.0, 0.1)},
     'empty': {'sdf': 'empty.sdf', 'world_name': 'empty', 'spawn': (0, 0, 0.1)},
+    'stairs': {'sdf': 'stairs.sdf', 'world_name': 'stairs', 'spawn': (0.0, 0.0, 0.1)},
 }
 
 
