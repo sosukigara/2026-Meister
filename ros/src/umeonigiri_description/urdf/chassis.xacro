@@ -145,13 +145,23 @@
       <material name="frame_silver"/>
     </visual>
 
-    <!-- Overall wheel-to-wheel collision box (787.5 x 447.1 x 302.6 mm) touching ground at z = -0.3026 m -->
-    <collision name="chassis_envelope">
+    <!-- Unnamed single collision so sdformat applies <gazebo reference="base_link"> mu1=0/mu2=0
+         (named/multi collisions drop mu1 in sdformat 14, causing VelocityControl drag & wheelie). -->
+    <collision>
       <origin xyz="0 0 -0.1513" rpy="0 0 0"/>
       <geometry><box size="0.7875 0.4471 0.3026"/></geometry>
     </collision>
-    <!-- Physical containment walls for rear-top onboard collection bin (P0058_3dp_pla_ゴミ箱_2)
-         CAD bounds in base_footprint: x=[-0.2112,-0.0912], y=[-0.107,0.107], z=[0.3427,0.4210] -->
+    <inertial>
+      <mass value="6.0"/>
+      <origin xyz="-0.04 0 -0.03" rpy="0 0 0"/>
+      <inertia ixx="0.14" ixy="0" ixz="0" iyy="0.32" iyz="0" izz="0.38"/>
+    </inertial>
+  </link>
+
+  <!-- Physical containment walls for rear-top onboard collection bin (P0058_3dp_pla_ゴミ箱_2).
+       Separate fixed link so bin walls retain default friction while base_link skids frictionlessly.
+       CAD bounds in base_footprint: x=[-0.2112,-0.0912], y=[-0.107,0.107], z=[0.3427,0.4210] -->
+  <link name="trash_bin_link">
     <collision name="bin_floor_col">
       <origin xyz="-0.1512 0.0 0.0441"/>
       <geometry><box size="0.120 0.214 0.008"/></geometry>
@@ -172,12 +182,12 @@
       <origin xyz="-0.1512 -0.104 0.0793"/>
       <geometry><box size="0.120 0.006 0.0783"/></geometry>
     </collision>
-    <inertial>
-      <mass value="6.0"/>
-      <origin xyz="-0.04 0 -0.03" rpy="0 0 0"/>
-      <inertia ixx="0.14" ixy="0" ixz="0" iyy="0.32" iyz="0" izz="0.38"/>
-    </inertial>
   </link>
+  <joint name="trash_bin_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="trash_bin_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
 
   <!-- Left & Right articulated rocker-bogie + 4WS + 6WD assemblies -->
   <xacro:rocker_bogie_side side="left"  side_short="l" y_sign="1"/>
