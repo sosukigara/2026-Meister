@@ -33,7 +33,7 @@ struct CameraIntrinsics
 
 struct EyeInHandMount
 {
-  Vec3 xyz_wrist = {-0.045, 0.0, 0.030};
+  Vec3 xyz_wrist = {-0.062, 0.0, 0.030};
   Vec3 rpy_wrist = {0.0, -kPi * 0.5, 0.0};
 };
 
@@ -316,9 +316,13 @@ inline double compute_safe_grasp_z_from_top(
   double z_top_m,
   double wrist_clearance_m = 0.036,
   double min_grasp_z = 0.026,
-  double max_grasp_z = 0.068) noexcept
+  double max_grasp_z = 0.068,
+  double floor_z_m = 0.0) noexcept
 {
-  const double desired = std::max(0.5 * z_top_m, z_top_m - wrist_clearance_m);
+  // Compute midpoint relative to floor_z_m so elevated mobile arm bases (floor_z_m < 0)
+  // compute the true physical object center instead of halving a negative coordinate.
+  const double midpoint_z = floor_z_m + 0.5 * (z_top_m - floor_z_m);
+  const double desired = std::max(midpoint_z, z_top_m - wrist_clearance_m);
   return std::clamp(desired, min_grasp_z, max_grasp_z);
 }
 
