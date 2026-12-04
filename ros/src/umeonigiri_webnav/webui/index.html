@@ -173,6 +173,11 @@
           <span>経路</span>
           <span class="tab-badge" id="tour-count">0</span>
         </button>
+        <button id="tab-teleop" class="tab-btn" type="button" role="tab"
+                aria-selected="false" aria-controls="pane-teleop" data-tab="teleop">
+          <span class="pip" id="teleop-tab-dot" data-tone="idle" aria-hidden="true"></span>
+          <span>手動</span>
+        </button>
         <button id="tab-arm" class="tab-btn" type="button" role="tab"
                 aria-selected="false" aria-controls="pane-arm" data-tab="arm">
           <span class="pip" id="arm-tab-dot" data-tone="idle" aria-hidden="true"></span>
@@ -213,6 +218,94 @@
           <p class="empty-note" id="waypoint-empty">
             地図をクリックして目的地を追加するか、上部の「全面探索」で床全体を巡回できます。
           </p>
+        </div>
+      </div>
+
+      <!-- Tab Pane: Manual Teleop & Rocker-Bogie Control -->
+      <div id="pane-teleop" class="tab-pane" role="tabpanel" aria-labelledby="tab-teleop" hidden>
+        <div class="sub-bar">
+          <span class="status-text" id="teleop-badge" data-tone="idle">待機</span>
+          <span class="teleop-readout" id="teleop-cmd-readout">vx +0.00 / wz +0.00</span>
+          <div class="sub-tools">
+            <label class="cmd-auto-label" title="WASD / 矢印キーで直接操縦（Space で停止）">
+              <input id="teleop-kb-enable" type="checkbox">
+              <span>WASD</span>
+            </label>
+          </div>
+        </div>
+        <div class="teleop-scroll">
+          <section class="teleop-section" aria-label="手動走行パッド">
+            <div class="teleop-pad" id="teleop-pad" role="group" aria-label="方向操作">
+              <button type="button" class="pad-btn" data-dir="fl" title="左前進">↖</button>
+              <button type="button" class="pad-btn pad-main" data-dir="f" title="前進 (W / ↑)">▲</button>
+              <button type="button" class="pad-btn" data-dir="fr" title="右前進">↗</button>
+              <button type="button" class="pad-btn pad-main" data-dir="l" title="左旋回 (A / ←)">◀</button>
+              <button type="button" class="pad-btn pad-stop" id="btn-teleop-stop" title="停止 (Space)">停止</button>
+              <button type="button" class="pad-btn pad-main" data-dir="r" title="右旋回 (D / →)">▶</button>
+              <button type="button" class="pad-btn" data-dir="bl" title="左後退">↙</button>
+              <button type="button" class="pad-btn pad-main" data-dir="b" title="後退 (S / ↓)">▼</button>
+              <button type="button" class="pad-btn" data-dir="br" title="右後退">↘</button>
+            </div>
+            <div class="teleop-sliders">
+              <label class="teleop-slider-row">
+                <span class="teleop-slider-head"><span>並進速度</span><b id="teleop-lin-val">0.20 m/s</b></span>
+                <input id="teleop-lin-range" type="range" min="0.05" max="0.396" step="0.01" value="0.20">
+              </label>
+              <label class="teleop-slider-row">
+                <span class="teleop-slider-head"><span>旋回速度</span><b id="teleop-ang-val">0.60 rad/s</b></span>
+                <input id="teleop-ang-range" type="range" min="0.15" max="1.50" step="0.05" value="0.60">
+              </label>
+            </div>
+          </section>
+
+          <section class="teleop-section" aria-label="ロッカー・ボギー角度調整">
+            <div class="teleop-sec-head">
+              <span class="teleop-sec-title">ロッカー・ボギー角度</span>
+              <button id="btn-susp-reset" class="btn btn-ghost btn-xs" type="button">0° リセット</button>
+            </div>
+            <div class="segmented teleop-mode-seg" role="group" aria-label="連動モード">
+              <button id="btn-susp-sync" class="seg-btn is-active" type="button" aria-pressed="true">左右連動</button>
+              <button id="btn-susp-diff" class="seg-btn" type="button" aria-pressed="false">差動</button>
+              <button id="btn-susp-indep" class="seg-btn" type="button" aria-pressed="false">個別</button>
+            </div>
+            <div class="cmd-presets" id="susp-presets" role="group" aria-label="階段姿勢プリセット">
+              <button type="button" class="cmd-chip" data-preset="flat">平坦 0°</button>
+              <button type="button" class="cmd-chip" data-preset="lift">前輪上げ</button>
+              <button type="button" class="cmd-chip" data-preset="climb">登段</button>
+              <button type="button" class="cmd-chip" data-preset="descend">下段</button>
+              <button type="button" class="cmd-chip" data-preset="diff">左右差動</button>
+            </div>
+            <div class="teleop-sliders">
+              <label class="teleop-slider-row">
+                <span class="teleop-slider-head">
+                  <span>ロッカー左 (±30°)</span>
+                  <span><b id="susp-rl-val">0.0°</b> <small class="susp-actual" id="susp-rl-act">実測 —</small></span>
+                </span>
+                <input id="susp-rl" type="range" min="-30" max="30" step="1" value="0">
+              </label>
+              <label class="teleop-slider-row">
+                <span class="teleop-slider-head">
+                  <span>ロッカー右 (±30°)</span>
+                  <span><b id="susp-rr-val">0.0°</b> <small class="susp-actual" id="susp-rr-act">実測 —</small></span>
+                </span>
+                <input id="susp-rr" type="range" min="-30" max="30" step="1" value="0">
+              </label>
+              <label class="teleop-slider-row">
+                <span class="teleop-slider-head">
+                  <span>ボギー左 (±35°)</span>
+                  <span><b id="susp-bl-val">0.0°</b> <small class="susp-actual" id="susp-bl-act">実測 —</small></span>
+                </span>
+                <input id="susp-bl" type="range" min="-35" max="35" step="1" value="0">
+              </label>
+              <label class="teleop-slider-row">
+                <span class="teleop-slider-head">
+                  <span>ボギー右 (±35°)</span>
+                  <span><b id="susp-br-val">0.0°</b> <small class="susp-actual" id="susp-br-act">実測 —</small></span>
+                </span>
+                <input id="susp-br" type="range" min="-35" max="35" step="1" value="0">
+              </label>
+            </div>
+          </section>
         </div>
       </div>
 
@@ -360,7 +453,7 @@
       <span class="sb-v" data-value>—</span>
       <span class="sb-n" data-note>待機</span>
     </span>
-    <span class="sb-hint">Enter 走行 · Esc 停止 · 1-4 パネル · ? 一覧</span>
+    <span class="sb-hint">Enter 走行 · Esc 停止 · 1-5 パネル · ? 一覧</span>
   </div>
 </footer>
 
@@ -471,7 +564,8 @@
       <div><dt><kbd>Enter</kbd></dt><dd>走行開始 / 再開</dd></div>
       <div><dt><kbd>S</kbd></dt><dd>全面探索を開始</dd></div>
       <div><dt><kbd>Esc</kbd></dt><dd>走行を停止</dd></div>
-      <div><dt><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> / <kbd>4</kbd></dt><dd>経路 / アーム / 指令 / ログ タブ切替</dd></div>
+      <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>経路 / 手動 / アーム / 指令 / ログ タブ切替</dd></div>
+      <div><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 矢印</dt><dd>手動走行（手動タブの WASD 有効時）</dd></div>
       <div><dt><kbd>V</kbd></dt><dd>カメラ配信 ON / OFF</dd></div>
       <div><dt><kbd>R</kbd></dt><dd>ROSBAG 録画 開始 / 停止</dd></div>
       <div><dt><kbd>P</kbd></dt><dd>ROS パラメータ編集</dd></div>

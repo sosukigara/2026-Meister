@@ -131,6 +131,20 @@ struct CommandSink {
   virtual void Cancel() = 0;
 };
 
+struct TeleopSink {
+  virtual ~TeleopSink() = default;
+
+  virtual nlohmann::json Status() const = 0;
+  // Sets manual velocity command (vx [m/s], wz [rad/s]); watchdog stops drive on lapse.
+  virtual std::string SetVelocity(double vx, double wz) = 0;
+  virtual void StopDrive() = 0;
+  // Sets rocker/bogie target angles [rad] and coupling mode (sync|differential|independent).
+  virtual std::string SetSuspension(double rocker_left, double rocker_right,
+                                    double bogie_left, double bogie_right,
+                                    const std::string& mode) = 0;
+  virtual void ResetSuspension() = 0;
+};
+
 }  // namespace umeonigiri_webnav
 
 #endif  // UMEONIGIRI_WEBNAV_PORTS_HPP_

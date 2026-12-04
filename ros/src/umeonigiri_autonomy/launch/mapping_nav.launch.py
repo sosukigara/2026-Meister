@@ -80,7 +80,7 @@ def generate_launch_description():
 
     declare_world_arg = DeclareLaunchArgument(
         'world', default_value='grasp_arena',
-        description='World to load: grasp_arena, warehouse, maze, empty')
+        description='World to load: grasp_arena, warehouse, maze, empty, stairs')
     declare_gui_arg = DeclareLaunchArgument('gui', default_value='true',
                                             description='Gazebo GUI を出すか (false=ヘッドレス)')
     declare_profile_arg = DeclareLaunchArgument(

@@ -21,6 +21,7 @@ import { BUSY_STATES, createNavStatus, stateLabel, stateTone } from './js/nav_st
 import { createParamPanel } from './js/param_panel.js';
 import { createRosbagControl } from './js/rosbag_control.js';
 import { createShortcuts } from './js/shortcuts.js';
+import { createTeleopPanel } from './js/teleop_panel.js';
 import { createVisionPanel } from './js/vision_panel.js';
 import { createWaypointPanel } from './js/waypoints.js';
 import { clock, degrees, meters, position } from './js/format.js';
@@ -34,12 +35,14 @@ const dock = createDock({
   camCollapseBtn: el('btn-cam-collapse'),
   tabButtons: {
     route: el('tab-route'),
+    teleop: el('tab-teleop'),
     arm: el('tab-arm'),
     cmd: el('tab-cmd'),
     log: el('tab-log'),
   },
   tabPanes: {
     route: el('pane-route'),
+    teleop: el('pane-teleop'),
     arm: el('pane-arm'),
     cmd: el('pane-cmd'),
     log: el('pane-log'),
@@ -76,6 +79,7 @@ const log = {
 const signals = createSignalStrip();
 let busy = false;
 let cmdBusy = false;
+let teleopBusy = false;
 let navReady = false;
 let tourSubmitted = false;
 let coverageBusy = false;
@@ -408,7 +412,7 @@ function refreshActions() {
         ? `通過済みを飛ばして地点 ${resumeIndex + 1}（残り ${count - resumeIndex} 地点）から再開`
         : '登録したルートへ出発 (Enter)';
 
-  el('btn-cancel').disabled = !busy && !cmdBusy;
+  el('btn-cancel').disabled = !busy && !cmdBusy && !teleopBusy;
   el('btn-undo').disabled = count === 0 || busy;
   el('btn-clear').disabled = count === 0 || busy;
   el('btn-reverse').disabled = count < 2 || busy;
@@ -625,8 +629,9 @@ async function startCoverage() {
 }
 
 async function cancelTour() {
-  if (!busy && !cmdBusy) return;
+  if (!busy && !cmdBusy && !teleopBusy) return;
   try {
+    await teleopPanel.stopDrive();
     await postJson('/api/cancel');
     log.warn('停止を要求しました');
   } catch (error) {
@@ -746,6 +751,7 @@ createShortcuts({
     toggleRosbag: () => rosbag.toggle(),
     openParams: () => params.open(),
     tabRoute: () => dock.setTab('route'),
+    tabTeleop: () => dock.setTab('teleop'),
     tabArm: () => dock.setTab('arm'),
     tabCmd: () => {
       dock.setTab('cmd');
@@ -758,6 +764,8 @@ createShortcuts({
   },
   sendButton: el('btn-send'),
   cancelButton: el('btn-cancel'),
+  isTeleopKeyBlocked: (key) =>
+    teleopPanel.isKeyboardDriveActive() && (key === 'w' || key === 'a' || key === 's' || key === 'd'),
 });
 
 const arm = createArmPanel({
@@ -825,6 +833,57 @@ const cmdPanel = createCommandPanel({
   },
 });
 
+const teleopPanel = createTeleopPanel({
+  badgeEl: el('teleop-badge'),
+  cmdReadoutEl: el('teleop-cmd-readout'),
+  padEl: el('teleop-pad'),
+  stopBtn: el('btn-teleop-stop'),
+  kbToggleEl: el('teleop-kb-enable'),
+  linRangeEl: el('teleop-lin-range'),
+  linValEl: el('teleop-lin-val'),
+  angRangeEl: el('teleop-ang-range'),
+  angValEl: el('teleop-ang-val'),
+  modeButtons: {
+    sync: el('btn-susp-sync'),
+    differential: el('btn-susp-diff'),
+    independent: el('btn-susp-indep'),
+  },
+  sliders: {
+    rl: el('susp-rl'),
+    rr: el('susp-rr'),
+    bl: el('susp-bl'),
+    br: el('susp-br'),
+  },
+  targetLabels: {
+    rl: el('susp-rl-val'),
+    rr: el('susp-rr-val'),
+    bl: el('susp-bl-val'),
+    br: el('susp-br-val'),
+  },
+  actualLabels: {
+    rl: el('susp-rl-act'),
+    rr: el('susp-rr-act'),
+    bl: el('susp-bl-act'),
+    br: el('susp-br-act'),
+  },
+  presetsEl: el('susp-presets'),
+  resetSuspBtn: el('btn-susp-reset'),
+  onNotice: (message, kind) => {
+    if (kind === 'error') log.error(message);
+    else if (kind === 'warn') log.warn(message);
+    else if (kind === 'ok') log.ok(message);
+    else log.info(message);
+  },
+  onState: ({ active }) => {
+    const dot = el('teleop-tab-dot');
+    if (dot) dot.dataset.tone = active ? 'active' : 'idle';
+    if (active !== teleopBusy) {
+      teleopBusy = active;
+      refreshActions();
+    }
+  },
+});
+
 function refreshAll(forceMap = false) {
   loadMap(forceMap);
   pollPose();
@@ -833,6 +892,7 @@ function refreshAll(forceMap = false) {
   mode.poll();
   arm.poll();
   cmdPanel.poll();
+  teleopPanel.poll();
   rosbag.poll();
 }
 
@@ -878,6 +938,9 @@ setInterval(() => {
     scheduleCmdPoll();
   }, delay);
 })();
+setInterval(() => {
+  if (!document.hidden) teleopPanel.poll();
+}, 400);
 setInterval(() => {
   if (!document.hidden) rosbag.poll();
 }, 2500);
