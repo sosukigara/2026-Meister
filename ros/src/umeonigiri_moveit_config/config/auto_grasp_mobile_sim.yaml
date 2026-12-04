@@ -45,7 +45,7 @@ auto_grasp_node:
     image_height: 360
     camera_rate_hz: 10
     horizontal_fov_rad: 1.4338
-    camera_wrist_xyz: [-0.045, 0.0, 0.030]
+    camera_wrist_xyz: [-0.062, 0.0, 0.030]
     camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
 
     # Floor sits at z = -0.2481 m in virtual_arm_base_link (mounted 0.2481 m above ground in CAD).
@@ -77,7 +77,7 @@ auto_grasp_node:
       - "*"
     min_confidence: 0.35
     max_box_width_ratio: 0.55
-    self_mask_bottom_ratio: 0.22
+    self_mask_bottom_ratio: 0.30
     confirm_frames: 2
     max_pixel_jump: 75.0
     cooldown_sec: 0.08

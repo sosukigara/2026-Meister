@@ -54,7 +54,7 @@ auto_grasp_node:
     image_height: 1080
     camera_rate_hz: 30
     horizontal_fov_rad: 1.4338
-    camera_wrist_xyz: [-0.045, 0.0, 0.030]
+    camera_wrist_xyz: [-0.062, 0.0, 0.030]
     camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
 
     # TODO(calibrate): Floor/table grasp plane & clearance [m] in arm base frame.
@@ -89,7 +89,7 @@ auto_grasp_node:
       - "*"
     min_confidence: 0.40
     max_box_width_ratio: 0.55
-    self_mask_bottom_ratio: 0.22
+    self_mask_bottom_ratio: 0.30
     confirm_frames: 5
     max_pixel_jump: 30.0
     cooldown_sec: 4.0

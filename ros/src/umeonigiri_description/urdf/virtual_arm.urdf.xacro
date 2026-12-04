@@ -294,7 +294,8 @@
   <joint name="virtual_arm_camera_joint" type="fixed">
     <parent link="virtual_arm_wrist_link"/>
     <child link="virtual_arm_camera_link"/>
-    <origin xyz="-0.045 0.0 0.030" rpy="0 -1.57079632679 0"/>
+    <!-- Cleared 12 mm outside CAD arm_wrist.stl (x_min = -0.0499 m) so wrist does not occlude FOV center. -->
+    <origin xyz="-0.062 0.0 0.030" rpy="0 -1.57079632679 0"/>
   </joint>
 
   <link name="virtual_arm_camera_optical_frame"/>
