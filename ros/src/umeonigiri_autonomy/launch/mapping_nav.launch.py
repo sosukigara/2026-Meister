@@ -59,7 +59,7 @@ def _arm_or_vision_nodes(context):
                 {
                     'detector_mode': 'vision',
                     'image_topic': '/arm_camera/image_raw',
-                    'self_mask_bottom_ratio': 0.22,
+                    'self_mask_bottom_ratio': 0.30,
                     'use_sim_time': True,
                 }
             ],

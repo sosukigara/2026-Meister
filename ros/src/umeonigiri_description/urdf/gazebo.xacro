@@ -1,16 +1,31 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
-  <!-- Gazebo Plugins (Gazebo Harmonic / GZ Sim) -->
-  <gazebo>
-    <!-- Movement control -->
-    <plugin
-      filename="gz-sim-velocity-control-system"
-      name="gz::sim::systems::VelocityControl">
-      <topic>/model/umeonigiri_bot/cmd_vel</topic>
-    </plugin>
+  <!-- Realistic 100 Hz BMI270-class IMU on base_link (matches real m5stack_imu /imu/data). -->
+  <gazebo reference="base_link">
+    <sensor name="imu_sensor" type="imu">
+      <topic>/imu/data</topic>
+      <update_rate>100</update_rate>
+      <always_on>1</always_on>
+      <gz_frame_id>base_link</gz_frame_id>
+      <imu>
+        <angular_velocity>
+          <x><noise type="gaussian"><mean>0.0</mean><stddev>0.002</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0.0</mean><stddev>0.002</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0.0</mean><stddev>0.002</stddev></noise></z>
+        </angular_velocity>
+        <linear_acceleration>
+          <x><noise type="gaussian"><mean>0.0</mean><stddev>0.02</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0.0</mean><stddev>0.02</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0.0</mean><stddev>0.02</stddev></noise></z>
+        </linear_acceleration>
+      </imu>
+    </sensor>
+  </gazebo>
 
-    <!-- Odometry and TF publishing -->
+  <!-- Gazebo Harmonic Plugins: true 6WD wheel propulsion + 4WS steering + rocker-bogie -->
+  <gazebo>
+    <!-- Odometry and TF publishing (from simulated 6W physics) -->
     <plugin
       filename="gz-sim-odometry-publisher-system"
       name="gz::sim::systems::OdometryPublisher">
@@ -42,7 +57,7 @@
       <joint_name>wheel_rr_joint</joint_name>
     </plugin>
 
-    <!-- Implicit velocity-command servos hold rocker-bogie and 4WS joints without 8ms force-PD jitter or gravity sag. -->
+    <!-- 4x Rocker-Bogie DS 150kg servos (implicit velocity-command position servos) -->
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
       <joint_name>rocker_left_joint</joint_name><topic>/gz/chassis/rocker_left/cmd_pos</topic>
       <use_velocity_commands>true</use_velocity_commands><p_gain>20.0</p_gain><cmd_max>2.0</cmd_max><cmd_min>-2.0</cmd_min><initial_position>0.0</initial_position>
@@ -59,21 +74,43 @@
       <joint_name>bogie_right_joint</joint_name><topic>/gz/chassis/bogie_right/cmd_pos</topic>
       <use_velocity_commands>true</use_velocity_commands><p_gain>20.0</p_gain><cmd_max>2.5</cmd_max><cmd_min>-2.5</cmd_min><initial_position>0.0</initial_position>
     </plugin>
+
+    <!-- 4x 4WS Steering servos (STS3225 12V, +/-90 deg, fast velocity-command tracking) -->
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
       <joint_name>steer_fl_joint</joint_name><topic>/gz/chassis/steer_fl/cmd_pos</topic>
-      <use_velocity_commands>true</use_velocity_commands><p_gain>20.0</p_gain><cmd_max>4.0</cmd_max><cmd_min>-4.0</cmd_min><initial_position>0.0</initial_position>
+      <use_velocity_commands>true</use_velocity_commands><p_gain>24.0</p_gain><cmd_max>5.0</cmd_max><cmd_min>-5.0</cmd_min><initial_position>0.0</initial_position>
     </plugin>
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
       <joint_name>steer_fr_joint</joint_name><topic>/gz/chassis/steer_fr/cmd_pos</topic>
-      <use_velocity_commands>true</use_velocity_commands><p_gain>20.0</p_gain><cmd_max>4.0</cmd_max><cmd_min>-4.0</cmd_min><initial_position>0.0</initial_position>
+      <use_velocity_commands>true</use_velocity_commands><p_gain>24.0</p_gain><cmd_max>5.0</cmd_max><cmd_min>-5.0</cmd_min><initial_position>0.0</initial_position>
     </plugin>
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
       <joint_name>steer_rl_joint</joint_name><topic>/gz/chassis/steer_rl/cmd_pos</topic>
-      <use_velocity_commands>true</use_velocity_commands><p_gain>20.0</p_gain><cmd_max>4.0</cmd_max><cmd_min>-4.0</cmd_min><initial_position>0.0</initial_position>
+      <use_velocity_commands>true</use_velocity_commands><p_gain>24.0</p_gain><cmd_max>5.0</cmd_max><cmd_min>-5.0</cmd_min><initial_position>0.0</initial_position>
     </plugin>
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
       <joint_name>steer_rr_joint</joint_name><topic>/gz/chassis/steer_rr/cmd_pos</topic>
-      <use_velocity_commands>true</use_velocity_commands><p_gain>20.0</p_gain><cmd_max>4.0</cmd_max><cmd_min>-4.0</cmd_min><initial_position>0.0</initial_position>
+      <use_velocity_commands>true</use_velocity_commands><p_gain>24.0</p_gain><cmd_max>5.0</cmd_max><cmd_min>-5.0</cmd_min><initial_position>0.0</initial_position>
+    </plugin>
+
+    <!-- 6x FOC wheel drive velocity controllers (LA8308 90KV + 1:20 gear, R = 0.090 m) -->
+    <plugin filename="gz-sim-joint-controller-system" name="gz::sim::systems::JointController">
+      <joint_name>wheel_fl_joint</joint_name><topic>/gz/chassis/wheel_fl/cmd_vel</topic><initial_velocity>0.0</initial_velocity>
+    </plugin>
+    <plugin filename="gz-sim-joint-controller-system" name="gz::sim::systems::JointController">
+      <joint_name>wheel_fr_joint</joint_name><topic>/gz/chassis/wheel_fr/cmd_vel</topic><initial_velocity>0.0</initial_velocity>
+    </plugin>
+    <plugin filename="gz-sim-joint-controller-system" name="gz::sim::systems::JointController">
+      <joint_name>wheel_ml_joint</joint_name><topic>/gz/chassis/wheel_ml/cmd_vel</topic><initial_velocity>0.0</initial_velocity>
+    </plugin>
+    <plugin filename="gz-sim-joint-controller-system" name="gz::sim::systems::JointController">
+      <joint_name>wheel_mr_joint</joint_name><topic>/gz/chassis/wheel_mr/cmd_vel</topic><initial_velocity>0.0</initial_velocity>
+    </plugin>
+    <plugin filename="gz-sim-joint-controller-system" name="gz::sim::systems::JointController">
+      <joint_name>wheel_rl_joint</joint_name><topic>/gz/chassis/wheel_rl/cmd_vel</topic><initial_velocity>0.0</initial_velocity>
+    </plugin>
+    <plugin filename="gz-sim-joint-controller-system" name="gz::sim::systems::JointController">
+      <joint_name>wheel_rr_joint</joint_name><topic>/gz/chassis/wheel_rr/cmd_vel</topic><initial_velocity>0.0</initial_velocity>
     </plugin>
   </gazebo>
 
