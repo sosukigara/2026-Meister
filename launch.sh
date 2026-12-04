@@ -60,20 +60,22 @@ echo "=== 既存の ROS プロセスを終了します ==="
 cleanup() {
     echo ""
     echo "システムを終了しています..."
-    pkill -P $$
-    pkill -f "mapping_nav.launch.py"
-    pkill -f "rviz2"
-    pkill -f "gz sim"
-    # Kill vision nodes explicitly so image topics are not duplicated on next launch.
-    pkill -f "detection_node"
-    pkill -f "pc_camera"
-    pkill -f "arm_gazebo_bridge"
-    pkill -f "auto_grasp_node"
-    pkill -f "sim_target_detector"
+    # ここは set -e の下で走る。何も見つからない pkill が 1 を返した時点で trap ごと
+    # 打ち切られ、Gazebo/Nav2/Web UI が孤児として残って次の起動とポートを奪い合う。
+    # 個別の pkill を並べず、ドメイン単位で掃除する kill.sh に一本化する。
+    pkill -P $$ || true
+    "$WORKSPACE_ROOT/kill.sh" || true
     echo "完了。"
     exit 0
 }
 trap cleanup SIGINT SIGTERM EXIT
+
+# Web UI が上がらなかった時の案内。シミュレーション/実機の両方から呼ぶ。
+warn_webui_missing() {
+    echo "   警告: Web UI (http://localhost:8088) が応答しません。"
+    echo "         占有元の確認: ss -ltnp 'sport = :8088'"
+    echo "         残存サーバの停止: pkill -f umeonigiri_webnav_server"
+}
 
 # Real-mode serial ports (prefer /dev/serial/by-id or by-path; must not collide).
 export MEISTAR_SERIAL_PORT="${MEISTAR_SERIAL_PORT:-/dev/ttyUSB0}"
@@ -153,8 +155,12 @@ if [ "$SIM" -eq 1 ]; then
     echo "=== Gazebo + SLAM + Nav2 の準備ができるまで待機中… ==="
     # Poll C++ webnav /api/status (5ms/req, no Python ros2 CLI or daemon startup overhead).
     READY=0
+    WEBUI_SEEN=0
     for i in $(seq 1 600); do
       STATUS_JSON=$(curl -sf --max-time 0.5 http://127.0.0.1:8088/api/status 2>/dev/null || true)
+      if [ -n "$STATUS_JSON" ]; then
+        WEBUI_SEEN=1
+      fi
       if echo "$STATUS_JSON" | grep -q '"nav2_ready":true'; then
         ELAPSED_MS=$(( $(date +%s%3N) - START_MS ))
         echo "   全システム準備完了 ($((ELAPSED_MS / 1000)).$(((ELAPSED_MS % 1000) / 100)) 秒)"
@@ -166,7 +172,10 @@ if [ "$SIM" -eq 1 ]; then
       fi
       sleep 0.1
     done
-    if [ "$READY" -eq 0 ]; then
+    if [ "$READY" -eq 0 ] && [ "$WEBUI_SEEN" -eq 0 ]; then
+      # Nav2 の話ではなく Web UI 自体が上がっていない。原因を切り分けて出す。
+      warn_webui_missing
+    elif [ "$READY" -eq 0 ]; then
       echo "   警告: 60秒以内に Nav2 が準備完了になりませんでした。ログを確認してください。"
     fi
 else
@@ -181,6 +190,13 @@ else
       fi
       sleep 1
     done
+fi
+
+# 実機モードは Web UI の待機をしないので、ここで一度だけ生存確認する。
+if [ "$SIM" -ne 1 ]; then
+    if ! curl -sf --max-time 1 http://127.0.0.1:8088/api/status >/dev/null 2>&1; then
+        warn_webui_missing
+    fi
 fi
 
 echo "------------------------------------------"
