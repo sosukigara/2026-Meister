@@ -1501,3 +1501,133 @@ kbd {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Manual Teleop & Rocker-Bogie Panel */
+.teleop-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.teleop-readout {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.teleop-section {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.teleop-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.teleop-sec-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: 0.02em;
+}
+.teleop-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  max-width: 210px;
+  margin: 0 auto;
+  width: 100%;
+  touch-action: none;
+  user-select: none;
+}
+.pad-btn {
+  height: 38px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 80ms ease, border-color 80ms ease, color 80ms ease;
+}
+.pad-btn.pad-main {
+  color: var(--ink);
+}
+.pad-btn:hover {
+  border-color: var(--cyan);
+  color: var(--ink);
+}
+.pad-btn.is-pressed,
+.pad-btn:active {
+  background: var(--accent-bg);
+  border-color: var(--accent-strong);
+  color: var(--accent-ink);
+}
+.pad-btn.pad-stop {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
+  font-size: 12px;
+}
+.pad-btn.pad-stop:hover,
+.pad-btn.pad-stop:active {
+  background: var(--red);
+  color: #ffffff;
+}
+.teleop-mode-seg {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+.teleop-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.teleop-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+.teleop-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.teleop-slider-head b {
+  font-family: var(--font-mono);
+  color: var(--ink);
+  font-size: 11.5px;
+}
+.susp-actual {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--cyan);
+  margin-left: 4px;
+}
+.teleop-slider-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--cyan);
+  cursor: pointer;
+}
+.teleop-slider-row input[type="range"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

@@ -12,16 +12,17 @@ const LETTER_SHORTCUTS = [
   ['r', 'toggleRosbag'],
   ['p', 'openParams'],
   ['1', 'tabRoute'],
-  ['2', 'tabArm'],
-  ['3', 'tabCmd'],
-  ['4', 'tabLog'],
+  ['2', 'tabTeleop'],
+  ['3', 'tabArm'],
+  ['4', 'tabCmd'],
+  ['5', 'tabLog'],
   ['+', 'zoomIn'],
   ['=', 'zoomIn'],
   ['-', 'zoomOut'],
   ['?', 'openHelp'],
 ];
 
-export function createShortcuts({ actions, sendButton, cancelButton }) {
+export function createShortcuts({ actions, sendButton, cancelButton, isTeleopKeyBlocked }) {
   window.addEventListener('keydown', (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.isComposing) return;
@@ -53,7 +54,9 @@ export function createShortcuts({ actions, sendButton, cancelButton }) {
       return;
     }
 
-    const found = LETTER_SHORTCUTS.find(([key]) => key === event.key.toLowerCase());
+    const lowerKey = event.key.toLowerCase();
+    if (typeof isTeleopKeyBlocked === 'function' && isTeleopKeyBlocked(lowerKey)) return;
+    const found = LETTER_SHORTCUTS.find(([key]) => key === lowerKey);
     if (!found) return;
     const action = actions[found[1]];
     if (typeof action !== 'function') return;
