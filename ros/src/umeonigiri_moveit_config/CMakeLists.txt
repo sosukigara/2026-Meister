@@ -50,13 +50,15 @@ target_include_directories(sim_target_detector PUBLIC
   ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(sim_target_detector ${OpenCV_LIBS})
 ament_target_dependencies(sim_target_detector
-  rclcpp sensor_msgs std_msgs vision_msgs)
+  rclcpp nav_msgs sensor_msgs std_msgs tf2_msgs vision_msgs)
 
 # 4. C++ eye-in-hand autonomous pick-and-place orchestrator (60 Hz RViz + analytical IK/LIN)
 add_executable(auto_grasp_node src/auto_grasp_node.cpp)
 target_include_directories(auto_grasp_node PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>)
+  $<INSTALL_INTERFACE:include>
+  ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(auto_grasp_node ${OpenCV_LIBS})
 ament_target_dependencies(auto_grasp_node
   rclcpp rclcpp_action control_msgs geometry_msgs moveit_msgs nav_msgs
   sensor_msgs std_msgs std_srvs tf2_msgs trajectory_msgs vision_msgs visualization_msgs)

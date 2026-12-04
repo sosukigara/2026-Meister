@@ -44,6 +44,10 @@ auto_grasp_node:
     grasp_plane_z: 0.042
     approach_height_m: 0.09
     inspect_height_m: 0.14
+    fine_inspect_height_m: 0.105
+    two_stage_ibvs: true
+    active_parallax_enabled: false
+    max_grasp_retries: 1
     lift_height_m: 0.15
     tip_pitch_rad: 3.14159265
     strict_vertical_pitch: false

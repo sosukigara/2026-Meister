@@ -53,13 +53,17 @@ auto_grasp_node:
     grasp_plane_z: -0.206
     approach_height_m: 0.09
     inspect_height_m: 0.14
+    fine_inspect_height_m: 0.105
+    two_stage_ibvs: true
+    active_parallax_enabled: true
+    max_grasp_retries: 1
     lift_height_m: 0.15
     tip_pitch_rad: 3.14159265
     strict_vertical_pitch: false
     pitch_search_deg: 0.0
     workspace_min_r: 0.18
     workspace_max_r: 0.54
-    detect_stop_max_r: 0.70
+    detect_stop_max_r: 1.15
 
     visual_align_enabled: true
     align_tolerance_m: 0.003
@@ -88,9 +92,9 @@ auto_grasp_node:
 
     # Drops directly into CAD rear-top bin P0058 at (-0.1512, 0.0, 0.48) in base_footprint
     # -> (-0.1931, 0.0, 0.2319) in virtual_arm_base_link, valid at any arena location.
-    # Lowered scan posture (~0.59 m above floor vs 0.85 m): 3x larger object pixel area
-    # and keeps the full [0.27, 0.64] m floor workspace above the 30% bottom self-mask.
-    look_floor_joints: [0.0, -0.05, 1.80, 1.30]
+    # 55 deg pitch-down scan posture: keeps chassis front (0.394 m) +23 cm outside FOV
+    # while expanding usable floor view to [0.63, 1.54] m without relocating the camera.
+    look_floor_joints: [0.0, -0.20, 1.80, 0.93]
     drop_joints: [0.0, 0.2899, -2.0616, -1.3699]
     stow_joints: [0.0, -0.75, 1.25, 0.90]
 

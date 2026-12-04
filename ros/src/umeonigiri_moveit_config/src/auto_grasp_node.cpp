@@ -47,6 +47,7 @@
 #include "umeonigiri_moveit_config/eye_in_hand_kinematics.hpp"
 #include "umeonigiri_moveit_config/grasp_core.hpp"
 #include "umeonigiri_moveit_config/map_safety.hpp"
+#include "umeonigiri_moveit_config/parallax_object_detector.hpp"
 
 namespace
 {
@@ -164,6 +165,13 @@ public:
     grasp_cfg_.grasp_plane_z = this->declare_parameter<double>("grasp_plane_z", 0.042);
     grasp_cfg_.approach_height_m = this->declare_parameter<double>("approach_height_m", 0.12);
     grasp_cfg_.inspect_height_m = this->declare_parameter<double>("inspect_height_m", 0.16);
+    grasp_cfg_.fine_inspect_height_m = this->declare_parameter<double>("fine_inspect_height_m", 0.075);
+    grasp_cfg_.two_stage_ibvs = this->declare_parameter<bool>("two_stage_ibvs", true);
+    grasp_cfg_.active_parallax_enabled =
+      this->declare_parameter<bool>("active_parallax_enabled", false);
+    grasp_cfg_.max_grasp_retries = this->declare_parameter<int>("max_grasp_retries", 1);
+    grasp_cfg_.gripper_empty_threshold_m =
+      this->declare_parameter<double>("gripper_empty_threshold_m", 0.004);
     grasp_cfg_.lift_height_m = this->declare_parameter<double>("lift_height_m", 0.17);
     grasp_cfg_.tip_pitch_rad =
       this->declare_parameter<double>("tip_pitch_rad", umeonigiri_grasp::kPi);
@@ -580,6 +588,7 @@ private:
           det.bbox.center.position.y,
           det.bbox.size_x,
           det.bbox.size_y,
+          det.bbox.center.theta,
       });
     }
 
@@ -1417,17 +1426,111 @@ private:
       }
     }
 
+    // Stage-2 close-range IBVS lock (clamped >= approach_height_m + 10 mm to clear tall objects)
+    // runs whenever Stage-1 residual exceeds 1.5 mm before horizontal TCP shift & vertical descent.
+    const double safe_fine_h = std::max(
+        grasp_cfg_.fine_inspect_height_m, grasp_cfg_.approach_height_m + 0.010);
+    if (ibvs_updated && grasp_cfg_.two_stage_ibvs &&
+      (!res.converged || res.xy_err_m > 0.0015) &&
+      safe_fine_h < grasp_cfg_.inspect_height_m - 0.015)
+    {
+      GraspConfig fine_cfg = grasp_cfg_;
+      fine_cfg.inspect_height_m = safe_fine_h;
+      for (int fine_iter = 0; fine_iter < 2 && rclcpp::ok(); ++fine_iter) {
+        Joint4 cur_q{};
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          cur_q = current_joints_;
+        }
+        auto fine_plan = umeonigiri_grasp::build_grasp_plan(
+            refined, fine_cfg, arm_geom_, cur_q, cam_cfg_.to_mount());
+        if (!fine_plan.has_value() || !fine_plan->inspect_xyz.has_value() ||
+          !fine_plan->inspect_joints.has_value())
+        {
+          break;
+        }
+        if (!move_cartesian_linear(
+                *fine_plan->inspect_xyz,
+                grasp_cfg_.tip_pitch_rad,
+                *fine_plan->inspect_joints,
+                grasp_cfg_.strict_vertical_pitch,
+                0.22))
+        {
+          break;
+        }
+        std::this_thread::sleep_for(
+            std::chrono::duration<double>(grasp_cfg_.align_settle_sec));
+
+        TargetPoseEstimator fine_uv(4, 0.75, 45.0);
+        int fine_hits = 0;
+        double fine_last_ros = -1.0;
+        Joint4 fine_q{};
+        const double fine_dl = monotonic_sec() + 0.60;
+        while (fine_hits < 2 && monotonic_sec() < fine_dl && rclcpp::ok()) {
+          std::vector<DetectionItem> items;
+          double stamp = 0.0, det_ros = 0.0;
+          Joint4 j{};
+          bool stat = true;
+          {
+            std::lock_guard<std::mutex> lk(mtx_);
+            items = latest_detections_;
+            stamp = latest_det_stamp_;
+            det_ros = latest_det_ros_sec_;
+            j = joint_interp_.lookup(det_ros, current_joints_);
+            stat = joint_interp_.is_stationary(0.03, 0.004);
+          }
+          if (monotonic_sec() - stamp > 0.6 || !stat ||
+            (det_ros > 0.0 && det_ros <= fine_last_ros))
+          {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+          }
+          fine_last_ros = det_ros;
+          auto cand = umeonigiri_grasp::select_nearest_visual_landmark(
+              items, target_classes_, min_conf_, max_width_ratio_,
+              cam_cfg_, j, refined, arm_geom_, 0.065);
+          if (!cand.has_value()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+          }
+          fine_uv.add_observation(label, Vec3{cand->cx, cand->cy, 0.0}, 1.0);
+          fine_q = j;
+          ++fine_hits;
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        auto fuv = fine_uv.estimate(label);
+        if (!fuv.has_value() || fine_hits == 0) {break;}
+        const auto [fcam, fropt] =
+          umeonigiri_grasp::eye_in_hand_camera_pose(fine_q, arm_geom_, cam_cfg_.to_mount());
+        const auto fibvs = umeonigiri_grasp::compute_overhead_ibvs_step(
+            (*fuv)[0], (*fuv)[1], obj_z, fcam, fropt, intr, grasp_cfg_.ibvs_gain, 0.035);
+        if (!fibvs.valid) {break;}
+        refined = fibvs.raw_target_xy_est;
+        res.xy_err_m = fibvs.metric_err_m;
+        res.px_err = fibvs.pixel_err;
+        res.converged = (fibvs.pixel_err <= grasp_cfg_.align_pixel_tolerance_px &&
+          fibvs.metric_err_m <= grasp_cfg_.align_tolerance_m);
+        RCLCPP_INFO(
+            this->get_logger(),
+            "Stage-2 fine IBVS iter %d (h=%.0fmm): px_err=%.2f px, xy_err=%.3f mm -> (%.4f, %.4f)",
+            fine_iter + 1, grasp_cfg_.fine_inspect_height_m * 1000.0,
+            fibvs.pixel_err, fibvs.metric_err_m * 1000.0, refined[0], refined[1]);
+        if (res.converged) {break;}
+      }
+    }
+
+    bool height_estimated = false;
+    const double z_shift = grasp_cfg_.grasp_plane_z - 0.042;
     if (ibvs_updated && scan_joints.has_value() && scan_u >= 0.0 && scan_v >= 0.0) {
       const auto [scan_cam, scan_ropt] =
         umeonigiri_grasp::eye_in_hand_camera_pose(*scan_joints, arm_geom_, cam_cfg_.to_mount());
-      // Shift Z bounds when virtual_arm_base_link is elevated on a mobile chassis.
-      const double z_shift = grasp_cfg_.grasp_plane_z - 0.042;
       auto z_top = umeonigiri_grasp::estimate_height_from_oblique_ray(
           scan_u, scan_v, scan_cam, scan_ropt, refined, intr,
           0.030 + z_shift, 0.120 + z_shift);
       if (z_top.has_value()) {
         refined[2] = umeonigiri_grasp::compute_safe_grasp_z_from_top(
             *z_top, 0.032, 0.026 + z_shift, 0.066 + z_shift, z_shift);
+        height_estimated = true;
         {
           std::lock_guard<std::mutex> lk(mtx_);
           latest_target_xyz_ = refined;
@@ -1435,9 +1538,61 @@ private:
         RCLCPP_INFO(
             this->get_logger(),
             "Estimated top Z=%.1f mm -> grasp Z=%.1f mm via oblique-ray parallax (was %.1f mm)",
-          (*z_top) * 1000.0,
-            refined[2] * 1000.0,
-            obj_z * 1000.0);
+            (*z_top) * 1000.0, refined[2] * 1000.0, obj_z * 1000.0);
+      }
+    }
+
+    // Active-parallax fallback: shift camera laterally by 5.5 cm at inspect height and
+    // triangulate metric object height Z when oblique scan height was unavailable.
+    if (ibvs_updated && !height_estimated && grasp_cfg_.active_parallax_enabled) {
+      Joint4 q_center{};
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        q_center = current_joints_;
+      }
+      const auto [cam1, ropt1] =
+        umeonigiri_grasp::eye_in_hand_camera_pose(q_center, arm_geom_, cam_cfg_.to_mount());
+      const double lat_shift = 0.055;
+      const Vec3 shifted_tgt{refined[0], refined[1] + lat_shift, refined[2]};
+      auto shift_plan = umeonigiri_grasp::build_grasp_plan(
+          shifted_tgt, grasp_cfg_, arm_geom_, q_center, cam_cfg_.to_mount());
+      if (shift_plan.has_value() && shift_plan->inspect_xyz.has_value() &&
+        shift_plan->inspect_joints.has_value() &&
+        move_cartesian_linear(
+            *shift_plan->inspect_xyz, grasp_cfg_.tip_pitch_rad,
+            *shift_plan->inspect_joints, grasp_cfg_.strict_vertical_pitch, 0.25))
+      {
+        std::this_thread::sleep_for(std::chrono::duration<double>(grasp_cfg_.align_settle_sec));
+        std::vector<DetectionItem> items2;
+        Joint4 q2{};
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          items2 = latest_detections_;
+          q2 = joint_interp_.lookup(latest_det_ros_sec_, current_joints_);
+        }
+        auto cand2 = umeonigiri_grasp::select_nearest_visual_landmark(
+            items2, target_classes_, min_conf_, max_width_ratio_,
+            cam_cfg_, q2, refined, arm_geom_, 0.08);
+        if (cand2.has_value()) {
+          const auto [cam2, ropt2] =
+            umeonigiri_grasp::eye_in_hand_camera_pose(q2, arm_geom_, cam_cfg_.to_mount());
+          auto tri = umeonigiri_grasp::triangulate_two_view_3d(
+              intr.cx(), intr.cy(), cam1, ropt1,
+              cand2->cx, cand2->cy, cam2, ropt2,
+              z_shift, intr, 0.030);
+          if (tri.has_value() && tri->height_above_floor_m >= 0.012 &&
+            tri->height_above_floor_m <= 0.14)
+          {
+            refined[2] = umeonigiri_grasp::compute_safe_grasp_z_from_top(
+                tri->xyz[2], 0.032, 0.026 + z_shift, 0.066 + z_shift, z_shift);
+            RCLCPP_INFO(
+                this->get_logger(),
+                "Active-parallax triangulation: height=%.1f mm (gap=%.1f mm) -> grasp Z=%.1f mm",
+                tri->height_above_floor_m * 1000.0,
+                tri->ray_gap_m * 1000.0,
+                refined[2] * 1000.0);
+          }
+        }
       }
     }
     res.xyz = refined;
