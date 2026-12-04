@@ -23,6 +23,7 @@ find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
+find_package(sensor_msgs REQUIRED)
 find_package(lifecycle_msgs REQUIRED)
 find_package(nav2_core REQUIRED)
 find_package(nav2_costmap_2d REQUIRED)
@@ -65,6 +66,9 @@ pluginlib_export_plugin_description_file(nav2_core plugins.xml)
 add_executable(nav_mode_manager src/nav_mode_manager_main.cpp)
 ament_target_dependencies(nav_mode_manager rclcpp std_msgs std_srvs lifecycle_msgs)
 
+add_executable(chassis_4ws_gazebo_bridge src/chassis_4ws_gazebo_bridge_main.cpp)
+ament_target_dependencies(chassis_4ws_gazebo_bridge rclcpp geometry_msgs sensor_msgs std_msgs)
+
 add_executable(generate_map src/generate_map_main.cpp)
 target_link_libraries(generate_map map_generator)
 
@@ -77,7 +81,7 @@ install(TARGETS umeonigiri_nav_core umeonigiri_nav_plugins
         ARCHIVE DESTINATION lib
         LIBRARY DESTINATION lib
         RUNTIME DESTINATION bin)
-install(TARGETS generate_map waypoint_follower nav_mode_manager
+install(TARGETS generate_map waypoint_follower nav_mode_manager chassis_4ws_gazebo_bridge
         DESTINATION lib/${PROJECT_NAME})
 install(FILES plugins.xml DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY launch config urdf worlds maps scripts

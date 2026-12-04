@@ -144,13 +144,18 @@ def _build_bridges(context):
 
     control_args = [
         f'{clock_topic}@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
-        '/model/umeonigiri_bot/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist',
         '/model/umeonigiri_bot/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry',
         '/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
+        '/imu/data@sensor_msgs/msg/Imu[gz.msgs.IMU',
         '/model/umeonigiri_bot/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
+        '/model/umeonigiri_bot/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
     ]
+    for steer in ('steer_fl', 'steer_fr', 'steer_rl', 'steer_rr'):
+        control_args.append(f'/gz/chassis/{steer}/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double')
+    for wheel in ('wheel_fl', 'wheel_fr', 'wheel_ml', 'wheel_mr', 'wheel_rl', 'wheel_rr'):
+        control_args.append(f'/gz/chassis/{wheel}/cmd_vel@std_msgs/msg/Float64]gz.msgs.Double')
     if with_arm:
-        # arm_gazebo_bridge publishes /joint_states from /gz/arm/joint_states.
+        # arm_gazebo_bridge publishes arm /joint_states; chassis_4ws_gazebo_bridge publishes chassis /joint_states.
         control_args.append('/gz/arm/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model')
         for joint in ARM_GZ_JOINTS:
             control_args.append(f'/gz/arm/{joint}/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double')
@@ -158,8 +163,6 @@ def _build_bridges(context):
             control_args.append(f'/gz/model/{model}/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose')
             control_args.append(f'/gz/arm/attach/{model}@std_msgs/msg/Empty]gz.msgs.Empty')
             control_args.append(f'/gz/arm/detach/{model}@std_msgs/msg/Empty]gz.msgs.Empty')
-    else:
-        control_args.append('/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model')
 
     # Isolate camera image transport so image frames cannot stall /clock, /cmd_vel, or arm cmd_pos.
     control_bridge = Node(
@@ -169,11 +172,17 @@ def _build_bridges(context):
         arguments=control_args,
         remappings=[
             (clock_topic, '/clock'),
-            ('/model/umeonigiri_bot/cmd_vel', '/cmd_vel'),
             ('/model/umeonigiri_bot/odometry', '/odom'),
             ('/model/umeonigiri_bot/tf', '/tf'),
         ],
         parameters=[{'use_sim_time': True}],
+        output='screen',
+    )
+    chassis_4ws_bridge = Node(
+        package='umeonigiri_autonomy',
+        executable='chassis_4ws_gazebo_bridge',
+        name='chassis_4ws_gazebo_bridge',
+        parameters=[{'use_sim_time': True, 'max_wheel_speed_mps': 0.396}],
         output='screen',
     )
     camera_args = ['/arm_camera_image@sensor_msgs/msg/Image[gz.msgs.Image']
@@ -191,7 +200,7 @@ def _build_bridges(context):
         parameters=[{'use_sim_time': True}],
         output='screen',
     )
-    return [control_bridge, camera_bridge]
+    return [control_bridge, camera_bridge, chassis_4ws_bridge]
 
 
 def generate_launch_description():
