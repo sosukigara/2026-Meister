@@ -39,12 +39,14 @@ inline std::string to_lower_trim(const std::string & s)
 
 inline double resolve_target_grasp_z(const std::string & label, double default_z = 0.042)
 {
+  // Apply class height deltas relative to default_z so both benchtop (z > 0) and
+  // mobile-chassis (z < 0 in virtual_arm_base_link) frames stay grounded on the floor.
   const std::string key = to_lower_trim(label);
   if (key == "bottle" || key == "cup") {
-    return 0.048;
+    return default_z + 0.006;
   }
   if (key == "book" || key == "cell phone" || key == "remote") {
-    return 0.032;
+    return default_z - 0.010;
   }
   return default_z;
 }
@@ -66,7 +68,7 @@ struct CameraConfig
   int height = 1080;
   double hfov_rad = 1.4338;
   bool eye_in_hand = true;
-  Vec3 wrist_xyz = {-0.045, 0.0, 0.030};
+  Vec3 wrist_xyz = {-0.062, 0.0, 0.030};
   Vec3 wrist_rpy = {0.0, -kPi * 0.5, 0.0};
   Vec3 static_xyz = {0.10, 0.0, 0.32};
   double static_pitch_rad = 0.45;
@@ -103,7 +105,7 @@ struct GraspConfig
   double align_settle_sec = 0.12;
   double picked_exclusion_radius_m = 0.045;
   int mission_target_count = 3;
-  Joint4 look_floor_joints = {0.0, 0.25, 0.55, 1.90};
+  Joint4 look_floor_joints = {0.0, -0.05, 1.80, 1.30};
   Joint4 drop_joints = {1.5708, 0.3889, 1.1815, 0.9796};
   Joint4 stow_joints = {0.0, -0.75, 1.25, 0.90};
 };

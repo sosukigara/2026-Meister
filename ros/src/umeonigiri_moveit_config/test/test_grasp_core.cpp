@@ -516,6 +516,58 @@ bool test_map_wall_avoidance_base_alignment()
   return true;
 }
 
+bool test_mobile_grasp_z_and_dark_object_detection()
+{
+  // 1. resolve_target_grasp_z must apply relative offsets in mobile negative-Z mode.
+  const double mobile_z = -0.206;
+  if (std::abs(resolve_target_grasp_z("bottle", mobile_z) - (-0.200)) > 1e-9 ||
+    std::abs(resolve_target_grasp_z("book", mobile_z) - (-0.216)) > 1e-9 ||
+    std::abs(resolve_target_grasp_z("bottle", 0.042) - 0.048) > 1e-9)
+  {
+    return false;
+  }
+
+  // 2. compute_safe_grasp_z_from_top must respect negative floor_z_m on mobile chassis.
+  const double floor_z = -0.248;
+  const double z_top = floor_z + 0.080;  // 8 cm tall bottle on floor
+  const double grasp_z = compute_safe_grasp_z_from_top(
+      z_top, 0.032, floor_z + 0.026, floor_z + 0.066, floor_z);
+  if (std::abs(grasp_z - (floor_z + 0.048)) > 1e-6) {
+    return false;
+  }
+
+  // 3. Dark physical object on light workbench must be detected by detect_structural_landmarks.
+  cv::Mat frame(360, 640, CV_8UC3, cv::Scalar(185, 185, 185));
+  cv::rectangle(frame, cv::Rect(300, 120, 40, 40), cv::Scalar(35, 35, 35), cv::FILLED);
+  VisualLandmarkDetector det;
+  const auto lms = det.detect_structural_landmarks(frame, 180.0, 0.25, 0.30);
+  if (lms.empty()) {
+    return false;
+  }
+  const double err = std::hypot(lms[0].cx - 320.0, lms[0].cy - 140.0);
+  if (err > 3.0) {
+    return false;
+  }
+
+  // 4. Lowered mobile scan posture [0, -0.05, 1.80, 1.30] must keep x_ideal=0.36 m unmasked.
+  const ArmGeometry geom;
+  CameraConfig cam;
+  cam.width = 640;
+  cam.height = 360;
+  const Joint4 mobile_scan{0.0, -0.05, 1.80, 1.30};
+  const auto [cam_pos, r_opt] = eye_in_hand_camera_pose(mobile_scan, geom, cam.to_mount());
+  const auto intr = cam.to_intrinsics();
+  const Vec3 sweet_spot{0.36, 0.0, -0.206};
+  const Vec3 d{sweet_spot[0] - cam_pos[0], sweet_spot[1] - cam_pos[1], sweet_spot[2] - cam_pos[2]};
+  const double oy = r_opt[0][1] * d[0] + r_opt[1][1] * d[1] + r_opt[2][1] * d[2];
+  const double oz = r_opt[0][2] * d[0] + r_opt[1][2] * d[1] + r_opt[2][2] * d[2];
+  const double v = intr.cy() + intr.fx() * (oy / oz);
+  if (oz <= 0.05 || v >= 360.0 * 0.70 - 15.0 || v < 20.0) {
+    return false;
+  }
+  return true;
+}
+
 #ifdef STANDALONE_TEST
 int main()
 {
@@ -545,6 +597,8 @@ int main()
     test_base_motion_compensation_and_backup_recovery);
   run("test_map_wall_avoidance_base_alignment",
     test_map_wall_avoidance_base_alignment);
+  run("test_mobile_grasp_z_and_dark_object_detection",
+    test_mobile_grasp_z_and_dark_object_detection);
 
   const ArmGeometry geom;
   const GraspConfig cfg;
@@ -616,5 +670,8 @@ TEST(GraspCoreCpp, BaseMotionCompensationAndBackupRecovery) {
 }
 TEST(GraspCoreCpp, MapWallAvoidanceBaseAlignment) {
   EXPECT_TRUE(test_map_wall_avoidance_base_alignment());
+}
+TEST(GraspCoreCpp, MobileGraspZAndDarkObjectDetection) {
+  EXPECT_TRUE(test_mobile_grasp_z_and_dark_object_detection());
 }
 #endif

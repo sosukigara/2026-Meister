@@ -146,7 +146,7 @@ public:
   // while rejecting cast shadows (which sit strictly darker than local background).
   std::vector<VisualLandmark> detect_structural_landmarks(
     const cv::Mat & bgr,
-    double min_area_px = 350.0,
+    double min_area_px = 180.0,
     double max_area_ratio = 0.25,
     double bottom_exclude_ratio = 0.0) const
   {
@@ -211,7 +211,8 @@ public:
       cv::threshold(pos_diff, contrast_mask, 14.0, 255.0, cv::THRESH_BINARY);
     }
 
-    // Only fuse strong edges that do not sit inside deep cast-shadow regions (blur < bg - 8).
+    // Separate genuine dark objects (sharp edge boundary + strong interior contrast)
+    // from soft cast shadows (diffuse low-gradient darkening).
     cv::Mat dark_diff;
     cv::subtract(bg, blur, dark_diff);
     cv::Mat not_shadow;
@@ -219,11 +220,24 @@ public:
 
     cv::Mat edges;
     cv::Canny(blur, edges, 45.0, 130.0);
-    cv::bitwise_and(edges, not_shadow, edges);
-    cv::morphologyEx(edges, edges, cv::MORPH_CLOSE, kernel_close_);
+    cv::Mat bright_edges;
+    cv::bitwise_and(edges, not_shadow, bright_edges);
+    cv::morphologyEx(bright_edges, bright_edges, cv::MORPH_CLOSE, kernel_close_);
+
+    // Dark physical objects: require both strong darkening (>= 24) and crisp Canny edges.
+    cv::Mat dark_core;
+    cv::threshold(dark_diff, dark_core, 24.0, 255.0, cv::THRESH_BINARY);
+    cv::Mat sharp_edges;
+    cv::Canny(blur, sharp_edges, 55.0, 145.0);
+    cv::Mat sharp_band;
+    cv::dilate(sharp_edges, sharp_band, kernel_close_);
+    cv::Mat dark_obj;
+    cv::bitwise_and(dark_core, sharp_band, dark_obj);
+    cv::morphologyEx(dark_obj, dark_obj, cv::MORPH_CLOSE, kernel_close_);
 
     cv::Mat combined;
-    cv::bitwise_or(contrast_mask, edges, combined);
+    cv::bitwise_or(contrast_mask, bright_edges, combined);
+    cv::bitwise_or(combined, dark_obj, combined);
     cv::morphologyEx(combined, combined, cv::MORPH_OPEN, kernel_open_);
     cv::morphologyEx(combined, combined, cv::MORPH_CLOSE, kernel_close_);
 
@@ -275,6 +289,7 @@ public:
         const cv::Mat roi_g = native_gray(cv::Rect(rx0, ry0, rx1 - rx0, ry1 - ry0));
         const double bg_luma = border_median_luma(roi_g);
         double sw = 0.0, sx = 0.0, sy = 0.0;
+        double dsw = 0.0, dsx = 0.0, dsy = 0.0;
         for (int y = 0; y < roi_g.rows; ++y) {
           const uint8_t * rp = roi_g.ptr<uint8_t>(y);
           for (int x = 0; x < roi_g.cols; ++x) {
@@ -283,12 +298,20 @@ public:
               sw += diff;
               sx += diff * static_cast<double>(rx0 + x);
               sy += diff * static_cast<double>(ry0 + y);
+            } else if (diff < -18.0) {
+              const double w = -diff;
+              dsw += w;
+              dsx += w * static_cast<double>(rx0 + x);
+              dsy += w * static_cast<double>(ry0 + y);
             }
           }
         }
         if (sw > 1e-3) {
           cx = sx / sw;
           cy = sy / sw;
+        } else if (dsw > 1e-3) {
+          cx = dsx / dsw;
+          cy = dsy / dsw;
         }
       }
       const cv::RotatedRect rrect = cv::minAreaRect(cnt);
@@ -326,8 +349,8 @@ public:
   // drops out, handling both bright objects (shadow-rejected) and dark high-edge objects.
   std::optional<VisualLandmark> detect_overhead_center_landmark(
     const cv::Mat & bgr,
-    double search_radius_px = 150.0,
-    double min_area_px = 350.0,
+    double search_radius_px = 180.0,
+    double min_area_px = 180.0,
     double max_area_ratio = 0.25,
     double bottom_exclude_ratio = 0.0) const
   {

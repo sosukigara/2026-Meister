@@ -151,7 +151,7 @@ public:
     cam_cfg_.height = this->declare_parameter<int>("image_height", 1080);
     cam_cfg_.hfov_rad = this->declare_parameter<double>("horizontal_fov_rad", 1.4338);
     const auto cw_xyz = this->declare_parameter<std::vector<double>>(
-        "camera_wrist_xyz", {-0.045, 0.0, 0.030});
+        "camera_wrist_xyz", {-0.062, 0.0, 0.030});
     const auto cw_rpy = this->declare_parameter<std::vector<double>>(
         "camera_wrist_rpy", {0.0, -umeonigiri_grasp::kPi * 0.5, 0.0});
     if (cw_xyz.size() >= 3) {
@@ -187,7 +187,7 @@ public:
     grasp_cfg_.gripper_close_m = this->declare_parameter<double>("gripper_close_m", 0.0);
 
     const auto lf = this->declare_parameter<std::vector<double>>(
-        "look_floor_joints", {0.0, 0.25, 0.55, 1.90});
+        "look_floor_joints", {0.0, -0.05, 1.80, 1.30});
     const auto dp = this->declare_parameter<std::vector<double>>(
         "drop_joints", {0.0, 0.2899, -2.0616, -1.3699});
     const auto st = this->declare_parameter<std::vector<double>>(
@@ -202,10 +202,10 @@ public:
       grasp_cfg_.stow_joints = {st[0], st[1], st[2], st[3]};
     }
 
-    arm_geom_.z0 = this->declare_parameter<double>("arm_z0_m", 0.13);
-    arm_geom_.l1 = this->declare_parameter<double>("arm_l1_m", 0.14);
-    arm_geom_.l2 = this->declare_parameter<double>("arm_l2_m", 0.14);
-    arm_geom_.l3 = this->declare_parameter<double>("arm_l3_m", 0.12);
+    arm_geom_.z0 = this->declare_parameter<double>("arm_z0_m", 0.1310);
+    arm_geom_.l1 = this->declare_parameter<double>("arm_l1_m", 0.2860);
+    arm_geom_.l2 = this->declare_parameter<double>("arm_l2_m", 0.2805);
+    arm_geom_.l3 = this->declare_parameter<double>("arm_l3_m", 0.1172);
     const auto mount_xyz = this->declare_parameter<std::vector<double>>(
         "arm_mount_xyz", {0.0419, 0.0, 0.2481});
     if (mount_xyz.size() >= 2) {
@@ -713,7 +713,9 @@ private:
         set_state("STOPPING");
       }
     }
-    if (!locked && !stop_detect_enabled) {return;}
+    // Require confirm_frames stability before launching a full grasp cycle while keeping
+    // immediate streak>=1 braking above so the rover halts without false-positive picks.
+    if (!locked) {return;}
 
     // Pass the upper quarter of the oblique bounding box so ray intersection estimates the
     // physical top of the object (z_top) without over-biasing toward the far edge.
@@ -1282,7 +1284,7 @@ private:
       int clean_hits = 0;
       double last_used_ros = -1.0;
       Joint4 settled_q{};
-      const double deadline = monotonic_sec() + 0.65;
+      const double deadline = monotonic_sec() + 1.20;
       while (clean_hits < 3 && monotonic_sec() < deadline && rclcpp::ok()) {
         std::vector<DetectionItem> items;
         double stamp = 0.0;
@@ -1312,6 +1314,8 @@ private:
         }
         last_used_ros = det_ros;
 
+        // Use wider association gate on iter 0 to absorb initial oblique parallax + brake shift.
+        const double assoc_gate_m = (iter == 0) ? 0.13 : 0.085;
         auto cand = umeonigiri_grasp::select_nearest_visual_landmark(
             items,
             target_classes_,
@@ -1321,7 +1325,7 @@ private:
             joints,
             refined,
             arm_geom_,
-            0.085);
+            assoc_gate_m);
         if (!cand.has_value()) {
           std::this_thread::sleep_for(std::chrono::milliseconds(5));
           continue;
@@ -1423,7 +1427,7 @@ private:
           0.030 + z_shift, 0.120 + z_shift);
       if (z_top.has_value()) {
         refined[2] = umeonigiri_grasp::compute_safe_grasp_z_from_top(
-            *z_top, 0.032, 0.026 + z_shift, 0.066 + z_shift);
+            *z_top, 0.032, 0.026 + z_shift, 0.066 + z_shift, z_shift);
         {
           std::lock_guard<std::mutex> lk(mtx_);
           latest_target_xyz_ = refined;
@@ -1688,17 +1692,21 @@ private:
 
       const double close_t = monotonic_sec();
       command_gripper(grasp_cfg_.gripper_close_m);
-      std::this_thread::sleep_for(std::chrono::milliseconds(30));
 
       if (verify_grasp_) {
         bool fresh = false;
         bool attached = false;
         std::string res_json;
-        {
-          std::lock_guard<std::mutex> lk(mtx_);
-          fresh = (last_grasp_stamp_ >= close_t);
-          attached = last_grasp_attached_;
-          res_json = last_grasp_json_;
+        const double res_deadline = monotonic_sec() + 0.15;
+        while (rclcpp::ok()) {
+          {
+            std::lock_guard<std::mutex> lk(mtx_);
+            fresh = (last_grasp_stamp_ >= close_t);
+            attached = last_grasp_attached_;
+            res_json = last_grasp_json_;
+          }
+          if (fresh || monotonic_sec() >= res_deadline) {break;}
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         if (!fresh || !attached) {
           RCLCPP_WARN(

@@ -40,11 +40,11 @@ public:
       this->declare_parameter<std::string>("image_topic", "/arm_camera/image_raw");
     const auto yolo_topic =
       this->declare_parameter<std::string>("yolo_topic", "/yolo/detections");
-    min_area_px_ = this->declare_parameter<double>("min_area_px", 350.0);
+    min_area_px_ = this->declare_parameter<double>("min_area_px", 180.0);
     max_area_ratio_ = this->declare_parameter<double>("max_area_ratio", 0.25);
     yolo_stale_sec_ = this->declare_parameter<double>("yolo_stale_sec", 0.45);
     overhead_roi_lock_ = this->declare_parameter<bool>("overhead_roi_lock", true);
-    overhead_roi_radius_px_ = this->declare_parameter<double>("overhead_roi_radius_px", 150.0);
+    overhead_roi_radius_px_ = this->declare_parameter<double>("overhead_roi_radius_px", 180.0);
     // Exclude bottom 30% of the wrist-mounted camera image where CAD arm_wrist (~24%) and gripper jaws
     // protrude in 640x360 EMEET C960 so the arm never self-triggers.
     self_mask_bottom_ratio_ = std::clamp(

@@ -59,13 +59,14 @@ auto_grasp_node:
     pitch_search_deg: 0.0
     workspace_min_r: 0.18
     workspace_max_r: 0.54
+    detect_stop_max_r: 0.70
 
     visual_align_enabled: true
-    align_tolerance_m: 0.00010
-    align_pixel_tolerance_px: 0.8
-    ibvs_gain: 0.96
+    align_tolerance_m: 0.003
+    align_pixel_tolerance_px: 2.5
+    ibvs_gain: 0.85
     max_align_iters: 6
-    align_settle_sec: 0.04
+    align_settle_sec: 0.06
     picked_exclusion_radius_m: 0.045
 
     arm_z0_m: 0.1310
@@ -87,7 +88,9 @@ auto_grasp_node:
 
     # Drops directly into CAD rear-top bin P0058 at (-0.1512, 0.0, 0.48) in base_footprint
     # -> (-0.1931, 0.0, 0.2319) in virtual_arm_base_link, valid at any arena location.
-    look_floor_joints: [0.0, 0.25, 0.55, 1.90]
+    # Lowered scan posture (~0.59 m above floor vs 0.85 m): 3x larger object pixel area
+    # and keeps the full [0.27, 0.64] m floor workspace above the 30% bottom self-mask.
+    look_floor_joints: [0.0, -0.05, 1.80, 1.30]
     drop_joints: [0.0, 0.2899, -2.0616, -1.3699]
     stow_joints: [0.0, -0.75, 1.25, 0.90]
 
@@ -97,12 +100,12 @@ arm_gazebo_bridge:
     control_rate_hz: 25.0
     cmd_publish_rate_hz: 25.0
     settle_timeout_sec: 2.5
-    settle_tolerance_rad: 0.0005
-    settle_tcp_tolerance_m: 0.00010
-    settle_pitch_tolerance_rad: 0.0010
-    gripper_settle_sec: 0.10
+    settle_tolerance_rad: 0.003
+    settle_tcp_tolerance_m: 0.002
+    settle_pitch_tolerance_rad: 0.003
+    gripper_settle_sec: 0.12
     gripper_close_threshold_m: 0.015
-    grasp_xy_tolerance_m: 0.025
+    grasp_xy_tolerance_m: 0.032
     grasp_z_tolerance_m: 0.045
     mobile_base_odom_topic: "/odom"
     arm_mount_xyz: [0.0419, 0.0, 0.2481]
