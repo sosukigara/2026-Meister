@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Map/vision listeners share a dedicated executor; NavWorker/ModeWorker/ParamWorker own theirs.
+#include <fcntl.h>
+
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -23,12 +25,14 @@
 #include "umeonigiri_webnav/rosbag_worker.hpp"
 #include "umeonigiri_webnav/teleop_worker.hpp"
 #include "umeonigiri_webnav/vision_listener.hpp"
+#include "umeonigiri_webnav/webui_bind.hpp"
 
 namespace {
 
+using umeonigiri_webnav::kWebUiPort;
+
 // Bind all interfaces for LAN access; override with MEISTER_WEBUI_BIND=127.0.0.1 if needed.
 constexpr const char* kBindAddress = "0.0.0.0";
-constexpr int kPort = 8088;
 
 const char* BindAddress() {
   const char* from_env = std::getenv("MEISTER_WEBUI_BIND");
@@ -80,6 +84,14 @@ int main(int argc, char** argv) {
       umeonigiri_webnav::RosbagWorker::ResolveDefaultBagRoot(*webui_dir));
 
   httplib::Server server;
+  // 子プロセス (rosbag の ros2 bag record) に listen ソケットを継承させない。
+  // 継承するとこのプロセスが死んでも 8088 が掴まれたままになり、次の起動が
+  // 誰も accept しないソケットと相乗りして接続が宙吊りになる。
+  // socket_t は cpp-httplib がグローバルに定義する別名 (namespace httplib の外)。
+  server.set_socket_options([](socket_t sock) {
+    httplib::default_socket_options(sock);
+    ::fcntl(sock, F_SETFD, FD_CLOEXEC);
+  });
   umeonigiri_webnav::RegisterRoutes(server, *webui_dir, *map_listener, nav_worker,
                                     *vision_listener, mode_worker, param_worker, &arm_worker,
                                     &rosbag_worker, &command_worker, &teleop_worker);
@@ -88,9 +100,17 @@ int main(int argc, char** argv) {
   rclcpp::on_shutdown([&server] { server.stop(); });
 
   const char* const bind_address = BindAddress();
-  if (!server.bind_to_port(bind_address, kPort)) {
-    std::cerr << "[umeonigiri_webnav] " << bind_address << ":" << kPort
-              << " を listen できない" << std::endl;
+  const bool bound = umeonigiri_webnav::RetryUntilSucceeds(
+      [&server, bind_address] { return server.bind_to_port(bind_address, kWebUiPort); },
+      umeonigiri_webnav::kBindRetryTimeout, umeonigiri_webnav::kBindRetryInterval);
+  if (!bound) {
+    // 原因はほぼ常に他プロセスによる 8088 の占有。ここで落ちると Web UI 無しで
+    // 動き続けてしまうので、次に何を見ればよいかまで出す。
+    std::cerr << "[umeonigiri_webnav] " << bind_address << ":" << kWebUiPort << " を listen できない"
+              << " (" << umeonigiri_webnav::kBindRetryTimeout.count() << " ms 再試行しても空かない)"
+              << std::endl
+              << "  占有元の確認: ss -ltnp 'sport = :" << kWebUiPort << "'" << std::endl
+              << "  残存サーバの停止: pkill -f umeonigiri_webnav_server" << std::endl;
     teleop_worker.Stop();
     command_worker.Stop();
     mode_worker.Stop();
@@ -102,8 +122,8 @@ int main(int argc, char** argv) {
     rclcpp::shutdown();
     return 1;
   }
-  std::cout << "[umeonigiri_webnav] Web UI ready at http://localhost:" << kPort
-            << " (bind " << bind_address << ":" << kPort << ")" << std::endl;
+  std::cout << "[umeonigiri_webnav] Web UI ready at http://localhost:" << kWebUiPort
+            << " (bind " << bind_address << ":" << kWebUiPort << ")" << std::endl;
 
   server.listen_after_bind();
 
