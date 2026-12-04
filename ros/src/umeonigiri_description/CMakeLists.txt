@@ -27,4 +27,7 @@ install(DIRECTORY urdf meshes launch config worlds
   DESTINATION share/${PROJECT_NAME}
 )
 
+# Expose share/ so Gazebo resolves model://umeonigiri_description/meshes/*.stl.
+ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/gz_sim_resource_path.dsv.in")
+
 ament_package()

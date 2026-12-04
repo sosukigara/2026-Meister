@@ -2,26 +2,38 @@
 /// Single-owner map->odom switcher via direct /change_state calls (avoids nav2_lifecycle_manager bond tears).
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <rclcpp/rclcpp.hpp>
 
+#include <lifecycle_msgs/msg/state.hpp>
 #include <lifecycle_msgs/msg/transition.hpp>
 #include <lifecycle_msgs/srv/change_state.hpp>
+#include <lifecycle_msgs/srv/get_state.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/trigger.hpp>
 
 namespace {
 
 using ChangeState = lifecycle_msgs::srv::ChangeState;
+using GetState = lifecycle_msgs::srv::GetState;
+using State = lifecycle_msgs::msg::State;
 using Trigger = std_srvs::srv::Trigger;
 using Transition = lifecycle_msgs::msg::Transition;
 
 enum class NavMode { kMapping, kLocalization };
 
 constexpr auto kServiceWait = std::chrono::seconds(15);
-// Lifecycle transitions (e.g. SLAM init) can take several seconds.
-constexpr auto kResponseWait = std::chrono::seconds(40);
+// Short per-attempt wait + /get_state verification recovers quickly when FastDDS drops a startup response.
+constexpr auto kAttemptResponseWait = std::chrono::seconds(4);
+constexpr auto kGetStateWait = std::chrono::seconds(2);
+constexpr int kMaxTransitionAttempts = 5;
+
+struct LifecycleTarget {
+  rclcpp::Client<ChangeState>::SharedPtr change_state;
+  rclcpp::Client<GetState>::SharedPtr get_state;
+};
 
 }  // namespace
 
@@ -37,9 +49,9 @@ class NavModeManager : public rclcpp::Node {
 
     // Separate callback group so service callback can await client responses.
     client_group_ = create_callback_group(rclcpp::CallbackGroupType::Reentrant);
-    slam_client_ = MakeClient(slam_node_);
-    map_server_client_ = MakeClient(map_server_node_);
-    amcl_client_ = MakeClient(amcl_node_);
+    slam_target_ = MakeTarget(slam_node_);
+    map_server_target_ = MakeTarget(map_server_node_);
+    amcl_target_ = MakeTarget(amcl_node_);
 
     mode_publisher_ = create_publisher<std_msgs::msg::String>("nav_mode", 10);
     switch_service_ = create_service<Trigger>(
@@ -69,8 +81,8 @@ class NavModeManager : public rclcpp::Node {
     startup_timer_ = create_wall_timer(std::chrono::milliseconds(50), [this] {
       startup_timer_->cancel();
       const bool ok = mode_ == NavMode::kMapping
-                          ? BringUp(slam_client_)
-                          : (BringUp(map_server_client_) && BringUp(amcl_client_));
+                          ? BringUp(slam_target_)
+                          : (BringUp(map_server_target_) && BringUp(amcl_target_));
       if (!ok) {
         RCLCPP_ERROR(get_logger(), "起動時のモードを確立できません");
       }
@@ -79,36 +91,82 @@ class NavModeManager : public rclcpp::Node {
   }
 
  private:
-  rclcpp::Client<ChangeState>::SharedPtr MakeClient(const std::string& node) {
-    return create_client<ChangeState>(node + "/change_state",
-                                      rclcpp::ServicesQoS(), client_group_);
+  LifecycleTarget MakeTarget(const std::string& node) {
+    return LifecycleTarget{
+        create_client<ChangeState>(node + "/change_state",
+                                   rclcpp::ServicesQoS(), client_group_),
+        create_client<GetState>(node + "/get_state",
+                                rclcpp::ServicesQoS(), client_group_),
+    };
   }
 
-  bool ApplyTransition(const rclcpp::Client<ChangeState>::SharedPtr& client, uint8_t transition) {
+  std::optional<uint8_t> QueryState(const LifecycleTarget& target) {
+    if (!target.get_state->wait_for_service(kGetStateWait)) {
+      return std::nullopt;
+    }
+    auto request = std::make_shared<GetState::Request>();
+    auto future = target.get_state->async_send_request(request);
+    if (future.wait_for(kGetStateWait) != std::future_status::ready) {
+      return std::nullopt;
+    }
+    return future.get()->current_state.id;
+  }
+
+  bool ApplyTransition(const LifecycleTarget& target, uint8_t transition,
+                       uint8_t expected_state) {
     // Do not call spin_some() here; MultiThreadedExecutor already spins this node.
-    if (!client->wait_for_service(kServiceWait)) {
-      RCLCPP_ERROR(get_logger(), "%s が見つかりません", client->get_service_name());
+    if (!target.change_state->wait_for_service(kServiceWait)) {
+      RCLCPP_ERROR(get_logger(), "%s が見つかりません",
+                   target.change_state->get_service_name());
       return false;
     }
-    auto request = std::make_shared<ChangeState::Request>();
-    request->transition.id = transition;
-    auto future = client->async_send_request(request);
-    if (future.wait_for(kResponseWait) != std::future_status::ready) {
-      RCLCPP_ERROR(get_logger(), "%s が応答しません", client->get_service_name());
-      return false;
+    // Wait for /get_state too so FastDDS service discovery has settled before sending.
+    target.get_state->wait_for_service(kGetStateWait);
+
+    for (int attempt = 1; attempt <= kMaxTransitionAttempts; ++attempt) {
+      if (const auto state = QueryState(target); state && *state == expected_state) {
+        return true;
+      }
+      auto request = std::make_shared<ChangeState::Request>();
+      request->transition.id = transition;
+      auto future = target.change_state->async_send_request(request);
+      if (future.wait_for(kAttemptResponseWait) == std::future_status::ready) {
+        if (future.get()->success) {
+          return true;
+        }
+        if (const auto state = QueryState(target); state && *state == expected_state) {
+          return true;
+        }
+        RCLCPP_ERROR(get_logger(), "%s が transition=%u を拒否しました",
+                     target.change_state->get_service_name(), transition);
+        return false;
+      }
+      // FastDDS can drop the reply even when the server completed the transition.
+      if (const auto state = QueryState(target); state && *state == expected_state) {
+        RCLCPP_INFO(get_logger(),
+                    "%s の応答がタイムアウトしましたが状態=%u を確認しました",
+                    target.change_state->get_service_name(), expected_state);
+        return true;
+      }
+      RCLCPP_WARN(get_logger(), "%s が応答しません (試行 %d/%d)",
+                  target.change_state->get_service_name(), attempt, kMaxTransitionAttempts);
     }
-    const auto response = future.get();
-    if (!response->success) {
-      RCLCPP_ERROR(get_logger(), "%s が transition=%u を拒否しました",
-                   client->get_service_name(), transition);
-    }
-    return response->success;
+    RCLCPP_ERROR(get_logger(), "%s が応答しません",
+                 target.change_state->get_service_name());
+    return false;
   }
 
-  bool BringUp(const rclcpp::Client<ChangeState>::SharedPtr& client) {
-    // Ignore configure failure if node is already configured.
-    ApplyTransition(client, Transition::TRANSITION_CONFIGURE);
-    return ApplyTransition(client, Transition::TRANSITION_ACTIVATE);
+  bool BringUp(const LifecycleTarget& target) {
+    if (!ApplyTransition(target, Transition::TRANSITION_CONFIGURE,
+                         State::PRIMARY_STATE_INACTIVE)) {
+      // Allow activating if the node was already active or inactive.
+      const auto state = QueryState(target);
+      if (state && *state == State::PRIMARY_STATE_ACTIVE) {
+        return true;
+      }
+    }
+    return ApplyTransition(target, Transition::TRANSITION_ACTIVATE,
+                           State::PRIMARY_STATE_ACTIVE);
   }
 
   /// Deactivate current owner before activating target to prevent dual map->odom publishers.
@@ -151,35 +209,42 @@ class NavModeManager : public rclcpp::Node {
 
   bool DeactivateCurrent(bool to_localization) {
     if (to_localization) {
-      return ApplyTransition(slam_client_, Transition::TRANSITION_DEACTIVATE);
+      return ApplyTransition(slam_target_, Transition::TRANSITION_DEACTIVATE,
+                             State::PRIMARY_STATE_INACTIVE);
     }
     // Deactivate both map_server and amcl together.
-    const bool map_ok = ApplyTransition(map_server_client_, Transition::TRANSITION_DEACTIVATE);
-    const bool amcl_ok = ApplyTransition(amcl_client_, Transition::TRANSITION_DEACTIVATE);
+    const bool map_ok = ApplyTransition(map_server_target_, Transition::TRANSITION_DEACTIVATE,
+                                        State::PRIMARY_STATE_INACTIVE);
+    const bool amcl_ok = ApplyTransition(amcl_target_, Transition::TRANSITION_DEACTIVATE,
+                                         State::PRIMARY_STATE_INACTIVE);
     return map_ok && amcl_ok;
   }
 
   bool ActivateTarget(bool to_localization) {
     if (to_localization) {
-      return BringUp(map_server_client_) && BringUp(amcl_client_);
+      return BringUp(map_server_target_) && BringUp(amcl_target_);
     }
-    return BringUp(slam_client_);
+    return BringUp(slam_target_);
   }
 
   void DeactivateTarget(bool to_localization) {
     if (to_localization) {
-      ApplyTransition(map_server_client_, Transition::TRANSITION_DEACTIVATE);
-      ApplyTransition(amcl_client_, Transition::TRANSITION_DEACTIVATE);
+      ApplyTransition(map_server_target_, Transition::TRANSITION_DEACTIVATE,
+                      State::PRIMARY_STATE_INACTIVE);
+      ApplyTransition(amcl_target_, Transition::TRANSITION_DEACTIVATE,
+                      State::PRIMARY_STATE_INACTIVE);
     } else {
-      ApplyTransition(slam_client_, Transition::TRANSITION_DEACTIVATE);
+      ApplyTransition(slam_target_, Transition::TRANSITION_DEACTIVATE,
+                      State::PRIMARY_STATE_INACTIVE);
     }
   }
 
   bool ActivateCurrent(bool to_localization) {
     if (to_localization) {
-      return ApplyTransition(slam_client_, Transition::TRANSITION_ACTIVATE);
+      return ApplyTransition(slam_target_, Transition::TRANSITION_ACTIVATE,
+                             State::PRIMARY_STATE_ACTIVE);
     }
-    return BringUp(map_server_client_) && BringUp(amcl_client_);
+    return BringUp(map_server_target_) && BringUp(amcl_target_);
   }
 
   void PublishMode() {
@@ -194,9 +259,9 @@ class NavModeManager : public rclcpp::Node {
   std::string initial_mode_;
   NavMode mode_{NavMode::kMapping};
   rclcpp::CallbackGroup::SharedPtr client_group_;
-  rclcpp::Client<ChangeState>::SharedPtr slam_client_;
-  rclcpp::Client<ChangeState>::SharedPtr map_server_client_;
-  rclcpp::Client<ChangeState>::SharedPtr amcl_client_;
+  LifecycleTarget slam_target_;
+  LifecycleTarget map_server_target_;
+  LifecycleTarget amcl_target_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr mode_publisher_;
   rclcpp::Service<Trigger>::SharedPtr switch_service_;
   rclcpp::Service<Trigger>::SharedPtr mapping_service_;
