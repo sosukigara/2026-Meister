@@ -189,7 +189,8 @@ TEST(RosbagWorker, AutoTopicFilterKeepsOperationalAndDropsBloat) {
 TEST(RosbagWorker, BuildRecordArgsOmitsHiddenTopicsFlag) {
   const auto args = RosbagWorker::BuildRecordArgs("/tmp/ROSBAG/meister_real_test", false);
   EXPECT_EQ(std::find(args.begin(), args.end(), "--include-hidden-topics"), args.end());
-  EXPECT_NE(std::find(args.begin(), args.end(), "-a"), args.end());
+  EXPECT_EQ(std::find(args.begin(), args.end(), "-a"), args.end());
+  EXPECT_NE(std::find(args.begin(), args.end(), "--all-topics"), args.end());
   EXPECT_NE(std::find(args.begin(), args.end(), "--exclude-regex"), args.end());
 }
 

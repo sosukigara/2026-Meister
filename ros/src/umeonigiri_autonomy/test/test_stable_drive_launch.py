@@ -42,7 +42,27 @@ def included_names(module):
             if isinstance(entity, IncludeLaunchDescription)}
 
 
-def test_stable_drive_launch_includes_headless_navigation_and_web():
+def _make_fake_vision_share(tmp_path):
+    """テスト環境に RKNN モデルが未配置でも決定的に検証できるようダミー share を作る。"""
+    share = tmp_path / "umeonigiri_vision"
+    (share / "models").mkdir(parents=True)
+    (share / "config").mkdir(parents=True)
+    (share / "models" / "yolov8n-zoo.rknn").write_bytes(b"")
+    (share / "config" / "coco_labels.txt").write_text("bottle\n", encoding="utf-8")
+    return str(share)
+
+
+def test_stable_drive_launch_includes_headless_navigation_and_web(monkeypatch, tmp_path):
+    import ament_index_python.packages as ament_packages
+    fake_vision = _make_fake_vision_share(tmp_path)
+    orig_get_share = ament_packages.get_package_share_directory
+
+    def fake_get_share(pkg):
+        if pkg == "umeonigiri_vision":
+            return fake_vision
+        return orig_get_share(pkg)
+
+    monkeypatch.setattr(ament_packages, "get_package_share_directory", fake_get_share)
     module = load(LAUNCH / "stable_drive_vision.launch.py", "stable_drive_launch")
     names = included_names(module)
     assert {
@@ -67,8 +87,10 @@ def test_existing_headless_launch_is_unchanged_in_shape():
     assert all("webnav" not in repr(node) for node in nodes)
 
 
-def test_shared_vision_node_disables_detection_gate():
+def test_shared_vision_node_disables_detection_gate(monkeypatch, tmp_path):
+    fake_vision = _make_fake_vision_share(tmp_path)
     module = load(LAUNCH / "vision_node_common.py", "vision_node_common")
+    monkeypatch.setattr(module, "get_package_share_directory", lambda _pkg: fake_vision)
     node = module.arm_vision_node()
     assert "yolo_grasp_node" in repr(node._Node__node_executable)
     parameters = {}

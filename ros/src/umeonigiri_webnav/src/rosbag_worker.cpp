@@ -97,11 +97,12 @@ std::string RosbagWorker::BuildExcludeRegex(bool sim_mode) {
 
 std::vector<std::string> RosbagWorker::BuildRecordArgs(const std::filesystem::path& bag_path,
                                                        bool sim_mode) {
+  // Use --all-topics (not -a/--all) so ROS 2 Jazzy does not subscribe to service event topics.
   return {
       "ros2",
       "bag",
       "record",
-      "-a",
+      "--all-topics",
       "-o",
       bag_path.string(),
       "--exclude-regex",

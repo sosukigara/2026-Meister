@@ -63,6 +63,9 @@
   <exec_depend>nav2_smac_planner</exec_depend>
   <exec_depend>teleop_twist_keyboard</exec_depend>
   <exec_depend>rviz2</exec_depend>
+  <exec_depend>umeonigiri_description</exec_depend>
+  <exec_depend>umeonigiri_lidar</exec_depend>
+  <exec_depend>umeonigiri_vision</exec_depend>
   <exec_depend>umeonigiri_webnav</exec_depend>
   <exec_depend>umeonigiri_serial_bridge</exec_depend>
 
