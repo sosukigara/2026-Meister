@@ -10,6 +10,7 @@
 #include "umeonigiri_moveit_config/eye_in_hand_kinematics.hpp"
 #include "umeonigiri_moveit_config/grasp_core.hpp"
 #include "umeonigiri_moveit_config/map_safety.hpp"
+#include "umeonigiri_moveit_config/parallax_object_detector.hpp"
 #include "umeonigiri_moveit_config/visual_landmark_detector.hpp"
 
 #ifndef STANDALONE_TEST
@@ -568,6 +569,115 @@ bool test_mobile_grasp_z_and_dark_object_detection()
   return true;
 }
 
+
+bool test_ground_plane_homography_parallax_rejects_flat_floor()
+{
+  const CameraIntrinsics intr{320, 180, 1.4338};
+  const Vec3 cam1{0.30, 0.00, 0.45};
+  const Vec3 cam2{0.36, 0.00, 0.45};
+  const Mat3 r_opt{{
+    {0.0, -1.0, 0.0},
+    {-1.0, 0.0, 0.0},
+    {0.0, 0.0, -1.0},
+  }};
+
+  auto project_pt = [&](const Vec3 & cam, const Vec3 & pt) -> cv::Point2d {
+      const Vec3 d{pt[0] - cam[0], pt[1] - cam[1], pt[2] - cam[2]};
+      const double ox = r_opt[0][0] * d[0] + r_opt[1][0] * d[1] + r_opt[2][0] * d[2];
+      const double oy = r_opt[0][1] * d[0] + r_opt[1][1] * d[1] + r_opt[2][1] * d[2];
+      const double oz = r_opt[0][2] * d[0] + r_opt[1][2] * d[1] + r_opt[2][2] * d[2];
+      return cv::Point2d(intr.cx() + intr.fx() * (ox / oz), intr.cy() + intr.fy() * (oy / oz));
+    };
+
+  auto render_view = [&](const Vec3 & cam) -> cv::Mat {
+      cv::Mat img(intr.height, intr.width, CV_8UC3, cv::Scalar(180, 180, 180));
+      for (int ix = 0; ix < 12; ++ix) {
+        for (int iy = -6; iy < 6; ++iy) {
+          if (((ix + iy) & 1) == 0) {continue;}
+          const double x0 = 0.05 + ix * 0.05;
+          const double y0 = iy * 0.05;
+          std::vector<cv::Point> poly;
+          for (auto [dx, dy] : std::array<std::pair<double, double>, 4>{{{0, 0}, {0.05, 0}, {0.05, 0.05}, {0, 0.05}}}) {
+            auto p = project_pt(cam, Vec3{x0 + dx, y0 + dy, 0.0});
+            poly.emplace_back(static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y)));
+          }
+          cv::fillConvexPoly(img, poly, cv::Scalar(110, 110, 110));
+        }
+      }
+      std::vector<cv::Point> obj_poly;
+      for (auto [dx, dy] : std::array<std::pair<double, double>, 4>{{{-0.025, -0.025}, {0.025, -0.025}, {0.025, 0.025}, {-0.025, 0.025}}}) {
+        auto p = project_pt(cam, Vec3{0.33 + dx, dy, 0.075});
+        obj_poly.emplace_back(static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y)));
+      }
+      cv::fillConvexPoly(img, obj_poly, cv::Scalar(35, 190, 40));
+      return img;
+    };
+
+  const cv::Mat img1 = render_view(cam1);
+  const cv::Mat img2 = render_view(cam2);
+  auto h = compute_ground_plane_homography(cam1, r_opt, cam2, r_opt, 0.0, intr);
+  if (!h.has_value()) {return false;}
+
+  const auto ev = compute_parallax_evidence(img1, img2, *h, 0.06, 0.0, 24.0);
+  if (!ev.active) {return false;}
+
+  const auto flat_pt = project_pt(cam2, Vec3{0.33, 0.14, 0.0});
+  const double flat_ov = parallax_box_overlap_ratio(ev, flat_pt.x, flat_pt.y, 40.0, 40.0);
+  const auto obj_pt = project_pt(cam2, Vec3{0.33, 0.0, 0.075});
+  const double obj_ov = parallax_box_overlap_ratio(ev, obj_pt.x, obj_pt.y, 40.0, 40.0);
+  return flat_ov >= 0.0 && flat_ov < 0.05 && obj_ov > 0.20;
+}
+
+bool test_two_view_triangulation_and_grasp_geometry()
+{
+  const CameraIntrinsics intr{640, 360, 1.4338};
+  const Vec3 cam1{0.30, 0.00, 0.40};
+  const Vec3 cam2{0.30, 0.06, 0.40};
+  const Mat3 r_opt{{
+    {0.0, -1.0, 0.0},
+    {-1.0, 0.0, 0.0},
+    {0.0, 0.0, -1.0},
+  }};
+  const Vec3 gt{0.32, 0.02, 0.068};
+  auto proj = [&](const Vec3 & c) -> std::pair<double, double> {
+      const Vec3 d{gt[0] - c[0], gt[1] - c[1], gt[2] - c[2]};
+      const double ox = r_opt[0][0] * d[0] + r_opt[1][0] * d[1] + r_opt[2][0] * d[2];
+      const double oy = r_opt[0][1] * d[0] + r_opt[1][1] * d[1] + r_opt[2][1] * d[2];
+      const double oz = r_opt[0][2] * d[0] + r_opt[1][2] * d[1] + r_opt[2][2] * d[2];
+      return {intr.cx() + intr.fx() * (ox / oz), intr.cy() + intr.fy() * (oy / oz)};
+    };
+  const auto [u1, v1] = proj(cam1);
+  const auto [u2, v2] = proj(cam2);
+  auto tri = triangulate_two_view_3d(u1, v1, cam1, r_opt, u2, v2, cam2, r_opt, 0.0, intr, 0.02);
+  if (!tri.has_value()) {return false;}
+  const double err = std::hypot(tri->xyz[0] - gt[0], std::hypot(tri->xyz[1] - gt[1], tri->xyz[2] - gt[2]));
+  if (err > 1e-4 || std::abs(tri->height_above_floor_m - 0.068) > 1e-4) {return false;}
+
+  cv::Mat scene(360, 640, CV_8UC3, cv::Scalar(160, 165, 170));
+  cv::rectangle(scene, cv::Rect(300, 140, 35, 90), cv::Scalar(30, 80, 210), cv::FILLED);
+  const auto g_ok = extract_class_agnostic_grasp_geometry(
+      scene, 317.5, 185.0, 45.0, 100.0, cam1, r_opt, 0.04, intr, 0.075);
+  if (!g_ok.valid || !g_ok.graspable || g_ok.short_width_m > 0.055) {return false;}
+
+  cv::Mat big_scene(360, 640, CV_8UC3, cv::Scalar(160, 165, 170));
+  cv::rectangle(big_scene, cv::Rect(250, 120, 120, 120), cv::Scalar(30, 80, 210), cv::FILLED);
+  const auto g_big = extract_class_agnostic_grasp_geometry(
+      big_scene, 310.0, 180.0, 130.0, 130.0, cam1, r_opt, 0.04, intr, 0.075);
+  if (!g_big.valid || g_big.graspable) {return false;}
+
+  OccupancyGrid2D grid;
+  grid.width = 40;
+  grid.height = 40;
+  grid.resolution = 0.05;
+  grid.origin_x = -1.0;
+  grid.origin_y = -1.0;
+  grid.data.assign(1600, 0);
+  for (int x = 0; x < 40; ++x) {grid.data[30 * 40 + x] = 100;}
+  if (!is_point_near_map_wall(grid, 0.0, 0.45, 0.12)) {return false;}
+  if (is_point_near_map_wall(grid, 0.0, 0.10, 0.12)) {return false;}
+  return true;
+}
+
 #ifdef STANDALONE_TEST
 int main()
 {
@@ -673,5 +783,11 @@ TEST(GraspCoreCpp, MapWallAvoidanceBaseAlignment) {
 }
 TEST(GraspCoreCpp, MobileGraspZAndDarkObjectDetection) {
   EXPECT_TRUE(test_mobile_grasp_z_and_dark_object_detection());
+}
+TEST(GraspCoreCpp, GroundPlaneHomographyParallaxRejectsFlatFloor) {
+  EXPECT_TRUE(test_ground_plane_homography_parallax_rejects_flat_floor());
+}
+TEST(GraspCoreCpp, TwoViewTriangulationAndGraspGeometry) {
+  EXPECT_TRUE(test_two_view_triangulation_and_grasp_geometry());
 }
 #endif

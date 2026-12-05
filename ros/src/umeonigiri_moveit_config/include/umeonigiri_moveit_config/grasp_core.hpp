@@ -60,6 +60,7 @@ struct DetectionItem
   double cy = 0.0;
   double width = 0.0;
   double height = 0.0;
+  double theta = 0.0;  // Optimal gripper-opening axis yaw [rad] from minAreaRect (0 if unset)
 };
 
 struct CameraConfig
@@ -88,7 +89,12 @@ struct GraspConfig
   double grasp_plane_z = 0.042;
   double approach_height_m = 0.12;
   double inspect_height_m = 0.16;
+  double fine_inspect_height_m = 0.075;
   double lift_height_m = 0.17;
+  bool two_stage_ibvs = true;
+  bool active_parallax_enabled = false;
+  int max_grasp_retries = 1;
+  double gripper_empty_threshold_m = 0.004;
   double tip_pitch_rad = kPi;
   bool strict_vertical_pitch = false;
   double pitch_search_deg = 0.0;

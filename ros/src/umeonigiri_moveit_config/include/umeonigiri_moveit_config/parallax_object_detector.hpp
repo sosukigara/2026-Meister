@@ -1,0 +1,468 @@
+#ifndef UMEONIGIRI_MOVEIT_CONFIG__PARALLAX_OBJECT_DETECTOR_HPP_
+#define UMEONIGIRI_MOVEIT_CONFIG__PARALLAX_OBJECT_DETECTOR_HPP_
+
+// Class-agnostic 3D object verification & grasp-geometry extraction for a single
+// eye-in-hand RGB camera without custom model training:
+//   1. Analytical ground-plane homography warping eliminates flat floor texture & cast shadows.
+//   2. Two-view ray-ray triangulation recovers metric height Z above floor.
+//   3. Local Lab-color + edge ROI segmentation + cv::minAreaRect extracts grasp width & yaw.
+//   4. /map OccupancyGrid wall proximity filter rejects walls and fixed structures.
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include "umeonigiri_moveit_config/eye_in_hand_kinematics.hpp"
+#include "umeonigiri_moveit_config/map_safety.hpp"
+
+namespace umeonigiri_grasp
+{
+
+struct ParallaxEvidence
+{
+  cv::Mat mask;         // CV_8UC1 binary parallax hotspot mask (255 = elevated above floor)
+  cv::Mat valid_region; // CV_8UC1 valid overlap mask after homography warp
+  double baseline_m = 0.0;
+  bool active = false;
+};
+
+struct TriangulatedPoint
+{
+  Vec3 xyz{};
+  double height_above_floor_m = 0.0;
+  double ray_gap_m = 0.0;
+};
+
+struct GraspGeometry
+{
+  double cx = 0.0;
+  double cy = 0.0;
+  double short_width_m = 0.0;
+  double long_length_m = 0.0;
+  double aspect_ratio = 1.0;
+  double grasp_yaw_rad = 0.0;  // Optimal gripper-opening direction angle in image/optical XY
+  bool valid = false;
+  bool graspable = true;
+};
+
+inline Mat3 mat3_transpose(const Mat3 & m) noexcept
+{
+  return Mat3{{
+    {m[0][0], m[1][0], m[2][0]},
+    {m[0][1], m[1][1], m[2][1]},
+    {m[0][2], m[1][2], m[2][2]},
+  }};
+}
+
+// Computes exact 3x3 pixel homography H mapping floor-plane points (z = plane_z)
+// from previous camera frame to current camera frame: p_curr ~ H * p_prev.
+// Both camera poses must be expressed in the same fixed world/odom/base frame.
+inline std::optional<cv::Mat> compute_ground_plane_homography(
+  const Vec3 & cam_prev,
+  const Mat3 & r_world_opt_prev,
+  const Vec3 & cam_curr,
+  const Mat3 & r_world_opt_curr,
+  double plane_z,
+  const CameraIntrinsics & intr) noexcept
+{
+  const double d = cam_prev[2] - plane_z;
+  if (d <= 0.05 || (cam_curr[2] - plane_z) <= 0.05) {
+    return std::nullopt;
+  }
+
+  // Relative transform mapping a point in prev optical frame into curr optical frame:
+  //   X_curr = R_rel * X_prev + t_rel
+  const Mat3 r_curr_t = mat3_transpose(r_world_opt_curr);
+  const Mat3 r_rel = mat3_mul(r_curr_t, r_world_opt_prev);
+  const Vec3 dc{
+    cam_prev[0] - cam_curr[0],
+    cam_prev[1] - cam_curr[1],
+    cam_prev[2] - cam_curr[2],
+  };
+  const Vec3 t_rel = mat3_vec(r_curr_t, dc);
+
+  // Floor plane in world frame: z = plane_z -> normal n_world = (0, 0, 1).
+  // In prev optical frame: n_prev^T * X_prev = -d, where n_prev = R_prev^T * (0,0,1).
+  // Therefore (1 / d) * (-n_prev^T * X_prev) = 1 -> H_norm = R_rel - (t_rel * n_prev^T) / d.
+  const Vec3 n_prev{
+    r_world_opt_prev[2][0],
+    r_world_opt_prev[2][1],
+    r_world_opt_prev[2][2],
+  };
+
+  cv::Mat h_norm(3, 3, CV_64F);
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      h_norm.at<double>(i, j) = r_rel[i][j] - (t_rel[i] * n_prev[j]) / d;
+    }
+  }
+
+  const double fx = intr.fx();
+  const double fy = intr.fy();
+  const double cx = intr.cx();
+  const double cy = intr.cy();
+  cv::Mat k_mat = (cv::Mat_<double>(3, 3) <<
+    fx, 0.0, cx,
+    0.0, fy, cy,
+    0.0, 0.0, 1.0);
+  cv::Mat k_inv = (cv::Mat_<double>(3, 3) <<
+    1.0 / fx, 0.0, -cx / fx,
+    0.0, 1.0 / fy, -cy / fy,
+    0.0, 0.0, 1.0);
+
+  cv::Mat h_pix = k_mat * h_norm * k_inv;
+  const double scale = h_pix.at<double>(2, 2);
+  if (!std::isfinite(scale) || std::abs(scale) < 1e-9) {
+    return std::nullopt;
+  }
+  h_pix /= scale;
+  return h_pix;
+}
+
+// Warps prev_bgr onto curr_bgr via the floor homography and extracts regions where
+// elevated 3D objects produce parallax residuals (flat floor texture & shadows cancel out).
+inline ParallaxEvidence compute_parallax_evidence(
+  const cv::Mat & prev_bgr,
+  const cv::Mat & curr_bgr,
+  const cv::Mat & h_prev_to_curr,
+  double baseline_m,
+  double bottom_exclude_ratio = 0.0,
+  double diff_thresh = 24.0)
+{
+  ParallaxEvidence out;
+  out.baseline_m = baseline_m;
+  if (prev_bgr.empty() || curr_bgr.empty() || prev_bgr.size() != curr_bgr.size() ||
+    h_prev_to_curr.empty())
+  {
+    return out;
+  }
+
+  cv::Mat warped;
+  cv::warpPerspective(
+      prev_bgr, warped, h_prev_to_curr, curr_bgr.size(),
+      cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
+
+  // Track which pixels came from inside prev_bgr (eroded to suppress border interpolation artifacts).
+  cv::Mat ones(prev_bgr.size(), CV_8UC1, cv::Scalar(255));
+  cv::Mat valid;
+  cv::warpPerspective(
+      ones, valid, h_prev_to_curr, curr_bgr.size(),
+      cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
+  const cv::Mat erode_k = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(7, 7));
+  cv::erode(valid, valid, erode_k);
+
+  if (bottom_exclude_ratio > 0.0) {
+    const int valid_h = std::max(
+        1,
+        static_cast<int>(std::floor(
+            static_cast<double>(curr_bgr.rows) * (1.0 - std::clamp(bottom_exclude_ratio, 0.0, 0.45)))));
+    if (valid_h < valid.rows) {
+      valid.rowRange(valid_h, valid.rows).setTo(0);
+    }
+  }
+
+  // Blur slightly before Lab residual so sub-pixel odometry jitter on floor grain cancels out.
+  cv::Mat curr_blur, warp_blur, curr_lab, warp_lab;
+  cv::GaussianBlur(curr_bgr, curr_blur, cv::Size(5, 5), 0.0);
+  cv::GaussianBlur(warped, warp_blur, cv::Size(5, 5), 0.0);
+  cv::cvtColor(curr_blur, curr_lab, cv::COLOR_BGR2Lab);
+  cv::cvtColor(warp_blur, warp_lab, cv::COLOR_BGR2Lab);
+
+  cv::Mat abs_lab;
+  cv::absdiff(curr_lab, warp_lab, abs_lab);
+  std::vector<cv::Mat> ch;
+  cv::split(abs_lab, ch);
+  // Weight chromaticity (a, b) higher than L to stay invariant to mild exposure shifts.
+  cv::Mat score_f;
+  ch[0].convertTo(score_f, CV_32F, 0.65);
+  cv::Mat a_f, b_f;
+  ch[1].convertTo(a_f, CV_32F, 1.35);
+  ch[2].convertTo(b_f, CV_32F, 1.35);
+  score_f += a_f + b_f;
+
+  cv::Mat mask;
+  cv::threshold(score_f, mask, diff_thresh, 255.0, cv::THRESH_BINARY);
+  mask.convertTo(mask, CV_8UC1);
+  cv::bitwise_and(mask, valid, mask);
+
+  const cv::Mat k_open = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(3, 3));
+  const cv::Mat k_close = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(9, 9));
+  cv::morphologyEx(mask, mask, cv::MORPH_OPEN, k_open);
+  cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, k_close);
+
+  out.mask = std::move(mask);
+  out.valid_region = std::move(valid);
+  out.active = true;
+  return out;
+}
+
+// Fraction of a bounding box that overlaps the parallax hotspot mask (within valid region).
+inline double parallax_box_overlap_ratio(
+  const ParallaxEvidence & ev, double cx, double cy, double w, double h) noexcept
+{
+  if (!ev.active || ev.mask.empty() || ev.valid_region.empty()) {
+    return -1.0;
+  }
+  const int x0 = std::clamp(static_cast<int>(std::floor(cx - 0.5 * w)), 0, ev.mask.cols - 1);
+  const int y0 = std::clamp(static_cast<int>(std::floor(cy - 0.5 * h)), 0, ev.mask.rows - 1);
+  const int x1 = std::clamp(static_cast<int>(std::ceil(cx + 0.5 * w)), x0 + 1, ev.mask.cols);
+  const int y1 = std::clamp(static_cast<int>(std::ceil(cy + 0.5 * h)), y0 + 1, ev.mask.rows);
+  const cv::Rect r(x0, y0, x1 - x0, y1 - y0);
+  const int valid_px = cv::countNonZero(ev.valid_region(r));
+  if (valid_px < 16) {
+    return -1.0;  // Outside warped overlap; do not penalize.
+  }
+  const int hit_px = cv::countNonZero(ev.mask(r));
+  return static_cast<double>(hit_px) / static_cast<double>(valid_px);
+}
+
+// Exact two-view midpoint ray-ray triangulation from two known eye-in-hand camera poses.
+inline std::optional<TriangulatedPoint> triangulate_two_view_3d(
+  double u1,
+  double v1,
+  const Vec3 & cam1,
+  const Mat3 & r_opt1,
+  double u2,
+  double v2,
+  const Vec3 & cam2,
+  const Mat3 & r_opt2,
+  double floor_z,
+  const CameraIntrinsics & intr,
+  double max_ray_gap_m = 0.035) noexcept
+{
+  const double inv_f = 1.0 / intr.fx();
+  auto make_unit_ray = [&](double u, double v, const Mat3 & r_opt) -> Vec3 {
+      const Vec3 ro{(u - intr.cx()) * inv_f, (v - intr.cy()) * inv_f, 1.0};
+      const Vec3 rw = mat3_vec(r_opt, ro);
+      const double n = std::sqrt(rw[0] * rw[0] + rw[1] * rw[1] + rw[2] * rw[2]);
+      return (n > 1e-9) ? Vec3{rw[0] / n, rw[1] / n, rw[2] / n} : Vec3{0.0, 0.0, -1.0};
+    };
+
+  const Vec3 d1 = make_unit_ray(u1, v1, r_opt1);
+  const Vec3 d2 = make_unit_ray(u2, v2, r_opt2);
+  const Vec3 w0{cam1[0] - cam2[0], cam1[1] - cam2[1], cam1[2] - cam2[2]};
+
+  const double b = d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2];
+  const double d = d1[0] * w0[0] + d1[1] * w0[1] + d1[2] * w0[2];
+  const double e = d2[0] * w0[0] + d2[1] * w0[1] + d2[2] * w0[2];
+  const double denom = 1.0 - b * b;
+  if (denom < 1e-5) {
+    return std::nullopt;  // Nearly parallel rays
+  }
+
+  const double t1 = (b * e - d) / denom;
+  const double t2 = (e - b * d) / denom;
+  if (t1 <= 0.03 || t2 <= 0.03 || t1 > 3.5 || t2 > 3.5) {
+    return std::nullopt;
+  }
+
+  const Vec3 p1{cam1[0] + t1 * d1[0], cam1[1] + t1 * d1[1], cam1[2] + t1 * d1[2]};
+  const Vec3 p2{cam2[0] + t2 * d2[0], cam2[1] + t2 * d2[1], cam2[2] + t2 * d2[2]};
+  const double gap = std::sqrt(
+      (p1[0] - p2[0]) * (p1[0] - p2[0]) +
+      (p1[1] - p2[1]) * (p1[1] - p2[1]) +
+      (p1[2] - p2[2]) * (p1[2] - p2[2]));
+  if (gap > max_ray_gap_m) {
+    return std::nullopt;
+  }
+
+  const Vec3 mid{0.5 * (p1[0] + p2[0]), 0.5 * (p1[1] + p2[1]), 0.5 * (p1[2] + p2[2])};
+  return TriangulatedPoint{mid, mid[2] - floor_z, gap};
+}
+
+// Class-agnostic local ROI segmentation (Lab color distance from ROI border + Otsu + morphology)
+// + cv::minAreaRect -> extracts metric short-side width, long-side length, and optimal grasp yaw.
+inline GraspGeometry extract_class_agnostic_grasp_geometry(
+  const cv::Mat & bgr,
+  double box_cx,
+  double box_cy,
+  double box_w,
+  double box_h,
+  const Vec3 & cam_pos,
+  const Mat3 & r_base_opt,
+  double plane_z,
+  const CameraIntrinsics & intr,
+  double max_grasp_width_m = 0.075)
+{
+  GraspGeometry out;
+  out.cx = box_cx;
+  out.cy = box_cy;
+  if (bgr.empty() || box_w < 8.0 || box_h < 8.0) {
+    return out;
+  }
+
+  const int pad = 6;
+  const int x0 = std::clamp(static_cast<int>(std::floor(box_cx - 0.5 * box_w)) - pad, 0, bgr.cols - 1);
+  const int y0 = std::clamp(static_cast<int>(std::floor(box_cy - 0.5 * box_h)) - pad, 0, bgr.rows - 1);
+  const int x1 = std::clamp(static_cast<int>(std::ceil(box_cx + 0.5 * box_w)) + pad, x0 + 1, bgr.cols);
+  const int y1 = std::clamp(static_cast<int>(std::ceil(box_cy + 0.5 * box_h)) + pad, y0 + 1, bgr.rows);
+  const int rw = x1 - x0;
+  const int rh = y1 - y0;
+  if (rw < 10 || rh < 10) {
+    return out;
+  }
+
+  cv::Mat roi_lab;
+  cv::cvtColor(bgr(cv::Rect(x0, y0, rw, rh)), roi_lab, cv::COLOR_BGR2Lab);
+  cv::GaussianBlur(roi_lab, roi_lab, cv::Size(3, 3), 0.0);
+
+  // Estimate local background Lab color from the 1-px ROI border.
+  double sum_l = 0.0, sum_a = 0.0, sum_b = 0.0;
+  int cnt = 0;
+  auto accum = [&](int y, int x) {
+      const cv::Vec3b & p = roi_lab.at<cv::Vec3b>(y, x);
+      sum_l += p[0];
+      sum_a += p[1];
+      sum_b += p[2];
+      ++cnt;
+    };
+  for (int x = 0; x < rw; ++x) {
+    accum(0, x);
+    if (rh > 1) {accum(rh - 1, x);}
+  }
+  for (int y = 1; y + 1 < rh; ++y) {
+    accum(y, 0);
+    if (rw > 1) {accum(y, rw - 1);}
+  }
+  const double bg_l = sum_l / std::max(1, cnt);
+  const double bg_a = sum_a / std::max(1, cnt);
+  const double bg_b = sum_b / std::max(1, cnt);
+
+  cv::Mat dist_u8(rh, rw, CV_8UC1);
+  for (int y = 0; y < rh; ++y) {
+    const cv::Vec3b * sp = roi_lab.ptr<cv::Vec3b>(y);
+    uint8_t * dp = dist_u8.ptr<uint8_t>(y);
+    for (int x = 0; x < rw; ++x) {
+      const double dl = static_cast<double>(sp[x][0]) - bg_l;
+      const double da = static_cast<double>(sp[x][1]) - bg_a;
+      const double db = static_cast<double>(sp[x][2]) - bg_b;
+      // Downweight darker-only luminance shifts to avoid merging cast shadows into object mask.
+      const double l_term = (dl < 0.0) ? (0.45 * dl) : (0.85 * dl);
+      const double d = std::sqrt(l_term * l_term + 1.5 * da * da + 1.5 * db * db);
+      dp[x] = static_cast<uint8_t>(std::clamp(std::lround(d), 0L, 255L));
+    }
+  }
+
+  cv::Mat mask;
+  cv::threshold(dist_u8, mask, 0.0, 255.0, cv::THRESH_BINARY | cv::THRESH_OTSU);
+  const cv::Mat k_open = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(3, 3));
+  const cv::Mat k_close = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
+  cv::morphologyEx(mask, mask, cv::MORPH_OPEN, k_open);
+  cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, k_close);
+
+  std::vector<std::vector<cv::Point>> contours;
+  cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+  const double roi_area = static_cast<double>(rw * rh);
+  const std::vector<cv::Point> * best = nullptr;
+  double best_area = 0.0;
+  for (const auto & c : contours) {
+    const double a = cv::contourArea(c);
+    if (a < 0.05 * roi_area || a > 0.92 * roi_area) {
+      continue;
+    }
+    if (a > best_area) {
+      best_area = a;
+      best = &c;
+    }
+  }
+  if (best == nullptr) {
+    return out;
+  }
+
+  const cv::Moments m = cv::moments(*best);
+  if (m.m00 > 1e-6) {
+    out.cx = static_cast<double>(x0) + m.m10 / m.m00;
+    out.cy = static_cast<double>(y0) + m.m01 / m.m00;
+  }
+
+  const cv::RotatedRect rr = cv::minAreaRect(*best);
+  cv::Point2f pts[4];
+  rr.points(pts);
+  // Compute both edges of the rotated box in metric base XY by projecting corners onto plane_z.
+  auto proj_pt = [&](const cv::Point2f & p) -> std::optional<Vec3> {
+      return pixel_to_base_3d(
+          static_cast<double>(x0) + p.x,
+          static_cast<double>(y0) + p.y,
+          plane_z, cam_pos, r_base_opt, intr, 0.03, 2.5);
+    };
+  auto p0 = proj_pt(pts[0]);
+  auto p1 = proj_pt(pts[1]);
+  auto p2 = proj_pt(pts[2]);
+  if (!p0.has_value() || !p1.has_value() || !p2.has_value()) {
+    return out;
+  }
+
+  const double e01_x = (*p1)[0] - (*p0)[0];
+  const double e01_y = (*p1)[1] - (*p0)[1];
+  const double e12_x = (*p2)[0] - (*p1)[0];
+  const double e12_y = (*p2)[1] - (*p1)[1];
+  const double len01 = std::hypot(e01_x, e01_y);
+  const double len12 = std::hypot(e12_x, e12_y);
+
+  // Grasp opening axis should align with the SHORT edge (perpendicular to the long edge).
+  if (len01 <= len12) {
+    out.short_width_m = len01;
+    out.long_length_m = len12;
+    out.grasp_yaw_rad = std::atan2(e01_y, e01_x);
+  } else {
+    out.short_width_m = len12;
+    out.long_length_m = len01;
+    out.grasp_yaw_rad = std::atan2(e12_y, e12_x);
+  }
+  // Wrap grasp_yaw_rad to [-pi/2, pi/2] since parallel jaws are 180-deg symmetric.
+  while (out.grasp_yaw_rad > 0.5 * kPi) {out.grasp_yaw_rad -= kPi;}
+  while (out.grasp_yaw_rad < -0.5 * kPi) {out.grasp_yaw_rad += kPi;}
+  out.aspect_ratio = (out.short_width_m > 1e-4) ? (out.long_length_m / out.short_width_m) : 1.0;
+  out.graspable = (out.short_width_m >= 0.008 && out.short_width_m <= max_grasp_width_m);
+  out.valid = true;
+  return out;
+}
+
+// Returns true if world/map point (map_x, map_y) is within wall_margin_m of an occupied /map cell.
+inline bool is_point_near_map_wall(
+  const OccupancyGrid2D & grid,
+  double map_x,
+  double map_y,
+  double wall_margin_m = 0.12,
+  int8_t occupied_threshold = 50) noexcept
+{
+  if (!grid.valid() || wall_margin_m < 0.0) {
+    return false;
+  }
+  const double dx = map_x - grid.origin_x;
+  const double dy = map_y - grid.origin_y;
+  const double c = std::cos(grid.origin_yaw);
+  const double s = std::sin(grid.origin_yaw);
+  const double inv_res = 1.0 / grid.resolution;
+  const double gx_f = (c * dx + s * dy) * inv_res;
+  const double gy_f = (-s * dx + c * dy) * inv_res;
+  const int r_cells = std::max(0, static_cast<int>(std::ceil(wall_margin_m * inv_res)));
+  const int cx = static_cast<int>(std::floor(gx_f));
+  const int cy = static_cast<int>(std::floor(gy_f));
+  const double margin_sq = wall_margin_m * wall_margin_m;
+
+  for (int gy = std::max(0, cy - r_cells); gy <= std::min(grid.height - 1, cy + r_cells); ++gy) {
+    for (int gx = std::max(0, cx - r_cells); gx <= std::min(grid.width - 1, cx + r_cells); ++gx) {
+      const int8_t val = grid.data[static_cast<size_t>(gy) * static_cast<size_t>(grid.width) +
+        static_cast<size_t>(gx)];
+      if (val >= occupied_threshold) {
+        const double cell_dx = (static_cast<double>(gx) + 0.5 - gx_f) * grid.resolution;
+        const double cell_dy = (static_cast<double>(gy) + 0.5 - gy_f) * grid.resolution;
+        if (cell_dx * cell_dx + cell_dy * cell_dy <= margin_sq) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+}  // namespace umeonigiri_grasp
+
+#endif  // UMEONIGIRI_MOVEIT_CONFIG__PARALLAX_OBJECT_DETECTOR_HPP_

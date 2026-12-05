@@ -5,6 +5,7 @@ auto_grasp_node:
   ros__parameters:
     use_sim_time: true
     auto_start: true
+    stop_on_detect: false
     init_look_floor: true
     # Benchtop fixed-base arm simulation has no mobile chassis or /map.
     map_wall_avoidance_enabled: false
@@ -41,9 +42,13 @@ auto_grasp_node:
 
     # Target picking plane & vertical clearance [m] in virtual_arm_base_link.
     # strict_vertical_pitch: true + pitch_search_deg: 0.0 locks wrist straight down (pitch = pi).
-    grasp_plane_z: 0.042
+    grasp_plane_z: 0.066
     approach_height_m: 0.09
     inspect_height_m: 0.14
+    fine_inspect_height_m: 0.105
+    two_stage_ibvs: true
+    active_parallax_enabled: false
+    max_grasp_retries: 1
     lift_height_m: 0.15
     tip_pitch_rad: 3.14159265
     strict_vertical_pitch: false

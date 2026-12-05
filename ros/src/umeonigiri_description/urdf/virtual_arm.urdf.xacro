@@ -176,8 +176,9 @@
       <material name="anodized_dark"/>
     </visual>
     <collision>
-      <origin xyz="0 0 0.055"/>
-      <geometry><box size="0.055 0.055 0.100"/></geometry>
+      <!-- Matched to arm_wrist.stl (Z=[-0.0067, 0.0904]) so collision does not intrude into finger pinch zone. -->
+      <origin xyz="-0.014 0 0.042"/>
+      <geometry><box size="0.072 0.052 0.096"/></geometry>
     </collision>
     <inertial>
       <origin xyz="0 0 0.055"/>

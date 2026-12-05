@@ -1,13 +1,17 @@
-// High-speed C++17 color-agnostic visual landmark & YOLO sub-pixel refinement node.
-// Zero HSV / color thresholding: uses YOLO detections refined to sub-pixel grayscale
-// centroids, with an optional grayscale structural landmark fallback when no YOLO stream runs.
+// High-speed C++17 class-agnostic visual landmark, ground-plane homography parallax,
+// and grasp-geometry detector node (zero custom training required).
+// Fuses analytical floor-homography parallax (to reject flat floor texture & shadows),
+// /map wall exclusion, Lab-color local segmentation + minAreaRect grasp width/yaw,
+// and optional YOLO/FastSAM detections.
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,26 +19,48 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
+#include "nav_msgs/msg/occupancy_grid.hpp"
+#include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/compressed_image.hpp"
 #include "sensor_msgs/msg/image.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
 #include "std_msgs/msg/string.hpp"
+#include "tf2_msgs/msg/tf_message.hpp"
 #include "vision_msgs/msg/detection2_d.hpp"
 #include "vision_msgs/msg/detection2_d_array.hpp"
 #include "vision_msgs/msg/object_hypothesis_with_pose.hpp"
 
+#include "umeonigiri_moveit_config/arm_ik_4dof.hpp"
+#include "umeonigiri_moveit_config/eye_in_hand_kinematics.hpp"
+#include "umeonigiri_moveit_config/grasp_core.hpp"
+#include "umeonigiri_moveit_config/map_safety.hpp"
+#include "umeonigiri_moveit_config/parallax_object_detector.hpp"
 #include "umeonigiri_moveit_config/visual_landmark_detector.hpp"
 
 namespace
 {
+
+constexpr std::array<const char *, 4> kArmJointNames = {
+  "virtual_joint1", "virtual_joint2", "virtual_joint3", "virtual_joint4"};
+
+std::string normalize_frame_id(const std::string & f)
+{
+  return (!f.empty() && f.front() == '/') ? f.substr(1) : f;
+}
+
+double quat_to_yaw(const geometry_msgs::msg::Quaternion & q) noexcept
+{
+  const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
+  const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+  return std::atan2(siny_cosp, cosy_cosp);
+}
 
 class SimTargetDetectorNode : public rclcpp::Node {
 public:
   SimTargetDetectorNode()
   : Node("sim_target_detector")
   {
-    // Supported modes: "yolo" (YOLO + sub-pixel refinement), "vision" (grayscale structural
-    // landmarks, no color), or "yolo_or_vision" (YOLO preferred, structural fallback if stale).
     mode_ = this->declare_parameter<std::string>("detector_mode", "yolo_or_vision");
     const auto image_topic =
       this->declare_parameter<std::string>("image_topic", "/arm_camera/image_raw");
@@ -45,13 +71,36 @@ public:
     yolo_stale_sec_ = this->declare_parameter<double>("yolo_stale_sec", 0.45);
     overhead_roi_lock_ = this->declare_parameter<bool>("overhead_roi_lock", true);
     overhead_roi_radius_px_ = this->declare_parameter<double>("overhead_roi_radius_px", 180.0);
-    // Exclude bottom 30% of the wrist-mounted camera image where CAD arm_wrist (~24%) and gripper jaws
-    // protrude in 640x360 EMEET C960 so the arm never self-triggers.
     self_mask_bottom_ratio_ = std::clamp(
         this->declare_parameter<double>("self_mask_bottom_ratio", 0.30), 0.0, 0.45);
     publish_hud_ = this->declare_parameter<bool>("publish_hud", true);
     compressed_hud_rate_hz_ = this->declare_parameter<double>("compressed_hud_rate_hz", 2.0);
     compressed_hud_jpeg_quality_ = this->declare_parameter<int>("compressed_hud_jpeg_quality", 75);
+
+    // Class-agnostic 3D geometry & parallax gating parameters.
+    parallax_enabled_ = this->declare_parameter<bool>("parallax_enabled", true);
+    parallax_min_baseline_m_ = this->declare_parameter<double>("parallax_min_baseline_m", 0.025);
+    parallax_diff_thresh_ = this->declare_parameter<double>("parallax_diff_thresh", 24.0);
+    parallax_overlap_min_ = this->declare_parameter<double>("parallax_overlap_min", 0.08);
+    max_grasp_width_m_ = this->declare_parameter<double>("max_grasp_width_m", 0.078);
+    map_wall_exclude_margin_m_ = this->declare_parameter<double>("map_wall_exclude_margin_m", 0.12);
+    horizontal_fov_rad_ = this->declare_parameter<double>("horizontal_fov_rad", 1.4338);
+    floor_z_in_arm_base_ = this->declare_parameter<double>("floor_z_in_arm_base", 0.0);
+    const auto arm_mount = this->declare_parameter<std::vector<double>>(
+        "arm_mount_xyz", {0.0419, 0.0, 0.2481});
+    if (arm_mount.size() >= 3) {
+      arm_mount_xyz_ = {arm_mount[0], arm_mount[1], arm_mount[2]};
+    }
+    const auto cw_xyz = this->declare_parameter<std::vector<double>>(
+        "camera_wrist_xyz", {-0.062, 0.0, 0.030});
+    const auto cw_rpy = this->declare_parameter<std::vector<double>>(
+        "camera_wrist_rpy", {0.0, -umeonigiri_grasp::kPi * 0.5, 0.0});
+    if (cw_xyz.size() >= 3) {
+      cam_mount_.xyz_wrist = {cw_xyz[0], cw_xyz[1], cw_xyz[2]};
+    }
+    if (cw_rpy.size() >= 3) {
+      cam_mount_.rpy_wrist = {cw_rpy[0], cw_rpy[1], cw_rpy[2]};
+    }
 
     det_pub_ = this->create_publisher<vision_msgs::msg::Detection2DArray>("/detections", 10);
     hud_pub_ = this->create_publisher<sensor_msgs::msg::Image>("/detection_image", 5);
@@ -76,6 +125,28 @@ public:
           });
     }
 
+    js_sub_ = this->create_subscription<sensor_msgs::msg::JointState>(
+        "/joint_states", 20,
+      [this](const sensor_msgs::msg::JointState::SharedPtr msg) {on_joint_states(*msg);});
+
+    odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
+        "/odom", 20,
+      [this](const nav_msgs::msg::Odometry::SharedPtr msg) {on_odom(*msg);});
+
+    auto map_qos = rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local();
+    map_sub_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
+        "/map", map_qos,
+      [this](const nav_msgs::msg::OccupancyGrid::SharedPtr msg) {on_map(*msg);});
+
+    tf_sub_ = this->create_subscription<tf2_msgs::msg::TFMessage>(
+        "/tf", rclcpp::QoS(50),
+      [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) {on_tf(*msg);});
+
+    auto tf_static_qos = rclcpp::QoS(rclcpp::KeepLast(10)).reliable().transient_local();
+    tf_static_sub_ = this->create_subscription<tf2_msgs::msg::TFMessage>(
+        "/tf_static", tf_static_qos,
+      [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) {on_tf(*msg);});
+
     state_sub_ = this->create_subscription<std_msgs::msg::String>(
         "/auto_grasp/state",
         10,
@@ -96,14 +167,106 @@ public:
     last_compressed_hud_tp_ = last_frame_tp_;
     RCLCPP_INFO(
         this->get_logger(),
-        "C++ visual_landmark detector ready (mode=%s, no-color, self_mask_bottom=%.0f%%, image=%s, yolo=%s)",
+        "C++ class-agnostic detector ready (mode=%s, parallax=%s, max_width=%.0fmm, wall_margin=%.0fmm)",
         mode_.c_str(),
-        self_mask_bottom_ratio_ * 100.0,
-        image_topic.c_str(),
-        yolo_topic.c_str());
+        parallax_enabled_ ? "on" : "off",
+        max_grasp_width_m_ * 1000.0,
+        map_wall_exclude_margin_m_ * 1000.0);
   }
 
 private:
+  void on_joint_states(const sensor_msgs::msg::JointState & msg)
+  {
+    umeonigiri_grasp::Joint4 q{};
+    int found = 0;
+    for (size_t i = 0; i < msg.name.size() && i < msg.position.size(); ++i) {
+      for (size_t j = 0; j < 4; ++j) {
+        if (msg.name[i] == kArmJointNames[j]) {
+          q[j] = msg.position[i];
+          ++found;
+        }
+      }
+    }
+    if (found < 4) {return;}
+    std::lock_guard<std::mutex> lk(mtx_);
+    current_joints_ = q;
+    has_joints_ = true;
+  }
+
+  void on_odom(const nav_msgs::msg::Odometry & msg)
+  {
+    std::lock_guard<std::mutex> lk(mtx_);
+    odom_pose_ = umeonigiri_grasp::BasePose2D{
+      msg.pose.pose.position.x,
+      msg.pose.pose.position.y,
+      quat_to_yaw(msg.pose.pose.orientation),
+    };
+    has_odom_ = true;
+  }
+
+  void on_map(const nav_msgs::msg::OccupancyGrid & msg)
+  {
+    auto grid = std::make_shared<umeonigiri_grasp::OccupancyGrid2D>();
+    grid->width = static_cast<int>(msg.info.width);
+    grid->height = static_cast<int>(msg.info.height);
+    grid->resolution = static_cast<double>(msg.info.resolution);
+    grid->origin_x = msg.info.origin.position.x;
+    grid->origin_y = msg.info.origin.position.y;
+    grid->origin_yaw = quat_to_yaw(msg.info.origin.orientation);
+    grid->data = msg.data;
+    if (!grid->valid()) {return;}
+    std::lock_guard<std::mutex> lk(mtx_);
+    map_grid_ = std::move(grid);
+  }
+
+  void on_tf(const tf2_msgs::msg::TFMessage & msg)
+  {
+    std::optional<umeonigiri_grasp::BasePose2D> map_odom_upd;
+    std::optional<umeonigiri_grasp::BasePose2D> odom_base_upd;
+    for (const auto & t : msg.transforms) {
+      const std::string parent = normalize_frame_id(t.header.frame_id);
+      const std::string child = normalize_frame_id(t.child_frame_id);
+      if (parent == "map" && child == "odom") {
+        map_odom_upd = umeonigiri_grasp::BasePose2D{
+          t.transform.translation.x, t.transform.translation.y,
+          quat_to_yaw(t.transform.rotation)};
+      } else if (parent == "odom" && (child == "base_footprint" || child == "base_link")) {
+        odom_base_upd = umeonigiri_grasp::BasePose2D{
+          t.transform.translation.x, t.transform.translation.y,
+          quat_to_yaw(t.transform.rotation)};
+      }
+    }
+    if (!map_odom_upd.has_value() && !odom_base_upd.has_value()) {return;}
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (map_odom_upd.has_value()) {tf_map_odom_ = *map_odom_upd;}
+    if (odom_base_upd.has_value()) {tf_odom_base_ = *odom_base_upd;}
+  }
+
+  // Computes camera pose in world/odom frame (or arm_base frame on benchtop).
+  std::pair<umeonigiri_grasp::Vec3, umeonigiri_grasp::Mat3> compute_world_camera_pose(
+    const umeonigiri_grasp::Joint4 & q,
+    bool use_odom,
+    const umeonigiri_grasp::BasePose2D & odom) const noexcept
+  {
+    const auto [cam_arm, r_arm_opt] =
+      umeonigiri_grasp::eye_in_hand_camera_pose(q, arm_geom_, cam_mount_);
+    if (!use_odom) {
+      return {cam_arm, r_arm_opt};
+    }
+    const double bx = cam_arm[0] + arm_mount_xyz_[0];
+    const double by = cam_arm[1] + arm_mount_xyz_[1];
+    const double bz = cam_arm[2] + arm_mount_xyz_[2];
+    const double c = std::cos(odom.yaw);
+    const double s = std::sin(odom.yaw);
+    const umeonigiri_grasp::Vec3 cam_w{
+      odom.x + c * bx - s * by,
+      odom.y + s * bx + c * by,
+      bz,
+    };
+    const auto r_w_opt = umeonigiri_grasp::mat3_mul(umeonigiri_grasp::rot_z(odom.yaw), r_arm_opt);
+    return {cam_w, r_w_opt};
+  }
+
   static bool decode_to_bgr(const sensor_msgs::msg::Image & msg, cv::Mat & bgr_out)
   {
     if (msg.height == 0 || msg.width == 0 || msg.data.empty()) {
@@ -141,7 +304,8 @@ private:
   static bool is_vision_active_state(const std::string & state)
   {
     return state.empty() || state.rfind("INIT", 0) == 0 ||
-           state.rfind("SEARCHING", 0) == 0 || state.rfind("VISUAL_ALIGN", 0) == 0;
+           state.rfind("SEARCHING", 0) == 0 || state.rfind("STOPPING", 0) == 0 ||
+           state.rfind("VISUAL_ALIGN", 0) == 0 || state.rfind("ACTIVE_PARALLAX", 0) == 0;
   }
 
   std::vector<umeonigiri_grasp::VisualLandmark> detect_structural_fast(
@@ -181,10 +345,28 @@ private:
     bool yolo_fresh = false;
     std::string state_copy;
     std::string target_copy;
+    bool has_joints = false;
+    umeonigiri_grasp::Joint4 joints{};
+    bool has_odom = false;
+    umeonigiri_grasp::BasePose2D odom{};
+    std::shared_ptr<const umeonigiri_grasp::OccupancyGrid2D> map_grid;
+    std::optional<umeonigiri_grasp::BasePose2D> map_pose;
     {
       std::lock_guard<std::mutex> lk(mtx_);
       state_copy = grasp_state_;
       target_copy = active_target_;
+      has_joints = has_joints_;
+      joints = current_joints_;
+      has_odom = has_odom_;
+      odom = odom_pose_;
+      map_grid = map_grid_;
+      if (tf_map_odom_.has_value()) {
+        if (tf_odom_base_.has_value()) {
+          map_pose = umeonigiri_grasp::compose_pose_2d(*tf_map_odom_, *tf_odom_base_);
+        } else if (has_odom_) {
+          map_pose = umeonigiri_grasp::compose_pose_2d(*tf_map_odom_, odom_pose_);
+        }
+      }
       if (has_yolo_) {
         const double age = std::chrono::duration<double>(now_tp - latest_yolo_time_).count();
         if (age <= yolo_stale_sec_) {
@@ -217,9 +399,59 @@ private:
     }
 
     std::vector<umeonigiri_grasp::VisualLandmark> landmarks;
+    std::vector<double> landmark_thetas;
     std::string active_mode_tag = "IDLE";
 
     if (vision_active) {
+      const umeonigiri_grasp::CameraIntrinsics intr{bgr.cols, bgr.rows, horizontal_fov_rad_};
+      const bool in_visual_align = (state_copy.rfind("VISUAL_ALIGN", 0) == 0);
+
+      // Update ground-plane homography parallax evidence only during SEARCHING / ACTIVE_PARALLAX
+      // when optical axis looks downward and rotation between keyframes is small (< 15 deg).
+      umeonigiri_grasp::ParallaxEvidence parallax_ev;
+      const bool allow_parallax = parallax_enabled_ && has_joints && !in_visual_align &&
+        (state_copy.rfind("SEARCHING", 0) == 0 || state_copy.rfind("ACTIVE_PARALLAX", 0) == 0);
+      if (!allow_parallax) {
+        ref_bgr_.release();
+      } else {
+        const auto [cam_w, r_w_opt] = compute_world_camera_pose(joints, has_odom, odom);
+        const double plane_z = has_odom ? 0.0 : floor_z_in_arm_base_;
+        // Require downward optical axis so floor homography is well-conditioned.
+        if (r_w_opt[2][2] < -0.35) {
+          if (!ref_bgr_.empty() && ref_bgr_.size() == bgr.size()) {
+            const double baseline = std::hypot(
+                cam_w[0] - ref_cam_pos_[0],
+                std::hypot(cam_w[1] - ref_cam_pos_[1], cam_w[2] - ref_cam_pos_[2]));
+            // Cosine of optical-axis tilt change between ref and current frame.
+            const double cos_tilt =
+              ref_r_opt_[0][2] * r_w_opt[0][2] +
+              ref_r_opt_[1][2] * r_w_opt[1][2] +
+              ref_r_opt_[2][2] * r_w_opt[2][2];
+            if (cos_tilt < 0.96 || baseline > 0.35) {
+              ref_bgr_ = bgr.clone();
+              ref_cam_pos_ = cam_w;
+              ref_r_opt_ = r_w_opt;
+            } else if (baseline >= parallax_min_baseline_m_) {
+              auto h_mat = umeonigiri_grasp::compute_ground_plane_homography(
+                  ref_cam_pos_, ref_r_opt_, cam_w, r_w_opt, plane_z, intr);
+              if (h_mat.has_value()) {
+                parallax_ev = umeonigiri_grasp::compute_parallax_evidence(
+                    ref_bgr_, bgr, *h_mat, baseline, self_mask_bottom_ratio_, parallax_diff_thresh_);
+              }
+              if (baseline >= 0.16) {
+                ref_bgr_ = bgr.clone();
+                ref_cam_pos_ = cam_w;
+                ref_r_opt_ = r_w_opt;
+              }
+            }
+          } else {
+            ref_bgr_ = bgr.clone();
+            ref_cam_pos_ = cam_w;
+            ref_r_opt_ = r_w_opt;
+          }
+        }
+      }
+
       std::vector<umeonigiri_grasp::VisualLandmark> yolo_lms;
       const bool has_fresh_yolo =
         (mode_ != "vision" && yolo_fresh && !yolo_copy.detections.empty());
@@ -235,14 +467,9 @@ private:
           const auto & hyp = ydet.results[0].hypothesis;
           const std::string lbl = ydet.id.empty() ? hyp.class_id : ydet.id;
           auto refined = detector_.refine_yolo_box(
-              bgr,
-              lbl,
-              hyp.class_id,
-              hyp.score,
-              ydet.bbox.center.position.x,
-              ydet.bbox.center.position.y,
-              ydet.bbox.size_x,
-              ydet.bbox.size_y);
+              bgr, lbl, hyp.class_id, hyp.score,
+              ydet.bbox.center.position.x, ydet.bbox.center.position.y,
+              ydet.bbox.size_x, ydet.bbox.size_y);
           if (umeonigiri_grasp::VisualLandmarkDetector::is_in_bottom_exclusion(
                   refined.cy, bgr.rows, self_mask_bottom_ratio_))
           {
@@ -252,18 +479,11 @@ private:
         }
       }
 
-      // Scale pixel thresholds proportionally from 640px reference so 1080p (EMEET C960)
-      // and 640x480 streams maintain identical physical size and angular ROI gates.
       const double res_scale = std::max(1.0, static_cast<double>(bgr.cols) / 640.0);
       const double eff_min_area = min_area_px_ * res_scale * res_scale;
       const double eff_roi_radius = overhead_roi_radius_px_ * res_scale;
 
-      const bool in_visual_align = (state_copy.rfind("VISUAL_ALIGN", 0) == 0);
-      active_mode_tag = "YOLO+SUBPIXEL";
-
       if (in_visual_align && overhead_roi_lock_) {
-        // Phase-aware overhead IBVS lock: always publish the center-ROI physical landmark
-        // first so unrelated/out-of-class YOLO boxes can never mask the IBVS target.
         if (auto center_lm = detector_.detect_overhead_center_landmark(
                 bgr, eff_roi_radius, eff_min_area, max_area_ratio_, self_mask_bottom_ratio_))
         {
@@ -276,28 +496,92 @@ private:
         active_mode_tag = yolo_lms.empty() ? "IBVS-ROI" : "YOLO+IBVS-ROI";
       } else if (mode_ == "vision") {
         landmarks = detect_structural_fast(bgr, eff_min_area);
-        active_mode_tag = "VISION-STRUCT";
+        active_mode_tag = parallax_ev.active ? "PARALLAX+STRUCT" : "VISION-STRUCT";
       } else if (mode_ == "yolo_or_vision") {
-        // Spatial fusion: keep all YOLO detections (semantic priority) and supplement any
-        // missed/out-of-domain physical objects via shadow-rejected structural landmarks.
         const auto struct_lms = detect_structural_fast(bgr, eff_min_area);
         landmarks = umeonigiri_grasp::VisualLandmarkDetector::fuse_yolo_and_structural(
             yolo_lms, struct_lms);
-        active_mode_tag = yolo_lms.empty() ? "VISION-STRUCT" : "YOLO+STRUCT";
+        active_mode_tag = parallax_ev.active ? "PARALLAX+FUSED" :
+          (yolo_lms.empty() ? "VISION-STRUCT" : "YOLO+STRUCT");
       } else {
         landmarks = std::move(yolo_lms);
         active_mode_tag = "YOLO-STRICT";
       }
 
+      // Filter candidates via parallax evidence, /map wall exclusion, and Lab minAreaRect graspability.
+      std::vector<umeonigiri_grasp::VisualLandmark> filtered;
+      filtered.reserve(landmarks.size());
+      landmark_thetas.reserve(landmarks.size());
+
+      const auto [cam_arm, r_arm_opt] = has_joints ?
+        umeonigiri_grasp::eye_in_hand_camera_pose(joints, arm_geom_, cam_mount_) :
+        std::make_pair(umeonigiri_grasp::Vec3{}, umeonigiri_grasp::Mat3{});
+      const double plane_z_arm = has_odom ? (-arm_mount_xyz_[2] + 0.042) : (floor_z_in_arm_base_ + 0.042);
+
+      for (auto & lm : landmarks) {
+        // 1. Homography parallax gate rejects flat floor patterns & shadows when camera is moving.
+        if (parallax_ev.active && !in_visual_align) {
+          const double ov = umeonigiri_grasp::parallax_box_overlap_ratio(
+              parallax_ev, lm.cx, lm.cy, lm.width, lm.height);
+          if (ov >= 0.0 && ov < parallax_overlap_min_) {
+            continue;
+          }
+          if (ov >= parallax_overlap_min_) {
+            lm.score = std::min(0.99, lm.score + 0.08);
+          }
+        }
+
+        double grasp_theta = 0.0;
+        if (has_joints) {
+          // 2. /map wall exclusion rejects walls and fixed structures.
+          if (map_grid && map_pose.has_value() && !in_visual_align) {
+            auto arm_pt = umeonigiri_grasp::pixel_to_base_3d(
+                lm.cx, lm.cy, plane_z_arm, cam_arm, r_arm_opt, intr, 0.05, 2.5);
+            if (arm_pt.has_value()) {
+              const double bx = (*arm_pt)[0] + arm_mount_xyz_[0];
+              const double by = (*arm_pt)[1] + arm_mount_xyz_[1];
+              const double c = std::cos(map_pose->yaw);
+              const double s = std::sin(map_pose->yaw);
+              const double mx = map_pose->x + c * bx - s * by;
+              const double my = map_pose->y + s * bx + c * by;
+              if (umeonigiri_grasp::is_point_near_map_wall(
+                      *map_grid, mx, my, map_wall_exclude_margin_m_))
+              {
+                continue;
+              }
+            }
+          }
+
+          // 3. Class-agnostic Lab ROI segmentation + minAreaRect grasp width & yaw.
+          // Allow slight oblique projection slack during tilted scan; enforce strict jaw width overhead.
+          const double width_gate = in_visual_align ? max_grasp_width_m_ : (max_grasp_width_m_ * 1.45);
+          const auto geom = umeonigiri_grasp::extract_class_agnostic_grasp_geometry(
+              bgr, lm.cx, lm.cy, lm.width, lm.height,
+              cam_arm, r_arm_opt, plane_z_arm, intr, width_gate);
+          if (geom.valid) {
+            if (!in_visual_align && !geom.graspable && geom.short_width_m > width_gate) {
+              continue;
+            }
+            grasp_theta = geom.grasp_yaw_rad;
+          }
+        }
+
+        filtered.push_back(std::move(lm));
+        landmark_thetas.push_back(grasp_theta);
+      }
+      landmarks = std::move(filtered);
+
       vision_msgs::msg::Detection2DArray out;
       out.header = msg.header;
       out.detections.reserve(landmarks.size());
-      for (const auto & lm : landmarks) {
+      for (size_t i = 0; i < landmarks.size(); ++i) {
+        const auto & lm = landmarks[i];
         vision_msgs::msg::Detection2D det;
         det.header = msg.header;
         det.id = lm.label;
         det.bbox.center.position.x = lm.cx;
         det.bbox.center.position.y = lm.cy;
+        det.bbox.center.theta = landmark_thetas[i];
         det.bbox.size_x = lm.width;
         det.bbox.size_y = lm.height;
         vision_msgs::msg::ObjectHypothesisWithPose hyp;
@@ -306,18 +590,14 @@ private:
         det.results.push_back(hyp);
         out.detections.push_back(std::move(det));
       }
+
       det_pub_->publish(out);
     }
 
     if (want_raw_hud || want_compressed_hud) {
       detector_.draw_hud(
-          bgr,
-          landmarks,
-          active_mode_tag,
-          state_copy,
-          target_copy,
-          fps_ema_,
-          self_mask_bottom_ratio_);
+          bgr, landmarks, active_mode_tag, state_copy, target_copy,
+          fps_ema_, self_mask_bottom_ratio_);
       if (want_raw_hud) {
         sensor_msgs::msg::Image hud_msg;
         hud_msg.header = msg.header;
@@ -362,16 +642,33 @@ private:
   }
 
   umeonigiri_grasp::VisualLandmarkDetector detector_;
+  umeonigiri_grasp::ArmGeometry arm_geom_;
+  umeonigiri_grasp::EyeInHandMount cam_mount_;
+  umeonigiri_grasp::Vec3 arm_mount_xyz_{0.0419, 0.0, 0.2481};
+
   std::string mode_;
-  double min_area_px_ = 350.0;
+  double min_area_px_ = 180.0;
   double max_area_ratio_ = 0.25;
   double yolo_stale_sec_ = 0.45;
   bool overhead_roi_lock_ = true;
-  double overhead_roi_radius_px_ = 150.0;
+  double overhead_roi_radius_px_ = 180.0;
   double self_mask_bottom_ratio_ = 0.30;
   bool publish_hud_ = true;
   double compressed_hud_rate_hz_ = 2.0;
   int compressed_hud_jpeg_quality_ = 75;
+
+  bool parallax_enabled_ = true;
+  double parallax_min_baseline_m_ = 0.025;
+  double parallax_diff_thresh_ = 24.0;
+  double parallax_overlap_min_ = 0.08;
+  double max_grasp_width_m_ = 0.078;
+  double map_wall_exclude_margin_m_ = 0.12;
+  double horizontal_fov_rad_ = 1.4338;
+  double floor_z_in_arm_base_ = 0.0;
+
+  cv::Mat ref_bgr_;
+  umeonigiri_grasp::Vec3 ref_cam_pos_{};
+  umeonigiri_grasp::Mat3 ref_r_opt_{};
 
   std::mutex mtx_;
   vision_msgs::msg::Detection2DArray latest_yolo_;
@@ -379,6 +676,13 @@ private:
   bool has_yolo_ = false;
   std::string grasp_state_ = "INIT";
   std::string active_target_;
+  umeonigiri_grasp::Joint4 current_joints_{};
+  bool has_joints_ = false;
+  umeonigiri_grasp::BasePose2D odom_pose_{};
+  bool has_odom_ = false;
+  std::shared_ptr<const umeonigiri_grasp::OccupancyGrid2D> map_grid_;
+  std::optional<umeonigiri_grasp::BasePose2D> tf_map_odom_;
+  std::optional<umeonigiri_grasp::BasePose2D> tf_odom_base_;
 
   std::chrono::steady_clock::time_point last_frame_tp_;
   std::chrono::steady_clock::time_point last_compressed_hud_tp_;
@@ -390,6 +694,11 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr compressed_hud_pub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr img_sub_;
   rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr yolo_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr js_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
+  rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
+  rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_sub_;
+  rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_static_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr state_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr target_sub_;
 };
@@ -398,7 +707,6 @@ private:
 
 int main(int argc, char ** argv)
 {
-  // Cap OpenCV worker pool to 1 thread to avoid contending with Gazebo & Nav2.
   cv::setNumThreads(1);
   rclcpp::init(argc, argv);
   rclcpp::spin(std::make_shared<SimTargetDetectorNode>());

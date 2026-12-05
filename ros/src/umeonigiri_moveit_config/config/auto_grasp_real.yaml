@@ -62,6 +62,11 @@ auto_grasp_node:
     grasp_plane_z: 0.045
     approach_height_m: 0.12
     inspect_height_m: 0.16
+    fine_inspect_height_m: 0.13
+    two_stage_ibvs: true
+    active_parallax_enabled: true
+    max_grasp_retries: 1
+    gripper_empty_threshold_m: 0.004
     lift_height_m: 0.17
     tip_pitch_rad: 3.14159265
     strict_vertical_pitch: false
@@ -99,7 +104,7 @@ auto_grasp_node:
     gripper_close_m: 0.0
 
     # TODO(calibrate): Real-arm posture joint targets [rad] (joint1..4: yaw, shoulder, elbow, wrist).
-    look_floor_joints: [0.0, -0.05, 1.80, 1.30]
+    look_floor_joints: [0.0, -0.20, 1.80, 0.93]
     drop_joints: [0.0, 0.2899, -2.0616, -1.3699]
     stow_joints: [0.0, -0.75, 1.25, 0.90]
 
