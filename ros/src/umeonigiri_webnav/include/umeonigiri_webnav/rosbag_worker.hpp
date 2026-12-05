@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -32,6 +33,16 @@ class RosbagWorker : public RosbagSink {
 
   // Resolves `<repo_root>/ROSBAG` from env or package share directory.
   static std::filesystem::path ResolveDefaultBagRoot(const std::filesystem::path& hint_dir);
+
+  // Detects whether the stack is running in simulation ("sim") or real hardware ("real").
+  static bool IsSimModeFromEnv();
+
+  // Returns the automatic exclude-regex tuned for simulation or real-hardware topics.
+  static std::string BuildExcludeRegex(bool sim_mode);
+
+  // Builds the `ros2 bag record` argv list for the given output path and mode.
+  static std::vector<std::string> BuildRecordArgs(const std::filesystem::path& bag_path,
+                                                  bool sim_mode);
 
  private:
   void ReapIfExitedLocked() const;

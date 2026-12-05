@@ -78,7 +78,7 @@ case "$DETECTOR" in
 esac
 
 if [ ! -f "$SCRIPT_DIR/ros/install/setup.bash" ]; then
-    echo "ERROR: ros/install/setup.bash not found. Run ./build.sh first." >&2
+    echo "ERROR: ros/install/setup.bash not found. Run ./build first." >&2
     exit 1
 fi
 
@@ -100,7 +100,7 @@ source "$ROS_SETUP"
 source "$SCRIPT_DIR/ros/install/setup.bash"
 
 if ! ros2 pkg prefix umeonigiri_moveit_config >/dev/null 2>&1; then
-    echo "ERROR: umeonigiri_moveit_config is not built. Run ./build.sh first." >&2
+    echo "ERROR: umeonigiri_moveit_config is not built. Run ./build first." >&2
     exit 1
 fi
 if ! ros2 pkg prefix moveit_configs_utils >/dev/null 2>&1; then

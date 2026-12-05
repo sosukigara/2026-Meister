@@ -18,7 +18,7 @@ LD-D500 LiDAR 用 ROS 2 ドライバの vendored copy。
 - `config/d500.yaml`: `port` を上流の実機固有 by-path から `/dev/ttyUSB1` に戻し
   (ESP32 ブリッジが `/dev/ttyUSB0` を使うため)、
   `frame_id` を `lidar_link` (URDF `umeonigiri_description/urdf/lidar.xacro` (real_robot.launch.py の my_robot_cpu.urdf も同名) と一致) にした。
-  実機起動 (`launch.sh` 実機モード → `real_robot.launch.py`) では launch 引数
+  実機起動 (`launch` 実機モード → `real_robot.launch.py`) では launch 引数
   `lidar_port` で上書きするため、この yaml は単体の `d500.launch.py` 用フォールバック。
 
 ## 更新手順
