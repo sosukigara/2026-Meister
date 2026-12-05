@@ -39,7 +39,7 @@ constexpr std::array<WheelSpec, 6> kWheels = {{
 constexpr double kCmdTimeoutSec = 0.5;
 constexpr double kControlPeriodSec = 0.02;  // 50 Hz
 // Realistic FOC wheel angular acceleration cap (12 rad/s^2 ~= 1.08 m/s^2 linear).
-constexpr double kMaxWheelAccelRadS2 = 12.0;
+constexpr double kMaxWheelAccelRadS2 = 28.0;
 
 struct SuspensionSpec {
   const char* topic_stem;
@@ -200,8 +200,8 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
             max_err = std::max(max_err, std::abs(steer_cmd[i] - actual_steer_[i]));
           }
         }
-        if (max_err > 0.15) {
-          const double align_scale = std::max(0.0, std::cos(std::min(max_err, M_PI_2)));
+        if (max_err > 0.25) {
+          const double align_scale = std::max(0.35, std::cos(std::min(max_err, M_PI_2)));
           for (double& v : wheel_v) {
             v *= align_scale;
           }

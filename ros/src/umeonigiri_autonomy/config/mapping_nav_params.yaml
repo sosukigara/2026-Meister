@@ -90,10 +90,10 @@ controller_server:
       plugin: "umeonigiri_autonomy::ExactPathTracker"
       max_linear_vel: 0.39
       min_linear_vel: 0.05
-      max_angular_vel: 0.90
+      max_angular_vel: 1.40
       max_linear_accel: 0.70
       max_linear_decel: 0.90
-      max_angular_accel: 1.80
+      max_angular_accel: 3.00
       max_lateral_accel: 0.40
       k_y: 12.0
       k_theta: 4.2
@@ -105,7 +105,7 @@ controller_server:
       min_turning_radius_m: 0.0
       start_rotate_enter_rad: 0.40
       start_rotate_exit_rad: 0.06
-      start_rotate_vel: 1.00
+      start_rotate_vel: 1.40
       goal_xy_tolerance: 0.04
       goal_yaw_tolerance: 0.05
       transform_tolerance: 0.15
@@ -147,7 +147,7 @@ behavior_server:
     robot_base_frame: base_footprint
     transform_tolerance: 0.1
     simulate_ahead_time: 2.0
-    max_rotational_vel: 1.0
+    max_rotational_vel: 1.4
     min_rotational_vel: 0.4
     rotational_acc_lim: 3.2
 

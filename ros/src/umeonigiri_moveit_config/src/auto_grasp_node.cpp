@@ -842,7 +842,7 @@ private:
 
   // Rotate the mobile base in place by signed_angle_rad (+CCW) using odometry feedback,
   // clamped and guarded in real time against /map walls using live map->base_footprint TF.
-  bool rotate_base_by(double signed_angle_rad, double max_wz = 0.45)
+  bool rotate_base_by(double signed_angle_rad, double max_wz = 1.05)
   {
     if (std::abs(signed_angle_rad) <= 0.025) {return false;}
 
@@ -901,7 +901,7 @@ private:
         if (std::abs(err) <= 0.025) {break;}
       }
       geometry_msgs::msg::Twist cmd;
-      const double wz_mag = std::clamp(std::abs(err) * 1.8, 0.14, std::abs(max_wz));
+      const double wz_mag = std::clamp(std::abs(err) * 2.4, 0.28, std::abs(max_wz));
       cmd.angular.z = std::copysign(wz_mag, err);
 
       if (map_wall_avoidance_enabled_) {
@@ -1680,7 +1680,7 @@ private:
           set_state("BASE_ALIGN");
           bool any_moved = false;
           if (std::abs(maneuver.turn_rad) > 0.03) {
-            any_moved = rotate_base_by(maneuver.turn_rad, 0.45) || any_moved;
+            any_moved = rotate_base_by(maneuver.turn_rad, 1.05) || any_moved;
           }
           if (std::abs(maneuver.drive_m) > 0.02) {
             any_moved = shift_base_by(maneuver.drive_m, 0.12) || any_moved;
@@ -1795,7 +1795,7 @@ private:
               arm_mount_x_, arm_mount_y_, 0.025, 1.20, 0.45);
           if (m.needed) {
             set_state("BASE_ALIGN");
-            if (std::abs(m.turn_rad) > 0.03) {rotate_base_by(m.turn_rad, 0.40);}
+            if (std::abs(m.turn_rad) > 0.03) {rotate_base_by(m.turn_rad, 0.90);}
             if (std::abs(m.drive_m) > 0.02) {shift_base_by(m.drive_m, 0.10);}
           }
           auto re = reacquire_stationary_target(retry_hint, 0.40);

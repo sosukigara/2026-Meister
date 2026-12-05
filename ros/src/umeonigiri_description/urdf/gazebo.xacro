@@ -78,19 +78,19 @@
     <!-- 4x 4WS Steering servos (STS3225 12V, +/-90 deg, fast velocity-command tracking) -->
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
       <joint_name>steer_fl_joint</joint_name><topic>/gz/chassis/steer_fl/cmd_pos</topic>
-      <use_velocity_commands>true</use_velocity_commands><p_gain>24.0</p_gain><cmd_max>5.0</cmd_max><cmd_min>-5.0</cmd_min><initial_position>0.0</initial_position>
+      <use_velocity_commands>true</use_velocity_commands><p_gain>40.0</p_gain><cmd_max>9.0</cmd_max><cmd_min>-9.0</cmd_min><initial_position>0.0</initial_position>
     </plugin>
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
       <joint_name>steer_fr_joint</joint_name><topic>/gz/chassis/steer_fr/cmd_pos</topic>
-      <use_velocity_commands>true</use_velocity_commands><p_gain>24.0</p_gain><cmd_max>5.0</cmd_max><cmd_min>-5.0</cmd_min><initial_position>0.0</initial_position>
+      <use_velocity_commands>true</use_velocity_commands><p_gain>40.0</p_gain><cmd_max>9.0</cmd_max><cmd_min>-9.0</cmd_min><initial_position>0.0</initial_position>
     </plugin>
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
       <joint_name>steer_rl_joint</joint_name><topic>/gz/chassis/steer_rl/cmd_pos</topic>
-      <use_velocity_commands>true</use_velocity_commands><p_gain>24.0</p_gain><cmd_max>5.0</cmd_max><cmd_min>-5.0</cmd_min><initial_position>0.0</initial_position>
+      <use_velocity_commands>true</use_velocity_commands><p_gain>40.0</p_gain><cmd_max>9.0</cmd_max><cmd_min>-9.0</cmd_min><initial_position>0.0</initial_position>
     </plugin>
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
       <joint_name>steer_rr_joint</joint_name><topic>/gz/chassis/steer_rr/cmd_pos</topic>
-      <use_velocity_commands>true</use_velocity_commands><p_gain>24.0</p_gain><cmd_max>5.0</cmd_max><cmd_min>-5.0</cmd_min><initial_position>0.0</initial_position>
+      <use_velocity_commands>true</use_velocity_commands><p_gain>40.0</p_gain><cmd_max>9.0</cmd_max><cmd_min>-9.0</cmd_min><initial_position>0.0</initial_position>
     </plugin>
 
     <!-- 6x FOC wheel drive velocity controllers (LA8308 90KV + 1:20 gear, R = 0.090 m) -->

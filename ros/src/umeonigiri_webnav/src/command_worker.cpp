@@ -270,14 +270,14 @@ double ComputeLinearSpeed(double remaining_m, const std::string& speed, bool bac
 }
 
 double ComputeAngularSpeed(double remaining_rad, const std::string& speed) {
-  double max_w = 0.65;
+  double max_w = 1.10;
   if (speed == "slow") {
-    max_w = 0.38;
+    max_w = 0.60;
   } else if (speed == "fast") {
-    max_w = 1.00;
+    max_w = 1.45;
   }
-  constexpr double kMinW = 0.20;
-  constexpr double kRampKp = 1.8;
+  constexpr double kMinW = 0.30;
+  constexpr double kRampKp = 2.4;
   const double mag = std::clamp(std::abs(remaining_rad) * kRampKp, kMinW, max_w);
   return remaining_rad >= 0.0 ? mag : -mag;
 }
