@@ -28,6 +28,10 @@ case "${1:-}" in
 esac
 
 if [ "$SIM" -eq 1 ]; then
+    if [ "$#" -gt 1 ]; then
+        usage >&2
+        exit 1
+    fi
     WORLD="${1:-grasp_arena}"
     case "$WORLD" in
         grasp_arena|warehouse|maze|empty|stairs) ;;

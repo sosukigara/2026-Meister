@@ -1,4 +1,5 @@
 import os
+import platform
 from launch import LaunchDescription
 from launch.actions import (
     TimerAction, ExecuteProcess, LogInfo, DeclareLaunchArgument,
@@ -42,8 +43,14 @@ def generate_launch_description():
         'controller_profile', default_value='mppi',
         description='追従コントローラ: mppi（Ackermann MPPI・動的回避）または rpp（超低CPU切り返しRPP）')
 
+    # Only enable RK3588 big.LITTLE pinning by default on 8+ core ARM64 hosts (Orange Pi 5 Max).
+    default_rk3588_affinity = (
+        'true'
+        if platform.machine().lower() in ('aarch64', 'arm64') and (os.cpu_count() or 0) >= 8
+        else 'false'
+    )
     rk3588_affinity_arg = DeclareLaunchArgument(
-        'rk3588_affinity', default_value='true',
+        'rk3588_affinity', default_value=default_rk3588_affinity,
         description='RK3588 big.LITTLE コア割当（A76=4-7: Nav2/SLAM/Vision, A55=0-3: I/O・軽量ノード）')
 
     map_arg = DeclareLaunchArgument(
@@ -76,6 +83,9 @@ def generate_launch_description():
         'use_encoder_feedback', default_value='false',
         description='FB_STATE の実測車輪エンコーダをオドメトリに使用するか')
 
+    use_pc_camera_arg = DeclareLaunchArgument(
+        'use_pc_camera', default_value='true',
+        description='ONNX バックエンド時に pc_camera (/dev/video0) を起動するか（NPU 時は自動で無効）')
     vision_model_arg = DeclareLaunchArgument(
         'vision_model', default_value='',
         description='YOLO model path (empty=auto)')
@@ -412,7 +422,7 @@ def generate_launch_description():
     vision = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_vision, 'launch', 'pc_vision.launch.py')),
         launch_arguments={
-            'use_pc_camera': 'false',
+            'use_pc_camera': LaunchConfiguration('use_pc_camera'),
             'backend': LaunchConfiguration('vision_backend'),
             'model_path': LaunchConfiguration('vision_model'),
             'inference_threads': LaunchConfiguration('vision_threads'),
@@ -442,6 +452,7 @@ def generate_launch_description():
         enable_m5_imu_arg,
         imu_port_arg,
         use_encoder_feedback_arg,
+        use_pc_camera_arg,
         vision_model_arg,
         vision_backend_arg,
         vision_threads_arg,
