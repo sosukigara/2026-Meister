@@ -1,5 +1,5 @@
 # Overlay on mapping_nav_params.yaml lowering angular accel (3.2 -> 0.9 rad/s^2) to smooth /cmd_vel.
 velocity_smoother:
   ros__parameters:
-    max_accel: [1.0, 0.0, 0.9]
-    max_decel: [-1.0, 0.0, -0.9]
+    max_accel: [1.0, 0.0, 2.2]
+    max_decel: [-1.0, 0.0, -2.5]

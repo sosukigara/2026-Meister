@@ -88,10 +88,10 @@ controller_server:
       plugin: "umeonigiri_autonomy::ExactPathTracker"
       max_linear_vel: 0.25
       min_linear_vel: 0.04
-      max_angular_vel: 0.60
+      max_angular_vel: 1.00
       max_linear_accel: 0.40
       max_linear_decel: 0.60
-      max_angular_accel: 1.00
+      max_angular_accel: 1.80
       max_lateral_accel: 0.15
       k_y: 10.0
       k_theta: 3.6
@@ -103,7 +103,7 @@ controller_server:
       min_turning_radius_m: 0.0
       start_rotate_enter_rad: 0.40
       start_rotate_exit_rad: 0.06
-      start_rotate_vel: 0.40
+      start_rotate_vel: 0.85
       goal_xy_tolerance: 0.04
       goal_yaw_tolerance: 0.05
       transform_tolerance: 0.15
@@ -146,9 +146,9 @@ behavior_server:
     robot_base_frame: base_footprint
     transform_tolerance: 0.2
     simulate_ahead_time: 2.0
-    max_rotational_vel: 0.60
-    min_rotational_vel: 0.15
-    rotational_acc_lim: 0.80
+    max_rotational_vel: 1.00
+    min_rotational_vel: 0.25
+    rotational_acc_lim: 1.60
 
 velocity_smoother:
   ros__parameters:
@@ -157,10 +157,10 @@ velocity_smoother:
     # Preserve turning curvature (v/omega) during acceleration and braking.
     scale_velocities: true
     feedback: "CLOSED_LOOP"
-    max_velocity: [0.25, 0.0, 0.60]
-    min_velocity: [-0.15, 0.0, -0.60]
-    max_accel: [0.40, 0.0, 0.80]
-    max_decel: [-0.60, 0.0, -1.00]
+    max_velocity: [0.25, 0.0, 1.00]
+    min_velocity: [-0.15, 0.0, -1.00]
+    max_accel: [0.40, 0.0, 1.60]
+    max_decel: [-0.60, 0.0, -1.80]
     odom_topic: /odom
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]
