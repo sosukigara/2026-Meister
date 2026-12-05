@@ -711,12 +711,11 @@ private:
       has_odom_now = has_odom_;
       odom_at_det = odom_pose_;
     }
-    if (!auto_start_ || !stop_detect_enabled) {return;}
+    if (!auto_start_) {return;}
     if (monotonic_sec() - last_cycle_end_ < cooldown_sec_) {return;}
 
-    // Pre-brake on the very first detection frame (streak >= 1) so Nav2 cancels immediately
-    // and the rover halts before the object exits the camera FOV.
-    if (streak >= 1) {
+    // Pre-brake on the very first detection frame (streak >= 1) only when mobile stop_on_detect is active.
+    if (stop_detect_enabled && streak >= 1) {
       cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
       if (state_copy != "STOPPING") {
         set_state("STOPPING");
@@ -728,7 +727,7 @@ private:
 
     // Pass the upper quarter of the oblique bounding box so ray intersection estimates the
     // physical top of the object (z_top) without over-biasing toward the far edge.
-    const double scan_top_v = std::max(0.0, best->item.cy - 0.25 * best->item.height);
+    const double scan_top_v = std::max(0.0, best->item.cy - 0.42 * best->item.height);
     start_grasp_async(
         best->xyz, best->track_key, best->item.cx, scan_top_v, joints,
         has_odom_now ? std::optional<BasePose2D>(odom_at_det) : std::nullopt);
@@ -1056,7 +1055,7 @@ private:
           }
         }
         if (best_item != nullptr) {
-          const double top_v = std::max(0.0, best_item->cy - 0.25 * best_item->height);
+          const double top_v = std::max(0.0, best_item->cy - 0.42 * best_item->height);
           return std::make_tuple(best_xyz, best_item->cx, top_v, joints);
         }
       }
@@ -1520,16 +1519,19 @@ private:
     }
 
     bool height_estimated = false;
-    const double z_shift = grasp_cfg_.grasp_plane_z - 0.042;
+    // Floor elevation in virtual_arm_base_link: 0.0 on benchtop, ~-0.248 m on mobile rover.
+    const double z_shift = (grasp_cfg_.grasp_plane_z < 0.0) ? (grasp_cfg_.grasp_plane_z - 0.042) : 0.0;
     if (ibvs_updated && scan_joints.has_value() && scan_u >= 0.0 && scan_v >= 0.0) {
       const auto [scan_cam, scan_ropt] =
         umeonigiri_grasp::eye_in_hand_camera_pose(*scan_joints, arm_geom_, cam_cfg_.to_mount());
       auto z_top = umeonigiri_grasp::estimate_height_from_oblique_ray(
           scan_u, scan_v, scan_cam, scan_ropt, refined, intr,
-          0.030 + z_shift, 0.120 + z_shift);
+          0.024 + z_shift, 0.130 + z_shift);
       if (z_top.has_value()) {
+        // Keep TCP <= 12 mm below estimated z_top so the CAD wrist (27.2 mm above TCP)
+        // always clears tall necks/caps (+15 mm margin) while low floor trash descends to 24 mm.
         refined[2] = umeonigiri_grasp::compute_safe_grasp_z_from_top(
-            *z_top, 0.032, 0.026 + z_shift, 0.066 + z_shift, z_shift);
+            *z_top, 0.012, 0.024 + z_shift, 0.078 + z_shift, z_shift);
         height_estimated = true;
         {
           std::lock_guard<std::mutex> lk(mtx_);
