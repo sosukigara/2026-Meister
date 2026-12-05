@@ -730,7 +730,8 @@ private:
     const double scan_top_v = std::max(0.0, best->item.cy - 0.42 * best->item.height);
     start_grasp_async(
         best->xyz, best->track_key, best->item.cx, scan_top_v, joints,
-        has_odom_now ? std::optional<BasePose2D>(odom_at_det) : std::nullopt);
+        has_odom_now ? std::optional<BasePose2D>(odom_at_det) : std::nullopt,
+        best->item.theta);
   }
 
   void on_trigger(std::shared_ptr<std_srvs::srv::Trigger::Response> res)
@@ -786,7 +787,8 @@ private:
     double scan_u = -1.0,
     double scan_v = -1.0,
     const std::optional<Joint4> & scan_joints = std::nullopt,
-    const std::optional<BasePose2D> & odom_at_det = std::nullopt)
+    const std::optional<BasePose2D> & odom_at_det = std::nullopt,
+    double target_theta = 0.0)
   {
     if (!geometry_verified_) {return false;}
     {
@@ -794,8 +796,9 @@ private:
       if (busy_) {return false;}
       busy_ = true;
     }
-    std::thread([this, target_xyz, label, scan_u, scan_v, scan_joints, odom_at_det]() {
-        execute_pick_and_place(target_xyz, label, scan_u, scan_v, scan_joints, odom_at_det);
+    std::thread([this, target_xyz, label, scan_u, scan_v, scan_joints, odom_at_det, target_theta]() {
+        execute_pick_and_place(
+            target_xyz, label, scan_u, scan_v, scan_joints, odom_at_det, target_theta);
       }).detach();
     return true;
   }
@@ -1607,7 +1610,8 @@ private:
     double scan_u = -1.0,
     double scan_v = -1.0,
     const std::optional<Joint4> & scan_joints_in = std::nullopt,
-    const std::optional<BasePose2D> & odom_at_det = std::nullopt)
+    const std::optional<BasePose2D> & odom_at_det = std::nullopt,
+    double target_theta = 0.0)
   {
     bool mission_done = false;
     bool cycle_completed = false;
@@ -1644,8 +1648,8 @@ private:
             scan_joints = std::get<3>(*fresh);
           }
 
-          const auto maneuver = umeonigiri_grasp::compute_base_alignment_maneuver(
-              target_xyz, grasp_cfg_.workspace_min_r, grasp_cfg_.workspace_max_r,
+          const auto maneuver = umeonigiri_grasp::compute_oriented_base_alignment(
+              target_xyz, target_theta, grasp_cfg_.workspace_min_r, grasp_cfg_.workspace_max_r,
               arm_mount_x_, arm_mount_y_, 0.045, 1.20, 0.50);
           if (!maneuver.needed) {
             if (fresh.has_value()) {break;}
@@ -1847,43 +1851,86 @@ private:
         goto cleanup;
       }
 
-      const double close_t = monotonic_sec();
-      command_gripper(grasp_cfg_.gripper_close_m);
-
-      if (verify_grasp_) {
-        bool fresh = false;
-        bool attached = false;
-        std::string res_json;
-        const double res_deadline = monotonic_sec() + 0.15;
-        while (rclcpp::ok()) {
-          {
-            std::lock_guard<std::mutex> lk(mtx_);
-            fresh = (last_grasp_stamp_ >= close_t);
-            attached = last_grasp_attached_;
-            res_json = last_grasp_json_;
-          }
-          if (fresh || monotonic_sec() >= res_deadline) {break;}
-          std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        if (!fresh || !attached) {
-          RCLCPP_WARN(
+      bool grasp_succeeded = false;
+      const int max_tries = 1 + std::max(0, grasp_cfg_.max_grasp_retries);
+      for (int grasp_try = 0; grasp_try < max_tries && rclcpp::ok(); ++grasp_try) {
+        if (grasp_try > 0) {
+          RCLCPP_INFO(
               this->get_logger(),
-              "Grasp verification failed for %s (%s); retreating vertically.",
-              label.c_str(),
-              res_json.c_str());
-          set_state("GRASP_MISSED");
-          spatial_tracker_.remove_near(refined_xyz, grasp_cfg_.picked_exclusion_radius_m);
+              "Retrying grasp for %s (%d/%d) after re-opening jaws.",
+              label.c_str(), grasp_try + 1, max_tries);
           command_gripper(grasp_cfg_.gripper_open_m);
           move_cartesian_linear(
-              final_plan.pre_grasp_xyz,
-              grasp_cfg_.tip_pitch_rad,
-              final_plan.pre_grasp_joints,
-              grasp_cfg_.strict_vertical_pitch,
-              0.10);
-          move_joint_quintic(grasp_cfg_.look_floor_joints);
-          goto cleanup;
+              final_plan.pre_grasp_xyz, grasp_cfg_.tip_pitch_rad,
+              final_plan.pre_grasp_joints, grasp_cfg_.strict_vertical_pitch, 0.20);
+          set_state("GRASPING");
+          if (!move_cartesian_linear(
+                  final_plan.target_xyz, grasp_cfg_.tip_pitch_rad,
+                  final_plan.grasp_joints, grasp_cfg_.strict_vertical_pitch, 0.18))
+          {
+            goto cleanup;
+          }
         }
+        const double close_t = monotonic_sec();
+        command_gripper(grasp_cfg_.gripper_close_m);
+
+        bool verified_ok = true;
+        std::string miss_reason;
+        if (verify_grasp_) {
+          bool fresh = false;
+          bool attached = false;
+          std::string res_json;
+          const double res_deadline = monotonic_sec() + 0.15;
+          while (rclcpp::ok()) {
+            {
+              std::lock_guard<std::mutex> lk(mtx_);
+              fresh = (last_grasp_stamp_ >= close_t);
+              attached = last_grasp_attached_;
+              res_json = last_grasp_json_;
+            }
+            if (fresh || monotonic_sec() >= res_deadline) {break;}
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+          }
+          verified_ok = (fresh && attached);
+          miss_reason = res_json;
+        } else {
+          // Real hardware closed-loop check: if STS gripper closed past empty threshold, jaws missed.
+          std::this_thread::sleep_for(std::chrono::milliseconds(120));
+          double grip_now = grasp_cfg_.gripper_open_m;
+          {
+            std::lock_guard<std::mutex> lk(mtx_);
+            grip_now = gripper_pos_m_;
+          }
+          if (grip_now <= grasp_cfg_.gripper_empty_threshold_m) {
+            verified_ok = false;
+            miss_reason = "gripper_fully_closed_empty";
+          }
+        }
+        if (verified_ok) {
+          grasp_succeeded = true;
+          break;
+        }
+        RCLCPP_WARN(
+            this->get_logger(),
+            "Grasp verification failed for %s (%s) on try %d/%d.",
+            label.c_str(), miss_reason.c_str(), grasp_try + 1, max_tries);
       }
+
+      if (!grasp_succeeded) {
+        set_state("GRASP_MISSED");
+        spatial_tracker_.remove_near(refined_xyz, grasp_cfg_.picked_exclusion_radius_m);
+        command_gripper(grasp_cfg_.gripper_open_m);
+        move_cartesian_linear(
+            final_plan.pre_grasp_xyz,
+            grasp_cfg_.tip_pitch_rad,
+            final_plan.pre_grasp_joints,
+            grasp_cfg_.strict_vertical_pitch,
+            0.10);
+        move_joint_quintic(grasp_cfg_.look_floor_joints);
+        goto cleanup;
+      }
+
+
 
       // Strictly vertical Cartesian-linear lift before rotating to drop basket.
       set_state("LIFTING");

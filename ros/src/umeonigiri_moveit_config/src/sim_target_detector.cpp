@@ -508,7 +508,12 @@ private:
         active_mode_tag = "YOLO-STRICT";
       }
 
-      // Filter candidates via parallax evidence, /map wall exclusion, and Lab minAreaRect graspability.
+      // Update online adaptive floor Lab model from zero-parallax floor pixels.
+      if (!in_visual_align) {
+        floor_model_.update(bgr, parallax_ev, self_mask_bottom_ratio_);
+      }
+
+      // Filter candidates via parallax evidence, floor deviation, /map wall exclusion, and Lab graspability.
       std::vector<umeonigiri_grasp::VisualLandmark> filtered;
       filtered.reserve(landmarks.size());
       landmark_thetas.reserve(landmarks.size());
@@ -528,6 +533,12 @@ private:
           }
           if (ov >= parallax_overlap_min_) {
             lm.score = std::min(0.99, lm.score + 0.08);
+          }
+        }
+        if (!in_visual_align && floor_model_.ready()) {
+          const double dev = floor_model_.box_floor_deviation(bgr, lm.cx, lm.cy, lm.width, lm.height);
+          if (dev >= 2.2) {
+            lm.score = std::min(0.99, lm.score + 0.05);
           }
         }
 
@@ -642,6 +653,7 @@ private:
   }
 
   umeonigiri_grasp::VisualLandmarkDetector detector_;
+  umeonigiri_grasp::OnlineFloorModel floor_model_;
   umeonigiri_grasp::ArmGeometry arm_geom_;
   umeonigiri_grasp::EyeInHandMount cam_mount_;
   umeonigiri_grasp::Vec3 arm_mount_xyz_{0.0419, 0.0, 0.2481};

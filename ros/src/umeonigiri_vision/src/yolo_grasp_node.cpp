@@ -471,28 +471,47 @@ private:
         }
         auto boxes = ApplyTracking(raw_boxes);
 
-        // Fall back to center-ROI contour grasp when no COCO object is detected.
+        // Class-agnostic fallback (FastSAM-x on RK3588 NPU preferred, Otsu/Canny contour fallback)
+        // runs even without HUD subscribers so autonomous trash grasping gets unknown-object masks & angles.
         std::vector<GraspTarget> grasps(boxes.size());
         std::vector<char> valid(boxes.size(), 0);
-        if (pub_grasp_->get_subscription_count() > 0) {
-          if (!boxes.empty()) {
-            for (size_t i = 0; i < boxes.size(); ++i) {
-              valid[i] = ComputeGrasp(frame, boxes[i], grasps[i]) ? 1 : 0;
+        if (!boxes.empty()) {
+          for (size_t i = 0; i < boxes.size(); ++i) {
+            valid[i] = ComputeGrasp(frame, boxes[i], grasps[i]) ? 1 : 0;
+          }
+        } else if (class_agnostic_grasp_fallback_) {
+          const cv::Rect center_rect(
+            frame.cols / 4, frame.rows / 4, frame.cols / 2, frame.rows / 2);
+          GraspTarget fallback{};
+          bool found = false;
+          if (fastsam_ && fastsam_->ok()) {
+            cv::Mat mask;
+            if (fastsam_->SegmentBestMask(frame, center_rect, mask)) {
+              found = ExtractBestGraspFromMask(
+                mask(center_rect), center_rect.x, center_rect.y,
+                static_cast<float>(center_rect.area()), fallback);
             }
-          } else if (class_agnostic_grasp_fallback_) {
-            YoloBox center_roi{};
-            center_roi.x0 = static_cast<float>(frame.cols) * 0.25F;
-            center_roi.y0 = static_cast<float>(frame.rows) * 0.25F;
-            center_roi.x1 = static_cast<float>(frame.cols) * 0.75F;
-            center_roi.y1 = static_cast<float>(frame.rows) * 0.75F;
-            center_roi.score = 0.50F;
-            center_roi.class_id = -1;
-            GraspTarget fallback{};
-            if (ComputeGrasp(frame, center_roi, fallback)) {
-              boxes.push_back(center_roi);
-              grasps.push_back(fallback);
-              valid.push_back(1);
-            }
+          }
+          YoloBox center_roi{};
+          center_roi.x0 = static_cast<float>(center_rect.x);
+          center_roi.y0 = static_cast<float>(center_rect.y);
+          center_roi.x1 = static_cast<float>(center_rect.x + center_rect.width);
+          center_roi.y1 = static_cast<float>(center_rect.y + center_rect.height);
+          center_roi.score = found ? 0.80F : 0.50F;
+          center_roi.class_id = -1;
+          if (!found) {
+            found = ComputeGrasp(frame, center_roi, fallback);
+          }
+          if (found) {
+            const float half_w = std::max(8.0F, 0.5F * fallback.size.width);
+            const float half_h = std::max(8.0F, 0.5F * fallback.size.height);
+            center_roi.x0 = std::max(0.0F, fallback.center.x - half_w);
+            center_roi.y0 = std::max(0.0F, fallback.center.y - half_h);
+            center_roi.x1 = std::min(static_cast<float>(frame.cols - 1), fallback.center.x + half_w);
+            center_roi.y1 = std::min(static_cast<float>(frame.rows - 1), fallback.center.y + half_h);
+            boxes.push_back(center_roi);
+            grasps.push_back(fallback);
+            valid.push_back(1);
           }
         }
         {
@@ -678,6 +697,12 @@ private:
       }
       vision_msgs::msg::Detection2D detection;
       FillDetection2D(identity, detection);
+      {
+        std::lock_guard<std::mutex> glock(mutex_);
+        if (i < valid_.size() && valid_[i] && i < grasps_.size()) {
+          detection.bbox.center.theta = static_cast<double>(grasps_[i].angle_deg) * (3.141592653589793 / 180.0);
+        }
+      }
       message.detections.push_back(detection);
     }
     pub_detections_->publish(message);
