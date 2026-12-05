@@ -13,7 +13,7 @@
 
 ```bash
 # Full build (6 packages in parallel)
-./build.sh
+./build
 
 # Firmware (both envs)
 cd firmware/main_board
@@ -56,10 +56,10 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
 ## 5. Launch
 
 ```bash
-# Hardware mode (default; no Gazebo; requires LD-D500 + ESP32)
-./launch.sh
+# Hardware wiring mode (default; no Gazebo; requires LD-D500 + ESP32)
+./launch
 # Simulation mode (with Gazebo)
-./launch.sh --sim [warehouse|maze|empty]
+./launch --sim [grasp_arena|warehouse|maze|empty|stairs]
 # Virtual arm + Gazebo GUI + MoveIt 2 + RViz + vision (one command)
 ./launch_arm_gasp.sh [--world maze|warehouse|empty] [--no-gz-gui] [--no-rviz]
 # Stop
@@ -67,26 +67,26 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
 ```
 
 - `launch_arm_gasp.sh` wraps `umeonigiri_moveit_config/auto_grasp.launch.py` with `mode:=sim` and `gz_gui:=true`. It drives the virtual arm only; the physical arm and grasping are still unimplemented. `vision_target` is forced off for non-maze worlds because `simulation.launch.py` rejects it there.
-- Prerequisites: MoveIt 2 (`sudo apt install -y ros-jazzy-moveit ros-jazzy-moveit-configs-utils`) and `./build.sh`, which now builds `umeonigiri_moveit_config` too.
+- Prerequisites: MoveIt 2 (`sudo apt install -y ros-jazzy-moveit ros-jazzy-moveit-configs-utils`) and `./build`, which now builds `umeonigiri_moveit_config` too.
 - GL defaults to hardware here: measured GL 4.6 via radeonsi (2026-11-30), while forcing llvmpipe segfaults Gazebo. `MEISTER_GL=software` still opts into llvmpipe for machines without a GPU.
 - Hardware mode launches `umeonigiri_autonomy/real_robot.launch.py` (`robot_state_publisher` + LD-D500 + SLAM + Nav2 + `serial_bridge` + Web UI + vision).
 - Ports can be overridden via environment variables (defaults: ESP32 `/dev/ttyUSB0`, LD-D500 `/dev/ttyUSB1`; leaving both on `ttyUSB0` causes a conflict). `by-id` / `by-path` is recommended.
   ```bash
-  MEISTAR_SERIAL_PORT=/dev/ttyUSB0 MEISTAR_LIDAR_PORT=/dev/ttyUSB1 ./launch.sh
+  MEISTAR_SERIAL_PORT=/dev/ttyUSB0 MEISTAR_LIDAR_PORT=/dev/ttyUSB1 ./launch
   ```
 - Without serial permissions, neither `/scan` nor `/esp32/state` will publish. If `dialout` is missing from `groups`, run `sudo usermod -a -G dialout $USER` and log back in.
-- `launch.sh` sets `ROS_LOCALHOST_ONLY=1` to avoid VPN multicast issues, but **only for child processes**; separate terminal `ros2` CLI sessions do not inherit it.
+- `launch` sets `ROS_LOCALHOST_ONLY=1` to avoid VPN multicast issues, but **only for child processes**; separate terminal `ros2` CLI sessions do not inherit it.
 - Display components can be disabled (both are enabled by default):
   ```bash
   # Disable Gazebo GUI and RViz. Measured savings: 66% and 34% of 1 core,
   # allowing simulation to run ~2x faster in wall-clock time. View map and pose in the Web UI.
-  MEISTER_GUI=0 MEISTER_RVIZ=0 ./launch.sh --sim maze
+  MEISTER_GUI=0 MEISTER_RVIZ=0 ./launch --sim maze
   ```
   Sensors (`/scan`, `/camera/image_raw`) still run server-side in headless mode.
 - **Simulation uses software rendering (`llvmpipe`) by default.** On this machine, Mali/Panfrost only exposes GL 3.3, causing Ogre2 shaders to fail linking and breaking Gazebo's LiDAR (all points read 0.1 m). `llvmpipe` provides GL 4.5. Disable with `MEISTER_GL=hardware` on machines with a real GPU. See [pitfalls P13](pitfalls.md).
 - Sensor load is selected via `MEISTER_SIM_PROFILE`. Simulation defaults to `lite`.
   ```bash
-  MEISTER_SIM_PROFILE=full ./launch.sh --sim maze   # 640 pts/10 Hz, 640x480/10 Hz
+  MEISTER_SIM_PROFILE=full ./launch --sim maze   # 640 pts/10 Hz, 640x480/10 Hz
   ```
   `lite` uses 360 pts/5 Hz and 320x240/5 Hz. Under software rendering, `lite` is required to approach real-time (measured RTF 0.89 in `maze`). `warehouse` has heavy external meshes (~0.2 RTF), so **use `maze` for algorithm validation**.
 
@@ -209,7 +209,7 @@ ros2 launch umeonigiri_vision pc_vision.launch.py backend:=onnx  # CPU
 - Both publish `./detections`, `./detection_image`, and `./target`, requiring no changes to the Web UI or arm control.
 - The NPU node opens the camera directly. **Do not combine with `use_pc_camera:=true`** (mutually exclusive).
 - The RKNN model is `ros/src/umeonigiri_vision/models/yolov8n-zoo.rknn`. Generation steps are in [tools/rknn/README.md](../tools/rknn/README.md).
-- In hardware mode, `launch.sh` automatically selects NPU if the model is present.
+- In hardware mode, `launch` automatically selects NPU if the model is present.
 - **Simulation always uses ONNX.** The NPU binary opens `/dev/video0` directly and cannot read `/camera/image_raw` published by Gazebo. `mapping_nav.launch.py` explicitly sets `backend:=onnx` and `inference_threads:=2`. If the ONNX model is missing, it skips launching the detection node and logs only the download command (avoiding extra crashing processes).
   ```bash
   # *.onnx files are gitignored; download once on first setup.

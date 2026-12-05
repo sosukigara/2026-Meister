@@ -1,20 +1,38 @@
 #!/bin/bash
-# Usage: ./launch.sh [--gazebo|--sim [grasp_arena|warehouse|maze|empty|stairs]]
-# Real mode (default) requires LD-D500 + ESP32. Run ./build.sh first.
+# Usage: ./launch [--sim|--gazebo [grasp_arena|warehouse|maze|empty|stairs]]
+# Default (no args): real-hardware wiring mode (requires LD-D500 + ESP32). Run ./build first.
 set -eo pipefail
 
+usage() {
+    echo "Usage: $0 [--sim|--gazebo [grasp_arena|warehouse|maze|empty|stairs]]"
+    echo "  (no args) : 実機配線モード (real_robot.launch.py)"
+    echo "  --sim     : シミュレーションモード (Gazebo full stack)"
+}
+
 SIM=0
-if [ "${1:-}" = "--gazebo" ] || [ "${1:-}" = "--sim" ]; then
-    SIM=1
-    shift
-fi
+case "${1:-}" in
+    "")
+        ;;
+    --sim|--gazebo)
+        SIM=1
+        shift
+        ;;
+    -h|--help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 1
+        ;;
+esac
 
 if [ "$SIM" -eq 1 ]; then
     WORLD="${1:-grasp_arena}"
     case "$WORLD" in
         grasp_arena|warehouse|maze|empty|stairs) ;;
         *)
-            echo "Usage: $0 --gazebo [grasp_arena|warehouse|maze|empty|stairs]"
+            usage >&2
             exit 1
             ;;
     esac
@@ -26,7 +44,7 @@ WORKSPACE_ROOT=$(cd "$SCRIPT_DIR" && pwd)
 cd "$WORKSPACE_ROOT"
 
 if [ ! -f "ros/install/setup.bash" ]; then
-    echo "ERROR: ros/install/setup.bash が見つかりません。先に ./build.sh を実行してください。" >&2
+    echo "ERROR: ros/install/setup.bash が見つかりません。先に ./build を実行してください。" >&2
     exit 1
 fi
 
@@ -80,11 +98,13 @@ warn_webui_missing() {
 # Real-mode serial ports (prefer /dev/serial/by-id or by-path; must not collide).
 export MEISTAR_SERIAL_PORT="${MEISTAR_SERIAL_PORT:-/dev/ttyUSB0}"
 export MEISTAR_LIDAR_PORT="${MEISTAR_LIDAR_PORT:-/dev/ttyUSB1}"
+export MEISTER_IMU_PORT="${MEISTER_IMU_PORT:-/dev/ttyACM0}"
 
-echo "=== Gazebo + SLAM + Nav2 + アーム自動把持 + Web UI を起動します ==="
 if [ "$SIM" -eq 1 ]; then
+    echo "=== Gazebo + SLAM + Nav2 + アーム自動把持 + Web UI を起動します ==="
     echo "=== Mode: simulation (Gazebo full stack) / World: $WORLD ==="
     export MEISTAR_USE_SIM_TIME=true
+    export MEISTER_RUN_MODE=sim
     # Use hardware GL on x86_64 (NVIDIA/AMD/Intel); forcing llvmpipe on Mesa 25.2+ segfaults
     # libEGL_mesa inside Ogre2 GL3PlusRenderSystem. Keep llvmpipe default only on ARM64 (Panfrost).
     ARCH=$(uname -m)
@@ -115,8 +135,10 @@ if [ "$SIM" -eq 1 ]; then
         "with_arm:=$WITH_ARM" \
         ${MEISTER_LAUNCH_ARGS:-} &
 else
-    echo "=== Mode: real robot (LD-D500: $MEISTAR_LIDAR_PORT / ESP32: $MEISTAR_SERIAL_PORT) ==="
+    echo "=== 実機配線モード (SLAM + Nav2 + センサ/ドライバ + Web UI) を起動します ==="
+    echo "=== Mode: real robot wiring (LD-D500: $MEISTAR_LIDAR_PORT / ESP32: $MEISTAR_SERIAL_PORT / IMU: $MEISTER_IMU_PORT) ==="
     export MEISTAR_USE_SIM_TIME=false
+    export MEISTER_RUN_MODE=real
     VISION_MODEL=""
     VISION_THREADS="4"
     VISION_BACKEND="onnx"
@@ -136,8 +158,10 @@ else
     fi
     ros2 launch umeonigiri_autonomy real_robot.launch.py \
         "serial_port:=$MEISTAR_SERIAL_PORT" "lidar_port:=$MEISTAR_LIDAR_PORT" \
+        "imu_port:=$MEISTER_IMU_PORT" \
         "vision_model:=$VISION_MODEL" "vision_threads:=$VISION_THREADS" \
-        "vision_backend:=$VISION_BACKEND" &
+        "vision_backend:=$VISION_BACKEND" \
+        ${MEISTER_LAUNCH_ARGS:-} &
 fi
 LAUNCH_PID=$!
 

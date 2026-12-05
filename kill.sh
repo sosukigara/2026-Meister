@@ -5,7 +5,7 @@ set -u
 TARGET_DOMAIN="${ROS_DOMAIN_ID:-5}"
 export ROS_DOMAIN_ID="$TARGET_DOMAIN"
 
-# Collect self + ancestor PIDs so kill.sh never targets its own caller shell (e.g. launch.sh).
+# Collect self + ancestor PIDs so kill.sh never targets its own caller shell (e.g. launch).
 SKIP_PIDS=" $$ "
 _cur="$$"
 while [ "$_cur" -gt 1 ] 2>/dev/null; do

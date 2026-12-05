@@ -20,24 +20,32 @@
 namespace umeonigiri_webnav {
 namespace {
 
-// Record every active topic (TF, LiDAR, IMU, odom, cmd_vel, SLAM map, Nav2 plans/costmaps,
-// detections, compressed HUD images, joint_states, arm telemetry/trajectories, action states,
-// rosout, diagnostics) while excluding only raw uncompressed RGB streams and RViz/MoveIt
-// display bloat so analysis bags stay complete yet lightweight and drop-free.
-constexpr const char* kExcludeRegex =
-    "(^|/)(image_raw|detection_image)$"
+// Record active operational topics automatically (TF, LiDAR, IMU, ESP32/FOC state, odom, cmd_vel,
+// SLAM map/pose, Nav2 plans/costmaps, detections, compressed HUD/camera images, camera_info,
+// joint_states, arm telemetry/state, diagnostics, rosout) while excluding uncompressed RGB images,
+// lifecycle/parameter chatter, redundant raw/update costmaps, and RViz/MoveIt/Gazebo display bloat.
+constexpr const char* kCommonExcludeRegex =
+    "(^|/)(image_raw|image_rect|detection_image|grasp_image)$"
+    "|/transition_event$"
+    "|^/parameter_events$"
+    "|^/bond$"
+    "|^/(local|global)_costmap/(costmap_raw|costmap_raw_updates|costmap_updates|"
+    ".*_layer(_raw)?(_updates)?|voxel_grid|clearing_endpoints)$"
+    "|^/slam_toolbox/(update|graph_visualization|scan_visualization)$"
     "|^/auto_grasp/(markers|tcp_path|planned_path)$"
-    "|^/gz/arm/joint_states$"
+    "|^/gz/arm/(joint_states|attach/|detach/)"
     "|^/gz/world/poses$"
     "|^/(monitored_planning_scene|planning_scene|planning_scene_world|"
     "attached_collision_object|display_contacts|pipeline_state|"
     "trajectory_execution_event|display_planned_path)$"
     "|^/rviz_"
     "|^/events/"
-    "|^/(move_action|execute_trajectory|pickup|place)/_action/"
-    "|/_action/(send_goal|cancel_goal|get_result)/"
+    "|/_action/"
     "|/_buf(_cpu|/|$)"
     "|^/rosbag2_recorder/";
+
+// Real-hardware bags do not need simulation clock or Gazebo bridge topics.
+constexpr const char* kRealOnlyExcludeRegex = "|^/clock$|^/gz/";
 
 std::string SanitizeLabel(const std::string& raw) {
   std::string out;
@@ -51,12 +59,13 @@ std::string SanitizeLabel(const std::string& raw) {
   return out;
 }
 
-std::string TimestampBagName(const std::string& label) {
+std::string TimestampBagName(const std::string& label, bool sim_mode) {
   const std::time_t now = std::time(nullptr);
   std::tm tm_local{};
   localtime_r(&now, &tm_local);
   std::ostringstream oss;
-  oss << "meister_" << std::put_time(&tm_local, "%Y%m%d_%H%M%S");
+  oss << "meister_" << (sim_mode ? "sim_" : "real_")
+      << std::put_time(&tm_local, "%Y%m%d_%H%M%S");
   const std::string clean = SanitizeLabel(label);
   if (!clean.empty()) {
     oss << "_" << clean;
@@ -65,6 +74,40 @@ std::string TimestampBagName(const std::string& label) {
 }
 
 }  // namespace
+
+bool RosbagWorker::IsSimModeFromEnv() {
+  if (const char* run_mode = std::getenv("MEISTER_RUN_MODE");
+      run_mode != nullptr && run_mode[0] != '\0') {
+    return std::strcmp(run_mode, "sim") == 0 || std::strcmp(run_mode, "gazebo") == 0;
+  }
+  if (const char* use_sim = std::getenv("MEISTAR_USE_SIM_TIME");
+      use_sim != nullptr && use_sim[0] != '\0') {
+    return std::strcmp(use_sim, "true") == 0 || std::strcmp(use_sim, "1") == 0;
+  }
+  return false;
+}
+
+std::string RosbagWorker::BuildExcludeRegex(bool sim_mode) {
+  std::string regex(kCommonExcludeRegex);
+  if (!sim_mode) {
+    regex += kRealOnlyExcludeRegex;
+  }
+  return regex;
+}
+
+std::vector<std::string> RosbagWorker::BuildRecordArgs(const std::filesystem::path& bag_path,
+                                                       bool sim_mode) {
+  return {
+      "ros2",
+      "bag",
+      "record",
+      "-a",
+      "-o",
+      bag_path.string(),
+      "--exclude-regex",
+      BuildExcludeRegex(sim_mode),
+  };
+}
 
 std::filesystem::path RosbagWorker::ResolveDefaultBagRoot(const std::filesystem::path& hint_dir) {
   if (const char* env_dir = std::getenv("MEISTER_ROSBAG_DIR");
@@ -77,7 +120,8 @@ std::filesystem::path RosbagWorker::ResolveDefaultBagRoot(const std::filesystem:
     cur = hint_dir;
   }
   for (int depth = 0; depth < 10 && !cur.empty(); ++depth) {
-    if (std::filesystem::exists(cur / "launch.sh", ec) ||
+    if (std::filesystem::exists(cur / "launch", ec) ||
+        std::filesystem::exists(cur / "launch.sh", ec) ||
         std::filesystem::exists(cur / ".git", ec)) {
       return cur / "ROSBAG";
     }
@@ -139,9 +183,11 @@ nlohmann::json RosbagWorker::Status() const {
                       .count();
     size_bytes = DirectorySizeBytes(active_path_);
   }
+  const bool sim_mode = IsSimModeFromEnv();
   return nlohmann::json{
       {"available", true},
       {"recording", recording},
+      {"mode", sim_mode ? "sim" : "real"},
       {"bag_dir", bag_root_.string()},
       {"active_bag", active_bag_},
       {"elapsed_sec", elapsed_sec},
@@ -165,8 +211,10 @@ std::string RosbagWorker::Start(const std::string& label) {
     return last_error_;
   }
 
-  const std::string bag_name = TimestampBagName(label);
+  const bool sim_mode = IsSimModeFromEnv();
+  const std::string bag_name = TimestampBagName(label, sim_mode);
   const std::filesystem::path bag_path = bag_root_ / bag_name;
+  const std::vector<std::string> record_args = BuildRecordArgs(bag_path, sim_mode);
 
   const pid_t child = fork();
   if (child < 0) {
@@ -181,19 +229,13 @@ std::string RosbagWorker::Start(const std::string& label) {
       dup2(devnull, STDIN_FILENO);
       close(devnull);
     }
-    const std::string out_arg = bag_path.string();
     std::vector<char*> argv;
-    argv.push_back(const_cast<char*>("ros2"));
-    argv.push_back(const_cast<char*>("bag"));
-    argv.push_back(const_cast<char*>("record"));
-    argv.push_back(const_cast<char*>("-a"));
-    argv.push_back(const_cast<char*>("--include-hidden-topics"));
-    argv.push_back(const_cast<char*>("-o"));
-    argv.push_back(const_cast<char*>(out_arg.c_str()));
-    argv.push_back(const_cast<char*>("--exclude-regex"));
-    argv.push_back(const_cast<char*>(kExcludeRegex));
+    argv.reserve(record_args.size() + 1);
+    for (const auto& arg : record_args) {
+      argv.push_back(const_cast<char*>(arg.c_str()));
+    }
     argv.push_back(nullptr);
-    execvp("ros2", argv.data());
+    execvp(argv[0], argv.data());
     _exit(127);
   }
 

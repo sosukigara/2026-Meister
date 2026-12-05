@@ -195,7 +195,7 @@ main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
 | Bridge (C++, gtest) | `colcon test --packages-select umeonigiri_serial_bridge` | 67 tests (61 gtest + 6 CTest) |
 | Vision (C++, gtest) | `colcon test --packages-select umeonigiri_vision` | 54 cases (no real model required) |
 | Firmware build | `cd firmware/main_board && pio run -e esp32dev -e esp32dev_usbuart` | 2 envs |
-| Full build | `./build.sh` | 6 packages |
+| Full build | `./build` | 6 packages |
 | Communication check | `ros2 run umeonigiri_serial_bridge umeonigiri_comm_check --port /dev/ttyUSB0` | 3 steps |
 | `FB_STATE` rate measurement | `ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --expect-hz 100` | — |
 
@@ -207,7 +207,7 @@ main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
 |---|---|
 | `firmware/main_board/platformio.ini` | Build envs and `MSTE_*` overrides (defaults live in `firmware/main_board/include/meister_config.h`) |
 | `ros/src/umeonigiri_description/config/*.yaml` | URDF / Nav2 parameters / bridge (for `ros_gz`; **excludes** serial config) |
-| `build.sh` / `launch.sh` / `launch_vision.sh` / `kill.sh` | Build and launch scripts. `launch.sh:44-48` sets `ROS_LOCALHOST_ONLY=1` to avoid VPN multicast issues (**child processes only**; not inherited by `ros2` CLI in separate terminals) |
+| `build` / `launch` / `launch_vision.sh` / `kill.sh` | Build and launch scripts. `launch` sets `ROS_LOCALHOST_ONLY=1` to avoid VPN multicast issues (**child processes only**; not inherited by `ros2` CLI in separate terminals) |
 
 ---
 

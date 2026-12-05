@@ -49,7 +49,7 @@ Use `firmware/main_board/` as cwd for pio commands, `ros/` as cwd for ros2 comma
 
 ```bash
 # Build
-./build.sh
+./build
 cd firmware/main_board && pio run -e esp32dev -e esp32dev_usbuart
 # Tests
 cd firmware/main_board && pio test -e native
@@ -133,7 +133,7 @@ Additional NGs:
   pip is available.
 - GPIO12 is a strapping pin (gripper PWM). Change it when wiring the real machine.
 - Specify `upload_port` by-id (prevents misflashing the M5Stack).
-- `ROS_LOCALHOST_ONLY=1` in `launch.sh` applies to child processes only.
+- `ROS_LOCALHOST_ONLY=1` in `launch` applies to child processes only.
 
 ## 7. Review Verdict Vocabulary (R10)
 

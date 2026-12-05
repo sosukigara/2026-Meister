@@ -1,5 +1,5 @@
 #!/bin/bash
-# Standalone vision launcher (shares pc_vision.launch.py with launch.sh, no Nav2/Gazebo).
+# Standalone vision launcher (shares pc_vision.launch.py with launch, no Nav2/Gazebo).
 # Env overrides: DEVICE, RATE, CAM_FPS, THREADS, CONF, RVIZ=1, AFFINITY, CAM_AFFINITY, MODEL.
 set -eo pipefail
 
@@ -20,7 +20,7 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 cd "$SCRIPT_DIR"
 
 if [ ! -f "ros/install/setup.bash" ]; then
-    echo "ERROR: ros/install/setup.bash が見つかりません。先に ./build.sh を実行してください。" >&2
+    echo "ERROR: ros/install/setup.bash が見つかりません。先に ./build を実行してください。" >&2
     exit 1
 fi
 

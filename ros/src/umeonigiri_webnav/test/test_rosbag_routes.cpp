@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: MIT
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
+#include <fstream>
+#include <regex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 
 #include "umeonigiri_webnav/rosbag_routes.hpp"
+#include "umeonigiri_webnav/rosbag_worker.hpp"
 
 namespace umeonigiri_webnav {
 namespace {
@@ -113,6 +118,95 @@ TEST(RosbagRoutes, StartStopAndConflictLifecycle) {
   auto stop_again = cli.Post("/api/rosbag/stop", "{}", "application/json");
   ASSERT_TRUE(stop_again);
   EXPECT_EQ(stop_again->status, 409);
+}
+
+TEST(RosbagWorker, AutoTopicFilterKeepsOperationalAndDropsBloat) {
+  const std::regex sim_exclude(RosbagWorker::BuildExcludeRegex(/*sim_mode=*/true));
+  const std::regex real_exclude(RosbagWorker::BuildExcludeRegex(/*sim_mode=*/false));
+
+  const std::vector<std::string> keep_both = {
+      "/scan",
+      "/odom",
+      "/tf",
+      "/tf_static",
+      "/imu/data",
+      "/esp32/state",
+      "/foc/wheel_states",
+      "/cmd_vel",
+      "/cmd_vel_nav",
+      "/map",
+      "/pose",
+      "/plan",
+      "/local_costmap/costmap",
+      "/global_costmap/costmap",
+      "/detections",
+      "/detection_image/compressed",
+      "/arm_camera/image_raw/compressed",
+      "/arm_camera/camera_info",
+      "/joint_states",
+      "/auto_grasp/state",
+      "/auto_grasp/telemetry",
+      "/auto_grasp/grasp_result",
+      "/diagnostics",
+      "/rosout",
+  };
+  for (const auto& topic : keep_both) {
+    EXPECT_FALSE(std::regex_search(topic, sim_exclude)) << "sim dropped: " << topic;
+    EXPECT_FALSE(std::regex_search(topic, real_exclude)) << "real dropped: " << topic;
+  }
+
+  const std::vector<std::string> drop_both = {
+      "/arm_camera/image_raw",
+      "/detection_image",
+      "/grasp_image",
+      "/slam_toolbox/transition_event",
+      "/parameter_events",
+      "/local_costmap/costmap_raw",
+      "/local_costmap/costmap_raw_updates",
+      "/global_costmap/obstacle_layer_raw",
+      "/global_costmap/static_layer_updates",
+      "/slam_toolbox/graph_visualization",
+      "/auto_grasp/markers",
+      "/gz/arm/joint_states",
+      "/gz/arm/detach/grasp_red_can",
+      "/gz/world/poses",
+      "/planning_scene",
+      "/rviz_visual_tools",
+      "/follow_path/_action/feedback",
+      "/rosbag2_recorder/status",
+  };
+  for (const auto& topic : drop_both) {
+    EXPECT_TRUE(std::regex_search(topic, sim_exclude)) << "sim kept bloat: " << topic;
+    EXPECT_TRUE(std::regex_search(topic, real_exclude)) << "real kept bloat: " << topic;
+  }
+
+  // Sim keeps /clock; real hardware excludes /clock and any /gz/* topics.
+  EXPECT_FALSE(std::regex_search(std::string("/clock"), sim_exclude));
+  EXPECT_TRUE(std::regex_search(std::string("/clock"), real_exclude));
+  EXPECT_TRUE(std::regex_search(std::string("/gz/model/grasp_red_can/pose"), real_exclude));
+}
+
+TEST(RosbagWorker, BuildRecordArgsOmitsHiddenTopicsFlag) {
+  const auto args = RosbagWorker::BuildRecordArgs("/tmp/ROSBAG/meister_real_test", false);
+  EXPECT_EQ(std::find(args.begin(), args.end(), "--include-hidden-topics"), args.end());
+  EXPECT_NE(std::find(args.begin(), args.end(), "-a"), args.end());
+  EXPECT_NE(std::find(args.begin(), args.end(), "--exclude-regex"), args.end());
+}
+
+TEST(RosbagWorker, ResolveDefaultBagRootFindsRenamedLaunchScript) {
+  const auto tmp_root =
+      std::filesystem::temp_directory_path() / "meister_rosbag_root_test";
+  std::error_code ec;
+  std::filesystem::remove_all(tmp_root, ec);
+  const auto nested = tmp_root / "ros" / "install" / "umeonigiri_webnav" / "share";
+  std::filesystem::create_directories(nested);
+  {
+    std::ofstream marker(tmp_root / "launch");
+    marker << "#!/bin/bash\n";
+  }
+  const auto resolved = RosbagWorker::ResolveDefaultBagRoot(nested);
+  EXPECT_EQ(resolved, std::filesystem::weakly_canonical(tmp_root) / "ROSBAG");
+  std::filesystem::remove_all(tmp_root, ec);
 }
 
 }  // namespace
