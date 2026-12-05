@@ -463,6 +463,90 @@ inline bool is_point_near_map_wall(
   return false;
 }
 
+
+// Online adaptive floor color model in Lab space (zero training required).
+// Learns floor mean & variance from zero-parallax pixels so low-contrast trash on
+// wood, tile, or carpet stands out via Mahalanobis distance.
+class OnlineFloorModel {
+public:
+  void update(
+    const cv::Mat & bgr,
+    const ParallaxEvidence & parallax_ev,
+    double bottom_exclude_ratio = 0.0,
+    double alpha = 0.12)
+  {
+    if (bgr.empty()) {return;}
+    cv::Mat lab;
+    cv::cvtColor(bgr, lab, cv::COLOR_BGR2Lab);
+
+    // Build pure-floor sample mask: valid warped region minus parallax hotspots.
+    cv::Mat sample_mask(bgr.size(), CV_8UC1, cv::Scalar(255));
+    if (bottom_exclude_ratio > 0.0) {
+      const int valid_h = std::max(
+          1,
+          static_cast<int>(std::floor(
+              static_cast<double>(bgr.rows) * (1.0 - std::clamp(bottom_exclude_ratio, 0.0, 0.45)))));
+      if (valid_h < sample_mask.rows) {
+        sample_mask.rowRange(valid_h, sample_mask.rows).setTo(0);
+      }
+    }
+    if (parallax_ev.active && !parallax_ev.valid_region.empty() && !parallax_ev.mask.empty()) {
+      cv::Mat not_hot;
+      cv::bitwise_not(parallax_ev.mask, not_hot);
+      cv::bitwise_and(parallax_ev.valid_region, not_hot, sample_mask);
+    }
+    if (cv::countNonZero(sample_mask) < 200) {return;}
+
+    cv::Scalar mean_s, std_s;
+    cv::meanStdDev(lab, mean_s, std_s, sample_mask);
+    const std::array<double, 3> cur_mean{mean_s[0], mean_s[1], mean_s[2]};
+    const std::array<double, 3> cur_var{
+      std::max(16.0, std_s[0] * std_s[0]),
+      std::max(9.0, std_s[1] * std_s[1]),
+      std::max(9.0, std_s[2] * std_s[2]),
+    };
+
+    if (!initialized_) {
+      mean_ = cur_mean;
+      var_ = cur_var;
+      initialized_ = true;
+    } else {
+      const double a = std::clamp(alpha, 0.02, 0.5);
+      for (int i = 0; i < 3; ++i) {
+        mean_[i] = (1.0 - a) * mean_[i] + a * cur_mean[i];
+        var_[i] = (1.0 - a) * var_[i] + a * cur_var[i];
+      }
+    }
+    ++samples_;
+  }
+
+  bool ready() const noexcept {return initialized_ && samples_ >= 2;}
+
+  // Returns Mahalanobis-like Lab deviation of ROI center from the learned floor model.
+  double box_floor_deviation(
+    const cv::Mat & bgr, double cx, double cy, double w, double h) const
+  {
+    if (!ready() || bgr.empty()) {return 0.0;}
+    const int x0 = std::clamp(static_cast<int>(std::floor(cx - 0.35 * w)), 0, bgr.cols - 1);
+    const int y0 = std::clamp(static_cast<int>(std::floor(cy - 0.35 * h)), 0, bgr.rows - 1);
+    const int x1 = std::clamp(static_cast<int>(std::ceil(cx + 0.35 * w)), x0 + 1, bgr.cols);
+    const int y1 = std::clamp(static_cast<int>(std::ceil(cy + 0.35 * h)), y0 + 1, bgr.rows);
+    cv::Mat roi_lab;
+    cv::cvtColor(bgr(cv::Rect(x0, y0, x1 - x0, y1 - y0)), roi_lab, cv::COLOR_BGR2Lab);
+    const cv::Scalar m = cv::mean(roi_lab);
+    const double dl = m[0] - mean_[0];
+    const double da = m[1] - mean_[1];
+    const double db = m[2] - mean_[2];
+    return std::sqrt((dl * dl) / var_[0] + 1.5 * (da * da) / var_[1] + 1.5 * (db * db) / var_[2]);
+  }
+
+private:
+  bool initialized_ = false;
+  int samples_ = 0;
+  std::array<double, 3> mean_{128.0, 128.0, 128.0};
+  std::array<double, 3> var_{100.0, 25.0, 25.0};
+};
+
 }  // namespace umeonigiri_grasp
 
 #endif  // UMEONIGIRI_MOVEIT_CONFIG__PARALLAX_OBJECT_DETECTOR_HPP_

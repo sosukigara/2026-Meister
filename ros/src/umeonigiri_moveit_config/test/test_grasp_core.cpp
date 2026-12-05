@@ -678,6 +678,36 @@ bool test_two_view_triangulation_and_grasp_geometry()
   return true;
 }
 
+
+bool test_online_floor_model_and_oriented_4ws_alignment()
+{
+  // Build a uniform beige floor with a bright blue trash item in the center.
+  cv::Mat floor_img(180, 320, CV_8UC3, cv::Scalar(160, 175, 190));
+  ParallaxEvidence ev;
+  ev.active = true;
+  ev.valid_region = cv::Mat(180, 320, CV_8UC1, cv::Scalar(255));
+  ev.mask = cv::Mat(180, 320, CV_8UC1, cv::Scalar(0));
+  OnlineFloorModel fm;
+  fm.update(floor_img, ev, 0.0);
+  fm.update(floor_img, ev, 0.0);
+  if (!fm.ready()) {return false;}
+
+  cv::Mat scene = floor_img.clone();
+  cv::rectangle(scene, cv::Rect(140, 70, 40, 40), cv::Scalar(220, 60, 20), cv::FILLED);
+  const double floor_dev = fm.box_floor_deviation(scene, 40.0, 40.0, 30.0, 30.0);
+  const double trash_dev = fm.box_floor_deviation(scene, 160.0, 90.0, 36.0, 36.0);
+  if (floor_dev > 0.5 || trash_dev < 3.0) {return false;}
+
+  // Verify 4WS oriented alignment triggers a turn for an elongated object rotated 30 deg
+  // even when its XY is already inside the workspace sweet spot.
+  const Vec3 sweet{0.36, 0.0, -0.206};
+  const auto m_aligned = compute_oriented_base_alignment(sweet, 0.5 * kPi, 0.18, 0.54);
+  if (m_aligned.needed) {return false;}  // Already perpendicular to radial (jaws straddle short axis)
+  const auto m_rotated = compute_oriented_base_alignment(sweet, 0.5 * kPi - 0.50, 0.18, 0.54);
+  if (!m_rotated.needed || std::abs(m_rotated.turn_rad) < 0.10) {return false;}
+  return true;
+}
+
 #ifdef STANDALONE_TEST
 int main()
 {
@@ -789,5 +819,8 @@ TEST(GraspCoreCpp, GroundPlaneHomographyParallaxRejectsFlatFloor) {
 }
 TEST(GraspCoreCpp, TwoViewTriangulationAndGraspGeometry) {
   EXPECT_TRUE(test_two_view_triangulation_and_grasp_geometry());
+}
+TEST(GraspCoreCpp, OnlineFloorModelAndOriented4wsAlignment) {
+  EXPECT_TRUE(test_online_floor_model_and_oriented_4ws_alignment());
 }
 #endif
