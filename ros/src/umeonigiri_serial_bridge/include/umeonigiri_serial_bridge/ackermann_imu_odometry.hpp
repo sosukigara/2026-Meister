@@ -40,6 +40,7 @@ struct OdometryState {
   double qz = 0.0;    // sin(yaw / 2)
   double qw = 1.0;    // cos(yaw / 2)
   bool using_encoder_feedback = false;
+  bool using_imu_yaw = false;
   uint32_t imu_rejected_jumps = 0;
 };
 
@@ -226,6 +227,7 @@ class AckermannImuOdometry {
     state_.yaw = next_yaw;
     state_.vx = vx;
     state_.wz = wz;
+    state_.using_imu_yaw = imu_fresh;
     state_.qz = std::sin(0.5 * state_.yaw);
     state_.qw = std::cos(0.5 * state_.yaw);
     prev_vx_ = vx;

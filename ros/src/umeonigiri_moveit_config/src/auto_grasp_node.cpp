@@ -2083,6 +2083,19 @@ cleanup:
     if (!want_markers && !want_tcp_path && !want_planned_path && !want_telemetry) {
       return;
     }
+    const bool rviz_active = want_markers || want_tcp_path || want_planned_path;
+    const int telem_div = std::max(1, static_cast<int>(std::llround(rviz_rate_hz_ / 15.0)));
+    bool emit_telemetry = false;
+    if (want_telemetry) {
+      ++telem_counter_;
+      if (telem_counter_ >= telem_div) {
+        telem_counter_ = 0;
+        emit_telemetry = true;
+      }
+    }
+    if (!rviz_active && !emit_telemetry) {
+      return;
+    }
 
     Joint4 joints{};
     std::vector<Vec3> trail_pts;
@@ -2221,7 +2234,11 @@ cleanup:
         m.color.b = 1.0f;
         m.color.a = 1.0f;
         std::ostringstream oss;
-        oss << state << " [" << picked.size() << "/" << grasp_cfg_.mission_target_count << "]";
+        if (grasp_cfg_.mission_target_count > 0) {
+          oss << state << " [" << picked.size() << "/" << grasp_cfg_.mission_target_count << "]";
+        } else {
+          oss << state << " [#" << picked.size() << "]";
+        }
         if (!label.empty()) {oss << " " << label;}
         if (align_mm.has_value()) {
           oss << " align=" << std::fixed << std::setprecision(2) << *align_mm << "mm";
@@ -2240,12 +2257,9 @@ cleanup:
       planned_path_pub_->publish(to_path_msg(planned_pts, now));
     }
 
-    // Publish telemetry JSON only when subscribed
-    if (want_telemetry) {
-      ++telem_counter_;
-      const int telem_div = std::max(1, static_cast<int>(std::llround(rviz_rate_hz_ / 15.0)));
-      if (telem_counter_ >= telem_div) {
-        telem_counter_ = 0;
+    // Publish telemetry JSON only when subscribed (rate-gated before mutex lock above)
+    if (emit_telemetry) {
+      if (true) {
         bool stop_detect_copy = true;
         {
           std::lock_guard<std::mutex> lk(mtx_);

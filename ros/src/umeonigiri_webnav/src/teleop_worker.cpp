@@ -192,19 +192,24 @@ void TeleopWorker::OnTimer() {
 
 void TeleopWorker::OnJointStates(const sensor_msgs::msg::JointState& msg) {
   const std::size_t n = std::min(msg.name.size(), msg.position.size());
-  bool updated = false;
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::array<double, 4> parsed{};
+  std::array<bool, 4> found{};
+  bool any = false;
   for (std::size_t k = 0; k < n; ++k) {
     for (std::size_t i = 0; i < kSuspJointNames.size(); ++i) {
       if (msg.name[k] == kSuspJointNames[i]) {
-        actual_susp_[i] = msg.position[k];
-        updated = true;
+        parsed[i] = msg.position[k];
+        found[i] = true;
+        any = true;
       }
     }
   }
-  if (updated) {
-    has_susp_feedback_ = true;
+  if (!any) return;
+  std::lock_guard<std::mutex> lock(mutex_);
+  for (std::size_t i = 0; i < kSuspJointNames.size(); ++i) {
+    if (found[i]) actual_susp_[i] = parsed[i];
   }
+  has_susp_feedback_ = true;
 }
 
 void TeleopWorker::PublishTwist(double vx, double wz) {

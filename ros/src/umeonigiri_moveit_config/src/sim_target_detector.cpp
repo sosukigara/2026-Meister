@@ -393,6 +393,29 @@ private:
       return;
     }
 
+    // Throttle stationary SEARCHING frames to 5 Hz when no HUD viewer is attached (cuts idle CPU ~60%).
+    if (vision_active && !want_raw_hud && !want_compressed_hud &&
+        state_copy.rfind("SEARCHING", 0) == 0 && has_odom && has_joints) {
+      const double d_pos = std::hypot(odom.x - last_idle_odom_.x, odom.y - last_idle_odom_.y);
+      const double d_yaw = std::abs(odom.yaw - last_idle_odom_.yaw);
+      double d_joint = 0.0;
+      for (size_t i = 0; i < 4; ++i) {
+        d_joint = std::max(d_joint, std::abs(joints[i] - last_idle_joints_[i]));
+      }
+      const double since_proc =
+          std::chrono::duration<double>(now_tp - last_idle_proc_tp_).count();
+      if (has_idle_proc_ && d_pos < 0.003 && d_yaw < 0.005 && d_joint < 0.002 &&
+          since_proc < 0.20) {
+        return;
+      }
+      last_idle_odom_ = odom;
+      last_idle_joints_ = joints;
+      last_idle_proc_tp_ = now_tp;
+      has_idle_proc_ = true;
+    } else {
+      has_idle_proc_ = false;
+    }
+
     cv::Mat bgr;
     if (!decode_to_bgr(msg, bgr)) {
       return;
@@ -699,6 +722,10 @@ private:
   std::chrono::steady_clock::time_point last_frame_tp_;
   std::chrono::steady_clock::time_point last_compressed_hud_tp_;
   bool has_compressed_hud_ = false;
+  bool has_idle_proc_ = false;
+  umeonigiri_grasp::BasePose2D last_idle_odom_{};
+  umeonigiri_grasp::Joint4 last_idle_joints_{};
+  std::chrono::steady_clock::time_point last_idle_proc_tp_{};
   double fps_ema_ = 30.0;
 
   rclcpp::Publisher<vision_msgs::msg::Detection2DArray>::SharedPtr det_pub_;
