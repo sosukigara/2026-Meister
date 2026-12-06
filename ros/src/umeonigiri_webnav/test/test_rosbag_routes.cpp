@@ -199,13 +199,14 @@ TEST(RosbagWorker, ResolveDefaultBagRootFindsRenamedLaunchScript) {
       std::filesystem::temp_directory_path() / "meister_rosbag_root_test";
   std::error_code ec;
   std::filesystem::remove_all(tmp_root, ec);
-  const auto nested = tmp_root / "ros" / "install" / "umeonigiri_webnav" / "share";
-  std::filesystem::create_directories(nested);
+  const auto pkg_share =
+      tmp_root / "ros" / "install" / "umeonigiri_webnav" / "share" / "umeonigiri_webnav";
+  std::filesystem::create_directories(pkg_share / "launch");
   {
     std::ofstream marker(tmp_root / "launch");
     marker << "#!/bin/bash\n";
   }
-  const auto resolved = RosbagWorker::ResolveDefaultBagRoot(nested);
+  const auto resolved = RosbagWorker::ResolveDefaultBagRoot(pkg_share);
   EXPECT_EQ(resolved, std::filesystem::weakly_canonical(tmp_root) / "ROSBAG");
   std::filesystem::remove_all(tmp_root, ec);
 }
