@@ -79,14 +79,15 @@ void OdometryPublisher::StepAndPublish(double now_s) {
     odom->pose.pose.orientation.y = 0.0;
     odom->pose.pose.orientation.z = st.qz;
     odom->pose.pose.orientation.w = st.qw;
-    // Inflate covariance during open-loop fallback so LiDAR SLAM/AMCL dominates.
+    // Inflate translational covariance during open-loop fallback, but keep yaw tight when IMU is fresh.
     const double cov_scale = st.using_encoder_feedback ? 1.0 : 4.0;
+    const double yaw_cov_scale = st.using_imu_yaw ? 1.0 : cov_scale;
     odom->pose.covariance[0] = cfg.pose_cov_xy * cov_scale;
     odom->pose.covariance[7] = cfg.pose_cov_xy * cov_scale;
     odom->pose.covariance[14] = 1e-6;
     odom->pose.covariance[21] = 1e-6;
     odom->pose.covariance[28] = 1e-6;
-    odom->pose.covariance[35] = cfg.pose_cov_yaw * cov_scale;
+    odom->pose.covariance[35] = cfg.pose_cov_yaw * yaw_cov_scale;
 
     odom->twist.twist.linear.x = st.vx;
     odom->twist.twist.linear.y = 0.0;
