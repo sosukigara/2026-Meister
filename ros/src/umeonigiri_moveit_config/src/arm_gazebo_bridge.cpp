@@ -303,12 +303,16 @@ private:
       }
     }
 
-    sensor_msgs::msg::JointState js;
-    js.header.stamp = this->get_clock()->now();
-    js.name.assign(kAllJoints.begin(), kAllJoints.end());
-    js.position.assign(positions.begin(), positions.end());
-    js.velocity.assign(velocities.begin(), velocities.end());
-    js_pub_->publish(js);
+    // Throttle /joint_states to ~50 Hz while keeping internal Hermite playback at rate_hz_.
+    const int js_div = std::max(1, static_cast<int>(std::llround(rate_hz_ / 50.0)));
+    if ((++js_pub_tick_ % js_div) == 0) {
+      sensor_msgs::msg::JointState js;
+      js.header.stamp = this->get_clock()->now();
+      js.name.assign(kAllJoints.begin(), kAllJoints.end());
+      js.position.assign(positions.begin(), positions.end());
+      js.velocity.assign(velocities.begin(), velocities.end());
+      js_pub_->publish(js);
+    }
   }
 
   void execute_arm_trajectory(const std::shared_ptr<GoalHandleArm> gh)
@@ -637,6 +641,7 @@ private:
   std::atomic<uint64_t> traj_gen_{0};
 
   double rate_hz_ = 100.0;
+  int js_pub_tick_ = 0;
   double cmd_rate_hz_ = 50.0;
   double cmd_keepalive_sec_ = 0.5;
   std::array<double, kAllJoints.size()> last_pub_cmd_{};
