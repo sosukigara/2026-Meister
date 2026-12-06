@@ -16,6 +16,7 @@ find_package(rclcpp_action REQUIRED)
 find_package(control_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(moveit_msgs REQUIRED)
+find_package(nav2_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
@@ -60,7 +61,7 @@ target_include_directories(auto_grasp_node PUBLIC
   ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(auto_grasp_node ${OpenCV_LIBS})
 ament_target_dependencies(auto_grasp_node
-  rclcpp rclcpp_action control_msgs geometry_msgs moveit_msgs nav_msgs
+  rclcpp rclcpp_action control_msgs geometry_msgs moveit_msgs nav2_msgs nav_msgs
   sensor_msgs std_msgs std_srvs tf2_msgs trajectory_msgs vision_msgs visualization_msgs)
 
 if(BUILD_TESTING)

@@ -16,7 +16,7 @@ while [ "$_cur" -gt 1 ] 2>/dev/null; do
 done
 
 # Combined regex avoids 70+ sequential pgrep forks per invocation.
-PATTERN='ros-args|ros2 launch|ros2 run|ros2 bag record|ros2 daemon|ros2-daemon|gz sim|gz launch|slam_toolbox|umeonigiri_webnav_server|robot_state_publisher|ros_gz_bridge|parameter_bridge|rviz2|component_container|lifecycle_manager|bt_navigator|controller_server|planner_server|smoother_server|behavior_server|waypoint_follower|velocity_smoother|map_server|amcl|param_dashboard|smartphone_receiver|unified_udp_bridge|gamepad_command_to_joy|mode_and_goal_manager|monitor_node|detection_node|pc_camera|d500_node|arm_gazebo_bridge|auto_grasp_node|sim_target_detector|nav_mode_manager'
+PATTERN='ros-args|ros2 launch|ros2 run|ros2 bag record|ros2 daemon|ros2-daemon|gz sim|gz launch|slam_toolbox|umeonigiri_webnav_server|robot_state_publisher|ros_gz_bridge|parameter_bridge|rviz2|component_container|lifecycle_manager|bt_navigator|controller_server|planner_server|smoother_server|behavior_server|waypoint_follower|velocity_smoother|map_server|amcl|param_dashboard|smartphone_receiver|unified_udp_bridge|gamepad_command_to_joy|mode_and_goal_manager|monitor_node|detection_node|pc_camera|d500_node|arm_gazebo_bridge|auto_grasp_node|sim_target_detector|nav_mode_manager|chassis_4ws_gazebo_bridge|umeonigiri_foc_bridge|umeonigiri_imu_bridge|umeonigiri_serial_bridge'
 
 list_target_pids() {
   local pid

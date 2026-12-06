@@ -121,8 +121,9 @@ std::filesystem::path RosbagWorker::ResolveDefaultBagRoot(const std::filesystem:
     cur = hint_dir;
   }
   for (int depth = 0; depth < 10 && !cur.empty(); ++depth) {
-    if (std::filesystem::exists(cur / "launch", ec) ||
-        std::filesystem::exists(cur / "launch.sh", ec) ||
+    // Match regular files only so a package's share/<pkg>/launch/ directory is skipped.
+    if (std::filesystem::is_regular_file(cur / "launch", ec) ||
+        std::filesystem::is_regular_file(cur / "launch.sh", ec) ||
         std::filesystem::exists(cur / ".git", ec)) {
       return cur / "ROSBAG";
     }

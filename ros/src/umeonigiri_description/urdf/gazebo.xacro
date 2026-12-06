@@ -34,6 +34,7 @@
       <odom_publish_frequency>63</odom_publish_frequency>
       <odom_frame>odom</odom_frame>
       <robot_base_frame>base_footprint</robot_base_frame>
+      <dimensions>3</dimensions>
     </plugin>
 
     <!-- Publish rocker-bogie, 4WS steering, and 6-wheel joint states -->
@@ -57,7 +58,8 @@
       <joint_name>wheel_rr_joint</joint_name>
     </plugin>
 
-    <!-- 4x Rocker-Bogie DS 150kg servos (implicit velocity-command position servos) -->
+    <!-- Rocker servos keep chassis level on flat ground (preserves eye-in-hand camera pitch);
+         bogie joints use compliant torque-based PD so middle/rear wheels articulate over stairs. -->
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
       <joint_name>rocker_left_joint</joint_name><topic>/gz/chassis/rocker_left/cmd_pos</topic>
       <use_velocity_commands>true</use_velocity_commands><p_gain>20.0</p_gain><cmd_max>2.0</cmd_max><cmd_min>-2.0</cmd_min><initial_position>0.0</initial_position>
@@ -68,11 +70,11 @@
     </plugin>
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
       <joint_name>bogie_left_joint</joint_name><topic>/gz/chassis/bogie_left/cmd_pos</topic>
-      <use_velocity_commands>true</use_velocity_commands><p_gain>20.0</p_gain><cmd_max>2.5</cmd_max><cmd_min>-2.5</cmd_min><initial_position>0.0</initial_position>
+      <use_velocity_commands>false</use_velocity_commands><p_gain>6.0</p_gain><d_gain>1.2</d_gain><cmd_max>16.0</cmd_max><cmd_min>-16.0</cmd_min><initial_position>0.0</initial_position>
     </plugin>
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
       <joint_name>bogie_right_joint</joint_name><topic>/gz/chassis/bogie_right/cmd_pos</topic>
-      <use_velocity_commands>true</use_velocity_commands><p_gain>20.0</p_gain><cmd_max>2.5</cmd_max><cmd_min>-2.5</cmd_min><initial_position>0.0</initial_position>
+      <use_velocity_commands>false</use_velocity_commands><p_gain>6.0</p_gain><d_gain>1.2</d_gain><cmd_max>16.0</cmd_max><cmd_min>-16.0</cmd_min><initial_position>0.0</initial_position>
     </plugin>
 
     <!-- 4x 4WS Steering servos (STS3225 12V, +/-90 deg, fast velocity-command tracking) -->

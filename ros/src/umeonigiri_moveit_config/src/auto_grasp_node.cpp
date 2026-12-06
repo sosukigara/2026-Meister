@@ -27,6 +27,7 @@
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "moveit_msgs/msg/display_robot_state.hpp"
+#include "nav2_msgs/action/navigate_to_pose.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "nav_msgs/msg/path.hpp"
@@ -53,6 +54,7 @@ namespace
 {
 
 using FollowJointTrajectory = control_msgs::action::FollowJointTrajectory;
+using NavigateToPose = nav2_msgs::action::NavigateToPose;
 using GripperCommand = control_msgs::action::GripperCommand;
 using umeonigiri_grasp::ArmGeometry;
 using umeonigiri_grasp::BasePose2D;
@@ -281,6 +283,7 @@ public:
     cmd_traj_pub_ = this->create_publisher<trajectory_msgs::msg::JointTrajectory>(
         "/auto_grasp/commanded_trajectory", 10);
     cmd_vel_pub_ = this->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
+    nav2_client_ = rclcpp_action::create_client<NavigateToPose>(this, "navigate_to_pose");
 
     // Action clients directly to arm & gripper controllers (fast, deterministic C++ trajectories)
     arm_client_ = rclcpp_action::create_client<FollowJointTrajectory>(
@@ -716,6 +719,7 @@ private:
 
     // Pre-brake on the very first detection frame (streak >= 1) only when mobile stop_on_detect is active.
     if (stop_detect_enabled && streak >= 1) {
+      cancel_nav2_goals();
       cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
       if (state_copy != "STOPPING") {
         set_state("STOPPING");
@@ -805,8 +809,17 @@ private:
 
   // Continuously publish zero cmd_vel until the mobile base settles to rest so Nav2 or
   // momentum does not carry the object out of the eye-in-hand camera FOV before pre-grasp.
+  void cancel_nav2_goals()
+  {
+    // Abort any active Nav2 NavigateToPose goal so controller_server stops fighting /cmd_vel.
+    if (nav2_client_ && nav2_client_->action_server_is_ready()) {
+      nav2_client_->async_cancel_all_goals();
+    }
+  }
+
   void brake_and_settle_base(double timeout_sec = 0.80)
   {
+    cancel_nav2_goals();
     const double deadline = monotonic_sec() + timeout_sec;
     int still_ticks = 0;
     while (rclcpp::ok() && monotonic_sec() < deadline) {
@@ -1747,11 +1760,13 @@ private:
           tmsg.data = label;
           target_pub_->publish(tmsg);
         }
+        const std::string progress_str = (grasp_cfg_.mission_target_count > 0)
+            ? (std::to_string(picked_so_far + 1) + "/" + std::to_string(grasp_cfg_.mission_target_count))
+            : ("#" + std::to_string(picked_so_far + 1));
         RCLCPP_INFO(
             this->get_logger(),
-            "Picking [%zu/%d] %s at (%.3f, %.3f, %.3f) (attempt %d)",
-            picked_so_far + 1,
-            grasp_cfg_.mission_target_count,
+            "Picking [%s] %s at (%.3f, %.3f, %.3f) (attempt %d)",
+            progress_str.c_str(),
             label.c_str(),
             target_xyz[0],
             target_xyz[1],
@@ -2365,6 +2380,7 @@ cleanup:
 
   rclcpp_action::Client<FollowJointTrajectory>::SharedPtr arm_client_;
   rclcpp_action::Client<GripperCommand>::SharedPtr grip_client_;
+  rclcpp_action::Client<NavigateToPose>::SharedPtr nav2_client_;
 
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr js_sub_;
   rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr det_sub_;

@@ -40,6 +40,8 @@ def _arm_or_vision_nodes(context):
     if not with_arm:
         return [vision_launch()]
 
+    world_key = context.launch_configurations.get('world', 'grasp_arena')
+    stop_on_detect = (world_key == 'grasp_arena')
     pkg_moveit = get_package_share_directory('umeonigiri_moveit_config')
     profile_yaml = os.path.join(pkg_moveit, 'config', 'auto_grasp_mobile_sim.yaml')
     return [
@@ -69,7 +71,7 @@ def _arm_or_vision_nodes(context):
             executable='auto_grasp_node',
             name='auto_grasp_node',
             output='screen',
-            parameters=[profile_yaml, {'use_sim_time': True}],
+            parameters=[profile_yaml, {'use_sim_time': True, 'stop_on_detect': stop_on_detect}],
         ),
     ]
 

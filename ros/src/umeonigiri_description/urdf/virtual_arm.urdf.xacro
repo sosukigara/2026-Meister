@@ -320,6 +320,7 @@
     <gazebo reference="virtual_arm_camera_link">
       <sensor name="arm_camera" type="camera">
         <topic>/arm_camera_image</topic>
+        <gz_frame_id>virtual_arm_camera_optical_frame</gz_frame_id>
         <update_rate>${cam_rate}</update_rate>
         <always_on>1</always_on>
         <visualize>false</visualize>

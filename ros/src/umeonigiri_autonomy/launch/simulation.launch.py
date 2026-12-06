@@ -141,6 +141,7 @@ def _resolve_world(context):
 
 def _build_bridges(context):
     with_arm = context.launch_configurations.get('with_arm', 'false').lower() == 'true'
+    world_key = context.launch_configurations.get('world', 'grasp_arena')
     clock_topic = context.launch_configurations['clock_topic']
 
     control_args = [
@@ -162,10 +163,11 @@ def _build_bridges(context):
         control_args.append('/gz/arm/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model')
         for joint in ARM_GZ_JOINTS:
             control_args.append(f'/gz/arm/{joint}/cmd_pos@std_msgs/msg/Float64]gz.msgs.Double')
-        for model in GRASPABLE_MODELS:
-            control_args.append(f'/gz/model/{model}/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose')
-            control_args.append(f'/gz/arm/attach/{model}@std_msgs/msg/Empty]gz.msgs.Empty')
-            control_args.append(f'/gz/arm/detach/{model}@std_msgs/msg/Empty]gz.msgs.Empty')
+        if world_key == 'grasp_arena':
+            for model in GRASPABLE_MODELS:
+                control_args.append(f'/gz/model/{model}/pose@geometry_msgs/msg/PoseStamped[gz.msgs.Pose')
+                control_args.append(f'/gz/arm/attach/{model}@std_msgs/msg/Empty]gz.msgs.Empty')
+                control_args.append(f'/gz/arm/detach/{model}@std_msgs/msg/Empty]gz.msgs.Empty')
 
     # Isolate camera image transport so image frames cannot stall /clock, /cmd_vel, or arm cmd_pos.
     control_bridge = Node(
