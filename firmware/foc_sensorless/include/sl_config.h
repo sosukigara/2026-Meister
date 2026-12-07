@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-// 1 = Hybrid Observer (I/f low-speed + MXLEMMINGObserverSensor high-speed), 0 = Plan B (open-loop only)
+// 1 = Hybrid Observer (Adaptive I/f low-speed + Active-Flux Ortega PLL closed-loop), 0 = Plan B (open-loop only)
 #ifndef USE_SENSORLESS_OBSERVER
 #define USE_SENSORLESS_OBSERVER 1
 #endif
@@ -27,7 +27,7 @@ static_assert(FOC_ACTIVE_CHANNEL == 0 || FOC_ACTIVE_CHANNEL == 1,
 
 namespace sl_cfg {
 
-constexpr char kFirmwareVersion[] = "0.3.0";
+constexpr char kFirmwareVersion[] = "0.4.0";
 constexpr char kRoleName[] = FOC_ROLE_NAME;
 constexpr uint32_t kCmdTimeoutMs = 500;  // Deadman timeout for bridge W commands in dual-channel mode
 
@@ -104,8 +104,37 @@ constexpr float kDefaultKvRating = 90.0f;
 //   R_ph 0.0760 -> 0.0734 ohm and Lq 0.0705 -> 0.0722 mH over two runs; defaults use the second pair.
 // These supersede the datasheet/ODrive references (R_ph 0.093-0.110 ohm, L_ph 63.1 uH), which run
 // ~45% high on R_ph for this motor and bias the observer's Ualpha - R*Ia term.
-constexpr float kDefaultPhaseResistanceOhms = 0.075f;
-constexpr float kDefaultPhaseInductanceH = 0.000071f;
+constexpr float kDefaultPhaseResistanceOhms = 0.074f;
+constexpr float kDefaultLdH = 0.0000450f;             // Measured Step 2 LA8308 d-axis inductance (2026-12-03)
+constexpr float kDefaultLqH = 0.0000722f;             // Measured Step 2 LA8308 q-axis inductance (2026-12-03, Lq/Ld ~ 1.6)
+constexpr float kDefaultPhaseInductanceH = kDefaultLqH;
+
+// Observer-side dead-time & parasitic resistance compensation (isolated, runtime-tunable via 'D' / 'G').
+// EG2133 dead-time voltage error (~0.20 V) exceeds I*R_ph (~0.11 V at 1.5 A); ★要確認★ bench-tune with 'D'.
+constexpr float kDeadTimeVoltsDefault = 0.20f;
+constexpr float kDeadTimeVoltsMin = 0.0f;
+constexpr float kDeadTimeVoltsMax = 0.60f;
+constexpr float kDeadTimeCurrentThreshA = 0.15f;
+constexpr float kExtraResistanceOhms = 0.025f;        // Shunt (0.01 ohm) + MOSFET Rds(on) + wiring; ★要確認★
+
+// Active-Flux Ortega observer + 2nd-order PLL + AS5600 velocity guidance + d-axis LESO.
+constexpr float kOrtegaGainRadS = 1200.0f;            // Normalized flux-norm convergence rate [rad/s]
+constexpr float kOrtegaGainMinRadS = 100.0f;
+constexpr float kOrtegaGainMaxRadS = 5000.0f;
+constexpr float kPllBandwidthRadS = 180.0f;           // ~28.6 Hz electrical PLL bandwidth
+constexpr float kPllDamping = 0.85f;
+constexpr float kPllEncGuideGainRadS = 12.0f;         // Low-bandwidth AS5600 speed guide into PLL integrator
+constexpr float kLesoDisturbanceGainRadS = 40.0f;     // Bounded d-axis disturbance voltage observer [rad/s]
+constexpr float kLesoDisturbanceLimitV = 0.35f;
+
+// I/f active power damping, BEMF + d-q decoupling feedforward, and adaptive I/f current.
+constexpr float kIfDampingGainRadSPerW = 0.35f;       // Motor rad/s correction per W of AC power ripple
+constexpr float kIfDampingLpfHz = 3.0f;               // DC baseline cutoff (preserves zero steady-state speed error)
+constexpr float kIfDampingMaxDeltaRadS = 8.0f;
+constexpr float kIfLoadCurrentMargin = 1.35f;         // Torque-angle safety margin over power-estimated Iq_load
+constexpr float kBemfFfScale = 0.85f;
+constexpr float kDecouplingFfScale = 0.85f;
+constexpr float kFeedForwardVoltageMaxRatio = 0.75f;
 
 // Sanity check bounds for Step 2 characteriseMotor() on LA8308 KV90 (phase-to-neutral).
 constexpr float kExpectedRphMinOhms = 0.06f;
@@ -140,9 +169,9 @@ constexpr float kMaxWheelRps = kMaxMotorRps / kGearRatio;
 constexpr uint32_t kAlignLockMs = 100;
 constexpr float kStartupAccelRadS2 = 80.0f;       // Fast, slip-free ramp up to handoff speed
 constexpr float kDecelSlewRadS2 = 35.0f;          // Gentler decel ramp to avoid regen OVP on 12 V 6 A supply
-constexpr float kHandoffMotorRadS = 24.0f;        // ~11.5 wheel RPM (~229 motor RPM, ~2.55 V BEMF on 90KV)
-constexpr float kHandoffObsStableRadS = 18.0f;    // ~8.6 wheel RPM observer velocity lock minimum
-constexpr float kHandoffWheelMinRadS = 0.95f;     // ~9.1 wheel RPM AS5600 confirmation when outer loop is ON
+constexpr float kHandoffMotorRadS = 15.7f;        // ~2.50 motor rps (~7.5 wheel RPM); avoids 3.82->3.0 rps jump
+constexpr float kHandoffObsStableRadS = 12.0f;    // ~1.91 motor rps observer velocity lock minimum
+constexpr float kHandoffWheelMinRadS = 0.60f;     // ~1.91 motor rps AS5600 confirmation when outer loop is ON
 constexpr uint32_t kHandoffHoldMs = 200;          // 200 ms observer warm-up & phase convergence window
 constexpr uint32_t kStartupTimeoutMs = 4000;      // Abort startup if observer never locks
 constexpr uint32_t kHandoffGraceMs = 200;         // Ignore 1-tick LPF_velocity transient right after handoff
@@ -157,20 +186,22 @@ constexpr float kPhaseJitterMaxRad = 0.2618f;     // +/-15 deg phase convergence
 constexpr float kPhaseFilterAlpha = 0.30f;
 
 // Hysteresis lower bounds: fall back smoothly to I/f before BEMF collapses.
-constexpr float kClosedLoopMinRadS = 16.0f;       // ~7.6 wheel RPM (~153 motor RPM) command lower bound
-constexpr float kFallbackWheelMinRadS = 0.78f;    // ~7.5 wheel RPM AS5600 measured speed fallback bound
+constexpr float kClosedLoopMinRadS = 12.6f;       // ~2.00 motor rps (~6.0 wheel RPM) command lower bound
+constexpr float kFallbackWheelMinRadS = 0.50f;    // ~1.59 motor rps AS5600 measured speed fallback bound
 constexpr uint32_t kFallbackHoldMs = 100;         // Debounce brief load dips before soft I/f fallback
 constexpr float kFallbackLeadAngleRad = 0.6109f;  // +35 deg electrical lead preserves climbing torque on I/f fallback
 constexpr float kHandoffCurrentFfMaxRatio = 0.85f;
 constexpr uint32_t kHandoffCurrentFfDecayMs = 300;  // Linearly hand torque from FF to PID_velocity integrator
 constexpr uint32_t kMaxClimbingOpenLoopMs = 15000;  // Emit warning if observer never locks during sustained I/f climb
 
-// Outer wheel-side AS5600 loop (50 Hz) & stall/desync detection.
-constexpr uint32_t kOuterLoopPeriodMs = 20;       // 50 Hz
-constexpr float kOuterVelP = 1.5f;                // Motor rad/s trim per wheel rad/s error
-constexpr float kOuterVelI = 4.0f;
+// Outer wheel-side AS5600 loop (100 Hz) & stall/desync detection.
+// Low-bandwidth outer PI (~3-6 Hz) avoids exciting 1/20 gearbox backlash while driving steady error to 0.
+constexpr uint32_t kOuterLoopPeriodMs = 10;       // 100 Hz (~0.12 ms I2C read @ 400 kHz)
+constexpr float kOuterVelP = 1.2f;                // Motor rad/s trim per wheel rad/s error
+constexpr float kOuterVelI = 3.0f;
 constexpr float kOuterTrimMaxMotorRadS = 20.0f;
-constexpr float kWheelVelFilterAlpha = 0.25f;     // Low-pass smooths 12-bit step quantization
+constexpr float kAs5600Alpha = 0.32f;             // 2nd-order alpha-beta filter gains @ 100 Hz
+constexpr float kAs5600Beta = 0.055f;
 
 constexpr float kStallCmdMinWheelRadS = 0.30f;    // Only check stall above ~0.05 wheel rps
 constexpr float kStallErrWheelRadS = 0.25f;       // Command vs measured wheel speed divergence

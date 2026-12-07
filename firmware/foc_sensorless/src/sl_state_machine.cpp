@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "sl_config.h"
+#include "sl_control_math.h"
 
 namespace sl_ctrl {
 
@@ -177,18 +178,10 @@ float DriveStateMachine::computeOuterTrim(const StateInput& in, float dt_s) {
 }
 
 float DriveStateMachine::computeDynamicOpenLoopCurrent(const StateInput& in) const {
-  const float max_a = clampValue(in.openloop_current_max_a, sl_cfg::kOpenLoopCurrentMinA,
-                                 sl_cfg::kOpenLoopCurrentMaxA);
-  if (!in.outer_loop_enabled || !in.as5600_ok) {
-    return max_a;
-  }
-  const float idle_a = sl_cfg::kOpenLoopCurrentIdleA < max_a ? sl_cfg::kOpenLoopCurrentIdleA : max_a;
-  const float cmd_wheel = in.cmd_motor_rad_s / sl_cfg::kGearRatio;
-  const float err = std::fabs(cmd_wheel - in.wheel_meas_rad_s);
-  const float eff_err = err > sl_cfg::kOpenLoopBoostDeadbandWheelRadS
-                            ? (err - sl_cfg::kOpenLoopBoostDeadbandWheelRadS)
-                            : 0.0f;
-  return clampValue(idle_a + eff_err * sl_cfg::kOpenLoopBoostGainAPerWheelRadS, idle_a, max_a);
+  return computeAdaptiveIfCurrent(in.cmd_motor_rad_s, in.wheel_meas_rad_s, in.outer_loop_enabled,
+                                  in.as5600_ok, in.active_power_w, in.flux_linkage_wb,
+                                  in.pole_pairs, sl_cfg::kOpenLoopCurrentIdleA,
+                                  in.openloop_current_max_a);
 }
 
 bool DriveStateMachine::checkPhaseSynced(const StateInput& in) {

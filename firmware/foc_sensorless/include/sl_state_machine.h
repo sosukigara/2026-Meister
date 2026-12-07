@@ -31,6 +31,9 @@ struct StateInput {
   float phase_err_rad = 1.5707963f; // wrap(observer_el - openloop_el); +pi/2 at no-load I/f sync
   bool phase_valid = true;          // False until observer has run at least once
   float openloop_current_max_a = sl_cfg::kOpenLoopCurrentDefaultA;
+  float active_power_w = 0.0f;      // Mechanical active power for pre-emptive adaptive I/f current
+  float flux_linkage_wb = 0.00306f; // Motor flux linkage for power-based Iq_load estimate
+  int pole_pairs = sl_cfg::kDefaultPolePairs;
   bool outer_loop_enabled = false;  // Step 3: false (bare motor), Step 4: true (AS5600 integrated)
   bool as5600_ok = false;
   bool use_observer = true;         // true = Hybrid Observer, false = Plan B open-loop

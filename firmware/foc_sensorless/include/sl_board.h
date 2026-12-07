@@ -6,6 +6,8 @@
 
 #include <cstdint>
 
+#include "sl_control_math.h"
+
 struct As5600Status {
   bool i2c_ok = false;
   bool detected = false;    // MD (bit 5)
@@ -55,7 +57,7 @@ class SlBoard {
   float raw_total_rad_ = 0.0f;
   float zero_offset_rad_ = 0.0f;
   float wheel_angle_rad_ = 0.0f;
-  float prev_angle_rad_ = 0.0f;
+  sl_ctrl::AlphaBetaFilter vel_filter_;
   float wheel_vel_rad_s_ = 0.0f;
   uint32_t prev_ms_ = 0;
   uint8_t fail_streak_ = 0;
