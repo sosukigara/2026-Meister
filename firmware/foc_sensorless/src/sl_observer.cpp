@@ -1,0 +1,135 @@
+#include "sl_observer.h"
+
+#include <cmath>
+
+#include "sl_state_machine.h"
+
+namespace sl_ctrl {
+
+namespace {
+
+constexpr float kPi = 3.14159265358979323846f;
+constexpr float kTwoPi = 6.28318530717958647692f;
+constexpr float kSqrt3 = 1.73205080756887729352f;
+
+float normalizeAngle2Pi(float rad) {
+  if (!std::isfinite(rad)) return 0.0f;
+  float a = std::fmod(rad, kTwoPi);
+  if (a < 0.0f) a += kTwoPi;
+  return a;
+}
+
+}  // namespace
+
+float ActiveFluxOrtegaCore::fluxLinkageFromKv(float kv_rating, int pole_pairs) {
+  if (!std::isfinite(kv_rating) || kv_rating <= 0.0f || pole_pairs <= 0) return 0.0f;
+  return 60.0f / (kSqrt3 * kPi * kv_rating * static_cast<float>(pole_pairs) * 2.0f);
+}
+
+ActiveFluxOrtegaCore::ActiveFluxOrtegaCore() { reset(0.0f, 0.0f); }
+
+ActiveFluxOrtegaCore::ActiveFluxOrtegaCore(const ObserverParams& params) : p_(params) {
+  reset(0.0f, 0.0f);
+}
+
+void ActiveFluxOrtegaCore::setParams(const ObserverParams& params) { p_ = params; }
+
+void ActiveFluxOrtegaCore::reset(float initial_elec_angle_rad, float initial_elec_omega_rad_s) {
+  const float theta0 = normalizeAngle2Pi(initial_elec_angle_rad);
+  const float psi = p_.flux_linkage_wb > 1e-5f ? p_.flux_linkage_wb : 0.003f;
+  x_alpha_ = psi * std::cos(theta0);
+  x_beta_ = psi * std::sin(theta0);
+  theta_flux_ = theta0;
+  theta_hat_ = theta0;
+  omega_hat_ = clampValue(initial_elec_omega_rad_s, -p_.max_elec_rad_s, p_.max_elec_rad_s);
+  flux_norm_ = psi;
+  dist_d_v_ = 0.0f;
+  flux_valid_ = false;
+}
+
+void ActiveFluxOrtegaCore::step(float u_alpha_v, float u_beta_v, float i_alpha_a, float i_beta_a,
+                                float dt_s, float enc_elec_rad_s, bool enc_valid) {
+  if (!std::isfinite(u_alpha_v) || !std::isfinite(u_beta_v) || !std::isfinite(i_alpha_a) ||
+      !std::isfinite(i_beta_a) || !std::isfinite(dt_s) || dt_s <= 1e-6f) {
+    return;
+  }
+  const float psi_m = p_.flux_linkage_wb;
+  if (psi_m <= 1e-5f) return;
+
+  const float dt = clampValue(dt_s, 1e-5f, 0.02f);
+  const float r_eff = p_.r_ph_ohms + p_.r_extra_ohms;
+  const float i_th = p_.i_deadtime_thresh_a > 1e-3f ? p_.i_deadtime_thresh_a : 0.15f;
+
+  // Observer-side dead-time voltage compensation (MDPI 2021): keeps PWM loop untouched while
+  // removing EG2133's ~0.2 V distortion from the low-R voltage model.
+  float u_a_eff = u_alpha_v - p_.v_deadtime_v * std::tanh(i_alpha_a / i_th);
+  float u_b_eff = u_beta_v - p_.v_deadtime_v * std::tanh(i_beta_a / i_th);
+
+  // Subtract bounded d-axis disturbance residual estimated by the lightweight LESO.
+  const float cos_t = std::cos(theta_hat_);
+  const float sin_t = std::sin(theta_hat_);
+  u_a_eff -= dist_d_v_ * cos_t;
+  u_b_eff -= dist_d_v_ * sin_t;
+
+  // Boldea Active Flux: eta = x - Lq * i turns salient IPMSM (Lq/Ld ~ 1.6) into fictitious SPMSM
+  // whose active flux vector aligns directly with the rotor d-axis.
+  const float eta_a = x_alpha_ - p_.lq_h * i_alpha_a;
+  const float eta_b = x_beta_ - p_.lq_h * i_beta_a;
+  const float eta_sq = eta_a * eta_a + eta_b * eta_b;
+  const float psi_sq = psi_m * psi_m;
+
+  // Normalized Ortega nonlinear correction pulls ||eta|| back to psi_m without pure-integrator drift.
+  const float norm_err = clampValue((psi_sq - eta_sq) / psi_sq, -2.0f, 2.0f);
+  const float ortega_rate = p_.ortega_gain_rad_s * norm_err;
+
+  x_alpha_ += (u_a_eff - r_eff * i_alpha_a + ortega_rate * eta_a) * dt;
+  x_beta_ += (u_b_eff - r_eff * i_beta_a + ortega_rate * eta_b) * dt;
+
+  // Hard safety clamp against extreme transients (> 2.5x rated flux).
+  const float max_x = psi_m * 2.5f + p_.lq_h * 4.0f;
+  x_alpha_ = clampValue(x_alpha_, -max_x, max_x);
+  x_beta_ = clampValue(x_beta_, -max_x, max_x);
+
+  // Recompute updated active flux for angle extraction.
+  const float eta_a_new = x_alpha_ - p_.lq_h * i_alpha_a;
+  const float eta_b_new = x_beta_ - p_.lq_h * i_beta_a;
+  flux_norm_ = std::hypot(eta_a_new, eta_b_new);
+  flux_valid_ = flux_norm_ >= (psi_m * 0.25f);
+
+  float theta_err = 0.0f;
+  if (flux_valid_) {
+    theta_flux_ = normalizeAngle2Pi(std::atan2(eta_b_new, eta_a_new));
+    theta_err = wrapAnglePi(theta_flux_ - theta_hat_);
+  }
+
+  // Second-order PLL with low-bandwidth 1/20 AS5600 velocity guidance to prevent low-speed drift
+  // and sudden phase flips under gear impact without injecting gearbox backlash into theta_hat_.
+  const float kp = 2.0f * p_.pll_damping * p_.pll_bw_rad_s;
+  const float ki = p_.pll_bw_rad_s * p_.pll_bw_rad_s;
+
+  float enc_guide = 0.0f;
+  if (enc_valid && std::isfinite(enc_elec_rad_s)) {
+    const float enc_clamped = clampValue(enc_elec_rad_s, -p_.max_elec_rad_s, p_.max_elec_rad_s);
+    enc_guide = p_.pll_enc_guide_gain_rad_s * (enc_clamped - omega_hat_);
+  }
+
+  omega_hat_ =
+      clampValue(omega_hat_ + (ki * theta_err + enc_guide) * dt, -p_.max_elec_rad_s, p_.max_elec_rad_s);
+  theta_hat_ = normalizeAngle2Pi(theta_hat_ + (omega_hat_ + kp * theta_err) * dt);
+
+  // Lightweight d-axis LESO: in steady state d-axis BEMF is zero, so u_d - R_eff*i_d + w_e*Lq*i_q
+  // isolates unmodeled dead-time / resistance residual.
+  if (flux_valid_ && p_.leso_gain_rad_s > 0.0f && p_.leso_limit_v > 0.0f) {
+    const float u_d_cmd = u_alpha_v * cos_t + u_beta_v * sin_t;
+    const float i_d = i_alpha_a * cos_t + i_beta_a * sin_t;
+    const float i_q = -i_alpha_a * sin_t + i_beta_a * cos_t;
+    const float u_d_dt =
+        p_.v_deadtime_v * (std::tanh(i_alpha_a / i_th) * cos_t + std::tanh(i_beta_a / i_th) * sin_t);
+    const float d_residual = (u_d_cmd - u_d_dt) - r_eff * i_d + omega_hat_ * p_.lq_h * i_q;
+    const float alpha_leso = clampValue(p_.leso_gain_rad_s * dt, 0.0f, 0.5f);
+    dist_d_v_ = clampValue(dist_d_v_ + alpha_leso * (d_residual - dist_d_v_), -p_.leso_limit_v,
+                           p_.leso_limit_v);
+  }
+}
+
+}  // namespace sl_ctrl

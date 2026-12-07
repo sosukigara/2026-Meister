@@ -1,6 +1,10 @@
 #include <unity.h>
 
+#include <cmath>
+
 #include "sl_config.h"
+#include "sl_control_math.h"
+#include "sl_observer.h"
 #include "sl_state_machine.h"
 
 using sl_ctrl::DriveState;
@@ -113,8 +117,8 @@ void test_plan_a_soft_fallback_on_load_speed_drop() {
   out = sm.step(in);
   TEST_ASSERT_EQUAL(DriveState::CLOSEDLOOP_OBSERVER, out.state);
 
-  // Heavy obstacle load drags wheel speed below kFallbackWheelMinRadS (0.78 rad/s).
-  in.wheel_meas_rad_s = 0.50f;
+  // Heavy obstacle load drags wheel speed below kFallbackWheelMinRadS (0.50 rad/s).
+  in.wheel_meas_rad_s = 0.35f;
   in.now_ms += 20;
   out = sm.step(in);
   TEST_ASSERT_EQUAL(DriveState::CLOSEDLOOP_OBSERVER, out.state);
@@ -125,7 +129,7 @@ void test_plan_a_soft_fallback_on_load_speed_drop() {
   TEST_ASSERT_EQUAL(DriveState::OPENLOOP_RAMP, out.state);
   TEST_ASSERT_TRUE(out.soft_fallback_triggered);
   TEST_ASSERT_FALSE(out.closed_loop);
-  TEST_ASSERT_FLOAT_WITHIN(0.05f, 0.50f * sl_cfg::kGearRatio, out.motor_target_rad_s);
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 0.35f * sl_cfg::kGearRatio, out.motor_target_rad_s);
 
   // Sustained slow obstacle climb (> kStartupTimeoutMs) with steady AS5600 motion must stay in I/f without ALIGN_LOCK stop.
   for (int i = 0; i < 250; ++i) {
@@ -359,6 +363,109 @@ void test_slow_observer_lock_warning_after_15s() {
   TEST_ASSERT_TRUE(warned);
 }
 
+void test_active_flux_ortega_tracks_salient_ipmsm_with_deadtime() {
+  // Simulate LA8308 (20PP, R_ph=0.074, R_extra=0.025, Ld=45uH, Lq=72.2uH, KV=90) at 4.0 motor rps
+  // under 1.5 A q-axis load WITH 0.20 V EG2133 dead-time voltage distortion injected into u_cmd.
+  sl_ctrl::ObserverParams p;
+  p.pole_pairs = 20;
+  p.r_ph_ohms = 0.074f;
+  p.r_extra_ohms = 0.025f;
+  p.ld_h = 0.0000450f;
+  p.lq_h = 0.0000722f;
+  p.flux_linkage_wb = sl_ctrl::ActiveFluxOrtegaCore::fluxLinkageFromKv(90.0f, 20);
+  p.v_deadtime_v = 0.20f;
+  p.i_deadtime_thresh_a = 0.15f;
+  p.ortega_gain_rad_s = 1200.0f;
+  p.pll_bw_rad_s = 180.0f;
+  p.pll_damping = 0.85f;
+  p.pll_enc_guide_gain_rad_s = 12.0f;
+  p.leso_gain_rad_s = 40.0f;
+  p.leso_limit_v = 0.35f;
+
+  sl_ctrl::ActiveFluxOrtegaCore obs(p);
+  obs.reset(0.5f, 0.0f);  // Deliberate initial phase & speed mismatch
+
+  const float r_eff = p.r_ph_ohms + p.r_extra_ohms;
+  const float omega_m = 4.0f * 6.28318530718f;  // 4.0 motor rps (~25.13 rad/s)
+  const float omega_e = omega_m * static_cast<float>(p.pole_pairs);
+  const float id = 0.0f;
+  const float iq = 1.5f;
+  const float dt = 0.0002f;  // 5 kHz loopFOC
+
+  float theta_true = 0.0f;
+  for (int k = 0; k < 1500; ++k) {  // 0.30 s simulation
+    theta_true += omega_e * dt;
+    const float c = std::cos(theta_true);
+    const float s = std::sin(theta_true);
+
+    // True salient IPMSM dq voltages: vd = R*id - we*Lq*iq, vq = R*iq + we*(Ld*id + psi_m)
+    const float vd_true = r_eff * id - omega_e * p.lq_h * iq;
+    const float vq_true = r_eff * iq + omega_e * (p.ld_h * id + p.flux_linkage_wb);
+
+    const float i_alpha = id * c - iq * s;
+    const float i_beta = id * s + iq * c;
+    const float u_alpha_true = vd_true * c - vq_true * s;
+    const float u_beta_true = vd_true * s + vq_true * c;
+
+    // Inverter commands must overcome EG2133 dead-time drop (+V_dt * tanh(i/i_th)).
+    const float u_alpha_cmd = u_alpha_true + p.v_deadtime_v * std::tanh(i_alpha / p.i_deadtime_thresh_a);
+    const float u_beta_cmd = u_beta_true + p.v_deadtime_v * std::tanh(i_beta / p.i_deadtime_thresh_a);
+
+    obs.step(u_alpha_cmd, u_beta_cmd, i_alpha, i_beta, dt, omega_e, true);
+  }
+
+  const float angle_err_deg =
+      std::fabs(sl_ctrl::wrapAnglePi(obs.electricalAngleRad() - theta_true)) * (180.0f / 3.14159265f);
+  TEST_ASSERT_TRUE(obs.fluxValid());
+  TEST_ASSERT_TRUE(angle_err_deg < 6.0f);
+  TEST_ASSERT_FLOAT_WITHIN(1.0f, omega_m, obs.omegaMechRadS());
+}
+
+void test_active_power_damper_zero_dc_and_negative_ac_feedback() {
+  sl_ctrl::ActivePowerDamper damper(0.35f, 3.0f, 8.0f);
+  // Constant load power: steady-state damping delta must decay to ~0 (zero DC speed error).
+  float delta = 0.0f;
+  for (int i = 0; i < 400; ++i) {
+    delta = damper.update(3.0f, 0.0f, 1.2f, 0.0f, 0.1f, 0.005f);
+  }
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 0.0f, delta);
+
+  // Sudden positive power surge must produce negative speed correction to damp oscillation.
+  const float surge_delta = damper.update(4.5f, 0.0f, 1.8f, 0.0f, 0.1f, 0.005f);
+  TEST_ASSERT_TRUE(surge_delta < -0.5f);
+}
+
+void test_decoupling_feedforward_signs_and_clamping() {
+  const sl_ctrl::DqFeedForward ff = sl_ctrl::computeDecouplingFeedForward(
+      40.0f, 20, 90.0f, 0.0000450f, 0.0000722f, 0.2f, 1.5f, 5.5f);
+  // Vd_ff = -k_dec * we * Lq * Iq < 0, Vq_ff > 0 (BEMF + we * Ld * Id)
+  TEST_ASSERT_TRUE(ff.vd_v < -0.05f);
+  TEST_ASSERT_TRUE(ff.vq_v > 1.5f);
+  TEST_ASSERT_TRUE(std::fabs(ff.vq_v) <= 5.5f * sl_cfg::kFeedForwardVoltageMaxRatio + 0.01f);
+}
+
+void test_alpha_beta_filter_tracks_constant_wheel_velocity() {
+  sl_ctrl::AlphaBetaFilter filt(sl_cfg::kAs5600Alpha, sl_cfg::kAs5600Beta);
+  const float true_vel = 1.25f;  // rad/s wheel
+  const float dt = 0.01f;        // 100 Hz
+  const float lsb = 6.28318530718f / 4096.0f;
+  for (int k = 0; k <= 120; ++k) {
+    const float true_pos = true_vel * static_cast<float>(k) * dt;
+    const float quant_pos = std::round(true_pos / lsb) * lsb;
+    filt.update(quant_pos, dt);
+  }
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, true_vel, filt.velocityRadS());
+}
+
+void test_adaptive_if_current_preempts_on_high_power() {
+  const float psi = sl_ctrl::ActiveFluxOrtegaCore::fluxLinkageFromKv(90.0f, 20);
+  // Wheel has not slowed down yet (err = 0), but active power is high -> current pre-emptively rises.
+  const float cur = sl_ctrl::computeAdaptiveIfCurrent(
+      20.0f, 1.0f, true, true, 2.2f, psi, 20, sl_cfg::kOpenLoopCurrentIdleA, 1.5f);
+  TEST_ASSERT_TRUE(cur > sl_cfg::kOpenLoopCurrentIdleA + 0.25f);
+  TEST_ASSERT_TRUE(cur <= 1.5f);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_plan_a_startup_handoff_to_closed_loop);
@@ -372,5 +479,10 @@ int main() {
   RUN_TEST(test_handoff_current_ff_forward_and_reverse);
   RUN_TEST(test_reversal_grace_suppresses_backlash_false_stall);
   RUN_TEST(test_slow_observer_lock_warning_after_15s);
+  RUN_TEST(test_active_flux_ortega_tracks_salient_ipmsm_with_deadtime);
+  RUN_TEST(test_active_power_damper_zero_dc_and_negative_ac_feedback);
+  RUN_TEST(test_decoupling_feedforward_signs_and_clamping);
+  RUN_TEST(test_alpha_beta_filter_tracks_constant_wheel_velocity);
+  RUN_TEST(test_adaptive_if_current_preempts_on_high_power);
   return UNITY_END();
 }
