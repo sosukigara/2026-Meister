@@ -124,6 +124,8 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal
   const std::size_t n = samples_.size();
   if (n < 2) {
     samples_.clear();
+    rotating_to_start_ = false;
+    rotating_to_goal_ = false;
     return;
   }
 
@@ -267,7 +269,8 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     double meas_wz) {
   TrackerCommand cmd;
   const std::size_t n = samples_.size();
-  if (n < 2) {
+  if (n < 2 || !std::isfinite(robot_pose.x) || !std::isfinite(robot_pose.y) ||
+      !std::isfinite(robot_pose.yaw) || !std::isfinite(dt_s)) {
     prev_vx_ = 0.0;
     prev_wz_ = 0.0;
     return cmd;
