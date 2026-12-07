@@ -15,8 +15,7 @@ constexpr std::chrono::seconds kIdleSuspendTimeout{10};
 }  // namespace
 
 VisionListener::VisionListener() : rclcpp::Node(kNodeName) {
-  // Default ON; safe to create subscriptions before executor starts.
-  TouchClientActivity();
+  // Stay suspended until a Web UI client requests vision status/stream.
   ApplyEnabled();
   reconcile_timer_ = create_wall_timer(kReconcilePeriod, [this] { ApplyEnabled(); });
 }

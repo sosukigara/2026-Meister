@@ -29,6 +29,8 @@ struct ParallaxEvidence
   cv::Mat mask;         // CV_8UC1 binary parallax hotspot mask (255 = elevated above floor)
   cv::Mat valid_region; // CV_8UC1 valid overlap mask after homography warp
   double baseline_m = 0.0;
+  double scale_x = 1.0; // Mask-to-source width scale (<= 1.0 when downsampled)
+  double scale_y = 1.0; // Mask-to-source height scale (<= 1.0 when downsampled)
   bool active = false;
 };
 
@@ -143,34 +145,63 @@ inline ParallaxEvidence compute_parallax_evidence(
     return out;
   }
 
+  // Run homography warp + Lab residual at <=320px width (~4x fewer pixels vs 640px).
+  constexpr int kMaxParallaxWidth = 320;
+  cv::Mat prev_work = prev_bgr;
+  cv::Mat curr_work = curr_bgr;
+  cv::Mat h_work = h_prev_to_curr;
+  double sx = 1.0;
+  double sy = 1.0;
+  if (curr_bgr.cols > kMaxParallaxWidth) {
+    const int sw = kMaxParallaxWidth;
+    const int sh = std::max(
+        1, static_cast<int>(std::lround(
+            static_cast<double>(curr_bgr.rows) * (static_cast<double>(sw) / curr_bgr.cols))));
+    sx = static_cast<double>(sw) / static_cast<double>(curr_bgr.cols);
+    sy = static_cast<double>(sh) / static_cast<double>(curr_bgr.rows);
+    cv::resize(prev_bgr, prev_work, cv::Size(sw, sh), 0.0, 0.0, cv::INTER_AREA);
+    cv::resize(curr_bgr, curr_work, cv::Size(sw, sh), 0.0, 0.0, cv::INTER_AREA);
+    const cv::Mat s_mat = (cv::Mat_<double>(3, 3) <<
+      sx, 0.0, 0.0,
+      0.0, sy, 0.0,
+      0.0, 0.0, 1.0);
+    const cv::Mat s_inv = (cv::Mat_<double>(3, 3) <<
+      1.0 / sx, 0.0, 0.0,
+      0.0, 1.0 / sy, 0.0,
+      0.0, 0.0, 1.0);
+    h_work = s_mat * h_prev_to_curr * s_inv;
+  }
+
   cv::Mat warped;
   cv::warpPerspective(
-      prev_bgr, warped, h_prev_to_curr, curr_bgr.size(),
+      prev_work, warped, h_work, curr_work.size(),
       cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
 
-  // Track which pixels came from inside prev_bgr (eroded to suppress border interpolation artifacts).
-  cv::Mat ones(prev_bgr.size(), CV_8UC1, cv::Scalar(255));
+  // Track which pixels came from inside prev_work (eroded to suppress border interpolation artifacts).
+  cv::Mat ones(prev_work.size(), CV_8UC1, cv::Scalar(255));
   cv::Mat valid;
   cv::warpPerspective(
-      ones, valid, h_prev_to_curr, curr_bgr.size(),
+      ones, valid, h_work, curr_work.size(),
       cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
-  const cv::Mat erode_k = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(7, 7));
+  const int erode_sz = (sx < 0.75) ? 5 : 7;
+  const cv::Mat erode_k = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(erode_sz, erode_sz));
   cv::erode(valid, valid, erode_k);
 
   if (bottom_exclude_ratio > 0.0) {
     const int valid_h = std::max(
         1,
         static_cast<int>(std::floor(
-            static_cast<double>(curr_bgr.rows) * (1.0 - std::clamp(bottom_exclude_ratio, 0.0, 0.45)))));
+            static_cast<double>(curr_work.rows) * (1.0 - std::clamp(bottom_exclude_ratio, 0.0, 0.45)))));
     if (valid_h < valid.rows) {
       valid.rowRange(valid_h, valid.rows).setTo(0);
     }
   }
 
   // Blur slightly before Lab residual so sub-pixel odometry jitter on floor grain cancels out.
+  const int blur_sz = (sx < 0.75) ? 3 : 5;
   cv::Mat curr_blur, warp_blur, curr_lab, warp_lab;
-  cv::GaussianBlur(curr_bgr, curr_blur, cv::Size(5, 5), 0.0);
-  cv::GaussianBlur(warped, warp_blur, cv::Size(5, 5), 0.0);
+  cv::GaussianBlur(curr_work, curr_blur, cv::Size(blur_sz, blur_sz), 0.0);
+  cv::GaussianBlur(warped, warp_blur, cv::Size(blur_sz, blur_sz), 0.0);
   cv::cvtColor(curr_blur, curr_lab, cv::COLOR_BGR2Lab);
   cv::cvtColor(warp_blur, warp_lab, cv::COLOR_BGR2Lab);
 
@@ -191,13 +222,16 @@ inline ParallaxEvidence compute_parallax_evidence(
   mask.convertTo(mask, CV_8UC1);
   cv::bitwise_and(mask, valid, mask);
 
+  const int close_sz = (sx < 0.75) ? 5 : 9;
   const cv::Mat k_open = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(3, 3));
-  const cv::Mat k_close = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(9, 9));
+  const cv::Mat k_close = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(close_sz, close_sz));
   cv::morphologyEx(mask, mask, cv::MORPH_OPEN, k_open);
   cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, k_close);
 
   out.mask = std::move(mask);
   out.valid_region = std::move(valid);
+  out.scale_x = sx;
+  out.scale_y = sy;
   out.active = true;
   return out;
 }
@@ -209,13 +243,20 @@ inline double parallax_box_overlap_ratio(
   if (!ev.active || ev.mask.empty() || ev.valid_region.empty()) {
     return -1.0;
   }
-  const int x0 = std::clamp(static_cast<int>(std::floor(cx - 0.5 * w)), 0, ev.mask.cols - 1);
-  const int y0 = std::clamp(static_cast<int>(std::floor(cy - 0.5 * h)), 0, ev.mask.rows - 1);
-  const int x1 = std::clamp(static_cast<int>(std::ceil(cx + 0.5 * w)), x0 + 1, ev.mask.cols);
-  const int y1 = std::clamp(static_cast<int>(std::ceil(cy + 0.5 * h)), y0 + 1, ev.mask.rows);
+  const double sx = (ev.scale_x > 0.0) ? ev.scale_x : 1.0;
+  const double sy = (ev.scale_y > 0.0) ? ev.scale_y : 1.0;
+  const double scx = cx * sx;
+  const double scy = cy * sy;
+  const double sw = w * sx;
+  const double sh = h * sy;
+  const int x0 = std::clamp(static_cast<int>(std::floor(scx - 0.5 * sw)), 0, ev.mask.cols - 1);
+  const int y0 = std::clamp(static_cast<int>(std::floor(scy - 0.5 * sh)), 0, ev.mask.rows - 1);
+  const int x1 = std::clamp(static_cast<int>(std::ceil(scx + 0.5 * sw)), x0 + 1, ev.mask.cols);
+  const int y1 = std::clamp(static_cast<int>(std::ceil(scy + 0.5 * sh)), y0 + 1, ev.mask.rows);
   const cv::Rect r(x0, y0, x1 - x0, y1 - y0);
   const int valid_px = cv::countNonZero(ev.valid_region(r));
-  if (valid_px < 16) {
+  const int min_valid_px = std::max(4, static_cast<int>(std::lround(16.0 * sx * sy)));
+  if (valid_px < min_valid_px) {
     return -1.0;  // Outside warped overlap; do not penalize.
   }
   const int hit_px = cv::countNonZero(ev.mask(r));

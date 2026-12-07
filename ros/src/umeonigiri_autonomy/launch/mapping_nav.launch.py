@@ -7,7 +7,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
-def vision_launch():
+def vision_launch(image_topic='/camera/image_raw', detections_topic='detections'):
     """シミュレーション用の画像認識。Gazebo カメラを読める ONNX 版だけを使う。
 
     NPU 版 (yolo_grasp) は /dev/video0 を直接開く実装で、Gazebo が配る
@@ -21,12 +21,33 @@ def vision_launch():
     for name in ('yolov8n-320.onnx', 'yolov8n.onnx'):
         model_path = os.path.join(models, name)
         if os.path.isfile(model_path):
+            if detections_topic != 'detections':
+                return Node(
+                    package='umeonigiri_vision',
+                    executable='detection_node',
+                    name='arm_yolo_detector',
+                    output='screen',
+                    additional_env={
+                        'OMP_NUM_THREADS': '2',
+                        'OPENBLAS_NUM_THREADS': '2',
+                    },
+                    parameters=[{
+                        'image_topic': image_topic,
+                        'model_path': model_path,
+                        'inference_threads': 2,
+                        'conf_threshold': 0.45,
+                        'publish_annotated': False,
+                        'use_sim_time': True,
+                    }],
+                    remappings=[('detections', detections_topic)],
+                )
             return IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(
                     os.path.join(pkg_vision, 'launch', 'pc_vision.launch.py')),
                 launch_arguments={
                     'backend': 'onnx',
                     'model_path': model_path,
+                    'image_topic': image_topic,
                     'use_pc_camera': 'false',
                     # Cap ONNX to 2 threads so it does not contend with Gazebo CPU rendering.
                     'inference_threads': '2',
@@ -40,11 +61,12 @@ def _arm_or_vision_nodes(context):
     if not with_arm:
         return [vision_launch()]
 
+    with_yolo = context.launch_configurations.get('with_yolo', 'false').lower() == 'true'
     world_key = context.launch_configurations.get('world', 'grasp_arena')
     stop_on_detect = (world_key == 'grasp_arena')
     pkg_moveit = get_package_share_directory('umeonigiri_moveit_config')
     profile_yaml = os.path.join(pkg_moveit, 'config', 'auto_grasp_mobile_sim.yaml')
-    return [
+    nodes = [
         Node(
             package='umeonigiri_moveit_config',
             executable='arm_gazebo_bridge',
@@ -59,7 +81,7 @@ def _arm_or_vision_nodes(context):
             output='screen',
             parameters=[
                 {
-                    'detector_mode': 'vision',
+                    'detector_mode': 'yolo_or_vision' if with_yolo else 'vision',
                     'image_topic': '/arm_camera/image_raw',
                     'self_mask_bottom_ratio': 0.30,
                     'use_sim_time': True,
@@ -74,6 +96,10 @@ def _arm_or_vision_nodes(context):
             parameters=[profile_yaml, {'use_sim_time': True, 'stop_on_detect': stop_on_detect}],
         ),
     ]
+    if with_yolo:
+        nodes.append(vision_launch(image_topic='/arm_camera/image_raw',
+                                   detections_topic='/yolo/detections'))
+    return nodes
 
 
 def generate_launch_description():
@@ -91,6 +117,9 @@ def generate_launch_description():
     declare_arm_arg = DeclareLaunchArgument(
         'with_arm', default_value='true',
         description='手先カメラ付き4-DOFアーム＋自動把持スタックを統合起動するか')
+    declare_yolo_arg = DeclareLaunchArgument(
+        'with_yolo', default_value='false',
+        description='with_arm=true 時に手先カメラ用 ONNX YOLO 検出も併用するか')
 
     robot_state_publisher = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_nav, 'launch', 'robot_state_publisher.launch.py')),
@@ -133,6 +162,7 @@ def generate_launch_description():
         declare_gui_arg,
         declare_profile_arg,
         declare_arm_arg,
+        declare_yolo_arg,
         robot_state_publisher,
         simulation,
         slam,

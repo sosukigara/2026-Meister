@@ -22,6 +22,7 @@ find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(tf2_msgs REQUIRED)
+find_package(tf2_ros REQUIRED)
 find_package(trajectory_msgs REQUIRED)
 find_package(vision_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
@@ -51,7 +52,7 @@ target_include_directories(sim_target_detector PUBLIC
   ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(sim_target_detector ${OpenCV_LIBS})
 ament_target_dependencies(sim_target_detector
-  rclcpp nav_msgs sensor_msgs std_msgs tf2_msgs vision_msgs)
+  rclcpp nav_msgs sensor_msgs std_msgs tf2_msgs tf2_ros vision_msgs)
 
 # 4. C++ eye-in-hand autonomous pick-and-place orchestrator (60 Hz RViz + analytical IK/LIN)
 add_executable(auto_grasp_node src/auto_grasp_node.cpp)

@@ -42,6 +42,7 @@
       filename="gz-sim-joint-state-publisher-system"
       name="gz::sim::systems::JointStatePublisher">
       <topic>/model/umeonigiri_bot/joint_states</topic>
+      <update_rate>50</update_rate>
       <joint_name>rocker_left_joint</joint_name>
       <joint_name>rocker_right_joint</joint_name>
       <joint_name>bogie_left_joint</joint_name>

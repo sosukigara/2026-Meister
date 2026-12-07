@@ -166,18 +166,63 @@ bool RknnFastSam::SegmentBestMask(
   const cv::Rect target = roi.empty()
     ? cv::Rect(image_bgr.cols / 4, image_bgr.rows / 4, image_bgr.cols / 2, image_bgr.rows / 2)
     : (roi & cv::Rect(0, 0, image_bgr.cols, image_bgr.rows));
-  const float cx_in = (target.x + 0.5F * target.width) * static_cast<float>(scale) + pad_x;
-  const float cy_in = (target.y + 0.5F * target.height) * static_cast<float>(scale) + pad_y;
-  const int px = std::clamp(
-    static_cast<int>(cx_in * proto_w_ / static_cast<float>(input_size_)), 0, proto_w_ - 1);
-  const int py = std::clamp(
-    static_cast<int>(cy_in * proto_h_ / static_cast<float>(input_size_)), 0, proto_h_ - 1);
-  const size_t center_idx = static_cast<size_t>(py) * proto_w_ + static_cast<size_t>(px);
+  // Average prototypes across an inner ROI core and subtract border background prototypes
+  // to avoid single-pixel failure on specular highlights, shadows, or labels.
+  const float to_proto_x = static_cast<float>(proto_w_) / static_cast<float>(input_size_);
+  const float to_proto_y = static_cast<float>(proto_h_) / static_cast<float>(input_size_);
+  const int rx0 = std::clamp(
+    static_cast<int>((target.x * static_cast<float>(scale) + pad_x) * to_proto_x), 0, proto_w_ - 1);
+  const int ry0 = std::clamp(
+    static_cast<int>((target.y * static_cast<float>(scale) + pad_y) * to_proto_y), 0, proto_h_ - 1);
+  const int rx1 = std::clamp(
+    static_cast<int>(((target.x + target.width) * static_cast<float>(scale) + pad_x) * to_proto_x),
+    rx0, proto_w_ - 1);
+  const int ry1 = std::clamp(
+    static_cast<int>(((target.y + target.height) * static_cast<float>(scale) + pad_y) * to_proto_y),
+    ry0, proto_h_ - 1);
+
+  const int pcx = (rx0 + rx1) / 2;
+  const int pcy = (ry0 + ry1) / 2;
+  const int core_rx = std::max(1, (rx1 - rx0) / 6);
+  const int core_ry = std::max(1, (ry1 - ry0) / 6);
+  const int cx0 = std::max(rx0, pcx - core_rx);
+  const int cx1 = std::min(rx1, pcx + core_rx);
+  const int cy0 = std::max(ry0, pcy - core_ry);
+  const int cy1 = std::min(ry1, pcy + core_ry);
 
   std::vector<float> weights(static_cast<size_t>(proto_c_), 0.0F);
+  const int core_cnt = (cx1 - cx0 + 1) * (cy1 - cy0 + 1);
+  const bool has_border = (rx1 - rx0 >= 3 && ry1 - ry0 >= 3);
   for (int c = 0; c < proto_c_; ++c) {
-    weights[static_cast<size_t>(c)] =
-      Dequant(proto[static_cast<size_t>(c) * plane + center_idx], proto_zp_, proto_scale_);
+    const int8_t * p_plane = proto + static_cast<size_t>(c) * plane;
+    float fg_sum = 0.0F;
+    for (int y = cy0; y <= cy1; ++y) {
+      const size_t row = static_cast<size_t>(y) * proto_w_;
+      for (int x = cx0; x <= cx1; ++x) {
+        fg_sum += Dequant(p_plane[row + static_cast<size_t>(x)], proto_zp_, proto_scale_);
+      }
+    }
+    const float fg_mean = fg_sum / static_cast<float>(std::max(1, core_cnt));
+    float bg_mean = 0.0F;
+    if (has_border) {
+      float bg_sum = 0.0F;
+      int bg_cnt = 0;
+      const size_t top_row = static_cast<size_t>(ry0) * proto_w_;
+      const size_t bot_row = static_cast<size_t>(ry1) * proto_w_;
+      for (int x = rx0; x <= rx1; ++x) {
+        bg_sum += Dequant(p_plane[top_row + static_cast<size_t>(x)], proto_zp_, proto_scale_);
+        bg_sum += Dequant(p_plane[bot_row + static_cast<size_t>(x)], proto_zp_, proto_scale_);
+        bg_cnt += 2;
+      }
+      for (int y = ry0 + 1; y < ry1; ++y) {
+        const size_t row = static_cast<size_t>(y) * proto_w_;
+        bg_sum += Dequant(p_plane[row + static_cast<size_t>(rx0)], proto_zp_, proto_scale_);
+        bg_sum += Dequant(p_plane[row + static_cast<size_t>(rx1)], proto_zp_, proto_scale_);
+        bg_cnt += 2;
+      }
+      bg_mean = bg_sum / static_cast<float>(std::max(1, bg_cnt));
+    }
+    weights[static_cast<size_t>(c)] = fg_mean - 0.5F * bg_mean;
   }
 
   // Fold proto_scale_ and proto_zp_ outside the pixel loop and avoid 25,600 expf() calls.

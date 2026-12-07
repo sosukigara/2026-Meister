@@ -26,7 +26,8 @@
 #include "sensor_msgs/msg/image.hpp"
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "std_msgs/msg/string.hpp"
-#include "tf2_msgs/msg/tf_message.hpp"
+#include "tf2_ros/buffer.h"
+#include "tf2_ros/transform_listener.h"
 #include "vision_msgs/msg/detection2_d.hpp"
 #include "vision_msgs/msg/detection2_d_array.hpp"
 #include "vision_msgs/msg/object_hypothesis_with_pose.hpp"
@@ -44,16 +45,34 @@ namespace
 constexpr std::array<const char *, 4> kArmJointNames = {
   "virtual_joint1", "virtual_joint2", "virtual_joint3", "virtual_joint4"};
 
-std::string normalize_frame_id(const std::string & f)
+struct BasePose3D
 {
-  return (!f.empty() && f.front() == '/') ? f.substr(1) : f;
-}
+  umeonigiri_grasp::Vec3 pos{0.0, 0.0, 0.0};
+  umeonigiri_grasp::Mat3 rot{{{{1.0, 0.0, 0.0}}, {{0.0, 1.0, 0.0}}, {{0.0, 0.0, 1.0}}}};
+};
 
 double quat_to_yaw(const geometry_msgs::msg::Quaternion & q) noexcept
 {
   const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
   const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
   return std::atan2(siny_cosp, cosy_cosp);
+}
+
+umeonigiri_grasp::Mat3 quat_to_mat3(const geometry_msgs::msg::Quaternion & q) noexcept
+{
+  const double n = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+  if (n < 1e-9) {
+    return umeonigiri_grasp::Mat3{{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+  }
+  const double x = q.x / n;
+  const double y = q.y / n;
+  const double z = q.z / n;
+  const double w = q.w / n;
+  return umeonigiri_grasp::Mat3{{
+    {1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)},
+    {2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)},
+    {2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)},
+  }};
 }
 
 class SimTargetDetectorNode : public rclcpp::Node {
@@ -138,14 +157,9 @@ public:
         "/map", map_qos,
       [this](const nav_msgs::msg::OccupancyGrid::SharedPtr msg) {on_map(*msg);});
 
-    tf_sub_ = this->create_subscription<tf2_msgs::msg::TFMessage>(
-        "/tf", rclcpp::QoS(50),
-      [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) {on_tf(*msg);});
-
-    auto tf_static_qos = rclcpp::QoS(rclcpp::KeepLast(10)).reliable().transient_local();
-    tf_static_sub_ = this->create_subscription<tf2_msgs::msg::TFMessage>(
-        "/tf_static", tf_static_qos,
-      [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) {on_tf(*msg);});
+    // Timestamp-interpolated 3D TF (roll/pitch/yaw) avoids projection drift on uneven terrain.
+    tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
+    tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_, this, false);
 
     state_sub_ = this->create_subscription<std_msgs::msg::String>(
         "/auto_grasp/state",
@@ -201,6 +215,10 @@ private:
       msg.pose.pose.position.y,
       quat_to_yaw(msg.pose.pose.orientation),
     };
+    odom_pose_3d_ = BasePose3D{
+      {msg.pose.pose.position.x, msg.pose.pose.position.y, msg.pose.pose.position.z},
+      quat_to_mat3(msg.pose.pose.orientation),
+    };
     has_odom_ = true;
   }
 
@@ -219,51 +237,87 @@ private:
     map_grid_ = std::move(grid);
   }
 
-  void on_tf(const tf2_msgs::msg::TFMessage & msg)
+  std::optional<BasePose3D> lookup_base_pose_3d(
+    const builtin_interfaces::msg::Time & stamp) const
   {
-    std::optional<umeonigiri_grasp::BasePose2D> map_odom_upd;
-    std::optional<umeonigiri_grasp::BasePose2D> odom_base_upd;
-    for (const auto & t : msg.transforms) {
-      const std::string parent = normalize_frame_id(t.header.frame_id);
-      const std::string child = normalize_frame_id(t.child_frame_id);
-      if (parent == "map" && child == "odom") {
-        map_odom_upd = umeonigiri_grasp::BasePose2D{
-          t.transform.translation.x, t.transform.translation.y,
-          quat_to_yaw(t.transform.rotation)};
-      } else if (parent == "odom" && (child == "base_footprint" || child == "base_link")) {
-        odom_base_upd = umeonigiri_grasp::BasePose2D{
-          t.transform.translation.x, t.transform.translation.y,
-          quat_to_yaw(t.transform.rotation)};
+    if (!tf_buffer_) {return std::nullopt;}
+    const bool has_stamp = (stamp.sec != 0 || stamp.nanosec != 0);
+    const auto query_time = has_stamp ? rclcpp::Time(stamp) : rclcpp::Time(0, 0, RCL_ROS_TIME);
+    try {
+      const auto tf = tf_buffer_->lookupTransform(
+          "odom", "base_footprint", query_time, tf2::durationFromSec(0.0));
+      return BasePose3D{
+        {tf.transform.translation.x, tf.transform.translation.y, tf.transform.translation.z},
+        quat_to_mat3(tf.transform.rotation),
+      };
+    } catch (const tf2::TransformException &) {
+      if (has_stamp) {
+        try {
+          const auto tf = tf_buffer_->lookupTransform(
+              "odom", "base_footprint", tf2::TimePointZero);
+          return BasePose3D{
+            {tf.transform.translation.x, tf.transform.translation.y, tf.transform.translation.z},
+            quat_to_mat3(tf.transform.rotation),
+          };
+        } catch (const tf2::TransformException &) {}
       }
     }
-    if (!map_odom_upd.has_value() && !odom_base_upd.has_value()) {return;}
-    std::lock_guard<std::mutex> lk(mtx_);
-    if (map_odom_upd.has_value()) {tf_map_odom_ = *map_odom_upd;}
-    if (odom_base_upd.has_value()) {tf_odom_base_ = *odom_base_upd;}
+    return std::nullopt;
   }
 
-  // Computes camera pose in world/odom frame (or arm_base frame on benchtop).
+  std::optional<umeonigiri_grasp::BasePose2D> lookup_map_pose_2d(
+    const builtin_interfaces::msg::Time & stamp) const
+  {
+    if (!tf_buffer_) {return std::nullopt;}
+    const bool has_stamp = (stamp.sec != 0 || stamp.nanosec != 0);
+    const auto query_time = has_stamp ? rclcpp::Time(stamp) : rclcpp::Time(0, 0, RCL_ROS_TIME);
+    try {
+      const auto tf = tf_buffer_->lookupTransform(
+          "map", "base_footprint", query_time, tf2::durationFromSec(0.0));
+      return umeonigiri_grasp::BasePose2D{
+        tf.transform.translation.x,
+        tf.transform.translation.y,
+        quat_to_yaw(tf.transform.rotation),
+      };
+    } catch (const tf2::TransformException &) {
+      if (has_stamp) {
+        try {
+          const auto tf = tf_buffer_->lookupTransform(
+              "map", "base_footprint", tf2::TimePointZero);
+          return umeonigiri_grasp::BasePose2D{
+            tf.transform.translation.x,
+            tf.transform.translation.y,
+            quat_to_yaw(tf.transform.rotation),
+          };
+        } catch (const tf2::TransformException &) {}
+      }
+    }
+    return std::nullopt;
+  }
+
+  // Computes 3D camera pose in odom frame (including rocker-bogie roll/pitch/z), or arm_base on benchtop.
   std::pair<umeonigiri_grasp::Vec3, umeonigiri_grasp::Mat3> compute_world_camera_pose(
     const umeonigiri_grasp::Joint4 & q,
-    bool use_odom,
-    const umeonigiri_grasp::BasePose2D & odom) const noexcept
+    bool use_base_3d,
+    const BasePose3D & base_3d) const noexcept
   {
     const auto [cam_arm, r_arm_opt] =
       umeonigiri_grasp::eye_in_hand_camera_pose(q, arm_geom_, cam_mount_);
-    if (!use_odom) {
+    if (!use_base_3d) {
       return {cam_arm, r_arm_opt};
     }
-    const double bx = cam_arm[0] + arm_mount_xyz_[0];
-    const double by = cam_arm[1] + arm_mount_xyz_[1];
-    const double bz = cam_arm[2] + arm_mount_xyz_[2];
-    const double c = std::cos(odom.yaw);
-    const double s = std::sin(odom.yaw);
-    const umeonigiri_grasp::Vec3 cam_w{
-      odom.x + c * bx - s * by,
-      odom.y + s * bx + c * by,
-      bz,
+    const umeonigiri_grasp::Vec3 cam_base{
+      cam_arm[0] + arm_mount_xyz_[0],
+      cam_arm[1] + arm_mount_xyz_[1],
+      cam_arm[2] + arm_mount_xyz_[2],
     };
-    const auto r_w_opt = umeonigiri_grasp::mat3_mul(umeonigiri_grasp::rot_z(odom.yaw), r_arm_opt);
+    const auto rot_cam = umeonigiri_grasp::mat3_vec(base_3d.rot, cam_base);
+    const umeonigiri_grasp::Vec3 cam_w{
+      base_3d.pos[0] + rot_cam[0],
+      base_3d.pos[1] + rot_cam[1],
+      base_3d.pos[2] + rot_cam[2],
+    };
+    const auto r_w_opt = umeonigiri_grasp::mat3_mul(base_3d.rot, r_arm_opt);
     return {cam_w, r_w_opt};
   }
 
@@ -275,7 +329,8 @@ private:
     const int h = static_cast<int>(msg.height);
     const int w = static_cast<int>(msg.width);
     if (msg.encoding == "bgr8") {
-      bgr_out = cv::Mat(h, w, CV_8UC3, const_cast<uint8_t *>(msg.data.data()), msg.step).clone();
+      // Zero-copy view avoids per-frame full-image clone when HUD drawing is skipped.
+      bgr_out = cv::Mat(h, w, CV_8UC3, const_cast<uint8_t *>(msg.data.data()), msg.step);
       return true;
     }
     if (msg.encoding == "rgb8") {
@@ -349,8 +404,8 @@ private:
     umeonigiri_grasp::Joint4 joints{};
     bool has_odom = false;
     umeonigiri_grasp::BasePose2D odom{};
+    BasePose3D base_3d{};
     std::shared_ptr<const umeonigiri_grasp::OccupancyGrid2D> map_grid;
-    std::optional<umeonigiri_grasp::BasePose2D> map_pose;
     {
       std::lock_guard<std::mutex> lk(mtx_);
       state_copy = grasp_state_;
@@ -359,14 +414,8 @@ private:
       joints = current_joints_;
       has_odom = has_odom_;
       odom = odom_pose_;
+      base_3d = odom_pose_3d_;
       map_grid = map_grid_;
-      if (tf_map_odom_.has_value()) {
-        if (tf_odom_base_.has_value()) {
-          map_pose = umeonigiri_grasp::compose_pose_2d(*tf_map_odom_, *tf_odom_base_);
-        } else if (has_odom_) {
-          map_pose = umeonigiri_grasp::compose_pose_2d(*tf_map_odom_, odom_pose_);
-        }
-      }
       if (has_yolo_) {
         const double age = std::chrono::duration<double>(now_tp - latest_yolo_time_).count();
         if (age <= yolo_stale_sec_) {
@@ -434,10 +483,17 @@ private:
       umeonigiri_grasp::ParallaxEvidence parallax_ev;
       const bool allow_parallax = parallax_enabled_ && has_joints && !in_visual_align &&
         (state_copy.rfind("SEARCHING", 0) == 0 || state_copy.rfind("ACTIVE_PARALLAX", 0) == 0);
+      bool has_base_3d = has_odom;
+      if (auto tf_base_3d = lookup_base_pose_3d(msg.header.stamp); tf_base_3d.has_value()) {
+        base_3d = *tf_base_3d;
+        has_base_3d = true;
+      }
+      const auto map_pose = map_grid ? lookup_map_pose_2d(msg.header.stamp) : std::nullopt;
+
       if (!allow_parallax) {
         ref_bgr_.release();
       } else {
-        const auto [cam_w, r_w_opt] = compute_world_camera_pose(joints, has_odom, odom);
+        const auto [cam_w, r_w_opt] = compute_world_camera_pose(joints, has_base_3d, base_3d);
         const double plane_z = has_odom ? 0.0 : floor_z_in_arm_base_;
         // Require downward optical axis so floor homography is well-conditioned.
         if (r_w_opt[2][2] < -0.35) {
@@ -629,34 +685,35 @@ private:
     }
 
     if (want_raw_hud || want_compressed_hud) {
+      cv::Mat hud_bgr = (msg.encoding == "bgr8") ? bgr.clone() : bgr;
       detector_.draw_hud(
-          bgr, landmarks, active_mode_tag, state_copy, target_copy,
+          hud_bgr, landmarks, active_mode_tag, state_copy, target_copy,
           fps_ema_, self_mask_bottom_ratio_);
       if (want_raw_hud) {
         sensor_msgs::msg::Image hud_msg;
         hud_msg.header = msg.header;
-        hud_msg.height = static_cast<uint32_t>(bgr.rows);
-        hud_msg.width = static_cast<uint32_t>(bgr.cols);
+        hud_msg.height = static_cast<uint32_t>(hud_bgr.rows);
+        hud_msg.width = static_cast<uint32_t>(hud_bgr.cols);
         hud_msg.encoding = "bgr8";
         hud_msg.is_bigendian = 0;
-        hud_msg.step = static_cast<uint32_t>(bgr.cols * 3);
-        const size_t nbytes = static_cast<size_t>(bgr.rows) * hud_msg.step;
+        hud_msg.step = static_cast<uint32_t>(hud_bgr.cols * 3);
+        const size_t nbytes = static_cast<size_t>(hud_bgr.rows) * hud_msg.step;
         hud_msg.data.resize(nbytes);
-        if (bgr.isContinuous()) {
-          std::memcpy(hud_msg.data.data(), bgr.data, nbytes);
+        if (hud_bgr.isContinuous()) {
+          std::memcpy(hud_msg.data.data(), hud_bgr.data, nbytes);
         } else {
-          for (int r = 0; r < bgr.rows; ++r) {
-            std::memcpy(hud_msg.data.data() + r * hud_msg.step, bgr.ptr(r), hud_msg.step);
+          for (int r = 0; r < hud_bgr.rows; ++r) {
+            std::memcpy(hud_msg.data.data() + r * hud_msg.step, hud_bgr.ptr(r), hud_msg.step);
           }
         }
         hud_pub_->publish(hud_msg);
       }
       if (want_compressed_hud) {
         cv::Mat hud_small;
-        const cv::Mat * encode_src = &bgr;
-        if (bgr.cols > 640) {
-          const int sh = std::max(1, static_cast<int>(std::lround(bgr.rows * (640.0 / bgr.cols))));
-          cv::resize(bgr, hud_small, cv::Size(640, sh), 0.0, 0.0, cv::INTER_AREA);
+        const cv::Mat * encode_src = &hud_bgr;
+        if (hud_bgr.cols > 640) {
+          const int sh = std::max(1, static_cast<int>(std::lround(hud_bgr.rows * (640.0 / hud_bgr.cols))));
+          cv::resize(hud_bgr, hud_small, cv::Size(640, sh), 0.0, 0.0, cv::INTER_AREA);
           encode_src = &hud_small;
         }
         std::vector<uchar> jpeg_buf;
@@ -714,10 +771,11 @@ private:
   umeonigiri_grasp::Joint4 current_joints_{};
   bool has_joints_ = false;
   umeonigiri_grasp::BasePose2D odom_pose_{};
+  BasePose3D odom_pose_3d_{};
   bool has_odom_ = false;
   std::shared_ptr<const umeonigiri_grasp::OccupancyGrid2D> map_grid_;
-  std::optional<umeonigiri_grasp::BasePose2D> tf_map_odom_;
-  std::optional<umeonigiri_grasp::BasePose2D> tf_odom_base_;
+  std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
+  std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
 
   std::chrono::steady_clock::time_point last_frame_tp_;
   std::chrono::steady_clock::time_point last_compressed_hud_tp_;
@@ -736,8 +794,6 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr js_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
-  rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_sub_;
-  rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_static_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr state_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr target_sub_;
 };
