@@ -22,7 +22,7 @@ namespace umeonigiri_webnav {
 
 class ParamWorker : public ParamSource {
  public:
-  ParamWorker();
+  explicit ParamWorker(rclcpp::Node::SharedPtr shared_node = nullptr);
   ~ParamWorker() override;
 
   ParamWorker(const ParamWorker&) = delete;
@@ -65,6 +65,7 @@ class ParamWorker : public ParamSource {
                        ParameterValue* out, std::string* error);
 
   rclcpp::Node::SharedPtr node_;
+  bool owns_executor_ = true;
   rclcpp::executors::SingleThreadedExecutor executor_;
   std::thread spinner_;
   // Serializes List/Set calls.

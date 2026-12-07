@@ -412,11 +412,15 @@ private:
     double final_deg = angle_deg + angle_offset_deg_;
     double range_m = static_cast<double>(distance_mm) * 0.001;
     if (filter_cfg_.tilt_compensation_enabled) {
-      const float proj = tilt.Project(static_cast<float>(range_m), final_deg * kDegToRad);
-      if (!std::isfinite(proj)) {
+      const double beam_rad = final_deg * kDegToRad;
+      double corr_rad = 0.0;
+      double corr_range = 0.0;
+      tilt.ProjectFullCosSin(range_m, std::cos(beam_rad), std::sin(beam_rad), corr_rad, corr_range);
+      if (!std::isfinite(corr_range)) {
         return;
       }
-      range_m = static_cast<double>(proj);
+      final_deg = corr_rad * kRadToDeg;
+      range_m = corr_range;
     }
     if (filter_cfg_.deskew_enabled) {
       const auto deskewed = umeonigiri_lidar::DeskewPointSE2(

@@ -44,7 +44,8 @@ double ComputeAngularSpeed(double remaining_rad, const std::string& speed);
 
 class CommandWorker : public CommandSink {
  public:
-  CommandWorker(NavSink* nav_sink = nullptr, ArmSink* arm_sink = nullptr);
+  CommandWorker(NavSink* nav_sink = nullptr, ArmSink* arm_sink = nullptr,
+                rclcpp::Node::SharedPtr shared_node = nullptr);
   ~CommandWorker() override;
 
   CommandWorker(const CommandWorker&) = delete;
@@ -95,6 +96,7 @@ class CommandWorker : public CommandSink {
   ArmSink* arm_sink_ = nullptr;
 
   std::shared_ptr<rclcpp::Node> node_;
+  bool owns_executor_ = true;
   rclcpp::executors::SingleThreadedExecutor executor_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_pub_;

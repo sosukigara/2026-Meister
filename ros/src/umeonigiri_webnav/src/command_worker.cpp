@@ -282,10 +282,13 @@ double ComputeAngularSpeed(double remaining_rad, const std::string& speed) {
   return remaining_rad >= 0.0 ? mag : -mag;
 }
 
-CommandWorker::CommandWorker(NavSink* nav_sink, ArmSink* arm_sink)
+CommandWorker::CommandWorker(NavSink* nav_sink, ArmSink* arm_sink,
+                             rclcpp::Node::SharedPtr shared_node)
     : nav_sink_(nav_sink),
       arm_sink_(arm_sink),
-      node_(std::make_shared<rclcpp::Node>("umeonigiri_webnav_command")) {
+      node_(shared_node ? shared_node
+                        : std::make_shared<rclcpp::Node>("umeonigiri_webnav_command")),
+      owns_executor_(shared_node == nullptr) {
   odom_sub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
       "/odom", rclcpp::QoS(20),
       [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
@@ -297,7 +300,9 @@ CommandWorker::CommandWorker(NavSink* nav_sink, ArmSink* arm_sink)
         odom_ = OdomPose{x, y, yaw, std::chrono::steady_clock::now()};
       });
   cmd_vel_pub_ = node_->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
-  executor_.add_node(node_);
+  if (owns_executor_) {
+    executor_.add_node(node_);
+  }
 }
 
 CommandWorker::~CommandWorker() { Stop(); }
@@ -305,7 +310,9 @@ CommandWorker::~CommandWorker() { Stop(); }
 void CommandWorker::Start() {
   if (started_.exchange(true)) return;
   stop_requested_.store(false);
-  ros_thread_ = std::thread([this] { executor_.spin(); });
+  if (owns_executor_) {
+    ros_thread_ = std::thread([this] { executor_.spin(); });
+  }
   worker_thread_ = std::thread([this] { RunMotionLoop(); });
 }
 
@@ -317,9 +324,11 @@ void CommandWorker::Stop() {
   if (worker_thread_.joinable()) {
     worker_thread_.join();
   }
-  executor_.cancel();
-  if (ros_thread_.joinable()) {
-    ros_thread_.join();
+  if (owns_executor_) {
+    executor_.cancel();
+    if (ros_thread_.joinable()) {
+      ros_thread_.join();
+    }
   }
 }
 
