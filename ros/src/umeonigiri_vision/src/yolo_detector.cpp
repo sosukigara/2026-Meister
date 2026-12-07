@@ -205,8 +205,11 @@ std::vector<Detection> YoloPostprocess(const std::vector<float>& output,
                              std::to_string(expected) + " 要素, 実際 " +
                              std::to_string(output.size()) + "）");
   }
-  if (!(ratio > 0.0)) {
+  if (!(ratio > 0.0) || !std::isfinite(ratio)) {
     throw std::invalid_argument("letterbox の縮尺が 0 以下です");
+  }
+  if (image_width <= 0 || image_height <= 0) {
+    throw std::invalid_argument("画像サイズが 0 以下です");
   }
 
   // 16-wide block max pre-scan for SIMD reduction before recording active cells.
@@ -285,6 +288,9 @@ std::vector<Detection> YoloPostprocess(const std::vector<float>& output,
     const double cy = cy_row[a];
     const double half_w = w_row[a] * 0.5;
     const double half_h = h_row[a] * 0.5;
+    if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(half_w) || !std::isfinite(half_h)) {
+      continue;
+    }
 
     const float x1 = static_cast<float>(std::clamp((cx - half_w - pad_w) * inv_ratio, 0.0, max_w));
     const float y1 = static_cast<float>(std::clamp((cy - half_h - pad_h) * inv_ratio, 0.0, max_h));
@@ -380,8 +386,8 @@ std::vector<Detection> YoloDetector::Detect(const cv::Mat& image_bgr) const {
     auto ms = [](auto a, auto b) {
       return std::chrono::duration<double, std::milli>(b - a).count();
     };
-    static double acc_pre = 0.0, acc_infer = 0.0, acc_post = 0.0;
-    static int frames = 0;
+    thread_local double acc_pre = 0.0, acc_infer = 0.0, acc_post = 0.0;
+    thread_local int frames = 0;
     acc_pre += ms(t0, t1);
     acc_infer += ms(t1, t2);
     acc_post += ms(t2, std::chrono::steady_clock::now());

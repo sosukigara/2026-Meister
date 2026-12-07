@@ -356,7 +356,13 @@ private:
           static_cast<double>(pt.time_from_start.nanosec) * 1e-9);
       umeonigiri_grasp::Joint4 q{};
       for (size_t j = 0; j < 4; ++j) {
-        q[j] = pt.positions[static_cast<size_t>(idx_map[j])];
+        const size_t idx = static_cast<size_t>(idx_map[j]);
+        if (idx >= pt.positions.size()) {
+          result->error_code = FollowJointTrajectory::Result::INVALID_GOAL;
+          gh->abort(result);
+          return;
+        }
+        q[j] = pt.positions[idx];
       }
       positions.push_back(q);
 

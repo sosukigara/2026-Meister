@@ -271,9 +271,16 @@ public:
     GraspTarget target{};
     bool ok = false;
     std::string mode = "contour";
+    if (roi.width <= 0 || roi.height <= 0) {
+      res->success = false;
+      res->message = "empty roi";
+      return;
+    }
+
     if (fastsam_ && fastsam_->ok()) {
       cv::Mat mask;
-      if (fastsam_->SegmentBestMask(frame, roi, mask)) {
+      if (fastsam_->SegmentBestMask(frame, roi, mask) &&
+          mask.cols >= roi.x + roi.width && mask.rows >= roi.y + roi.height) {
         const cv::Mat sub = mask(roi);
         ok = ExtractBestGraspFromMask(
           sub, roi.x, roi.y, static_cast<float>(roi.area()), target);

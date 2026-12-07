@@ -20,7 +20,11 @@ fun ImageProxy.toRgbBitmap(): Bitmap {
     val rotation = imageInfo.rotationDegrees
     if (rotation == 0) return raw
     val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-    return Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+    val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+    if (rotated !== raw) {
+        raw.recycle()
+    }
+    return rotated
 }
 
 // Pack pixel-by-pixel because rowStride/pixelStride may not be tightly packed.

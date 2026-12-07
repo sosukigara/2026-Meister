@@ -59,10 +59,12 @@ object YoloPostprocess {
             val cy = output[1][cell]
             val w = output[2][cell]
             val h = output[3][cell]
+            if (!cx.isFinite() || !cy.isFinite() || !w.isFinite() || !h.isFinite()) continue
             val x1 = ((cx - w / 2 - lb.padW) / lb.ratio).toFloat().coerceIn(0f, imageWidth.toFloat())
             val y1 = ((cy - h / 2 - lb.padH) / lb.ratio).toFloat().coerceIn(0f, imageHeight.toFloat())
             val x2 = ((cx + w / 2 - lb.padW) / lb.ratio).toFloat().coerceIn(0f, imageWidth.toFloat())
             val y2 = ((cy + h / 2 - lb.padH) / lb.ratio).toFloat().coerceIn(0f, imageHeight.toFloat())
+            if (x2 <= x1 || y2 <= y1) continue
             candidates.add(
                 Candidate(
                     Detection(bestClass, COCO_CLASSES[bestClass], bestScore, x1, y1, x2, y2),
