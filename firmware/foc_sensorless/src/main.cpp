@@ -78,6 +78,8 @@ void printHelp() {
   Serial.println(F("#  L <A>        : Set phase current limit (0.5-2.5 A)"));
   Serial.println(F("#  V <V>        : Set voltage limit (1.0-8.0 V, default 5.5 V)"));
   Serial.println(F("#  U <A>        : Set max low-speed I/f current (0.5-2.2 A, default 1.5 A)"));
+  Serial.println(F("#  D <V>        : Set observer dead-time voltage compensation (0.00-0.60 V, default 0.20 V)"));
+  Serial.println(F("#  G <rad/s>    : Set Active-Flux Ortega norm-correction gain (100-5000, default 1200)"));
   Serial.println(F("#  E            : Read independent wheel AS5600 status & angle"));
   Serial.println(F("#  Z            : Reset wheel AS5600 odometry to 0 rad"));
   Serial.println(F("#  F            : Flip wheel AS5600 sign (use if 1/20 gear stage reverses direction)"));
@@ -193,6 +195,12 @@ void handleLine(const char* line) {
       break;
     case 'U':
       if (has_arg) activeDrive().setOpenLoopCurrent(val);
+      break;
+    case 'D':
+      if (has_arg) activeDrive().setDeadTimeVolts(val);
+      break;
+    case 'G':
+      if (has_arg) activeDrive().setOrtegaGain(val);
       break;
     case 'E':
       activeBoard().updateWheelEncoder(millis());

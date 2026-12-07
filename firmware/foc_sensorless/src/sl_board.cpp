@@ -13,7 +13,8 @@ SlBoard::SlBoard(int i2c_bus, int sda_pin, int scl_pin)
     : i2c_(i2c_bus),
       sda_pin_(sda_pin),
       scl_pin_(scl_pin),
-      invert_wheel_(sl_cfg::kInvertWheelEncoderDefault) {}
+      invert_wheel_(sl_cfg::kInvertWheelEncoderDefault),
+      vel_filter_(sl_cfg::kAs5600Alpha, sl_cfg::kAs5600Beta) {}
 
 void SlBoard::begin() {
   i2c_.begin(sda_pin_, scl_pin_, sl_cfg::kI2cClockHz);
@@ -26,7 +27,7 @@ void SlBoard::begin() {
       raw_total_rad_ = static_cast<float>(raw) * kCountsToRad;
       zero_offset_rad_ = raw_total_rad_;
       wheel_angle_rad_ = 0.0f;
-      prev_angle_rad_ = 0.0f;
+      vel_filter_.reset(0.0f, 0.0f);
       prev_ms_ = millis();
       has_prev_ = true;
     }
@@ -99,7 +100,7 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
     raw_total_rad_ = static_cast<float>(raw) * kCountsToRad;
     zero_offset_rad_ = raw_total_rad_;
     wheel_angle_rad_ = 0.0f;
-    prev_angle_rad_ = 0.0f;
+    vel_filter_.reset(0.0f, 0.0f);
     wheel_vel_rad_s_ = 0.0f;
     prev_ms_ = now_ms;
     has_prev_ = true;
@@ -120,7 +121,7 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
 
   if (!was_ok) {
     // Re-sync velocity baseline after an I2C outage so recovery does not inject a velocity spike.
-    prev_angle_rad_ = wheel_angle_rad_;
+    vel_filter_.reset(wheel_angle_rad_, 0.0f);
     prev_ms_ = now_ms;
     wheel_vel_rad_s_ = 0.0f;
     return true;
@@ -129,9 +130,8 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
   const uint32_t dt_ms = static_cast<uint32_t>(now_ms - prev_ms_);
   if (dt_ms > 0) {
     const float dt_s = static_cast<float>(dt_ms) * 1e-3f;
-    const float inst_vel = (wheel_angle_rad_ - prev_angle_rad_) / dt_s;
-    wheel_vel_rad_s_ += sl_cfg::kWheelVelFilterAlpha * (inst_vel - wheel_vel_rad_s_);
-    prev_angle_rad_ = wheel_angle_rad_;
+    vel_filter_.update(wheel_angle_rad_, dt_s);
+    wheel_vel_rad_s_ = vel_filter_.velocityRadS();
     prev_ms_ = now_ms;
   }
   return true;
@@ -140,7 +140,7 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
 void SlBoard::resetOdometry() {
   zero_offset_rad_ = raw_total_rad_;
   wheel_angle_rad_ = 0.0f;
-  prev_angle_rad_ = 0.0f;
+  vel_filter_.reset(0.0f, 0.0f);
   wheel_vel_rad_s_ = 0.0f;
   prev_ms_ = millis();
 }
@@ -149,8 +149,8 @@ void SlBoard::setInvertWheelEncoder(bool inv) {
   if (invert_wheel_ == inv) return;
   invert_wheel_ = inv;
   wheel_angle_rad_ = -wheel_angle_rad_;
-  prev_angle_rad_ = wheel_angle_rad_;
   wheel_vel_rad_s_ = -wheel_vel_rad_s_;
+  vel_filter_.reset(wheel_angle_rad_, wheel_vel_rad_s_);
 }
 
 float SlBoard::vinVolts() const {

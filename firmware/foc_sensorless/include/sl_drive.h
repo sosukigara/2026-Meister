@@ -5,37 +5,13 @@
 #include <SimpleFOC.h>
 
 #if USE_SENSORLESS_OBSERVER
-#include <SimpleFOCDrivers.h>
-#include "encoders/MXLEMMING_observer/MXLEMMINGObserverSensor.h"
-
-// Thin subclass so stop/resync can zero Sensor's protected full_rotations & velocity without delay(1).
-class ResettableMXLEMMINGObserver : public MXLEMMINGObserverSensor {
- public:
-  explicit ResettableMXLEMMINGObserver(const FOCMotor& m) : MXLEMMINGObserverSensor(m) {}
-
-  void resetState() {
-    flux_alpha = 0.0f;
-    flux_beta = 0.0f;
-    i_alpha_prev = 0.0f;
-    i_beta_prev = 0.0f;
-    electrical_angle = 0.0f;
-    electrical_angle_prev = 0.0f;
-    angle_track = 0.0f;
-    sensor_cnt = 0;
-    velocity = 0.0f;
-    angle_prev = 0.0f;
-    vel_angle_prev = 0.0f;
-    full_rotations = 0;
-    vel_full_rotations = 0;
-    const long now_us = _micros();
-    angle_prev_ts = now_us;
-    vel_angle_prev_ts = now_us;
-  }
-};
+#include "sl_active_flux_sensor.h"
 #endif
 
 #include "sl_board.h"
 #include "sl_config.h"
+#include "sl_control_math.h"
+#include "sl_observer.h"
 #include "sl_state_machine.h"
 
 class SlDrive {
@@ -70,6 +46,8 @@ class SlDrive {
   bool setVoltageLimit(float volts);
   bool setOpenLoopCurrent(float amps);
   bool setMaxBusCurrent(float amps);
+  bool setDeadTimeVolts(float volts);
+  bool setOrtegaGain(float gain_rad_s);
   bool autoTuneCurrentController(float bw_hz_override = 0.0f);
 
   void printStatus();
@@ -85,6 +63,7 @@ class SlDrive {
   bool ensureCurrentSenseAligned();
   void applyGains();
   void applyClosedLoopLimits();
+  void applyOpenLoopLimits(float motor_rad_s);
   void recomputeObserverFluxLinkage();
   void resetObserver();
   void clearRuntimeOutputs();
@@ -101,9 +80,11 @@ class SlDrive {
   InlineCurrentSense cs_;
   BLDCMotor motor_;
 #if USE_SENSORLESS_OBSERVER
-  ResettableMXLEMMINGObserver observer_;
+  ActiveFluxOrtegaSensor observer_;
 #endif
   sl_ctrl::DriveStateMachine sm_;
+  sl_ctrl::ActivePowerDamper if_damper_;
+  uint32_t last_damper_us_ = 0;
 
   bool cs_aligned_ = false;
   bool outer_loop_enabled_ = false;
