@@ -9,10 +9,12 @@
 #endif
 
 #include "sl_board.h"
+#include "sl_caching_current_sense.h"
 #include "sl_config.h"
 #include "sl_control_math.h"
 #include "sl_observer.h"
 #include "sl_state_machine.h"
+#include "sl_storage.h"
 
 class SlDrive {
  public:
@@ -48,6 +50,9 @@ class SlDrive {
   bool setMaxBusCurrent(float amps);
   bool setDeadTimeVolts(float volts);
   bool setOrtegaGain(float gain_rad_s);
+  bool runPulseIpd(bool verbose = true);
+  bool saveCalibrationToNvs();
+  bool clearCalibrationNvs();
   bool autoTuneCurrentController(float bw_hz_override = 0.0f);
 
   void printStatus();
@@ -77,7 +82,7 @@ class SlDrive {
   sl_cfg::ChannelPins pins_;
   int channel_id_ = 0;
   BLDCDriver3PWM driver_;
-  InlineCurrentSense cs_;
+  CachingInlineCurrentSense cs_;
   BLDCMotor motor_;
 #if USE_SENSORLESS_OBSERVER
   ActiveFluxOrtegaSensor observer_;
@@ -115,6 +120,11 @@ class SlDrive {
   uint32_t hard_oc_since_ms_ = 0;
   bool vin_low_ = false;
   uint32_t vin_low_since_ms_ = 0;
+  bool vin_high_ = false;
+  uint32_t vin_high_since_ms_ = 0;
+  bool ipd_ran_for_start_ = false;
+  float last_ipd_angle_rad_ = 0.0f;
+  bool last_ipd_valid_ = false;
 };
 
 #endif  // SL_DRIVE_H

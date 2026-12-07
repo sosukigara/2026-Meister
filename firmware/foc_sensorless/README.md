@@ -26,10 +26,11 @@ Separated experimental firmware for driving an **LA8308 90KV** wheel motor on **
 
 ```bash
 cd firmware/foc_sensorless
-# 1-channel bench targets
+# 1-channel bench targets (single-side experiment, inactive channel safely parked)
 pio run -e openloop_m0 -e openloop_m1 -e sensorless_m0 -e sensorless_m1
 # 2-channel 6WD axle targets (M0 + M1 simultaneous, umeonigiri_foc_bridge compatible)
 pio run -e openloop_front -e openloop_mid -e openloop_rear
+pio run -e sensorless_front -e sensorless_mid -e sensorless_rear
 pio test -e native
 ```
 

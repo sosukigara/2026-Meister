@@ -80,6 +80,9 @@ void printHelp() {
   Serial.println(F("#  U <A>        : Set max low-speed I/f current (0.5-2.2 A, default 1.5 A)"));
   Serial.println(F("#  D <V>        : Set observer dead-time voltage compensation (0.00-0.60 V, default 0.20 V)"));
   Serial.println(F("#  G <rad/s>    : Set Active-Flux Ortega norm-correction gain (100-5000, default 1200)"));
+  Serial.println(F("#  X            : Run 6-vector Pulse IPD initial rotor angle probe"));
+  Serial.println(F("#  Q            : Save current channel calibration/tuning to ESP32 NVS"));
+  Serial.println(F("#  Y            : Clear current channel NVS (restore compile defaults on reboot)"));
   Serial.println(F("#  E            : Read independent wheel AS5600 status & angle"));
   Serial.println(F("#  Z            : Reset wheel AS5600 odometry to 0 rad"));
   Serial.println(F("#  F            : Flip wheel AS5600 sign (use if 1/20 gear stage reverses direction)"));
@@ -88,7 +91,7 @@ void printHelp() {
 #if FOC_DUAL_CHANNEL
   Serial.println(F("#CSV t_s,ch,mech_rad,vel_rps,iq_a,mode"));
 #else
-  Serial.println(F("#CSV t_s,state,cmd_m_rps,obs_m_rps,wheel_rad,wheel_rps,iq,id,vq,ipeak,trim,phase_deg,ibus_a,ilim_a"));
+  Serial.println(F("#CSV t_s,state,cmd_m_rps,obs_m_rps,wheel_rad,wheel_rps,iq,id,vq,ipeak,trim,phase_deg,ibus_a,ilim_a,flux_mwb,dist_v"));
 #endif
 }
 
@@ -202,6 +205,18 @@ void handleLine(const char* line) {
     case 'G':
       if (has_arg) activeDrive().setOrtegaGain(val);
       break;
+    case 'X':
+      bridge_cmd_active = false;
+      guard.disarm();
+      stopAllDrives();
+      activeDrive().runPulseIpd(true);
+      break;
+    case 'Q':
+      activeDrive().saveCalibrationToNvs();
+      break;
+    case 'Y':
+      activeDrive().clearCalibrationNvs();
+      break;
     case 'E':
       activeBoard().updateWheelEncoder(millis());
       activeDrive().printEncoderStatus();
@@ -263,8 +278,11 @@ void setup() {
   // Default to 6WD 12 V 6 A per-motor DC bus budget on dual-channel axle boards.
   drive0.setMaxBusCurrent(sl_cfg::kMaxBusCurrentSixWheelA);
   drive1.setMaxBusCurrent(sl_cfg::kMaxBusCurrentSixWheelA);
+  board0.startBackgroundTask(sl_cfg::kOuterLoopPeriodMs);
+  board1.startBackgroundTask(sl_cfg::kOuterLoopPeriodMs);
 #else
   drive0.begin(true);
+  board0.startBackgroundTask(sl_cfg::kOuterLoopPeriodMs);
 #endif
   printHelp();
 }
