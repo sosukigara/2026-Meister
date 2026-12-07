@@ -66,8 +66,18 @@ pluginlib_export_plugin_description_file(nav2_core plugins.xml)
 add_executable(nav_mode_manager src/nav_mode_manager_main.cpp)
 ament_target_dependencies(nav_mode_manager rclcpp std_msgs std_srvs lifecycle_msgs)
 
+add_library(active_suspension_core src/active_suspension_core.cpp)
+target_include_directories(active_suspension_core PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_compile_features(active_suspension_core PUBLIC cxx_std_17)
+
 add_executable(chassis_4ws_gazebo_bridge src/chassis_4ws_gazebo_bridge_main.cpp)
 ament_target_dependencies(chassis_4ws_gazebo_bridge rclcpp geometry_msgs sensor_msgs std_msgs)
+
+add_executable(active_suspension_controller src/active_suspension_controller_main.cpp)
+target_link_libraries(active_suspension_controller active_suspension_core)
+ament_target_dependencies(active_suspension_controller rclcpp geometry_msgs nav_msgs sensor_msgs)
 
 add_executable(generate_map src/generate_map_main.cpp)
 target_link_libraries(generate_map map_generator)
@@ -81,7 +91,7 @@ install(TARGETS umeonigiri_nav_core umeonigiri_nav_plugins
         ARCHIVE DESTINATION lib
         LIBRARY DESTINATION lib
         RUNTIME DESTINATION bin)
-install(TARGETS generate_map waypoint_follower nav_mode_manager chassis_4ws_gazebo_bridge
+install(TARGETS generate_map waypoint_follower nav_mode_manager chassis_4ws_gazebo_bridge active_suspension_controller
         DESTINATION lib/${PROJECT_NAME})
 install(FILES plugins.xml DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY launch config urdf worlds maps scripts
@@ -103,6 +113,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_nav_core test/test_nav_core.cpp)
   target_link_libraries(test_nav_core umeonigiri_nav_core)
+
+  ament_add_gtest(test_active_suspension_core test/test_active_suspension_core.cpp)
+  target_link_libraries(test_active_suspension_core active_suspension_core)
 
 endif()
 
