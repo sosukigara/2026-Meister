@@ -64,6 +64,19 @@ float computeAdaptiveIfCurrent(float cmd_motor_rad_s, float wheel_meas_rad_s, bo
 // Smooth cosine-based current attenuation factor during I/f -> closed-loop transition.
 float computeCosineSwitchingScale(float phase_err_rad);
 
+// Regenerative overvoltage (OVP) braking current scale: 1.0 below 13.0 V, tapers to 0.0 at 13.8 V.
+float computeOvpRegenScale(float vin_v);
+
+struct IpdResult {
+  float elec_angle_rad = 0.0f;  // Estimated initial rotor electrical d-axis angle [0, 2pi)
+  float confidence = 0.0f;      // Normalized 2nd-harmonic saliency contrast (0..1)
+  bool valid = false;
+};
+
+// Estimates initial rotor electrical angle [0, 2pi) from 6 space-vector pulse current peaks
+// spaced every 60 deg (0, 60, 120, 180, 240, 300 deg) using 2nd-harmonic saliency + 1st-harmonic polarity.
+IpdResult computeIpdElectricalAngle(const float peak_currents_6[6]);
+
 }  // namespace sl_ctrl
 
 #endif  // SL_CONTROL_MATH_H

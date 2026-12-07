@@ -135,4 +135,50 @@ float computeCosineSwitchingScale(float phase_err_rad) {
   return clampValue(c, 0.15f, 1.0f);
 }
 
+float computeOvpRegenScale(float vin_v) {
+  if (!std::isfinite(vin_v) || vin_v <= sl_cfg::kVinOvpFoldbackStartV) return 1.0f;
+  const float span = sl_cfg::kVinOvpFoldbackFullV - sl_cfg::kVinOvpFoldbackStartV;
+  if (span <= 1e-3f) return 0.0f;
+  return clampValue((sl_cfg::kVinOvpFoldbackFullV - vin_v) / span, 0.0f, 1.0f);
+}
+
+IpdResult computeIpdElectricalAngle(const float peak_currents_6[6]) {
+  IpdResult res;
+  if (!peak_currents_6) return res;
+
+  float mean_i = 0.0f;
+  float cos2_sum = 0.0f;
+  float sin2_sum = 0.0f;
+  for (int k = 0; k < 6; ++k) {
+    const float ik = peak_currents_6[k];
+    if (!std::isfinite(ik) || ik < 0.0f) return res;
+    mean_i += ik;
+    const float theta = static_cast<float>(k) * (kTwoPi / 6.0f);
+    cos2_sum += ik * std::cos(2.0f * theta);
+    sin2_sum += ik * std::sin(2.0f * theta);
+  }
+  mean_i /= 6.0f;
+  if (mean_i <= 1e-4f) return res;
+
+  // 2nd-harmonic DFT extracts the low-inductance d-axis orientation modulo pi.
+  const float mag2 = std::hypot(cos2_sum, sin2_sum) / 3.0f;
+  res.confidence = clampValue(mag2 / mean_i, 0.0f, 1.0f);
+  float axis_rad = 0.5f * std::atan2(sin2_sum, cos2_sum);
+  if (axis_rad < 0.0f) axis_rad += kTwoPi * 0.5f;
+
+  // 1st-harmonic projection resolves 180-deg N/S polarity via magnetic saturation along +d.
+  float pol_sum = 0.0f;
+  for (int k = 0; k < 6; ++k) {
+    const float theta = static_cast<float>(k) * (kTwoPi / 6.0f);
+    pol_sum += peak_currents_6[k] * std::cos(theta - axis_rad);
+  }
+  float angle = (pol_sum >= 0.0f) ? axis_rad : (axis_rad + kTwoPi * 0.5f);
+  angle = std::fmod(angle, kTwoPi);
+  if (angle < 0.0f) angle += kTwoPi;
+
+  res.elec_angle_rad = angle;
+  res.valid = res.confidence >= sl_cfg::kIpdMinConfidence;
+  return res;
+}
+
 }  // namespace sl_ctrl

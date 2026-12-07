@@ -466,6 +466,36 @@ void test_adaptive_if_current_preempts_on_high_power() {
   TEST_ASSERT_TRUE(cur <= 1.5f);
 }
 
+void test_pulse_ipd_recovers_salient_angle_and_polarity() {
+  // True rotor +d axis at 135 deg (2.356 rad): 2nd-harmonic saliency peaks at 135 & 315 deg,
+  // while magnetic saturation makes +135 deg slightly higher than 315 deg.
+  const float true_rad = 135.0f * (3.14159265f / 180.0f);
+  float peaks[6];
+  for (int k = 0; k < 6; ++k) {
+    const float theta = static_cast<float>(k) * (6.28318530718f / 6.0f);
+    peaks[k] = 0.85f + 0.16f * std::cos(2.0f * (theta - true_rad)) +
+               0.04f * std::cos(theta - true_rad);
+  }
+  const sl_ctrl::IpdResult res = sl_ctrl::computeIpdElectricalAngle(peaks);
+  TEST_ASSERT_TRUE(res.valid);
+  TEST_ASSERT_TRUE(res.confidence > 0.10f);
+  const float err_deg =
+      std::fabs(sl_ctrl::wrapAnglePi(res.elec_angle_rad - true_rad)) * (180.0f / 3.14159265f);
+  TEST_ASSERT_TRUE(err_deg < 3.0f);
+
+  // Flat currents (no saliency) must report invalid.
+  const float flat[6] = {0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f};
+  TEST_ASSERT_FALSE(sl_ctrl::computeIpdElectricalAngle(flat).valid);
+}
+
+void test_ovp_regen_foldback_curve() {
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, sl_ctrl::computeOvpRegenScale(12.2f));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, sl_ctrl::computeOvpRegenScale(13.0f));
+  TEST_ASSERT_FLOAT_WITHIN(0.02f, 0.5f, sl_ctrl::computeOvpRegenScale(13.4f));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, sl_ctrl::computeOvpRegenScale(13.8f));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, sl_ctrl::computeOvpRegenScale(14.5f));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_plan_a_startup_handoff_to_closed_loop);
@@ -484,5 +514,7 @@ int main() {
   RUN_TEST(test_decoupling_feedforward_signs_and_clamping);
   RUN_TEST(test_alpha_beta_filter_tracks_constant_wheel_velocity);
   RUN_TEST(test_adaptive_if_current_preempts_on_high_power);
+  RUN_TEST(test_pulse_ipd_recovers_salient_angle_and_polarity);
+  RUN_TEST(test_ovp_regen_foldback_curve);
   return UNITY_END();
 }
