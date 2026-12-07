@@ -65,21 +65,25 @@ int main(int argc, char** argv) {
 
   auto map_listener = std::make_shared<umeonigiri_webnav::MapListener>();
   auto vision_listener = std::make_shared<umeonigiri_webnav::VisionListener>();
-  rclcpp::executors::SingleThreadedExecutor ros_executor;
-  ros_executor.add_node(map_listener);
-  ros_executor.add_node(vision_listener);
-  std::thread ros_thread([&ros_executor] { ros_executor.spin(); });
+  // Share one ROS node across lightweight workers to avoid 5 extra DDS participants/executors.
+  auto shared_worker_node = std::make_shared<rclcpp::Node>("umeonigiri_webnav_workers");
 
   umeonigiri_webnav::NavWorker nav_worker;
   nav_worker.Start();
-  umeonigiri_webnav::ArmWorker arm_worker(&nav_worker);
+  umeonigiri_webnav::ArmWorker arm_worker(&nav_worker, shared_worker_node);
   arm_worker.Start();
-  umeonigiri_webnav::CommandWorker command_worker(&nav_worker, &arm_worker);
+  umeonigiri_webnav::CommandWorker command_worker(&nav_worker, &arm_worker, shared_worker_node);
   command_worker.Start();
-  umeonigiri_webnav::TeleopWorker teleop_worker(&nav_worker, &command_worker);
+  umeonigiri_webnav::TeleopWorker teleop_worker(&nav_worker, &command_worker, shared_worker_node);
   teleop_worker.Start();
-  umeonigiri_webnav::ModeWorker mode_worker;
-  umeonigiri_webnav::ParamWorker param_worker;
+  umeonigiri_webnav::ModeWorker mode_worker("", shared_worker_node);
+  umeonigiri_webnav::ParamWorker param_worker(shared_worker_node);
+
+  rclcpp::executors::MultiThreadedExecutor ros_executor(rclcpp::ExecutorOptions(), 2);
+  ros_executor.add_node(map_listener);
+  ros_executor.add_node(vision_listener);
+  ros_executor.add_node(shared_worker_node);
+  std::thread ros_thread([&ros_executor] { ros_executor.spin(); });
   umeonigiri_webnav::RosbagWorker rosbag_worker(
       umeonigiri_webnav::RosbagWorker::ResolveDefaultBagRoot(*webui_dir));
 

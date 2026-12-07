@@ -26,8 +26,11 @@ std::string TimestampNow() {
 
 }  // namespace
 
-ModeWorker::ModeWorker(const std::string& maps_dir)
-    : node_(std::make_shared<rclcpp::Node>("umeonigiri_webnav_mode")) {
+ModeWorker::ModeWorker(const std::string& maps_dir,
+                       rclcpp::Node::SharedPtr shared_node)
+    : node_(shared_node ? shared_node
+                        : std::make_shared<rclcpp::Node>("umeonigiri_webnav_mode")),
+      owns_executor_(shared_node == nullptr) {
   maps_dir_ = maps_dir.empty()
                   ? node_->declare_parameter<std::string>("maps_dir", "maps")
                   : maps_dir;
@@ -42,8 +45,10 @@ ModeWorker::ModeWorker(const std::string& maps_dir)
           "/initialpose", 10);
 
   // Executor thread drives discovery; HTTP threads must not spin this node.
-  executor_.add_node(node_);
-  spinner_ = std::thread([this] { executor_.spin(); });
+  if (owns_executor_) {
+    executor_.add_node(node_);
+    spinner_ = std::thread([this] { executor_.spin(); });
+  }
 }
 
 ModeWorker::~ModeWorker() { Stop(); }

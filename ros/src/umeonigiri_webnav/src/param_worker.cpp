@@ -39,10 +39,14 @@ bool IsNodeChar(char value) {
 
 }  // namespace
 
-ParamWorker::ParamWorker()
-    : node_(std::make_shared<rclcpp::Node>("umeonigiri_webnav_param")) {
-  executor_.add_node(node_);
-  spinner_ = std::thread([this] { executor_.spin(); });
+ParamWorker::ParamWorker(rclcpp::Node::SharedPtr shared_node)
+    : node_(shared_node ? shared_node
+                        : std::make_shared<rclcpp::Node>("umeonigiri_webnav_param")),
+      owns_executor_(shared_node == nullptr) {
+  if (owns_executor_) {
+    executor_.add_node(node_);
+    spinner_ = std::thread([this] { executor_.spin(); });
+  }
 }
 
 ParamWorker::~ParamWorker() { Stop(); }

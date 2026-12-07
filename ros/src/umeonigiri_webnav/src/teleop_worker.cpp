@@ -20,10 +20,13 @@ constexpr std::array<const char*, 4> kSuspJointNames = {
 
 }  // namespace
 
-TeleopWorker::TeleopWorker(NavSink* nav_sink, CommandSink* command_sink)
+TeleopWorker::TeleopWorker(NavSink* nav_sink, CommandSink* command_sink,
+                           rclcpp::Node::SharedPtr shared_node)
     : nav_sink_(nav_sink),
       command_sink_(command_sink),
-      node_(std::make_shared<rclcpp::Node>("umeonigiri_webnav_teleop")) {
+      node_(shared_node ? shared_node
+                        : std::make_shared<rclcpp::Node>("umeonigiri_webnav_teleop")),
+      owns_executor_(shared_node == nullptr) {
   cmd_vel_pub_ = node_->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
   suspension_pub_ =
       node_->create_publisher<sensor_msgs::msg::JointState>("/chassis/suspension_cmd", 10);
@@ -35,7 +38,9 @@ TeleopWorker::TeleopWorker(NavSink* nav_sink, CommandSink* command_sink)
       });
 
   timer_ = node_->create_wall_timer(kControlPeriod, [this] { OnTimer(); });
-  executor_.add_node(node_);
+  if (owns_executor_) {
+    executor_.add_node(node_);
+  }
 }
 
 TeleopWorker::~TeleopWorker() { Stop(); }
@@ -43,15 +48,19 @@ TeleopWorker::~TeleopWorker() { Stop(); }
 void TeleopWorker::Start() {
   if (started_) return;
   started_ = true;
-  thread_ = std::thread([this] { executor_.spin(); });
+  if (owns_executor_) {
+    thread_ = std::thread([this] { executor_.spin(); });
+  }
 }
 
 void TeleopWorker::Stop() {
   if (!started_) return;
   StopDrive();
-  executor_.cancel();
-  if (thread_.joinable()) {
-    thread_.join();
+  if (owns_executor_) {
+    executor_.cancel();
+    if (thread_.joinable()) {
+      thread_.join();
+    }
   }
   started_ = false;
 }

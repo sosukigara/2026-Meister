@@ -20,7 +20,8 @@ namespace umeonigiri_webnav {
 
 class ModeWorker : public ModeSink {
  public:
-  explicit ModeWorker(const std::string& maps_dir = "");
+  explicit ModeWorker(const std::string& maps_dir = "",
+                      rclcpp::Node::SharedPtr shared_node = nullptr);
   ~ModeWorker() override;
 
   ModeWorker(const ModeWorker&) = delete;
@@ -49,6 +50,7 @@ class ModeWorker : public ModeSink {
                         const char* name);
 
   rclcpp::Node::SharedPtr node_;
+  bool owns_executor_ = true;
   rclcpp::executors::SingleThreadedExecutor executor_;
   std::thread spinner_;
   // Serializes mode switch and map save operations.

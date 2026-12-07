@@ -20,7 +20,8 @@ namespace umeonigiri_webnav {
 
 class ArmWorker : public ArmSink {
  public:
-  explicit ArmWorker(NavSink* nav_sink = nullptr);
+  explicit ArmWorker(NavSink* nav_sink = nullptr,
+                     rclcpp::Node::SharedPtr shared_node = nullptr);
   ~ArmWorker() override;
 
   ArmWorker(const ArmWorker&) = delete;
@@ -41,6 +42,7 @@ class ArmWorker : public ArmSink {
 
   NavSink* nav_sink_ = nullptr;
   std::shared_ptr<rclcpp::Node> node_;
+  bool owns_executor_ = true;
   rclcpp::executors::SingleThreadedExecutor executor_;
   std::thread thread_;
   bool started_ = false;
