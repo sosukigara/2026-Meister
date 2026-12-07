@@ -27,7 +27,7 @@ static_assert(FOC_ACTIVE_CHANNEL == 0 || FOC_ACTIVE_CHANNEL == 1,
 
 namespace sl_cfg {
 
-constexpr char kFirmwareVersion[] = "0.4.0";
+constexpr char kFirmwareVersion[] = "0.5.0";
 constexpr char kRoleName[] = FOC_ROLE_NAME;
 constexpr uint32_t kCmdTimeoutMs = 500;  // Deadman timeout for bridge W commands in dual-channel mode
 
@@ -72,6 +72,11 @@ constexpr uint32_t kUndervoltageRunMs = 500;
 constexpr float kVinFoldbackStartV = 10.8f;
 constexpr float kVinFoldbackFullV = 9.5f;
 constexpr float kVinFoldbackMinScale = 0.30f;
+// Regenerative overvoltage (OVP) foldback & hard trip to protect 12 V bench supplies and drivers.
+constexpr float kVinOvpFoldbackStartV = 13.0f;
+constexpr float kVinOvpFoldbackFullV = 13.8f;
+constexpr float kVinOvpHardTripV = 14.5f;
+constexpr uint32_t kVinOvpTripMs = 50;
 constexpr int kVinSensePin = 13;
 constexpr float kVinDividerRatio = 8.5f;
 
@@ -148,6 +153,15 @@ constexpr float kCharVoltageDefaultV = 0.22f;
 constexpr float kCharVoltageMinV = 0.10f;
 constexpr float kCharVoltageMaxV = 0.30f;
 constexpr float kAlignVoltageV = 0.28f;
+
+// 6-vector Pulse IPD (Initial Position Detection) exploiting LA8308 saliency (Ld=45 uH < Lq=72.2 uH).
+// At 0.28 V, steady-state DC ceiling is ~1.87 A (< 3.3 A INA240 clip even if stalled), while 350 us
+// pulse yields ~40% d/q current contrast (tau_d ~ 450 us vs tau_q ~ 722 us). ★要確認★ on bench via 'X'.
+constexpr bool kEnablePulseIpdDefault = true;
+constexpr float kIpdPulseVoltageV = 0.28f;
+constexpr uint32_t kIpdPulseUs = 350;
+constexpr uint32_t kIpdSettleUs = 2500;
+constexpr float kIpdMinConfidence = 0.05f;
 
 // Dynamic low-speed I/f current: stay cool at idle/no-load, boost smoothly when AS5600 detects climbing lag.
 // Bench-verified 2026-12-03 (LA8308 R_ph=0.074 ohm): U<=1.5 A runs 2.0-6.5 rps cleanly; U>=1.8 A risks OC_HARD (>3.15 A).
@@ -238,6 +252,11 @@ constexpr uint8_t kAs5600RawAngleHiReg = 0x0C;
 constexpr uint8_t kAs5600StatusMdMask = 0x20;
 constexpr uint8_t kAs5600StatusMlMask = 0x10;
 constexpr uint8_t kAs5600StatusMhMask = 0x08;
+
+// Dual-core FreeRTOS background task (Core 0: AS5600 I2C + VIN; Core 1: jitter-free loopFOC).
+constexpr int kIoTaskCore = 0;
+constexpr uint32_t kIoTaskStackBytes = 3072;
+constexpr int kIoTaskPriority = 1;
 
 // Watchdog & telemetry.
 constexpr uint32_t kGuardTimeoutMs = 500;

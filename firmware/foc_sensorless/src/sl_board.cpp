@@ -7,6 +7,21 @@ namespace {
 constexpr float kCountsToRad = 6.28318530718f / 4096.0f;
 constexpr int kWrapHalfCounts = 2048;
 
+class ScopedMutex {
+ public:
+  explicit ScopedMutex(SemaphoreHandle_t m) : m_(m) {
+    if (m_) locked_ = (xSemaphoreTake(m_, pdMS_TO_TICKS(15)) == pdTRUE);
+  }
+  ~ScopedMutex() {
+    if (m_ && locked_) xSemaphoreGive(m_);
+  }
+  bool locked() const { return !m_ || locked_; }
+
+ private:
+  SemaphoreHandle_t m_;
+  bool locked_ = false;
+};
+
 }  // namespace
 
 SlBoard::SlBoard(int i2c_bus, int sda_pin, int scl_pin)
@@ -17,16 +32,25 @@ SlBoard::SlBoard(int i2c_bus, int sda_pin, int scl_pin)
       vel_filter_(sl_cfg::kAs5600Alpha, sl_cfg::kAs5600Beta) {}
 
 void SlBoard::begin() {
+  if (!i2c_mutex_) {
+    i2c_mutex_ = xSemaphoreCreateMutex();
+  }
   i2c_.begin(sda_pin_, scl_pin_, sl_cfg::kI2cClockHz);
-  i2c_.setTimeOut(5);  // Keep I2C NACK/bus-glitch stalls short relative to FOC loop
-  as5600_ok_ = setAs5600FastMode();
-  if (as5600_ok_) {
+  i2c_.setTimeOut(5);  // Keep I2C NACK/bus-glitch stalls short
+  updateVin();
+
+  const bool fast_ok = setAs5600FastMode();
+  as5600_ok_.store(fast_ok, std::memory_order_relaxed);
+  if (fast_ok) {
+    ScopedMutex lock(i2c_mutex_);
     uint16_t raw = 0;
-    if (readRawAngle(raw)) {
-      last_raw_ = raw;
+    if (lock.locked() && readRawAngleLocked(raw)) {
+      prev_raw_ = raw;
+      last_raw_.store(raw, std::memory_order_relaxed);
       raw_total_rad_ = static_cast<float>(raw) * kCountsToRad;
       zero_offset_rad_ = raw_total_rad_;
-      wheel_angle_rad_ = 0.0f;
+      wheel_angle_rad_.store(0.0f, std::memory_order_relaxed);
+      wheel_vel_rad_s_.store(0.0f, std::memory_order_relaxed);
       vel_filter_.reset(0.0f, 0.0f);
       prev_ms_ = millis();
       has_prev_ = true;
@@ -34,7 +58,27 @@ void SlBoard::begin() {
   }
 }
 
+void SlBoard::bgTaskEntry(void* arg) {
+  auto* self = static_cast<SlBoard*>(arg);
+  TickType_t last_wake = xTaskGetTickCount();
+  const TickType_t period_ticks = pdMS_TO_TICKS(self->bg_period_ms_ > 0 ? self->bg_period_ms_ : 10);
+  for (;;) {
+    self->updateWheelEncoder(millis());
+    self->updateVin();
+    vTaskDelayUntil(&last_wake, period_ticks > 0 ? period_ticks : 1);
+  }
+}
+
+void SlBoard::startBackgroundTask(uint32_t period_ms) {
+  if (bg_task_ != nullptr) return;
+  bg_period_ms_ = period_ms > 0 ? period_ms : sl_cfg::kOuterLoopPeriodMs;
+  xTaskCreatePinnedToCore(&SlBoard::bgTaskEntry, "sl_io", sl_cfg::kIoTaskStackBytes, this,
+                          sl_cfg::kIoTaskPriority, &bg_task_, sl_cfg::kIoTaskCore);
+}
+
 bool SlBoard::setAs5600FastMode() {
+  ScopedMutex lock(i2c_mutex_);
+  if (!lock.locked()) return false;
   i2c_.beginTransmission(sl_cfg::kAs5600Address);
   i2c_.write(sl_cfg::kAs5600ConfReg);
   if (i2c_.endTransmission(false) != 0) return false;
@@ -52,12 +96,16 @@ bool SlBoard::setAs5600FastMode() {
 }
 
 bool SlBoard::as5600Alive() {
+  ScopedMutex lock(i2c_mutex_);
+  if (!lock.locked()) return false;
   i2c_.beginTransmission(sl_cfg::kAs5600Address);
   return i2c_.endTransmission(true) == 0;
 }
 
 As5600Status SlBoard::readMagnetStatus() {
   As5600Status st;
+  ScopedMutex lock(i2c_mutex_);
+  if (!lock.locked()) return st;
   i2c_.beginTransmission(sl_cfg::kAs5600Address);
   i2c_.write(sl_cfg::kAs5600StatusReg);
   if (i2c_.endTransmission(false) != 0) return st;
@@ -70,7 +118,7 @@ As5600Status SlBoard::readMagnetStatus() {
   return st;
 }
 
-bool SlBoard::readRawAngle(uint16_t& out_raw) {
+bool SlBoard::readRawAngleLocked(uint16_t& out_raw) {
   i2c_.beginTransmission(sl_cfg::kAs5600Address);
   i2c_.write(sl_cfg::kAs5600RawAngleHiReg);
   if (i2c_.endTransmission(false) != 0) return false;
@@ -82,81 +130,96 @@ bool SlBoard::readRawAngle(uint16_t& out_raw) {
 }
 
 bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
+  ScopedMutex lock(i2c_mutex_);
+  if (!lock.locked()) return false;
   uint16_t raw = 0;
-  if (!readRawAngle(raw)) {
+  if (!readRawAngleLocked(raw)) {
     if (++fail_streak_ >= 3) {
-      as5600_ok_ = false;
-      wheel_vel_rad_s_ = 0.0f;
+      as5600_ok_.store(false, std::memory_order_relaxed);
+      wheel_vel_rad_s_.store(0.0f, std::memory_order_relaxed);
     }
     return false;
   }
-  const bool was_ok = as5600_ok_;
+  const bool was_ok = as5600_ok_.load(std::memory_order_relaxed);
   fail_streak_ = 0;
-  as5600_ok_ = true;
+  as5600_ok_.store(true, std::memory_order_relaxed);
 
   if (!has_prev_) {
-    last_raw_ = raw;
+    prev_raw_ = raw;
+    last_raw_.store(raw, std::memory_order_relaxed);
     full_turns_ = 0;
     raw_total_rad_ = static_cast<float>(raw) * kCountsToRad;
     zero_offset_rad_ = raw_total_rad_;
-    wheel_angle_rad_ = 0.0f;
+    wheel_angle_rad_.store(0.0f, std::memory_order_relaxed);
     vel_filter_.reset(0.0f, 0.0f);
-    wheel_vel_rad_s_ = 0.0f;
+    wheel_vel_rad_s_.store(0.0f, std::memory_order_relaxed);
     prev_ms_ = now_ms;
     has_prev_ = true;
     return true;
   }
 
-  const int diff = static_cast<int>(raw) - static_cast<int>(last_raw_);
+  const int diff = static_cast<int>(raw) - static_cast<int>(prev_raw_);
   if (diff > kWrapHalfCounts) {
     --full_turns_;
   } else if (diff < -kWrapHalfCounts) {
     ++full_turns_;
   }
-  last_raw_ = raw;
-  raw_total_rad_ = (static_cast<float>(full_turns_) * 4096.0f + static_cast<float>(raw)) *
-                   kCountsToRad;
+  prev_raw_ = raw;
+  last_raw_.store(raw, std::memory_order_relaxed);
+  raw_total_rad_ =
+      (static_cast<float>(full_turns_) * 4096.0f + static_cast<float>(raw)) * kCountsToRad;
   const float signed_rad = raw_total_rad_ - zero_offset_rad_;
-  wheel_angle_rad_ = invert_wheel_ ? -signed_rad : signed_rad;
+  const float angle = invert_wheel_.load(std::memory_order_relaxed) ? -signed_rad : signed_rad;
+  wheel_angle_rad_.store(angle, std::memory_order_relaxed);
 
   if (!was_ok) {
     // Re-sync velocity baseline after an I2C outage so recovery does not inject a velocity spike.
-    vel_filter_.reset(wheel_angle_rad_, 0.0f);
+    vel_filter_.reset(angle, 0.0f);
     prev_ms_ = now_ms;
-    wheel_vel_rad_s_ = 0.0f;
+    wheel_vel_rad_s_.store(0.0f, std::memory_order_relaxed);
     return true;
   }
 
   const uint32_t dt_ms = static_cast<uint32_t>(now_ms - prev_ms_);
   if (dt_ms > 0) {
     const float dt_s = static_cast<float>(dt_ms) * 1e-3f;
-    vel_filter_.update(wheel_angle_rad_, dt_s);
-    wheel_vel_rad_s_ = vel_filter_.velocityRadS();
+    vel_filter_.update(angle, dt_s);
+    wheel_vel_rad_s_.store(vel_filter_.velocityRadS(), std::memory_order_relaxed);
     prev_ms_ = now_ms;
   }
   return true;
 }
 
 void SlBoard::resetOdometry() {
+  ScopedMutex lock(i2c_mutex_);
   zero_offset_rad_ = raw_total_rad_;
-  wheel_angle_rad_ = 0.0f;
+  wheel_angle_rad_.store(0.0f, std::memory_order_relaxed);
   vel_filter_.reset(0.0f, 0.0f);
-  wheel_vel_rad_s_ = 0.0f;
+  wheel_vel_rad_s_.store(0.0f, std::memory_order_relaxed);
   prev_ms_ = millis();
 }
 
 void SlBoard::setInvertWheelEncoder(bool inv) {
-  if (invert_wheel_ == inv) return;
-  invert_wheel_ = inv;
-  wheel_angle_rad_ = -wheel_angle_rad_;
-  wheel_vel_rad_s_ = -wheel_vel_rad_s_;
-  vel_filter_.reset(wheel_angle_rad_, wheel_vel_rad_s_);
+  ScopedMutex lock(i2c_mutex_);
+  if (invert_wheel_.load(std::memory_order_relaxed) == inv) return;
+  invert_wheel_.store(inv, std::memory_order_relaxed);
+  const float new_angle = -wheel_angle_rad_.load(std::memory_order_relaxed);
+  const float new_vel = -wheel_vel_rad_s_.load(std::memory_order_relaxed);
+  wheel_angle_rad_.store(new_angle, std::memory_order_relaxed);
+  wheel_vel_rad_s_.store(new_vel, std::memory_order_relaxed);
+  vel_filter_.reset(new_angle, new_vel);
 }
 
-float SlBoard::vinVolts() const {
+float SlBoard::readVinDirect() const {
   return analogReadMilliVolts(sl_cfg::kVinSensePin) * sl_cfg::kVinDividerRatio / 1000.0f;
+}
+
+void SlBoard::updateVin() {
+  vin_volts_.store(readVinDirect(), std::memory_order_relaxed);
 }
 
 bool SlBoard::undervoltageStart() const { return vinVolts() < sl_cfg::kUndervoltageStartVolts; }
 
 bool SlBoard::undervoltageRun() const { return vinVolts() < sl_cfg::kUndervoltageRunVolts; }
+
+bool SlBoard::overvoltageTrip() const { return vinVolts() >= sl_cfg::kVinOvpHardTripV; }
