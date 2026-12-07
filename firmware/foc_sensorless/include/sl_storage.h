@@ -18,6 +18,7 @@ struct ChannelCalibration {
   float openloop_current_a = 1.5f;
   float max_bus_current_a = 2.5f;
   bool invert_wheel = true;
+  uint8_t reserved[3] = {0, 0, 0};
 };
 
 bool loadChannelCalibration(int channel_id, ChannelCalibration& out);

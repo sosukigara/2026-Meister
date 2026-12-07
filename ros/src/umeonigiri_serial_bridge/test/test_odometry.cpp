@@ -126,5 +126,22 @@ TEST(AckermannImuOdometryTest, NonPositiveMaxSteeringYieldsZeroCurvature) {
   EXPECT_DOUBLE_EQ(st.wz, 0.0);
 }
 
+TEST(AckermannImuOdometryTest, ClampsPivotAngularRateToPhysicalWheelSpeedLimit) {
+  OdometryConfig cfg{};
+  cfg.wheelbase_m = 0.6075;
+  cfg.track_width_m = 0.3425;
+  cfg.max_linear_vel_mps = 0.396;
+  cfg.four_wheel_steering = true;
+  AckermannImuOdometry odom(cfg);
+
+  const double corner_r = std::hypot(0.5 * cfg.wheelbase_m, 0.5 * cfg.track_width_m);
+  const double expected_max_wz = cfg.max_linear_vel_mps / corner_r;
+
+  odom.Step(0.0);
+  odom.UpdateTwistCommand(0.0, 10.0, 0.0);
+  const auto& st = odom.Step(0.1);
+  EXPECT_NEAR(st.wz, expected_max_wz, 1e-6);
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge

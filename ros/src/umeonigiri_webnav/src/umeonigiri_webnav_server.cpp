@@ -109,7 +109,8 @@ int main(int argc, char** argv) {
   const char* const bind_address = BindAddress();
   const bool bound = umeonigiri_webnav::RetryUntilSucceeds(
       [&server, bind_address] { return server.bind_to_port(bind_address, kWebUiPort); },
-      umeonigiri_webnav::kBindRetryTimeout, umeonigiri_webnav::kBindRetryInterval);
+      umeonigiri_webnav::kBindRetryTimeout, umeonigiri_webnav::kBindRetryInterval,
+      [] { return !rclcpp::ok(); });
   if (!bound) {
     // 原因はほぼ常に他プロセスによる 8088 の占有。ここで落ちると Web UI 無しで
     // 動き続けてしまうので、次に何を見ればよいかまで出す。

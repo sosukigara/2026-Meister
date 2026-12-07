@@ -193,6 +193,7 @@ EOF
 }
 
 cleanup() {
+    local rc=$?
     trap - INT TERM EXIT
     echo ""
     if [ "$RECORD_BAG" = "true" ]; then
@@ -201,6 +202,7 @@ cleanup() {
     stop_pid "${LAUNCH_PID:-}"
     stop_pid "${BAG_PID:-}"
     kill_stale_nodes
+    "$SCRIPT_DIR/kill.sh" || true
     if [ "$RECORD_BAG" = "true" ] && [ -d "$BAG_DIR" ]; then
         write_run_meta
         local bag_size
@@ -208,8 +210,11 @@ cleanup() {
         echo "=== rosbag 保存先: $BAG_DIR ($bag_size) ==="
         ros2 bag info "$BAG_DIR" 2>/dev/null || true
     fi
+    exit "$rc"
 }
-trap cleanup INT TERM EXIT
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 kill_stale_nodes
 
 if [ "$RECORD_BAG" = "true" ]; then

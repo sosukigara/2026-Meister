@@ -8,8 +8,8 @@ namespace foc {
 
 constexpr float kCurrentLimitDefault = 1.0f;
 constexpr float kCurrentLimitMin = 0.1f;
-// Hard 33% safety margin below the 6 A/ch MOSFET burnout threshold.
-constexpr float kCurrentLimitMax = 4.0f;
+// Strictly below the +/-3.30 A INA240A2 (10 mohm, 50 V/V) ADC clip ceiling.
+constexpr float kCurrentLimitMax = 2.5f;
 
 constexpr float kAlignVoltageMin = 0.10f;
 constexpr float kAlignVoltageMax = 0.50f;
@@ -75,9 +75,15 @@ inline bool validPolePairsArg(float pairs) {
          pairs <= static_cast<float>(kMaxPolePairs);
 }
 
-// Signed wrap-safe comparisons for ~49.7-day millis() rollover.
-constexpr bool cooldownActive(uint32_t now_ms, uint32_t until_ms) {
-  return static_cast<int32_t>(now_ms - until_ms) < 0;
+// Wrap-safe cooldown check that also avoids 24.85-day half-rollover false activation.
+inline bool cooldownActive(bool& active, uint32_t now_ms, uint32_t since_ms,
+                           uint32_t duration_ms) {
+  if (!active) return false;
+  if (static_cast<uint32_t>(now_ms - since_ms) >= duration_ms) {
+    active = false;
+    return false;
+  }
+  return true;
 }
 
 constexpr bool timeoutElapsed(uint32_t now_ms, uint32_t since_ms, uint32_t timeout_ms) {

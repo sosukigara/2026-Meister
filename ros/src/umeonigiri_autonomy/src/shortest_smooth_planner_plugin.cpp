@@ -71,6 +71,15 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
       node->get_parameter(name_ + ".max_expansions", cfg_.max_expansions);
       node->get_parameter(name_ + ".smooth_weight", cfg_.smooth_weight);
       node->get_parameter(name_ + ".data_weight", cfg_.data_weight);
+      cfg_.cost_weight = std::isfinite(cfg_.cost_weight) ? std::max(0.0, cfg_.cost_weight) : 0.35;
+      cfg_.goal_tolerance_m =
+          std::isfinite(cfg_.goal_tolerance_m) ? std::clamp(cfg_.goal_tolerance_m, 0.0, 5.0) : 0.25;
+      cfg_.sample_spacing_m =
+          std::isfinite(cfg_.sample_spacing_m) ? std::clamp(cfg_.sample_spacing_m, 0.005, 1.0) : 0.05;
+      cfg_.min_turning_radius_m =
+          std::isfinite(cfg_.min_turning_radius_m) ? std::clamp(cfg_.min_turning_radius_m, 0.0, 10.0) : 0.0;
+      cfg_.smooth_iterations = std::max(0, cfg_.smooth_iterations);
+      cfg_.max_expansions = std::max(1000, cfg_.max_expansions);
     }
 
     param_cb_handle_ = node->add_on_set_parameters_callback(

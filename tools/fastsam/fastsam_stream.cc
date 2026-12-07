@@ -130,9 +130,12 @@ class FastSamNode : public rclcpp::Node {
           dropped = dropped_;
           mask_at_ms = mask_at_ms_;
         }
+        const double mask_delay_ms = (infer_count > 0 && mask_at_ms > 0.0)
+                                         ? (NowMs() - mask_at_ms)
+                                         : -1.0;
         RCLCPP_INFO(get_logger(),
                     "配信 %d フレーム  推論 %d 回  捨てた %ld  マスク遅延 %.0f ms",
-                    frame_, infer_count, dropped, NowMs() - mask_at_ms);
+                    frame_, infer_count, dropped, mask_delay_ms);
       }
     }
   }
@@ -294,6 +297,12 @@ class FastSamNode : public rclcpp::Node {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "rknn_run failed: %d", ret);
       return false;
     }
+    for (int i = 0; i < n_output_; ++i) {
+      outputs_[i] = rknn_output{};
+      outputs_[i].index = static_cast<uint32_t>(i);
+      outputs_[i].want_float = 0;
+      outputs_[i].is_prealloc = 0;
+    }
     ret = rknn_outputs_get(ctx_, n_output_, outputs_.data(), nullptr);
     if (ret < 0) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "rknn_outputs_get failed: %d", ret);
@@ -314,9 +323,7 @@ class FastSamNode : public rclcpp::Node {
       GetResultRectFastSAM post;
       post.GetConvDetectionResult(blobs.data(), out_zps_, out_scales_, flat, seg_mask);
     }
-    for (int i = 0; i < n_output_; ++i) {
-      rknn_outputs_release(ctx_, 1, &outputs_[i]);
-    }
+    rknn_outputs_release(ctx_, n_output_, outputs_.data());
     if (!valid_outputs) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "rknn output buffer is null");
       return false;

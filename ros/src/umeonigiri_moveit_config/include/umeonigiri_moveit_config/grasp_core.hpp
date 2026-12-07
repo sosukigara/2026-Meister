@@ -632,8 +632,11 @@ inline std::optional<GraspPlan> build_grasp_plan(
   plan.stow_joints = cfg.stow_joints;
 
   const Vec3 insp_xyz = compute_camera_centered_hover_xyz(
-      target_xyz, cfg.inspect_height_m, geom, mount);
-  auto insp_q = solve_ik_4dof(insp_xyz, geom, true, ref_joints);
+      target_xyz, cfg.inspect_height_m, geom, mount,
+      cfg.tip_pitch_rad, cfg.strict_vertical_pitch, cfg.pitch_search_deg);
+  auto insp_q = solve_ik_4dof(
+      insp_xyz, geom, true, ref_joints,
+      cfg.tip_pitch_rad, cfg.strict_vertical_pitch, cfg.pitch_search_deg);
   if (insp_q.has_value()) {
     plan.inspect_xyz = insp_xyz;
     plan.inspect_joints = *insp_q;

@@ -13,7 +13,7 @@ import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 class HandLandmarkerDetector(
     context: Context,
     modelAssetPath: String = MODEL_ASSET,
-    numHands: Int = MAX_HANDS,
+    private val numHands: Int = MAX_HANDS,
 ) : AutoCloseable {
     companion object {
         const val MODEL_ASSET = "hand_landmarker.task"
@@ -38,6 +38,20 @@ class HandLandmarkerDetector(
                 .build()
             return HandLandmarker.createFromOptions(context, options)
         }
+
+        private fun probe(landmarker: HandLandmarker) {
+            val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+            try {
+                val mpImage = BitmapImageBuilder(bmp).build()
+                try {
+                    landmarker.detectForVideo(mpImage, 0L)
+                } finally {
+                    mpImage.close()
+                }
+            } finally {
+                bmp.recycle()
+            }
+        }
     }
 
     private val landmarker: HandLandmarker
@@ -49,20 +63,30 @@ class HandLandmarkerDetector(
         } catch (e: Exception) {
             throw IllegalStateException("model asset missing: $modelAssetPath", e)
         }
-        // Try delegates in order NPU -> GPU -> CPU (fallback on creation failure).
-        val chosen = try {
-            createLandmarker(context, modelAssetPath, numHands, Delegate.NPU) to "NPU"
-        } catch (e1: Exception) {
-            android.util.Log.w(TAG, "NPU delegate unavailable, trying GPU", e1)
+        // Try delegates in order NPU -> GPU -> CPU, probing inference to catch runtime failures.
+        val delegates = listOf(
+            Delegate.NPU to "NPU",
+            Delegate.GPU to "GPU",
+            Delegate.CPU to "CPU",
+        )
+        var chosen: Pair<HandLandmarker, String>? = null
+        var lastError: Exception? = null
+        for ((delegate, name) in delegates) {
+            var candidate: HandLandmarker? = null
             try {
-                createLandmarker(context, modelAssetPath, numHands, Delegate.GPU) to "GPU"
-            } catch (e2: Exception) {
-                android.util.Log.w(TAG, "GPU delegate unavailable, using CPU", e2)
-                createLandmarker(context, modelAssetPath, numHands, Delegate.CPU) to "CPU"
+                candidate = createLandmarker(context, modelAssetPath, numHands, delegate)
+                probe(candidate)
+                chosen = candidate to name
+                break
+            } catch (e: Exception) {
+                candidate?.close()
+                lastError = e
+                android.util.Log.w(TAG, "$name delegate unavailable", e)
             }
         }
-        landmarker = chosen.first
-        delegateName = chosen.second
+        val ready = chosen ?: throw IllegalStateException("all delegates failed", lastError)
+        landmarker = ready.first
+        delegateName = ready.second
     }
 
     fun label(): String = "HandLandmarker+$delegateName"
@@ -114,7 +138,7 @@ class HandLandmarkerDetector(
                     ),
                 ),
             )
-            if (out.size >= MAX_HANDS) break
+            if (out.size >= numHands) break
         }
         return out
     }

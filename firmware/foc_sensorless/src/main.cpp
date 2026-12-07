@@ -146,7 +146,7 @@ void handleLine(const char* line) {
       break;
     case 'M':
 #if FOC_DUAL_CHANNEL
-      if (!has_arg || (static_cast<int>(val) != 0 && static_cast<int>(val) != 1)) {
+      if (!has_arg || val != std::floor(val) || val < 0.0f || val > 1.0f) {
         Serial.println(F("#ERR usage: M <0|1>"));
       } else {
         selected_ch = static_cast<int>(val);
@@ -206,7 +206,11 @@ void handleLine(const char* line) {
       if (has_arg) activeDrive().setMaxBusCurrent(val);
       break;
     case 'P':
-      if (has_arg) activeDrive().setPolePairs(static_cast<int>(val));
+      if (!has_arg || val != std::floor(val) || val < 1.0f || val > 50.0f) {
+        Serial.println(F("#ERR usage: P <1-50>"));
+      } else {
+        activeDrive().setPolePairs(static_cast<int>(val));
+      }
       break;
     case 'R':
       if (has_arg) activeDrive().setResistance(val);
@@ -278,17 +282,28 @@ void handleLine(const char* line) {
 }
 
 void pollSerial() {
-  while (Serial.available() > 0) {
-    const char c = static_cast<char>(Serial.read());
+  constexpr size_t kMaxRxBytesPerLoop = 64;
+  size_t rx_count = 0;
+  while (rx_count < kMaxRxBytesPerLoop && Serial.available() > 0) {
+    const int raw = Serial.read();
+    if (raw < 0) break;
+    ++rx_count;
+    const char c = static_cast<char>(raw);
+    if (c == '\0') {
+      rx_overflow = true;
+      continue;
+    }
     if (c == '\r' || c == '\n') {
       if (rx_overflow) {
         rx_overflow = false;
         rx_len = 0;
         Serial.println(F("#ERR line too long"));
+        return;
       } else if (rx_len > 0) {
         rx_buf[rx_len] = '\0';
         handleLine(rx_buf);
         rx_len = 0;
+        return;
       }
     } else if (!rx_overflow) {
       if (rx_len + 1 < sizeof(rx_buf)) {
@@ -308,8 +323,11 @@ void setup() {
   board0.begin();
 #if FOC_DUAL_CHANNEL
   board1.begin();
-  drive0.begin(false);
-  drive1.begin(false);
+  // Initialize both PWM drivers LOW before either channel raises shared GPIO12 ENABLE for CS align.
+  drive0.beginDriver(false);
+  drive1.beginDriver(false);
+  drive0.alignIfPowered();
+  drive1.alignIfPowered();
   board0.startBackgroundTask(sl_cfg::kOuterLoopPeriodMs);
   board1.startBackgroundTask(sl_cfg::kOuterLoopPeriodMs);
 #else

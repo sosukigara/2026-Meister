@@ -75,7 +75,13 @@ public:
         std::thread([this, weak_self, gh]() {
           auto self = weak_self.lock();
           if (!self) {return;}
-          execute_arm(gh);
+          try {
+            execute_arm(gh);
+          } catch (const std::exception & ex) {
+            RCLCPP_ERROR(this->get_logger(), "Serial arm worker exception: %s", ex.what());
+          } catch (...) {
+            RCLCPP_ERROR(this->get_logger(), "Serial arm worker unknown exception.");
+          }
         }).detach();
         },
         rcl_action_server_get_default_options(),
@@ -95,7 +101,13 @@ public:
         std::thread([this, weak_self, gh]() {
           auto self = weak_self.lock();
           if (!self) {return;}
-          execute_gripper(gh);
+          try {
+            execute_gripper(gh);
+          } catch (const std::exception & ex) {
+            RCLCPP_ERROR(this->get_logger(), "Serial gripper worker exception: %s", ex.what());
+          } catch (...) {
+            RCLCPP_ERROR(this->get_logger(), "Serial gripper worker unknown exception.");
+          }
         }).detach();
         },
         rcl_action_server_get_default_options(),
@@ -225,9 +237,14 @@ private:
     auto next_tick = t0;
 
     while (rclcpp::ok()) {
-      if (gh->is_canceling() || traj_gen_.load() != my_gen) {
+      if (gh->is_canceling()) {
         result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
         gh->canceled(result);
+        return;
+      }
+      if (traj_gen_.load() != my_gen) {
+        result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
+        gh->abort(result);
         return;
       }
       const double elapsed =
@@ -253,9 +270,14 @@ private:
     if (!rclcpp::ok()) {
       return;
     }
-    if (gh->is_canceling() || traj_gen_.load() != my_gen) {
+    if (gh->is_canceling()) {
       result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
       gh->canceled(result);
+      return;
+    }
+    if (traj_gen_.load() != my_gen) {
+      result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
+      gh->abort(result);
       return;
     }
     result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;

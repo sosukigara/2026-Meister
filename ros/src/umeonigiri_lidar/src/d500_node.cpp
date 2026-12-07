@@ -129,17 +129,24 @@ public:
           if (norm_sq < 1e-12) {
             return;
           }
-          const double sinr = 2.0 * (q.w * q.x + q.y * q.z);
-          const double cosr = 1.0 - 2.0 * (q.x * q.x + q.y * q.y);
-          const double sinp = std::clamp(2.0 * (q.w * q.y - q.z * q.x), -1.0, 1.0);
+          const double inv_norm = 1.0 / std::sqrt(norm_sq);
+          const double qx = q.x * inv_norm;
+          const double qy = q.y * inv_norm;
+          const double qz = q.z * inv_norm;
+          const double qw = q.w * inv_norm;
+          const double sinr = 2.0 * (qw * qx + qy * qz);
+          const double cosr = 1.0 - 2.0 * (qx * qx + qy * qy);
+          const double sinp = std::clamp(2.0 * (qw * qy - qz * qx), -1.0, 1.0);
           const double roll = std::atan2(sinr, cosr);
           const double pitch = std::asin(sinp);
           if (!std::isfinite(roll) || !std::isfinite(pitch)) {
             return;
           }
+          const int64_t stamp_ns = this->now().nanoseconds();
           std::lock_guard<std::mutex> lock(imu_mutex_);
           latest_roll_ = roll;
           latest_pitch_ = pitch;
+          latest_imu_ns_ = stamp_ns;
         });
     }
 
@@ -253,8 +260,23 @@ private:
 
   std::pair<double, double> latestImuRollPitch() const
   {
-    std::lock_guard<std::mutex> lock(imu_mutex_);
-    return {latest_roll_, latest_pitch_};
+    double roll = 0.0;
+    double pitch = 0.0;
+    int64_t stamp_ns = 0;
+    {
+      std::lock_guard<std::mutex> lock(imu_mutex_);
+      roll = latest_roll_;
+      pitch = latest_pitch_;
+      stamp_ns = latest_imu_ns_;
+    }
+    if (stamp_ns <= 0) {
+      return {0.0, 0.0};
+    }
+    const int64_t age_ns = this->now().nanoseconds() - stamp_ns;
+    if (age_ns < 0 || age_ns > 300000000LL) {
+      return {0.0, 0.0};
+    }
+    return {roll, pitch};
   }
 
   static speed_t toTermiosBaud(int baud, bool& supported) noexcept
@@ -602,6 +624,11 @@ private:
     if (filter_cfg_.speckle_filter_enabled) {
       umeonigiri_lidar::ApplySpeckleFilter(
         ranges_, filter_cfg_.speckle_max_neighbor_diff_m, speckle_scratch_);
+      for (size_t i = 0; i < ranges_.size(); ++i) {
+        if (!std::isfinite(ranges_[i])) {
+          intensities_[i] = 0.0f;
+        }
+      }
     }
 
     const rclcpp::Time scan_end_stamp = this->now();
@@ -679,6 +706,7 @@ private:
   mutable std::mutex imu_mutex_;
   double latest_roll_{0.0};
   double latest_pitch_{0.0};
+  int64_t latest_imu_ns_{0};
   std::atomic<bool> rx_stop_{false};
   std::thread rx_thread_;
 

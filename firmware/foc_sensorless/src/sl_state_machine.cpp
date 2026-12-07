@@ -129,7 +129,8 @@ void DriveStateMachine::reset() {
   clean_run_active_ = false;
   clean_run_since_ms_ = 0;
   last_cmd_sign_ = 0;
-  reversal_until_ms_ = 0;
+  reversal_grace_active_ = false;
+  reversal_since_ms_ = 0;
   openloop_total_enter_ms_ = 0;
   slow_lock_warned_ = false;
 }
@@ -222,9 +223,12 @@ bool DriveStateMachine::checkStall(const StateInput& in) {
     stall_active_ = false;
     return false;
   }
-  if (static_cast<int32_t>(reversal_until_ms_ - in.now_ms) > 0) {
-    stall_active_ = false;
-    return false;
+  if (reversal_grace_active_) {
+    if (static_cast<uint32_t>(in.now_ms - reversal_since_ms_) < sl_cfg::kReversalGraceMs) {
+      stall_active_ = false;
+      return false;
+    }
+    reversal_grace_active_ = false;
   }
   const float cmd_wheel = in.cmd_motor_rad_s / sl_cfg::kGearRatio;
   if (std::fabs(cmd_wheel) < sl_cfg::kStallCmdMinWheelRadS) {
@@ -279,7 +283,8 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
 
   const int8_t cmd_sign = cmd > 0.0f ? 1 : -1;
   if (last_cmd_sign_ != 0 && cmd_sign != last_cmd_sign_) {
-    reversal_until_ms_ = in.now_ms + sl_cfg::kReversalGraceMs;
+    reversal_grace_active_ = true;
+    reversal_since_ms_ = in.now_ms;
     stall_active_ = false;
   }
   last_cmd_sign_ = cmd_sign;

@@ -89,7 +89,8 @@ class ActiveFluxOrtegaSensor : public Sensor {
   void update() override {
     if (!motor_.current_sense) return;
     const long now_us = _micros();
-    float dt = static_cast<float>(now_us - angle_prev_ts) * 1e-6f;
+    const uint32_t dt_us = static_cast<uint32_t>(now_us) - static_cast<uint32_t>(angle_prev_ts);
+    float dt = static_cast<float>(dt_us) * 1e-6f;
     if (dt <= 0.0f || dt > 0.5f) dt = 1e-3f;
     angle_prev_ts = now_us;
 

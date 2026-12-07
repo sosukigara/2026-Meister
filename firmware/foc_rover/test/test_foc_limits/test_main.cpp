@@ -8,7 +8,7 @@ namespace {
 
 void test_current_limit_validation() {
   TEST_ASSERT_FLOAT_WITHIN(1e-6f, 1.0f, foc::kCurrentLimitDefault);
-  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 4.0f, foc::kCurrentLimitMax);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 2.5f, foc::kCurrentLimitMax);
   TEST_ASSERT_FALSE(foc::validCurrentLimit(0.0f));
   TEST_ASSERT_FALSE(foc::validCurrentLimit(-1.0f));
   TEST_ASSERT_FALSE(foc::validCurrentLimit(foc::kCurrentLimitMin - 0.01f));
@@ -92,9 +92,15 @@ void test_pole_pair_arg_validation() {
 }
 
 void test_cooldown_wraps_at_49_days() {
-  TEST_ASSERT_TRUE(foc::cooldownActive(0xFFFFFF00u, 0x100u));
-  TEST_ASSERT_FALSE(foc::cooldownActive(0x200u, 0x100u));
-  TEST_ASSERT_FALSE(foc::cooldownActive(0x100u, 0x100u));
+  bool active = true;
+  TEST_ASSERT_TRUE(foc::cooldownActive(active, 0xFFFFFF80u, 0xFFFFFF00u, 0x200u));
+  TEST_ASSERT_TRUE(active);
+  TEST_ASSERT_TRUE(foc::cooldownActive(active, 0x50u, 0xFFFFFF00u, 0x200u));
+  TEST_ASSERT_TRUE(active);
+  TEST_ASSERT_FALSE(foc::cooldownActive(active, 0x100u, 0xFFFFFF00u, 0x200u));
+  TEST_ASSERT_FALSE(active);
+  // Once cleared (or never armed), half-rollover at 24.85 days must never reactivate it.
+  TEST_ASSERT_FALSE(foc::cooldownActive(active, 0x80000001u, 0u, 0x200u));
 }
 
 void test_timeout_wraps_at_49_days() {

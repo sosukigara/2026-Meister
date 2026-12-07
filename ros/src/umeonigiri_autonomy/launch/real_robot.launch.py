@@ -2,14 +2,13 @@ import os
 import platform
 from launch import LaunchDescription
 from launch.actions import (
-    TimerAction, ExecuteProcess, LogInfo, DeclareLaunchArgument,
-    IncludeLaunchDescription, RegisterEventHandler, SetEnvironmentVariable,
+    TimerAction, LogInfo, DeclareLaunchArgument,
+    IncludeLaunchDescription, SetEnvironmentVariable,
 )
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import ComposableNodeContainer, Node, LifecycleNode
 from launch_ros.descriptions import ComposableNode
-from launch_ros.event_handlers import OnStateTransition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from ament_index_python.packages import get_package_share_directory
 
@@ -123,6 +122,10 @@ def generate_launch_description():
     is_slam_loc = IfCondition(PythonExpression([
         "'", nav_mode, "' == 'localization' and '", localization_backend, "' == 'slam_toolbox'"
     ]))
+    use_slam_toolbox = IfCondition(PythonExpression([
+        "'", nav_mode, "' == 'mapping' or ('", nav_mode, "' == 'localization' and '",
+        localization_backend, "' == 'slam_toolbox')"
+    ]))
     use_rpp = IfCondition(PythonExpression(["'", controller_profile, "' == 'rpp'"]))
     use_mppi = IfCondition(PythonExpression(["'", controller_profile, "' != 'rpp'"]))
 
@@ -183,32 +186,6 @@ def generate_launch_description():
         ],
     )
 
-    configure_slam_mapping = TimerAction(
-        period=2.0,
-        condition=is_mapping,
-        actions=[
-            ExecuteProcess(
-                cmd=['ros2', 'lifecycle', 'set', '/slam_toolbox', 'configure'],
-                output='screen'
-            ),
-        ]
-    )
-
-    activate_slam_mapping = RegisterEventHandler(
-        OnStateTransition(
-            target_lifecycle_node=slam_toolbox_mapping,
-            start_state='configuring',
-            goal_state='inactive',
-            entities=[
-                ExecuteProcess(
-                    cmd=['ros2', 'lifecycle', 'set', '/slam_toolbox', 'activate'],
-                    output='screen'
-                ),
-            ],
-        ),
-        condition=is_mapping,
-    )
-
     # Mode B1: SLAM Toolbox (Localization)
     slam_toolbox_loc = LifecycleNode(
         package='slam_toolbox',
@@ -224,30 +201,19 @@ def generate_launch_description():
         ],
     )
 
-    configure_slam_loc = TimerAction(
-        period=2.0,
-        condition=is_slam_loc,
-        actions=[
-            ExecuteProcess(
-                cmd=['ros2', 'lifecycle', 'set', '/slam_toolbox', 'configure'],
-                output='screen'
-            ),
-        ]
-    )
-
-    activate_slam_loc = RegisterEventHandler(
-        OnStateTransition(
-            target_lifecycle_node=slam_toolbox_loc,
-            start_state='configuring',
-            goal_state='inactive',
-            entities=[
-                ExecuteProcess(
-                    cmd=['ros2', 'lifecycle', 'set', '/slam_toolbox', 'activate'],
-                    output='screen'
-                ),
-            ],
-        ),
-        condition=is_slam_loc,
+    lifecycle_manager_slam = Node(
+        package='nav2_lifecycle_manager',
+        executable='lifecycle_manager',
+        name='lifecycle_manager_slam',
+        prefix=little_core_prefix,
+        output='screen',
+        condition=use_slam_toolbox,
+        parameters=[{
+            'use_sim_time': False,
+            'autostart': True,
+            'node_names': ['slam_toolbox'],
+            'bond_timeout': 0.0,
+        }],
     )
 
     # Mode B2: Map Server + AMCL (Localization)
@@ -481,11 +447,8 @@ def generate_launch_description():
         robot_state_publisher,
         lidar,
         slam_toolbox_mapping,
-        configure_slam_mapping,
-        activate_slam_mapping,
         slam_toolbox_loc,
-        configure_slam_loc,
-        activate_slam_loc,
+        lifecycle_manager_slam,
         map_server,
         amcl,
         lifecycle_manager_loc,

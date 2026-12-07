@@ -92,7 +92,17 @@ void DrawCylinder(Grid& grid, const MapSpec& spec, double cx, double cy, double 
 }  // namespace
 
 std::vector<uint8_t> BuildNavWorldGrid(const MapSpec& spec) {
-  Grid grid(spec.width(), spec.height());
+  if (!std::isfinite(spec.resolution) || spec.resolution <= 0.0 ||
+      !std::isfinite(spec.width_m) || !std::isfinite(spec.height_m) ||
+      !std::isfinite(spec.origin_x) || !std::isfinite(spec.origin_y)) {
+    return {};
+  }
+  const int w = spec.width();
+  const int h = spec.height();
+  if (w <= 0 || h <= 0) {
+    return {};
+  }
+  Grid grid(w, h);
 
   DrawBox(grid, spec, 0.0, 5.0, 10.2, 0.2, 0.0);
   DrawBox(grid, spec, 0.0, -5.0, 10.2, 0.2, 0.0);
@@ -146,6 +156,7 @@ bool WritePgm(const std::string& path, const MapSpec& spec,
     out.write(reinterpret_cast<const char*>(grid.data() + offset), w);
   }
   // Check stream state after flush to catch disk-full errors.
+  out.flush();
   return static_cast<bool>(out);
 }
 
@@ -174,6 +185,7 @@ bool WriteMapYaml(const std::string& path, const MapSpec& spec,
   out << "negate: 0\n";
   out << "occupied_thresh: 0.65\n";
   out << "free_thresh: 0.25\n";
+  out.flush();
   return static_cast<bool>(out);
 }
 

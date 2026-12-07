@@ -293,13 +293,26 @@ double ComputeAngularSpeed(double remaining_rad, const std::string& speed) {
   return remaining_rad >= 0.0 ? mag : -mag;
 }
 
+namespace {
+
+rclcpp::ExecutorOptions MakeExecutorOptions(const rclcpp::Node::SharedPtr& node) {
+  rclcpp::ExecutorOptions opts;
+  if (node) {
+    opts.context = node->get_node_base_interface()->get_context();
+  }
+  return opts;
+}
+
+}  // namespace
+
 CommandWorker::CommandWorker(NavSink* nav_sink, ArmSink* arm_sink,
                              rclcpp::Node::SharedPtr shared_node)
     : nav_sink_(nav_sink),
       arm_sink_(arm_sink),
       node_(shared_node ? shared_node
                         : std::make_shared<rclcpp::Node>("umeonigiri_webnav_command")),
-      owns_executor_(shared_node == nullptr) {
+      owns_executor_(shared_node == nullptr),
+      executor_(MakeExecutorOptions(shared_node)) {
   odom_sub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
       "/odom", rclcpp::QoS(20),
       [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
@@ -328,20 +341,23 @@ void CommandWorker::Start() {
 }
 
 void CommandWorker::Stop() {
-  if (!started_.exchange(false)) return;
+  started_.store(false);
   stop_requested_.store(true);
   canceled_up_to_.store(job_seq_.load());
   wakeup_.notify_all();
   if (worker_thread_.joinable()) {
     worker_thread_.join();
   }
-  odom_sub_.reset();
-  cmd_vel_pub_.reset();
   if (owns_executor_) {
     executor_.cancel();
     if (ros_thread_.joinable()) {
       ros_thread_.join();
     }
+  }
+  odom_sub_.reset();
+  {
+    std::lock_guard<std::mutex> lock(lock_);
+    cmd_vel_pub_.reset();
   }
 }
 
@@ -356,6 +372,14 @@ bool CommandWorker::IsCanceled(std::uint64_t job_id) const {
 
 void CommandWorker::SetStatus(const nlohmann::json& patch) {
   std::lock_guard<std::mutex> lock(lock_);
+  status_.update(patch);
+}
+
+void CommandWorker::SetJobStatus(std::uint64_t job_id, const nlohmann::json& patch) {
+  std::lock_guard<std::mutex> lock(lock_);
+  if (job_seq_.load() != job_id || IsCanceled(job_id)) {
+    return;
+  }
   status_.update(patch);
 }
 
@@ -386,6 +410,7 @@ std::string CommandWorker::Execute(const nlohmann::json& payload) {
 
   if (is_stop) {
     Cancel();
+    PublishZeroBurst();
     SetStatus({
         {"state", "stopped"},
         {"message", "緊急停止しました"},
@@ -400,6 +425,9 @@ std::string CommandWorker::Execute(const nlohmann::json& payload) {
     return "";
   }
 
+  if (nav_sink_ != nullptr) {
+    nav_sink_->Cancel();
+  }
   {
     std::lock_guard<std::mutex> lock(lock_);
     const std::uint64_t id = job_seq_.fetch_add(1) + 1;
@@ -420,35 +448,44 @@ std::string CommandWorker::Execute(const nlohmann::json& payload) {
     });
     queue_.push_back(std::move(job));
   }
-  if (nav_sink_ != nullptr) {
-    nav_sink_->Cancel();
-  }
   wakeup_.notify_one();
   return "";
 }
 
 void CommandWorker::Cancel() {
-  canceled_up_to_.store(job_seq_.load());
+  bool was_active = false;
   {
     std::lock_guard<std::mutex> lock(lock_);
+    canceled_up_to_.store(job_seq_.load());
+    was_active = running_ || !queue_.empty() || status_.value("state", "") == "running";
     queue_.clear();
+    if (was_active) {
+      status_.update({
+          {"state", "canceled"},
+          {"message", "指令を停止しました"},
+          {"current_action", ""},
+      });
+    }
   }
   if (nav_sink_ != nullptr) {
     nav_sink_->Cancel();
   }
-  PublishZeroBurst();
-  SetStatus({
-      {"state", "canceled"},
-      {"message", "指令を停止しました"},
-      {"current_action", ""},
-  });
+  if (was_active) {
+    PublishZeroBurst();
+  }
 }
 
 void CommandWorker::PublishTwist(double vx, double wz) {
+  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr pub;
+  {
+    std::lock_guard<std::mutex> lock(lock_);
+    pub = cmd_vel_pub_;
+  }
+  if (!pub || !rclcpp::ok()) return;
   geometry_msgs::msg::Twist msg;
   msg.linear.x = vx;
   msg.angular.z = wz;
-  cmd_vel_pub_->publish(msg);
+  pub->publish(msg);
 }
 
 void CommandWorker::PublishZeroBurst() {
@@ -479,9 +516,15 @@ void CommandWorker::RunMotionLoop() {
       if (stop_requested_.load()) return;
       job = std::move(queue_.front());
       queue_.pop_front();
+      running_ = true;
     }
-    if (IsCanceled(job.id)) continue;
-    ExecuteJob(job);
+    if (!IsCanceled(job.id)) {
+      ExecuteJob(job);
+    }
+    {
+      std::lock_guard<std::mutex> lock(lock_);
+      running_ = false;
+    }
   }
 }
 
@@ -493,7 +536,7 @@ void CommandWorker::ExecuteJob(const Job& job) {
       return;
     }
     const MotionStep& step = job.steps[i];
-    SetStatus({
+    SetJobStatus(job.id, {
         {"state", "running"},
         {"step_index", static_cast<int>(i)},
         {"step_count", static_cast<int>(total)},
@@ -529,7 +572,7 @@ void CommandWorker::ExecuteJob(const Job& job) {
     }
     if (!err.empty()) {
       PublishZeroBurst();
-      SetStatus({
+      SetJobStatus(job.id, {
           {"state", "failed"},
           {"message", err},
           {"current_action", step.label},
@@ -539,16 +582,14 @@ void CommandWorker::ExecuteJob(const Job& job) {
   }
 
   PublishZeroBurst();
-  if (!IsCanceled(job.id)) {
-    SetStatus({
-        {"state", "succeeded"},
-        {"step_index", static_cast<int>(total)},
-        {"step_count", static_cast<int>(total)},
-        {"current_action", ""},
-        {"progress", 1.0},
-        {"message", "指令が完了しました"},
-    });
-  }
+  SetJobStatus(job.id, {
+      {"state", "succeeded"},
+      {"step_index", static_cast<int>(total)},
+      {"step_count", static_cast<int>(total)},
+      {"current_action", ""},
+      {"progress", 1.0},
+      {"message", "指令が完了しました"},
+  });
 }
 
 std::string CommandWorker::ExecuteLinearStep(const MotionStep& step, std::uint64_t job_id,
@@ -582,7 +623,7 @@ std::string CommandWorker::ExecuteLinearStep(const MotionStep& step, std::uint64
     const double step_prog = std::clamp(traveled / std::max(1e-4, target_dist), 0.0, 1.0);
     const double overall = (static_cast<double>(step_idx) + step_prog) /
                            static_cast<double>(std::max<std::size_t>(1, total_steps));
-    SetStatus({{"progress", overall}});
+    SetJobStatus(job_id, {{"progress", overall}});
 
     if (remaining <= kLinearTolM) {
       PublishZeroBurst();
@@ -636,7 +677,7 @@ std::string CommandWorker::ExecuteTurnStep(const MotionStep& step, std::uint64_t
     const double step_prog = std::clamp(signed_progress, 0.0, 1.0);
     const double overall = (static_cast<double>(step_idx) + step_prog) /
                            static_cast<double>(std::max<std::size_t>(1, total_steps));
-    SetStatus({{"progress", overall}});
+    SetJobStatus(job_id, {{"progress", overall}});
 
     if (std::abs(remaining) <= kAngleTolRad ||
         (target_rad > 0.0 && remaining <= 0.0) ||
@@ -668,7 +709,7 @@ std::string CommandWorker::ExecuteWaitStep(const MotionStep& step, std::uint64_t
     const double step_prog = std::clamp(elapsed / total_s, 0.0, 1.0);
     const double overall = (static_cast<double>(step_idx) + step_prog) /
                            static_cast<double>(std::max<std::size_t>(1, total_steps));
-    SetStatus({{"progress", overall}});
+    SetJobStatus(job_id, {{"progress", overall}});
     if (elapsed >= total_s) return "";
     std::this_thread::sleep_for(kControlPeriod);
   }
@@ -695,7 +736,7 @@ std::string CommandWorker::ExecuteNavigateStep(const MotionStep& step, std::uint
       saw_active = true;
       const double overall = (static_cast<double>(step_idx) + 0.5) /
                              static_cast<double>(std::max<std::size_t>(1, total_steps));
-      SetStatus({{"progress", overall}});
+      SetJobStatus(job_id, {{"progress", overall}});
     } else if (saw_active || cur_tour_id > prev_tour_id) {
       if (state == "succeeded") {
         return "";

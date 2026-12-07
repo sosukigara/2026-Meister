@@ -7,6 +7,12 @@
 #include "meister_config.h"
 
 namespace meister {
+namespace {
+
+constexpr uint32_t kRxErrorLogIntervalMs = 1000;
+constexpr uint32_t kProtocolErrorHoldMs = 2000;
+
+}  // namespace
 
 bool CommandDispatch::begin() {
   const bool chassisOk = chassis_.begin();
@@ -15,6 +21,10 @@ bool CommandDispatch::begin() {
   decoder_.reset();
   hasValidCommand_ = false;
   timedOut_ = false;
+  protocolErrorActive_ = false;
+  lastProtocolErrorMs_ = 0;
+  hasLoggedRxError_ = false;
+  lastRxErrorLogMs_ = 0;
   return servoInitOk_;
 }
 
@@ -23,8 +33,14 @@ void CommandDispatch::feedRxByte(uint8_t byte, uint32_t nowMs) {
   proto::Frame frame;
   const bool decoded = decoder_.feedByte(byte, &frame);
   if (decoder_.errorCount() != prevErrors) {
-    MSTE_LOG("[rx] invalid frame (count=%lu)\n",
-             static_cast<unsigned long>(decoder_.errorCount()));
+    protocolErrorActive_ = true;
+    lastProtocolErrorMs_ = nowMs;
+    if (!hasLoggedRxError_ || nowMs - lastRxErrorLogMs_ >= kRxErrorLogIntervalMs) {
+      hasLoggedRxError_ = true;
+      lastRxErrorLogMs_ = nowMs;
+      MSTE_LOG("[rx] invalid frame (count=%lu)\n",
+               static_cast<unsigned long>(decoder_.errorCount()));
+    }
   }
   if (decoded) {
     dispatchFrame(frame, nowMs);
@@ -33,10 +49,6 @@ void CommandDispatch::feedRxByte(uint8_t byte, uint32_t nowMs) {
 
 void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
   using namespace proto;
-  hasValidCommand_ = true;
-  timedOut_ = false;
-  lastCommandMs_ = nowMs;
-
   switch (frame.type) {
     case kCmdSteeringAngle: {
       int16_t angles[kNumSteeringServos];
@@ -60,13 +72,25 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
       arm_.setGripperCommand(static_cast<GripperCommand>(FrameGetU8(frame, 0)));
       break;
 
-    // Drive velocity is handled by the FOC boards; accept and drop here for protocol compatibility.
-    default:
+    case kCmdMotorVelocity:
+      // Drive velocity is handled by the FOC boards; accept and drop here for protocol compatibility.
       break;
+
+    default:
+      // Ignore non-command frames (e.g. echoed kFb*) without refreshing the failsafe watchdog.
+      return;
   }
+
+  hasValidCommand_ = true;
+  timedOut_ = false;
+  lastCommandMs_ = nowMs;
 }
 
 void CommandDispatch::tick(uint32_t nowMs) {
+  if (protocolErrorActive_ &&
+      nowMs - lastProtocolErrorMs_ >= kProtocolErrorHoldMs) {
+    protocolErrorActive_ = false;
+  }
   if (!hasValidCommand_ || timedOut_) {
     return;
   }
@@ -81,7 +105,7 @@ void CommandDispatch::tick(uint32_t nowMs) {
 
 uint8_t CommandDispatch::errorFlags() const {
   uint8_t flags = proto::kFbStateNormal;
-  if (decoder_.errorCount() > 0) {
+  if (protocolErrorActive_) {
     flags |= proto::kFbErrorProtocol;
   }
   if (!servoInitOk_) {

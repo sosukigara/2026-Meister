@@ -8,6 +8,7 @@ const ARM_LABELS = {
   INIT: { label: '初期化', tone: 'idle' },
   INIT_SCAN: { label: '初期探索', tone: 'warn' },
   SEARCHING: { label: '探索中', tone: 'ok' },
+  STOPPING: { label: '停止中', tone: 'warn' },
   PRE_GRASP: { label: '接近中', tone: 'active' },
   VISUAL_ALIGN: { label: '位置合わせ', tone: 'active' },
   GRASPING: { label: '把持中', tone: 'active' },
@@ -47,6 +48,7 @@ export function createArmPanel({
   onNotice,
 }) {
   let lastBaseState = '';
+  let lastStatus = null;
   let stopOnDetect = true;
   let busy = false;
   let actionInFlight = false;
@@ -66,6 +68,7 @@ export function createArmPanel({
   }
 
   function apply(status) {
+    lastStatus = status;
     const available = Boolean(status && status.available);
     const baseState = available ? String(status.base_state || 'INIT') : 'OFFLINE';
     const rawState = available ? String(status.state || baseState) : 'OFFLINE';
@@ -152,14 +155,22 @@ export function createArmPanel({
     triggerEl.disabled = true;
     resetEl.disabled = true;
     if (stopToggleEl) stopToggleEl.disabled = true;
+    let appliedFromRes = false;
     try {
       const res = await postJson(path, payload);
-      if (res && res.arm) apply(res.arm);
+      actionInFlight = false;
+      if (res && res.arm) {
+        apply(res.arm);
+        appliedFromRes = true;
+      }
       onNotice?.(`アーム: ${label}`, 'ok');
     } catch (error) {
       onNotice?.(`アーム操作失敗 (${label}): ${error.message}`, 'error');
     } finally {
       actionInFlight = false;
+      if (!appliedFromRes && lastStatus) {
+        apply(lastStatus);
+      }
       poll();
     }
   }

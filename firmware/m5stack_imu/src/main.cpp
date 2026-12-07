@@ -18,11 +18,16 @@ meister_imu::RawImu g_latest;
 meister_imu::protocol::Sample g_tx_sample;
 portMUX_TYPE g_sample_mux = portMUX_INITIALIZER_UNLOCKED;
 
-uint32_t g_boot_ms = 0;
+constexpr uint32_t kImuRecoveryIntervalMs = 2000;
+
 bool g_yaw_calibrated = false;
+bool g_cal_started = false;
+uint32_t g_cal_start_ms = 0;
 bool g_has_imu_sample = false;
 bool g_prev_fresh = false;
+bool g_imu_lost = false;
 uint32_t g_last_fresh_ms = 0;
+uint32_t g_last_recovery_ms = 0;
 uint32_t g_last_draw_ms = 0;
 uint32_t g_window_start_ms = 0;
 uint32_t g_frames_in_window = 0;
@@ -95,7 +100,8 @@ void setup() {
 
   M5.Imu.setCalibration(0, 64, 0);
   Serial.begin(meister_imu::config::kSerialBaud);
-  g_boot_ms = millis();
+  g_last_recovery_ms = millis();
+  g_tx_sample.status = meister_imu::protocol::kImuMissing;
 
   Serial.printf(
       "M5Stack_IMU ready: imu=%s frame=%u bytes interval=%u ms display=%dx%d "
@@ -121,16 +127,28 @@ void loop() {
     g_latest.gyro[0] = data.gyro.x;
     g_latest.gyro[1] = data.gyro.y;
     g_latest.gyro[2] = data.gyro.z;
-    g_latest.timestamp_ms = data.usec / 1000;
+    g_latest.timestamp_ms = now;
     g_latest.timestamp_us = data.usec;
     g_latest.present = true;
     g_has_imu_sample = true;
     g_last_fresh_ms = now;
     imu_updated = true;
 
+    if (g_imu_lost) {
+      g_yaw.Reset();
+      g_imu_lost = false;
+      if (!g_yaw_calibrated) {
+        g_cal_started = false;
+      }
+    }
+
     if (!g_yaw_calibrated) {
+      if (!g_cal_started) {
+        g_cal_start_ms = now;
+        g_cal_started = true;
+      }
       g_yaw.BiasSample(g_latest.gyro);
-      if (now - g_boot_ms >= meister_imu::config::kYawCalibrationMs) {
+      if (now - g_cal_start_ms >= meister_imu::config::kYawCalibrationMs) {
         g_yaw.FinishBias();
         g_yaw.Reset();
         g_yaw_calibrated = true;
@@ -143,6 +161,17 @@ void loop() {
   const bool is_fresh =
       g_has_imu_sample &&
       (now - g_last_fresh_ms) <= meister_imu::config::kImuFreshTimeoutMs;
+  if (!is_fresh) {
+    g_has_imu_sample = false;
+    g_imu_lost = true;
+    if (now - g_last_recovery_ms >= kImuRecoveryIntervalMs) {
+      g_last_recovery_ms = now;
+      M5.In_I2C.release();
+      M5.In_I2C.begin();
+      M5.Imu.begin(&M5.In_I2C);
+      M5.Imu.setCalibration(0, 64, 0);
+    }
+  }
   const bool freshness_changed = (is_fresh != g_prev_fresh);
   const bool need_draw = (now - g_last_draw_ms) >= meister_imu::config::kDrawIntervalMs;
 

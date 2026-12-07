@@ -274,12 +274,19 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
   });
 
   server.Post("/api/nav",
-              [&nav_sink](const httplib::Request& req, httplib::Response& res) {
+              [&nav_sink, command_sink, teleop_sink](const httplib::Request& req,
+                                                     httplib::Response& res) {
                 std::vector<Waypoint> waypoints;
                 const std::string error = ParseWaypoints(req.body, waypoints);
                 if (!error.empty()) {
                   SendJson(res, json{{"error", error}}, 400);
                   return;
+                }
+                if (command_sink != nullptr) {
+                  command_sink->Cancel();
+                }
+                if (teleop_sink != nullptr) {
+                  teleop_sink->StopDrive();
                 }
                 nav_sink.Submit(waypoints);
                 SendJson(res, json{{"status", "submitted"},
@@ -300,7 +307,8 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
               });
 
   server.Post("/api/coverage",
-              [&map_source, &nav_sink](const httplib::Request& req, httplib::Response& res) {
+              [&map_source, &nav_sink, command_sink, teleop_sink](const httplib::Request& req,
+                                                                  httplib::Response& res) {
                 double spacing_m = 0.48;
                 double clearance_m = 0.30;
                 bool submit = false;
@@ -339,6 +347,12 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                   return;
                 }
                 if (submit) {
+                  if (command_sink != nullptr) {
+                    command_sink->Cancel();
+                  }
+                  if (teleop_sink != nullptr) {
+                    teleop_sink->StopDrive();
+                  }
                   nav_sink.Submit(waypoints);
                 }
                 json wp_json = json::array();

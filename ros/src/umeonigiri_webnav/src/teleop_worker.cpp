@@ -18,6 +18,14 @@ constexpr std::array<const char*, 4> kSuspJointNames = {
     "bogie_right_joint",
 };
 
+rclcpp::ExecutorOptions MakeExecutorOptions(const rclcpp::Node::SharedPtr& node) {
+  rclcpp::ExecutorOptions opts;
+  if (node) {
+    opts.context = node->get_node_base_interface()->get_context();
+  }
+  return opts;
+}
+
 }  // namespace
 
 TeleopWorker::TeleopWorker(NavSink* nav_sink, CommandSink* command_sink,
@@ -26,7 +34,8 @@ TeleopWorker::TeleopWorker(NavSink* nav_sink, CommandSink* command_sink,
       command_sink_(command_sink),
       node_(shared_node ? shared_node
                         : std::make_shared<rclcpp::Node>("umeonigiri_webnav_teleop")),
-      owns_executor_(shared_node == nullptr) {
+      owns_executor_(shared_node == nullptr),
+      executor_(MakeExecutorOptions(shared_node)) {
   cmd_vel_pub_ = node_->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
   suspension_pub_ =
       node_->create_publisher<sensor_msgs::msg::JointState>("/chassis/suspension_cmd", 10);
@@ -53,19 +62,20 @@ void TeleopWorker::Start() {
 }
 
 void TeleopWorker::Stop() {
-  if (!started_.exchange(false)) return;
-  StopDrive();
-  if (timer_) {
-    timer_->cancel();
-    timer_.reset();
+  if (started_.exchange(false)) {
+    StopDrive();
   }
-  joint_state_sub_.reset();
   if (owns_executor_) {
     executor_.cancel();
     if (thread_.joinable()) {
       thread_.join();
     }
   }
+  if (timer_) {
+    timer_->cancel();
+    timer_.reset();
+  }
+  joint_state_sub_.reset();
 }
 
 nlohmann::json TeleopWorker::Status() const {
@@ -106,8 +116,18 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
   const double clamped_wz = std::clamp(wz, -kTeleopMaxAngularRadS, kTeleopMaxAngularRadS);
   const bool moving = (std::abs(clamped_vx) > 1e-4) || (std::abs(clamped_wz) > 1e-4);
 
-  // Cancel active autonomy or voice commands so manual teleop has immediate priority.
-  if (moving) {
+  bool rising_edge = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    rising_edge = moving && !drive_active_;
+    cmd_vx_ = moving ? clamped_vx : 0.0;
+    cmd_wz_ = moving ? clamped_wz : 0.0;
+    drive_active_ = moving;
+    last_drive_cmd_ = std::chrono::steady_clock::now();
+  }
+
+  // Cancel active autonomy or voice commands once on drive start so manual teleop has priority.
+  if (rising_edge) {
     if (nav_sink_ != nullptr) {
       nav_sink_->Cancel();
     }
@@ -116,13 +136,6 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
     }
   }
 
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    cmd_vx_ = moving ? clamped_vx : 0.0;
-    cmd_wz_ = moving ? clamped_wz : 0.0;
-    drive_active_ = moving;
-    last_drive_cmd_ = std::chrono::steady_clock::now();
-  }
   PublishTwist(moving ? clamped_vx : 0.0, moving ? clamped_wz : 0.0);
   return "";
 }

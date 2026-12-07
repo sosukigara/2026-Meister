@@ -32,12 +32,15 @@ void setup() {
 
 void loop() {
   const uint32_t now = millis();
-  while (meister::hal::proto_uart::available() > 0) {
+  constexpr size_t kMaxRxBytesPerLoop = 64;
+  size_t rxCount = 0;
+  while (rxCount < kMaxRxBytesPerLoop && meister::hal::proto_uart::available() > 0) {
     const int b = meister::hal::proto_uart::read();
     if (b < 0) {
       break;
     }
     gDispatch.feedRxByte(static_cast<uint8_t>(b), now);
+    ++rxCount;
   }
   gDispatch.tick(now);
   gImu.tick();

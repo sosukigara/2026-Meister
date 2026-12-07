@@ -54,13 +54,21 @@ class SerialBridgeNode final : public rclcpp::Node {
     params.cmd_timeout_s = declare_parameter<double>("cmd_timeout", 0.5);
 
     // Fail fast at startup rather than throwing inside rclcpp::spin callback
-    if (params.kinematics.max_linear_vel_mps <= 0.0) {
+    if (!std::isfinite(params.kinematics.wheelbase_m) || params.kinematics.wheelbase_m <= 0.0) {
+      throw std::invalid_argument("wheelbase must be positive");
+    }
+    if (!std::isfinite(params.kinematics.track_width_m) || params.kinematics.track_width_m < 0.0) {
+      throw std::invalid_argument("track_width must be non-negative");
+    }
+    if (!std::isfinite(params.kinematics.max_linear_vel_mps) ||
+        params.kinematics.max_linear_vel_mps <= 0.0) {
       throw std::invalid_argument("max_linear_vel must be positive");
     }
-    if (params.kinematics.max_steering_deg <= 0.0) {
+    if (!std::isfinite(params.kinematics.max_steering_deg) ||
+        params.kinematics.max_steering_deg <= 0.0) {
       throw std::invalid_argument("max_steering_deg must be positive");
     }
-    if (params.cmd_timeout_s <= 0.0) {
+    if (!std::isfinite(params.cmd_timeout_s) || params.cmd_timeout_s <= 0.0) {
       throw std::invalid_argument("cmd_timeout must be positive");
     }
     if (params.baud <= 0) {
@@ -71,11 +79,16 @@ class SerialBridgeNode final : public rclcpp::Node {
     publish_odom_tf_ = declare_parameter<bool>("publish_odom_tf", true);
     odom_frame_id_ = declare_parameter<std::string>("odom_frame_id", "odom");
     base_frame_id_ = declare_parameter<std::string>("base_frame_id", "base_footprint");
-    const double odom_rate_hz = std::max(1.0, declare_parameter<double>("odom_rate_hz", 50.0));
+    const double raw_odom_rate_hz = declare_parameter<double>("odom_rate_hz", 50.0);
+    if (!std::isfinite(raw_odom_rate_hz) || raw_odom_rate_hz <= 0.0) {
+      throw std::invalid_argument("odom_rate_hz must be positive");
+    }
+    const double odom_rate_hz = std::clamp(raw_odom_rate_hz, 1.0, 200.0);
 
     OdometryConfig odom_cfg{};
     odom_cfg.wheelbase_m = params.kinematics.wheelbase_m;
     odom_cfg.track_width_m = params.kinematics.track_width_m;
+    odom_cfg.max_linear_vel_mps = params.kinematics.max_linear_vel_mps;
     odom_cfg.max_steering_deg = params.kinematics.max_steering_deg;
     odom_cfg.four_wheel_steering = params.kinematics.use_4ws_ackermann;
     odom_cfg.cmd_timeout_s = params.cmd_timeout_s;
@@ -95,6 +108,18 @@ class SerialBridgeNode final : public rclcpp::Node {
         declare_parameter<double>("encoder_units_to_mps", 0.001);
     odom_cfg.encoder_timeout_s =
         declare_parameter<double>("encoder_timeout_s", 0.25);
+
+    if (!std::isfinite(odom_cfg.imu_yaw_fusion_gain) ||
+        !std::isfinite(odom_cfg.imu_wz_fusion_gain) ||
+        !std::isfinite(odom_cfg.imu_max_jump_rad_per_s) ||
+        odom_cfg.imu_max_jump_rad_per_s <= 0.0 ||
+        !std::isfinite(odom_cfg.imu_max_innovation_rad_per_s) ||
+        odom_cfg.imu_max_innovation_rad_per_s <= 0.0 ||
+        !std::isfinite(odom_cfg.encoder_units_to_mps) ||
+        !std::isfinite(odom_cfg.encoder_timeout_s) ||
+        odom_cfg.encoder_timeout_s <= 0.0) {
+      throw std::invalid_argument("odometry parameters must be finite and valid");
+    }
 
     odometry_ = std::make_unique<OdometryPublisher>(
         *this, odom_cfg, publish_odom_, publish_odom_tf_, odom_frame_id_, base_frame_id_);
@@ -223,7 +248,7 @@ class SerialBridgeNode final : public rclcpp::Node {
     std::vector<ImuReport> imus;
     std::string error;
 
-    while (!rx_stop_) {
+    while (!rx_stop_ && rclcpp::ok()) {
       states.clear();
       fb_errors.clear();
       imus.clear();
@@ -298,6 +323,7 @@ int main(int argc, char** argv) {
   }
   rclcpp::spin(node);
   node->SendStopFrames();
+  node.reset();
   rclcpp::shutdown();
   return 0;
 }

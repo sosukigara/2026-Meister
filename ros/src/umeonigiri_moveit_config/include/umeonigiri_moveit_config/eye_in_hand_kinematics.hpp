@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <utility>
 
@@ -158,7 +159,10 @@ inline Vec3 compute_camera_centered_hover_xyz(
   const Vec3 & target_xyz,
   double hover_height_m,
   const ArmGeometry & geom = ArmGeometry(),
-  const EyeInHandMount & mount = EyeInHandMount()) noexcept
+  const EyeInHandMount & mount = EyeInHandMount(),
+  double target_pitch_rad = kPi,
+  bool strict_vertical_pitch = false,
+  double pitch_search_deg = 85.0) noexcept
 {
   const double r_tgt = std::sqrt(target_xyz[0] * target_xyz[0] + target_xyz[1] * target_xyz[1]);
   const double inv_r = (r_tgt > 1e-9) ? (1.0 / r_tgt) : 0.0;
@@ -184,7 +188,8 @@ inline Vec3 compute_camera_centered_hover_xyz(
   };
 
   auto eval_hit = [&](const Vec3 & p, double & hx, double & hy) -> bool {
-      auto q = solve_ik_4dof(p, geom, true);
+      auto q = solve_ik_4dof(
+          p, geom, true, std::nullopt, target_pitch_rad, strict_vertical_pitch, pitch_search_deg);
       if (!q.has_value()) {return false;}
       const auto [cam_pos, r_opt] = eye_in_hand_camera_pose(*q, geom, mount);
       if (r_opt[2][2] >= -0.5) {return false;}
@@ -196,12 +201,22 @@ inline Vec3 compute_camera_centered_hover_xyz(
     };
 
   constexpr double kEps = 1e-5;
+  constexpr double kMaxStep = 0.10;
+  Vec3 best_tcp = tcp;
+  double best_err = std::numeric_limits<double>::infinity();
   for (int iter = 0; iter < 6; ++iter) {
     double hit_x = 0.0, hit_y = 0.0;
     if (!eval_hit(tcp, hit_x, hit_y)) {break;}
     const double err_x = target_xyz[0] - hit_x;
     const double err_y = target_xyz[1] - hit_y;
-    if (std::hypot(err_x, err_y) < 1e-9) {break;}
+    const double err = std::hypot(err_x, err_y);
+    if (err < best_err) {
+      best_err = err;
+      best_tcp = tcp;
+    }
+    if (err < 1e-9) {break;}
+    double step_x = err_x;
+    double step_y = err_y;
     double hx_dx = 0.0, hy_dx = 0.0, hx_dy = 0.0, hy_dy = 0.0;
     if (eval_hit(Vec3{tcp[0] + kEps, tcp[1], tcp[2]}, hx_dx, hy_dx) &&
       eval_hit(Vec3{tcp[0], tcp[1] + kEps, tcp[2]}, hx_dy, hy_dy))
@@ -212,15 +227,21 @@ inline Vec3 compute_camera_centered_hover_xyz(
       const double j11 = (hy_dy - hit_y) / kEps;
       const double det = j00 * j11 - j01 * j10;
       if (std::abs(det) > 1e-9) {
-        tcp[0] += (j11 * err_x - j01 * err_y) / det;
-        tcp[1] += (-j10 * err_x + j00 * err_y) / det;
-        continue;
+        step_x = (j11 * err_x - j01 * err_y) / det;
+        step_y = (-j10 * err_x + j00 * err_y) / det;
       }
     }
-    tcp[0] += err_x;
-    tcp[1] += err_y;
+    const double step_mag = std::hypot(step_x, step_y);
+    if (!std::isfinite(step_mag) || step_mag < 1e-12) {break;}
+    if (step_mag > kMaxStep) {
+      const double scale = kMaxStep / step_mag;
+      step_x *= scale;
+      step_y *= scale;
+    }
+    tcp[0] += step_x;
+    tcp[1] += step_y;
   }
-  return tcp;
+  return best_tcp;
 }
 
 struct OverheadIbvsResult

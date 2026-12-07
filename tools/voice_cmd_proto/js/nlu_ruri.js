@@ -11,6 +11,7 @@ export class RuriHybridNlu {
     this.isReady = false;
     this.device = 'none';
     this.loadMs = 0;
+    this.loadSeq = 0;
     this.requestSeq = 0;
     this.pending = new Map();
   }
@@ -41,6 +42,7 @@ export class RuriHybridNlu {
       };
     }
 
+    const myLoadSeq = ++this.loadSeq;
     return new Promise((resolve) => {
       if (this._loadResolve) {
         this._loadResolve(false);
@@ -48,6 +50,7 @@ export class RuriHybridNlu {
       this._loadResolve = resolve;
       this.worker.postMessage({
         type: 'load',
+        loadSeq: myLoadSeq,
         modelId,
         preferWebGpu: CONFIG.preferWebGpu,
       });
@@ -57,6 +60,7 @@ export class RuriHybridNlu {
   _onWorkerMessage(msg) {
     if (!msg) return;
     if (msg.type === 'ready') {
+      if (msg.loadSeq !== undefined && msg.loadSeq !== this.loadSeq) return;
       this.isReady = true;
       this.device = msg.device || 'wasm';
       this.loadMs = Number(msg.loadMs) || 0;
@@ -74,6 +78,7 @@ export class RuriHybridNlu {
       return;
     }
     if (msg.type === 'error') {
+      if (msg.loadSeq !== undefined && msg.loadSeq !== this.loadSeq) return;
       if (this._loadResolve) {
         this._loadResolve(false);
         this._loadResolve = null;
@@ -143,5 +148,13 @@ export class RuriHybridNlu {
       this.worker = null;
     }
     this.isReady = false;
+    if (this._loadResolve) {
+      this._loadResolve(false);
+      this._loadResolve = null;
+    }
+    for (const [, entry] of this.pending) {
+      entry.resolve(null);
+    }
+    this.pending.clear();
   }
 }

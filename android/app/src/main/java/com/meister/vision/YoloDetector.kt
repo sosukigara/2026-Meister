@@ -61,10 +61,14 @@ class YoloDetector(
         } catch (e: Exception) {
             throw IllegalStateException("model asset missing: $modelName", e)
         }
-        val created = try {
-            createSession(modelBytes, threads, nnapi = useNnapi) to useNnapi
-        } catch (e: Exception) {
-            Log.w(TAG, "NNAPI session failed, falling back to CPU", e)
+        val created = if (useNnapi) {
+            try {
+                createSession(modelBytes, threads, nnapi = true) to true
+            } catch (e: Exception) {
+                Log.w(TAG, "NNAPI session failed, falling back to CPU", e)
+                createSession(modelBytes, threads, nnapi = false) to false
+            }
+        } else {
             createSession(modelBytes, threads, nnapi = false) to false
         }
         session = created.first

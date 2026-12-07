@@ -7,6 +7,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
@@ -98,12 +99,15 @@ void RegisterVisionRoutes(httplib::Server& server, VisionSource& vision_source) 
       return;
     }
     struct StreamGuard {
+      explicit StreamGuard(std::shared_ptr<std::atomic<int>> c) : counter(std::move(c)) {}
+      StreamGuard(const StreamGuard&) = delete;
+      StreamGuard& operator=(const StreamGuard&) = delete;
       std::shared_ptr<std::atomic<int>> counter;
       ~StreamGuard() {
         if (counter) counter->fetch_sub(1, std::memory_order_relaxed);
       }
     };
-    auto guard = std::make_shared<StreamGuard>(StreamGuard{active_streams});
+    auto guard = std::make_shared<StreamGuard>(active_streams);
     res.set_header("Cache-Control", "no-store");
     auto last_seq = std::make_shared<long>(-1);
     res.set_chunked_content_provider(

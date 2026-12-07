@@ -23,7 +23,8 @@ double NowSeconds() {
 }  // namespace
 
 Measurement MeasureFeedbackHz(const std::string& port, int baud, double duration_s,
-                               bool with_commands, bool reset, const SerialOpener& opener) {
+                               bool with_commands, bool reset, const SerialOpener& opener,
+                               bool include_arm) {
   const std::shared_ptr<SerialIo> link = opener(port, baud);
   if (!link) {
     throw CommError("serial open failed: " + port);
@@ -50,7 +51,7 @@ Measurement MeasureFeedbackHz(const std::string& port, int baud, double duration
   int ncmd = 0;
   double next_cmd = 0.0;
 
-  const auto zero = NeutralCommandFrames();
+  const auto zero = NeutralCommandFrames(include_arm);
   const double t0 = NowSeconds();
   while (true) {
     const double now = NowSeconds();

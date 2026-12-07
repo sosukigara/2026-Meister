@@ -56,7 +56,7 @@ constexpr uint8_t kNumSteerPwm = 6;  // ★Phase 2 で 0 になる
 constexpr uint8_t kNumArmPwm = 4;
 // kNumArmPwm は PWM ピン列の長さであり、バス軸数 (kNumJoints) とは別。
 // Phase 2 でバス化したら PWM 列を再割当する。
-constexpr uint8_t kSteerPins[6] = {4, 5, 15, 18, 19, 21};
+constexpr uint8_t kSteerPins[] = {4, 5, 15, 18, 19, 21};
 constexpr uint8_t kArmPins[kNumArmPwm] = {22, 23, 32, 33};
 constexpr uint8_t kGripperPin = 12;
 constexpr uint8_t kBusTxPin = 27;

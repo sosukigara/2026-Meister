@@ -3,7 +3,9 @@
 #include <Preferences.h>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
+#include <cstring>
 
 #include "sl_config.h"
 
@@ -11,7 +13,25 @@ namespace sl_store {
 
 namespace {
 
-constexpr uint32_t kCalMagic = 0x464F4335u;  // "FOC5"
+constexpr uint32_t kCalMagic = 0x464F4336u;  // "FOC6" (atomic blob + CRC32)
+
+struct CalBlob {
+  uint32_t magic;
+  ChannelCalibration cal;
+  uint32_t crc32;
+};
+
+uint32_t computeCrc32(const void* data, size_t len) {
+  const auto* bytes = static_cast<const uint8_t*>(data);
+  uint32_t crc = 0xFFFFFFFFu;
+  for (size_t i = 0; i < len; ++i) {
+    crc ^= bytes[i];
+    for (int bit = 0; bit < 8; ++bit) {
+      crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+    }
+  }
+  return ~crc;
+}
 
 void makeNamespace(int channel_id, char* buf, size_t len) {
   std::snprintf(buf, len, "foc_ch%d", channel_id == 1 ? 1 : 0);
@@ -43,51 +63,35 @@ bool loadChannelCalibration(int channel_id, ChannelCalibration& out) {
   makeNamespace(channel_id, ns, sizeof(ns));
   Preferences prefs;
   if (!prefs.begin(ns, true)) return false;
-  const uint32_t magic = prefs.getUInt("magic", 0u);
-  if (magic != kCalMagic) {
-    prefs.end();
-    return false;
-  }
-  ChannelCalibration tmp;
-  tmp.pole_pairs = prefs.getInt("pp", out.pole_pairs);
-  tmp.r_ph_ohms = prefs.getFloat("r_ph", out.r_ph_ohms);
-  tmp.ld_h = prefs.getFloat("ld_h", out.ld_h);
-  tmp.lq_h = prefs.getFloat("lq_h", out.lq_h);
-  tmp.kv_rating = prefs.getFloat("kv", out.kv_rating);
-  tmp.v_deadtime_v = prefs.getFloat("v_dt", out.v_deadtime_v);
-  tmp.ortega_gain_rad_s = prefs.getFloat("ortega", out.ortega_gain_rad_s);
-  tmp.current_limit_a = prefs.getFloat("i_lim", out.current_limit_a);
-  tmp.voltage_limit_v = prefs.getFloat("v_lim", out.voltage_limit_v);
-  tmp.openloop_current_a = prefs.getFloat("ol_i", out.openloop_current_a);
-  tmp.max_bus_current_a = prefs.getFloat("i_bus", out.max_bus_current_a);
-  tmp.invert_wheel = prefs.getBool("inv_w", out.invert_wheel);
+  CalBlob blob{};
+  const size_t expected = sizeof(CalBlob);
+  const size_t got =
+      (prefs.getBytesLength("cal") == expected) ? prefs.getBytes("cal", &blob, expected) : 0u;
   prefs.end();
-  if (!validCal(tmp)) return false;
-  out = tmp;
+  if (got != expected || blob.magic != kCalMagic) return false;
+  const uint32_t expected_crc = computeCrc32(&blob, offsetof(CalBlob, crc32));
+  if (blob.crc32 != expected_crc) return false;
+  if (!validCal(blob.cal)) return false;
+  out = blob.cal;
   return true;
 }
 
 bool saveChannelCalibration(int channel_id, const ChannelCalibration& in) {
   if (!validCal(in)) return false;
+  CalBlob blob;
+  std::memset(&blob, 0, sizeof(blob));
+  blob.magic = kCalMagic;
+  blob.cal = in;
+  std::memset(blob.cal.reserved, 0, sizeof(blob.cal.reserved));
+  blob.crc32 = computeCrc32(&blob, offsetof(CalBlob, crc32));
+
   char ns[16];
   makeNamespace(channel_id, ns, sizeof(ns));
   Preferences prefs;
   if (!prefs.begin(ns, false)) return false;
-  prefs.putUInt("magic", kCalMagic);
-  prefs.putInt("pp", in.pole_pairs);
-  prefs.putFloat("r_ph", in.r_ph_ohms);
-  prefs.putFloat("ld_h", in.ld_h);
-  prefs.putFloat("lq_h", in.lq_h);
-  prefs.putFloat("kv", in.kv_rating);
-  prefs.putFloat("v_dt", in.v_deadtime_v);
-  prefs.putFloat("ortega", in.ortega_gain_rad_s);
-  prefs.putFloat("i_lim", in.current_limit_a);
-  prefs.putFloat("v_lim", in.voltage_limit_v);
-  prefs.putFloat("ol_i", in.openloop_current_a);
-  prefs.putFloat("i_bus", in.max_bus_current_a);
-  prefs.putBool("inv_w", in.invert_wheel);
+  const size_t written = prefs.putBytes("cal", &blob, sizeof(CalBlob));
   prefs.end();
-  return true;
+  return written == sizeof(CalBlob);
 }
 
 bool clearChannelCalibration(int channel_id) {

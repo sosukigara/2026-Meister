@@ -68,6 +68,7 @@ export function createModePanel({ badgeEl, switchEl, saveEl, nameEl, onNotice })
       );
     } catch (error) {
       onNotice(`切り替えできません: ${error.message}`, 'error');
+      switching = false;
       await poll();
     } finally {
       switching = false;

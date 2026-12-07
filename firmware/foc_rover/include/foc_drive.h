@@ -100,7 +100,9 @@ class FocDrive {
   bool pole_pairs_confirmed_ = false;
   float target_ = 0.0f;
   uint32_t openloop_t0ms_ = 0;
-  uint32_t openloop_cool_until_ = 0;
+  bool openloop_cool_active_ = false;
+  uint32_t openloop_cool_since_ms_ = 0;
+  uint32_t openloop_cool_duration_ms_ = 0;
   uint32_t last_motion_cmd_ms_ = 0;
   float user_current_limit_ = foc::kCurrentLimitDefault;
   float openloop_voltage_ = foc_cfg::kOpenLoopVoltageVolts;
@@ -109,6 +111,7 @@ class FocDrive {
   foc::LeakyDebounce current_hard_db_;
   float phase_current_max_ = 0.0f;
 
+  uint32_t last_ovp_ms_ = 0;
   uint32_t last_health_ms_ = 0;
   uint32_t last_idle_sensor_ms_ = 0;
   bool vin_low_ = false;

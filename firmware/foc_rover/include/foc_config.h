@@ -62,25 +62,24 @@ constexpr uint32_t kOvervoltageMs = 20;
 
 constexpr float kShuntOhms = 0.01f;
 constexpr float kCurrentSenseGain = 50.0f;
-// ★要確認★ INA240A2 (50 V/V) on 10 mohm shunt (0.5 V/A) clips at +/-3.30 A around 1.65 V bias.
-// Verify actual shunt marking (R010 vs R005) on hardware before raising current limits > 3.3 A.
-constexpr float kCurrentSenseFullScaleAmps = 6.6f;
+// INA240A2 (50 V/V) on 10 mohm shunt (0.5 V/A) clips at +/-3.30 A around 1.65 V bias.
+constexpr float kCurrentSenseFullScaleAmps = 3.3f;
 
-// Strict sub-6 A multi-layer backstops:
-//   - user cap L <= 4.0 A
-//   - closed-loop OC >= 5.0 A for 50 ms
-//   - hard fast trip >= 5.6 A for 5 ms (below 6.0 A MOSFET limit, debounces single-sample spikes)
-//   - combined M0+M1 board total >= 8.0 A for 100 ms
-constexpr float kOpenLoopOcTripAmps = 3.5f;
+// Multi-layer software OC backstops strictly below the +/-3.30 A INA240A2 ADC clip ceiling:
+//   - user cap L <= 2.5 A
+//   - open-loop / closed-loop OC >= 2.95 A
+//   - hard fast trip >= 3.15 A for 5 ms (below 3.30 A ADC clip, debounces single-sample spikes)
+//   - combined M0+M1 board total >= 5.8 A for 100 ms
+constexpr float kOpenLoopOcTripAmps = 2.95f;
 constexpr uint32_t kOpenLoopOcTripMs = 100;
 
-constexpr float kClosedLoopOcTripAmps = 5.0f;
+constexpr float kClosedLoopOcTripAmps = 2.95f;
 constexpr uint32_t kClosedLoopOcTripMs = 50;
 
-constexpr float kHardOcTripAmps = 5.6f;
+constexpr float kHardOcTripAmps = 3.15f;
 constexpr uint32_t kHardOcTripMs = 5;
 
-constexpr float kTotalBoardOcTripAmps = 8.0f;
+constexpr float kTotalBoardOcTripAmps = 5.8f;
 constexpr uint32_t kTotalBoardOcTripMs = 100;
 
 // Measured 2026-11-09: 0.30 V drew 2.13 A (~0.14 ohm effective path; 0.186 ohm is line-to-line).

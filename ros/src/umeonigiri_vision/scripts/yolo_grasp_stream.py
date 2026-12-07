@@ -73,7 +73,10 @@ def post_process(outputs: Optional[List[np.ndarray]], obj_thres: float,
              np.zeros((0,), np.float32))
     if not outputs or len(outputs) < 6:
         return empty
-    obj_thres = min(max(float(obj_thres), 1e-4), 1.0 - 1e-4)
+    raw_thres = float(obj_thres)
+    if not math.isfinite(raw_thres):
+        raw_thres = OBJ_THRES
+    obj_thres = min(max(raw_thres, 1e-4), 1.0 - 1e-4)
     # Rockchip model_zoo 9-output models already apply sigmoid inside the graph.
     thres = math.log(obj_thres / (1.0 - obj_thres)) if raw_logits else obj_thres
     boxes, class_ids, scores = [], [], []
@@ -93,9 +96,17 @@ def post_process(outputs: Optional[List[np.ndarray]], obj_thres: float,
     class_ids = np.concatenate(class_ids)
     scores = np.concatenate(scores)
 
-    # cv2.dnn.NMSBoxes expects [x_top_left, y_top_left, width, height].
-    xywh = np.concatenate((boxes[:, 0:2], boxes[:, 2:4] - boxes[:, 0:2]), axis=1).tolist()
-    ids = cv2.dnn.NMSBoxes(xywh, scores.tolist(), obj_thres, NMS_THRES)
+    # Class-aware NMS (cv2.dnn.NMSBoxesBatched expects [x, y, w, h] + class_ids).
+    xywh_arr = np.concatenate((boxes[:, 0:2], boxes[:, 2:4] - boxes[:, 0:2]), axis=1)
+    if hasattr(cv2.dnn, "NMSBoxesBatched"):
+        ids = cv2.dnn.NMSBoxesBatched(
+            xywh_arr.tolist(), scores.tolist(), class_ids.tolist(), obj_thres, NMS_THRES)
+    else:
+        max_coord = float(max(IMG_SIZE)) + 1.0
+        offsets = (class_ids.astype(np.float32) * max_coord)[:, None]
+        shifted = xywh_arr.copy()
+        shifted[:, 0:2] += offsets
+        ids = cv2.dnn.NMSBoxes(shifted.tolist(), scores.tolist(), obj_thres, NMS_THRES)
     if len(ids) == 0:
         return empty
     ids = np.asarray(ids, dtype=np.int32).reshape(-1)[:MAX_DET]
@@ -156,8 +167,10 @@ class GraspNode(Node):
         from rknnlite.api import RKNNLite
 
         self._labels = labels
-        self._conf = conf
-        self._display_period = 1.0 / display_fps if display_fps > 0 else 0.0
+        self._conf = conf if math.isfinite(conf) else OBJ_THRES
+        self._display_period = (
+            1.0 / display_fps if (math.isfinite(display_fps) and display_fps > 0.0) else 0.0
+        )
         self._grasp = GraspTarget()
         # Keep topic names compatible with Web UI and arm controller.
         self._pub = self.create_publisher(Image, topic, 1)
@@ -171,10 +184,15 @@ class GraspNode(Node):
         self._device = device
         self._topic = topic
 
+        self._rknn_lock = threading.Lock()
         self._rknn = RKNNLite()
         if self._rknn.load_rknn(model) != 0:
+            self._rknn.release()
+            self._rknn = None
             raise RuntimeError(f"モデルを読めません: {model}")
         if self._rknn.init_runtime(core_mask=RKNNLite.NPU_CORE_0) != 0:
+            self._rknn.release()
+            self._rknn = None
             raise RuntimeError("NPU の初期化に失敗")
 
         self._cap = cv2.VideoCapture(device, cv2.CAP_V4L2)
@@ -182,6 +200,10 @@ class GraspNode(Node):
         self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, capture_h)
         self._cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         if not self._cap.isOpened():
+            self._cap.release()
+            self._cap = None
+            self._rknn.release()
+            self._rknn = None
             raise RuntimeError(f"カメラを開けません: {device}")
 
         self._lock = threading.Lock()
@@ -196,19 +218,28 @@ class GraspNode(Node):
         self._capture_w = capture_w
         self._capture_h = capture_h
         self._stop = False
+        self._closed = False
         self.get_logger().info(f"入力 {IMG_SIZE} / ラベル {len(labels)} 件 / {device}")
 
     def stop(self) -> None:
         self._stop = True
 
-    def close(self) -> None:
+    def close(self, release_rknn: bool = True) -> None:
+        if self._closed:
+            return
+        self._closed = True
         self._stop = True
         if self._cap is not None:
             self._cap.release()
             self._cap = None
-        if self._rknn is not None:
-            self._rknn.release()
-            self._rknn = None
+        if release_rknn and self._rknn is not None:
+            if self._rknn_lock.acquire(timeout=1.0):
+                try:
+                    if self._rknn is not None:
+                        self._rknn.release()
+                        self._rknn = None
+                finally:
+                    self._rknn_lock.release()
 
     def run(self) -> None:
         infer = threading.Thread(target=self._infer_loop, daemon=True)
@@ -218,7 +249,7 @@ class GraspNode(Node):
         finally:
             self._stop = True
             infer.join(timeout=2.0)
-            self.close()
+            self.close(release_rknn=not infer.is_alive())
 
     def _capture_loop(self) -> None:
         while rclpy.ok() and not self._stop:
@@ -291,7 +322,10 @@ class GraspNode(Node):
         canvas[dy:dy + nh, dx:dx + nw] = cv2.resize(frame, (nw, nh))
         rgb = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)[None, ...]
 
-        outputs = self._rknn.inference(inputs=[rgb], data_format="nhwc")
+        with self._rknn_lock:
+            if self._rknn is None or self._stop:
+                return []
+            outputs = self._rknn.inference(inputs=[rgb], data_format="nhwc")
         if outputs is None:
             return []
         boxes, class_ids, scores = post_process(outputs, self._conf)
@@ -308,6 +342,7 @@ class GraspNode(Node):
                 continue
             grasp = self._grasp.compute(frame, (x0, y0, x1, y1))
             results.append({
+                "class_id": int(cid),
                 "label": self._labels[int(cid)] if int(cid) < len(self._labels) else str(cid),
                 "score": float(score),
                 "box": (x0, y0, x1, y1),
@@ -353,15 +388,19 @@ class GraspNode(Node):
         message = Detection2DArray()
         message.header.stamp = stamp
         message.header.frame_id = "camera_link"
-        for index, det in enumerate(detections):
+        for det in detections:
             box = Detection2D()
+            box.header = message.header
+            box.id = det["label"]
             x0, y0, x1, y1 = det["box"]
             box.bbox.center.position.x = float((x0 + x1) / 2)
             box.bbox.center.position.y = float((y0 + y1) / 2)
+            if det["grasp"] is not None:
+                box.bbox.center.theta = math.radians(det["grasp"]["angle_deg"])
             box.bbox.size_x = float(x1 - x0)
             box.bbox.size_y = float(y1 - y0)
             hypothesis = ObjectHypothesisWithPose()
-            hypothesis.hypothesis.class_id = det["label"]
+            hypothesis.hypothesis.class_id = str(det["class_id"])
             hypothesis.hypothesis.score = det["score"]
             box.results.append(hypothesis)
             message.detections.append(box)

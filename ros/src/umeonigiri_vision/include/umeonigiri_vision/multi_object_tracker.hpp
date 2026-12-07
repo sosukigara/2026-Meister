@@ -233,14 +233,15 @@ private:
       const float meas_cx = 0.5F * (d.x0 + d.x1);
       const float meas_cy = 0.5F * (d.y0 + d.y1);
 
+      const float dt_frames = static_cast<float>(std::max(1, tr.missed));
       const float rx = meas_cx - pred_cx;
       const float ry = meas_cy - pred_cy;
       if (tr.hits == 1) {
-        tr.vx = rx;
-        tr.vy = ry;
+        tr.vx = rx / dt_frames;
+        tr.vy = ry / dt_frames;
       } else {
-        tr.vx += b * rx;
-        tr.vy += b * ry;
+        tr.vx += b * (rx / dt_frames);
+        tr.vy += b * (ry / dt_frames);
       }
 
       tr.x0 = a * d.x0 + one_minus_a * tr.x0;

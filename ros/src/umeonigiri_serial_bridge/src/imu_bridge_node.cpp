@@ -60,7 +60,7 @@ class ImuBridgeNode final : public rclcpp::Node {
     std::vector<meister_imu::protocol::Sample> samples;
     uint8_t buf[256];
 
-    while (!rx_stop_) {
+    while (!rx_stop_ && rclcpp::ok()) {
       if (!link) {
         try {
           link = std::shared_ptr<SerialIo>(OpenSerialPort(port_, baud_));
@@ -131,6 +131,7 @@ int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
   auto node = std::make_shared<umeonigiri_serial_bridge::ImuBridgeNode>();
   rclcpp::spin(node);
+  node.reset();
   rclcpp::shutdown();
   return 0;
 }

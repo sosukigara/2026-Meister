@@ -13,7 +13,7 @@ if ! adb devices | grep -q $'\tdevice$'; then
 fi
 adb devices -l > "$OUT/devices.txt"
 
-adb logcat -d MeisterSkeleton:I '*:S' > "$OUT/logcat.txt" 2>/dev/null || true
+adb logcat -d MeisterSkeleton:I HandLandmarkerDetector:I '*:S' > "$OUT/logcat.txt" 2>/dev/null || true
 
 adb exec-out screencap -p > "$OUT/screen.png"
 

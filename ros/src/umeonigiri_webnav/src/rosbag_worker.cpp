@@ -158,7 +158,7 @@ std::uint64_t RosbagWorker::DirectorySizeBytes(const std::filesystem::path& dir)
 }
 
 void RosbagWorker::ReapIfExitedLocked() const {
-  if (pid_ <= 0) return;
+  if (pid_ <= 0 || stopping_) return;
   int status = 0;
   const pid_t result = waitpid(pid_, &status, WNOHANG);
   if (result == pid_ || (result < 0 && errno == ECHILD)) {
@@ -304,9 +304,11 @@ std::string RosbagWorker::Stop() {
     kill(-target, SIGTERM);
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
     int status = 0;
-    if (waitpid(target, &status, WNOHANG) != target) {
+    const pid_t term_res = waitpid(target, &status, WNOHANG);
+    if (term_res != target && !(term_res < 0 && errno == ECHILD)) {
       kill(-target, SIGKILL);
-      waitpid(target, &status, 0);
+      while (waitpid(target, &status, 0) < 0 && errno == EINTR) {
+      }
     }
   }
 

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -10,6 +12,7 @@
 #include "umeonigiri_webnav/http_app.hpp"
 #include "umeonigiri_webnav/ports.hpp"
 #include "umeonigiri_webnav/teleop_routes.hpp"
+#include "umeonigiri_webnav/teleop_worker.hpp"
 
 namespace umeonigiri_webnav {
 namespace {
@@ -169,6 +172,48 @@ TEST_F(TeleopRoutesTest, OfflineWhenSinkIsNull) {
   auto cmd = client.Post("/api/teleop/cmd", "{\"vx\":0.1,\"wz\":0.0}", "application/json");
   ASSERT_TRUE(cmd);
   EXPECT_EQ(cmd->status, 503);
+}
+
+TEST(TeleopWorkerTest, RepeatedHeartbeatsCancelAutonomyOnlyOnRisingEdge) {
+  class CountingNavSink : public NavSink {
+   public:
+    json Status() const override { return json{{"state", "idle"}}; }
+    void Submit(const std::vector<Waypoint>&) override {}
+    void Cancel() override { ++cancel_calls; }
+    int cancel_calls = 0;
+  };
+  class CountingCommandSink : public CommandSink {
+   public:
+    json Status() const override { return json{{"state", "idle"}}; }
+    std::string Execute(const json&) override { return ""; }
+    void Cancel() override { ++cancel_calls; }
+    int cancel_calls = 0;
+  };
+
+  const bool did_init = !rclcpp::ok();
+  if (did_init) {
+    rclcpp::init(0, nullptr);
+  }
+  {
+    auto node = std::make_shared<rclcpp::Node>("test_teleop_worker_rising_edge");
+    CountingNavSink nav_sink;
+    CountingCommandSink cmd_sink;
+    TeleopWorker worker(&nav_sink, &cmd_sink, node);
+
+    for (int i = 0; i < 5; ++i) {
+      EXPECT_EQ(worker.SetVelocity(0.2, 0.0), "");
+    }
+    EXPECT_EQ(nav_sink.cancel_calls, 1);
+    EXPECT_EQ(cmd_sink.cancel_calls, 1);
+
+    worker.StopDrive();
+    EXPECT_EQ(worker.SetVelocity(0.2, 0.0), "");
+    EXPECT_EQ(nav_sink.cancel_calls, 2);
+    EXPECT_EQ(cmd_sink.cancel_calls, 2);
+  }
+  if (did_init && rclcpp::ok()) {
+    rclcpp::shutdown();
+  }
 }
 
 }  // namespace

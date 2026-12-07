@@ -134,6 +134,11 @@ fi
 
 # detection_node pauses inference when /detection_image has 0 subscribers; verify viewer attached.
 for _ in $(seq 1 15); do
+  if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
+    echo "ERROR: ros2 launch exited unexpectedly" >&2
+    wait "$LAUNCH_PID" || exit $?
+    exit 1
+  fi
   if ros2 topic info /detection_image 2>/dev/null \
        | grep -q "Subscription count: [1-9]"; then
     break

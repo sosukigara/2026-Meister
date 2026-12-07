@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -294,6 +296,30 @@ TEST(CommandRoutesTest, RejectsInvalidJsonAndUnavailableSink) {
   auto unavail = null_cli.Post("/api/command", "{}", "application/json");
   ASSERT_TRUE(unavail);
   EXPECT_EQ(unavail->status, 503);
+}
+
+TEST(CommandWorkerTest, IdleCancelDoesNotClobberStateOrSleep) {
+  const bool did_init = !rclcpp::ok();
+  if (did_init) {
+    rclcpp::init(0, nullptr);
+  }
+  {
+    auto node = std::make_shared<rclcpp::Node>("test_command_worker_idle_cancel");
+    CommandWorker worker(nullptr, nullptr, node);
+    ASSERT_EQ(worker.Status().at("state"), "idle");
+
+    const auto started = std::chrono::steady_clock::now();
+    for (int i = 0; i < 5; ++i) {
+      worker.Cancel();
+    }
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+
+    EXPECT_EQ(worker.Status().at("state"), "idle");
+    EXPECT_LT(elapsed, std::chrono::milliseconds(50));
+  }
+  if (did_init && rclcpp::ok()) {
+    rclcpp::shutdown();
+  }
 }
 
 }  // namespace

@@ -321,7 +321,7 @@ function updateProgress(status) {
   if (!progressBar) return;
   const total = waypoints.count();
   const active =
-    (status.state === 'navigating' || status.state === 'sending') &&
+    BUSY_STATES.has(status.state) &&
     Number.isInteger(status.waypoint_count) &&
     status.waypoint_count > 0;
   if (!active) {
@@ -358,7 +358,7 @@ const nav = createNavStatus({
       navReady = ready;
       refreshActions();
     }
-    const isRunning = status.state === 'navigating' || status.state === 'sending';
+    const isRunning = BUSY_STATES.has(status.state);
     if (isRunning && Number.isInteger(status.current_waypoint)) {
       const globalActive = runBaseOffset + status.current_waypoint;
       const completedInRun = Number.isInteger(status.completed_waypoints)
@@ -372,11 +372,14 @@ const nav = createNavStatus({
   },
   onState: (status, prev) => {
     const wasBusy = Boolean(prev && BUSY_STATES.has(prev.state));
+    const routeOwned =
+      tourSubmitted ||
+      (wasBusy && !cmdBusy && status.waypoint_count === waypoints.count() - runBaseOffset);
     busy = BUSY_STATES.has(status.state);
     document.title = `${status.message} — Meister`;
     log.info(`航行: ${status.message}`);
 
-    if (status.state === 'succeeded' && (wasBusy || tourSubmitted)) {
+    if (status.state === 'succeeded' && routeOwned) {
       tourSubmitted = false;
       resumeIndex = 0;
       runBaseOffset = 0;
@@ -386,7 +389,7 @@ const nav = createNavStatus({
       log.ok('全地点に到達しました。登録地点をリセットしました');
     } else if (
       (status.state === 'canceled' || status.state === 'failed' || status.state === 'error') &&
-      (wasBusy || tourSubmitted)
+      routeOwned
     ) {
       tourSubmitted = false;
       const passedInRun = Number.isInteger(status.completed_waypoints)
@@ -645,7 +648,7 @@ async function startCoverage() {
     }
     resumeIndex = 0;
     runBaseOffset = 0;
-    waypoints.set(list);
+    waypoints.set(list, { force: true });
     if (submit) {
       tourSubmitted = true;
       log.ok(`全面探索を開始（${list.length} 地点 / ${meters(result.total_distance_m)} m）`);

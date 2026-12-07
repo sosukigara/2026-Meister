@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cinttypes>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -203,6 +204,9 @@ nlohmann::json MetadataOf(const nav_msgs::msg::OccupancyGrid& grid,
 void MapCache::SetGrid(nav_msgs::msg::OccupancyGrid::ConstSharedPtr grid) {
   if (!grid || grid->info.width == 0 || grid->info.height == 0 ||
       grid->info.width > 32768 || grid->info.height > 32768 ||
+      !std::isfinite(grid->info.resolution) || grid->info.resolution <= 0.0f ||
+      !std::isfinite(grid->info.origin.position.x) ||
+      !std::isfinite(grid->info.origin.position.y) ||
       grid->data.size() <
           static_cast<std::size_t>(grid->info.width) *
               static_cast<std::size_t>(grid->info.height)) {

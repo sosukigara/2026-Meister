@@ -52,6 +52,7 @@ class FocBridgeNode final : public rclcpp::Node {
     params.max_motor_rps = declare_parameter<double>("max_motor_rps", 6.0);
     params.current_limit_a = declare_parameter<double>("current_limit_a", 1.5);
     params.cmd_timeout_s = declare_parameter<double>("cmd_timeout", 0.5);
+    params.arm_settle_s = declare_parameter<double>("arm_settle_s", 2.5);
     params.enable_wheel_sync = declare_parameter<bool>("enable_wheel_sync", true);
     params.sync_slowdown_min_scale = declare_parameter<double>("sync_slowdown_min_scale", 0.40);
     params.sync_lag_threshold_ratio = declare_parameter<double>("sync_lag_threshold_ratio", 0.65);
@@ -89,6 +90,9 @@ class FocBridgeNode final : public rclcpp::Node {
     }
     if (!std::isfinite(params.cmd_timeout_s) || params.cmd_timeout_s <= 0.0) {
       throw std::invalid_argument("cmd_timeout must be positive");
+    }
+    if (!std::isfinite(params.arm_settle_s) || params.arm_settle_s < 0.0) {
+      throw std::invalid_argument("arm_settle_s must be non-negative");
     }
     if (!std::isfinite(raw_control_hz) || raw_control_hz <= 0.0) {
       throw std::invalid_argument("control_hz must be positive");
@@ -180,7 +184,7 @@ class FocBridgeNode final : public rclcpp::Node {
   }
 
   void RxLoop(std::size_t idx) {
-    while (!rx_stop_) {
+    while (!rx_stop_ && rclcpp::ok()) {
       std::string fault;
       if (!core_->PollRx(idx, 20, &fault)) {
         if (!fault.empty()) {
@@ -219,6 +223,7 @@ int main(int argc, char** argv) {
     return 1;
   }
   rclcpp::spin(node);
+  node.reset();
   rclcpp::shutdown();
   return 0;
 }

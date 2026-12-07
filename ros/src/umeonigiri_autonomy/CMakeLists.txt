@@ -16,6 +16,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
+find_package(rclcpp_lifecycle REQUIRED)
 find_package(nav2_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
@@ -60,7 +61,7 @@ add_library(umeonigiri_nav_plugins SHARED
   src/exact_path_tracker_plugin.cpp)
 target_link_libraries(umeonigiri_nav_plugins umeonigiri_nav_core)
 ament_target_dependencies(umeonigiri_nav_plugins
-  rclcpp nav2_core nav2_costmap_2d nav2_util pluginlib tf2 tf2_ros tf2_geometry_msgs nav_msgs geometry_msgs)
+  rclcpp rclcpp_lifecycle nav2_core nav2_costmap_2d nav2_util pluginlib tf2 tf2_ros tf2_geometry_msgs nav_msgs geometry_msgs)
 pluginlib_export_plugin_description_file(nav2_core plugins.xml)
 
 add_executable(nav_mode_manager src/nav_mode_manager_main.cpp)
@@ -114,7 +115,6 @@ if(BUILD_TESTING)
   ament_add_gtest(test_nav_core test/test_nav_core.cpp)
   target_link_libraries(test_nav_core umeonigiri_nav_core)
 
-  find_package(rclcpp_lifecycle REQUIRED)
   ament_add_gtest(test_nav_plugins test/test_nav_plugins.cpp)
   ament_target_dependencies(test_nav_plugins
     rclcpp rclcpp_lifecycle nav2_core nav2_costmap_2d pluginlib tf2_ros geometry_msgs nav_msgs)

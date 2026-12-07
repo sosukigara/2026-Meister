@@ -140,6 +140,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_webui_bind test/test_webui_bind.cpp)
   target_link_libraries(test_webui_bind umeonigiri_webnav_core)
+
+  set_tests_properties(test_command_routes test_teleop_routes
+    PROPERTIES ENVIRONMENT "ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST")
 endif()
 
 ament_export_include_directories(include)

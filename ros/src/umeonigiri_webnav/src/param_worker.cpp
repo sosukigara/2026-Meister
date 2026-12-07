@@ -37,12 +37,21 @@ bool IsNodeChar(char value) {
          (value >= '0' && value <= '9') || value == '_';
 }
 
+rclcpp::ExecutorOptions MakeExecutorOptions(const rclcpp::Node::SharedPtr& node) {
+  rclcpp::ExecutorOptions opts;
+  if (node) {
+    opts.context = node->get_node_base_interface()->get_context();
+  }
+  return opts;
+}
+
 }  // namespace
 
 ParamWorker::ParamWorker(rclcpp::Node::SharedPtr shared_node)
     : node_(shared_node ? shared_node
                         : std::make_shared<rclcpp::Node>("umeonigiri_webnav_param")),
-      owns_executor_(shared_node == nullptr) {
+      owns_executor_(shared_node == nullptr),
+      executor_(MakeExecutorOptions(shared_node)) {
   if (owns_executor_) {
     executor_.add_node(node_);
     spinner_ = std::thread([this] { executor_.spin(); });
@@ -53,15 +62,12 @@ ParamWorker::~ParamWorker() { Stop(); }
 
 void ParamWorker::Stop() {
   // Idempotent; see ModeWorker::Stop().
-  {
-    std::lock_guard<std::mutex> guard(clients_mutex_);
-    clients_.clear();
+  if (spinner_.joinable()) {
+    executor_.cancel();
+    spinner_.join();
   }
-  if (!spinner_.joinable()) {
-    return;
-  }
-  executor_.cancel();
-  spinner_.join();
+  std::lock_guard<std::mutex> guard(clients_mutex_);
+  clients_.clear();
 }
 
 std::vector<std::string> ParamWorker::Nodes() {

@@ -180,7 +180,7 @@ bool SlDrive::autoTuneCurrentController(float bw_hz_override) {
   return true;
 }
 
-void SlDrive::begin(bool park_inactive_pins) {
+void SlDrive::beginDriver(bool park_inactive_pins) {
   SimpleFOCDebug::enable(&Serial);
 
   // M0 and M1 share GPIO12 ENABLE; in 1ch mode park the inactive channel's PWM pins LOW.
@@ -265,12 +265,20 @@ void SlDrive::begin(bool park_inactive_pins) {
   applyGains();
   autoTuneCurrentController(sl_cfg::kCurrentBwDefaultHz);
 
+}
+
+void SlDrive::alignIfPowered() {
   if (!board_.undervoltageStart()) {
     ensureCurrentSenseAligned();
   } else {
     Serial.println(F("#NOTE VIN < 10V at boot; CS alignment deferred until 12V is applied."));
   }
   printStatus();
+}
+
+void SlDrive::begin(bool park_inactive_pins) {
+  beginDriver(park_inactive_pins);
+  alignIfPowered();
 }
 
 bool SlDrive::ensureCurrentSenseAligned(bool peer_active) {
@@ -285,6 +293,12 @@ bool SlDrive::ensureCurrentSenseAligned(bool peer_active) {
     Serial.print(F("#ERR VIN too low ("));
     Serial.print(board_.vinVolts(), 2);
     Serial.println(F(" V < 10.0 V)"));
+    return false;
+  }
+  if (board_.overvoltageTrip()) {
+    Serial.print(F("#ERR VIN too high ("));
+    Serial.print(board_.vinVolts(), 2);
+    Serial.println(F(" V >= 14.5 V)"));
     return false;
   }
   motor_.voltage_sensor_align = sl_cfg::kAlignVoltageV;
@@ -312,7 +326,7 @@ float SlDrive::readPhaseCurrentMax(PhaseCurrent_s& out_raw) {
 }
 
 bool SlDrive::checkOverCurrent(uint32_t now_ms, float peak_a) {
-  if (peak_a >= sl_cfg::kHardOcTripAmps) {
+  if (!std::isfinite(peak_a) || peak_a >= sl_cfg::kHardOcTripAmps) {
     if (!hard_oc_active_) {
       hard_oc_active_ = true;
       hard_oc_since_ms_ = now_ms;
@@ -324,7 +338,7 @@ bool SlDrive::checkOverCurrent(uint32_t now_ms, float peak_a) {
     hard_oc_active_ = false;
   }
 
-  if (peak_a >= sl_cfg::kOcTripAmps) {
+  if (!std::isfinite(peak_a) || peak_a >= sl_cfg::kOcTripAmps) {
     if (!oc_active_) {
       oc_active_ = true;
       oc_since_ms_ = now_ms;
@@ -372,6 +386,10 @@ bool SlDrive::runStep1CurrentSenseCheck() {
   }
   if (board_.undervoltageStart()) {
     Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
+    return false;
+  }
+  if (board_.overvoltageTrip()) {
+    Serial.println(F("#ERR VIN >= 14.5V (OVP); check 12V rail"));
     return false;
   }
   stop();
@@ -452,6 +470,10 @@ bool SlDrive::runStep2CharacteriseMotor(float voltage_v) {
     Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
     return false;
   }
+  if (board_.overvoltageTrip()) {
+    Serial.println(F("#ERR VIN >= 14.5V (OVP); check 12V rail"));
+    return false;
+  }
   if (!ensureCurrentSenseAligned()) return false;
 
   const float v = sl_ctrl::clampValue(voltage_v, sl_cfg::kCharVoltageMinV, sl_cfg::kCharVoltageMaxV);
@@ -460,6 +482,8 @@ bool SlDrive::runStep2CharacteriseMotor(float voltage_v) {
   Serial.println(F(" V) ... keep rotor stationary"));
 
   const float prev_r_ph = motor_.phase_resistance;
+  const float prev_l_ph = motor_.phase_inductance;
+  const auto prev_axis_l = motor_.axis_inductance;
   motor_.voltage_limit = sl_cfg::kVoltageLimitMaxV;
   setSharedEnableForBenchOp(true);
   motor_.enable();
@@ -470,6 +494,8 @@ bool SlDrive::runStep2CharacteriseMotor(float voltage_v) {
 
   if (rc != 0) {
     motor_.phase_resistance = prev_r_ph;
+    motor_.phase_inductance = prev_l_ph;
+    motor_.axis_inductance = prev_axis_l;
     Serial.print(F("#ERR STEP2 characteriseMotor failed, code="));
     Serial.println(rc);
     return false;
@@ -480,6 +506,8 @@ bool SlDrive::runStep2CharacteriseMotor(float voltage_v) {
   const float r_ll = motor_.phase_resistance;
   if (!std::isfinite(r_ll) || r_ll <= 0.0f) {
     motor_.phase_resistance = prev_r_ph;
+    motor_.phase_inductance = prev_l_ph;
+    motor_.axis_inductance = prev_axis_l;
     Serial.println(F("#ERR STEP2 invalid R_ll from characteriseMotor"));
     return false;
   }
@@ -532,6 +560,10 @@ bool SlDrive::runStep3NoLoadMotorRps(float motor_rps, bool peer_active) {
     Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
     return false;
   }
+  if (board_.overvoltageTrip()) {
+    Serial.println(F("#ERR VIN >= 14.5V (OVP); check 12V rail"));
+    return false;
+  }
   if (!ensureCurrentSenseAligned(peer_active)) return false;
   outer_loop_enabled_ = false;
   cmd_motor_rad_s_ = target_rad_s;
@@ -561,6 +593,10 @@ bool SlDrive::runStep4WheelRps(float wheel_rps, bool peer_active) {
   }
   if (!motor_.enabled && board_.undervoltageStart()) {
     Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
+    return false;
+  }
+  if (board_.overvoltageTrip()) {
+    Serial.println(F("#ERR VIN >= 14.5V (OVP); check 12V rail"));
     return false;
   }
   if (!ensureCurrentSenseAligned(peer_active)) return false;
@@ -601,6 +637,10 @@ bool SlDrive::runBridgeMotorRps(float motor_rps, bool peer_active) {
   }
   if (!motor_.enabled && board_.undervoltageStart()) {
     Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
+    return false;
+  }
+  if (board_.overvoltageTrip()) {
+    Serial.println(F("#ERR VIN >= 14.5V (OVP); check 12V rail"));
     return false;
   }
   if (!ensureCurrentSenseAligned(peer_active)) return false;
@@ -690,6 +730,9 @@ void SlDrive::poll(bool peer_active) {
         if (sl_cfg::kEnablePulseIpdDefault && !ipd_ran_for_start_ && !peer_active) {
           ipd_ran_for_start_ = true;
           runPulseIpd(false);
+          if (faulted()) {
+            return;
+          }
         }
       }
     }
@@ -728,13 +771,11 @@ void SlDrive::poll(bool peer_active) {
       active_current_limit_ =
           sl_ctrl::computeEffectiveCurrentLimit(requested_cur, v_mag, vin_v, max_bus_current_a_);
       // Regenerative OVP foldback: taper braking current smoothly above 13.0 V before hitting 14.5 V OVP.
-      // Use actual rotor velocity rather than target velocity so deceleration to 0 rad/s still folds back.
-      const float actual_vel =
-          out.closed_loop
-              ? last_obs_vel_
-              : (board_.as5600Ok() ? (board_.wheelVelocityRadS() * sl_cfg::kGearRatio)
-                                   : last_out_.motor_target_rad_s);
-      const bool regenerating = (motor_.current.q * actual_vel) < 0.0f;
+      // Use signed electrical power (Vq*Iq + Vd*Id < 0) so regen is detected accurately in both
+      // closed-loop and open-loop I/f (where forced open-loop Iq is always positive regardless of sign).
+      const float p_elec =
+          motor_.voltage.q * motor_.current.q + motor_.voltage.d * motor_.current.d;
+      const bool regenerating = p_elec < 0.0f;
       if (regenerating && vin_v > sl_cfg::kVinOvpFoldbackStartV) {
         active_current_limit_ *= sl_ctrl::computeOvpRegenScale(vin_v);
       }
@@ -1022,7 +1063,7 @@ bool SlDrive::setOrtegaGain(float gain_rad_s) {
 }
 
 bool SlDrive::runPulseIpd(bool verbose) {
-  if (faulted() || board_.undervoltageStart()) return false;
+  if (faulted() || board_.undervoltageStart() || board_.overvoltageTrip()) return false;
   if (!ensureCurrentSenseAligned()) return false;
 
   const bool was_enabled = (motor_.enabled != 0);
@@ -1038,6 +1079,17 @@ bool SlDrive::runPulseIpd(bool verbose) {
     motor_.setPhaseVoltage(0.0f, sl_cfg::kIpdPulseVoltageV, theta);
     delayMicroseconds(sl_cfg::kIpdPulseUs);
     const PhaseCurrent_s c = cs_.getPhaseCurrents();
+    const float ia = fabsf(c.a);
+    const float ib = fabsf(c.b);
+    const float ic = fabsf(c.a + c.b);
+    float raw_peak = ia > ib ? ia : ib;
+    if (ic > raw_peak) raw_peak = ic;
+    if (!std::isfinite(raw_peak) || raw_peak >= sl_cfg::kHardOcTripAmps) {
+      driver_.setPwm(0.0f, 0.0f, 0.0f);
+      setSharedEnableForBenchOp(false);
+      emergencyStop("IPD_OC (>3.15A)");
+      return false;
+    }
     const ABCurrent_s ab = cs_.getABCurrents(c);
     peaks[k] = hypotf(ab.alpha, ab.beta);
     driver_.setPwm(0.0f, 0.0f, 0.0f);

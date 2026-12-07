@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -135,6 +136,7 @@ class HttpServer {
   HttpServer& operator=(const HttpServer&) = delete;
 
   StubVisionSource& vision() { return vision_; }
+  int port() const { return port_; }
   Reply Get(const std::string& path) { return ToReply(client_->Get(path)); }
   Reply Post(const std::string& path, const std::string& body) {
     return ToReply(client_->Post(path, body, "application/json"));
@@ -243,6 +245,62 @@ TEST(VisionRoutesStream, PushesMultipartJpegFrames) {
   EXPECT_NE(received.find("--meisterframe"), std::string::npos);
   EXPECT_NE(received.find("Content-Type: image/jpeg"), std::string::npos);
   EXPECT_NE(received.find("\xff\xd8\xff"), std::string::npos);
+}
+
+TEST(VisionRoutesStream, EnforcesMaxConcurrentStreamsAfterSequentialCloses) {
+  HttpServer server;
+  server.vision().SetFrame(std::string("\xff\xd8\xff") + "frame" + "\xff\xd9");
+
+  // Open and close several streams first to ensure active_streams never underflows.
+  for (int i = 0; i < 3; ++i) {
+    const std::string received = server.ReadStreamUntil("/api/vision.mjpg", "\xff\xd8\xff");
+    ASSERT_NE(received.find("\xff\xd8\xff"), std::string::npos);
+  }
+
+  constexpr int kMaxStreams = 8;
+  std::atomic<int> active{0};
+  std::atomic<bool> release{false};
+  std::vector<std::thread> clients;
+  clients.reserve(kMaxStreams);
+  const int port = server.port();
+
+  for (int i = 0; i < kMaxStreams; ++i) {
+    clients.emplace_back([port, &active, &release] {
+      httplib::Client cli("127.0.0.1", port);
+      cli.set_read_timeout(5, 0);
+      bool counted = false;
+      cli.Get("/api/vision.mjpg", [&active, &release, &counted](const char*, std::size_t) {
+        if (!counted) {
+          counted = true;
+          active.fetch_add(1, std::memory_order_relaxed);
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (!release.load(std::memory_order_relaxed) &&
+               std::chrono::steady_clock::now() < deadline) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+      });
+    });
+  }
+
+  const auto wait_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  while (active.load(std::memory_order_relaxed) < kMaxStreams &&
+         std::chrono::steady_clock::now() < wait_deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  ASSERT_EQ(active.load(std::memory_order_relaxed), kMaxStreams);
+
+  httplib::Client overflow_cli("127.0.0.1", port);
+  overflow_cli.set_read_timeout(2, 0);
+  const auto overflow = overflow_cli.Get("/api/vision.mjpg");
+  release.store(true, std::memory_order_relaxed);
+  for (auto& t : clients) {
+    t.join();
+  }
+
+  ASSERT_TRUE(overflow);
+  EXPECT_EQ(overflow->status, 503);
 }
 
 }  // namespace

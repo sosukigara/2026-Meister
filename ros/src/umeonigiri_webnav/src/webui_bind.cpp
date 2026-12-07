@@ -8,11 +8,18 @@ namespace umeonigiri_webnav {
 
 bool RetryUntilSucceeds(const std::function<bool()>& attempt,
                         std::chrono::milliseconds timeout,
-                        std::chrono::milliseconds interval) {
+                        std::chrono::milliseconds interval,
+                        const std::function<bool()>& should_stop) {
   const auto deadline = std::chrono::steady_clock::now() + timeout;
   while (true) {
+    if (should_stop && should_stop()) {
+      return false;
+    }
     if (attempt()) {
       return true;
+    }
+    if (should_stop && should_stop()) {
+      return false;
     }
     // 締切を過ぎたうえで丸ごと 1 間隔寝ると、期限を最大 interval 超えて待ってしまう。
     // 切り捨てると締切の手前で打ち切ってしまうので、切り上げて期限までは粘る。

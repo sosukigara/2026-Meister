@@ -282,6 +282,11 @@ size_t StatusParser::drain(Status* out, size_t max_items) {
     if (buffer_length_ - pos < feetech::kMinPacketSize) {
       break;
     }
+    if (!IsValidId(buffer_[pos + feetech::kOffsetId])) {
+      ++dropped_;
+      ++pos;
+      continue;
+    }
     const size_t size = PacketSize(&buffer_[pos]);
     if (size == 0) {
       ++dropped_;

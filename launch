@@ -201,6 +201,11 @@ if [ "$SIM" -eq 1 ]; then
     READY=0
     WEBUI_SEEN=0
     for i in $(seq 1 600); do
+      if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
+        echo "ERROR: ros2 launch exited unexpectedly" >&2
+        wait "$LAUNCH_PID" || exit $?
+        exit 1
+      fi
       STATUS_JSON=$(curl -sf --max-time 0.5 http://127.0.0.1:8088/api/status 2>/dev/null || true)
       if [ -n "$STATUS_JSON" ]; then
         WEBUI_SEEN=1
@@ -225,6 +230,11 @@ if [ "$SIM" -eq 1 ]; then
 else
     echo "=== 実機センサ (LD-D500 /scan) の準備ができるまで待機中… (最大30秒) ==="
     for i in $(seq 1 30); do
+      if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
+        echo "ERROR: ros2 launch exited unexpectedly" >&2
+        wait "$LAUNCH_PID" || exit $?
+        exit 1
+      fi
       if timeout 3 ros2 topic list 2>/dev/null | grep -q '^/scan$'; then
         echo "   /scan 検出 ($i 秒)"
         break

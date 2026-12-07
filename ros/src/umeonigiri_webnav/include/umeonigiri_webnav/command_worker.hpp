@@ -91,6 +91,7 @@ class CommandWorker : public CommandSink {
   void PublishZeroBurst();
   std::optional<OdomPose> LatestOdom(std::chrono::milliseconds max_age) const;
   void SetStatus(const nlohmann::json& patch);
+  void SetJobStatus(std::uint64_t job_id, const nlohmann::json& patch);
 
   NavSink* nav_sink_ = nullptr;
   ArmSink* arm_sink_ = nullptr;
@@ -107,6 +108,7 @@ class CommandWorker : public CommandSink {
   mutable std::mutex lock_;
   std::condition_variable wakeup_;
   std::deque<Job> queue_;
+  bool running_ = false;
   std::atomic<bool> started_{false};
   std::atomic<bool> stop_requested_{false};
   std::atomic<std::uint64_t> job_seq_{0};

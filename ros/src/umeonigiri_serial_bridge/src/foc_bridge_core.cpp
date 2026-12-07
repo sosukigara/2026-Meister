@@ -60,7 +60,9 @@ FocParsedLine ParseFocLine(const std::string& line) {
   if (line.empty()) {
     return out;
   }
-  if (line == "#FAULT" || line.rfind("#FAULT ", 0) == 0) {
+  if (line == "#FAULT" || line.rfind("#FAULT ", 0) == 0 ||
+      line == "#GUARD" || line.rfind("#GUARD ", 0) == 0 ||
+      line == "#OC_TOTAL" || line.rfind("#OC_TOTAL ", 0) == 0) {
     out.is_fault = true;
     out.fault_text = line;
     return out;
@@ -99,7 +101,7 @@ FocParsedLine ParseFocLine(const std::string& line) {
   }
   auto parse_double = [](std::string_view s, double& dst) -> bool {
     const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), dst);
-    return ec == std::errc{} && ptr == s.data() + s.size();
+    return ec == std::errc{} && ptr == s.data() + s.size() && std::isfinite(dst);
   };
   auto parse_int = [](std::string_view s, int& dst) -> bool {
     const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), dst);
@@ -122,7 +124,8 @@ FocBridgeCore::FocBridgeCore(FocBridgeParams params, LinkFactory factory, Clock 
       clock_(std::move(clock)),
       last_cmd_time_s_(clock_()) {}
 
-std::shared_ptr<SerialIo> FocBridgeCore::EnsureLink(std::size_t board_idx, std::string* error) {
+std::shared_ptr<SerialIo> FocBridgeCore::EnsureLink(std::size_t board_idx, std::string* error,
+                                                    bool force_open) {
   if (board_idx >= kFocBoardCount) {
     return nullptr;
   }
@@ -130,7 +133,10 @@ std::shared_ptr<SerialIo> FocBridgeCore::EnsureLink(std::size_t board_idx, std::
     return links_[board_idx];
   }
   const double now = clock_();
-  if (now < next_open_attempt_s_[board_idx]) {
+  if (!force_open && now < next_open_attempt_s_[board_idx]) {
+    if (error) {
+      *error = "reopen backoff active";
+    }
     return nullptr;
   }
   next_open_attempt_s_[board_idx] = now + kReopenIntervalS;
@@ -168,8 +174,8 @@ void FocBridgeCore::DropLink(std::size_t board_idx) {
 }
 
 bool FocBridgeCore::WriteBoard(std::size_t board_idx, const std::string& text,
-                               std::string* error) {
-  auto link = EnsureLink(board_idx, error);
+                               std::string* error, bool force_open) {
+  auto link = EnsureLink(board_idx, error, force_open);
   if (!link) {
     return false;
   }
@@ -242,13 +248,14 @@ bool FocBridgeCore::ArmAll(std::string* error) {
   std::lock_guard<std::mutex> lock(mtx_);
   faulted_ = false;
   char cmd[96];
-  const double limit = std::clamp(params_.current_limit_a, 0.1, 5.0);
+  const double safe_limit = std::isfinite(params_.current_limit_a) ? params_.current_limit_a : 1.0;
+  const double limit = std::clamp(safe_limit, 0.5, 2.5);
   std::snprintf(cmd, sizeof(cmd), "S\nM 0\nL %.2f\nC\nM 1\nL %.2f\nC\n", limit, limit);
   const std::string arm_seq(cmd);
 
   for (std::size_t i = 0; i < kFocBoardCount; ++i) {
     std::string err;
-    if (!WriteBoard(i, arm_seq, &err)) {
+    if (!WriteBoard(i, arm_seq, &err, true)) {
       if (error) {
         *error = std::string(FocRoleName(static_cast<FocBoardRole>(i))) + ": " + err;
       }
@@ -257,7 +264,8 @@ bool FocBridgeCore::ArmAll(std::string* error) {
     }
   }
   armed_ = true;
-  last_cmd_time_s_ = clock_();
+  armed_at_s_ = clock_();
+  last_cmd_time_s_ = armed_at_s_;
   return true;
 }
 
@@ -307,6 +315,10 @@ double FocBridgeCore::ComputeCooperativeSyncScaleLocked(
 void FocBridgeCore::StepControl(double now_s) {
   std::lock_guard<std::mutex> lock(mtx_);
   if (!armed_) {
+    return;
+  }
+  if (std::isfinite(params_.arm_settle_s) && params_.arm_settle_s > 0.0 &&
+      now_s < armed_at_s_ + params_.arm_settle_s) {
     return;
   }
   const bool timed_out = (now_s >= last_cmd_time_s_ + params_.cmd_timeout_s);

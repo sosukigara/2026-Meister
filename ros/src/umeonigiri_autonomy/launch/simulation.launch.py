@@ -2,6 +2,7 @@ import math
 import os
 import random
 import re
+import tempfile
 
 import yaml
 from ament_index_python.packages import get_package_share_directory
@@ -120,9 +121,15 @@ def _resolve_world(context):
         suffix = f'step_{physics_step}' if physics_step else 'nominal'
         if vision_target:
             suffix += '_vision'
-        world_path = os.path.join('/tmp', f'meister_{world_key}_{suffix}.sdf')
-        with open(world_path, 'w', encoding='utf-8') as handle:
+        with tempfile.NamedTemporaryFile(
+            mode='w',
+            encoding='utf-8',
+            prefix=f'meister_{world_key}_{suffix}_',
+            suffix='.sdf',
+            delete=False,
+        ) as handle:
             handle.write(text)
+            world_path = handle.name
     # '-s' runs headless server only (avoids GUI software-rendering overhead).
     gz_args = f'-r {world_path}' if gui else f'-s -r {world_path}'
     # Only pass -z when explicitly requested (throttles sensor updates).

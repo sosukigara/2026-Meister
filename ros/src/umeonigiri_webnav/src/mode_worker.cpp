@@ -26,13 +26,22 @@ std::string TimestampNow() {
   return buffer;
 }
 
+rclcpp::ExecutorOptions MakeExecutorOptions(const rclcpp::Node::SharedPtr& node) {
+  rclcpp::ExecutorOptions opts;
+  if (node) {
+    opts.context = node->get_node_base_interface()->get_context();
+  }
+  return opts;
+}
+
 }  // namespace
 
 ModeWorker::ModeWorker(const std::string& maps_dir,
                        rclcpp::Node::SharedPtr shared_node)
     : node_(shared_node ? shared_node
                         : std::make_shared<rclcpp::Node>("umeonigiri_webnav_mode")),
-      owns_executor_(shared_node == nullptr) {
+      owns_executor_(shared_node == nullptr),
+      executor_(MakeExecutorOptions(shared_node)) {
   maps_dir_ = maps_dir.empty()
                   ? node_->declare_parameter<std::string>("maps_dir", "maps")
                   : maps_dir;
@@ -122,6 +131,9 @@ std::string ModeWorker::SwitchVia(const rclcpp::Client<Trigger>::SharedPtr& clie
 std::vector<std::string> ModeWorker::ListMaps() { return ListMapNames(maps_dir_); }
 
 std::string ModeWorker::SaveMap(const std::string& name) {
+  if (!name.empty() && !IsValidMapName(name)) {
+    return "invalid map name";
+  }
   std::unique_lock<std::mutex> guard(busy_, std::try_to_lock);
   if (!guard.owns_lock()) {
     return "別の操作を実行中です";
