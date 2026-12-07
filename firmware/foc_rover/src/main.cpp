@@ -19,6 +19,8 @@ FocConsole console(drive0, drive1, board0);
 }  // namespace
 
 void setup() {
+  pinMode(foc_cfg::kSharedEnablePin, OUTPUT);
+  digitalWrite(foc_cfg::kSharedEnablePin, LOW);
   Serial.begin(foc_cfg::kSerialBaud);
 
   board0.begin();

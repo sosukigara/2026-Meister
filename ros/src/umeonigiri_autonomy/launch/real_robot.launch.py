@@ -197,6 +197,7 @@ def generate_launch_description():
     activate_slam_mapping = RegisterEventHandler(
         OnStateTransition(
             target_lifecycle_node=slam_toolbox_mapping,
+            start_state='configuring',
             goal_state='inactive',
             entities=[
                 ExecuteProcess(
@@ -237,6 +238,7 @@ def generate_launch_description():
     activate_slam_loc = RegisterEventHandler(
         OnStateTransition(
             target_lifecycle_node=slam_toolbox_loc,
+            start_state='configuring',
             goal_state='inactive',
             entities=[
                 ExecuteProcess(
@@ -333,6 +335,8 @@ def generate_launch_description():
     )
 
     intra = [{'use_intra_process_comms': True}]
+    ctrl_remaps = [('cmd_vel', 'cmd_vel_nav')]
+    smoother_remaps = [('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel')]
     nav2_container_mppi = ComposableNodeContainer(
         name='nav2_container',
         namespace='',
@@ -345,7 +349,8 @@ def generate_launch_description():
         composable_node_descriptions=[
             ComposableNode(
                 package='nav2_controller', plugin='nav2_controller::ControllerServer',
-                name='controller_server', parameters=[nav2_params_file], extra_arguments=intra),
+                name='controller_server', parameters=[nav2_params_file],
+                remappings=ctrl_remaps, extra_arguments=intra),
             ComposableNode(
                 package='nav2_planner', plugin='nav2_planner::PlannerServer',
                 name='planner_server', parameters=[nav2_params_file], extra_arguments=intra),
@@ -356,7 +361,8 @@ def generate_launch_description():
                 extra_arguments=intra),
             ComposableNode(
                 package='nav2_velocity_smoother', plugin='nav2_velocity_smoother::VelocitySmoother',
-                name='velocity_smoother', parameters=[nav2_params_file], extra_arguments=intra),
+                name='velocity_smoother', parameters=[nav2_params_file],
+                remappings=smoother_remaps, extra_arguments=intra),
             ComposableNode(
                 package='nav2_lifecycle_manager', plugin='nav2_lifecycle_manager::LifecycleManager',
                 name='lifecycle_manager', parameters=[nav2_params_file], extra_arguments=intra),
@@ -376,7 +382,7 @@ def generate_launch_description():
             ComposableNode(
                 package='nav2_controller', plugin='nav2_controller::ControllerServer',
                 name='controller_server', parameters=[nav2_params_file, rpp_overlay_file],
-                extra_arguments=intra),
+                remappings=ctrl_remaps, extra_arguments=intra),
             ComposableNode(
                 package='nav2_planner', plugin='nav2_planner::PlannerServer',
                 name='planner_server', parameters=[nav2_params_file], extra_arguments=intra),
@@ -387,7 +393,8 @@ def generate_launch_description():
                 extra_arguments=intra),
             ComposableNode(
                 package='nav2_velocity_smoother', plugin='nav2_velocity_smoother::VelocitySmoother',
-                name='velocity_smoother', parameters=[nav2_params_file], extra_arguments=intra),
+                name='velocity_smoother', parameters=[nav2_params_file],
+                remappings=smoother_remaps, extra_arguments=intra),
             ComposableNode(
                 package='nav2_lifecycle_manager', plugin='nav2_lifecycle_manager::LifecycleManager',
                 name='lifecycle_manager', parameters=[nav2_params_file], extra_arguments=intra),
@@ -401,6 +408,7 @@ def generate_launch_description():
         prefix=little_core_prefix,
         output='screen',
         parameters=[nav2_params_file],
+        remappings=ctrl_remaps,
     )
 
     lidar = Node(

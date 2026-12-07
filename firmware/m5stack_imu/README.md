@@ -11,8 +11,8 @@ USB CDC シリアルで PC へ送り、Tab5 本体の画面にダッシュボー
 | `include/imu_protocol.h` / `src/imu_protocol.cpp` | 22 バイトフレームのエンコード／デコード（M5 非依存） |
 | `include/imu_sampling.h` / `src/imu_sampling.cpp` | 生値→固定小数点、簡易 roll/pitch（M5 非依存） |
 | `include/imu_yaw.h` / `src/imu_yaw.cpp` | ジャイロ積分・零点補正・傾き補正による yaw（M5 非依存） |
-| `include/imu_view.h` / `src/imu_view.cpp` | M5GFX ダッシュボード（オフスクリーンスプライト） |
-| `src/main.cpp` | IMU 取得・20 Hz 送信・ループ |
+| `include/imu_view.h` / `src/imu_view.cpp` | M5GFX ダッシュボード（直接部分描画） |
+| `src/main.cpp` | IMU 取得・50 Hz 送信・ループ |
 
 ## 必要なもの
 
@@ -103,8 +103,8 @@ with serial.Serial("/dev/ttyACM0", 115200) as port:
 
 背景・カード枠・ラベルは起動時に一度だけ描き、毎フレームは値・針・棒グラフ・フッターだけを
 部分描画します（`startWrite()`/`endWrite()` でまとめて転送）。全画面クリアがないため
-チカチカせず、更新周期は 16 ms（60 Hz 目標）です。送信は FreeRTOS タスクに分離してあるため、
-描画が重くても 20 Hz を維持します。
+チカチカせず、更新周期は 33 ms（30 Hz 目標）です。送信は FreeRTOS タスクに分離してあるため、
+描画が重くても 50 Hz（20 ms 周期）を維持します。
 簡易姿勢は加速度から `atan2` で求めています。Tab5 の個体・取り付け向きによる軸の向きは
 `★要確認★` です（実機で水平時の roll/pitch が 0 になることを確認してください）。
 

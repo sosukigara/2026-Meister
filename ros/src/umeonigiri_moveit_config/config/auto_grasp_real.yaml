@@ -59,14 +59,17 @@ auto_grasp_node:
 
     # TODO(calibrate): Floor/table grasp plane & clearance [m] in arm base frame.
     # strict_vertical_pitch: true + pitch_search_deg: 0.0 locks wrist straight down (pitch = pi).
-    grasp_plane_z: 0.045
+    # Mobile chassis floor sits at ~-0.248 m in virtual_arm_base_link -> object mid-height ~-0.206 m.
+    grasp_plane_z: -0.206
     approach_height_m: 0.12
     inspect_height_m: 0.16
     fine_inspect_height_m: 0.13
     two_stage_ibvs: true
     active_parallax_enabled: true
     max_grasp_retries: 1
-    gripper_empty_threshold_m: 0.004
+    # Disabled (<= 0) while arm_serial_bridge runs open-loop without gripper encoder feedback;
+    # set to ~0.004 once closed-loop STS gripper position feedback is published on /joint_states.
+    gripper_empty_threshold_m: -1.0
     lift_height_m: 0.17
     tip_pitch_rad: 3.14159265
     strict_vertical_pitch: false

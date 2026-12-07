@@ -1,4 +1,5 @@
 #include <cmath>
+#include <limits>
 
 #include <gtest/gtest.h>
 
@@ -70,6 +71,59 @@ TEST(AckermannImuOdometryTest, DifferentialImuFusesSmoothTurnRate) {
   EXPECT_EQ(st.imu_rejected_jumps, 0U);
   EXPECT_GT(st.yaw, 0.01);
   EXPECT_LT(st.yaw, 0.03);
+}
+
+TEST(AckermannImuOdometryTest, IgnoresNonFiniteInputsWithoutCorruptingState) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  AckermannImuOdometry odom{};
+
+  odom.Step(1.0);
+  odom.UpdateTwistCommand(0.2, 0.0, 1.0);
+  odom.UpdateTwistCommand(nan, 0.0, 1.05);
+  odom.UpdateTwistCommand(0.2, inf, 1.05);
+  odom.Step(nan);
+  const auto& st = odom.Step(1.1);
+
+  EXPECT_TRUE(std::isfinite(st.x));
+  EXPECT_TRUE(std::isfinite(st.y));
+  EXPECT_TRUE(std::isfinite(st.yaw));
+  EXPECT_NEAR(st.x, 0.02, 1e-4);
+}
+
+TEST(AckermannImuOdometryTest, AcceptsZeroTimestampAndClearsStaleImuRateAfterDropout) {
+  OdometryConfig cfg{};
+  cfg.use_encoder_feedback = true;
+  cfg.imu_use_differential_yaw = true;
+  cfg.imu_wz_fusion_gain = 1.0;
+  AckermannImuOdometry odom(cfg);
+
+  odom.Step(0.0);
+  Feedback fb{};
+  fb.encoders.fill(200);
+  odom.UpdateWheelFeedback(fb, 0.0);
+  odom.UpdateImuReport(ImuReport{0, 0x33}, 0.0);
+  odom.UpdateImuReport(ImuReport{100, 0x33}, 0.1);  // ~1.745 rad/s
+  const auto& st1 = odom.Step(0.1);
+  EXPECT_TRUE(st1.using_encoder_feedback);
+  EXPECT_TRUE(st1.using_imu_yaw);
+
+  // Dropout > 0.5 s: next IMU sample must reset stale imu_wz_ to 0.
+  odom.Step(0.9);
+  odom.UpdateImuReport(ImuReport{100, 0x33}, 1.0);
+  const auto& st2 = odom.Step(1.0);
+  EXPECT_NEAR(st2.wz, 0.0, 1e-6);
+}
+
+TEST(AckermannImuOdometryTest, NonPositiveMaxSteeringYieldsZeroCurvature) {
+  OdometryConfig cfg{};
+  cfg.max_steering_deg = 0.0;
+  AckermannImuOdometry odom(cfg);
+
+  odom.Step(0.0);
+  odom.UpdateTwistCommand(0.2, 1.0, 0.0);
+  const auto& st = odom.Step(0.1);
+  EXPECT_DOUBLE_EQ(st.wz, 0.0);
 }
 
 }  // namespace

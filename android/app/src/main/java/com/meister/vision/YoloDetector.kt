@@ -100,21 +100,26 @@ class YoloDetector(
     override fun detect(input: Bitmap, threshold: Float): List<Detection> {
         val tPre0 = System.nanoTime()
         val lb = YoloPostprocess.letterboxMath(input.width, input.height, inputSize)
-        val padded = Bitmap.createBitmap(inputSize, inputSize, Bitmap.Config.ARGB_8888)
-        padded.eraseColor(Color.rgb(PAD_COLOR, PAD_COLOR, PAD_COLOR))
-        val scaled = if (lb.newW == input.width && lb.newH == input.height) {
-            input
-        } else {
-            Bitmap.createScaledBitmap(input, lb.newW, lb.newH, true)
-        }
-        Canvas(padded).drawBitmap(scaled, lb.padW.toFloat(), lb.padH.toFloat(), null)
-        if (scaled !== input) scaled.recycle()
-
         val n = inputSize * inputSize
         val data = FloatArray(3 * n)
         val pixels = IntArray(n)
-        padded.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
-        padded.recycle()
+        val padded = Bitmap.createBitmap(inputSize, inputSize, Bitmap.Config.ARGB_8888)
+        try {
+            padded.eraseColor(Color.rgb(PAD_COLOR, PAD_COLOR, PAD_COLOR))
+            val scaled = if (lb.newW == input.width && lb.newH == input.height) {
+                input
+            } else {
+                Bitmap.createScaledBitmap(input, lb.newW, lb.newH, true)
+            }
+            try {
+                Canvas(padded).drawBitmap(scaled, lb.padW.toFloat(), lb.padH.toFloat(), null)
+            } finally {
+                if (scaled !== input) scaled.recycle()
+            }
+            padded.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
+        } finally {
+            padded.recycle()
+        }
         for (i in 0 until n) {
             val p = pixels[i]
             data[i] = ((p shr 16) and 0xFF) / 255f

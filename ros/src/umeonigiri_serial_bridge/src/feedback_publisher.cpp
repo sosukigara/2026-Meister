@@ -5,9 +5,10 @@
 
 namespace umeonigiri_serial_bridge {
 
-FeedbackPublisher::FeedbackPublisher(rclcpp::Node& node) : node_(node) {
+FeedbackPublisher::FeedbackPublisher(rclcpp::Node& node, const std::string& imu_topic)
+    : node_(node) {
   state_pub_ = node_.create_publisher<std_msgs::msg::Int16MultiArray>("/esp32/state", 10);
-  imu_pub_ = node_.create_publisher<sensor_msgs::msg::Imu>("/imu/data", 10);
+  imu_pub_ = node_.create_publisher<sensor_msgs::msg::Imu>(imu_topic, 10);
 }
 
 void FeedbackPublisher::PublishState(const Feedback& feedback) {
@@ -30,10 +31,10 @@ void FeedbackPublisher::PublishImu(const ImuReport& imu) {
   msg->orientation.y = 0.0;
   msg->orientation.z = q.z;
   msg->orientation.w = q.w;
-  // BNO055 yaw orientation covariance (non-zero diagonal required by SLAM/EKF)
+  // Yaw-only quaternion (roll/pitch unmeasured -> huge variance so tilt compensation/EKF ignore them).
   msg->orientation_covariance = {
-      0.01, 0.0, 0.0,
-      0.0, 0.01, 0.0,
+      1e6, 0.0, 0.0,
+      0.0, 1e6, 0.0,
       0.0, 0.0, 0.0015};
   // -1 marks angular velocity and linear acceleration as unavailable.
   msg->angular_velocity_covariance[0] = -1.0;

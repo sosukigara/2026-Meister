@@ -1,5 +1,6 @@
 #include <unity.h>
 
+#include <cmath>
 #include <string.h>
 
 #include "hal/bus_protocol.h"
@@ -285,8 +286,31 @@ void test_status_parser_feed_overflow_drops_from_front(void) {
   StatusParser parser;
   parser.feed(noise, sizeof(noise));
   TEST_ASSERT_EQUAL_UINT(kCap, parser.pending());
+  TEST_ASSERT_TRUE(parser.dropped() > 0);
   Status out[4];
   TEST_ASSERT_EQUAL_UINT(0, parser.drain(out, 4));
+  TEST_ASSERT_EQUAL_UINT(0, parser.pending());
+}
+
+void test_status_parser_partial_drain_preserves_returned_data(void) {
+  uint8_t stream[sizeof(kStatusA) + sizeof(kStatusB)];
+  memcpy(stream, kStatusA, sizeof(kStatusA));
+  memcpy(stream + sizeof(kStatusA), kStatusB, sizeof(kStatusB));
+
+  StatusParser parser;
+  parser.feed(stream, sizeof(stream));
+
+  Status first[1];
+  TEST_ASSERT_EQUAL_UINT(1, parser.drain(first, 1));
+  TEST_ASSERT_EQUAL_UINT8(0x05, first[0].id);
+  TEST_ASSERT_EQUAL_UINT8(1, first[0].data_length);
+  // Returned data pointer must stay intact even when a second packet remains pending.
+  TEST_ASSERT_EQUAL_UINT8(0x5A, first[0].data[0]);
+  TEST_ASSERT_EQUAL_UINT(sizeof(kStatusB), parser.pending());
+
+  Status second[1];
+  TEST_ASSERT_EQUAL_UINT(1, parser.drain(second, 1));
+  TEST_ASSERT_EQUAL_UINT8(0x06, second[0].id);
   TEST_ASSERT_EQUAL_UINT(0, parser.pending());
 }
 
@@ -316,6 +340,13 @@ void test_build_rejects_bad_id_and_small_buffer(void) {
   TEST_ASSERT_EQUAL_UINT(0, bus::BuildWrite(buf, sizeof(buf), 0x05, 42, nullptr,
                                             2, feetech::kEndianness));
   TEST_ASSERT_EQUAL_UINT(0, bus::BuildSyncWrite(buf, sizeof(buf), 42, ids, values, 0));
+
+  const uint8_t bad_ids_zero[2] = {0x05, 0x00};
+  const uint8_t bad_ids_bcast[2] = {0x05, 0xFE};
+  const uint16_t values2[2] = {0x0100, 0x0200};
+  TEST_ASSERT_EQUAL_UINT(0, bus::BuildSyncWrite(buf, sizeof(buf), 42, bad_ids_zero, values2, 2));
+  TEST_ASSERT_EQUAL_UINT(0, bus::BuildSyncWrite(buf, sizeof(buf), 42, bad_ids_bcast, values2, 2));
+  TEST_ASSERT_EQUAL_UINT(0, bus::BuildSyncWrite(buf, sizeof(buf), 42, ids, values, SIZE_MAX));
 }
 
 void test_split_join_word_roundtrip(void) {
@@ -346,6 +377,8 @@ void test_degrees_steps_roundtrip(void) {
   TEST_ASSERT_EQUAL_UINT16(0, feetech::DegreesToSteps(-10.0f));
   TEST_ASSERT_EQUAL_UINT16(feetech::reg::kStepsPerRev - 1,
                            feetech::DegreesToSteps(1000.0f));
+  TEST_ASSERT_EQUAL_UINT16(0, feetech::DegreesToSteps(NAN));
+  TEST_ASSERT_EQUAL_UINT16(0, feetech::DegreesToSteps(INFINITY));
 }
 
 int main(void) {
@@ -373,6 +406,7 @@ int main(void) {
   RUN_TEST(test_status_parser_data_points_into_internal_buffer);
   RUN_TEST(test_status_parser_clear_keeps_dropped);
   RUN_TEST(test_status_parser_feed_overflow_drops_from_front);
+  RUN_TEST(test_status_parser_partial_drain_preserves_returned_data);
 
   RUN_TEST(test_build_rejects_bad_id_and_small_buffer);
   RUN_TEST(test_split_join_word_roundtrip);

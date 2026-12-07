@@ -2,6 +2,7 @@
 #ifndef UMEONIGIRI_WEBNAV_ARM_WORKER_HPP_
 #define UMEONIGIRI_WEBNAV_ARM_WORKER_HPP_
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -45,7 +46,7 @@ class ArmWorker : public ArmSink {
   bool owns_executor_ = true;
   rclcpp::executors::SingleThreadedExecutor executor_;
   std::thread thread_;
-  bool started_ = false;
+  std::atomic<bool> started_{false};
 
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr state_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr target_sub_;

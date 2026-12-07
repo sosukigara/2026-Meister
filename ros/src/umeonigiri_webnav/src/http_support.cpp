@@ -124,7 +124,8 @@ StaticFiles::StaticFiles(std::filesystem::path webui_dir) {
 
 void StaticFiles::Serve(httplib::Response& res, const std::string& request_path,
                         const std::optional<std::string>& if_none_match) {
-  if (request_path.size() < 2 || request_path.front() != '/') {
+  if (request_path.size() < 2 || request_path.front() != '/' ||
+      request_path.find('\0') != std::string::npos) {
     res.status = 404;
     return;
   }
@@ -157,13 +158,16 @@ void StaticFiles::Serve(httplib::Response& res, const std::string& request_path,
 std::optional<StaticFiles::Entry> StaticFiles::Load(const std::filesystem::path& target,
                                                     const std::string& key) {
   std::error_code error;
+  if (!std::filesystem::is_regular_file(target, error) || error) {
+    return std::nullopt;
+  }
   const std::filesystem::file_time_type mtime =
       std::filesystem::last_write_time(target, error);
   if (error) {
     return std::nullopt;
   }
   const std::uintmax_t size = std::filesystem::file_size(target, error);
-  if (error) {
+  if (error || size > 16ULL * 1024ULL * 1024ULL) {
     return std::nullopt;
   }
   {

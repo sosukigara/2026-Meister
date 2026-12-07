@@ -34,7 +34,9 @@ class MainActivity : AppCompatActivity() {
     // Null until init finishes; analyze drops frames while preview stays live.
     @Volatile private var detector: HandLandmarkerDetector? = null
     @Volatile private var fake: FakeSkeleton? = null
-    private var detectorStatus = "loading..."
+    @Volatile private var destroyed = false
+    @Volatile private var detectorStatus = "loading..."
+    private var lastTimestampMs = -1L
     private var lensFacing = CameraSelector.LENS_FACING_BACK
     private val counter = FpsCounter()
     private val cpu = CpuMonitor()
@@ -47,7 +49,11 @@ class MainActivity : AppCompatActivity() {
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) startCamera()
+            if (granted) {
+                startCamera()
+            } else {
+                binding.hudDet.text = "camera permission denied"
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,12 +74,19 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(bar: SeekBar?) = Unit
         })
         binding.switchCameraButton.setOnClickListener {
+            if (checkSelfPermission(Manifest.permission.CAMERA) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                permissionLauncher.launch(Manifest.permission.CAMERA)
+                return@setOnClickListener
+            }
+            val prevLens = lensFacing
             lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
                 CameraSelector.LENS_FACING_FRONT
             } else {
                 CameraSelector.LENS_FACING_BACK
             }
-            startCamera()
+            startCamera(fallbackLens = prevLens)
         }
 
         if (checkSelfPermission(Manifest.permission.CAMERA) ==
@@ -88,6 +101,10 @@ class MainActivity : AppCompatActivity() {
     private fun initDetector() {
         try {
             val d = HandLandmarkerDetector(this)
+            if (destroyed) {
+                d.close()
+                return
+            }
             detector = d
             detectorStatus = d.label()
         } catch (e: Exception) {
@@ -95,49 +112,75 @@ class MainActivity : AppCompatActivity() {
             fake = FakeSkeleton()
         }
         Log.i(LOG_TAG, "detector ready: $detectorStatus")
-        runOnUiThread { binding.hudDet.text = detectorStatus }
+        runOnUiThread {
+            if (!isDestroyed && !isFinishing) {
+                binding.hudDet.text = detectorStatus
+            }
+        }
     }
 
-    private fun startCamera() {
+    private fun startCamera(fallbackLens: Int? = null) {
+        if (checkSelfPermission(Manifest.permission.CAMERA) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
-            val provider = providerFuture.get()
-            val preview = Preview.Builder().build().also {
-                it.setSurfaceProvider(binding.previewView.surfaceProvider)
+            if (isDestroyed || isFinishing) return@addListener
+            try {
+                val provider = providerFuture.get()
+                val preview = Preview.Builder().build().also {
+                    it.setSurfaceProvider(binding.previewView.surfaceProvider)
+                }
+                val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
+                val analysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(
+                        ResolutionSelector.Builder().setResolutionStrategy(
+                            ResolutionStrategy(
+                                Size(ANALYSIS_WIDTH, ANALYSIS_HEIGHT),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                            ),
+                        ).build(),
+                    )
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                    .also { it.setAnalyzer(analysisExecutor, ::analyze) }
+                provider.unbindAll()
+                binding.overlay.setMirror(lensFacing == CameraSelector.LENS_FACING_FRONT)
+                provider.bindToLifecycle(this, selector, preview, analysis)
+            } catch (e: Exception) {
+                Log.e(LOG_TAG, "startCamera failed for lens=$lensFacing", e)
+                if (fallbackLens != null && fallbackLens != lensFacing) {
+                    lensFacing = fallbackLens
+                    startCamera(fallbackLens = null)
+                } else {
+                    binding.hudDet.text = "camera error: ${e.message}"
+                }
             }
-            val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
-            val analysis = ImageAnalysis.Builder()
-                .setResolutionSelector(
-                    ResolutionSelector.Builder().setResolutionStrategy(
-                        ResolutionStrategy(
-                            Size(ANALYSIS_WIDTH, ANALYSIS_HEIGHT),
-                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
-                        ),
-                    ).build(),
-                )
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .build()
-                .also { it.setAnalyzer(analysisExecutor, ::analyze) }
-            provider.unbindAll()
-            binding.overlay.setMirror(lensFacing == CameraSelector.LENS_FACING_FRONT)
-            provider.bindToLifecycle(this, selector, preview, analysis)
         }, ContextCompat.getMainExecutor(this))
     }
 
     private fun analyze(image: ImageProxy) {
         val t0 = System.nanoTime()
         try {
+            val activeDetector = detector
+            val activeFake = fake
+            if (activeDetector == null && activeFake == null) return
             // MediaImageBuilder requires RGBA_8888, so YUV cannot be passed directly.
             val tJpeg0 = System.nanoTime()
             val bitmap = image.toRgbBitmap()
             val tJpeg = (System.nanoTime() - tJpeg0) / 1_000_000
             try {
-                val results: List<HandResult> = detector?.detectHands(
+                val rawTsMs = image.imageInfo.timestamp / 1_000_000
+                val tsMs = maxOf(rawTsMs, lastTimestampMs + 1L)
+                lastTimestampMs = tsMs
+                val results: List<HandResult> = activeDetector?.detectHands(
                     bitmap,
                     threshold,
-                    image.imageInfo.timestamp / 1_000_000,
+                    tsMs,
                 )
-                    ?: fake?.detectHands(bitmap.width, bitmap.height, threshold)
+                    ?: activeFake?.detectHands(bitmap.width, bitmap.height, threshold)
                     ?: return
                 val ms = (System.nanoTime() - t0) / 1_000_000
                 val tInfer = ms - tJpeg
@@ -163,8 +206,11 @@ class MainActivity : AppCompatActivity() {
                             " hands=${results.size}$topStr thr=$threshold",
                     )
                 }
+                val bmpW = bitmap.width
+                val bmpH = bitmap.height
                 runOnUiThread {
-                    binding.overlay.setHands(results, bitmap.width, bitmap.height)
+                    if (isDestroyed || isFinishing) return@runOnUiThread
+                    binding.overlay.setHands(results, bmpW, bmpH)
                     binding.hudFps.text = "%.1f fps".format(counter.fps())
                     binding.hudMs.text = "%d ms".format(counter.lastInferenceMs())
                     binding.hudCount.text = "%d hands".format(results.size)
@@ -187,14 +233,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         // Wait for in-flight analyze() to finish before closing native landmarker.
         analysisExecutor.shutdown()
-        try {
+        val terminated = try {
             analysisExecutor.awaitTermination(5, TimeUnit.SECONDS)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
+            false
         }
-        detector?.close()
+        if (terminated) {
+            detector?.close()
+            detector = null
+        } else {
+            Log.w(LOG_TAG, "analysisExecutor did not terminate in time; skipping unsafe native close")
+        }
         super.onDestroy()
     }
 }

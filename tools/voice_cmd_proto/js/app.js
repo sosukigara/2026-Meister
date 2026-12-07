@@ -281,6 +281,7 @@ function bindEvents() {
     e.preventDefault();
     endPtt();
   });
+  window.addEventListener('blur', () => endPtt());
 
   el.manualForm.addEventListener('submit', (e) => {
     e.preventDefault();

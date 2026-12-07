@@ -80,20 +80,22 @@ bool WaitProtocolError(SerialIo& link, StreamFrameParser& parser, double deadlin
 
 }  // namespace
 
-std::vector<std::vector<uint8_t>> NeutralCommandFrames() {
+std::vector<std::vector<uint8_t>> NeutralCommandFrames(bool include_arm) {
   std::vector<std::vector<uint8_t>> out;
   uint8_t buf[proto::kMaxFrameSize];
   auto add = [&out, &buf](std::size_t n) { out.emplace_back(buf, buf + n); };
 
   add(EncodeVelocity(buf, sizeof(buf), Uniform<VelocityArray>(0)));
   add(EncodeSteering(buf, sizeof(buf), Uniform<SteeringArray>(0)));
-  add(EncodeArm(buf, sizeof(buf), Uniform<ArmArray>(0)));
+  if (include_arm) {
+    add(EncodeArm(buf, sizeof(buf), Uniform<ArmArray>(0)));
+  }
   add(EncodeGripper(buf, sizeof(buf), proto::kGripperStop));
   return out;
 }
 
 CheckResult RunCommCheck(const std::string& port, int baud, double timeout_s, bool reset,
-                         const SerialOpener& opener) {
+                         const SerialOpener& opener, bool include_arm) {
   CheckResult result;
 
   const std::shared_ptr<SerialIo> link = opener(port, baud);
@@ -126,11 +128,12 @@ CheckResult RunCommCheck(const std::string& port, int baud, double timeout_s, bo
   }
 
   const std::string names =
-      "CMD_MOTOR_VELOCITY, CMD_STEERING_ANGLE, CMD_ARM_ANGLE, CMD_GRIPPER";
+      include_arm ? "CMD_MOTOR_VELOCITY, CMD_STEERING_ANGLE, CMD_ARM_ANGLE, CMD_GRIPPER"
+                  : "CMD_MOTOR_VELOCITY, CMD_STEERING_ANGLE, CMD_GRIPPER";
   // Flush stale 10 Hz FB_STATE before sending neutral commands.
   link->ResetInputBuffer();
   parser.Clear();
-  WriteAll(*link, NeutralCommandFrames());
+  WriteAll(*link, NeutralCommandFrames(include_arm));
   const auto reply = CollectFeedback(*link, parser, NowSeconds() + timeout_s, 1);
   if (reply.empty()) {
     throw CommError(names + " を送ったあとの FB_STATE が返ってきませんでした。");

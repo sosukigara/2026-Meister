@@ -496,6 +496,114 @@ void test_ovp_regen_foldback_curve() {
   TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, sl_ctrl::computeOvpRegenScale(14.5f));
 }
 
+void test_clamp_and_state_machine_reject_nan_inf() {
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, sl_ctrl::clampValue(NAN, -75.0f, 75.0f));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, sl_ctrl::clampValue(INFINITY, -75.0f, 75.0f));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, sl_ctrl::clampValue(-INFINITY, -75.0f, 75.0f));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, sl_ctrl::clampValue(NAN, 1.0f, 5.0f));
+
+  DriveStateMachine sm;
+  StateInput in;
+  in.use_observer = false;
+  in.cmd_motor_rad_s = NAN;
+  in.now_ms = 0;
+  StateOutput out = sm.step(in);
+  TEST_ASSERT_EQUAL(DriveState::IDLE, out.state);
+  TEST_ASSERT_FALSE(out.motor_enabled);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, out.motor_target_rad_s);
+
+  in.cmd_motor_rad_s = INFINITY;
+  in.now_ms = 20;
+  out = sm.step(in);
+  TEST_ASSERT_EQUAL(DriveState::IDLE, out.state);
+  TEST_ASSERT_FALSE(out.motor_enabled);
+}
+
+void test_effective_current_limit_low_request_and_nan_vin() {
+  // Requested limit below 0.25 A must never be boosted above requested_limit_a.
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.10f,
+                           sl_ctrl::computeEffectiveCurrentLimit(0.10f, 1.2f, 12.0f, 2.5f));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f,
+                           sl_ctrl::computeEffectiveCurrentLimit(0.0f, 1.2f, 12.0f, 2.5f));
+  // NaN VIN must conservatively apply full sag foldback rather than 1.0x.
+  const float nan_vin = sl_ctrl::computeEffectiveCurrentLimit(2.0f, 1.2f, NAN, 2.5f);
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 2.0f * sl_cfg::kVinFoldbackMinScale, nan_vin);
+}
+
+void test_plan_a_reverse_handoff_to_closed_loop() {
+  DriveStateMachine sm;
+  StateInput in;
+  in.use_observer = true;
+  in.cmd_motor_rad_s = -30.0f;
+  in.observer_rad_s = -(sl_cfg::kHandoffObsStableRadS + 6.0f);
+  in.phase_err_rad = 2.10f;  // ~120 deg (inside reverse sync band +70..+165 deg)
+  in.phase_valid = true;
+
+  StateOutput out = driveToClosedLoop(sm, in);
+  TEST_ASSERT_EQUAL(DriveState::CLOSEDLOOP_OBSERVER, out.state);
+  TEST_ASSERT_TRUE(out.closed_loop);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, -30.0f, out.motor_target_rad_s);
+}
+
+void test_resync_count_resets_after_clean_run() {
+  DriveStateMachine sm;
+  StateInput in;
+  in.use_observer = false;
+  in.outer_loop_enabled = true;
+  in.as5600_ok = true;
+  in.cmd_motor_rad_s = 20.0f;  // 1.0 rad/s wheel
+  in.wheel_meas_rad_s = 0.0f;  // Stalled
+
+  in.now_ms = 0;
+  sm.step(in);
+  in.now_ms += 20;
+  sm.step(in);
+  in.now_ms += sl_cfg::kStallDetectMs;
+  StateOutput out = sm.step(in);
+  TEST_ASSERT_TRUE(out.resync_triggered);
+  TEST_ASSERT_EQUAL_UINT8(1, out.resync_count);
+
+  // Resume clean tracking for > kResyncClearCleanMs (10 s) -> resync_count resets to 0.
+  in.wheel_meas_rad_s = 1.0f;
+  in.now_ms += 20;
+  sm.step(in);
+  in.now_ms += sl_cfg::kResyncClearCleanMs;
+  out = sm.step(in);
+  TEST_ASSERT_EQUAL_UINT8(0, out.resync_count);
+  TEST_ASSERT_EQUAL(DriveState::OPENLOOP_GUIDED, out.state);
+}
+
+void test_active_power_damper_reverse_sign_convention() {
+  sl_ctrl::ActivePowerDamper damper(0.35f, 3.0f, 8.0f);
+  for (int i = 0; i < 200; ++i) {
+    damper.update(3.0f, 0.0f, 1.2f, 0.0f, 0.1f, 0.005f);
+  }
+  const float surge_delta = damper.update(4.5f, 0.0f, 1.8f, 0.0f, 0.1f, 0.005f);
+  TEST_ASSERT_TRUE(surge_delta < -0.5f);
+  // In reverse (move_target < 0), applying dir * surge_delta must reduce speed magnitude toward 0.
+  const float move_target = -30.0f;
+  const float dir = (move_target >= 0.0f) ? 1.0f : -1.0f;
+  const float damped = move_target + dir * surge_delta;
+  TEST_ASSERT_TRUE(std::fabs(damped) < std::fabs(move_target));
+}
+
+void test_active_flux_ortega_stable_at_high_gain_and_large_dt() {
+  sl_ctrl::ObserverParams p;
+  p.ortega_gain_rad_s = sl_cfg::kOrtegaGainMaxRadS;  // 5000 rad/s upper bound
+  p.flux_linkage_wb = sl_ctrl::ActiveFluxOrtegaCore::fluxLinkageFromKv(90.0f, 20);
+  sl_ctrl::ActiveFluxOrtegaCore obs(p);
+  obs.reset(0.0f, 0.0f);
+
+  // Inject large dt spikes (20 ms) and high gain: must stay finite and bounded without oscillation.
+  for (int k = 0; k < 100; ++k) {
+    obs.step(0.5f, 0.2f, 1.0f, -0.5f, 0.02f, 200.0f, true);
+    TEST_ASSERT_TRUE(std::isfinite(obs.electricalAngleRad()));
+    TEST_ASSERT_TRUE(std::isfinite(obs.omegaElecRadS()));
+    TEST_ASSERT_TRUE(std::isfinite(obs.fluxNormWb()));
+    TEST_ASSERT_TRUE(obs.fluxNormWb() < p.flux_linkage_wb * 4.0f);
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_plan_a_startup_handoff_to_closed_loop);
@@ -516,5 +624,11 @@ int main() {
   RUN_TEST(test_adaptive_if_current_preempts_on_high_power);
   RUN_TEST(test_pulse_ipd_recovers_salient_angle_and_polarity);
   RUN_TEST(test_ovp_regen_foldback_curve);
+  RUN_TEST(test_clamp_and_state_machine_reject_nan_inf);
+  RUN_TEST(test_effective_current_limit_low_request_and_nan_vin);
+  RUN_TEST(test_plan_a_reverse_handoff_to_closed_loop);
+  RUN_TEST(test_resync_count_resets_after_clean_run);
+  RUN_TEST(test_active_power_damper_reverse_sign_convention);
+  RUN_TEST(test_active_flux_ortega_stable_at_high_gain_and_large_dt);
   return UNITY_END();
 }

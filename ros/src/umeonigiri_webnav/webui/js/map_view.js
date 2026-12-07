@@ -32,6 +32,7 @@ export function createMapView({
   onZoom,
   onFollowChange,
   onDisplayPose,
+  isArrowKeyBlocked,
 }) {
   const ctx = canvas.getContext('2d');
   const rootStyle = getComputedStyle(document.documentElement);
@@ -171,7 +172,8 @@ export function createMapView({
     if (alpha > 0) {
       displayRobot.x += dx * alpha;
       displayRobot.y += dy * alpha;
-      displayRobot.yaw += dyaw * alpha;
+      const nextYaw = displayRobot.yaw + dyaw * alpha;
+      displayRobot.yaw = Math.atan2(Math.sin(nextYaw), Math.cos(nextYaw));
     }
     onDisplayPose?.(displayRobot);
     return true;
@@ -720,8 +722,18 @@ export function createMapView({
     requestDraw();
   }
 
+  function cancelDrag(event) {
+    if (!drag) return;
+    drag = null;
+    canvas.classList.remove('is-panning');
+    if (canvas.hasPointerCapture?.(event.pointerId)) {
+      canvas.releasePointerCapture(event.pointerId);
+    }
+    requestDraw();
+  }
+
   canvas.addEventListener('pointerup', endDrag);
-  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('pointercancel', cancelDrag);
   canvas.addEventListener('pointerleave', () => {
     if (!drag) {
       if (hovered !== null) {
@@ -747,6 +759,7 @@ export function createMapView({
   );
 
   canvas.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || isArrowKeyBlocked?.()) return;
     const step = KEY_PAN_STEP;
     let dx = 0;
     let dy = 0;
@@ -805,7 +818,7 @@ export function createMapView({
       }
       const dxPx = (next.origin.x - prev.origin.x) / next.resolution;
       const dyPx =
-        (next.height - prev.height) - (next.origin.y - prev.origin.y) / next.resolution;
+        (next.height - prev.height) + (next.origin.y - prev.origin.y) / next.resolution;
       view.x += dxPx * view.scale;
       view.y -= dyPx * view.scale;
       if (followRobot && robot) centerOnRobot();

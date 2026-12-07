@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
+#include <numeric>
 #include <stdexcept>
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
@@ -39,23 +41,26 @@ std::vector<std::string> HandCandidatePaths() {
 }  // namespace
 
 TensorLayout ProbeLayout(const std::vector<int64_t>& shape, int* input_size) {
+  if (input_size == nullptr) {
+    throw std::invalid_argument("input_size が null です");
+  }
   const auto static_dims = [&shape](size_t i) { return shape[i] > 0; };
-  if (shape.size() != 4 || !static_dims(0) || !static_dims(1) || !static_dims(2) ||
+  if (shape.size() != 4 || shape[0] != 1 || !static_dims(1) || !static_dims(2) ||
       !static_dims(3)) {
     throw std::runtime_error(
-        "未対応の入力形状。静的 4 次元でチャンネル次元が 3 のモデル"
+        "未対応の入力形状。静的 4 次元 (batch=1) でチャンネル次元が 3 の正方形モデル"
         "（NHWC (1,S,S,3) / NCHW (1,3,S,S)）のみ受け付けます。");
   }
-  if (shape[3] == 3) {
+  if (shape[3] == 3 && shape[1] == shape[2]) {
     *input_size = static_cast<int>(shape[1]);
     return TensorLayout::kNhwc;
   }
-  if (shape[1] == 3) {
+  if (shape[1] == 3 && shape[2] == shape[3]) {
     *input_size = static_cast<int>(shape[2]);
     return TensorLayout::kNchw;
   }
   throw std::runtime_error(
-      "未対応の入力形状。チャンネル次元が 3 でなければ受け付けません。");
+      "未対応の入力形状。正方形かつチャンネル次元が 3 でなければ受け付けません。");
 }
 
 std::optional<HandLandmarks> DecodeHandLandmarks(const std::vector<float>& output,
@@ -65,6 +70,15 @@ std::optional<HandLandmarks> DecodeHandLandmarks(const std::vector<float>& outpu
                                                  int image_width,
                                                  int image_height,
                                                  float score_threshold) {
+  if (num_landmarks <= 0) {
+    throw std::invalid_argument("num_landmarks は正である必要があります");
+  }
+  if (input_size <= 0) {
+    throw std::invalid_argument("input_size は正である必要があります");
+  }
+  if (image_width <= 0 || image_height <= 0) {
+    throw std::invalid_argument("画像サイズが 0 以下です");
+  }
   const size_t expected =
       static_cast<size_t>(num_landmarks) * 3;
   if (output.size() != expected) {
@@ -77,13 +91,17 @@ std::optional<HandLandmarks> DecodeHandLandmarks(const std::vector<float>& outpu
   // Use min landmark score as overall confidence so a single failed keypoint is not masked.
   float confidence = 1.0f;
   for (int k = 0; k < num_landmarks; ++k) {
-    confidence = std::min(confidence, output[static_cast<size_t>(k) * 3 + 2]);
+    const float s = output[static_cast<size_t>(k) * 3 + 2];
+    if (!std::isfinite(s)) {
+      return std::nullopt;
+    }
+    confidence = std::min(confidence, s);
   }
-  if (confidence < score_threshold) {
+  if (!std::isfinite(score_threshold) || confidence < score_threshold) {
     return std::nullopt;
   }
-  if (!(ratio > 0.0)) {
-    throw std::invalid_argument("letterbox の縮尺が 0 以下です");
+  if (!(ratio > 0.0) || !std::isfinite(ratio)) {
+    throw std::invalid_argument("letterbox の縮尺が 0 以下または非有限です");
   }
 
   HandLandmarks out;
@@ -94,8 +112,16 @@ std::optional<HandLandmarks> DecodeHandLandmarks(const std::vector<float>& outpu
   const double max_h = static_cast<double>(image_height);
   for (int k = 0; k < num_landmarks; ++k) {
     const size_t base = static_cast<size_t>(k) * 3;
-    const double x = (output[base + 0] * input_size - pad_w) * inv_ratio;
-    const double y = (output[base + 1] * input_size - pad_h) * inv_ratio;
+    const double raw_x = output[base + 0];
+    const double raw_y = output[base + 1];
+    if (!std::isfinite(raw_x) || !std::isfinite(raw_y)) {
+      return std::nullopt;
+    }
+    const double x = (raw_x * input_size - pad_w) * inv_ratio;
+    const double y = (raw_y * input_size - pad_h) * inv_ratio;
+    if (!std::isfinite(x) || !std::isfinite(y)) {
+      return std::nullopt;
+    }
     out.landmarks.emplace_back(
         static_cast<float>(std::clamp(x, 0.0, max_w)),
         static_cast<float>(std::clamp(y, 0.0, max_h)));
@@ -124,14 +150,24 @@ HandLandmarkDetector::HandLandmarkDetector(const std::string& model_path,
         "このノードには別のモデルが必要です。");
   }
 
+  if (num_landmarks_ <= 0) {
+    throw std::invalid_argument("num_landmarks は正である必要があります");
+  }
   session_ = std::make_shared<OnnxSession>(model_path_, intra_op_threads);
   layout_ = ProbeLayout(session_->input_shape(), &input_size_);
+  const auto& out_shape = session_->output_shape();
+  const int64_t out_elems = std::accumulate(
+      out_shape.begin(), out_shape.end(), int64_t{1}, std::multiplies<int64_t>());
+  if (out_elems != static_cast<int64_t>(num_landmarks_) * 3) {
+    throw std::runtime_error(
+        "手 keypoint モデルの出力要素数が num_landmarks * 3 と一致しません");
+  }
 }
 
 std::optional<HandLandmarks> HandLandmarkDetector::Detect(
     const cv::Mat& image_bgr) const {
-  if (image_bgr.empty() || image_bgr.dims != 2 || image_bgr.channels() != 3) {
-    throw std::invalid_argument("入力画像は (H, W, 3) の BGR 画像が必要です");
+  if (image_bgr.empty() || image_bgr.dims != 2 || image_bgr.type() != CV_8UC3) {
+    throw std::invalid_argument("入力画像は (H, W, 3) の CV_8UC3 BGR 画像が必要です");
   }
 
   thread_local cv::Mat letterbox_canvas;

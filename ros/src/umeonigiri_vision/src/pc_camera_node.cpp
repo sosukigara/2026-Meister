@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <exception>
 #include <memory>
 #include <string>
 #include <thread>
@@ -26,12 +28,15 @@ class PcCameraNode final : public rclcpp::Node {
   PcCameraNode()
       : rclcpp::Node(kNodeName),
         device_(declare_parameter<std::string>("device", "/dev/video0")),
-        width_(declare_parameter<int>("width", kDefaultWidth)),
-        height_(declare_parameter<int>("height", kDefaultHeight)),
-        fps_(declare_parameter<double>("fps", kDefaultFps)),
+        width_(static_cast<int>(
+            std::max<int64_t>(1, declare_parameter<int>("width", kDefaultWidth)))),
+        height_(static_cast<int>(
+            std::max<int64_t>(1, declare_parameter<int>("height", kDefaultHeight)))),
+        fps_(SanitizeFps(declare_parameter<double>("fps", kDefaultFps))),
         frame_id_(declare_parameter<std::string>("frame_id", "camera_link")),
         pixel_format_(declare_parameter<std::string>("pixel_format", "MJPEG")) {
-    pub_ = create_publisher<sensor_msgs::msg::Image>(kTopic, 10);
+    pub_ = create_publisher<sensor_msgs::msg::Image>(
+        kTopic, rclcpp::QoS(rclcpp::KeepLast(1)));
     // Capture on a dedicated thread; timer + blocking read halves effective rate (e.g. 30fps -> 15Hz).
     capture_thread_ = std::thread([this]() { CaptureLoop(); });
   }
@@ -45,6 +50,10 @@ class PcCameraNode final : public rclcpp::Node {
   }
 
  private:
+  static double SanitizeFps(double v) {
+    return (std::isfinite(v) && v >= 0.0) ? v : kDefaultFps;
+  }
+
   void CloseCapture() {
     if (capture_.isOpened()) {
       capture_.release();
@@ -57,10 +66,15 @@ class PcCameraNode final : public rclcpp::Node {
                          device_.find_first_not_of("0123456789") ==
                              std::string::npos;
     // Open directly into capture_ (avoids cv::VideoCapture move issues on some platforms).
-    if (numeric) {
-      capture_.open(std::stoi(device_), cv::CAP_V4L2);
-    } else {
-      capture_.open(device_, cv::CAP_V4L2);
+    try {
+      if (numeric) {
+        capture_.open(std::stoi(device_), cv::CAP_V4L2);
+      } else {
+        capture_.open(device_, cv::CAP_V4L2);
+      }
+    } catch (const std::exception& e) {
+      RCLCPP_ERROR(get_logger(), "デバイス '%s' を開けません: %s", device_.c_str(), e.what());
+      return false;
     }
     if (!capture_.isOpened()) {
       RCLCPP_ERROR(get_logger(), "open failed (backend=%d)", cv::CAP_V4L2);
@@ -104,22 +118,29 @@ class PcCameraNode final : public rclcpp::Node {
   }
 
   void PublishFrame(const cv::Mat& frame) {
-    sensor_msgs::msg::Image msg = ImageMsgFromBgr(frame);
-    // Reconstruct capture time from V4L2 monotonic buffer timestamp.
-    double age_s = 0.0;
-    const double pos_ms = capture_.get(cv::CAP_PROP_POS_MSEC);
-    if (pos_ms > 0.0) {
-      const double mono_ms = std::chrono::duration<double, std::milli>(
-          std::chrono::steady_clock::now().time_since_epoch()).count();
-      const double candidate = (mono_ms - pos_ms) / 1000.0;
-      // Clamp to [0, 0.5]s to ignore non-monotonic backend timestamps.
-      if (candidate >= 0.0 && candidate <= 0.5) {
-        age_s = candidate;
+    try {
+      sensor_msgs::msg::Image msg = ImageMsgFromBgr(frame);
+      // Reconstruct capture time from V4L2 monotonic buffer timestamp.
+      double age_s = 0.0;
+      const double pos_ms = capture_.get(cv::CAP_PROP_POS_MSEC);
+      if (pos_ms > 0.0) {
+        const double mono_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        const double candidate = (mono_ms - pos_ms) / 1000.0;
+        // Clamp to [0, 0.5]s to ignore non-monotonic backend timestamps.
+        if (candidate >= 0.0 && candidate <= 0.5) {
+          age_s = candidate;
+        }
       }
+      const rclcpp::Time current = now();
+      const rclcpp::Duration age = rclcpp::Duration::from_seconds(age_s);
+      msg.header.stamp =
+          (current.nanoseconds() > age.nanoseconds()) ? (current - age) : current;
+      msg.header.frame_id = frame_id_;
+      pub_->publish(msg);
+    } catch (const std::exception& e) {
+      RCLCPP_ERROR(get_logger(), "フレーム配信に失敗しました: %s", e.what());
     }
-    msg.header.stamp = now() - rclcpp::Duration::from_seconds(age_s);
-    msg.header.frame_id = frame_id_;
-    pub_->publish(msg);
   }
 
   std::string device_;

@@ -40,7 +40,9 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
       const tail = this.outBuffer.slice(0, this.outIndex);
       this.outIndex = 0;
       this.sumSq = 0;
-      this.port.postMessage({ type: 'chunk', samples: tail, rms: 0 }, [tail.buffer]);
+      this.port.postMessage({ type: 'chunk', samples: tail, rms: 0, flushed: true }, [tail.buffer]);
+    } else {
+      this.port.postMessage({ type: 'chunk', samples: new Float32Array(0), rms: 0, flushed: true });
     }
   }
 

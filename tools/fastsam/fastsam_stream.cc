@@ -2,6 +2,7 @@
 // Usage: fastsam_stream <model.rknn> [/dev/video0] [topic]
 #include <sys/time.h>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -55,6 +56,10 @@ class FastSamNode : public rclcpp::Node {
     cap_.set(cv::CAP_PROP_FRAME_HEIGHT, kCaptureHeight);
     cap_.set(cv::CAP_PROP_BUFFERSIZE, 1);
     if (!cap_.isOpened()) {
+      if (ctx_ != 0) {
+        rknn_destroy(ctx_);
+        ctx_ = 0;
+      }
       throw std::runtime_error("カメラを開けません: " + device_);
     }
     input_.index = 0;
@@ -69,21 +74,35 @@ class FastSamNode : public rclcpp::Node {
 
   ~FastSamNode() override {
     // Output buffers are released per frame; do not double-free here.
-    rknn_destroy(ctx_);
+    if (ctx_ != 0) {
+      rknn_destroy(ctx_);
+      ctx_ = 0;
+    }
     cap_.release();
   }
 
   void Spin() {
     // Decouple capture/publish (25 fps) from inference (~180 ms / 5.5 fps) so display stays live.
     std::thread infer([this] { InferLoop(); });
-    CaptureAndPublish();
-    stop_ = true;
-    cond_.notify_all();
-    if (infer.joinable()) infer.join();
+    auto stop_infer = [&]() {
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stop_.store(true);
+      }
+      cond_.notify_all();
+      if (infer.joinable()) infer.join();
+    };
+    try {
+      CaptureAndPublish();
+    } catch (...) {
+      stop_infer();
+      throw;
+    }
+    stop_infer();
   }
 
   void CaptureAndPublish() {
-    while (rclcpp::ok() && !stop_) {
+    while (rclcpp::ok() && !stop_.load()) {
       cv::Mat frame;
       if (!cap_.read(frame) || frame.empty()) {
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "フレーム取得に失敗");
@@ -91,6 +110,9 @@ class FastSamNode : public rclcpp::Node {
       }
       {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (has_frame_) {
+          ++dropped_;
+        }
         latest_ = frame;
         latest_at_ms_ = NowMs();
         has_frame_ = true;
@@ -99,51 +121,59 @@ class FastSamNode : public rclcpp::Node {
       Publish(Compose(frame));
       ++frame_;
       if (frame_ % 50 == 0) {
+        int infer_count = 0;
+        long dropped = 0;
+        double mask_at_ms = 0.0;
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+          infer_count = infer_count_;
+          dropped = dropped_;
+          mask_at_ms = mask_at_ms_;
+        }
         RCLCPP_INFO(get_logger(),
                     "配信 %d フレーム  推論 %d 回  捨てた %ld  マスク遅延 %.0f ms",
-                    frame_, infer_count_, dropped_, NowMs() - mask_at_ms_);
+                    frame_, infer_count, dropped, NowMs() - mask_at_ms);
       }
     }
   }
 
   void InferLoop() {
-    while (!stop_) {
+    while (!stop_.load()) {
       cv::Mat frame;
       {
         std::unique_lock<std::mutex> lock(mutex_);
-        cond_.wait(lock, [this] { return has_frame_ || stop_; });
-        if (stop_) break;
+        cond_.wait(lock, [this] { return has_frame_ || stop_.load(); });
+        if (stop_.load()) break;
         frame = latest_.clone();
-        if (infer_busy_) {
-          ++dropped_;
-        }
         has_frame_ = false;
-        infer_busy_ = true;
       }
       const double t0 = NowMs();
       cv::Mat mask;
       std::vector<Rect> rects;
-      RunInference(frame, mask, rects);
+      if (!RunInference(frame, mask, rects)) {
+        continue;
+      }
       const double t1 = NowMs();
       {
         std::lock_guard<std::mutex> lock(mutex_);
         mask_overlay_ = mask;
         rects_ = rects;
         mask_at_ms_ = NowMs();
-        infer_busy_ = false;
+        last_infer_ms_ = t1 - t0;
         ++infer_count_;
       }
-      last_infer_ms_ = t1 - t0;
     }
   }
 
   cv::Mat Compose(const cv::Mat& bgr) {
     cv::Mat mask;
     std::vector<Rect> rects;
+    double last_infer_ms = 0.0;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       mask = mask_overlay_;
       rects = rects_;
+      last_infer_ms = last_infer_ms_;
     }
     cv::Mat canvas = bgr.clone();
     if (!mask.empty() && mask.size() == bgr.size()) {
@@ -157,7 +187,7 @@ class FastSamNode : public rclcpp::Node {
       cv::circle(canvas, center, 4, cv::Scalar(0, 255, 255), -1);
     }
     cv::putText(canvas,
-                cv::format("mask %.0fms (%d obj)  display %d", last_infer_ms_,
+                cv::format("mask %.0fms (%d obj)  display %d", last_infer_ms,
                            static_cast<int>(rects.size()), frame_),
                 cv::Point(8, 22), cv::FONT_HERSHEY_SIMPLEX, 0.6,
                 cv::Scalar(255, 255, 255), 2);
@@ -166,23 +196,6 @@ class FastSamNode : public rclcpp::Node {
 
 
  private:
-  void CaptureLoop() {
-    while (!stop_) {
-      cv::Mat frame;
-      if (!cap_.read(frame) || frame.empty()) {
-        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "フレーム取得に失敗");
-        continue;
-      }
-      std::lock_guard<std::mutex> lock(mutex_);
-      if (has_frame_) {
-        ++dropped_;
-      }
-      latest_ = frame;
-      latest_at_ms_ = NowMs();
-      has_frame_ = true;
-      cond_.notify_one();
-    }
-  }
 
   bool LoadModel(const std::string& path) {
     FILE* fp = fopen(path.c_str(), "rb");
@@ -190,9 +203,15 @@ class FastSamNode : public rclcpp::Node {
       RCLCPP_ERROR(get_logger(), "open failed: %s", path.c_str());
       return false;
     }
-    fseek(fp, 0, SEEK_END);
+    if (fseek(fp, 0, SEEK_END) != 0) {
+      fclose(fp);
+      return false;
+    }
     const long size = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
+    if (size <= 0 || fseek(fp, 0, SEEK_SET) != 0) {
+      fclose(fp);
+      return false;
+    }
     std::vector<char> data(static_cast<size_t>(size));
     if (fread(data.data(), 1, data.size(), fp) != data.size()) {
       fclose(fp);
@@ -201,22 +220,30 @@ class FastSamNode : public rclcpp::Node {
     fclose(fp);
 
     if (rknn_init(&ctx_, data.data(), data.size(), 0, nullptr) != 0) {
+      ctx_ = 0;
       return false;
     }
+    auto fail_model = [&]() {
+      if (ctx_ != 0) {
+        rknn_destroy(ctx_);
+        ctx_ = 0;
+      }
+      return false;
+    };
     rknn_input_output_num io_num {};
     if (rknn_query(ctx_, RKNN_QUERY_IN_OUT_NUM, &io_num, sizeof(io_num)) != 0) {
-      return false;
+      return fail_model();
     }
     n_input_ = static_cast<int>(io_num.n_input);
     n_output_ = static_cast<int>(io_num.n_output);
-    if (n_input_ != 1) {
-      return false;
+    if (n_input_ != 1 || n_output_ <= 0) {
+      return fail_model();
     }
 
     rknn_tensor_attr in_attr {};
     in_attr.index = 0;
     if (rknn_query(ctx_, RKNN_QUERY_INPUT_ATTR, &in_attr, sizeof(in_attr)) != 0) {
-      return false;
+      return fail_model();
     }
     if (in_attr.fmt == RKNN_TENSOR_NCHW) {
       input_h_ = static_cast<int>(in_attr.dims[2]);
@@ -225,6 +252,9 @@ class FastSamNode : public rclcpp::Node {
       input_h_ = static_cast<int>(in_attr.dims[1]);
       input_w_ = static_cast<int>(in_attr.dims[2]);
     }
+    if (input_w_ <= 0 || input_h_ <= 0) {
+      return fail_model();
+    }
 
     out_scales_.assign(static_cast<size_t>(n_output_), 0.0f);
     out_zps_.assign(static_cast<size_t>(n_output_), 0);
@@ -232,7 +262,7 @@ class FastSamNode : public rclcpp::Node {
       rknn_tensor_attr attr {};
       attr.index = i;
       if (rknn_query(ctx_, RKNN_QUERY_OUTPUT_ATTR, &attr, sizeof(attr)) != 0) {
-        return false;
+        return fail_model();
       }
       out_scales_[i] = attr.scale;
       out_zps_[i] = attr.zp;
@@ -240,7 +270,7 @@ class FastSamNode : public rclcpp::Node {
     return true;
   }
 
-  void RunInference(const cv::Mat& bgr, cv::Mat& mask_out, std::vector<Rect>& rects_out) {
+  bool RunInference(const cv::Mat& bgr, cv::Mat& mask_out, std::vector<Rect>& rects_out) {
     cv::Mat rgb;
     cv::cvtColor(bgr, rgb, cv::COLOR_BGR2RGB);
     cv::Mat resized;
@@ -249,24 +279,47 @@ class FastSamNode : public rclcpp::Node {
     } else {
       resized = rgb;
     }
+    if (!resized.isContinuous()) {
+      resized = resized.clone();
+    }
     input_.buf = resized.data;
 
-    rknn_inputs_set(ctx_, n_input_, &input_);
-    rknn_run(ctx_, nullptr);
-    rknn_outputs_get(ctx_, n_output_, outputs_.data(), nullptr);
+    int ret = rknn_inputs_set(ctx_, n_input_, &input_);
+    if (ret < 0) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "rknn_inputs_set failed: %d", ret);
+      return false;
+    }
+    ret = rknn_run(ctx_, nullptr);
+    if (ret < 0) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "rknn_run failed: %d", ret);
+      return false;
+    }
+    ret = rknn_outputs_get(ctx_, n_output_, outputs_.data(), nullptr);
+    if (ret < 0) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "rknn_outputs_get failed: %d", ret);
+      return false;
+    }
 
     // postprocess.cc expects raw int8_t* pointers.
     std::vector<int8_t*> blobs(static_cast<size_t>(n_output_));
+    bool valid_outputs = true;
     for (int i = 0; i < n_output_; ++i) {
       blobs[i] = static_cast<int8_t*>(outputs_[i].buf);
+      if (blobs[i] == nullptr) valid_outputs = false;
     }
 
     std::vector<float> flat;
     cv::Mat seg_mask = cv::Mat::zeros(88, 160, CV_8UC3);
-    GetResultRectFastSAM post;
-    post.GetConvDetectionResult(blobs.data(), out_zps_, out_scales_, flat, seg_mask);
+    if (valid_outputs) {
+      GetResultRectFastSAM post;
+      post.GetConvDetectionResult(blobs.data(), out_zps_, out_scales_, flat, seg_mask);
+    }
     for (int i = 0; i < n_output_; ++i) {
       rknn_outputs_release(ctx_, 1, &outputs_[i]);
+    }
+    if (!valid_outputs) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "rknn output buffer is null");
+      return false;
     }
 
     cv::resize(seg_mask, mask_out, cv::Size(bgr.cols, bgr.rows), 0, 0, cv::INTER_LINEAR);
@@ -280,6 +333,7 @@ class FastSamNode : public rclcpp::Node {
       r.ymax = static_cast<int>(flat[i + 5] * bgr.rows + 0.5f);
       rects_out.push_back(r);
     }
+    return true;
   }
 
   void Publish(const cv::Mat& bgr) {
@@ -324,11 +378,10 @@ class FastSamNode : public rclcpp::Node {
   double mask_at_ms_ = 0.0;
   double last_infer_ms_ = 0.0;
   int infer_count_ = 0;
-  bool infer_busy_ = false;
   std::mutex mutex_;
   std::condition_variable cond_;
   bool has_frame_ = false;
-  bool stop_ = false;
+  std::atomic<bool> stop_{false};
   long dropped_ = 0;
 };
 

@@ -170,7 +170,12 @@ public:
         return rclcpp_action::CancelResponse::ACCEPT;
         },
       [this](const std::shared_ptr<GoalHandleArm> gh) {
-        std::thread([this, gh]() {execute_arm_trajectory(gh);}).detach();
+        auto weak_self = this->weak_from_this();
+        std::thread([this, weak_self, gh]() {
+          auto self = weak_self.lock();
+          if (!self) {return;}
+          execute_arm_trajectory(gh);
+        }).detach();
         },
         rcl_action_server_get_default_options(),
         cb_group_);
@@ -185,7 +190,12 @@ public:
         return rclcpp_action::CancelResponse::ACCEPT;
         },
       [this](const std::shared_ptr<GoalHandleGrip> gh) {
-        std::thread([this, gh]() {execute_gripper(gh);}).detach();
+        auto weak_self = this->weak_from_this();
+        std::thread([this, weak_self, gh]() {
+          auto self = weak_self.lock();
+          if (!self) {return;}
+          execute_gripper(gh);
+        }).detach();
         },
         rcl_action_server_get_default_options(),
         cb_group_);
@@ -351,13 +361,22 @@ private:
     bool has_all_vel = true;
 
     for (const auto & pt : traj.points) {
-      times_s.push_back(
-          static_cast<double>(pt.time_from_start.sec) +
-          static_cast<double>(pt.time_from_start.nanosec) * 1e-9);
+      const double t_pt =
+        static_cast<double>(pt.time_from_start.sec) +
+        static_cast<double>(pt.time_from_start.nanosec) * 1e-9;
+      if (!std::isfinite(t_pt) || t_pt < 0.0 ||
+        (!times_s.empty() && t_pt < times_s.back()))
+      {
+        RCLCPP_ERROR(this->get_logger(), "Trajectory has invalid or non-monotonic timestamps.");
+        result->error_code = FollowJointTrajectory::Result::INVALID_GOAL;
+        gh->abort(result);
+        return;
+      }
+      times_s.push_back(t_pt);
       umeonigiri_grasp::Joint4 q{};
       for (size_t j = 0; j < 4; ++j) {
         const size_t idx = static_cast<size_t>(idx_map[j]);
-        if (idx >= pt.positions.size()) {
+        if (idx >= pt.positions.size() || !std::isfinite(pt.positions[idx])) {
           result->error_code = FollowJointTrajectory::Result::INVALID_GOAL;
           gh->abort(result);
           return;
@@ -371,7 +390,7 @@ private:
         bool ok = true;
         for (size_t j = 0; j < 4; ++j) {
           const size_t idx = static_cast<size_t>(idx_map[j]);
-          if (idx >= pt.velocities.size()) {
+          if (idx >= pt.velocities.size() || !std::isfinite(pt.velocities[idx])) {
             ok = false;
             break;
           }
@@ -424,6 +443,15 @@ private:
       std::this_thread::sleep_for(sleep_dur);
     }
 
+    if (!rclcpp::ok()) {
+      return;
+    }
+    if (gh->is_canceling() || traj_gen_.load() != my_gen) {
+      result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
+      gh->canceled(result);
+      return;
+    }
+
     // Flush exact final target immediately so settling never waits on throttle/keepalive.
     {
       std::lock_guard<std::mutex> clk(cmd_pub_mtx_);
@@ -454,6 +482,11 @@ private:
     bool converged = false;
     umeonigiri_grasp::Joint4 last_errs{};
     while (rclcpp::ok() && now_sec() < settle_deadline) {
+      if (gh->is_canceling() || traj_gen_.load() != my_gen) {
+        result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
+        gh->canceled(result);
+        return;
+      }
       umeonigiri_grasp::Joint4 cur_q{};
       double max_vel = 0.0;
       {
@@ -511,7 +544,9 @@ private:
 
   void execute_gripper(const std::shared_ptr<GoalHandleGrip> gh)
   {
-    const double target = std::clamp(gh->get_goal()->command.position, 0.0, 0.04);
+    const uint64_t my_grip_gen = ++grip_gen_;
+    const double raw_pos = gh->get_goal()->command.position;
+    const double target = std::isfinite(raw_pos) ? std::clamp(raw_pos, 0.0, 0.04) : 0.04;
     std::string label;
     {
       std::lock_guard<std::mutex> lk(mtx_);
@@ -527,7 +562,24 @@ private:
 
     const double wait_end = now_sec() + gripper_settle_sec_;
     while (rclcpp::ok() && now_sec() < wait_end) {
+      if (gh->is_canceling() || grip_gen_.load() != my_grip_gen) {
+        auto res = std::make_shared<GripperCommand::Result>();
+        res->position = target;
+        res->reached_goal = false;
+        gh->canceled(res);
+        return;
+      }
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    if (!rclcpp::ok()) {
+      return;
+    }
+    if (gh->is_canceling() || grip_gen_.load() != my_grip_gen) {
+      auto res = std::make_shared<GripperCommand::Result>();
+      res->position = target;
+      res->reached_goal = false;
+      gh->canceled(res);
+      return;
     }
 
     if (target <= gripper_close_threshold_) {
@@ -645,9 +697,10 @@ private:
   std::mutex mtx_;
   std::mutex cmd_pub_mtx_;
   std::atomic<uint64_t> traj_gen_{0};
+  std::atomic<uint64_t> grip_gen_{0};
 
   double rate_hz_ = 100.0;
-  int js_pub_tick_ = 0;
+  std::atomic<int> js_pub_tick_{0};
   double cmd_rate_hz_ = 50.0;
   double cmd_keepalive_sec_ = 0.5;
   std::array<double, kAllJoints.size()> last_pub_cmd_{};

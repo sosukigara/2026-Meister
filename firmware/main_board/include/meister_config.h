@@ -109,6 +109,12 @@ namespace meister {
 namespace config {
 
 constexpr const char* kProtoPortName = MSTE_PROTO_PORT_NAME;
+constexpr uint32_t kProtoBaudActive = MSTE_UART_BAUD;
+constexpr int8_t kProtoRxPinActive = MSTE_UART_RX_PIN;
+constexpr int8_t kProtoTxPinActive = MSTE_UART_TX_PIN;
+constexpr bool kProtoUseUsb0 = (MSTE_UART_BACKEND_USB0 != 0);
+constexpr uint32_t kFeedbackIntervalMsActive = 1000u / MSTE_FEEDBACK_HZ;
+constexpr uint32_t kCommandTimeoutMs = 500;
 
 constexpr bool kImuEnabled = MSTE_ENABLE_IMU != 0;
 constexpr uint8_t kImuSdaPin = MSTE_IMU_SDA_PIN;
@@ -116,8 +122,8 @@ constexpr uint8_t kImuSclPin = MSTE_IMU_SCL_PIN;
 constexpr uint8_t kImuAddr = MSTE_IMU_ADDR;
 constexpr uint32_t kImuIntervalMs = 1000u / MSTE_IMU_HZ;
 
-constexpr uint8_t kNumArmBus = 2;
-constexpr uint8_t kNumGripper = 2;
+constexpr uint8_t kNumArmBus = kPlannedArmBusCount;
+constexpr uint8_t kNumGripper = kPlannedGripperCount;
 
 // Bus servo IDs: 1..4 = steering, 5..7 = arm (TODO: match hardware IDs).
 constexpr uint8_t kSteeringFirstId = 1;
@@ -170,11 +176,23 @@ constexpr uint8_t ArmId(uint8_t index) {
 #define MSTE_ARM_PIN1 23
 #define MSTE_ARM_PIN2 32
 #endif
+#ifndef MSTE_ARM_PIN3
+#define MSTE_ARM_PIN3 33
+#endif
 
 // GPIO12 is a strapping pin; reassign on production hardware.
 #ifndef MSTE_GRIPPER_PIN
 #define MSTE_GRIPPER_PIN 12
 #endif
+
+constexpr int8_t kSteerPinsActive[kNumSteeringServos] = {
+    MSTE_STEER_PIN0, MSTE_STEER_PIN1, MSTE_STEER_PIN2,
+    MSTE_STEER_PIN3, MSTE_STEER_PIN4, MSTE_STEER_PIN5,
+};
+constexpr int8_t kArmPinsActive[kNumArmServos] = {
+    MSTE_ARM_PIN0, MSTE_ARM_PIN1, MSTE_ARM_PIN2, MSTE_ARM_PIN3,
+};
+constexpr int8_t kGripperPinActive = MSTE_GRIPPER_PIN;
 
 }  // namespace config
 }  // namespace meister

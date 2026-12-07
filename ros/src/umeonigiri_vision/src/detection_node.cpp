@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <exception>
@@ -67,16 +68,27 @@ class DetectionNode final : public rclcpp::Node {
         publish_annotated_(declare_parameter<bool>("publish_annotated", true)) {
     const std::string image_topic =
         declare_parameter<std::string>("image_topic", "image_raw");
-    const double rate = std::max(0.1, declare_parameter<double>("rate", 10.0));
-    const int inference_threads =
-        declare_parameter<int>("inference_threads", 4);
-    const float conf_threshold =
-        static_cast<float>(declare_parameter<double>("conf_threshold", 0.25));
+    const double raw_rate = declare_parameter<double>("rate", 10.0);
+    const double rate = (std::isfinite(raw_rate) && raw_rate > 0.0)
+                            ? std::max(0.1, raw_rate)
+                            : 10.0;
+    const int inference_threads = static_cast<int>(
+        std::max<int64_t>(1, declare_parameter<int>("inference_threads", 4)));
+    const double raw_conf = declare_parameter<double>("conf_threshold", 0.25);
+    const float conf_threshold = static_cast<float>(
+        std::isfinite(raw_conf) ? std::clamp(raw_conf, 0.0, 1.0) : 0.25);
+    const double raw_iou = declare_parameter<double>("iou_threshold", 0.45);
+    const float iou_threshold = static_cast<float>(
+        std::isfinite(raw_iou) ? std::clamp(raw_iou, 0.0, 1.0) : 0.45);
+    const double raw_lock_radius =
+        declare_parameter<double>("target_lock_radius", 120.0);
     TargetSelectorOptions selector_options;
     selector_options.target_class = declare_parameter<int>("target_class", -1);
     selector_options.min_confidence = conf_threshold;
-    selector_options.lock_radius_px =
-        static_cast<float>(declare_parameter<double>("target_lock_radius", 120.0));
+    selector_options.lock_radius_px = static_cast<float>(
+        std::isfinite(raw_lock_radius) ? std::max(0.0, raw_lock_radius) : 120.0);
+    selector_options.lock_grace_frames = static_cast<int>(
+        std::max<int64_t>(1, declare_parameter<int>("lock_grace_frames", 3)));
     selector_options.alpha_pos =
         static_cast<float>(declare_parameter<double>("target_alpha_pos", 0.70));
     selector_options.beta_vel =
@@ -85,8 +97,7 @@ class DetectionNode final : public rclcpp::Node {
 
     detector_ = std::make_unique<YoloDetector>(
         declare_parameter<std::string>("model_path", ""), conf_threshold,
-        static_cast<float>(declare_parameter<double>("iou_threshold", 0.45)),
-        inference_threads);
+        iou_threshold, inference_threads);
 
     RCLCPP_INFO(get_logger(), "モデルを読み込みました: %s",
                 detector_->model_path().c_str());
@@ -158,9 +169,7 @@ class DetectionNode final : public rclcpp::Node {
         break;
       }
       if (std::chrono::steady_clock::now() < next_allowed) {
-        lock.unlock();
-        std::this_thread::sleep_until(next_allowed);
-        lock.lock();
+        frame_cv_.wait_until(lock, next_allowed, [this]() { return !running_; });
         if (!running_ || !has_new_frame_) {
           continue;
         }
@@ -194,11 +203,15 @@ class DetectionNode final : public rclcpp::Node {
 
     // Skip annotation/conversion (921 KB) when no image subscribers exist.
     if (publish_annotated_ && pub_annotated_->get_subscription_count() > 0) {
-      // Use ImageMsgFromBgr instead of cv_bridge::cv2_to_imgmsg (avoids runtime KeyError in some envs).
-      auto annotated_msg = std::make_unique<sensor_msgs::msg::Image>(
-          ImageMsgFromBgr(DrawDetections(bgr, detections)));
-      annotated_msg->header = msg.header;
-      pub_annotated_->publish(std::move(annotated_msg));
+      try {
+        // Use ImageMsgFromBgr instead of cv_bridge::cv2_to_imgmsg (avoids runtime KeyError in some envs).
+        auto annotated_msg = std::make_unique<sensor_msgs::msg::Image>(
+            ImageMsgFromBgr(DrawDetections(bgr, detections)));
+        annotated_msg->header = msg.header;
+        pub_annotated_->publish(std::move(annotated_msg));
+      } catch (const std::exception& e) {
+        RCLCPP_ERROR(get_logger(), "描画画像の生成・配信に失敗しました: %s", e.what());
+      }
     }
 
     RCLCPP_DEBUG(get_logger(), "[%zu] %zu 件検出", process_count_,

@@ -15,21 +15,39 @@ int16_t ToFixed(float value, float scale, bool* clamped) {
   }
   // float has 24-bit mantissa (exact for all int16_t in [-32768, 32767]); avoids soft-FP64 on RV32IMAFC.
   const float scaled = value * scale;
-  if (scaled >= static_cast<float>(INT16_MAX)) {
+  if (!std::isfinite(scaled)) {
+    *clamped = true;
+    return scaled > 0.0f ? INT16_MAX : INT16_MIN;
+  }
+  if (scaled > static_cast<float>(INT16_MAX)) {
     *clamped = true;
     return INT16_MAX;
   }
-  if (scaled <= static_cast<float>(INT16_MIN)) {
+  if (scaled < static_cast<float>(INT16_MIN)) {
     *clamped = true;
     return INT16_MIN;
   }
-  return static_cast<int16_t>(scaled >= 0.0f ? (scaled + 0.5f) : (scaled - 0.5f));
+  const int32_t rounded = static_cast<int32_t>(
+      scaled >= 0.0f ? (scaled + 0.5f) : (scaled - 0.5f));
+  if (rounded > INT16_MAX) {
+    *clamped = true;
+    return INT16_MAX;
+  }
+  if (rounded < INT16_MIN) {
+    *clamped = true;
+    return INT16_MIN;
+  }
+  return static_cast<int16_t>(rounded);
 }
 
 }  // namespace
 
 void ConvertSample(const RawImu& raw, protocol::Sample* out) {
+  if (out == nullptr) {
+    return;
+  }
   out->timestamp_ms = raw.timestamp_ms;
+  out->yaw_centideg = 0;
 
   bool clamped = false;
   for (size_t i = 0; i < 3; ++i) {

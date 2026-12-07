@@ -83,12 +83,16 @@ if [ ! -f "$SCRIPT_DIR/ros/install/setup.bash" ]; then
 fi
 
 ROS_SETUP=""
-for _dir in /opt/ros/*/; do
-    if [ -f "${_dir}setup.bash" ]; then
-        ROS_SETUP="${_dir}setup.bash"
-        break
-    fi
-done
+if [ -f "/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash" ]; then
+    ROS_SETUP="/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash"
+else
+    for _dir in /opt/ros/*/; do
+        if [ -f "${_dir}setup.bash" ]; then
+            ROS_SETUP="${_dir}setup.bash"
+            break
+        fi
+    done
+fi
 if [ -z "$ROS_SETUP" ]; then
     echo "ERROR: ROS 2 setup.bash not found under /opt/ros/" >&2
     exit 1
@@ -132,13 +136,38 @@ stop_pid() {
     local pid="${1:-}"
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
         kill -TERM "$pid" 2>/dev/null || true
+        for _ in $(seq 1 50); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        if kill -0 "$pid" 2>/dev/null; then
+            kill -KILL "$pid" 2>/dev/null || true
+        fi
         wait "$pid" 2>/dev/null || true
     fi
 }
 
 kill_stale_nodes() {
-    # Prevent duplicate action servers (e.g. arm_gazebo_bridge) from surviving Ctrl-C.
-    pkill -TERM -f 'arm_gazebo_bridge|auto_grasp_node|sim_target_detector|arm_serial_bridge' 2>/dev/null || true
+    # Prevent duplicate action servers (e.g. arm_gazebo_bridge) in this ROS_DOMAIN_ID from surviving Ctrl-C.
+    local skip_pids=" $$ "
+    local cur="$$"
+    local ppid
+    while [ "$cur" -gt 1 ] 2>/dev/null; do
+        ppid=$(awk -F')' '{print $NF}' "/proc/$cur/stat" 2>/dev/null | awk '{print $2}')
+        [ -z "${ppid:-}" ] || [ "$ppid" = "$cur" ] && break
+        skip_pids="${skip_pids}${ppid} "
+        cur="$ppid"
+    done
+    local pid
+    for pid in $(pgrep -f 'arm_gazebo_bridge|auto_grasp_node|sim_target_detector|arm_serial_bridge' 2>/dev/null || true); do
+        case "$skip_pids" in
+            *" $pid "*) continue ;;
+        esac
+        [ -r "/proc/$pid/environ" ] || continue
+        if grep -qzxF "ROS_DOMAIN_ID=${ROS_DOMAIN_ID}" "/proc/$pid/environ" 2>/dev/null; then
+            kill -TERM "$pid" 2>/dev/null || true
+        fi
+    done
 }
 
 write_run_meta() {
@@ -146,7 +175,7 @@ write_run_meta() {
     local git_rev git_branch git_dirty
     git_rev=$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || echo "unknown")
     git_branch=$(git -C "$SCRIPT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
-    git_dirty=$(git -C "$SCRIPT_DIR" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
+    git_dirty=$( (git -C "$SCRIPT_DIR" status --porcelain 2>/dev/null || true) | wc -l | tr -d ' ' )
     cat > "$BAG_DIR/run_meta.txt" <<EOF
 started_at: $START_ISO
 ended_at: $(date -Iseconds)

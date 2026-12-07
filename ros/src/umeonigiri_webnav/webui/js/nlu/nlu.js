@@ -490,6 +490,32 @@ function invertCommandForUndo(cmd) {
     return { action: 'sequence', step_count: invSteps.length, steps: invSteps };
   }
   if (cmd.action !== 'move') return null;
+  const dist = Number.isFinite(cmd.linear_x_m) && Math.abs(cmd.linear_x_m) > 1e-4
+    ? cmd.linear_x_m
+    : Number.isFinite(cmd.distance_m) && Math.abs(cmd.distance_m) > 1e-4 && cmd.angular_z_deg
+      ? cmd.distance_m
+      : 0;
+  // Compound single-object moves (diag_* or turn + forward distance) must invert
+  // in reverse order: undo translation first, then undo rotation.
+  if (cmd.angular_z_deg && dist) {
+    const revLinear = {
+      action: 'move',
+      direction: dist > 0 ? 'backward' : 'forward',
+      distance_m: roundMetric(Math.abs(dist)),
+      linear_x_m: roundMetric(-dist),
+      angular_z_deg: 0,
+      ...(cmd.speed ? { speed: cmd.speed } : {}),
+    };
+    const revTurn = {
+      action: 'move',
+      direction: cmd.angular_z_deg > 0 ? 'turn_right' : 'turn_left',
+      angle_deg: roundMetric(Math.abs(cmd.angular_z_deg)),
+      angular_z_deg: roundMetric(-cmd.angular_z_deg),
+      linear_x_m: 0,
+      ...(cmd.speed ? { speed: cmd.speed } : {}),
+    };
+    return { action: 'sequence', step_count: 2, steps: [revLinear, revTurn] };
+  }
   const out = { ...cmd };
   if (out.linear_x_m) out.linear_x_m = roundMetric(-out.linear_x_m);
   if (out.linear_y_m) out.linear_y_m = roundMetric(-out.linear_y_m);
@@ -498,6 +524,8 @@ function invertCommandForUndo(cmd) {
   else if (out.direction === 'backward') out.direction = 'forward';
   else if (out.direction === 'turn_left') out.direction = 'turn_right';
   else if (out.direction === 'turn_right') out.direction = 'turn_left';
+  else if (out.direction === 'spin_left') out.direction = 'spin_right';
+  else if (out.direction === 'spin_right') out.direction = 'spin_left';
   else if (out.direction === 'strafe_left') out.direction = 'strafe_right';
   else if (out.direction === 'strafe_right') out.direction = 'strafe_left';
   return out;
@@ -644,7 +672,6 @@ function buildMoveCommandFromDirection(direction, text) {
         direction,
         angle_deg: 45,
         angular_z_deg: yawDeg,
-        distance_m: boundedDist.value,
         linear_x_m: roundMetric(signedDist),
         distance_inferred: dist.inferred,
         ...(speed ? { speed } : {}),
@@ -932,6 +959,7 @@ function parseCommandUncached(rawText, context) {
   const clauses = splitCompoundClauses(cleaned);
   if (clauses.length > 1) {
     const parsedSteps = [];
+    let allParsed = true;
     for (let i = 0; i < clauses.length; i += 1) {
       const step = parseSingleClause(clauses[i], context);
       if (step && step.negated) {
@@ -954,9 +982,38 @@ function parseCommandUncached(rawText, context) {
           normalized_text: cleaned,
         };
       }
-      if (step && step.command) parsedSteps.push(step);
+      if (step && step.missingWaypoint) {
+        return {
+          schema_version: CONFIG.schemaVersion,
+          intent: 'unknown',
+          command: null,
+          raw_text: rawText,
+          normalized_text: cleaned,
+          confidence: 0,
+          reason: 'missing_waypoint',
+          missing_waypoint: step.missingWaypoint,
+          nlu_tier: 'rule',
+        };
+      }
+      if (step && step.missingHistory) {
+        return {
+          schema_version: CONFIG.schemaVersion,
+          intent: 'unknown',
+          command: null,
+          raw_text: rawText,
+          normalized_text: cleaned,
+          confidence: 0,
+          reason: 'no_previous_command',
+          nlu_tier: 'rule',
+        };
+      }
+      if (step && step.command) {
+        parsedSteps.push(step);
+      } else {
+        allParsed = false;
+      }
     }
-    if (parsedSteps.length >= 2) {
+    if (allParsed && parsedSteps.length >= 2) {
       let minConf = 1;
       let anyFuzzy = false;
       let tier = 'rule';

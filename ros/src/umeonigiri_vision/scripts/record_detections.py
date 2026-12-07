@@ -48,17 +48,24 @@ def main() -> None:
     parser.add_argument("--out", required=True, help="保存先 JSON")
     args = parser.parse_args()
 
+    if args.seconds <= 0.0:
+        parser.error("--seconds must be positive")
+
     rclpy.init()
     node = DetectionRecorder()
-    deadline = time.monotonic() + args.seconds
-    while time.monotonic() < deadline:
-        rclpy.spin_once(node, timeout_sec=0.2)
-    node.destroy_node()
-    rclpy.shutdown()
-
-    with open(args.out, "w") as f:
-        json.dump(node.frames, f)
-    print(f"frames={len(node.frames)} -> {args.out}")
+    try:
+        deadline = time.monotonic() + args.seconds
+        while rclpy.ok() and time.monotonic() < deadline:
+            rclpy.spin_once(node, timeout_sec=0.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+        with open(args.out, "w", encoding="utf-8") as f:
+            json.dump(node.frames, f)
+        print(f"frames={len(node.frames)} -> {args.out}")
 
 
 if __name__ == "__main__":

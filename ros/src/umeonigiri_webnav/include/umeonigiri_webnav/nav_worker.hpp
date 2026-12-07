@@ -50,22 +50,31 @@ class NavWorker : public NavSink {
  private:
   enum class Outcome { kSucceeded, kFailed, kCanceled, kRejected };
 
+  struct TourJob {
+    std::uint64_t id;
+    std::vector<Waypoint> waypoints;
+  };
+
   void Run();
-  void RunTour(const std::vector<Waypoint>& waypoints);
+  void RunTour(const TourJob& job);
+  bool IsTourCanceled(std::uint64_t tour_id) const;
   void WaitUntilNav2Active();
-  Outcome GoToPose(const Waypoint& waypoint);
+  Outcome GoToPose(const Waypoint& waypoint, std::uint64_t tour_id);
   Outcome GoThroughPoses(const std::vector<Waypoint>& waypoints, std::size_t start_idx,
-                         std::size_t end_idx, int& completed);
+                         std::size_t end_idx, int& completed, std::uint64_t tour_id);
   geometry_msgs::msg::PoseStamped ToPoseStamped(const Waypoint& waypoint) const;
   void SetStatus(const nlohmann::json& patch);
   bool WaitFor(std::chrono::milliseconds timeout);
 
   mutable std::mutex lock_;
   std::condition_variable wakeup_;
-  std::deque<std::vector<Waypoint>> queue_;
+  std::deque<TourJob> queue_;
+  std::atomic<bool> started_{false};
   std::atomic<bool> stop_requested_{false};
-  std::atomic<bool> cancel_requested_{false};
+  std::atomic<std::uint64_t> tour_seq_{0};
+  std::atomic<std::uint64_t> canceled_up_to_{0};
   nlohmann::json status_ = nlohmann::json{{"state", "starting"},
+                                          {"tour_id", 0},
                                           {"nav2_ready", false},
                                           {"waypoint_count", 0},
                                           {"current_waypoint", nullptr},

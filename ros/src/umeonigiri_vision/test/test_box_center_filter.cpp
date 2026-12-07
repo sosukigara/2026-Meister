@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "umeonigiri_vision/box_center_filter.hpp"
@@ -54,4 +55,15 @@ TEST(BoxCenterFilter, TracksClassesIndependently) {
   EXPECT_NEAR((other.x0 + other.x1) * 0.5, 60.0, 1e-6);
   const auto first_again = filter.Update(Box(41.0, 30.0, 0));
   EXPECT_LT((first_again.x0 + first_again.x1) * 0.5, 41.0);
+}
+
+TEST(BoxCenterFilter, IgnoresNonFiniteInputWithoutCorruptingState) {
+  BoxCenterFilter filter(0.3, 12.0);
+  filter.Update(Box(40.0, 30.0, 0));
+  SmoothedBox bad = Box(40.0, 30.0, 0);
+  bad.x0 = std::numeric_limits<double>::quiet_NaN();
+  (void)filter.Update(bad);
+  const auto next = filter.Update(Box(42.0, 30.0, 0));
+  EXPECT_TRUE(std::isfinite((next.x0 + next.x1) * 0.5));
+  EXPECT_LT((next.x0 + next.x1) * 0.5, 42.0);
 }

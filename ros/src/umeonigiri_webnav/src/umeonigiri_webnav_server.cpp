@@ -100,8 +100,11 @@ int main(int argc, char** argv) {
                                     *vision_listener, mode_worker, param_worker, &arm_worker,
                                     &rosbag_worker, &command_worker, &teleop_worker);
 
-  // Stop httplib so listen_after_bind() returns on SIGINT.
-  rclcpp::on_shutdown([&server] { server.stop(); });
+  // Wake MJPEG stream handlers before stopping httplib so listen_after_bind() returns on SIGINT.
+  rclcpp::on_shutdown([vision_listener, &server] {
+    vision_listener->Shutdown();
+    server.stop();
+  });
 
   const char* const bind_address = BindAddress();
   const bool bound = umeonigiri_webnav::RetryUntilSucceeds(
@@ -115,14 +118,16 @@ int main(int argc, char** argv) {
               << std::endl
               << "  占有元の確認: ss -ltnp 'sport = :" << kWebUiPort << "'" << std::endl
               << "  残存サーバの停止: pkill -f umeonigiri_webnav_server" << std::endl;
+    teleop_worker.StopDrive();
+    command_worker.Cancel();
+    ros_executor.cancel();
+    ros_thread.join();
     teleop_worker.Stop();
     command_worker.Stop();
     mode_worker.Stop();
     param_worker.Stop();
     arm_worker.Stop();
     nav_worker.Stop();
-    ros_executor.cancel();
-    ros_thread.join();
     rclcpp::shutdown();
     return 1;
   }
@@ -131,7 +136,11 @@ int main(int argc, char** argv) {
 
   server.listen_after_bind();
 
-  // Stop worker threads before rclcpp::shutdown().
+  // Send zero velocity, stop ROS executor callbacks, then stop worker threads before shutdown.
+  teleop_worker.StopDrive();
+  command_worker.Cancel();
+  ros_executor.cancel();
+  ros_thread.join();
   teleop_worker.Stop();
   command_worker.Stop();
   rosbag_worker.Stop();
@@ -139,8 +148,6 @@ int main(int argc, char** argv) {
   param_worker.Stop();
   arm_worker.Stop();
   nav_worker.Stop();
-  ros_executor.cancel();
-  ros_thread.join();
   rclcpp::shutdown();
   return 0;
 }

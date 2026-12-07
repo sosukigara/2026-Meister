@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import yaml
 
 PKG = Path(__file__).resolve().parents[1]
 REPO = PKG.parents[2]
@@ -89,9 +90,14 @@ def test_nav_override_is_scoped_and_does_not_change_default_params():
     assert "nav_overlay" in names
     overlay = PKG / "config" / "stable_drive_nav_overlay.yaml"
     assert overlay.is_file()
-    assert "0.9" in overlay.read_text(encoding="utf-8")
+    overlay_data = yaml.safe_load(overlay.read_text(encoding="utf-8"))
+    overlay_accel = overlay_data["velocity_smoother"]["ros__parameters"]["max_accel"]
+    assert overlay_accel[2] == 2.2
     default = PKG / "config" / "mapping_nav_params.yaml"
-    assert "max_accel: [1.5, 0.0, 3.5]" in default.read_text(encoding="utf-8")
+    default_data = yaml.safe_load(default.read_text(encoding="utf-8"))
+    default_accel = default_data["velocity_smoother"]["ros__parameters"]["max_accel"]
+    assert default_accel == [1.5, 0.0, 3.5]
+    assert overlay_accel[2] < default_accel[2]
     stable = (PKG / "launch" / "stable_drive_vision.launch.py").read_text(encoding="utf-8")
     assert "stable_drive_nav_overlay.yaml" in stable
     assert "nav_overlay" in stable

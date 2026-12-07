@@ -88,8 +88,9 @@ class HandLandmarkerDetector(
         for ((i, landmarks) in result.landmarks().withIndex()) {
             if (landmarks.size < 21) continue
             val score = result.handedness().getOrNull(i)?.firstOrNull()?.score() ?: 0f
-            if (score < threshold) continue
+            if (!score.isFinite() || score < threshold) continue
             val points = landmarks.map { HandPoint(it.x(), it.y()) }
+            if (points.any { !it.x.isFinite() || !it.y.isFinite() }) continue
             var left = Float.MAX_VALUE
             var top = Float.MAX_VALUE
             var right = -Float.MAX_VALUE

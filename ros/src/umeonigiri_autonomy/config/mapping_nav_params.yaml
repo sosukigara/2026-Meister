@@ -106,8 +106,8 @@ controller_server:
       start_rotate_enter_rad: 0.40
       start_rotate_exit_rad: 0.06
       start_rotate_vel: 1.40
-      goal_xy_tolerance: 0.04
-      goal_yaw_tolerance: 0.05
+      goal_xy_tolerance: 0.035
+      goal_yaw_tolerance: 0.045
       transform_tolerance: 0.15
       collision_check_time_s: 0.40
 
@@ -201,7 +201,7 @@ local_costmap:
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 10.0
-        inflation_radius: 0.48
+        inflation_radius: 0.55
       always_send_full_costmap: false
 
 global_costmap:
@@ -237,7 +237,7 @@ global_costmap:
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 10.0
-        inflation_radius: 0.48
+        inflation_radius: 0.55
       always_send_full_costmap: false
 
 map_server:
@@ -261,6 +261,7 @@ lifecycle_manager:
       - "planner_server"
       - "behavior_server"
       - "bt_navigator"
+      - "velocity_smoother"
     bond_timeout: 4.0
     attempt_respawn_reconnection: true
     bond_respawn_max_duration: 10.0

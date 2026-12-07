@@ -53,7 +53,8 @@ class NavModeManager : public rclcpp::Node {
     map_server_target_ = MakeTarget(map_server_node_);
     amcl_target_ = MakeTarget(amcl_node_);
 
-    mode_publisher_ = create_publisher<std_msgs::msg::String>("nav_mode", 10);
+    mode_publisher_ = create_publisher<std_msgs::msg::String>(
+        "nav_mode", rclcpp::QoS(1).transient_local().reliable());
     switch_service_ = create_service<Trigger>(
         "switch_to_localization",
         [this](const std::shared_ptr<Trigger::Request>,
@@ -107,6 +108,7 @@ class NavModeManager : public rclcpp::Node {
     auto request = std::make_shared<GetState::Request>();
     auto future = target.get_state->async_send_request(request);
     if (future.wait_for(kGetStateWait) != std::future_status::ready) {
+      target.get_state->remove_pending_request(future);
       return std::nullopt;
     }
     return future.get()->current_state.id;
@@ -141,6 +143,7 @@ class NavModeManager : public rclcpp::Node {
                      target.change_state->get_service_name(), transition);
         return false;
       }
+      target.change_state->remove_pending_request(future);
       // FastDDS can drop the reply even when the server completed the transition.
       if (const auto state = QueryState(target); state && *state == expected_state) {
         RCLCPP_INFO(get_logger(),
@@ -212,12 +215,19 @@ class NavModeManager : public rclcpp::Node {
       return ApplyTransition(slam_target_, Transition::TRANSITION_DEACTIVATE,
                              State::PRIMARY_STATE_INACTIVE);
     }
-    // Deactivate both map_server and amcl together.
+    // Deactivate both map_server and amcl together; roll back map_server if amcl fails.
     const bool map_ok = ApplyTransition(map_server_target_, Transition::TRANSITION_DEACTIVATE,
                                         State::PRIMARY_STATE_INACTIVE);
+    if (!map_ok) {
+      return false;
+    }
     const bool amcl_ok = ApplyTransition(amcl_target_, Transition::TRANSITION_DEACTIVATE,
                                          State::PRIMARY_STATE_INACTIVE);
-    return map_ok && amcl_ok;
+    if (!amcl_ok) {
+      BringUp(map_server_target_);
+      return false;
+    }
+    return true;
   }
 
   bool ActivateTarget(bool to_localization) {

@@ -25,7 +25,7 @@ struct As5600Status {
 // Intentionally does NOT inherit from SimpleFOC Sensor so it can never be passed to motor.linkSensor().
 class SlBoard {
  public:
-  SlBoard(int i2c_bus, int sda_pin, int scl_pin);
+  SlBoard(int i2c_bus, int sda_pin, int scl_pin, bool poll_vin = true);
 
   void begin();
   void startBackgroundTask(uint32_t period_ms = 10);
@@ -48,7 +48,7 @@ class SlBoard {
   float wheelAngleRad() const { return wheel_angle_rad_.load(std::memory_order_relaxed); }
   float wheelVelocityRadS() const { return wheel_vel_rad_s_.load(std::memory_order_relaxed); }
 
-  float vinVolts() const { return vin_volts_.load(std::memory_order_relaxed); }
+  float vinVolts() const { return shared_vin_volts_.load(std::memory_order_relaxed); }
   bool undervoltageStart() const;
   bool undervoltageRun() const;
   bool overvoltageTrip() const;
@@ -61,6 +61,7 @@ class SlBoard {
   TwoWire i2c_;
   int sda_pin_;
   int scl_pin_;
+  bool poll_vin_ = true;
   SemaphoreHandle_t i2c_mutex_ = nullptr;
   TaskHandle_t bg_task_ = nullptr;
   uint32_t bg_period_ms_ = 10;
@@ -70,7 +71,7 @@ class SlBoard {
   std::atomic<uint16_t> last_raw_{0};
   std::atomic<float> wheel_angle_rad_{0.0f};
   std::atomic<float> wheel_vel_rad_s_{0.0f};
-  std::atomic<float> vin_volts_{12.0f};
+  static std::atomic<float> shared_vin_volts_;
 
   bool has_prev_ = false;
   uint16_t prev_raw_ = 0;

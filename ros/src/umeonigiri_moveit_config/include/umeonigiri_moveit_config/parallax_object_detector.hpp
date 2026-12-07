@@ -191,7 +191,8 @@ inline ParallaxEvidence compute_parallax_evidence(
     const int valid_h = std::max(
         1,
         static_cast<int>(std::floor(
-            static_cast<double>(curr_work.rows) * (1.0 - std::clamp(bottom_exclude_ratio, 0.0, 0.45)))));
+            static_cast<double>(curr_work.rows) * (1.0 - std::clamp(bottom_exclude_ratio, 0.0,
+        0.45)))));
     if (valid_h < valid.rows) {
       valid.rowRange(valid_h, valid.rows).setTo(0);
     }
@@ -224,7 +225,8 @@ inline ParallaxEvidence compute_parallax_evidence(
 
   const int close_sz = (sx < 0.75) ? 5 : 9;
   const cv::Mat k_open = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(3, 3));
-  const cv::Mat k_close = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(close_sz, close_sz));
+  const cv::Mat k_close = cv::getStructuringElement(cv::MORPH_ELLIPSE,
+      cv::Size(close_sz, close_sz));
   cv::morphologyEx(mask, mask, cv::MORPH_OPEN, k_open);
   cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, k_close);
 
@@ -306,9 +308,9 @@ inline std::optional<TriangulatedPoint> triangulate_two_view_3d(
   const Vec3 p1{cam1[0] + t1 * d1[0], cam1[1] + t1 * d1[1], cam1[2] + t1 * d1[2]};
   const Vec3 p2{cam2[0] + t2 * d2[0], cam2[1] + t2 * d2[1], cam2[2] + t2 * d2[2]};
   const double gap = std::sqrt(
-      (p1[0] - p2[0]) * (p1[0] - p2[0]) +
-      (p1[1] - p2[1]) * (p1[1] - p2[1]) +
-      (p1[2] - p2[2]) * (p1[2] - p2[2]));
+    (p1[0] - p2[0]) * (p1[0] - p2[0]) +
+    (p1[1] - p2[1]) * (p1[1] - p2[1]) +
+    (p1[2] - p2[2]) * (p1[2] - p2[2]));
   if (gap > max_ray_gap_m) {
     return std::nullopt;
   }
@@ -339,10 +341,14 @@ inline GraspGeometry extract_class_agnostic_grasp_geometry(
   }
 
   const int pad = 6;
-  const int x0 = std::clamp(static_cast<int>(std::floor(box_cx - 0.5 * box_w)) - pad, 0, bgr.cols - 1);
-  const int y0 = std::clamp(static_cast<int>(std::floor(box_cy - 0.5 * box_h)) - pad, 0, bgr.rows - 1);
-  const int x1 = std::clamp(static_cast<int>(std::ceil(box_cx + 0.5 * box_w)) + pad, x0 + 1, bgr.cols);
-  const int y1 = std::clamp(static_cast<int>(std::ceil(box_cy + 0.5 * box_h)) + pad, y0 + 1, bgr.rows);
+  const int x0 = std::clamp(static_cast<int>(std::floor(box_cx - 0.5 * box_w)) - pad, 0,
+      bgr.cols - 1);
+  const int y0 = std::clamp(static_cast<int>(std::floor(box_cy - 0.5 * box_h)) - pad, 0,
+      bgr.rows - 1);
+  const int x1 = std::clamp(static_cast<int>(std::ceil(box_cx + 0.5 * box_w)) + pad, x0 + 1,
+      bgr.cols);
+  const int y1 = std::clamp(static_cast<int>(std::ceil(box_cy + 0.5 * box_h)) + pad, y0 + 1,
+      bgr.rows);
   const int rw = x1 - x0;
   const int rh = y1 - y0;
   if (rw < 10 || rh < 10) {
@@ -491,7 +497,7 @@ inline bool is_point_near_map_wall(
   for (int gy = std::max(0, cy - r_cells); gy <= std::min(grid.height - 1, cy + r_cells); ++gy) {
     for (int gx = std::max(0, cx - r_cells); gx <= std::min(grid.width - 1, cx + r_cells); ++gx) {
       const int8_t val = grid.data[static_cast<size_t>(gy) * static_cast<size_t>(grid.width) +
-        static_cast<size_t>(gx)];
+          static_cast<size_t>(gx)];
       if (val >= occupied_threshold) {
         const double cell_dx = (static_cast<double>(gx) + 0.5 - gx_f) * grid.resolution;
         const double cell_dy = (static_cast<double>(gy) + 0.5 - gy_f) * grid.resolution;
@@ -526,15 +532,25 @@ public:
       const int valid_h = std::max(
           1,
           static_cast<int>(std::floor(
-              static_cast<double>(bgr.rows) * (1.0 - std::clamp(bottom_exclude_ratio, 0.0, 0.45)))));
+              static_cast<double>(bgr.rows) * (1.0 - std::clamp(bottom_exclude_ratio, 0.0,
+          0.45)))));
       if (valid_h < sample_mask.rows) {
         sample_mask.rowRange(valid_h, sample_mask.rows).setTo(0);
       }
     }
     if (parallax_ev.active && !parallax_ev.valid_region.empty() && !parallax_ev.mask.empty()) {
+      cv::Mat valid_full = parallax_ev.valid_region;
+      cv::Mat mask_full = parallax_ev.mask;
+      if (valid_full.size() != sample_mask.size()) {
+        cv::resize(valid_full, valid_full, sample_mask.size(), 0.0, 0.0, cv::INTER_NEAREST);
+      }
+      if (mask_full.size() != sample_mask.size()) {
+        cv::resize(mask_full, mask_full, sample_mask.size(), 0.0, 0.0, cv::INTER_NEAREST);
+      }
       cv::Mat not_hot;
-      cv::bitwise_not(parallax_ev.mask, not_hot);
-      cv::bitwise_and(parallax_ev.valid_region, not_hot, sample_mask);
+      cv::bitwise_not(mask_full, not_hot);
+      cv::bitwise_and(sample_mask, valid_full, sample_mask);
+      cv::bitwise_and(sample_mask, not_hot, sample_mask);
     }
     if (cv::countNonZero(sample_mask) < 200) {return;}
 

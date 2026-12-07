@@ -1,6 +1,8 @@
 // Host tests using synthetic geometry (x = +/-0.30 m, y = +/-0.25 m; front/rear steerable, mid fixed).
 #include <unity.h>
 
+#include <cmath>
+
 #include "command.h"
 #include "kinematics.h"
 
@@ -36,12 +38,13 @@ RobotGeometry SyntheticGeometry() {
   return geo;
 }
 
-constexpr size_t kRows = 2;
+constexpr size_t kMaxRows = 2;
 
 RockerPosition* MakeTable(const int16_t* front, const int16_t* rear,
-                          const char** names) {
-  static RockerPosition table[kRows];
-  for (size_t i = 0; i < kRows; ++i) {
+                          const char** names, size_t count) {
+  static RockerPosition table[kMaxRows];
+  const size_t n = count <= kMaxRows ? count : kMaxRows;
+  for (size_t i = 0; i < n; ++i) {
     table[i] = RockerPosition{};
     table[i].servo_angle[0] = front[i];
     table[i].servo_angle[1] = rear[i];
@@ -59,13 +62,13 @@ void test_straight_gives_equal_speeds_and_zero_steer() {
   const int16_t front[2] = {0, 0};
   const int16_t rear[2] = {0, 0};
   const char* names[2] = {"straight", "turn"};
-  RockerPosition* table = MakeTable(front, rear, names);
+  RockerPosition* table = MakeTable(front, rear, names, 2);
 
   TwistCommand t;
   t.vx = static_cast<int16_t>(meister::config::kMaxLinearMmPerSec);
   DriveSetpoint out;
   TEST_ASSERT_EQUAL(SolveStatus::kOk,
-                    SolveWithGeometry(t, SyntheticGeometry(), table, kRows, &out, true));
+                    SolveWithGeometry(t, SyntheticGeometry(), table, 2, &out, true));
   TEST_ASSERT_EQUAL_INT8(0, out.rocker_row);
   const int16_t first = out.wheel_velocity[0];
   for (uint8_t i = 0; i < kWheels; ++i) {
@@ -75,16 +78,35 @@ void test_straight_gives_equal_speeds_and_zero_steer() {
   TEST_ASSERT_EQUAL_INT16(1000, first);
 }
 
+void test_reverse_straight_flips_steering_and_negates_speed() {
+  const int16_t front[1] = {0};
+  const int16_t rear[1] = {0};
+  const char* names[1] = {"straight"};
+  RockerPosition* table = MakeTable(front, rear, names, 1);
+
+  TwistCommand t;
+  t.vx = -static_cast<int16_t>(meister::config::kMaxLinearMmPerSec);
+  DriveSetpoint out;
+  TEST_ASSERT_EQUAL(SolveStatus::kOk,
+                    SolveWithGeometry(t, SyntheticGeometry(), table, 1, &out, true));
+  TEST_ASSERT_EQUAL_INT8(0, out.rocker_row);
+  for (uint8_t i = 0; i < kWheels; ++i) {
+    TEST_ASSERT_EQUAL_INT16(-1000, out.wheel_velocity[i]);
+    TEST_ASSERT_EQUAL_INT16(0, out.wheel_steering[i]);
+  }
+}
+
 void test_straight_prefers_first_row() {
   const int16_t front[2] = {0, 0};
   const int16_t rear[2] = {0, 30};
   const char* names[2] = {"straight", "turn"};
-  RockerPosition* table = MakeTable(front, rear, names);
+  RockerPosition* table = MakeTable(front, rear, names, 2);
 
   TwistCommand t;
   t.vx = 500;
   DriveSetpoint out;
-  SolveWithGeometry(t, SyntheticGeometry(), table, kRows, &out, true);
+  TEST_ASSERT_EQUAL(SolveStatus::kOk,
+                    SolveWithGeometry(t, SyntheticGeometry(), table, 2, &out, true));
   TEST_ASSERT_EQUAL_INT8(0, out.rocker_row);
   TEST_ASSERT_EQUAL_INT16(0, out.rocker_angle[1]);
 }
@@ -93,46 +115,53 @@ void test_fixed_steer_wheels_project_onto_their_heading() {
   const int16_t front[2] = {0, 0};
   const int16_t rear[2] = {0, 0};
   const char* names[2] = {"straight", "turn"};
-  RockerPosition* table = MakeTable(front, rear, names);
+  RockerPosition* table = MakeTable(front, rear, names, 2);
 
   TwistCommand t;
   t.vx = 800;  // mm/s
   t.wz = 0;
   DriveSetpoint out;
   TEST_ASSERT_EQUAL(SolveStatus::kOk,
-                    SolveWithGeometry(t, SyntheticGeometry(), table, kRows, &out, true));
+                    SolveWithGeometry(t, SyntheticGeometry(), table, 2, &out, true));
   TEST_ASSERT_EQUAL_INT16(out.wheel_velocity[0], out.wheel_velocity[2]);
   TEST_ASSERT_EQUAL_INT16(out.wheel_velocity[0], out.wheel_velocity[3]);
 }
 
-void test_pure_spin_needs_more_rocker_than_available() {
-  const int16_t front[2] = {0, 0};
-  const int16_t rear[2] = {0, 0};
-  const char* names[2] = {"straight", "turn_small"};
-  RockerPosition* table = MakeTable(front, rear, names);
+void test_pure_spin_solves_via_steering_flip_and_opposing_speeds() {
+  const int16_t front[1] = {0};
+  const int16_t rear[1] = {0};
+  const char* names[1] = {"straight"};
+  RockerPosition* table = MakeTable(front, rear, names, 1);
 
   TwistCommand t;
   t.vx = 0;
-  t.wz = 500;
+  t.wz = 500;  // +50 deg/s CCW
   DriveSetpoint out;
-  // Front-left wheel requires ~129.8 deg, exceeding +/-90 deg.
-  TEST_ASSERT_EQUAL(SolveStatus::kNoSolution,
-                    SolveWithGeometry(t, SyntheticGeometry(), table, kRows, &out, true));
-  TEST_ASSERT_EQUAL_INT8(-1, out.rocker_row);
+  TEST_ASSERT_EQUAL(SolveStatus::kOk,
+                    SolveWithGeometry(t, SyntheticGeometry(), table, 1, &out, true));
+  // Left wheels (0, 2, 4) run backward while right wheels (1, 3, 5) run forward.
+  TEST_ASSERT_TRUE(out.wheel_velocity[0] < 0);
+  TEST_ASSERT_TRUE(out.wheel_velocity[1] > 0);
+  TEST_ASSERT_TRUE(out.wheel_velocity[2] < 0);
+  TEST_ASSERT_TRUE(out.wheel_velocity[3] > 0);
+  for (uint8_t i = 0; i < kWheels; ++i) {
+    TEST_ASSERT_TRUE(out.wheel_steering[i] >= meister::config::kMinSteering);
+    TEST_ASSERT_TRUE(out.wheel_steering[i] <= meister::config::kMaxSteering);
+  }
 }
 
 void test_combined_turn_and_straight_is_solvable_without_rocker() {
   const int16_t front[2] = {0, 0};
   const int16_t rear[2] = {0, 0};
   const char* names[2] = {"straight", "rocker"};
-  RockerPosition* table = MakeTable(front, rear, names);
+  RockerPosition* table = MakeTable(front, rear, names, 2);
 
   TwistCommand t;
   t.vx = 120;
   t.wz = 150;
   DriveSetpoint out;
   TEST_ASSERT_EQUAL(SolveStatus::kOk,
-                    SolveWithGeometry(t, SyntheticGeometry(), table, kRows, &out, true));
+                    SolveWithGeometry(t, SyntheticGeometry(), table, 2, &out, true));
   TEST_ASSERT_EQUAL_INT8(0, out.rocker_row);
   for (uint8_t i = 0; i < kWheels; ++i) {
     TEST_ASSERT_TRUE(out.wheel_steering[i] >= meister::config::kMinSteering);
@@ -144,23 +173,40 @@ void test_turn_splits_inner_and_outer_speed() {
   const int16_t front[2] = {0, 60};
   const int16_t rear[2] = {0, -60};
   const char* names[2] = {"none", "rocker_60"};
-  RockerPosition* table = MakeTable(front, rear, names);
+  RockerPosition* table = MakeTable(front, rear, names, 2);
 
   TwistCommand t;
   t.vx = 120;
   t.wz = 150;
   DriveSetpoint out;
   TEST_ASSERT_EQUAL(SolveStatus::kOk,
-                    SolveWithGeometry(t, SyntheticGeometry(), table, kRows, &out, true));
+                    SolveWithGeometry(t, SyntheticGeometry(), table, 2, &out, true));
   TEST_ASSERT_TRUE(out.wheel_velocity[0] != out.wheel_velocity[1]);
   TEST_ASSERT_TRUE(out.wheel_velocity[4] != out.wheel_velocity[5]);
 }
 
-void test_no_row_fits_returns_no_solution() {
+void test_velocity_saturation_scales_uniformly() {
+  const int16_t front[1] = {0};
+  const int16_t rear[1] = {0};
+  const char* names[1] = {"straight"};
+  RockerPosition* table = MakeTable(front, rear, names, 1);
+
+  TwistCommand t;
+  t.vx = 600;
+  t.wz = 600;
+  DriveSetpoint out;
+  TEST_ASSERT_EQUAL(SolveStatus::kOk,
+                    SolveWithGeometry(t, SyntheticGeometry(), table, 1, &out, true));
+  // Outer wheel hits 1000 while inner wheel stays strictly below 1000 (ratio preserved).
+  TEST_ASSERT_EQUAL_INT16(1000, out.wheel_velocity[1]);
+  TEST_ASSERT_TRUE(out.wheel_velocity[0] < 1000);
+}
+
+void test_all_fixed_wheels_still_project_velocity() {
   const int16_t front[2] = {0, 0};
   const int16_t rear[2] = {0, 0};
   const char* names[2] = {"straight", "turn"};
-  RockerPosition* table = MakeTable(front, rear, names);
+  RockerPosition* table = MakeTable(front, rear, names, 2);
   RobotGeometry geo = SyntheticGeometry();
   for (uint8_t i = 0; i < kWheels; ++i) {
     geo.wheels[i].steerable = false;
@@ -170,19 +216,18 @@ void test_no_row_fits_returns_no_solution() {
   t.vx = 0;
   t.wz = 1000;
   DriveSetpoint out;
-  const SolveStatus st = SolveWithGeometry(t, geo, table, kRows, &out, true);
-  TEST_ASSERT_TRUE(st == SolveStatus::kNoSolution ||
-                   st == SolveStatus::kOk);
-  if (st == SolveStatus::kNoSolution) {
-    TEST_ASSERT_EQUAL_INT8(-1, out.rocker_row);
-  }
+  TEST_ASSERT_EQUAL(SolveStatus::kOk,
+                    SolveWithGeometry(t, geo, table, 2, &out, true));
+  TEST_ASSERT_EQUAL_INT8(0, out.rocker_row);
+  TEST_ASSERT_TRUE(out.wheel_velocity[0] < 0);
+  TEST_ASSERT_TRUE(out.wheel_velocity[1] > 0);
 }
 
 void test_lateral_rejected_before_geometry_gate() {
   const char* names[1] = {"straight"};
   const int16_t front[1] = {0};
   const int16_t rear[1] = {0};
-  RockerPosition* table = MakeTable(front, rear, names);
+  RockerPosition* table = MakeTable(front, rear, names, 1);
   TwistCommand t;
   t.vy = 1;
   DriveSetpoint out;
@@ -195,23 +240,21 @@ void test_production_gate_blocks_even_with_geometry() {
   const char* names[1] = {"straight"};
   const int16_t front[1] = {0};
   const int16_t rear[1] = {0};
-  RockerPosition* table = MakeTable(front, rear, names);
+  RockerPosition* table = MakeTable(front, rear, names, 1);
   TwistCommand t;
   t.vx = 100;
   DriveSetpoint out;
-  // CAD geometry is now filled (kKinematicsGeometryFilled == true), so production Solve()
-  // succeeds while explicit geometry_filled=false still fails closed with kGeometryNotFilled.
   TEST_ASSERT_EQUAL(SolveStatus::kGeometryNotFilled,
                     SolveWithGeometry(t, SyntheticGeometry(), table, 1, &out, false));
   TEST_ASSERT_EQUAL(SolveStatus::kOk,
                     Solve(t, SyntheticGeometry(), table, 1, &out));
 }
 
-void test_inverse_round_trips_straight() {
+void test_inverse_round_trips_straight_and_turn() {
   const char* names[1] = {"straight"};
   const int16_t front[1] = {0};
   const int16_t rear[1] = {0};
-  RockerPosition* table = MakeTable(front, rear, names);
+  RockerPosition* table = MakeTable(front, rear, names, 1);
   const RobotGeometry geo = SyntheticGeometry();
 
   TwistCommand in;
@@ -228,6 +271,17 @@ void test_inverse_round_trips_straight() {
   TEST_ASSERT_INT_WITHIN(15, in.vx, back.vx);
   TEST_ASSERT_INT_WITHIN(20, in.wz, back.wz);
   TEST_ASSERT_EQUAL_INT16(0, back.vy);
+
+  // Also verify combined straight + turn round-trip.
+  in.vx = 120;
+  in.wz = 150;
+  TEST_ASSERT_EQUAL(SolveStatus::kOk,
+                    SolveWithGeometry(in, geo, table, 1, &sp, true));
+  TEST_ASSERT_EQUAL(SolveStatus::kOk,
+                    meister::kin::SolveInverseWithGeometry(
+                        sp.wheel_velocity, sp.wheel_steering, kWheels, geo, &back, true));
+  TEST_ASSERT_INT_WITHIN(15, in.vx, back.vx);
+  TEST_ASSERT_INT_WITHIN(25, in.wz, back.wz);
 }
 
 void test_inverse_returns_no_solution_when_degenerate() {
@@ -270,54 +324,43 @@ void test_steering_exactly_at_limit_is_accepted() {
   const char* names[1] = {"straight"};
   const int16_t front[1] = {0};
   const int16_t rear[1] = {0};
-  RockerPosition* table = MakeTable(front, rear, names);
+  RockerPosition* table = MakeTable(front, rear, names, 1);
 
   TwistCommand t;
   t.vx = 0;
   t.wz = 500;
   DriveSetpoint out;
-  const SolveStatus st = SolveWithGeometry(t, geo, table, 1, &out, true);
-  if (st == SolveStatus::kOk) {
-    TEST_ASSERT_TRUE(out.wheel_steering[0] <= meister::config::kMaxSteering);
-    TEST_ASSERT_TRUE(out.wheel_steering[0] > meister::config::kMaxSteering - 50);
-  }
+  TEST_ASSERT_EQUAL(SolveStatus::kOk,
+                    SolveWithGeometry(t, geo, table, 1, &out, true));
+  TEST_ASSERT_EQUAL_INT16(meister::config::kMaxSteering, out.wheel_steering[0]);
 }
 
-void test_steering_just_past_limit_is_rejected() {
-  RobotGeometry geo;
-  geo.wheel_radius = meister::config::kWheelRadius;
-  for (uint8_t i = 0; i < kWheels; ++i) {
-    geo.wheels[i] = meister::kin::WheelGeometry{};
-    geo.wheels[i].steerable = false;
-    geo.wheels[i].rocker_group = 0;
-  }
-  geo.wheels[0].x = 1.0f;
-  geo.wheels[0].y = -0.02f;
-  geo.wheels[0].steerable = true;
-
+void test_nan_geometry_returns_no_solution() {
+  RobotGeometry geo = SyntheticGeometry();
+  geo.wheels[0].x = NAN;
   const char* names[1] = {"straight"};
   const int16_t front[1] = {0};
   const int16_t rear[1] = {0};
-  RockerPosition* table = MakeTable(front, rear, names);
+  RockerPosition* table = MakeTable(front, rear, names, 1);
 
   TwistCommand t;
-  t.vx = 0;
-  t.wz = 500;
+  t.vx = 100;
   DriveSetpoint out;
-  const SolveStatus st = SolveWithGeometry(t, geo, table, 1, &out, true);
-  if (st == SolveStatus::kOk) {
-    for (uint8_t i = 0; i < kWheels; ++i) {
-      TEST_ASSERT_TRUE(out.wheel_steering[i] <= meister::config::kMaxSteering);
-    }
-  }
-  TEST_ASSERT_TRUE(st == SolveStatus::kOk || st == SolveStatus::kNoSolution);
+  TEST_ASSERT_EQUAL(SolveStatus::kNoSolution,
+                    SolveWithGeometry(t, geo, table, 1, &out, true));
+
+  int16_t vel[kWheels] = {};
+  int16_t steer[kWheels] = {};
+  TwistCommand inv;
+  TEST_ASSERT_EQUAL(SolveStatus::kNoSolution,
+                    meister::kin::SolveInverseWithGeometry(vel, steer, kWheels, geo, &inv, true));
 }
 
 void test_full_stop_uses_first_row_and_zero_speed() {
   const int16_t front[2] = {0, 0};
   const int16_t rear[2] = {0, 0};
   const char* names[2] = {"straight", "turn"};
-  RockerPosition* table = MakeTable(front, rear, names);
+  RockerPosition* table = MakeTable(front, rear, names, 2);
 
   TwistCommand t;
   t.vx = 0;
@@ -325,7 +368,7 @@ void test_full_stop_uses_first_row_and_zero_speed() {
   t.wz = 0;
   DriveSetpoint out;
   TEST_ASSERT_EQUAL(SolveStatus::kOk,
-                    SolveWithGeometry(t, SyntheticGeometry(), table, kRows, &out, true));
+                    SolveWithGeometry(t, SyntheticGeometry(), table, 2, &out, true));
   TEST_ASSERT_EQUAL_INT8(0, out.rocker_row);
   for (uint8_t i = 0; i < kWheels; ++i) {
     TEST_ASSERT_EQUAL_INT16(0, out.wheel_velocity[i]);
@@ -359,19 +402,21 @@ void test_inverse_degenerate_when_all_wheels_collinear_at_origin() {
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_straight_gives_equal_speeds_and_zero_steer);
+  RUN_TEST(test_reverse_straight_flips_steering_and_negates_speed);
   RUN_TEST(test_straight_prefers_first_row);
   RUN_TEST(test_fixed_steer_wheels_project_onto_their_heading);
-  RUN_TEST(test_pure_spin_needs_more_rocker_than_available);
+  RUN_TEST(test_pure_spin_solves_via_steering_flip_and_opposing_speeds);
   RUN_TEST(test_combined_turn_and_straight_is_solvable_without_rocker);
   RUN_TEST(test_turn_splits_inner_and_outer_speed);
-  RUN_TEST(test_no_row_fits_returns_no_solution);
+  RUN_TEST(test_velocity_saturation_scales_uniformly);
+  RUN_TEST(test_all_fixed_wheels_still_project_velocity);
   RUN_TEST(test_lateral_rejected_before_geometry_gate);
   RUN_TEST(test_production_gate_blocks_even_with_geometry);
-  RUN_TEST(test_inverse_round_trips_straight);
+  RUN_TEST(test_inverse_round_trips_straight_and_turn);
   RUN_TEST(test_inverse_returns_no_solution_when_degenerate);
   RUN_TEST(test_inverse_rejects_wrong_wheel_count);
   RUN_TEST(test_steering_exactly_at_limit_is_accepted);
-  RUN_TEST(test_steering_just_past_limit_is_rejected);
+  RUN_TEST(test_nan_geometry_returns_no_solution);
   RUN_TEST(test_full_stop_uses_first_row_and_zero_speed);
   RUN_TEST(test_empty_table_returns_no_solution);
   RUN_TEST(test_inverse_degenerate_when_all_wheels_collinear_at_origin);

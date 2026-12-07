@@ -27,6 +27,25 @@ int16_t RockerDegForGroup(const RockerPosition& row, uint8_t group) {
   return 0;
 }
 
+float NormalizeDeg180(float deg) {
+  float wrapped = fmodf(deg, 360.0f);
+  if (wrapped > 180.0f) {
+    wrapped -= 360.0f;
+  } else if (wrapped <= -180.0f) {
+    wrapped += 360.0f;
+  }
+  return wrapped;
+}
+
+bool GeometryIsFinite(const RobotGeometry& geo) {
+  for (uint8_t i = 0; i < config::kNumDriveMotors; ++i) {
+    if (!isfinite(geo.wheels[i].x) || !isfinite(geo.wheels[i].y)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 bool TwistIsSupported(const TwistCommand& twist) {
@@ -55,7 +74,7 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
   if (!geometry_filled) {
     return SolveStatus::kGeometryNotFilled;
   }
-  if (table == nullptr || table_size == 0) {
+  if (table == nullptr || table_size == 0 || !GeometryIsFinite(geo)) {
     return SolveStatus::kNoSolution;
   }
 
@@ -85,7 +104,8 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
   const float inv_max_speed_permille = 1000.0f / max_speed;
 
   // Table rows are ordered by priority; pick the first feasible row.
-  for (size_t r = 0; r < table_size; ++r) {
+  const size_t max_rows = table_size > 127 ? 127 : table_size;
+  for (size_t r = 0; r < max_rows; ++r) {
     const RockerPosition& row = table[r];
     bool feasible = true;
     float speed[config::kNumDriveMotors] = {};
@@ -97,8 +117,23 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
           static_cast<float>(RockerDegForGroup(row, w.rocker_group)) * kTenthsToDeg;
 
       if (w.steerable) {
-        speed[i] = base_speed[i];
-        rel_steer[i] = base_heading[i] - rocker;
+        if (base_speed[i] == 0.0f) {
+          speed[i] = 0.0f;
+          rel_steer[i] = 0.0f;
+        } else {
+          float rel = NormalizeDeg180(base_heading[i] - rocker);
+          float spd = base_speed[i];
+          // Flip steering by 180 deg and reverse wheel speed for backward/spin motion.
+          if (rel > 90.0f) {
+            rel -= 180.0f;
+            spd = -spd;
+          } else if (rel < -90.0f) {
+            rel += 180.0f;
+            spd = -spd;
+          }
+          speed[i] = spd;
+          rel_steer[i] = rel;
+        }
         if (!WheelWithinLimits(rel_steer[i], config::kMinSteering,
                                config::kMaxSteering)) {
           feasible = false;
@@ -114,14 +149,20 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
       continue;
     }
 
+    // Uniformly scale wheel velocities when any wheel exceeds 1000 per mille to preserve curvature.
+    float permille_arr[config::kNumDriveMotors] = {};
+    float max_abs_permille = 0.0f;
     for (uint8_t i = 0; i < config::kNumDriveMotors; ++i) {
-      float permille = speed[i] * inv_max_speed_permille;
-      if (permille > 1000.0f) {
-        permille = 1000.0f;
+      permille_arr[i] = speed[i] * inv_max_speed_permille;
+      const float abs_p = fabsf(permille_arr[i]);
+      if (abs_p > max_abs_permille) {
+        max_abs_permille = abs_p;
       }
-      if (permille < -1000.0f) {
-        permille = -1000.0f;
-      }
+    }
+    const float scale = max_abs_permille > 1000.0f ? (1000.0f / max_abs_permille) : 1.0f;
+
+    for (uint8_t i = 0; i < config::kNumDriveMotors; ++i) {
+      const float permille = permille_arr[i] * scale;
       out->wheel_velocity[i] = static_cast<int16_t>(permille >= 0 ? permille + 0.5f
                                                                   : permille - 0.5f);
       const float rel_tenths = rel_steer[i] * kDegToTenths;
@@ -157,7 +198,7 @@ SolveStatus SolveInverseWithGeometry(const int16_t* wheel_velocity,
   if (!geometry_filled) {
     return SolveStatus::kGeometryNotFilled;
   }
-  if (count != config::kNumDriveMotors) {
+  if (count != config::kNumDriveMotors || !GeometryIsFinite(geo)) {
     return SolveStatus::kNoSolution;
   }
 
@@ -177,7 +218,7 @@ SolveStatus SolveInverseWithGeometry(const int16_t* wheel_velocity,
     spu += p * u;
   }
   const double det = scc * spp - scp * scp;
-  if (fabs(det) < 1e-9) {
+  if (!isfinite(det) || !(fabs(det) >= 1e-9)) {
     return SolveStatus::kNoSolution;
   }
   const double inv_det = 1.0 / det;

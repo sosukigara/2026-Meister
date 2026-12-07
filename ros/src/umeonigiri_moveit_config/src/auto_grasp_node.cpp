@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <deque>
@@ -135,6 +136,8 @@ public:
   : Node("auto_grasp_node")
   {
     cb_group_ = this->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
+    det_cb_group_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+    rviz_cb_group_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
 
     auto_start_ = this->declare_parameter<bool>("auto_start", true);
     stop_on_detect_ = this->declare_parameter<bool>("stop_on_detect", true);
@@ -167,7 +170,8 @@ public:
     grasp_cfg_.grasp_plane_z = this->declare_parameter<double>("grasp_plane_z", 0.042);
     grasp_cfg_.approach_height_m = this->declare_parameter<double>("approach_height_m", 0.12);
     grasp_cfg_.inspect_height_m = this->declare_parameter<double>("inspect_height_m", 0.16);
-    grasp_cfg_.fine_inspect_height_m = this->declare_parameter<double>("fine_inspect_height_m", 0.075);
+    grasp_cfg_.fine_inspect_height_m = this->declare_parameter<double>("fine_inspect_height_m",
+        0.075);
     grasp_cfg_.two_stage_ibvs = this->declare_parameter<bool>("two_stage_ibvs", true);
     grasp_cfg_.active_parallax_enabled =
       this->declare_parameter<bool>("active_parallax_enabled", false);
@@ -301,11 +305,13 @@ public:
       [this](const sensor_msgs::msg::JointState::SharedPtr msg) {on_joint_states(*msg);},
         sub_opts);
 
+    rclcpp::SubscriptionOptions det_sub_opts;
+    det_sub_opts.callback_group = det_cb_group_;
     det_sub_ = this->create_subscription<vision_msgs::msg::Detection2DArray>(
         det_topic,
         10,
       [this](const vision_msgs::msg::Detection2DArray::SharedPtr msg) {on_detections(*msg);},
-        sub_opts);
+        det_sub_opts);
 
     grasp_res_sub_ = this->create_subscription<std_msgs::msg::String>(
         "/auto_grasp/grasp_result",
@@ -383,7 +389,7 @@ public:
     rviz_timer_ = this->create_wall_timer(
         std::chrono::duration_cast<std::chrono::nanoseconds>(rviz_period),
       [this]() {publish_rviz_visuals();},
-        cb_group_);
+        rviz_cb_group_);
 
     RCLCPP_INFO(
         this->get_logger(),
@@ -392,8 +398,24 @@ public:
         grasp_cfg_.align_tolerance_m * 1000.0,
         grasp_cfg_.align_pixel_tolerance_px);
 
-    // Startup scan thread
-    std::thread([this]() {startup_sequence();}).detach();
+    // Defer startup scan thread to a one-shot timer so weak_from_this() is valid.
+    startup_timer_ = this->create_wall_timer(
+        std::chrono::milliseconds(10),
+      [this]() {
+        if (startup_launched_.exchange(true)) {
+          return;
+        }
+        if (startup_timer_) {
+          startup_timer_->cancel();
+        }
+        auto weak_self = this->weak_from_this();
+        std::thread([this, weak_self]() {
+          auto self = weak_self.lock();
+          if (!self) {return;}
+          startup_sequence();
+        }).detach();
+        },
+        cb_group_);
   }
 
 private:
@@ -421,8 +443,11 @@ private:
     set_state("INIT_SCAN");
     if (!arm_client_->wait_for_action_server(std::chrono::seconds(20))) {
       RCLCPP_ERROR(this->get_logger(), "Arm trajectory action server unavailable on startup.");
-      std::lock_guard<std::mutex> lk(mtx_);
-      busy_ = false;
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        busy_ = false;
+      }
+      set_state("ERROR");
       return;
     }
     const double t0 = monotonic_sec();
@@ -434,10 +459,16 @@ private:
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
 
-    command_gripper(grasp_cfg_.gripper_open_m);
-    if (init_look_floor_ && geometry_verified_) {
-      RCLCPP_INFO(this->get_logger(), "Moving to look_floor scan posture...");
-      move_joint_quintic(grasp_cfg_.look_floor_joints);
+    if (geometry_verified_) {
+      command_gripper(grasp_cfg_.gripper_open_m);
+      if (init_look_floor_) {
+        RCLCPP_INFO(this->get_logger(), "Moving to look_floor scan posture...");
+        move_joint_quintic(grasp_cfg_.look_floor_joints);
+      }
+    } else {
+      RCLCPP_WARN(
+          this->get_logger(),
+          "geometry_verified is false; blocking all startup arm and gripper motion.");
     }
     {
       std::lock_guard<std::mutex> lk(mtx_);
@@ -451,20 +482,22 @@ private:
   void on_joint_states(const sensor_msgs::msg::JointState & msg)
   {
     Joint4 q{};
-    int found = 0;
-    double grip = gripper_pos_m_;
+    uint8_t found_mask = 0;
+    bool has_grip = false;
+    double grip = 0.0;
     for (size_t i = 0; i < msg.name.size() && i < msg.position.size(); ++i) {
       for (size_t j = 0; j < 4; ++j) {
         if (msg.name[i] == kJointNames[j]) {
           q[j] = msg.position[i];
-          ++found;
+          found_mask |= static_cast<uint8_t>(1U << j);
         }
       }
       if (msg.name[i] == "virtual_gripper_joint") {
         grip = msg.position[i];
+        has_grip = true;
       }
     }
-    if (found < 4) {return;}
+    if (found_mask != 0x0FU) {return;}
 
     const double ros_sec = stamp_to_sec(msg.header.stamp);
     const auto fk = umeonigiri_grasp::forward_kinematics_4dof(q, arm_geom_);
@@ -472,7 +505,9 @@ private:
 
     std::lock_guard<std::mutex> lk(mtx_);
     current_joints_ = q;
-    gripper_pos_m_ = grip;
+    if (has_grip) {
+      gripper_pos_m_ = grip;
+    }
     joints_ready_ = true;
     if (ros_sec > 0.0) {
       joint_interp_.push(ros_sec, q);
@@ -600,6 +635,7 @@ private:
     bool stationary = false;
     bool joints_ready = false;
     bool busy = true;
+    bool stop_detect_snapshot = true;
     std::string state_copy;
     std::vector<Vec3> picked_pos_copy;
     {
@@ -611,6 +647,7 @@ private:
       stationary = joint_interp_.is_stationary(0.05, 0.005);
       joints_ready = joints_ready_;
       busy = busy_;
+      stop_detect_snapshot = stop_on_detect_;
       state_copy = state_;
       picked_pos_copy = picked_positions_;
     }
@@ -647,7 +684,8 @@ private:
       const double gz_z =
         umeonigiri_grasp::resolve_target_grasp_z(item.label, grasp_cfg_.grasp_plane_z);
       const double proj_max_r =
-        (stop_on_detect_ && !busy) ? std::max(grasp_cfg_.workspace_max_r, detect_stop_max_r_) :
+        (stop_detect_snapshot && !busy) ?
+        std::max(grasp_cfg_.workspace_max_r, detect_stop_max_r_) :
         grasp_cfg_.workspace_max_r;
       auto proj = umeonigiri_grasp::project_detection_with_weight(
           item,
@@ -662,11 +700,15 @@ private:
       const bool already_picked = umeonigiri_grasp::is_position_excluded(
           proj->xyz, picked_pos_copy, grasp_cfg_.picked_exclusion_radius_m);
       if (!already_picked && !busy && stationary) {
-        const auto [tkey, fused] =
-          spatial_tracker_.update_observation(item.label, proj->xyz, proj->weight);
+        std::pair<std::string, Vec3> updated;
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          updated = spatial_tracker_.update_observation(item.label, proj->xyz, proj->weight);
+        }
         DetectionItem tracked_item = item;
-        tracked_item.label = tkey;
-        det_3d.push_back(Det3D{tkey, item.score, fused, true, std::move(tracked_item)});
+        tracked_item.label = updated.first;
+        det_3d.push_back(
+            Det3D{updated.first, item.score, updated.second, true, std::move(tracked_item)});
       } else {
         det_3d.push_back(Det3D{item.label, item.score, proj->xyz, !already_picked, item});
       }
@@ -691,31 +733,32 @@ private:
       }
     }
     if (best == nullptr) {
-      gate_.reset();
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        gate_.reset();
+      }
       if (state_copy == "STOPPING") {
         set_state("SEARCHING");
       }
       return;
     }
 
-    {
-      std::lock_guard<std::mutex> lk(mtx_);
-      latest_target_xyz_ = best->xyz;
-      latest_label_ = best->track_key;
-    }
-
-    const auto [locked, streak] = gate_.update(best->item);
+    std::pair<bool, int> gate_res{false, 0};
     bool stop_detect_enabled = true;
     bool has_odom_now = false;
     BasePose2D odom_at_det{};
     {
       std::lock_guard<std::mutex> lk(mtx_);
+      latest_target_xyz_ = best->xyz;
+      latest_label_ = best->track_key;
+      gate_res = gate_.update(best->item);
       stop_detect_enabled = stop_on_detect_;
       has_odom_now = has_odom_;
       odom_at_det = odom_pose_;
     }
+    const auto [locked, streak] = gate_res;
     if (!auto_start_) {return;}
-    if (monotonic_sec() - last_cycle_end_ < cooldown_sec_) {return;}
+    if (monotonic_sec() - last_cycle_end_.load() < cooldown_sec_) {return;}
 
     // Pre-brake on the very first detection frame (streak >= 1) only when mobile stop_on_detect is active.
     if (stop_detect_enabled && streak >= 1) {
@@ -771,16 +814,28 @@ private:
         res->message = "Arm is busy.";
         return;
       }
+      busy_ = true;
       picked_models_.clear();
       picked_positions_.clear();
       tcp_trail_.clear();
       planned_waypoints_.clear();
       planned_tcp_pts_.clear();
       spatial_tracker_.clear();
+      gate_.reset();
       last_grasp_summary_ = "RESET";
     }
-    std::thread([this]() {move_joint_quintic(grasp_cfg_.look_floor_joints);}).detach();
-    set_state("SEARCHING");
+    set_state("RETURN_SCAN");
+    auto weak_self = this->weak_from_this();
+    std::thread([this, weak_self]() {
+        auto self = weak_self.lock();
+        if (!self) {return;}
+        move_joint_quintic(grasp_cfg_.look_floor_joints);
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          busy_ = false;
+        }
+        set_state("SEARCHING");
+    }).detach();
     res->success = true;
     res->message = "Mission reset; moving to look_floor posture.";
   }
@@ -800,7 +855,11 @@ private:
       if (busy_) {return false;}
       busy_ = true;
     }
-    std::thread([this, target_xyz, label, scan_u, scan_v, scan_joints, odom_at_det, target_theta]() {
+    auto weak_self = this->weak_from_this();
+    std::thread([this, weak_self, target_xyz, label, scan_u, scan_v, scan_joints, odom_at_det,
+      target_theta]() {
+        auto self = weak_self.lock();
+        if (!self) {return;}
         execute_pick_and_place(
             target_xyz, label, scan_u, scan_v, scan_joints, odom_at_det, target_theta);
       }).detach();
@@ -899,7 +958,8 @@ private:
       has_odom = has_odom_;
     }
     const double goal_yaw = wrap_angle(start_pose.yaw + signed_angle_rad);
-    const double max_dur = std::min(5.0, (abs_target / std::max(0.15, max_wz)) + 1.0);
+    const double open_loop_dur = abs_target / std::max(0.15, std::abs(max_wz));
+    const double max_dur = std::min(5.0, has_odom ? (open_loop_dur + 1.0) : open_loop_dur);
     const double deadline = monotonic_sec() + max_dur;
     bool moved = false;
     while (rclcpp::ok() && monotonic_sec() < deadline) {
@@ -982,7 +1042,8 @@ private:
       start_pose = odom_pose_;
       has_odom = has_odom_;
     }
-    const double max_dur = std::min(4.0, (distance_m / std::max(0.05, speed_mps)) + 0.6);
+    const double open_loop_dur = distance_m / std::max(0.05, std::abs(speed_mps));
+    const double max_dur = std::min(4.0, has_odom ? (open_loop_dur + 0.6) : open_loop_dur);
     const double deadline = monotonic_sec() + max_dur;
     geometry_msgs::msg::Twist cmd;
     cmd.linear.x = (signed_distance_m >= 0.0) ? std::abs(speed_mps) : -std::abs(speed_mps);
@@ -1082,7 +1143,12 @@ private:
 
   void publish_endpoint_states(const Joint4 & start_q, const Joint4 & goal_q)
   {
-    auto make_msg = [this](const Joint4 & q) {
+    double grip_pos = 0.04;
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      grip_pos = gripper_pos_m_;
+    }
+    auto make_msg = [this, grip_pos](const Joint4 & q) {
         moveit_msgs::msg::DisplayRobotState msg;
         msg.state.joint_state.header.stamp = this->get_clock()->now();
         msg.state.joint_state.name = {
@@ -1091,7 +1157,7 @@ private:
           "virtual_joint3",
           "virtual_joint4",
           "virtual_gripper_joint"};
-        msg.state.joint_state.position = {q[0], q[1], q[2], q[3], gripper_pos_m_};
+        msg.state.joint_state.position = {q[0], q[1], q[2], q[3], grip_pos};
         return msg;
       };
     start_state_pub_->publish(make_msg(start_q));
@@ -1187,7 +1253,8 @@ private:
         48,
         true,
         goal_pitch,
-        grasp_cfg_.strict_vertical_pitch);
+        strict_vertical,
+        grasp_cfg_.pitch_search_deg);
     if (traj.has_value()) {
       return send_trajectory(*traj);
     }
@@ -1518,7 +1585,7 @@ private:
         const auto [fcam, fropt] =
           umeonigiri_grasp::eye_in_hand_camera_pose(fine_q, arm_geom_, cam_cfg_.to_mount());
         const auto fibvs = umeonigiri_grasp::compute_overhead_ibvs_step(
-            (*fuv)[0], (*fuv)[1], obj_z, fcam, fropt, intr, grasp_cfg_.ibvs_gain, 0.035);
+          (*fuv)[0], (*fuv)[1], obj_z, fcam, fropt, intr, grasp_cfg_.ibvs_gain, 0.035);
         if (!fibvs.valid) {break;}
         refined = fibvs.raw_target_xy_est;
         res.xy_err_m = fibvs.metric_err_m;
@@ -1536,7 +1603,8 @@ private:
 
     bool height_estimated = false;
     // Floor elevation in virtual_arm_base_link: 0.0 on benchtop, ~-0.248 m on mobile rover.
-    const double z_shift = (grasp_cfg_.grasp_plane_z < 0.0) ? (grasp_cfg_.grasp_plane_z - 0.042) : 0.0;
+    const double z_shift = (grasp_cfg_.grasp_plane_z <
+      0.0) ? (grasp_cfg_.grasp_plane_z - 0.042) : 0.0;
     if (ibvs_updated && scan_joints.has_value() && scan_u >= 0.0 && scan_v >= 0.0) {
       const auto [scan_cam, scan_ropt] =
         umeonigiri_grasp::eye_in_hand_camera_pose(*scan_joints, arm_geom_, cam_cfg_.to_mount());
@@ -1556,7 +1624,7 @@ private:
         RCLCPP_INFO(
             this->get_logger(),
             "Estimated top Z=%.1f mm -> grasp Z=%.1f mm via oblique-ray parallax (was %.1f mm)",
-            (*z_top) * 1000.0, refined[2] * 1000.0, obj_z * 1000.0);
+          (*z_top) * 1000.0, refined[2] * 1000.0, obj_z * 1000.0);
       }
     }
 
@@ -1632,8 +1700,14 @@ private:
       Vec3 target_xyz = initial_target_xyz;
       std::optional<Joint4> scan_joints = scan_joints_in;
 
+      bool stop_detect_active = false;
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        stop_detect_active = stop_on_detect_;
+      }
+
       // 1. Brake and wait until the mobile base is completely stationary before moving the arm.
-      if (stop_on_detect_) {
+      if (stop_detect_active) {
         set_state("STOPPING");
         brake_and_settle_base(0.80);
 
@@ -1760,9 +1834,10 @@ private:
           tmsg.data = label;
           target_pub_->publish(tmsg);
         }
-        const std::string progress_str = (grasp_cfg_.mission_target_count > 0)
-            ? (std::to_string(picked_so_far + 1) + "/" + std::to_string(grasp_cfg_.mission_target_count))
-            : ("#" + std::to_string(picked_so_far + 1));
+        const std::string progress_str = (grasp_cfg_.mission_target_count > 0) ?
+          (std::to_string(picked_so_far + 1) + "/" +
+          std::to_string(grasp_cfg_.mission_target_count)) :
+          ("#" + std::to_string(picked_so_far + 1));
         RCLCPP_INFO(
             this->get_logger(),
             "Picking [%s] %s at (%.3f, %.3f, %.3f) (attempt %d)",
@@ -1799,9 +1874,9 @@ private:
             "Overhead alignment not verified (seen=%s, xy_err=%.1f mm); %s",
             ref.visual_seen ? "true" : "false",
             ref.xy_err_m * 1000.0,
-          (attempt == 0 && stop_on_detect_) ? "re-aligning mobile base." : "aborting grasp.");
+          (attempt == 0 && stop_detect_active) ? "re-aligning mobile base." : "aborting grasp.");
 
-        if (attempt == 0 && stop_on_detect_) {
+        if (attempt == 0 && stop_detect_active) {
           // Return arm to scan posture, shift chassis toward latest estimate, and retry once.
           move_joint_quintic(grasp_cfg_.look_floor_joints);
           const Vec3 retry_hint = ref.visual_seen ? refined_xyz : target_xyz;
@@ -1838,11 +1913,18 @@ private:
       }
       auto final_plan_opt = umeonigiri_grasp::build_grasp_plan(
           refined_xyz, grasp_cfg_, arm_geom_, cur_q, cam_cfg_.to_mount());
-      const GraspPlan final_plan = final_plan_opt.value_or(*plan);
+      if (!final_plan_opt.has_value()) {
+        RCLCPP_WARN(
+            this->get_logger(),
+            "Refined target %s at (%.3f, %.3f, %.3f) is unreachable; aborting descent.",
+            label.c_str(), refined_xyz[0], refined_xyz[1], refined_xyz[2]);
+        goto cleanup;
+      }
+      const GraspPlan final_plan = *final_plan_opt;
       update_planned_visuals(final_plan);
 
       // Strictly horizontal translation from camera-hover to TCP-over-target pre_grasp (pitch = pi).
-      if (plan->inspect_joints.has_value()) {
+      if (grasp_cfg_.visual_align_enabled && plan->inspect_joints.has_value()) {
         if (!move_cartesian_linear(
                 final_plan.pre_grasp_xyz,
                 grasp_cfg_.tip_pitch_rad,
@@ -1909,16 +1991,19 @@ private:
           verified_ok = (fresh && attached);
           miss_reason = res_json;
         } else {
-          // Real hardware closed-loop check: if STS gripper closed past empty threshold, jaws missed.
+          // Real hardware check: only enforce empty-jaw threshold when > 0 (requires closed-loop
+          // gripper encoder feedback; open-loop serial bridges echo command 0.0 and disable this).
           std::this_thread::sleep_for(std::chrono::milliseconds(120));
-          double grip_now = grasp_cfg_.gripper_open_m;
-          {
-            std::lock_guard<std::mutex> lk(mtx_);
-            grip_now = gripper_pos_m_;
-          }
-          if (grip_now <= grasp_cfg_.gripper_empty_threshold_m) {
-            verified_ok = false;
-            miss_reason = "gripper_fully_closed_empty";
+          if (grasp_cfg_.gripper_empty_threshold_m > 0.0) {
+            double grip_now = grasp_cfg_.gripper_open_m;
+            {
+              std::lock_guard<std::mutex> lk(mtx_);
+              grip_now = gripper_pos_m_;
+            }
+            if (grip_now <= grasp_cfg_.gripper_empty_threshold_m) {
+              verified_ok = false;
+              miss_reason = "gripper_fully_closed_empty";
+            }
           }
         }
         if (verified_ok) {
@@ -1933,7 +2018,10 @@ private:
 
       if (!grasp_succeeded) {
         set_state("GRASP_MISSED");
-        spatial_tracker_.remove_near(refined_xyz, grasp_cfg_.picked_exclusion_radius_m);
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          spatial_tracker_.remove_near(refined_xyz, grasp_cfg_.picked_exclusion_radius_m);
+        }
         command_gripper(grasp_cfg_.gripper_open_m);
         move_cartesian_linear(
             final_plan.pre_grasp_xyz,
@@ -1944,7 +2032,6 @@ private:
         move_joint_quintic(grasp_cfg_.look_floor_joints);
         goto cleanup;
       }
-
 
 
       // Strictly vertical Cartesian-linear lift before rotating to drop basket.
@@ -2043,10 +2130,10 @@ cleanup:
       command_gripper(grasp_cfg_.gripper_open_m);
       move_joint_quintic(grasp_cfg_.look_floor_joints);
     }
-    gate_.reset();
-    last_cycle_end_ = monotonic_sec();
+    last_cycle_end_.store(monotonic_sec());
     {
       std::lock_guard<std::mutex> lk(mtx_);
+      gate_.reset();
       busy_ = false;
       planned_waypoints_.clear();
       planned_tcp_pts_.clear();
@@ -2087,9 +2174,9 @@ cleanup:
     const int telem_div = std::max(1, static_cast<int>(std::llround(rviz_rate_hz_ / 15.0)));
     bool emit_telemetry = false;
     if (want_telemetry) {
-      ++telem_counter_;
-      if (telem_counter_ >= telem_div) {
-        telem_counter_ = 0;
+      const int cur_cnt = telem_counter_.fetch_add(1) + 1;
+      if (cur_cnt >= telem_div) {
+        telem_counter_.store(0);
         emit_telemetry = true;
       }
     }
@@ -2313,6 +2400,8 @@ cleanup:
   }
 
   rclcpp::CallbackGroup::SharedPtr cb_group_;
+  rclcpp::CallbackGroup::SharedPtr det_cb_group_;
+  rclcpp::CallbackGroup::SharedPtr rviz_cb_group_;
   std::mutex mtx_;
 
   bool auto_start_ = true;
@@ -2355,7 +2444,7 @@ cleanup:
 
   bool busy_ = true;
   std::string state_ = "INIT_SCAN";
-  double last_cycle_end_ = 0.0;
+  std::atomic<double> last_cycle_end_{0.0};
   std::optional<Vec3> latest_target_xyz_;
   std::string latest_label_;
   std::vector<DetectionItem> latest_detections_;
@@ -2379,7 +2468,7 @@ cleanup:
   bool last_grasp_attached_ = false;
   double last_grasp_stamp_ = 0.0;
   std::string last_grasp_summary_ = "IDLE";
-  int telem_counter_ = 0;
+  std::atomic<int> telem_counter_{0};
 
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr target_pub_;
@@ -2407,7 +2496,9 @@ cleanup:
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr trigger_srv_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_srv_;
   rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr stop_on_detect_srv_;
+  std::atomic<bool> startup_launched_{false};
   rclcpp::TimerBase::SharedPtr rviz_timer_;
+  rclcpp::TimerBase::SharedPtr startup_timer_;
 };
 
 }  // namespace

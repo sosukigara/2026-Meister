@@ -53,6 +53,10 @@ ParamWorker::~ParamWorker() { Stop(); }
 
 void ParamWorker::Stop() {
   // Idempotent; see ModeWorker::Stop().
+  {
+    std::lock_guard<std::mutex> guard(clients_mutex_);
+    clients_.clear();
+  }
   if (!spinner_.joinable()) {
     return;
   }
@@ -113,6 +117,9 @@ std::shared_ptr<ParamWorker::Clients> ParamWorker::ClientsFor(
   const auto found = clients_.find(node);
   if (found != clients_.end()) {
     return found->second;
+  }
+  if (clients_.size() >= 64) {
+    clients_.clear();
   }
   auto clients = std::make_shared<Clients>();
   clients->list = node_->create_client<ListParameters>(node + "/list_parameters");
@@ -316,6 +323,7 @@ std::string ParamWorker::GetOne(const std::shared_ptr<Clients>& clients,
   request->names = {name};
   auto future = clients->get->async_send_request(request);
   if (future.wait_for(kResponseWait) != std::future_status::ready) {
+    clients->get->remove_pending_request(future);
     return "get_parameters が応答しません";
   }
   const auto response = future.get();
@@ -347,6 +355,7 @@ std::string ParamWorker::List(const std::string& node,
   request->depth = 0;
   auto future = clients->list->async_send_request(request);
   if (future.wait_for(kResponseWait) != std::future_status::ready) {
+    clients->list->remove_pending_request(future);
     return "list_parameters が応答しません";
   }
   std::vector<std::string> names = future.get()->result.names;
@@ -362,6 +371,7 @@ std::string ParamWorker::List(const std::string& node,
   get_request->names = names;
   auto get_future = clients->get->async_send_request(get_request);
   if (get_future.wait_for(kResponseWait) != std::future_status::ready) {
+    clients->get->remove_pending_request(get_future);
     return "get_parameters が応答しません";
   }
   const auto values = get_future.get()->values;
@@ -420,6 +430,7 @@ std::string ParamWorker::Set(const std::string& node, const std::string& name,
   }
   auto future = clients->set->async_send_request(request);
   if (future.wait_for(kResponseWait) != std::future_status::ready) {
+    clients->set->remove_pending_request(future);
     return "set_parameters が応答しません";
   }
   const auto response = future.get();

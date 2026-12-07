@@ -23,7 +23,9 @@ struct CameraIntrinsics
 
   double fx() const noexcept
   {
-    return static_cast<double>(width) / (2.0 * std::tan(hfov_rad * 0.5));
+    const double safe_w = static_cast<double>(std::max(1, width));
+    const double safe_fov = std::clamp(hfov_rad, 0.1, kPi - 0.1);
+    return safe_w / (2.0 * std::tan(safe_fov * 0.5));
   }
   double fy() const noexcept {return fx();}
   // Matches pinhole optical center in both Gazebo OGRE2 and standard OpenCV calibration.

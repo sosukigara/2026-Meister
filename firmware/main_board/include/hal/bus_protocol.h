@@ -43,14 +43,17 @@ class StatusParser {
  public:
   void feed(const uint8_t* data, size_t len);
   size_t drain(Status* out, size_t max_items);
-  size_t pending() const { return buffer_length_; }
+  size_t pending() const { return buffer_length_ - read_pos_; }
   uint32_t dropped() const { return dropped_; }
   void clear();
 
  private:
+  void compact();
+
   static constexpr size_t kCapacity = feetech::kMaxPacketSize * 2;
   uint8_t buffer_[kCapacity] = {};
   size_t buffer_length_ = 0;
+  size_t read_pos_ = 0;
   uint32_t dropped_ = 0;
 };
 

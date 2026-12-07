@@ -84,6 +84,44 @@ constexpr bool timeoutElapsed(uint32_t now_ms, uint32_t since_ms, uint32_t timeo
   return static_cast<uint32_t>(now_ms - since_ms) > timeout_ms;
 }
 
+// Ripple-free Clarke phase current magnitude (2/sqrt(3) * sqrt(ia^2 + ia*ib + ib^2)).
+// Returns INFINITY on non-finite input so OC protection fails safe.
+inline float clarkePhaseCurrentAmps(float ia, float ib) {
+  if (!std::isfinite(ia) || !std::isfinite(ib)) return INFINITY;
+  const float sq = ia * ia + ia * ib + ib * ib;
+  if (!(sq >= 0.0f) || !std::isfinite(sq)) return INFINITY;
+  return 1.1547005f * std::sqrt(sq);
+}
+
+// Leaky integrator debounce: prevents 6th-harmonic ripple dips from resetting OC timers.
+struct LeakyDebounce {
+  uint32_t accum_ms = 0;
+  uint32_t last_ms = 0;
+  bool initialized = false;
+
+  void reset() {
+    accum_ms = 0;
+    initialized = false;
+  }
+
+  bool update(uint32_t now_ms, bool active, uint32_t trip_ms) {
+    if (!initialized) {
+      last_ms = now_ms;
+      initialized = true;
+      return false;
+    }
+    const uint32_t dt = now_ms - last_ms;
+    last_ms = now_ms;
+    const uint32_t step = dt > 100u ? 100u : dt;
+    if (active) {
+      accum_ms = (accum_ms + step > trip_ms) ? trip_ms : (accum_ms + step);
+      return accum_ms >= trip_ms;
+    }
+    accum_ms = (accum_ms > step) ? (accum_ms - step) : 0u;
+    return false;
+  }
+};
+
 }  // namespace foc
 
 #endif  // FOC_LIMITS_H

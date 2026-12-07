@@ -1,5 +1,8 @@
 #include <unity.h>
 
+#include <climits>
+#include <stdint.h>
+
 #include "meister_protocol.h"
 
 using namespace meister;
@@ -197,6 +200,7 @@ void test_frame_sizes_fixed(void) {
   TEST_ASSERT_EQUAL_UINT(4, proto::FrameSize(proto::kCmdGripper));
   TEST_ASSERT_EQUAL_UINT(17, proto::FrameSize(proto::kFbState));
   TEST_ASSERT_EQUAL_UINT(4, proto::FrameSize(proto::kFbError));
+  TEST_ASSERT_EQUAL_UINT(6, proto::FrameSize(proto::kFbImu));
   TEST_ASSERT_EQUAL_UINT(0, proto::PayloadSize(proto::kTypeUnknown));
 }
 
@@ -205,6 +209,63 @@ void test_encode_insufficient_buffer(void) {
   uint8_t small[4];
 
   TEST_ASSERT_EQUAL_UINT(0, proto::EncodeMotorVelocity(small, sizeof(small), vel));
+  TEST_ASSERT_EQUAL_UINT(0, proto::EncodeMotorVelocity(nullptr, 64, vel));
+}
+
+void test_null_inputs_and_extreme_values(void) {
+  proto::Frame f;
+  TEST_ASSERT_EQUAL(proto::ParseResult::kBadHeader, proto::ParseFrame(nullptr, 15, &f));
+  TEST_ASSERT_EQUAL(proto::ParseResult::kUnknownType, proto::ParseFrame(nullptr, 15, nullptr));
+  TEST_ASSERT_EQUAL_UINT8(0, proto::ComputeChecksum(nullptr, 10));
+  TEST_ASSERT_FALSE(proto::CheckChecksum(nullptr, 10));
+
+  const int16_t extremes[proto::kNumDriveMotors] = {INT16_MIN, INT16_MAX, -1, 0, 1, -32767};
+  uint8_t buf[proto::kMaxFrameSize];
+  const size_t n = proto::EncodeMotorVelocity(buf, sizeof(buf), extremes);
+  TEST_ASSERT_EQUAL(proto::ParseResult::kOk, proto::ParseFrame(buf, n, &f));
+  for (size_t i = 0; i < proto::kNumDriveMotors; ++i) {
+    TEST_ASSERT_EQUAL_INT16(extremes[i], proto::FrameGetInt16(f, i * 2));
+  }
+  TEST_ASSERT_EQUAL_INT16(0, proto::FrameGetInt16(f, SIZE_MAX));
+  TEST_ASSERT_EQUAL_INT16(0, proto::FrameGetInt16(f, SIZE_MAX - 1));
+  TEST_ASSERT_EQUAL_UINT8(0, proto::FrameGetU8(f, f.payloadSize));
+}
+
+void test_stream_decoder_resyncs_embedded_frame_and_counts_unknown_type(void) {
+  uint8_t valid[proto::kMaxFrameSize];
+  const size_t n = proto::EncodeGripper(valid, sizeof(valid), proto::kGripperOpen);
+
+  // Unknown type increments errorCount and still decodes following valid frame.
+  proto::StreamDecoder dec;
+  proto::Frame out;
+  TEST_ASSERT_FALSE(dec.feedByte(proto::kHeaderByte, &out));
+  TEST_ASSERT_FALSE(dec.feedByte(0x7F, &out));
+  TEST_ASSERT_EQUAL_UINT32(1, dec.errorCount());
+
+  bool got = false;
+  for (size_t i = 0; i < n; ++i) {
+    got = dec.feedByte(valid[i], &out);
+  }
+  TEST_ASSERT_TRUE(got);
+  TEST_ASSERT_EQUAL(proto::kCmdGripper, out.type);
+  TEST_ASSERT_EQUAL_UINT8(proto::kGripperOpen, proto::FrameGetU8(out, 0));
+
+  // False header + valid type (kFbError) followed immediately by real kCmdGripper frame
+  // so the 4-byte candidate [0xA5, 0x82, 0xA5, 0x04] fails checksum and resyncs at byte 2.
+  dec.reset();
+  const uint8_t falsePrefix[2] = {proto::kHeaderByte, proto::kFbError};
+  TEST_ASSERT_FALSE(dec.feedByte(falsePrefix[0], &out));
+  TEST_ASSERT_FALSE(dec.feedByte(falsePrefix[1], &out));
+  got = false;
+  for (size_t i = 0; i < n; ++i) {
+    if (dec.feedByte(valid[i], &out)) {
+      got = true;
+    }
+  }
+  TEST_ASSERT_TRUE(got);
+  TEST_ASSERT_TRUE(dec.errorCount() >= 1);
+  TEST_ASSERT_EQUAL(proto::kCmdGripper, out.type);
+  TEST_ASSERT_EQUAL_UINT8(proto::kGripperOpen, proto::FrameGetU8(out, 0));
 }
 
 int main(void) {
@@ -228,6 +289,8 @@ int main(void) {
   RUN_TEST(test_parse_first_frame_only);
   RUN_TEST(test_frame_sizes_fixed);
   RUN_TEST(test_encode_insufficient_buffer);
+  RUN_TEST(test_null_inputs_and_extreme_values);
+  RUN_TEST(test_stream_decoder_resyncs_embedded_frame_and_counts_unknown_type);
 
   return UNITY_END();
 }

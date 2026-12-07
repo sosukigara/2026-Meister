@@ -1,5 +1,6 @@
 #include <Arduino.h>
 
+#include <cmath>
 #include <cstdlib>
 
 #include "sl_board.h"
@@ -10,18 +11,22 @@
 namespace {
 
 #if FOC_DUAL_CHANNEL
-SlBoard board0(sl_cfg::kM0Pins.i2c_bus, sl_cfg::kM0Pins.i2c_sda, sl_cfg::kM0Pins.i2c_scl);
-SlBoard board1(sl_cfg::kM1Pins.i2c_bus, sl_cfg::kM1Pins.i2c_sda, sl_cfg::kM1Pins.i2c_scl);
+constexpr int kNumChannels = 2;
+SlBoard board0(sl_cfg::kM0Pins.i2c_bus, sl_cfg::kM0Pins.i2c_sda, sl_cfg::kM0Pins.i2c_scl, true);
+SlBoard board1(sl_cfg::kM1Pins.i2c_bus, sl_cfg::kM1Pins.i2c_sda, sl_cfg::kM1Pins.i2c_scl, false);
 SlDrive drive0(board0, sl_cfg::kM0Pins, 0);
 SlDrive drive1(board1, sl_cfg::kM1Pins, 1);
 int selected_ch = 0;
 
 SlBoard& activeBoard() { return (selected_ch == 0) ? board0 : board1; }
 SlDrive& activeDrive() { return (selected_ch == 0) ? drive0 : drive1; }
+int activeChannelIdx() { return selected_ch; }
+bool peerActive() { return (selected_ch == 0) ? drive1.enabled() : drive0.enabled(); }
 
 void stopAllDrives() {
   drive0.stop();
   drive1.stop();
+  digitalWrite(sl_cfg::kSharedEnablePin, LOW);
 }
 
 void clearAllFaults() {
@@ -30,15 +35,20 @@ void clearAllFaults() {
 }
 
 void emergencyStopAll(const char* reason) {
+  digitalWrite(sl_cfg::kSharedEnablePin, LOW);
   drive0.emergencyStop(reason);
   drive1.emergencyStop(reason);
 }
 #else
-SlBoard board0(sl_cfg::kActivePins.i2c_bus, sl_cfg::kActivePins.i2c_sda, sl_cfg::kActivePins.i2c_scl);
+constexpr int kNumChannels = 1;
+SlBoard board0(sl_cfg::kActivePins.i2c_bus, sl_cfg::kActivePins.i2c_sda, sl_cfg::kActivePins.i2c_scl,
+               true);
 SlDrive drive0(board0, sl_cfg::kActivePins, FOC_ACTIVE_CHANNEL);
 
 SlBoard& activeBoard() { return board0; }
 SlDrive& activeDrive() { return drive0; }
+int activeChannelIdx() { return 0; }
+bool peerActive() { return false; }
 
 void stopAllDrives() { drive0.stop(); }
 void clearAllFaults() { drive0.clearFault(); }
@@ -49,15 +59,24 @@ SlGuard guard(sl_cfg::kSharedEnablePin);
 
 char rx_buf[64];
 size_t rx_len = 0;
+bool rx_overflow = false;
 bool telem_on = true;
-bool bridge_cmd_active = false;
-uint32_t last_bridge_cmd_ms = 0;
+bool bridge_cmd_active[kNumChannels] = {};
+uint32_t last_bridge_cmd_ms[kNumChannels] = {};
+
+void clearAllBridgeCmdActive() {
+  for (int i = 0; i < kNumChannels; ++i) bridge_cmd_active[i] = false;
+}
 
 void printHelp() {
 #if FOC_DUAL_CHANNEL
   Serial.print(F("#ROLE "));
   Serial.println(sl_cfg::kRoleName);
+#if USE_SENSORLESS_OBSERVER
+  Serial.println(F("#HELP 2ch Hybrid Sensorless FOC + 1/20 Wheel AS5600 (umeonigiri_foc_bridge compatible)"));
+#else
   Serial.println(F("#HELP 2ch Plan B FOC + 1/20 Wheel AS5600 (umeonigiri_foc_bridge compatible)"));
+#endif
   Serial.println(F("#  M <0|1>      : Select channel M0 (left) or M1 (right)"));
   Serial.println(F("#  C            : Calibrate / align current sense on selected channel"));
   Serial.println(F("#  W <m_rps>    : Bridge motor-rps target (500 ms deadman, AS5600 guard ON)"));
@@ -104,7 +123,12 @@ void handleLine(const char* line) {
   const bool has_arg = (*arg != '\0');
   char* endptr = nullptr;
   const float val = has_arg ? strtof(arg, &endptr) : 0.0f;
-  const bool valid_num = has_arg && (endptr != arg);
+  const char* trail = endptr;
+  if (trail != nullptr) {
+    while (*trail == ' ' || *trail == '\t') ++trail;
+  }
+  const bool valid_num =
+      has_arg && (endptr != arg) && (trail != nullptr && *trail == '\0') && std::isfinite(val);
   if (has_arg && !valid_num) {
     Serial.print(F("#ERR invalid number: "));
     Serial.println(arg);
@@ -113,7 +137,7 @@ void handleLine(const char* line) {
 
   switch (cmd) {
     case 'S':
-      bridge_cmd_active = false;
+      clearAllBridgeCmdActive();
       stopAllDrives();
       clearAllFaults();
       guard.disarm();
@@ -132,44 +156,47 @@ void handleLine(const char* line) {
 #endif
       break;
     case 'C':
+      clearAllBridgeCmdActive();
       guard.disarm();
+      stopAllDrives();
       activeDrive().calibrateCurrentSense();
       break;
     case 'W':
       if (!has_arg) {
         Serial.println(F("#ERR usage: W <motor_rps>"));
-      } else if (activeDrive().runBridgeMotorRps(val)) {
-        bridge_cmd_active = true;
-        last_bridge_cmd_ms = millis();
+      } else if (activeDrive().runBridgeMotorRps(val, peerActive())) {
+        const int ch = activeChannelIdx();
+        bridge_cmd_active[ch] = (fabsf(val) * 6.28318530718f) >= 0.5f;
+        last_bridge_cmd_ms[ch] = millis();
       }
       break;
     case '1':
     case 'I':
-      bridge_cmd_active = false;
+      clearAllBridgeCmdActive();
       guard.disarm();
       stopAllDrives();
       activeDrive().runStep1CurrentSenseCheck();
       break;
     case '2':
-      bridge_cmd_active = false;
+      clearAllBridgeCmdActive();
       guard.disarm();
       stopAllDrives();
       activeDrive().runStep2CharacteriseMotor(has_arg ? val : sl_cfg::kCharVoltageDefaultV);
       break;
     case '3':
-      bridge_cmd_active = false;
+      bridge_cmd_active[activeChannelIdx()] = false;
       if (!has_arg) {
         Serial.println(F("#ERR usage: 3 <motor_rps>"));
       } else {
-        activeDrive().runStep3NoLoadMotorRps(val);
+        activeDrive().runStep3NoLoadMotorRps(val, peerActive());
       }
       break;
     case '4':
-      bridge_cmd_active = false;
+      bridge_cmd_active[activeChannelIdx()] = false;
       if (!has_arg) {
         Serial.println(F("#ERR usage: 4 <wheel_rps>"));
       } else {
-        activeDrive().runStep4WheelRps(val);
+        activeDrive().runStep4WheelRps(val, peerActive());
       }
       break;
     case 'A':
@@ -206,7 +233,7 @@ void handleLine(const char* line) {
       if (has_arg) activeDrive().setOrtegaGain(val);
       break;
     case 'X':
-      bridge_cmd_active = false;
+      clearAllBridgeCmdActive();
       guard.disarm();
       stopAllDrives();
       activeDrive().runPulseIpd(true);
@@ -254,13 +281,21 @@ void pollSerial() {
   while (Serial.available() > 0) {
     const char c = static_cast<char>(Serial.read());
     if (c == '\r' || c == '\n') {
-      if (rx_len > 0) {
+      if (rx_overflow) {
+        rx_overflow = false;
+        rx_len = 0;
+        Serial.println(F("#ERR line too long"));
+      } else if (rx_len > 0) {
         rx_buf[rx_len] = '\0';
         handleLine(rx_buf);
         rx_len = 0;
       }
-    } else if (rx_len + 1 < sizeof(rx_buf)) {
-      rx_buf[rx_len++] = c;
+    } else if (!rx_overflow) {
+      if (rx_len + 1 < sizeof(rx_buf)) {
+        rx_buf[rx_len++] = c;
+      } else {
+        rx_overflow = true;
+      }
     }
   }
 }
@@ -275,9 +310,6 @@ void setup() {
   board1.begin();
   drive0.begin(false);
   drive1.begin(false);
-  // Default to 6WD 12 V 6 A per-motor DC bus budget on dual-channel axle boards.
-  drive0.setMaxBusCurrent(sl_cfg::kMaxBusCurrentSixWheelA);
-  drive1.setMaxBusCurrent(sl_cfg::kMaxBusCurrentSixWheelA);
   board0.startBackgroundTask(sl_cfg::kOuterLoopPeriodMs);
   board1.startBackgroundTask(sl_cfg::kOuterLoopPeriodMs);
 #else
@@ -292,20 +324,27 @@ void loop() {
   if (guard.tripped()) {
     guard.clearTrip();
     guard.disarm();
-    bridge_cmd_active = false;
+    clearAllBridgeCmdActive();
     emergencyStopAll("WATCHDOG_TRIP");
   }
 
   const uint32_t now_ms = millis();
-  if (bridge_cmd_active && static_cast<uint32_t>(now_ms - last_bridge_cmd_ms) >= sl_cfg::kCmdTimeoutMs) {
-    bridge_cmd_active = false;
-    stopAllDrives();
-    Serial.println(F("#CMD_TIMEOUT"));
+#if FOC_DUAL_CHANNEL
+  if (bridge_cmd_active[0] &&
+      static_cast<uint32_t>(now_ms - last_bridge_cmd_ms[0]) >= sl_cfg::kCmdTimeoutMs) {
+    bridge_cmd_active[0] = false;
+    drive0.stop();
+    Serial.println(F("#CMD_TIMEOUT ch=0"));
+  }
+  if (bridge_cmd_active[1] &&
+      static_cast<uint32_t>(now_ms - last_bridge_cmd_ms[1]) >= sl_cfg::kCmdTimeoutMs) {
+    bridge_cmd_active[1] = false;
+    drive1.stop();
+    Serial.println(F("#CMD_TIMEOUT ch=1"));
   }
 
-  drive0.poll();
-#if FOC_DUAL_CHANNEL
-  drive1.poll();
+  drive0.poll(drive1.enabled());
+  drive1.poll(drive0.enabled());
   // M0 and M1 share GPIO12 ENABLE: fault on either channel must immediately stop the peer.
   if (drive0.faulted() && !drive1.faulted()) {
     drive1.emergencyStop("PEER_FAULT_M0");
@@ -313,7 +352,16 @@ void loop() {
     drive0.emergencyStop("PEER_FAULT_M1");
   }
   const bool any_enabled = drive0.enabled() || drive1.enabled();
+  digitalWrite(sl_cfg::kSharedEnablePin, any_enabled ? HIGH : LOW);
 #else
+  if (bridge_cmd_active[0] &&
+      static_cast<uint32_t>(now_ms - last_bridge_cmd_ms[0]) >= sl_cfg::kCmdTimeoutMs) {
+    bridge_cmd_active[0] = false;
+    stopAllDrives();
+    Serial.println(F("#CMD_TIMEOUT"));
+  }
+
+  drive0.poll(false);
   const bool any_enabled = drive0.enabled();
 #endif
 

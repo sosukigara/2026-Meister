@@ -46,23 +46,26 @@ TeleopWorker::TeleopWorker(NavSink* nav_sink, CommandSink* command_sink,
 TeleopWorker::~TeleopWorker() { Stop(); }
 
 void TeleopWorker::Start() {
-  if (started_) return;
-  started_ = true;
+  if (started_.exchange(true)) return;
   if (owns_executor_) {
     thread_ = std::thread([this] { executor_.spin(); });
   }
 }
 
 void TeleopWorker::Stop() {
-  if (!started_) return;
+  if (!started_.exchange(false)) return;
   StopDrive();
+  if (timer_) {
+    timer_->cancel();
+    timer_.reset();
+  }
+  joint_state_sub_.reset();
   if (owns_executor_) {
     executor_.cancel();
     if (thread_.joinable()) {
       thread_.join();
     }
   }
-  started_ = false;
 }
 
 nlohmann::json TeleopWorker::Status() const {
@@ -213,7 +216,7 @@ void TeleopWorker::OnJointStates(const sensor_msgs::msg::JointState& msg) {
   bool any = false;
   for (std::size_t k = 0; k < n; ++k) {
     for (std::size_t i = 0; i < kSuspJointNames.size(); ++i) {
-      if (msg.name[k] == kSuspJointNames[i]) {
+      if (msg.name[k] == kSuspJointNames[i] && std::isfinite(msg.position[k])) {
         parsed[i] = msg.position[k];
         found[i] = true;
         any = true;

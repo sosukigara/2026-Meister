@@ -154,13 +154,13 @@ velocity_smoother:
   ros__parameters:
     use_sim_time: false
     smoothing_frequency: 50.0
-    # Preserve turning curvature (v/omega) during acceleration and braking.
-    scale_velocities: true
-    feedback: "CLOSED_LOOP"
-    max_velocity: [0.25, 0.0, 1.00]
-    min_velocity: [-0.15, 0.0, -1.00]
-    max_accel: [0.40, 0.0, 1.60]
-    max_decel: [-0.60, 0.0, -1.80]
+    # Non-interfering safety envelope above ExactPathTracker so smoother does not inject phase lag.
+    scale_velocities: false
+    feedback: "OPEN_LOOP"
+    max_velocity: [0.30, 0.0, 1.10]
+    min_velocity: [-0.15, 0.0, -1.10]
+    max_accel: [0.80, 0.0, 2.40]
+    max_decel: [-1.20, 0.0, -3.60]
     odom_topic: /odom
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]

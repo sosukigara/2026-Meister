@@ -125,6 +125,7 @@ void test_encode_requires_full_buffer(void) {
   TEST_ASSERT_EQUAL_UINT(0, protocol::EncodeFrame(small, sizeof(small),
                                                  NominalSample()));
   TEST_ASSERT_EQUAL_UINT(0, protocol::EncodeFrame(nullptr, 0, NominalSample()));
+  TEST_ASSERT_EQUAL_UINT8(0, protocol::ComputeChecksum(nullptr, 10));
 }
 
 int main(void) {

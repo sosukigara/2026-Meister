@@ -28,6 +28,7 @@ const PAD_DIRS = {
 };
 
 function fmtDeg(rad) {
+  if (!Number.isFinite(rad)) return '—';
   const deg = rad * RAD2DEG;
   const rounded = Math.abs(deg) < 0.05 ? 0 : deg;
   const sign = rounded > 0 ? '+' : '';
@@ -50,6 +51,7 @@ export function createTeleopPanel({
   actualLabels,
   presetsEl,
   resetSuspBtn,
+  isActiveTab,
   onNotice,
   onState,
 }) {
@@ -60,12 +62,17 @@ export function createTeleopPanel({
   const pressedKeys = new Set();
   let driveTimer = null;
   let driveInFlight = false;
+  let driveSeq = 0;
+  let driveAbortController = null;
   let lastDriveActive = false;
 
   let suspMode = 'sync';
   const targetDeg = { rl: 0, rr: 0, bl: 0, br: 0 };
   let suspTimer = null;
   let suspDirty = false;
+  let suspInFlight = false;
+  let suspUserEdited = false;
+  let suspSynced = false;
   let pollBusy = false;
 
   function updateSpeedLabels() {
@@ -78,7 +85,7 @@ export function createTeleopPanel({
       const [linSign, angSign] = PAD_DIRS[activePadKey];
       return { vx: linSign * maxVx, wz: angSign * maxWz };
     }
-    if (kbEnabled && pressedKeys.size > 0) {
+    if (isKeyboardDriveActive() && pressedKeys.size > 0) {
       let lin = 0;
       let ang = 0;
       if (pressedKeys.has('w') || pressedKeys.has('arrowup')) lin += 1;
@@ -106,18 +113,40 @@ export function createTeleopPanel({
 
   async function sendDriveCommand(vx, wz) {
     if (driveInFlight) return;
+    const seq = driveSeq;
     driveInFlight = true;
+    const controller = new AbortController();
+    driveAbortController = controller;
     try {
-      await postJson('/api/teleop/cmd', { vx, wz }, 1500);
-      setDriveBadge(Math.abs(vx) > 1e-4 || Math.abs(wz) > 1e-4, vx, wz);
+      await postJson('/api/teleop/cmd', { vx, wz }, 1500, controller.signal);
+      if (seq === driveSeq) {
+        setDriveBadge(Math.abs(vx) > 1e-4 || Math.abs(wz) > 1e-4, vx, wz);
+      }
     } catch (error) {
-      onNotice?.(`手動操作エラー: ${error.message}`, 'error');
+      if (!controller.signal.aborted && seq === driveSeq) {
+        onNotice?.(`手動操作エラー: ${error.message}`, 'error');
+      }
     } finally {
+      if (driveAbortController === controller) {
+        driveAbortController = null;
+      }
       driveInFlight = false;
+      // If stopDrive() was called while this cmd was in flight, ensure server stops.
+      if (seq !== driveSeq && !activePadKey && pressedKeys.size === 0) {
+        postJson('/api/teleop/stop', {}, 1500).catch(() => {});
+      }
     }
   }
 
-  async function stopDrive() {
+  async function stopDrive({ sendRequest = true } = {}) {
+    driveSeq += 1;
+    const wasInFlight = driveInFlight;
+    const hadDriveActivity =
+      wasInFlight || lastDriveActive || activePadKey !== null || pressedKeys.size > 0 || driveTimer !== null;
+    if (driveAbortController) {
+      driveAbortController.abort();
+      driveAbortController = null;
+    }
     activePadKey = null;
     pressedKeys.clear();
     if (driveTimer) {
@@ -126,9 +155,13 @@ export function createTeleopPanel({
     }
     padEl?.querySelectorAll('.pad-btn.is-pressed').forEach((b) => b.classList.remove('is-pressed'));
     setDriveBadge(false, 0, 0);
+    if (!sendRequest || !hadDriveActivity) return;
     try {
       await postJson('/api/teleop/stop', {}, 1500);
-    } catch {
+    } catch (error) {
+      if (wasInFlight || lastDriveActive) {
+        onNotice?.(`手動停止エラー: ${error.message}`, 'error');
+      }
     }
   }
 
@@ -157,6 +190,7 @@ export function createTeleopPanel({
       const start = (event) => {
         if (event.button !== undefined && event.button !== 0) return;
         event.preventDefault();
+        padEl.querySelectorAll('.pad-btn.is-pressed').forEach((b) => b.classList.remove('is-pressed'));
         activePadKey = dir;
         btn.classList.add('is-pressed');
         btn.setPointerCapture?.(event.pointerId);
@@ -170,6 +204,7 @@ export function createTeleopPanel({
       btn.addEventListener('pointerdown', start);
       btn.addEventListener('pointerup', end);
       btn.addEventListener('pointercancel', end);
+      btn.addEventListener('lostpointercapture', end);
     });
   }
 
@@ -194,8 +229,12 @@ export function createTeleopPanel({
   });
 
   const DRIVE_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright']);
+  function isKeyboardDriveActive() {
+    return kbEnabled && (typeof isActiveTab !== 'function' || isActiveTab());
+  }
+
   window.addEventListener('keydown', (event) => {
-    if (!kbEnabled) return;
+    if (!isKeyboardDriveActive()) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
     if (document.querySelector('dialog[open]')) return;
     const target = event.target instanceof Element ? event.target : null;
@@ -232,6 +271,30 @@ export function createTeleopPanel({
     }
   });
 
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && (activePadKey || pressedKeys.size > 0)) {
+      stopDrive();
+    }
+  });
+
+  window.addEventListener('pagehide', () => {
+    if (!activePadKey && pressedKeys.size === 0 && !lastDriveActive) return;
+    stopDrive({ sendRequest: false });
+    try {
+      if (typeof navigator.sendBeacon === 'function') {
+        navigator.sendBeacon('/api/teleop/stop', new Blob(['{}'], { type: 'application/json' }));
+      } else {
+        fetch('/api/teleop/stop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+          keepalive: true,
+        });
+      }
+    } catch {
+    }
+  });
+
   // Suspension controls (rocker-bogie angles).
   function syncSliderDom() {
     for (const key of ['rl', 'rr', 'bl', 'br']) {
@@ -249,7 +312,8 @@ export function createTeleopPanel({
   }
 
   async function flushSuspension() {
-    if (!suspDirty) return;
+    if (suspInFlight || !suspDirty) return;
+    suspInFlight = true;
     suspDirty = false;
     try {
       await postJson(
@@ -265,10 +329,14 @@ export function createTeleopPanel({
       );
     } catch (error) {
       onNotice?.(`ロッカー・ボギー角度送信エラー: ${error.message}`, 'error');
+    } finally {
+      suspInFlight = false;
+      if (suspDirty) flushSuspension();
     }
   }
 
   function scheduleSuspensionSend() {
+    suspUserEdited = true;
     suspDirty = true;
     if (suspTimer) return;
     suspTimer = setTimeout(() => {
@@ -326,6 +394,7 @@ export function createTeleopPanel({
     btn.addEventListener('click', () => {
       const p = PRESETS[btn.dataset.preset];
       if (!p) return;
+      suspUserEdited = true;
       suspMode = p.mode;
       targetDeg.rl = p.rl;
       targetDeg.rr = p.rr;
@@ -339,6 +408,12 @@ export function createTeleopPanel({
   });
 
   resetSuspBtn?.addEventListener('click', async () => {
+    if (suspTimer) {
+      clearTimeout(suspTimer);
+      suspTimer = null;
+    }
+    suspUserEdited = true;
+    suspDirty = false;
     targetDeg.rl = 0;
     targetDeg.rr = 0;
     targetDeg.bl = 0;
@@ -358,6 +433,20 @@ export function createTeleopPanel({
     try {
       const status = await getJson('/api/teleop/status', 2000);
       if (!status?.available) return;
+      if (!suspSynced && !suspUserEdited && status.suspension) {
+        suspSynced = true;
+        const t = status.suspension.target;
+        if (typeof status.suspension.mode === 'string' && modeButtons[status.suspension.mode]) {
+          suspMode = status.suspension.mode;
+        }
+        if (t) {
+          if (Number.isFinite(t.rocker_left)) targetDeg.rl = Math.round(t.rocker_left * RAD2DEG);
+          if (Number.isFinite(t.rocker_right)) targetDeg.rr = Math.round(t.rocker_right * RAD2DEG);
+          if (Number.isFinite(t.bogie_left)) targetDeg.bl = Math.round(t.bogie_left * RAD2DEG);
+          if (Number.isFinite(t.bogie_right)) targetDeg.br = Math.round(t.bogie_right * RAD2DEG);
+        }
+        syncSliderDom();
+      }
       const actual = status.suspension?.actual;
       const hasFb = Boolean(status.suspension?.has_feedback);
       if (actual) {
@@ -388,6 +477,6 @@ export function createTeleopPanel({
   return {
     poll,
     stopDrive,
-    isKeyboardDriveActive: () => kbEnabled,
+    isKeyboardDriveActive,
   };
 }

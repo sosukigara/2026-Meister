@@ -222,6 +222,7 @@ constexpr float kStallErrWheelRadS = 0.25f;       // Command vs measured wheel s
 constexpr uint32_t kStallDetectMs = 600;
 constexpr uint32_t kReversalGraceMs = 300;        // Suppress false stall while 1/20 gearbox takes up backlash
 constexpr uint8_t kMaxResyncAttempts = 3;
+constexpr uint32_t kResyncClearCleanMs = 10000;   // Reset accumulated resync_count_ after 10 s of clean running
 
 // Inner FOC current / velocity loop defaults (LA8308 measured R_ph=0.075 ohm, Lq=71 uH; auto-tuned from loopFOC Hz).
 constexpr float kCurrentBwRatioOfLoopFoc = 0.06f;  // 6% of measured loopFOC() frequency (within 5-10% spec)

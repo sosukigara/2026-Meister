@@ -106,9 +106,17 @@ std::string ParseSingleCommandObject(const nlohmann::json& cmd,
     }
     double yaw = 0.0;
     if (cmd.contains("yaw_rad") && cmd["yaw_rad"].is_number()) {
-      yaw = NormalizeAngleRad(cmd["yaw_rad"].get<double>());
+      const double raw_yaw = cmd["yaw_rad"].get<double>();
+      if (!std::isfinite(raw_yaw)) {
+        return "goto_waypoint yaw_rad must be finite";
+      }
+      yaw = NormalizeAngleRad(raw_yaw);
     } else if (cmd.contains("yaw_deg") && cmd["yaw_deg"].is_number()) {
-      yaw = NormalizeAngleRad(cmd["yaw_deg"].get<double>() * kDegToRad);
+      const double raw_deg = cmd["yaw_deg"].get<double>();
+      if (!std::isfinite(raw_deg)) {
+        return "goto_waypoint yaw_deg must be finite";
+      }
+      yaw = NormalizeAngleRad(raw_deg * kDegToRad);
     }
     const std::string place =
         (cmd.contains("label") && cmd["label"].is_string() && !cmd["label"].get<std::string>().empty())
@@ -169,7 +177,9 @@ std::string ParseSingleCommandObject(const nlohmann::json& cmd,
     steps->push_back(MotionStep{MotionStep::Kind::kTurn, angular_z_deg * kDegToRad, speed, label});
     added = true;
     // Some turn commands also specify a forward travel distance (e.g. "右に曲がって1m進んで").
-    if (cmd.contains("distance_m") && cmd["distance_m"].is_number()) {
+    // Ignore distance_m when linear_x_m is already provided (e.g. diagonal moves) to prevent double travel.
+    if (std::abs(linear_x) <= 1e-4 &&
+        cmd.contains("distance_m") && cmd["distance_m"].is_number()) {
       const double dist = ClampFinite(cmd["distance_m"].get<double>(), 0.0, kMaxDistanceM);
       if (dist > 1e-4) {
         steps->push_back(
@@ -192,9 +202,10 @@ std::string ParseSingleCommandObject(const nlohmann::json& cmd,
 }  // namespace
 
 double NormalizeAngleRad(double rad) {
-  while (rad > kPi) rad -= 2.0 * kPi;
-  while (rad < -kPi) rad += 2.0 * kPi;
-  return rad;
+  if (!std::isfinite(rad)) return 0.0;
+  double out = std::remainder(rad, 2.0 * kPi);
+  if (out == -kPi) out = kPi;
+  return out;
 }
 
 std::string ParseCommandPayload(const nlohmann::json& payload, std::vector<MotionStep>* steps,
@@ -324,6 +335,8 @@ void CommandWorker::Stop() {
   if (worker_thread_.joinable()) {
     worker_thread_.join();
   }
+  odom_sub_.reset();
+  cmd_vel_pub_.reset();
   if (owns_executor_) {
     executor_.cancel();
     if (ros_thread_.joinable()) {
@@ -387,16 +400,12 @@ std::string CommandWorker::Execute(const nlohmann::json& payload) {
     return "";
   }
 
-  const std::uint64_t id = job_seq_.fetch_add(1) + 1;
-  // Preempt any earlier in-flight job without canceling this newly queued job.
-  canceled_up_to_.store(id - 1);
-  if (nav_sink_ != nullptr) {
-    nav_sink_->Cancel();
-  }
-
-  Job job{id, raw_text, intent, nlu_tier, confidence, std::move(steps)};
   {
     std::lock_guard<std::mutex> lock(lock_);
+    const std::uint64_t id = job_seq_.fetch_add(1) + 1;
+    // Preempt any earlier in-flight job without canceling this newly queued job.
+    canceled_up_to_.store(id - 1);
+    Job job{id, raw_text, intent, nlu_tier, confidence, std::move(steps)};
     queue_.clear();
     status_.update({
         {"state", "running"},
@@ -410,6 +419,9 @@ std::string CommandWorker::Execute(const nlohmann::json& payload) {
         {"progress", 0.0},
     });
     queue_.push_back(std::move(job));
+  }
+  if (nav_sink_ != nullptr) {
+    nav_sink_->Cancel();
   }
   wakeup_.notify_one();
   return "";
@@ -669,25 +681,31 @@ std::string CommandWorker::ExecuteNavigateStep(const MotionStep& step, std::uint
     return "自律移動機能 (Nav2) が利用できません";
   }
   PublishZeroBurst();
+  const std::uint64_t prev_tour_id = nav_sink_->Status().value("tour_id", std::uint64_t{0});
   nav_sink_->Submit({Waypoint{step.x, step.y, step.yaw, true}});
   const auto start = std::chrono::steady_clock::now();
   bool saw_active = false;
   while (rclcpp::ok() && !IsCanceled(job_id)) {
     const nlohmann::json nav_st = nav_sink_->Status();
     const std::string state = nav_st.value("state", "idle");
-    if (state == "sending" || state == "navigating") {
+    const std::uint64_t cur_tour_id = nav_st.value("tour_id", std::uint64_t{0});
+    const bool is_our_tour = (cur_tour_id > prev_tour_id) ||
+                             (cur_tour_id == 0 && (state == "queued" || state == "sending" || state == "navigating"));
+    if (is_our_tour && (state == "queued" || state == "sending" || state == "navigating")) {
       saw_active = true;
       const double overall = (static_cast<double>(step_idx) + 0.5) /
                              static_cast<double>(std::max<std::size_t>(1, total_steps));
       SetStatus({{"progress", overall}});
-    } else if (state == "succeeded") {
-      return "";
-    } else if (state == "failed") {
-      return nav_st.value("message", "自律移動に失敗しました");
-    } else if (state == "canceled") {
-      return "自律移動がキャンセルされました";
-    } else if (saw_active && state == "idle") {
-      return "";
+    } else if (saw_active || cur_tour_id > prev_tour_id) {
+      if (state == "succeeded") {
+        return "";
+      } else if (state == "failed") {
+        return nav_st.value("message", "自律移動に失敗しました");
+      } else if (state == "canceled") {
+        return "自律移動がキャンセルされました";
+      } else if (saw_active && state == "idle") {
+        return "";
+      }
     }
     const double elapsed =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -695,9 +713,9 @@ std::string CommandWorker::ExecuteNavigateStep(const MotionStep& step, std::uint
       nav_sink_->Cancel();
       return step.label + " がタイムアウトしました";
     }
-    // Avoid returning before NavWorker's async thread flips state from idle -> sending.
-    if (!saw_active && elapsed > 2.0 && state == "idle") {
-      return "";
+    if (!saw_active && elapsed > 2.0) {
+      nav_sink_->Cancel();
+      return step.label + " を開始できませんでした (タイムアウト)";
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }

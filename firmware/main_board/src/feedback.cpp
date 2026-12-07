@@ -11,7 +11,7 @@
 namespace meister {
 
 void Feedback::tick(uint8_t errorFlags) {
-  constexpr uint32_t kIntervalMs = config::kFeedbackIntervalMs;
+  constexpr uint32_t kIntervalMs = config::kFeedbackIntervalMsActive;
   const uint32_t now = millis();
   if (now - lastSendMs_ < kIntervalMs) {
     return;
@@ -26,7 +26,14 @@ void Feedback::tick(uint8_t errorFlags) {
 
   uint8_t buf[proto::kMaxFrameSize];
   const size_t n = proto::EncodeState(buf, sizeof(buf), encoders, 0, errorFlags);
-  hal::proto_uart::write(buf, n);
+  if (n == 0) {
+    return;
+  }
+  const size_t written = hal::proto_uart::write(buf, n);
+  if (written != n) {
+    MSTE_LOG("[fb] short write %u/%u\n", static_cast<unsigned>(written),
+             static_cast<unsigned>(n));
+  }
 }
 
 }  // namespace meister

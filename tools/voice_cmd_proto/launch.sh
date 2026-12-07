@@ -5,6 +5,10 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REQUESTED_PORT="${1:-8000}"
+if ! [[ "$REQUESTED_PORT" =~ ^[0-9]+$ ]] || [ "$REQUESTED_PORT" -lt 1 ] || [ "$REQUESTED_PORT" -gt 65535 ]; then
+  echo "usage: $0 [port (1-65535)]" >&2
+  exit 1
+fi
 MAX_TRIES=20
 SERVER_PID=""
 SERVER_LOG="$(mktemp)"
@@ -36,7 +40,7 @@ for offset in $(seq 0 $((MAX_TRIES - 1))); do
     if ! kill -0 "$SERVER_PID" 2>/dev/null; then
       break
     fi
-    if python3 -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=1).read(1)' "http://localhost:${candidate}/" 2>/dev/null; then
+    if python3 -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=1).read(1)' "http://127.0.0.1:${candidate}/" 2>/dev/null; then
       READY=1
       break
     fi

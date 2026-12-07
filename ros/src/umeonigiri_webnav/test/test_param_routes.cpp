@@ -74,6 +74,7 @@ class HttpServer {
                    vision_, mode_, params_);
     port_ = server_.bind_to_any_port("127.0.0.1");
     thread_ = std::thread([this] { server_.listen_after_bind(); });
+    server_.wait_until_ready();
     client_ = std::make_unique<httplib::Client>("127.0.0.1", port_);
   }
   ~HttpServer() {

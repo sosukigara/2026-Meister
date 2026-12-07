@@ -45,8 +45,8 @@ class SerialBridgeNode final : public rclcpp::Node {
     params.kinematics.wheelbase_m = declare_parameter<double>("wheelbase", 0.6075);
     params.kinematics.track_width_m = declare_parameter<double>("track_width", 0.3425);
     params.kinematics.use_4ws_ackermann = declare_parameter<bool>("use_4ws_ackermann", true);
-    // [m/s] nominal no-load max for LA8308 KV90 / 12V / 20:1 / phi100mm; override via launch
-    params.kinematics.max_linear_vel_mps = declare_parameter<double>("max_linear_vel", 0.22);
+    // [m/s] matches meister_robot.yaml max_linear_mm_per_sec (396 mm/s: 14 rps, 1:20, phi180mm).
+    params.kinematics.max_linear_vel_mps = declare_parameter<double>("max_linear_vel", 0.396);
     params.kinematics.max_steering_deg =
         declare_parameter<double>("max_steering_deg", 30.0);
     params.kinematics.steer_invert = declare_parameter<bool>("steer_invert", false);
@@ -98,7 +98,8 @@ class SerialBridgeNode final : public rclcpp::Node {
 
     odometry_ = std::make_unique<OdometryPublisher>(
         *this, odom_cfg, publish_odom_, publish_odom_tf_, odom_frame_id_, base_frame_id_);
-    feedback_publisher_ = std::make_unique<FeedbackPublisher>(*this);
+    const std::string imu_topic = declare_parameter<std::string>("imu_topic", "/imu/data");
+    feedback_publisher_ = std::make_unique<FeedbackPublisher>(*this, imu_topic);
 
     core_ = std::make_unique<BridgeCore>(
         params,

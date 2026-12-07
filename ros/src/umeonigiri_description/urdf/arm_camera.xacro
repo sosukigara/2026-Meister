@@ -67,8 +67,8 @@
   <joint name="arm_camera_joint" type="fixed">
     <parent link="arm_end_effector_link"/>
     <child link="arm_camera_link"/>
-    <!-- +X 前方、ピッチ -20deg で卓上/床の物体を見下ろす。 -->
-    <origin xyz="0.03 0 -0.01" rpy="0 -0.349 0"/>
+    <!-- +X 前方、ROS右手系でピッチ +20deg (+0.349 rad) が下向き（卓上/床を見下ろす）。 -->
+    <origin xyz="0.03 0 -0.01" rpy="0 0.349 0"/>
   </joint>
 
   <!-- 320x240 で十分に 30 fps を狙う。update_rate はシミュレーション時刻基準なので

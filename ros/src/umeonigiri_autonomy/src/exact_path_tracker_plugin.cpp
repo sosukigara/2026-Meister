@@ -94,12 +94,25 @@ class ExactPathTracker : public nav2_core::Controller {
     core_.SetConfig(active_cfg_);
   }
 
-  void cleanup() override { core_.Reset(); }
-  void activate() override { last_cmd_time_ = rclcpp::Time(0, 0, clock_->get_clock_type()); }
-  void deactivate() override {}
+  void cleanup() override {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    core_.Reset();
+  }
+  void activate() override {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (clock_) {
+      last_cmd_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
+    }
+  }
+  void deactivate() override {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    core_.Reset();
+    if (clock_) {
+      last_cmd_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
+    }
+  }
 
   void setPlan(const nav_msgs::msg::Path& path) override {
-    global_frame_ = path.header.frame_id;
     std::vector<Point2D> pts;
     pts.reserve(path.poses.size());
     for (const auto& ps : path.poses) {
@@ -108,6 +121,8 @@ class ExactPathTracker : public nav2_core::Controller {
     const double goal_yaw = path.poses.empty()
         ? std::numeric_limits<double>::quiet_NaN()
         : tf2::getYaw(path.poses.back().pose.orientation);
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    global_frame_ = path.header.frame_id;
     core_.SetPath(pts, goal_yaw);
   }
 
@@ -116,7 +131,11 @@ class ExactPathTracker : public nav2_core::Controller {
       const geometry_msgs::msg::Twist& velocity,
       nav2_core::GoalChecker* goal_checker) override {
     (void)goal_checker;
+    if (!clock_ || !costmap_ros_) {
+      throw nav2_core::ControllerException("ExactPathTracker is not configured");
+    }
 
+    std::lock_guard<std::mutex> lock(state_mutex_);
     geometry_msgs::msg::PoseStamped plan_pose = pose;
     if (!global_frame_.empty() && pose.header.frame_id != global_frame_) {
       try {
@@ -126,6 +145,15 @@ class ExactPathTracker : public nav2_core::Controller {
       } catch (const tf2::TransformException& ex) {
         throw nav2_core::ControllerTFError(std::string("TF error in ExactPathTracker: ") + ex.what());
       }
+    }
+
+    const Pose2D robot{
+        plan_pose.pose.position.x,
+        plan_pose.pose.position.y,
+        tf2::getYaw(plan_pose.pose.orientation)};
+    if (!std::isfinite(robot.x) || !std::isfinite(robot.y) || !std::isfinite(robot.yaw)) {
+      core_.OnControlAborted();
+      throw nav2_core::ControllerException("Non-finite robot pose in ExactPathTracker");
     }
 
     const rclcpp::Time now = clock_->now();
@@ -138,11 +166,6 @@ class ExactPathTracker : public nav2_core::Controller {
     }
     last_cmd_time_ = now;
 
-    const Pose2D robot{
-        plan_pose.pose.position.x,
-        plan_pose.pose.position.y,
-        tf2::getYaw(plan_pose.pose.orientation)};
-
     TrackerCommand cmd = core_.ComputeVelocity(
         robot, dt, velocity.linear.x, velocity.angular.z);
 
@@ -150,12 +173,14 @@ class ExactPathTracker : public nav2_core::Controller {
       const ForwardClearance clearance =
           EvaluateForwardClearance(pose, cmd.vx, cmd.wz, cmd.remaining_dist_m);
       if (clearance.blocked) {
+        core_.OnControlAborted();
         throw nav2_core::NoValidControl("ExactPathTracker detected imminent obstacle collision");
       }
       if (clearance.speed_scale < 0.999) {
         // Scale vx and wz together to preserve path curvature while yielding to high-cost cells.
         cmd.vx *= clearance.speed_scale;
         cmd.wz *= clearance.speed_scale;
+        core_.OverrideLastCommand(cmd.vx, cmd.wz);
       }
     }
 
@@ -168,6 +193,7 @@ class ExactPathTracker : public nav2_core::Controller {
   }
 
   void setSpeedLimit(const double& speed_limit, const bool& percentage) override {
+    std::lock_guard<std::mutex> lock(state_mutex_);
     active_cfg_ = base_cfg_;
     if (speed_limit > 0.0) {
       if (percentage) {
@@ -175,13 +201,17 @@ class ExactPathTracker : public nav2_core::Controller {
       } else {
         active_cfg_.max_linear_vel = std::min(base_cfg_.max_linear_vel, speed_limit);
       }
+      active_cfg_.min_linear_vel = std::min(base_cfg_.min_linear_vel, active_cfg_.max_linear_vel);
     }
     core_.SetConfig(active_cfg_);
   }
 
   void reset() override {
+    std::lock_guard<std::mutex> lock(state_mutex_);
     core_.Reset();
-    last_cmd_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
+    if (clock_) {
+      last_cmd_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
+    }
   }
 
  private:
@@ -197,6 +227,23 @@ class ExactPathTracker : public nav2_core::Controller {
     if (!costmap) {
       return res;
     }
+    geometry_msgs::msg::PoseStamped costmap_pose = local_pose;
+    const std::string costmap_frame = costmap_ros_->getGlobalFrameID();
+    if (!costmap_frame.empty() && !local_pose.header.frame_id.empty() &&
+        local_pose.header.frame_id != costmap_frame) {
+      if (!tf_) {
+        return res;
+      }
+      try {
+        geometry_msgs::msg::PoseStamped in = local_pose;
+        in.header.stamp = rclcpp::Time(0, 0, clock_->get_clock_type());
+        costmap_pose = tf_->transform(in, costmap_frame, tf2::durationFromSec(transform_tolerance_));
+      } catch (const tf2::TransformException&) {
+        res.blocked = true;
+        res.speed_scale = 0.0;
+        return res;
+      }
+    }
     // Clamp collision horizon to remaining distance so walls past the goal do not false-trigger.
     const double max_check_dist = std::max(0.05, remaining_dist_m - 0.04);
     const double check_time = std::min(collision_check_time_s_, max_check_dist / std::max(vx, 0.05));
@@ -208,20 +255,29 @@ class ExactPathTracker : public nav2_core::Controller {
     const unsigned char* char_map = costmap->getCharMap();
     const int size_x = static_cast<int>(costmap->getSizeInCellsX());
     const int size_y = static_cast<int>(costmap->getSizeInCellsY());
+    const double resolution = costmap->getResolution();
+    if (!char_map || size_x <= 0 || size_y <= 0 ||
+        !std::isfinite(resolution) || resolution <= 1e-9) {
+      return res;
+    }
     const double origin_x = costmap->getOriginX();
     const double origin_y = costmap->getOriginY();
-    const double inv_res = 1.0 / costmap->getResolution();
+    const double inv_res = 1.0 / resolution;
 
-    double x = local_pose.pose.position.x;
-    double y = local_pose.pose.position.y;
-    double yaw = tf2::getYaw(local_pose.pose.orientation);
+    double x = costmap_pose.pose.position.x;
+    double y = costmap_pose.pose.position.y;
+    double yaw = tf2::getYaw(costmap_pose.pose.orientation);
 
     const int mx0 = static_cast<int>(std::floor((x - origin_x) * inv_res));
     const int my0 = static_cast<int>(std::floor((y - origin_y) * inv_res));
-    const bool start_in_collision =
-        static_cast<unsigned>(mx0) < static_cast<unsigned>(size_x) &&
-        static_cast<unsigned>(my0) < static_cast<unsigned>(size_y) &&
-        char_map[my0 * size_x + mx0] >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE;
+    bool start_in_collision = false;
+    if (static_cast<unsigned>(mx0) < static_cast<unsigned>(size_x) &&
+        static_cast<unsigned>(my0) < static_cast<unsigned>(size_y)) {
+      const unsigned char c0 = char_map[my0 * size_x + mx0];
+      start_in_collision =
+          (c0 != nav2_costmap_2d::NO_INFORMATION) &&
+          (c0 >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE);
+    }
 
     constexpr double kSimDt = 0.05;
     constexpr unsigned char kSlowdownCostThreshold = 200;
@@ -277,6 +333,7 @@ class ExactPathTracker : public nav2_core::Controller {
   std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_ros_;
   rclcpp::Clock::SharedPtr clock_;
   rclcpp::Logger logger_{rclcpp::get_logger("ExactPathTracker")};
+  std::mutex state_mutex_;
   std::string global_frame_;
   TrackerConfig base_cfg_;
   TrackerConfig active_cfg_;

@@ -73,10 +73,13 @@ class LibSerialIo final : public SerialIo {
   }
 
   void Write(const uint8_t* data, std::size_t len) override {
+    if (data == nullptr || len == 0) {
+      return;
+    }
     port_.Write(LibSerial::DataBuffer(data, data + len));
   }
 
-  void Flush() override { port_.FlushOutputBuffer(); }
+  void Flush() override { port_.DrainWriteBuffer(); }
 
   void ResetInputBuffer() override { port_.FlushInputBuffer(); }
 

@@ -92,6 +92,11 @@ class StubMapSource : public MapSource {
   }
   std::optional<MapImage> RenderPng() override { return cache_.RenderPng(); }
   std::optional<json> RobotPose() override { return std::nullopt; }
+  std::vector<Waypoint> CoverageWaypoints(double, double) override {
+    return coverage_waypoints;
+  }
+
+  std::vector<Waypoint> coverage_waypoints;
 
  private:
   MapCache cache_;
@@ -165,6 +170,7 @@ class HttpServer {
                    vision_, mode_, params_);
     port_ = server_.bind_to_any_port("127.0.0.1");
     thread_ = std::thread([this] { server_.listen_after_bind(); });
+    server_.wait_until_ready();
     client_ = std::make_unique<httplib::Client>("127.0.0.1", port_);
   }
   ~HttpServer() {
@@ -711,6 +717,30 @@ TEST(HttpNavStopFlag, RejectsNonBooleanStop) {
       "/api/nav", R"({"waypoints":[{"x":1,"y":2,"stop":"no"}]})");
   EXPECT_EQ(reply.status, 400);
   EXPECT_TRUE(server.sink().submitted.empty());
+}
+
+TEST(HttpAppValidation, RejectsNonObjectJsonAndClampsCoverageResponse) {
+  HttpServer server;
+  server.source().coverage_waypoints = {{1.0, 2.0, 0.0, false}};
+
+  EXPECT_EQ(server.Post("/api/map/save", "[]").status, 400);
+  EXPECT_EQ(server.Post("/api/coverage", "[]").status, 400);
+  EXPECT_EQ(server.Post("/api/coverage", R"({"submit":"true"})").status, 400);
+
+  const Reply clamped = server.Post(
+      "/api/coverage", R"({"spacing_m":99.0,"clearance_m":0.01,"submit":false})");
+  ASSERT_EQ(clamped.status, 200);
+  const json body = json::parse(clamped.body);
+  EXPECT_DOUBLE_EQ(body.at("spacing_m").get<double>(), 2.0);
+  EXPECT_DOUBLE_EQ(body.at("clearance_m").get<double>(), 0.10);
+}
+
+TEST(HttpAppStaticFiles, RejectsDirectoryPath) {
+  StaticFiles files(std::filesystem::path(UMEONIGIRI_WEBUI_DIR));
+  httplib::Response res;
+  res.status = 200;
+  files.Serve(res, "/js", std::nullopt);
+  EXPECT_EQ(res.status, 404);
 }
 
 }  // namespace

@@ -83,11 +83,19 @@ OnnxSession::OnnxSession(const std::string& model_path, int intra_op_threads)
   input_name_ = in_name.get();
   output_name_ = out_name.get();
 
-  const auto type_info = impl_->session->GetInputTypeInfo(0);
-  input_shape_ =
-      RequireStaticRank4(type_info.GetTensorTypeAndShapeInfo().GetShape());
-  output_shape_ = RequireStatic(
-      impl_->session->GetOutputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape());
+  const auto in_type_info = impl_->session->GetInputTypeInfo(0);
+  const auto in_tensor_info = in_type_info.GetTensorTypeAndShapeInfo();
+  if (in_tensor_info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+    throw std::runtime_error("ONNX 入力テンソルは float32 である必要があります");
+  }
+  input_shape_ = RequireStaticRank4(in_tensor_info.GetShape());
+
+  const auto out_type_info = impl_->session->GetOutputTypeInfo(0);
+  const auto out_tensor_info = out_type_info.GetTensorTypeAndShapeInfo();
+  if (out_tensor_info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+    throw std::runtime_error("ONNX 出力テンソルは float32 である必要があります");
+  }
+  output_shape_ = RequireStatic(out_tensor_info.GetShape());
 }
 
 void OnnxSession::RunInto(const float* input_data, std::size_t input_count,
@@ -109,6 +117,9 @@ void OnnxSession::RunInto(const float* input_data, std::size_t input_count,
         input_shape_.data(), input_shape_.size());
     auto outputs = impl_->session->Run(Ort::RunOptions{nullptr}, input_names,
                                        &in_tensor, 1, output_names, 1);
+    if (outputs.empty() || !outputs.front().IsTensor()) {
+      throw std::runtime_error("ONNX 出力テンソルが取得できませんでした");
+    }
     const float* data = outputs.front().GetTensorData<float>();
     const size_t count =
         outputs.front().GetTensorTypeAndShapeInfo().GetElementCount();

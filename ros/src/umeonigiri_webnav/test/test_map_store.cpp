@@ -47,7 +47,9 @@ TEST(MapStore, DefaultNameFallsBackWhenWorldIsUnusable) {
 }
 
 TEST(MapStore, ListsMapStemsSortedAndIgnoresOtherFiles) {
-  const auto dir = std::filesystem::temp_directory_path() / "meister_map_store_test";
+  const auto dir = std::filesystem::temp_directory_path() /
+                   ("meister_map_store_test_" +
+                    std::string(testing::UnitTest::GetInstance()->current_test_info()->name()));
   std::filesystem::remove_all(dir);
   std::filesystem::create_directories(dir);
   for (const char* name : {"b_second.yaml", "a_first.yaml", "notes.txt"}) {
@@ -76,7 +78,9 @@ TEST(MapStore, NameOrDefaultFillsTheEmptyCase) {
 
 TEST(MapStore, DeleteRemovesYamlAndBothImageFormats) {
   const auto dir =
-      std::filesystem::temp_directory_path() / "meister_map_delete_test";
+      std::filesystem::temp_directory_path() /
+      ("meister_map_delete_test_" +
+       std::string(testing::UnitTest::GetInstance()->current_test_info()->name()));
   std::filesystem::remove_all(dir);
   std::filesystem::create_directories(dir);
   for (const char* name : {"warehouse.yaml", "warehouse.png", "warehouse.pgm",
@@ -99,6 +103,13 @@ TEST(MapStore, DeleteRejectsUnsafeNames) {
   EXPECT_FALSE(DeleteMapFiles("/tmp", "../etc/passwd").empty());
   EXPECT_FALSE(DeleteMapFiles("/tmp", "a/b").empty());
   EXPECT_FALSE(DeleteMapFiles("/tmp", "").empty());
+}
+
+TEST(MapStore, DefaultNameCapsAt64Chars) {
+  const std::string long_world(60, 'w');
+  const std::string name = DefaultMapName(long_world, "20261118-110000");
+  EXPECT_LE(name.size(), 64u);
+  EXPECT_TRUE(IsValidMapName(name));
 }
 
 }  // namespace

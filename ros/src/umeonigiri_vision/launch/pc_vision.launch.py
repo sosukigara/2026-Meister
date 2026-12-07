@@ -4,7 +4,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch import conditions
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
@@ -24,6 +24,14 @@ def default_rknn_model(share):
     return os.path.join(share, "models", "yolov8s-zoo.rknn")
 
 
+def _validate_backend(context):
+    backend = LaunchConfiguration("backend").perform(context)
+    if backend not in ("npu", "onnx"):
+        raise RuntimeError(
+            f"Unsupported backend='{backend}'. Expected 'npu' or 'onnx'.")
+    return []
+
+
 def generate_launch_description():
     share = get_package_share_directory("umeonigiri_vision")
     labels = os.path.join(share, "config", "coco_labels.txt")
@@ -31,7 +39,7 @@ def generate_launch_description():
     on_onnx = conditions.LaunchConfigurationEquals("backend", "onnx")
     # NPU node opens /dev/video0 directly; only start pc_camera for ONNX to avoid V4L2 contention.
     camera_on = conditions.IfCondition(PythonExpression([
-        "'", LaunchConfiguration("use_pc_camera"), "' == 'true' and '",
+        "'", LaunchConfiguration("use_pc_camera"), "'.lower() == 'true' and '",
         LaunchConfiguration("backend"), "' == 'onnx'"
     ]))
 
@@ -100,6 +108,16 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "tracker_max_missed", default_value="3",
             description="トラッカ見失い許容フレーム数"),
+        DeclareLaunchArgument(
+            "use_topic_input", default_value="false",
+            description="npu 時に V4L2 ではなく image_topic から画像を受信するか"),
+        DeclareLaunchArgument(
+            "class_agnostic_grasp_fallback", default_value="true",
+            description="YOLO 未検出時に中央 ROI 輪郭/FastSAM フォールバックを有効化"),
+        DeclareLaunchArgument(
+            "fastsam_model", default_value="",
+            description="FastSAM RKNN モデルのパス (空で無効)"),
+        OpaqueFunction(function=_validate_backend),
 
         Node(
             package="umeonigiri_vision",
@@ -135,6 +153,10 @@ def generate_launch_description():
                 "tracker_enabled": LaunchConfiguration("tracker_enabled"),
                 "tracker_min_hits": LaunchConfiguration("tracker_min_hits"),
                 "tracker_max_missed": LaunchConfiguration("tracker_max_missed"),
+                "image_topic": LaunchConfiguration("image_topic"),
+                "use_topic_input": LaunchConfiguration("use_topic_input"),
+                "class_agnostic_grasp_fallback": LaunchConfiguration("class_agnostic_grasp_fallback"),
+                "fastsam_model": LaunchConfiguration("fastsam_model"),
             }],
             condition=on_npu,
         ),

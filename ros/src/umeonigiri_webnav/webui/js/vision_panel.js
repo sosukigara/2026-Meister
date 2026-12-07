@@ -32,6 +32,7 @@ export function createVisionPanel({
 }) {
   let current = null;
   let streaming = false;
+  let dialogOpen = false;
   let retryTimer = null;
   let polling = false;
   let detectionsKey = null;
@@ -47,6 +48,7 @@ export function createVisionPanel({
   }
 
   function ensureStream(shouldStream) {
+    const active = Boolean(shouldStream) && !dialogOpen;
     if (!pageLoaded) return;
     if (retryTimer !== null) return;
     if (imageEl.naturalWidth > 0) {
@@ -55,7 +57,7 @@ export function createVisionPanel({
     }
     if (
       streaming &&
-      shouldStream &&
+      active &&
       imageEl.naturalWidth === 0 &&
       Date.now() - streamStartedAt > stallRetryMs
     ) {
@@ -66,9 +68,9 @@ export function createVisionPanel({
       stallRetryMs = Math.min(stallRetryMs * 2, STALL_MAX_MS);
       streaming = false;
     }
-    if (shouldStream === streaming) return;
-    streaming = shouldStream;
-    if (shouldStream) {
+    if (active === streaming) return;
+    streaming = active;
+    if (active) {
       imageEl.hidden = false;
       streamStartedAt = Date.now();
       imageEl.src = `${STREAM_URL}?t=${streamStartedAt}`;
@@ -103,6 +105,9 @@ export function createVisionPanel({
         onNotice('表示できる認識映像がまだありません', 'info');
         return;
       }
+      dialogOpen = true;
+      // Pause background MJPEG stream so only one server thread is held.
+      ensureStream(false);
       dialogImgEl.src = `${STREAM_URL}?expand=${Date.now()}`;
       dialogEl.showModal();
     });
@@ -114,7 +119,13 @@ export function createVisionPanel({
     dialogEl.addEventListener('click', (event) => {
       if (event.target === dialogEl) closeDialog();
     });
-    dialogEl.addEventListener('close', () => dialogImgEl.removeAttribute('src'));
+    dialogEl.addEventListener('close', () => {
+      dialogOpen = false;
+      dialogImgEl.removeAttribute('src');
+      if (!document.hidden && current) {
+        ensureStream(Boolean(current.monitor && current.has_frame));
+      }
+    });
   }
 
   function renderDetections(status) {
@@ -203,6 +214,10 @@ export function createVisionPanel({
       : '推論を止めて CPU を空けています';
 
     if (expandEl) expandEl.disabled = !(monitor && hasFrame);
+    if (!monitor && dialogEl?.open) {
+      dialogImgEl?.removeAttribute('src');
+      dialogEl.close();
+    }
 
     renderDetections(status);
     ensureStream(monitor && hasFrame);

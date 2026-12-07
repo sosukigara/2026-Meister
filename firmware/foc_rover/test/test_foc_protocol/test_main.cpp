@@ -76,6 +76,8 @@ void test_unknown_and_malformed() {
   expect("S now", foc::Command::kError);
   expect("? 5", foc::Command::kError);
   expect("T nan", foc::Command::kError);
+  expect("T inf", foc::Command::kError);
+  expect("T -inf", foc::Command::kError);
   expect("T 1e999", foc::Command::kError);
   TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(foc::Command::kError),
                           static_cast<uint8_t>(foc::classify(nullptr).cmd));

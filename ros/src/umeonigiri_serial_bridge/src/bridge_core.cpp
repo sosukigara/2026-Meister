@@ -60,6 +60,10 @@ void BridgeCore::DropLink() {
     std::lock_guard<std::mutex> lock(link_mutex_);
     broken = std::move(link_);
   }
+  {
+    std::lock_guard<std::mutex> lock(rx_mutex_);
+    parser_.Clear();
+  }
   if (!broken) {
     return;
   }
@@ -67,22 +71,22 @@ void BridgeCore::DropLink() {
   QuarantinedLinks().push_back(std::move(broken));
 }
 
-void BridgeCore::WriteJoined(const std::vector<uint8_t>& bytes) {
+bool BridgeCore::WriteJoined(const std::vector<uint8_t>& bytes) {
   const std::shared_ptr<SerialIo> link = CurrentLink();
   if (!link) {
-    return;
+    return false;
   }
   link->Write(bytes.data(), bytes.size());
   link->Flush();
+  return true;
 }
 
-void BridgeCore::WriteFrames(const std::vector<std::vector<uint8_t>>& frames) {
+bool BridgeCore::WriteFramesLocked(const std::vector<std::vector<uint8_t>>& frames) {
   std::vector<uint8_t> joined;
   for (const auto& f : frames) {
     joined.insert(joined.end(), f.begin(), f.end());
   }
-  std::lock_guard<std::mutex> lock(tx_mutex_);
-  WriteJoined(joined);
+  return WriteJoined(joined);
 }
 
 void BridgeCore::OnCmdVel(double vx, double wz) {
@@ -104,8 +108,8 @@ void BridgeCore::OnCmdVel(double vx, double wz) {
   frames.emplace_back(buf, buf + steer);
   const auto vel = EncodeVelocity(buf, sizeof(buf), vel_arr);
   frames.emplace_back(buf, buf + vel);
-  WriteFrames(frames);
-
+  std::lock_guard<std::mutex> lock(tx_mutex_);
+  WriteFramesLocked(frames);
   last_cmd_time_s_ = clock_();
   zero_sent_ = false;
 }
@@ -121,7 +125,8 @@ bool BridgeCore::OnArmJoint(const std::vector<int16_t>& angles) {
   // Clamped at frame boundary in frames.hpp using firmware limits.
   uint8_t buf[proto::kMaxFrameSize];
   const auto n = EncodeArm(buf, sizeof(buf), arr);
-  WriteFrames({std::vector<uint8_t>(buf, buf + n)});
+  std::lock_guard<std::mutex> lock(tx_mutex_);
+  WriteFramesLocked({std::vector<uint8_t>(buf, buf + n)});
   last_arm_time_s_ = clock_();
   arm_idle_logged_ = false;
   return true;
@@ -130,7 +135,8 @@ bool BridgeCore::OnArmJoint(const std::vector<int16_t>& angles) {
 void BridgeCore::OnGripper(uint8_t cmd) {
   uint8_t buf[proto::kMaxFrameSize];
   const auto n = EncodeGripper(buf, sizeof(buf), cmd);
-  WriteFrames({std::vector<uint8_t>(buf, buf + n)});
+  std::lock_guard<std::mutex> lock(tx_mutex_);
+  WriteFramesLocked({std::vector<uint8_t>(buf, buf + n)});
 }
 
 void BridgeCore::SendStop() {
@@ -140,12 +146,14 @@ void BridgeCore::SendStop() {
   add(EncodeSteering(buf, sizeof(buf), Uniform<SteeringArray>(0)));
   add(EncodeVelocity(buf, sizeof(buf), Uniform<VelocityArray>(0)));
   std::lock_guard<std::mutex> lock(tx_mutex_);
-  WriteJoined(joined);
-  zero_sent_ = true;
+  if (WriteJoined(joined)) {
+    zero_sent_ = true;
+  }
 }
 
 WatchdogVerdict BridgeCore::OnWatchdog(double now_s) {
   WatchdogVerdict verdict;
+  std::lock_guard<std::mutex> lock(tx_mutex_);
   // Hold last arm target on timeout; CMD_ARM_ANGLE is absolute, so sending 0 would move the arm.
   if (!arm_idle_logged_ && now_s >= last_arm_time_s_ + params_.cmd_timeout_s) {
     arm_idle_logged_ = true;
@@ -154,8 +162,15 @@ WatchdogVerdict BridgeCore::OnWatchdog(double now_s) {
   if (zero_sent_ || now_s < last_cmd_time_s_ + params_.cmd_timeout_s) {
     return verdict;
   }
-  SendStop();
-  verdict.send_stop = true;
+  uint8_t buf[proto::kMaxFrameSize];
+  std::vector<uint8_t> joined;
+  auto add = [&](std::size_t n) { joined.insert(joined.end(), buf, buf + n); };
+  add(EncodeSteering(buf, sizeof(buf), Uniform<SteeringArray>(0)));
+  add(EncodeVelocity(buf, sizeof(buf), Uniform<VelocityArray>(0)));
+  if (WriteJoined(joined)) {
+    zero_sent_ = true;
+    verdict.send_stop = true;
+  }
   return verdict;
 }
 
@@ -171,7 +186,10 @@ bool BridgeCore::RxOnce(std::vector<Feedback>* states, std::vector<uint8_t>* fb_
     return true;
   }
   std::vector<proto::Frame> frames;
-  parser_.Feed(buf, n, &frames);
+  {
+    std::lock_guard<std::mutex> lock(rx_mutex_);
+    parser_.Feed(buf, n, &frames);
+  }
   for (const auto& frame : frames) {
     if (frame.type == proto::kFbState) {
       states->push_back(DecodeStateFrame(frame));

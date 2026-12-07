@@ -6,6 +6,7 @@ d500_node:
     frame_id: "lidar_link"
     topic_name: "/scan"
     odom_topic: "/odom"
+    imu_topic: "/imu/data"
 
     range_min: 0.12
     range_max: 12.0
@@ -19,3 +20,8 @@ d500_node:
     speckle_max_neighbor_diff: 0.25
     deskew_enabled: true
     deskew_min_wz: 0.05
+    deskew_min_vx: 0.02
+    deskew_sign: 1.0
+    min_intensity: 15
+    tilt_compensation_enabled: false
+    max_tilt_rad: 0.25

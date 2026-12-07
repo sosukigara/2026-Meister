@@ -13,7 +13,7 @@ class FocGuard {
   void arm();
   void disarm();
   void feed();
-  bool tripped() const { return tripped_; }
+  bool tripped() const;
   void clearTrip();
 
  private:
@@ -25,6 +25,7 @@ class FocGuard {
   volatile bool tripped_ = false;
   bool started_ = false;
   hw_timer_t* timer_ = nullptr;
+  mutable portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
 };
 
 #endif  // FOC_GUARD_H

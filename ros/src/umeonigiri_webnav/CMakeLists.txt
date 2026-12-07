@@ -145,7 +145,7 @@ endif()
 ament_export_include_directories(include)
 ament_export_libraries(umeonigiri_webnav_core)
 ament_export_dependencies(rclcpp rclcpp_action nav_msgs sensor_msgs vision_msgs
-  geometry_msgs tf2_msgs lifecycle_msgs nav2_msgs ament_index_cpp rcl_interfaces
-  OpenCV nlohmann_json)
+  geometry_msgs tf2_msgs lifecycle_msgs nav2_msgs ament_index_cpp std_msgs std_srvs
+  rcl_interfaces OpenCV nlohmann_json)
 
 ament_package()

@@ -33,7 +33,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     // Null until init finishes; analyze drops frames while preview stays live.
     @Volatile private var detector: Detector? = null
-    private var detectorStatus = "loading..."
+    @Volatile private var destroyed = false
+    @Volatile private var detectorStatus = "loading..."
     private var lensFacing = CameraSelector.LENS_FACING_BACK
     private val counter = FpsCounter()
     private val cpu = CpuMonitor()
@@ -47,7 +48,11 @@ class MainActivity : AppCompatActivity() {
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) startCamera()
+            if (granted) {
+                startCamera()
+            } else {
+                binding.hudDet.text = "camera permission denied"
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,12 +73,19 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(bar: SeekBar?) = Unit
         })
         binding.switchCameraButton.setOnClickListener {
+            if (checkSelfPermission(Manifest.permission.CAMERA) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                permissionLauncher.launch(Manifest.permission.CAMERA)
+                return@setOnClickListener
+            }
+            val prevLens = lensFacing
             lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
                 CameraSelector.LENS_FACING_FRONT
             } else {
                 CameraSelector.LENS_FACING_BACK
             }
-            startCamera()
+            startCamera(fallbackLens = prevLens)
         }
 
         if (checkSelfPermission(Manifest.permission.CAMERA) ==
@@ -87,42 +99,71 @@ class MainActivity : AppCompatActivity() {
 
     private fun initDetector() {
         val d = try {
-            YoloDetector(this).also {
-                it.validate()
-                detectorStatus = it.label()
+            val yolo = YoloDetector(this)
+            try {
+                yolo.validate()
+                detectorStatus = yolo.label()
+                yolo
+            } catch (e: Exception) {
+                yolo.close()
+                throw e
             }
         } catch (e: Exception) {
             detectorStatus = "FAKE (${e.message})"
             FakeDetector()
         }
+        if (destroyed) {
+            d.close()
+            return
+        }
         detector = d
         Log.i(LOG_TAG, "detector ready: $detectorStatus")
-        runOnUiThread { binding.hudDet.text = detectorStatus }
+        runOnUiThread {
+            if (!isDestroyed && !isFinishing) {
+                binding.hudDet.text = detectorStatus
+            }
+        }
     }
 
-    private fun startCamera() {
+    private fun startCamera(fallbackLens: Int? = null) {
+        if (checkSelfPermission(Manifest.permission.CAMERA) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
-            val provider = providerFuture.get()
-            val preview = Preview.Builder().build().also {
-                it.setSurfaceProvider(binding.previewView.surfaceProvider)
+            if (isDestroyed || isFinishing) return@addListener
+            try {
+                val provider = providerFuture.get()
+                val preview = Preview.Builder().build().also {
+                    it.setSurfaceProvider(binding.previewView.surfaceProvider)
+                }
+                val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
+                val analysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(
+                        ResolutionSelector.Builder().setResolutionStrategy(
+                            ResolutionStrategy(
+                                Size(ANALYSIS_WIDTH, ANALYSIS_HEIGHT),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                            ),
+                        ).build(),
+                    )
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                    .also { it.setAnalyzer(analysisExecutor, ::analyze) }
+                provider.unbindAll()
+                binding.overlay.setMirror(lensFacing == CameraSelector.LENS_FACING_FRONT)
+                provider.bindToLifecycle(this, selector, preview, analysis)
+            } catch (e: Exception) {
+                Log.e(LOG_TAG, "startCamera failed for lens=$lensFacing", e)
+                if (fallbackLens != null && fallbackLens != lensFacing) {
+                    lensFacing = fallbackLens
+                    startCamera(fallbackLens = null)
+                } else {
+                    binding.hudDet.text = "camera error: ${e.message}"
+                }
             }
-            val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
-            val analysis = ImageAnalysis.Builder()
-                .setResolutionSelector(
-                    ResolutionSelector.Builder().setResolutionStrategy(
-                        ResolutionStrategy(
-                            Size(ANALYSIS_WIDTH, ANALYSIS_HEIGHT),
-                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
-                        ),
-                    ).build(),
-                )
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .build()
-                .also { it.setAnalyzer(analysisExecutor, ::analyze) }
-            provider.unbindAll()
-            binding.overlay.setMirror(lensFacing == CameraSelector.LENS_FACING_FRONT)
-            provider.bindToLifecycle(this, selector, preview, analysis)
         }, ContextCompat.getMainExecutor(this))
     }
 
@@ -162,8 +203,11 @@ class MainActivity : AppCompatActivity() {
                             " objs=${results.size}$topStr thr=$threshold",
                     )
                 }
+                val bmpW = bitmap.width
+                val bmpH = bitmap.height
                 runOnUiThread {
-                    binding.overlay.setDetections(results, bitmap.width, bitmap.height)
+                    if (isDestroyed || isFinishing) return@runOnUiThread
+                    binding.overlay.setDetections(results, bmpW, bmpH)
                     binding.hudFps.text = "%.1f fps".format(counter.fps())
                     binding.hudMs.text = "%d ms".format(counter.lastInferenceMs())
                     binding.hudCount.text = "%d objs".format(results.size)
@@ -186,14 +230,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         // Wait for in-flight analyze() to finish before closing native ORT session.
         analysisExecutor.shutdown()
-        try {
+        val terminated = try {
             analysisExecutor.awaitTermination(5, TimeUnit.SECONDS)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
+            false
         }
-        detector?.close()
+        if (terminated) {
+            detector?.close()
+            detector = null
+        } else {
+            Log.w(LOG_TAG, "analysisExecutor did not terminate in time; skipping unsafe native close")
+        }
         super.onDestroy()
     }
 }

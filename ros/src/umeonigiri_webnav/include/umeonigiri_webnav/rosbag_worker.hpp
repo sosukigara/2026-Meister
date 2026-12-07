@@ -50,6 +50,7 @@ class RosbagWorker : public RosbagSink {
 
   std::filesystem::path bag_root_;
   mutable std::mutex mutex_;
+  mutable bool stopping_ = false;
   mutable pid_t pid_ = -1;
   mutable std::string active_bag_;
   mutable std::filesystem::path active_path_;

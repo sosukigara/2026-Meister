@@ -67,7 +67,7 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
  public:
   Chassis4wsGazeboBridge() : rclcpp::Node("chassis_4ws_gazebo_bridge") {
     // 14 motor rps / 20:1 gear * pi * 0.180 m = 0.396 m/s (meister_robot.yaml).
-    max_wheel_speed_mps_ = declare_parameter<double>("max_wheel_speed_mps", 0.396);
+    max_wheel_speed_mps_ = std::max(0.01, declare_parameter<double>("max_wheel_speed_mps", 0.396));
     publish_joint_states_ = declare_parameter<bool>("publish_joint_states", true);
 
     const auto cmd_qos = rclcpp::QoS(rclcpp::KeepLast(1));
@@ -93,6 +93,11 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
     cmd_vel_sub_ = create_subscription<geometry_msgs::msg::Twist>(
         "/cmd_vel", 10,
         [this](const geometry_msgs::msg::Twist::SharedPtr msg) {
+          if (!std::isfinite(msg->linear.x) || !std::isfinite(msg->angular.z)) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+                                 "Ignoring non-finite /cmd_vel");
+            return;
+          }
           target_vx_ = msg->linear.x;
           target_wz_ = msg->angular.z;
           last_cmd_time_ = now();
@@ -175,9 +180,13 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
   void Step() {
     double vx = 0.0;
     double wz = 0.0;
-    if (has_cmd_ && (now() - last_cmd_time_).seconds() <= kCmdTimeoutSec) {
-      vx = target_vx_;
-      wz = target_wz_;
+    const rclcpp::Time t_now = now();
+    if (has_cmd_) {
+      const double cmd_age = (t_now - last_cmd_time_).seconds();
+      if (cmd_age >= 0.0 && cmd_age <= kCmdTimeoutSec) {
+        vx = target_vx_;
+        wz = target_wz_;
+      }
     }
 
     std::array<double, 6> wheel_v{};
@@ -185,7 +194,8 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
 
     // Closed-loop IMU yaw-rate PI trim compensates middle-wheel scrub during 4WS turns.
     double wz_eff = wz;
-    if (std::abs(wz) > 0.05 && has_imu_ && (now() - last_imu_time_).seconds() <= 0.25) {
+    const double imu_age = has_imu_ ? (t_now - last_imu_time_).seconds() : -1.0;
+    if (std::abs(wz) > 0.05 && has_imu_ && imu_age >= 0.0 && imu_age <= 0.25) {
       const double wz_err = wz - imu_wz_;
       wz_int_ = std::clamp(wz_int_ + wz_err * kControlPeriodSec, -0.35, 0.35);
       const double max_trim = 0.25 * std::abs(wz);
@@ -211,6 +221,15 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
           } else if (angle < -M_PI_2) {
             angle += M_PI;
             dir = -1.0;
+          }
+          // Hysteresis near +/-pi/2 boundary to prevent 180-deg servo chattering when vx ~= 0.
+          if (std::abs(std::abs(angle) - M_PI_2) < 0.08) {
+            const double flipped = (angle >= 0.0) ? (angle - M_PI) : (angle + M_PI);
+            if (std::abs(flipped) <= kMaxSteerRad + 0.08 &&
+                std::abs(flipped - last_steer_cmd_[i]) < std::abs(angle - last_steer_cmd_[i])) {
+              angle = flipped;
+              dir = -dir;
+            }
           }
           steer_cmd[i] = std::clamp(angle, -kMaxSteerRad, kMaxSteerRad);
           wheel_v[i] = dir * std::hypot(v_xi, v_yi);

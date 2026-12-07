@@ -12,6 +12,11 @@
 
 namespace umeonigiri_webnav {
 
+inline constexpr double kMinCoverageSpacingM = 0.20;
+inline constexpr double kMaxCoverageSpacingM = 2.0;
+inline constexpr double kMinCoverageClearanceM = 0.10;
+inline constexpr double kMaxCoverageClearanceM = 1.5;
+
 // Generates a boustrophedon (lawnmower) floor-coverage waypoint sequence across all
 // navigable free space in the OccupancyGrid so the eye-in-hand camera sweeps every
 // reachable floor cell at least once.

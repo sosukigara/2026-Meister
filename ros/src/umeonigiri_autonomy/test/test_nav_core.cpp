@@ -682,5 +682,129 @@ TEST(ExactPathTrackerCore, CurvesSmoothlyWithoutStopPivotOnMovingReplanDeflectio
   EXPECT_GT(cmd.vx, 0.15);
 }
 
+TEST(ShortestSmoothPlannerCore, SwarProbeDetectsLethalAdjacentToUnknown) {
+  // Regression for SWAR borrow propagation: 0xFF (255, unknown) immediately followed by
+  // 0xFE (254, lethal) in the same 8-byte word must still be detected as blocked.
+  const int w = 64, h = 64;
+  std::vector<uint8_t> data(w * h, 255);  // unknown everywhere (allow_unknown=true)
+  // Place a 1-cell thin vertical lethal wall at x = 32 from y = 0..45 (blocking direct route).
+  for (int y = 0; y <= 45; ++y) {
+    data[y * w + 32] = 254;
+  }
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+  PlannerConfig cfg;
+  cfg.allow_unknown = true;
+  cfg.obstacle_cost = 253;
+
+  const auto res = PlanShortestSmoothPath(grid, {0.4, 0.8}, {2.6, 0.8}, cfg);
+  ASSERT_TRUE(res.success);
+  for (const auto& p : res.poses) {
+    const int mx = static_cast<int>(std::floor(p.x / grid.resolution));
+    const int my = static_cast<int>(std::floor(p.y / grid.resolution));
+    ASSERT_GE(mx, 0);
+    ASSERT_LT(mx, w);
+    ASSERT_GE(my, 0);
+    ASSERT_LT(my, h);
+    EXPECT_NE(data[my * w + mx], 254);
+  }
+}
+
+TEST(ShortestSmoothPlannerCore, RejectsNonFiniteInputsAndHonorsCancelChecker) {
+  const int w = 40, h = 40;
+  std::vector<uint8_t> data(w * h, 0);
+  const double nan_v = std::numeric_limits<double>::quiet_NaN();
+  const double inf_v = std::numeric_limits<double>::infinity();
+
+  CostGridView bad_res{data.data(), w, h, nan_v, 0.0, 0.0};
+  EXPECT_FALSE(PlanShortestSmoothPath(bad_res, {0.5, 0.5}, {1.5, 1.5}).success);
+
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+  EXPECT_FALSE(PlanShortestSmoothPath(grid, {nan_v, 0.5}, {1.5, 1.5}).success);
+  EXPECT_FALSE(PlanShortestSmoothPath(grid, {0.5, 0.5}, {inf_v, 1.5}).success);
+
+  // Place a wall so JPS runs and cancel_checker aborts immediately.
+  for (int y = 0; y < 30; ++y) data[y * w + 20] = 254;
+  const auto canceled = PlanShortestSmoothPath(
+      grid, {0.2, 0.2}, {1.8, 0.2}, PlannerConfig{}, [] { return true; });
+  EXPECT_FALSE(canceled.success);
+}
+
+TEST(ShortestSmoothPlannerCore, SameCellCloseGoalProducesTrackablePath) {
+  const int w = 40, h = 40;
+  std::vector<uint8_t> data(w * h, 0);
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+  // Two points inside the same 5 cm cell separated by ~4.2 cm (> 4 cm goal tolerance).
+  const auto res = PlanShortestSmoothPath(grid, {0.505, 0.505}, {0.535, 0.535});
+  ASSERT_TRUE(res.success);
+  EXPECT_GE(res.poses.size(), 2u);
+  EXPECT_GT(res.path_length_m, 0.03);
+}
+
+TEST(ShortestSmoothPlannerCore, LargeFilletDoesNotClipThinWall) {
+  const int w = 120, h = 120;
+  std::vector<uint8_t> data(w * h, 0);
+  // 1-cell thin L-wall right inside a sharp corner.
+  for (int y = 0; y <= 60; ++y) data[y * w + 60] = 254;
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+  PlannerConfig cfg;
+  cfg.min_turning_radius_m = 0.50;
+  const auto res = PlanShortestSmoothPath(grid, {1.0, 1.0}, {5.0, 1.0}, cfg);
+  ASSERT_TRUE(res.success);
+  for (const auto& p : res.poses) {
+    const int mx = static_cast<int>(std::floor(p.x / grid.resolution));
+    const int my = static_cast<int>(std::floor(p.y / grid.resolution));
+    ASSERT_GE(mx, 0);
+    ASSERT_LT(mx, w);
+    ASSERT_GE(my, 0);
+    ASSERT_LT(my, h);
+    EXPECT_LT(data[my * w + mx], 253);
+  }
+}
+
+TEST(ExactPathTrackerCore, MinTurningRadiusDisablesStartInPlaceRotation) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 40; ++i) path.push_back({0.05 * i, 0.0});
+  TrackerConfig cfg;
+  cfg.min_turning_radius_m = 0.50;
+  cfg.start_rotate_enter_rad = 0.40;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path);
+
+  // Facing 120 deg away: must NOT stop to rotate in place when min_turning_radius_m > 0.
+  const auto cmd = tracker.ComputeVelocity({0.0, 0.0, 2.1}, 0.025, 0.1, 0.0);
+  EXPECT_FALSE(cmd.rotating_to_start);
+  EXPECT_LE(std::abs(cmd.wz), cmd.vx / cfg.min_turning_radius_m + 1e-6);
+}
+
+TEST(ExactPathTrackerCore, DynamicSpeedLimitAndOverrideSyncAndSanitizeConfig) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 60; ++i) path.push_back({0.05 * i, 0.0});
+  TrackerConfig cfg;
+  cfg.max_linear_vel = 0.50;
+  cfg.min_linear_vel = 0.08;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path);
+
+  // Lower speed limit below original min_linear_vel and verify immediate velocity cap.
+  cfg.max_linear_vel = 0.05;
+  tracker.SetConfig(cfg);
+  const auto c1 = tracker.ComputeVelocity({0.0, 0.0, 0.0}, 0.04, 0.0, 0.0);
+  EXPECT_LE(c1.vx, 0.05 + 1e-6);
+
+  tracker.OverrideLastCommand(0.02, 0.0);
+  tracker.OnControlAborted();
+
+  // Degenerate / negative config values must not produce NaN.
+  TrackerConfig bad;
+  bad.max_lateral_accel = -1.0;
+  bad.max_angular_accel = 0.0;
+  bad.max_linear_accel = -0.5;
+  bad.max_linear_decel = -0.5;
+  tracker.SetConfig(bad);
+  const auto c2 = tracker.ComputeVelocity({0.1, 0.02, 0.1}, 0.04);
+  EXPECT_TRUE(std::isfinite(c2.vx));
+  EXPECT_TRUE(std::isfinite(c2.wz));
+}
+
 }  // namespace
 }  // namespace umeonigiri_autonomy

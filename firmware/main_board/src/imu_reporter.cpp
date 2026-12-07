@@ -19,12 +19,16 @@ constexpr uint32_t kRetryIntervalMs = 2000;  // ms
 void ImuReporter::begin() {
   if (!config::kImuEnabled) {
     ok_ = true;  // keep sensor error bit clear when IMU is disabled
+    initializing_ = false;
     return;
   }
-  ok_ = hal::imu_bno055::begin(config::kImuSdaPin, config::kImuSclPin,
-                               config::kImuAddr);
-  MSTE_LOG("[imu] bno055 %s (sda=%u scl=%u addr=0x%02X)\n", ok_ ? "ok" : "NG",
-           config::kImuSdaPin, config::kImuSclPin, config::kImuAddr);
+  const uint32_t now = millis();
+  ok_ = false;
+  lastRetryMs_ = now;
+  hal::imu_bno055::startInit(config::kImuSdaPin, config::kImuSclPin,
+                             config::kImuAddr, now);
+  initializing_ = (hal::imu_bno055::pollInit(now) ==
+                   hal::imu_bno055::InitStatus::kInProgress);
 }
 
 void ImuReporter::tick() {
@@ -32,9 +36,20 @@ void ImuReporter::tick() {
     return;
   }
   const uint32_t now = millis();
+  if (initializing_) {
+    const auto status = hal::imu_bno055::pollInit(now);
+    if (status == hal::imu_bno055::InitStatus::kInProgress) {
+      return;
+    }
+    initializing_ = false;
+    ok_ = (status == hal::imu_bno055::InitStatus::kReady);
+    lastRetryMs_ = now;
+    MSTE_LOG("[imu] bno055 %s (sda=%u scl=%u addr=0x%02X)\n", ok_ ? "ok" : "NG",
+             config::kImuSdaPin, config::kImuSclPin, config::kImuAddr);
+    return;
+  }
   if (!ok_) {
     if (now - lastRetryMs_ >= kRetryIntervalMs) {
-      lastRetryMs_ = now;
       begin();
     }
     return;
@@ -48,12 +63,20 @@ void ImuReporter::tick() {
   uint8_t calib = 0;
   if (!hal::imu_bno055::readYaw(&yaw, &calib)) {
     ok_ = false;
+    lastRetryMs_ = now;
     return;
   }
 
   uint8_t buf[proto::kMaxFrameSize];
   const size_t n = proto::EncodeImu(buf, sizeof(buf), yaw, calib);
-  hal::proto_uart::write(buf, n);
+  if (n == 0) {
+    return;
+  }
+  const size_t written = hal::proto_uart::write(buf, n);
+  if (written != n) {
+    MSTE_LOG("[imu] short write %u/%u\n", static_cast<unsigned>(written),
+             static_cast<unsigned>(n));
+  }
 }
 
 bool ImuReporter::ok() const { return ok_; }

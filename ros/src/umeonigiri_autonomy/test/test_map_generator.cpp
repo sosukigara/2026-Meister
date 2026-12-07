@@ -16,6 +16,11 @@ TEST(MapGenerator, ReportsWriteFailure) {
   const auto grid = BuildNavWorldGrid(spec);
   EXPECT_FALSE(WritePgm("/nonexistent-dir-for-test/nav_world.pgm", spec, grid));
   EXPECT_FALSE(WriteMapYaml("/nonexistent-dir-for-test/nav_world.yaml", spec, "nav_world.pgm"));
+  // Reject under-sized grid or invalid resolution without buffer over-read.
+  EXPECT_FALSE(WritePgm("/tmp/invalid_size.pgm", spec, std::vector<uint8_t>(10, 0)));
+  MapSpec bad_spec;
+  bad_spec.resolution = 0.0;
+  EXPECT_FALSE(WritePgm("/tmp/invalid_res.pgm", bad_spec, grid));
 }
 
 int At(const MapSpec& spec, const std::vector<uint8_t>& grid, double wx, double wy) {

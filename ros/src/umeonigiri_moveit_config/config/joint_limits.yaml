@@ -1,25 +1,25 @@
-# Placeholder limits; URDF <limit> is the single source of truth.
+# Aligned with arm_ik_4dof.hpp ArmGeometry velocity/acceleration limits (within URDF 3.0 rad/s).
 joint_limits:
   virtual_joint1:
     has_velocity_limits: true
-    max_velocity: 1.5
+    max_velocity: 2.4
     has_acceleration_limits: true
-    max_acceleration: 4.5
+    max_acceleration: 6.5
   virtual_joint2:
     has_velocity_limits: true
-    max_velocity: 1.5
+    max_velocity: 2.2
     has_acceleration_limits: true
-    max_acceleration: 4.5
+    max_acceleration: 6.0
   virtual_joint3:
     has_velocity_limits: true
-    max_velocity: 1.5
+    max_velocity: 2.4
     has_acceleration_limits: true
-    max_acceleration: 4.5
+    max_acceleration: 6.5
   virtual_joint4:
     has_velocity_limits: true
-    max_velocity: 1.5
+    max_velocity: 2.6
     has_acceleration_limits: true
-    max_acceleration: 4.5
+    max_acceleration: 7.5
   virtual_gripper_joint:
     has_velocity_limits: true
     max_velocity: 0.05

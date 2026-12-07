@@ -112,7 +112,7 @@ struct GraspConfig
   double picked_exclusion_radius_m = 0.045;
   int mission_target_count = 3;
   Joint4 look_floor_joints = {0.0, -0.05, 1.80, 1.30};
-  Joint4 drop_joints = {1.5708, 0.3889, 1.1815, 0.9796};
+  Joint4 drop_joints = {1.5708, 0.0998, 2.0710, 0.9708};
   Joint4 stow_joints = {0.0, -0.75, 1.25, 0.90};
 };
 
@@ -233,7 +233,7 @@ public:
     for (size_t i = stamps_.size() - 1; i > 0; --i) {
       const size_t idx = i - 1;
       const Joint4 & q = joints_[idx];
-      for (int j = 0; j < 3; ++j) {
+      for (int j = 0; j < 4; ++j) {
         if (q[j] < q_min[j]) {q_min[j] = q[j];}
         if (q[j] > q_max[j]) {q_max[j] = q[j];}
         if (q_max[j] - q_min[j] > max_delta_rad) {return false;}
@@ -601,19 +601,22 @@ inline std::optional<GraspPlan> build_grasp_plan(
   const Vec3 pre_xyz{target_xyz[0], target_xyz[1], target_xyz[2] + cfg.approach_height_m};
   const Vec3 lift_xyz{target_xyz[0], target_xyz[1], target_xyz[2] + cfg.lift_height_m};
   auto pre_q = solve_ik_4dof(
-      pre_xyz, geom, true, ref_joints, cfg.tip_pitch_rad, cfg.strict_vertical_pitch);
+      pre_xyz, geom, true, ref_joints, cfg.tip_pitch_rad, cfg.strict_vertical_pitch,
+      cfg.pitch_search_deg);
   if (!pre_q.has_value()) {
     return std::nullopt;
   }
 
   auto grasp_q = solve_ik_4dof(
-      target_xyz, geom, true, *pre_q, cfg.tip_pitch_rad, cfg.strict_vertical_pitch);
+      target_xyz, geom, true, *pre_q, cfg.tip_pitch_rad, cfg.strict_vertical_pitch,
+      cfg.pitch_search_deg);
   if (!grasp_q.has_value()) {
     return std::nullopt;
   }
 
   auto lift_q = solve_ik_4dof(
-      lift_xyz, geom, true, *grasp_q, cfg.tip_pitch_rad, cfg.strict_vertical_pitch);
+      lift_xyz, geom, true, *grasp_q, cfg.tip_pitch_rad, cfg.strict_vertical_pitch,
+      cfg.pitch_search_deg);
   if (!lift_q.has_value()) {
     return std::nullopt;
   }
@@ -643,7 +646,7 @@ inline Joint4 interpolate_trajectory(
   const std::vector<Joint4> & positions,
   double query_t) noexcept
 {
-  if (times_s.empty() || positions.empty()) {
+  if (times_s.empty() || positions.empty() || times_s.size() != positions.size()) {
     return Joint4{};
   }
   if (query_t <= times_s.front() || times_s.size() == 1) {
@@ -681,7 +684,7 @@ inline Joint4 interpolate_trajectory_hermite(
   if (velocities.size() != positions.size()) {
     return interpolate_trajectory(times_s, positions, query_t);
   }
-  if (times_s.empty() || positions.empty()) {
+  if (times_s.empty() || positions.empty() || times_s.size() != positions.size()) {
     return Joint4{};
   }
   if (query_t <= times_s.front() || times_s.size() == 1) {
@@ -854,9 +857,16 @@ struct ServoAxisMap
 
 inline int16_t rad_to_servo_tenths(double rad, const ServoAxisMap & axis = ServoAxisMap()) noexcept
 {
-  const double deg = axis.center_deg + axis.sign * (rad * (180.0 / kPi));
+  const int lo = std::min(axis.min_tenths, axis.max_tenths);
+  const int hi = std::max(axis.min_tenths, axis.max_tenths);
+  const double safe_rad = std::isfinite(rad) ? rad : 0.0;
+  const double deg = axis.center_deg + axis.sign * (safe_rad * (180.0 / kPi));
+  if (!std::isfinite(deg)) {
+    return static_cast<int16_t>(std::clamp(static_cast<int>(std::llround(axis.center_deg * 10.0)),
+        lo, hi));
+  }
   const int tenths = static_cast<int>(std::llround(deg * 10.0));
-  return static_cast<int16_t>(std::clamp(tenths, axis.min_tenths, axis.max_tenths));
+  return static_cast<int16_t>(std::clamp(tenths, lo, hi));
 }
 
 inline uint8_t gripper_pos_to_cmd(double position_m, double close_threshold_m = 0.015) noexcept
@@ -978,12 +988,17 @@ inline BaseAlignmentManeuver compute_base_alignment_maneuver(
   const double ideal_center_dist = ideal_x + arm_mount_x;
 
   // Only turn if lateral offset is meaningful so tiny noise doesn't cause unnecessary spin.
+  bool turn_clamped = false;
   if (std::abs(target_arm_xyz[1]) > 0.030 || std::abs(heading_to_target) > 0.08) {
     m.turn_rad = std::clamp(heading_to_target, -max_turn_rad, max_turn_rad);
+    turn_clamped = (std::abs(heading_to_target) > max_turn_rad + 1e-6);
   }
-  const double raw_drive = dist_from_center - ideal_center_dist;
-  if (std::abs(raw_drive) > 0.020) {
-    m.drive_m = std::clamp(raw_drive, -max_drive_m, max_drive_m);
+  // If heading exceeded max_turn_rad, turn first before driving so we do not advance off-axis.
+  if (!turn_clamped) {
+    const double raw_drive = dist_from_center - ideal_center_dist;
+    if (std::abs(raw_drive) > 0.020) {
+      m.drive_m = std::clamp(raw_drive, -max_drive_m, max_drive_m);
+    }
   }
   m.needed = (std::abs(m.turn_rad) > 0.03 || std::abs(m.drive_m) > 0.020);
   return m;

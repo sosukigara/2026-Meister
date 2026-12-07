@@ -43,9 +43,9 @@
   <!-- Pre-grasp hover directly above workspace center (0.25, 0.0, 0.13) -->
   <group_state group="virtual_arm" name="pre_grasp">
     <joint name="virtual_joint1" value="0.0"/>
-    <joint name="virtual_joint2" value="0.9845"/>
-    <joint name="virtual_joint3" value="0.2775"/>
-    <joint name="virtual_joint4" value="1.8796"/>
+    <joint name="virtual_joint2" value="0.0905"/>
+    <joint name="virtual_joint3" value="2.1253"/>
+    <joint name="virtual_joint4" value="0.9258"/>
   </group_state>
 
   <!-- Rear-top trash bin P0058 drop posture at (-0.1512, 0.0, 0.48) in base_footprint -->
@@ -70,33 +70,15 @@
   <virtual_joint name="virtual_joint" child_link="virtual_arm_base_link"
                  parent_frame="world" type="fixed"/>
 
-  <!-- Self-collision disabled for box-link placeholder geometry; re-enable non-adjacent pairs on real URDF -->
+  <!-- Adjacent link pairs and rigidly/symmetrically coupled wrist attachments -->
   <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_shoulder_link" reason="Adjacent"/>
-  <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_upper_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_forearm_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_wrist_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_tcp_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_right_finger_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_base_link" link2="virtual_arm_camera_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_upper_link" reason="Adjacent"/>
-  <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_forearm_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_wrist_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_tcp_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_right_finger_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_shoulder_link" link2="virtual_arm_camera_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_upper_link" link2="virtual_arm_forearm_link" reason="Adjacent"/>
-  <disable_collisions link1="virtual_arm_upper_link" link2="virtual_arm_wrist_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_upper_link" link2="virtual_arm_tcp_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_upper_link" link2="virtual_arm_right_finger_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_upper_link" link2="virtual_arm_camera_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_forearm_link" link2="virtual_arm_wrist_link" reason="Adjacent"/>
-  <disable_collisions link1="virtual_arm_forearm_link" link2="virtual_arm_tcp_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_forearm_link" link2="virtual_arm_right_finger_link" reason="Never"/>
-  <disable_collisions link1="virtual_arm_forearm_link" link2="virtual_arm_camera_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_wrist_link" link2="virtual_arm_tcp_link" reason="Adjacent"/>
   <disable_collisions link1="virtual_arm_wrist_link" link2="virtual_arm_right_finger_link" reason="Adjacent"/>
   <disable_collisions link1="virtual_arm_wrist_link" link2="virtual_arm_camera_link" reason="Adjacent"/>
-  <disable_collisions link1="virtual_arm_tcp_link" link2="virtual_arm_right_finger_link" reason="Never"/>
+  <disable_collisions link1="virtual_arm_tcp_link" link2="virtual_arm_right_finger_link" reason="Default"/>
   <disable_collisions link1="virtual_arm_tcp_link" link2="virtual_arm_camera_link" reason="Never"/>
   <disable_collisions link1="virtual_arm_right_finger_link" link2="virtual_arm_camera_link" reason="Never"/>
 

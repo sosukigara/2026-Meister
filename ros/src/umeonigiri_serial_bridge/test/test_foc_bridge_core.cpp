@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -214,6 +215,134 @@ TEST(FocBridgeCoreTest, CooperativeSyncSlowsAllWheelsOnResyncMode) {
     // 6.000 * 0.40 = 2.400 rps on all 6 wheels while rear-right resyncs.
     EXPECT_NE(b->tx_log.find("W 2.400\n"), std::string::npos);
   }
+}
+
+TEST(FocBridgeCoreTest, FaultClearedDoesNotTriggerFaultOrEstop) {
+  const auto cleared = ParseFocLine("#FAULT_CLEARED");
+  EXPECT_FALSE(cleared.is_fault);
+  EXPECT_FALSE(cleared.has_telemetry);
+
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  FocBridgeCore core(
+      DefaultParams(),
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [] { return 1.0; });
+
+  ASSERT_TRUE(core.ArmAll());
+  boards[0]->rx_queue = "#FAULT_CLEARED\n";
+  std::string fault_msg;
+  ASSERT_TRUE(core.PollRx(0, 0, &fault_msg));
+  EXPECT_TRUE(core.is_armed());
+  EXPECT_FALSE(core.is_faulted());
+  EXPECT_TRUE(fault_msg.empty());
+}
+
+TEST(FocBridgeCoreTest, NonFiniteCmdVelIsIgnoredAndFormatSanitizesNaN) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  EXPECT_EQ(FormatWheelVelocityCommands(nan, inf), "M 0\nW 0.000\nM 1\nW 0.000\n");
+
+  FocBridgeCore core(
+      DefaultParams(),
+      [](const std::string&, int) -> std::shared_ptr<SerialIo> {
+        return std::make_shared<FakeFocSerial>();
+      },
+      [] { return 1.0; });
+  core.OnCmdVel(0.10, 0.0);
+  const auto before = core.target_motor_rps();
+  core.OnCmdVel(nan, 0.0);
+  core.OnCmdVel(0.10, inf);
+  EXPECT_EQ(core.target_motor_rps(), before);
+}
+
+TEST(FocBridgeCoreTest, TurningWithLowerMaxMotorRpsPreservesDifferentialRatio) {
+  auto params = DefaultParams();
+  params.kinematics.max_linear_vel_mps = 0.396;
+  params.max_motor_rps = 6.0;
+  FocBridgeCore core(
+      params,
+      [](const std::string&, int) -> std::shared_ptr<SerialIo> {
+        return std::make_shared<FakeFocSerial>();
+      },
+      [] { return 1.0; });
+
+  core.OnCmdVel(0.30, 0.30);
+  const auto rps = core.target_motor_rps();
+  // Outer right wheel saturates at 6.0 rps, inner left wheel remains strictly slower.
+  EXPECT_NEAR(rps[1], 6.0, 0.05);
+  EXPECT_LT(rps[0], rps[1] - 0.5);
+  EXPECT_GT(rps[0], 0.0);
+}
+
+TEST(FocBridgeCoreTest, DropLinkClearsPartialRxBufferSoReconnectDetectsFault) {
+  auto first_front = std::make_shared<FakeFocSerial>();
+  auto second_front = std::make_shared<FakeFocSerial>();
+  auto mid = std::make_shared<FakeFocSerial>();
+  auto rear = std::make_shared<FakeFocSerial>();
+  int front_opens = 0;
+  double now = 1.0;
+
+  FocBridgeCore core(
+      DefaultParams(),
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") {
+          return (++front_opens == 1) ? first_front : second_front;
+        }
+        if (port == "/dev/foc_mid") return mid;
+        return rear;
+      },
+      [&] { return now; });
+
+  ASSERT_TRUE(core.ArmAll());
+  // Partial line with no newline before disconnect.
+  first_front->rx_queue = "1.00,0,0.0,";
+  ASSERT_TRUE(core.PollRx(0, 0));
+
+  first_front->throw_on_read = true;
+  EXPECT_FALSE(core.PollRx(0, 0));
+
+  // Reconnect after backoff and receive a fault line immediately.
+  now += 3.0;
+  second_front->rx_queue = "#FAULT VIN_SAG\n";
+  std::string fault_msg;
+  ASSERT_TRUE(core.PollRx(0, 0, &fault_msg));
+  EXPECT_TRUE(core.is_faulted());
+  EXPECT_NE(fault_msg.find("VIN_SAG"), std::string::npos);
+}
+
+TEST(FocBridgeCoreTest, CooperativeSyncGuardsNonPositiveMinTargetRps) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  auto params = DefaultParams();
+  params.sync_min_target_rps = 0.0;
+  double now = 2.0;
+  FocBridgeCore core(
+      params,
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [&] { return now; });
+
+  ASSERT_TRUE(core.ArmAll());
+  core.OnCmdVel(0.0, 0.0);
+  boards[0]->rx_queue = "2.000,0,0.0,0.000,0.00,IDLE\n";
+  ASSERT_TRUE(core.PollRx(0, 0));
+
+  core.StepControl(now);
+  EXPECT_DOUBLE_EQ(core.last_sync_scale(), 1.0);
 }
 
 }  // namespace

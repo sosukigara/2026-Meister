@@ -145,6 +145,48 @@ void test_trapezoidal_integration_is_accurate_on_ramp(void) {
   TEST_ASSERT_TRUE(yaw.yaw_deg() > 9.3f && yaw.yaw_deg() < 10.3f);
 }
 
+void test_stationary_initializes_and_tracks_tilt(void) {
+  RawImu tilted{};
+  tilted.present = true;
+  tilted.accel[1] = 0.5f;
+  tilted.accel[2] = 0.8660254f;  // 30 deg roll, |a| == 1 G, gyro == 0 (still)
+
+  YawTracker yaw;
+  yaw.Reset();
+  yaw.Update(tilted, 0);
+  yaw.Update(tilted, 100);
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 0.5236f, yaw.roll_rad());
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, yaw.yaw_deg());
+}
+
+void test_backwards_timestamp_does_not_integrate(void) {
+  YawTracker yaw;
+  yaw.Reset();
+  yaw.Update(LevelRaw(50.0f), 1000);
+  yaw.Update(LevelRaw(50.0f), 2000);
+  const float before = yaw.yaw_deg();
+
+  // Backwards timestamp must be ignored instead of clamping dt to 1 s.
+  yaw.Update(LevelRaw(50.0f), 1500);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, before, yaw.yaw_deg());
+}
+
+void test_negative_yaw_wraps_and_rejects_non_finite_bias(void) {
+  YawTracker yaw;
+  yaw.Reset();
+  const float nan_bias[3] = {NAN, 0.0f, 0.0f};
+  yaw.SetBias(nan_bias);
+
+  yaw.Update(LevelRaw(-10.0f), 0);
+  yaw.Update(LevelRaw(-10.0f), 1000);
+  TEST_ASSERT_FLOAT_WITHIN(0.2f, 350.0f, yaw.yaw_deg());
+
+  RawImu nan_sample = LevelRaw(10.0f);
+  nan_sample.gyro[2] = NAN;
+  yaw.Update(nan_sample, 2000);
+  TEST_ASSERT_FLOAT_WITHIN(0.2f, 350.0f, yaw.yaw_deg());
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_integrates_constant_yaw_rate);
@@ -157,5 +199,8 @@ int main(void) {
   RUN_TEST(test_stationary_does_not_accumulate_yaw);
   RUN_TEST(test_zupt_works_with_large_gyro_bias);
   RUN_TEST(test_trapezoidal_integration_is_accurate_on_ramp);
+  RUN_TEST(test_stationary_initializes_and_tracks_tilt);
+  RUN_TEST(test_backwards_timestamp_does_not_integrate);
+  RUN_TEST(test_negative_yaw_wraps_and_rejects_non_finite_bias);
   return UNITY_END();
 }

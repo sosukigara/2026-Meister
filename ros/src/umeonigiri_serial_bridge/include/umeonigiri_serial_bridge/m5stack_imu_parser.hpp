@@ -15,6 +15,8 @@ class M5ImuStreamParser {
 
   std::size_t dropped_bytes() const noexcept { return dropped_bytes_; }
 
+  void Clear() noexcept { buf_.clear(); }
+
  private:
   std::vector<uint8_t> buf_;
   std::size_t dropped_bytes_ = 0;

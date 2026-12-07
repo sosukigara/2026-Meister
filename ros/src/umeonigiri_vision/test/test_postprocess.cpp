@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -145,6 +146,24 @@ TEST(YoloPostprocess, OrdersByDescendingScore) {
   EXPECT_NEAR(dets[0].confidence, 0.95f, 1e-6);
   EXPECT_NEAR(dets[1].confidence, 0.60f, 1e-6);
   EXPECT_NEAR(dets[2].confidence, 0.40f, 1e-6);
+}
+
+TEST(YoloPostprocess, LeadingNaNInBlockDoesNotHideValidDetection) {
+  std::vector<float> out = MakeOutput();
+  // Cell 0 is block start (multiple of 16); cell 1 is in the same 16-wide block.
+  SetCell(out, 0, 100.0, 100.0, 20.0, 20.0, 0,
+          std::numeric_limits<float>::quiet_NaN());
+  SetCell(out, 1, 200.0, 150.0, 40.0, 20.0, 0, 0.90f);
+  const std::vector<Detection> dets = Decode(out);
+  ASSERT_EQ(dets.size(), 1U);
+  EXPECT_NEAR(dets[0].confidence, 0.90f, 1e-5);
+}
+
+TEST(YoloPostprocess, DropsNonFiniteScores) {
+  std::vector<float> out = MakeOutput();
+  SetCell(out, 2, 100.0, 100.0, 20.0, 20.0, 0,
+          std::numeric_limits<float>::infinity());
+  EXPECT_TRUE(Decode(out).empty());
 }
 
 TEST(NonMaximumSuppression, EmptyInput) {

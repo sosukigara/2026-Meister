@@ -338,3 +338,72 @@ TEST(BridgeCore, DropLinkQuarantinesBrokenLinkAndReopens) {
   ASSERT_EQ(links.size(), 2u);
   EXPECT_FALSE(links[1]->written().empty());
 }
+
+TEST(BridgeCore, DropLinkClearsPartialRxBuffer) {
+  int opens = 0;
+  msb::test::FakeEsp32Options opts;
+  opts.dtr_asserted_at_open = false;
+  opts.reply = false;
+  msb::test::FakeEsp32 esp1(opts);
+  msb::test::FakeEsp32 esp2(opts);
+  FakeClock clock;
+
+  msb::BridgeParams params;
+  params.serial_port = "fake";
+  params.baud = msb::kDefaultBaud;
+  msb::BridgeCore core(
+      params,
+      [&](const std::string&, int) -> std::shared_ptr<msb::SerialIo> {
+        return (++opens == 1) ? msb::test::NonOwning(&esp1) : msb::test::NonOwning(&esp2);
+      },
+      [&] { return clock.now(); });
+
+  int16_t encoders[proto::kNumDriveMotors] = {9, 9, 9, 9, 9, 9};
+  uint8_t frame[proto::kMaxFrameSize];
+  const auto n = proto::EncodeState(frame, sizeof(frame), encoders, 0x01, 0);
+
+  // Feed first 4 bytes before disconnect.
+  esp1.InjectRx(frame, 4);
+  std::vector<msb::Feedback> states;
+  std::vector<uint8_t> errors;
+  ASSERT_TRUE(core.RxOnce(&states, &errors, 0));
+  EXPECT_TRUE(states.empty());
+
+  core.DropLink();
+  clock.Advance(2.1);
+
+  // Reconnected link sends a fresh full frame; it must decode cleanly without partial prefix corruption.
+  esp2.InjectRx(frame, n);
+  ASSERT_TRUE(core.RxOnce(&states, &errors, 0));
+  ASSERT_EQ(states.size(), 1u);
+  EXPECT_EQ(states[0].encoders[0], 9);
+}
+
+TEST(BridgeCore, WatchdogRetriesStopAfterLinkBecomesAvailable) {
+  bool link_available = false;
+  msb::test::FakeEsp32Options opts;
+  opts.dtr_asserted_at_open = false;
+  msb::test::FakeEsp32 esp(opts);
+  FakeClock clock;
+
+  msb::BridgeParams params;
+  params.serial_port = "fake";
+  params.baud = msb::kDefaultBaud;
+  params.cmd_timeout_s = 0.5;
+  msb::BridgeCore core(
+      params,
+      [&](const std::string&, int) -> std::shared_ptr<msb::SerialIo> {
+        return link_available ? msb::test::NonOwning(&esp) : nullptr;
+      },
+      [&] { return clock.now(); });
+
+  clock.Advance(0.6);
+  // Link is down: watchdog must NOT mark zero_sent_=true.
+  EXPECT_FALSE(core.OnWatchdog(clock.now()).send_stop);
+
+  link_available = true;
+  clock.Advance(2.1);
+  // Once link reconnects, watchdog sends stop frame.
+  EXPECT_TRUE(core.OnWatchdog(clock.now()).send_stop);
+  EXPECT_FALSE(esp.written().empty());
+}

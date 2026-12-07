@@ -30,7 +30,7 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(
             os.path.join(pkg_slam, 'launch', 'online_async_launch.py')
         ),
-        launch_arguments={'use_sim_time': 'true'}.items()
+        launch_arguments={'use_sim_time': use_sim_time}.items()
     )
 
     launch_nav2 = IncludeLaunchDescription(
@@ -38,7 +38,7 @@ def generate_launch_description():
             os.path.join(pkg_nav2, 'launch', 'navigation_launch.py')
         ),
         launch_arguments={
-            'use_sim_time': 'true',
+            'use_sim_time': use_sim_time,
             'params_file': os.path.join(pkg_umeonigiri, 'config', 'nav2_params.yaml')
         }.items()
     )

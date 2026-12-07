@@ -101,8 +101,11 @@ export function createCommandPanel({
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition || null;
   let recognition = null;
   let listening = false;
+  let voiceStarting = false;
   let running = false;
   let pollBusy = false;
+  let submitting = false;
+  let stateSeq = 0;
   let lastState = 'idle';
   let lastExecuted = null;
   let history = [];
@@ -234,6 +237,9 @@ export function createCommandPanel({
   }
 
   async function executeParsed(text, parsed, source = 'text') {
+    if (submitting && parsed.intent !== 'stop') return;
+    submitting = true;
+    stateSeq += 1;
     try {
       const resp = await postJson('/api/command', parsed);
       if (parsed.intent !== 'stop') {
@@ -250,6 +256,8 @@ export function createCommandPanel({
     } catch (error) {
       onNotice?.(`指令を実行できません: ${error.message}`, 'error');
       pushHistory(text, parsed, 'エラー', 'bad');
+    } finally {
+      submitting = false;
     }
   }
 
@@ -275,6 +283,7 @@ export function createCommandPanel({
   }
 
   async function cancelCommand() {
+    stateSeq += 1;
     try {
       const resp = await postJson('/api/command/cancel');
       onNotice?.('音声/テキスト指令を停止しました', 'warn');
@@ -322,9 +331,10 @@ export function createCommandPanel({
   async function poll() {
     if (pollBusy) return;
     pollBusy = true;
+    const seq = stateSeq;
     try {
       const st = await getJson('/api/command/status');
-      applyStatus(st);
+      if (seq === stateSeq) applyStatus(st);
     } catch {
       // Offline banner is handled globally by api.js.
     } finally {
@@ -333,8 +343,9 @@ export function createCommandPanel({
   }
 
   function stopVoice() {
-    if (!listening) return;
+    if (!listening && !voiceStarting) return;
     listening = false;
+    voiceStarting = false;
     voiceBtn?.classList.remove('is-listening');
     voiceBtn?.setAttribute('aria-pressed', 'false');
     if (voiceBtn) voiceBtn.textContent = '音声入力';
@@ -349,7 +360,7 @@ export function createCommandPanel({
       onNotice?.('このブラウザは音声認識 API に未対応です。テキスト入力をご利用ください', 'warn');
       return;
     }
-    if (listening) {
+    if (listening || voiceStarting) {
       stopVoice();
       return;
     }
@@ -361,6 +372,7 @@ export function createCommandPanel({
       recognition.maxAlternatives = 1;
 
       recognition.onstart = () => {
+        voiceStarting = false;
         listening = true;
         voiceBtn?.classList.add('is-listening');
         voiceBtn?.setAttribute('aria-pressed', 'true');
@@ -393,6 +405,7 @@ export function createCommandPanel({
       };
 
       recognition.onerror = (event) => {
+        voiceStarting = false;
         const msg = event.error === 'not-allowed'
           ? 'マイク権限が拒否されました'
           : event.error === 'no-speech'
@@ -405,6 +418,7 @@ export function createCommandPanel({
       };
 
       recognition.onend = () => {
+        voiceStarting = false;
         listening = false;
         voiceBtn?.classList.remove('is-listening');
         voiceBtn?.setAttribute('aria-pressed', 'false');
@@ -415,12 +429,20 @@ export function createCommandPanel({
       };
     }
 
+    voiceStarting = true;
     try {
       recognition.start();
     } catch (error) {
+      voiceStarting = false;
       setVoiceStatus(`開始失敗: ${error.message}`, 'bad');
     }
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && (listening || voiceStarting)) {
+      stopVoice();
+    }
+  });
 
   if (SpeechRec) {
     setVoiceStatus('音声待機 (ja-JP)', 'idle');

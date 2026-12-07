@@ -170,24 +170,30 @@ export function createParamPanel({
           setStatus(`${param.name}: ${error.message}`, 'error');
           return;
         }
+        const targetNode = nodeEl.value;
+        const seq = loadSeq;
         button.disabled = true;
         rowEl.dataset.state = 'busy';
         try {
           const payload = await postJson(
             '/api/params',
-            { node: nodeEl.value, name: param.name, value },
+            { node: targetNode, name: param.name, value },
             SET_TIMEOUT_MS,
           );
           const applied = payload.value;
-          input.value = formatText(applied);
-          if (param.type === 'bool') input.value = applied ? 'true' : 'false';
-          rowEl.dataset.state = 'ok';
-          setStatus(`${param.name} = ${formatText(applied)} に設定しました`, 'ok');
-          onNotice(`${nodeEl.value} ${param.name} = ${formatText(applied)}`, 'info');
+          if (seq === loadSeq) {
+            input.value = formatText(applied);
+            if (param.type === 'bool') input.value = applied ? 'true' : 'false';
+            rowEl.dataset.state = 'ok';
+            setStatus(`${param.name} = ${formatText(applied)} に設定しました`, 'ok');
+          }
+          onNotice(`${targetNode} ${param.name} = ${formatText(applied)}`, 'info');
         } catch (error) {
-          rowEl.dataset.state = 'error';
-          setStatus(`設定できません: ${error.message}`, 'error');
-          onNotice(`パラメータ設定に失敗: ${error.message}`, 'error');
+          if (seq === loadSeq) {
+            rowEl.dataset.state = 'error';
+            setStatus(`設定できません: ${error.message}`, 'error');
+          }
+          onNotice(`パラメータ設定に失敗 (${targetNode}): ${error.message}`, 'error');
         } finally {
           button.disabled = false;
           setTimeout(() => {
@@ -293,11 +299,7 @@ export function createParamPanel({
   closeEl.addEventListener('click', close);
   nodeEl.addEventListener('change', loadParams);
   refreshEl.addEventListener('click', () => {
-    if (nodeEl.options.length === 0) {
-      loadNodes();
-    } else {
-      loadParams();
-    }
+    loadNodes();
   });
   filterEl.addEventListener('input', applyFilter);
   formEl.addEventListener('submit', (event) => event.preventDefault());

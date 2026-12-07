@@ -50,6 +50,7 @@ export function createArmPanel({
   let stopOnDetect = true;
   let busy = false;
   let actionInFlight = false;
+  let stateSeq = 0;
 
   const stepNodes = pipelineEl
     ? [...pipelineEl.querySelectorAll('[data-step]')]
@@ -133,9 +134,10 @@ export function createArmPanel({
   async function poll() {
     if (busy) return;
     busy = true;
+    const seq = stateSeq;
     try {
       const status = await getJson('/api/arm/status');
-      apply(status);
+      if (seq === stateSeq) apply(status);
     } catch {
       // Offline banner is handled by api.js.
     } finally {
@@ -146,6 +148,7 @@ export function createArmPanel({
   async function runAction(path, label, payload = {}) {
     if (actionInFlight) return;
     actionInFlight = true;
+    stateSeq += 1;
     triggerEl.disabled = true;
     resetEl.disabled = true;
     if (stopToggleEl) stopToggleEl.disabled = true;

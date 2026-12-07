@@ -9,9 +9,10 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+option(ENABLE_CORTEX_A76_TUNE "Enable -mcpu=cortex-a76 optimization on RK3588" OFF)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   add_compile_options(-Wall -Wextra -Wpedantic $<$<NOT:$<CONFIG:Debug>>:-O3>)
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|ARM64")
+  if(ENABLE_CORTEX_A76_TUNE AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|ARM64")
     add_compile_options($<$<NOT:$<CONFIG:Debug>>:-mcpu=cortex-a76>)
   endif()
 endif()
@@ -141,7 +142,7 @@ endif()
 install(FILES config/coco_labels.txt
   DESTINATION share/${PROJECT_NAME}/config)
 install(PROGRAMS scripts/download_model.py scripts/record_detections.py
-  scripts/yolo_grasp_stream.py
+  scripts/yolo_grasp_stream.py scripts/vision_view.sh
   DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)

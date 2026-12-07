@@ -27,6 +27,7 @@ bool FocDrive::beginDrivers() {
   driver_.voltage_power_supply = foc_cfg::kSupplyVolts;
   driver_.voltage_limit = foc_cfg::kDriverVoltageLimitVolts;
   driver_.init();
+  driver_.disable();
   motor_.linkDriver(&driver_);
 
   cs_.init();
@@ -131,6 +132,7 @@ bool FocDrive::beginMotor() {
     return false;
   }
 
+  motor_.enable();
   const bool aligned = motor_.initFOC() != 0;
   motor_.disable();
   ready_ = aligned && pole_pairs_confirmed_;

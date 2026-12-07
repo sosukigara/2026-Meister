@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -69,7 +71,12 @@ public:
         return rclcpp_action::CancelResponse::ACCEPT;
         },
       [this](const std::shared_ptr<GoalHandleArm> gh) {
-        std::thread([this, gh]() {execute_arm(gh);}).detach();
+        auto weak_self = this->weak_from_this();
+        std::thread([this, weak_self, gh]() {
+          auto self = weak_self.lock();
+          if (!self) {return;}
+          execute_arm(gh);
+        }).detach();
         },
         rcl_action_server_get_default_options(),
         cb_group_);
@@ -84,7 +91,12 @@ public:
         return rclcpp_action::CancelResponse::ACCEPT;
         },
       [this](const std::shared_ptr<GoalHandleGrip> gh) {
-        std::thread([this, gh]() {execute_gripper(gh);}).detach();
+        auto weak_self = this->weak_from_this();
+        std::thread([this, weak_self, gh]() {
+          auto self = weak_self.lock();
+          if (!self) {return;}
+          execute_gripper(gh);
+        }).detach();
         },
         rcl_action_server_get_default_options(),
         cb_group_);
@@ -133,6 +145,11 @@ private:
   {
     auto result = std::make_shared<FollowJointTrajectory::Result>();
     const auto & traj = gh->get_goal()->trajectory;
+    if (traj.points.empty() || traj.joint_names.empty()) {
+      result->error_code = FollowJointTrajectory::Result::INVALID_GOAL;
+      gh->abort(result);
+      return;
+    }
     std::array<int, 4> idx_map = {-1, -1, -1, -1};
     for (size_t i = 0; i < traj.joint_names.size(); ++i) {
       for (size_t j = 0; j < 4; ++j) {
@@ -157,13 +174,21 @@ private:
     velocities.reserve(traj.points.size());
     bool has_all_vel = !traj.points.empty();
     for (const auto & pt : traj.points) {
-      times_s.push_back(
-          static_cast<double>(pt.time_from_start.sec) +
-          static_cast<double>(pt.time_from_start.nanosec) * 1e-9);
+      const double t_pt =
+        static_cast<double>(pt.time_from_start.sec) +
+        static_cast<double>(pt.time_from_start.nanosec) * 1e-9;
+      if (!std::isfinite(t_pt) || t_pt < 0.0 ||
+        (!times_s.empty() && t_pt < times_s.back()))
+      {
+        result->error_code = FollowJointTrajectory::Result::INVALID_GOAL;
+        gh->abort(result);
+        return;
+      }
+      times_s.push_back(t_pt);
       umeonigiri_grasp::Joint4 q{};
       for (size_t j = 0; j < 4; ++j) {
         const size_t idx = static_cast<size_t>(idx_map[j]);
-        if (idx >= pt.positions.size()) {
+        if (idx >= pt.positions.size() || !std::isfinite(pt.positions[idx])) {
           result->error_code = FollowJointTrajectory::Result::INVALID_GOAL;
           gh->abort(result);
           return;
@@ -177,7 +202,7 @@ private:
         umeonigiri_grasp::Joint4 v{};
         for (size_t j = 0; j < 4; ++j) {
           const size_t idx = static_cast<size_t>(idx_map[j]);
-          if (idx >= pt.velocities.size()) {
+          if (idx >= pt.velocities.size() || !std::isfinite(pt.velocities[idx])) {
             pt_has_vel = false;
             break;
           }
@@ -192,6 +217,7 @@ private:
       }
     }
 
+    const uint64_t my_gen = ++traj_gen_;
     const double total_s = times_s.empty() ? 0.0 : times_s.back();
     const auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
       std::chrono::duration<double>(1.0 / std::max(1.0, rate_hz_)));
@@ -199,7 +225,8 @@ private:
     auto next_tick = t0;
 
     while (rclcpp::ok()) {
-      if (gh->is_canceling()) {
+      if (gh->is_canceling() || traj_gen_.load() != my_gen) {
+        result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
         gh->canceled(result);
         return;
       }
@@ -223,13 +250,22 @@ private:
       std::this_thread::sleep_until(next_tick);
     }
 
+    if (!rclcpp::ok()) {
+      return;
+    }
+    if (gh->is_canceling() || traj_gen_.load() != my_gen) {
+      result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
+      gh->canceled(result);
+      return;
+    }
     result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
     gh->succeed(result);
   }
 
   void execute_gripper(const std::shared_ptr<GoalHandleGrip> gh)
   {
-    const double target = gh->get_goal()->command.position;
+    const double raw_pos = gh->get_goal()->command.position;
+    const double target = std::isfinite(raw_pos) ? std::clamp(raw_pos, 0.0, 0.04) : 0.04;
     std_msgs::msg::UInt8 msg;
     msg.data = umeonigiri_grasp::gripper_pos_to_cmd(target, gripper_close_threshold_);
     grip_pub_->publish(msg);
@@ -245,6 +281,7 @@ private:
 
   rclcpp::CallbackGroup::SharedPtr cb_group_;
   std::mutex mtx_;
+  std::atomic<uint64_t> traj_gen_{0};
   double rate_hz_ = 100.0;
   double gripper_close_threshold_ = 0.015;
   std::array<umeonigiri_grasp::ServoAxisMap, 4> axis_maps_{};

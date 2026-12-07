@@ -86,6 +86,26 @@ void test_convert_non_finite_is_clamped_to_zero(void) {
 
   TEST_ASSERT_EQUAL_INT16(0, out.accel[0]);
   TEST_ASSERT_TRUE((out.status & protocol::kClamped) != 0);
+
+  raw = LevelSample();
+  raw.accel[0] = INFINITY;
+  raw.accel[1] = -INFINITY;
+  ConvertSample(raw, &out);
+  TEST_ASSERT_EQUAL_INT16(0, out.accel[0]);
+  TEST_ASSERT_EQUAL_INT16(0, out.accel[1]);
+  TEST_ASSERT_TRUE((out.status & protocol::kClamped) != 0);
+
+  // Exact INT16_MAX/INT16_MIN boundaries must not falsely flag kClamped.
+  raw = LevelSample();
+  raw.accel[0] = 32.767f;
+  raw.accel[1] = -32.768f;
+  ConvertSample(raw, &out);
+  TEST_ASSERT_EQUAL_INT16(INT16_MAX, out.accel[0]);
+  TEST_ASSERT_EQUAL_INT16(INT16_MIN, out.accel[1]);
+  TEST_ASSERT_EQUAL_UINT8(0, out.status);
+
+  // nullptr output must be ignored safely.
+  ConvertSample(raw, nullptr);
 }
 
 void test_attitude_level_and_tilted(void) {

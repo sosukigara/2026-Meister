@@ -26,7 +26,15 @@ bool IsValidMapName(const std::string& name) {
 }
 
 std::string DefaultMapName(const std::string& world, const std::string& timestamp) {
-  const std::string prefix = IsValidMapName(world) ? world : "map";
+  std::string prefix = IsValidMapName(world) ? world : "map";
+  const std::size_t suffix_len = 1 + timestamp.size();
+  if (suffix_len >= kMaxNameLength) {
+    return timestamp.substr(0, kMaxNameLength);
+  }
+  const std::size_t max_prefix = kMaxNameLength - suffix_len;
+  if (prefix.size() > max_prefix) {
+    prefix.resize(max_prefix);
+  }
   return prefix + "_" + timestamp;
 }
 
@@ -42,7 +50,8 @@ std::vector<std::string> ListMapNames(const std::string& dir) {
     return names;
   }
   for (const auto& entry : std::filesystem::directory_iterator(dir, error)) {
-    if (!entry.is_regular_file()) {
+    std::error_code entry_ec;
+    if (!entry.is_regular_file(entry_ec) || entry_ec) {
       continue;
     }
     if (entry.path().extension() != ".yaml") {
@@ -61,7 +70,9 @@ std::string DeleteMapFiles(const std::string& dir, const std::string& name) {
   std::error_code error;
   for (const char* extension : {".yaml", ".png", ".pgm"}) {
     std::filesystem::remove(std::filesystem::path(dir) / (name + extension), error);
-    error.clear();
+    if (error) {
+      return "failed to delete map files: " + error.message();
+    }
   }
   return {};
 }

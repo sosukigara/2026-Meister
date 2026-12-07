@@ -1,11 +1,16 @@
 #include "foc_board.h"
 
+#include <cmath>
+
 #include "foc_config.h"
 
 FocBoard::FocBoard(int bus_index, int sda_pin, int scl_pin)
     : i2c_(bus_index), sda_pin_(sda_pin), scl_pin_(scl_pin) {}
 
-void FocBoard::begin() { i2c_.begin(sda_pin_, scl_pin_, foc_cfg::kI2cClockHz); }
+void FocBoard::begin() {
+  i2c_.begin(sda_pin_, scl_pin_, foc_cfg::kI2cClockHz);
+  i2c_.setTimeOut(5);
+}
 
 bool FocBoard::setAs5600FastMode() {
   i2c_.beginTransmission(foc_cfg::kAs5600Address);
@@ -51,3 +56,8 @@ float FocBoard::vinVolts() const {
 }
 
 bool FocBoard::undervoltage() const { return vinVolts() < foc_cfg::kUndervoltageVolts; }
+
+bool FocBoard::overvoltage() const {
+  const float v = vinVolts();
+  return !std::isfinite(v) || v > foc_cfg::kOvervoltageVolts;
+}

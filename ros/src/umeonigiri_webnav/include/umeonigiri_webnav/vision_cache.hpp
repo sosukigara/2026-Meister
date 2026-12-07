@@ -48,11 +48,15 @@ class VisionCache {
 
   std::optional<VisionFrame> Latest(long after_seq, double timeout_s);
 
+  void NotifyAll();
+  void Shutdown();
+
  private:
   using Clock = std::chrono::steady_clock;
 
   mutable std::mutex mutex_;
   std::condition_variable frame_cv_;
+  bool shutting_down_ = false;
 
   bool has_frame_ = false;
   long seq_ = 0;

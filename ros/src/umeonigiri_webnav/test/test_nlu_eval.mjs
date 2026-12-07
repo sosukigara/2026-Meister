@@ -240,6 +240,27 @@ for (const text of NEGATIVE_OOD_CASES) {
 const diag = parseCommand('斜め左前に80センチ進んで');
 assert.equal(diag.command.angular_z_deg, 45);
 assert.equal(diag.command.linear_x_m, 0.8);
+assert.equal(diag.command.distance_m, undefined);
+
+const diagBack = parseCommand('斜め左後ろに50センチ下がって');
+assert.equal(diagBack.command.angular_z_deg, -45);
+assert.equal(diagBack.command.linear_x_m, -0.5);
+assert.equal(diagBack.command.distance_m, undefined);
+
+const undoDiag = parseCommand('さっきの逆', { lastCommand: diag });
+assert.equal(undoDiag.intent, 'sequence');
+assert.equal(undoDiag.commands.length, 2);
+assert.equal(undoDiag.commands[0].linear_x_m, -0.8);
+assert.equal(undoDiag.commands[0].angular_z_deg, 0);
+assert.equal(undoDiag.commands[1].linear_x_m, 0);
+assert.equal(undoDiag.commands[1].angular_z_deg, -45);
+
+const missingWpSeq = parseCommand('前に50センチ進んで、左に90度回って、目的地99に行って', {
+  waypoints: SAMPLE_WAYPOINTS,
+});
+assert.equal(missingWpSeq.intent, 'unknown');
+assert.equal(missingWpSeq.reason, 'missing_waypoint');
+assert.equal(missingWpSeq.missing_waypoint, 99);
 
 const clamped = parseCommand('50メートル前に進んで');
 assert.equal(clamped.command.linear_x_m, 10);

@@ -45,6 +45,24 @@ inline double ParseDoubleArgument(const char* text, const char* name) {
   return value;
 }
 
+inline int ParsePositiveIntArgument(const char* text, const char* name) {
+  const int value = ParseIntArgument(text, name);
+  if (value <= 0) {
+    std::fprintf(stderr, "ERROR: %s は正の整数である必要があります: %s\n", name, text);
+    std::exit(2);
+  }
+  return value;
+}
+
+inline double ParsePositiveDoubleArgument(const char* text, const char* name) {
+  const double value = ParseDoubleArgument(text, name);
+  if (value <= 0.0) {
+    std::fprintf(stderr, "ERROR: %s は正の数である必要があります: %s\n", name, text);
+    std::exit(2);
+  }
+  return value;
+}
+
 }  // namespace umeonigiri_serial_bridge
 
 #endif  // UMEONIGIRI_SERIAL_BRIDGE__CLI_NUMBER_HPP_

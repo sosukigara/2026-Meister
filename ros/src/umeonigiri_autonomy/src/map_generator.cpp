@@ -127,15 +127,23 @@ std::vector<uint8_t> BuildNavWorldGrid(const MapSpec& spec) {
 
 bool WritePgm(const std::string& path, const MapSpec& spec,
               const std::vector<uint8_t>& grid) {
+  if (!std::isfinite(spec.resolution) || spec.resolution <= 0.0) {
+    return false;
+  }
+  const int w = spec.width();
+  const int h = spec.height();
+  if (w <= 0 || h <= 0 || grid.size() < static_cast<std::size_t>(w) * static_cast<std::size_t>(h)) {
+    return false;
+  }
   std::ofstream out(path, std::ios::binary);
   if (!out) {
     return false;
   }
-  out << "P5\n" << spec.width() << ' ' << spec.height() << "\n255\n";
+  out << "P5\n" << w << ' ' << h << "\n255\n";
   // PGM row 0 is top of image (max y); grid is ascending y.
-  for (int row = spec.height() - 1; row >= 0; --row) {
-    const auto offset = static_cast<std::size_t>(row) * spec.width();
-    out.write(reinterpret_cast<const char*>(grid.data() + offset), spec.width());
+  for (int row = h - 1; row >= 0; --row) {
+    const auto offset = static_cast<std::size_t>(row) * static_cast<std::size_t>(w);
+    out.write(reinterpret_cast<const char*>(grid.data() + offset), w);
   }
   // Check stream state after flush to catch disk-full errors.
   return static_cast<bool>(out);

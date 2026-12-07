@@ -54,6 +54,9 @@ bool FocDrive::setOpenLoopVoltage(float volts) {
   }
   const float clamped = foc::clampOpenLoopVoltage(volts);
   openloop_voltage_ = clamped;
+  if (motor_.enabled && openLoopActive()) {
+    motor_.voltage_limit = clamped;
+  }
   printPrefix();
   Serial.print(F("OPEN_LOOP "));
   Serial.print(clamped, 2);
@@ -68,7 +71,7 @@ bool FocDrive::setOpenLoopVoltage(float volts) {
   }
   if (clamped > foc::kOpenLoopVoltageWarn) {
     printPrefix();
-    Serial.println(F("WARN >0.45 V is a short-burst bench value on LA8308"));
+    Serial.println(F("WARN >0.40 V is a short-burst bench value on LA8308"));
   }
   return true;
 }

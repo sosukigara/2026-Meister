@@ -48,8 +48,10 @@ double MotorRpsToWheelRadPerSec(double motor_rps, double gear_ratio) noexcept {
 }
 
 std::string FormatWheelVelocityCommands(double rps_m0, double rps_m1) {
+  const double safe_m0 = std::isfinite(rps_m0) ? rps_m0 : 0.0;
+  const double safe_m1 = std::isfinite(rps_m1) ? rps_m1 : 0.0;
   char buf[96];
-  std::snprintf(buf, sizeof(buf), "M 0\nW %.3f\nM 1\nW %.3f\n", rps_m0, rps_m1);
+  std::snprintf(buf, sizeof(buf), "M 0\nW %.3f\nM 1\nW %.3f\n", safe_m0, safe_m1);
   return std::string(buf);
 }
 
@@ -58,7 +60,7 @@ FocParsedLine ParseFocLine(const std::string& line) {
   if (line.empty()) {
     return out;
   }
-  if (line.rfind("#FAULT", 0) == 0) {
+  if (line == "#FAULT" || line.rfind("#FAULT ", 0) == 0) {
     out.is_fault = true;
     out.fault_text = line;
     return out;
@@ -153,7 +155,11 @@ std::shared_ptr<SerialIo> FocBridgeCore::EnsureLink(std::size_t board_idx, std::
 }
 
 void FocBridgeCore::DropLink(std::size_t board_idx) {
-  if (board_idx >= kFocBoardCount || !links_[board_idx]) {
+  if (board_idx >= kFocBoardCount) {
+    return;
+  }
+  rx_buffers_[board_idx].clear();
+  if (!links_[board_idx]) {
     return;
   }
   std::shared_ptr<SerialIo> broken = std::move(links_[board_idx]);
@@ -199,12 +205,23 @@ void FocBridgeCore::EmergencyStopAllLocked() {
 }
 
 void FocBridgeCore::OnCmdVel(double vx, double wz) {
-  const SixWheelCommand sw = TwistToSixWheelActuators(vx, wz, params_.kinematics);
+  if (!std::isfinite(vx) || !std::isfinite(wz)) {
+    return;
+  }
+  // Cap kinematic linear velocity to max_motor_rps so outer-wheel saturation scales all 6 wheels
+  // proportionally instead of clipping individual wheels in LinearMpsToMotorRps().
+  TwistKinematics eff_kin = params_.kinematics;
+  if (params_.wheel_diameter_m > 0.0 && params_.gear_ratio > 0.0 && params_.max_motor_rps > 0.0) {
+    const double max_vel_from_rps =
+        (params_.max_motor_rps / params_.gear_ratio) * (kPi * params_.wheel_diameter_m);
+    eff_kin.max_linear_vel_mps = std::min(eff_kin.max_linear_vel_mps, max_vel_from_rps);
+  }
+  const SixWheelCommand sw = TwistToSixWheelActuators(vx, wz, eff_kin);
   std::array<double, 6> rps{};
   for (std::size_t i = 0; i < 6; ++i) {
     const double wheel_mps =
         (static_cast<double>(sw.velocity_permille[i]) / 1000.0) *
-        params_.kinematics.max_linear_vel_mps;
+        eff_kin.max_linear_vel_mps;
     double m_rps = LinearMpsToMotorRps(wheel_mps, params_.wheel_diameter_m,
                                        params_.gear_ratio, params_.max_motor_rps);
     const std::size_t board_idx = i / 2;
@@ -256,13 +273,16 @@ double FocBridgeCore::ComputeCooperativeSyncScaleLocked(
     return 1.0;
   }
   const double min_scale = std::clamp(params_.sync_slowdown_min_scale, 0.1, 1.0);
+  const double min_target_rps = std::isfinite(params_.sync_min_target_rps)
+                                    ? std::max(params_.sync_min_target_rps, 1e-3)
+                                    : 1.0;
   double scale = 1.0;
   for (std::size_t i = 0; i < 6; ++i) {
     if (!has_rx_sample_[i] || (now_s - last_rx_time_s_[i]) > params_.sync_stale_timeout_s) {
       continue;
     }
     const double abs_cmd = std::abs(cmd_rps[i]);
-    if (abs_cmd < params_.sync_min_target_rps) {
+    if (!std::isfinite(abs_cmd) || abs_cmd < min_target_rps) {
       continue;
     }
     if (wheel_resyncing_[i]) {
@@ -328,7 +348,9 @@ bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* f
     n = link->Read(buf, sizeof(buf), timeout_ms);
   } catch (const std::exception& e) {
     std::lock_guard<std::mutex> lock(mtx_);
-    DropLink(board_idx);
+    if (links_[board_idx] == link) {
+      DropLink(board_idx);
+    }
     if (armed_) {
       faulted_ = true;
       EmergencyStopAllLocked();

@@ -131,11 +131,19 @@ size_t BuildSyncWrite(uint8_t* buf, size_t cap, uint8_t address,
   if (buf == nullptr || ids == nullptr || values == nullptr || count == 0) {
     return 0;
   }
-  const size_t param_size = 2 + count * kSyncWriteEntrySize;
-  const size_t total = feetech::kLengthFieldSize + kLengthFieldOverhead + param_size;
-  if (total > feetech::kMaxPacketSize) {
+  constexpr size_t kMaxSyncCount =
+      (feetech::kMaxPacketSize - feetech::kLengthFieldSize - kLengthFieldOverhead - 2) /
+      kSyncWriteEntrySize;
+  if (count > kMaxSyncCount) {
     return 0;
   }
+  for (size_t i = 0; i < count; ++i) {
+    if (!IsValidId(ids[i])) {
+      return 0;
+    }
+  }
+  const size_t param_size = 2 + count * kSyncWriteEntrySize;
+  const size_t total = feetech::kLengthFieldSize + kLengthFieldOverhead + param_size;
   if (cap < total) {
     return 0;
   }
@@ -209,11 +217,28 @@ const char* ErrorName(uint8_t error_bit) {
   return "不明";
 }
 
+void StatusParser::compact() {
+  if (read_pos_ == 0) {
+    return;
+  }
+  if (read_pos_ < buffer_length_) {
+    memmove(buffer_, buffer_ + read_pos_, buffer_length_ - read_pos_);
+    buffer_length_ -= read_pos_;
+  } else {
+    buffer_length_ = 0;
+  }
+  read_pos_ = 0;
+}
+
 void StatusParser::feed(const uint8_t* data, size_t len) {
   if (data == nullptr || len == 0) {
     return;
   }
+  compact();
   if (len >= kCapacity) {
+    if (buffer_length_ > 0 || len > kCapacity) {
+      ++dropped_;
+    }
     memcpy(buffer_, data + (len - kCapacity), kCapacity);
     buffer_length_ = kCapacity;
     return;
@@ -222,6 +247,7 @@ void StatusParser::feed(const uint8_t* data, size_t len) {
     const size_t drop = buffer_length_ + len - kCapacity;
     memmove(buffer_, buffer_ + drop, buffer_length_ - drop);
     buffer_length_ -= drop;
+    ++dropped_;
   }
   memcpy(buffer_ + buffer_length_, data, len);
   buffer_length_ += len;
@@ -231,6 +257,7 @@ size_t StatusParser::drain(Status* out, size_t max_items) {
   if (out == nullptr) {
     return 0;
   }
+  compact();
   size_t count = 0;
   size_t pos = 0;
   while (count < max_items) {
@@ -273,15 +300,14 @@ size_t StatusParser::drain(Status* out, size_t max_items) {
     out[count++] = status;
     pos += size;
   }
-  if (pos > 0) {
-    memmove(buffer_, buffer_ + pos, buffer_length_ - pos);
-    buffer_length_ -= pos;
-  }
+  // Defer memmove to the next feed()/drain() so returned Status::data pointers remain valid.
+  read_pos_ = pos;
   return count;
 }
 
 void StatusParser::clear() {
   buffer_length_ = 0;  // preserve dropped_ counter
+  read_pos_ = 0;
 }
 
 }  // namespace bus

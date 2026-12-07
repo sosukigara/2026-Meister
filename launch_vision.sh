@@ -1,6 +1,6 @@
 #!/bin/bash
 # Standalone vision launcher (shares pc_vision.launch.py with launch, no Nav2/Gazebo).
-# Env overrides: DEVICE, RATE, CAM_FPS, THREADS, CONF, RVIZ=1, AFFINITY, CAM_AFFINITY, MODEL.
+# Env overrides: DEVICE, RATE, CAM_FPS, THREADS, CONF, RVIZ=1, AFFINITY, MODEL.
 set -eo pipefail
 
 DEVICE="${DEVICE:-/dev/video0}"
@@ -10,10 +10,14 @@ CAM_FPS="${CAM_FPS:-30.0}"
 THREADS="${THREADS:-4}"
 CONF="${CONF:-0.25}"
 RVIZ="${RVIZ:-0}"
-# Pin inference to RK3588 big cores (4-7 A76; 0-3 A55 is ~4x slower). Empty disables taskset.
-AFFINITY="${AFFINITY:-4-7}"
-# Pin camera capture to LITTLE cores (0-3) so it does not contend with inference.
-CAM_AFFINITY="${CAM_AFFINITY:-0-3}"
+# Pin inference to RK3588 big cores (4-7 A76; 0-3 A55 is ~4x slower) when >= 8 cores exist. Empty disables taskset.
+if [ -z "${AFFINITY+x}" ]; then
+    if [ "$(nproc 2>/dev/null || echo 1)" -ge 8 ]; then
+        AFFINITY="4-7"
+    else
+        AFFINITY=""
+    fi
+fi
 MODEL="${MODEL:-}"
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -25,12 +29,16 @@ if [ ! -f "ros/install/setup.bash" ]; then
 fi
 
 ROS_SETUP=""
-for _dir in /opt/ros/*/; do
-  if [ -f "${_dir}setup.bash" ]; then
-    ROS_SETUP="${_dir}setup.bash"
-    break
-  fi
-done
+if [ -f "/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash" ]; then
+  ROS_SETUP="/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash"
+else
+  for _dir in /opt/ros/*/; do
+    if [ -f "${_dir}setup.bash" ]; then
+      ROS_SETUP="${_dir}setup.bash"
+      break
+    fi
+  done
+fi
 if [ -z "$ROS_SETUP" ]; then
     echo "ERROR: ROS 2 setup.bash not found under /opt/ros/" >&2
     exit 1
@@ -40,15 +48,28 @@ source ros/install/setup.bash
 
 # Scope process cleanup to ROS_DOMAIN_ID to avoid touching other ROS stacks.
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
-export ROS_LOCALHOST_ONLY=1
+export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 
 VISION_PROCS=(detection_node pc_camera rqt_image_view)
 
 kill_vision() {
+  local skip_pids=" $$ "
+  local cur="$$"
+  local ppid
+  while [ "$cur" -gt 1 ] 2>/dev/null; do
+    ppid=$(awk -F')' '{print $NF}' "/proc/$cur/stat" 2>/dev/null | awk '{print $2}')
+    [ -z "${ppid:-}" ] || [ "$ppid" = "$cur" ] && break
+    skip_pids="${skip_pids}${ppid} "
+    cur="$ppid"
+  done
+  local name pid
   for name in "${VISION_PROCS[@]}"; do
     for pid in $(pgrep -f "$name" 2>/dev/null || true); do
-      if tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null \
-           | grep -qx "ROS_DOMAIN_ID=$ROS_DOMAIN_ID"; then
+      case "$skip_pids" in
+        *" $pid "*) continue ;;
+      esac
+      [ -r "/proc/$pid/environ" ] || continue
+      if grep -qzxF "ROS_DOMAIN_ID=$ROS_DOMAIN_ID" "/proc/$pid/environ" 2>/dev/null; then
         kill "$pid" 2>/dev/null || true
       fi
     done
@@ -60,29 +81,39 @@ kill_vision
 sleep 1
 
 cleanup() {
+    local rc=$?
+    trap - SIGINT SIGTERM EXIT
     echo ""
     echo "画像認識を終了しています..."
+    for _pid in "${LAUNCH_PID:-}" "${VIEWER_PID:-}" "${RVIZ_PID:-}"; do
+        if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
+            kill "$_pid" 2>/dev/null || true
+        fi
+    done
     kill_vision
-    if [ -n "${RVIZ_PID:-}" ]; then
-        kill "$RVIZ_PID" 2>/dev/null || true
-    fi
-    exit 0
+    for _pid in "${LAUNCH_PID:-}" "${VIEWER_PID:-}" "${RVIZ_PID:-}"; do
+        if [ -n "$_pid" ]; then
+            wait "$_pid" 2>/dev/null || true
+        fi
+    done
+    exit "$rc"
 }
-trap cleanup SIGINT SIGTERM EXIT
+trap cleanup EXIT
+trap 'exit 130' SIGINT
+trap 'exit 143' SIGTERM
 
 echo "=== 画像認識を起動します ==="
 echo "--- カメラ: $DEVICE ($CAM_FPS Hz) / 処理レート: $RATE Hz / 推論スレッド: $THREADS ---"
+TASKSET_CMD=()
 if [ -n "$AFFINITY" ]; then
     echo "--- CPU affinity: $AFFINITY (big コア固定) ---"
-    TASKSET="taskset -c $AFFINITY"
-else
-    TASKSET=""
+    TASKSET_CMD=(taskset -c "$AFFINITY")
 fi
 if [ -n "$MODEL" ]; then
     echo "--- モデル: $MODEL ---"
     export MEISTER_VISION_MODEL="$MODEL"
 fi
-$TASKSET ros2 launch umeonigiri_vision pc_vision.launch.py \
+"${TASKSET_CMD[@]}" ros2 launch umeonigiri_vision pc_vision.launch.py \
     use_pc_camera:=true \
     device:="$DEVICE" \
     camera_fps:="$CAM_FPS" \
@@ -126,4 +157,4 @@ fi
 echo "終了するには Ctrl+C を押してください。"
 echo "------------------------------------------"
 
-wait $LAUNCH_PID
+wait "$LAUNCH_PID"

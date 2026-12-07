@@ -5,11 +5,90 @@
   gz_type_name: "gz.msgs.LaserScan"
   direction: GZ_TO_ROS
 
-# cmd_vel を ROS 2 から Gazebo へ流す設定
-- ros_topic_name: "/cmd_vel"
-  gz_topic_name: "/model/umeonigiri_bot/cmd_vel"
-  ros_type_name: "geometry_msgs/msg/Twist"
-  gz_type_name: "gz.msgs.Twist"
+# IMU データを Gazebo から ROS 2 へ流す設定
+- ros_topic_name: "/imu/data"
+  gz_topic_name: "/imu/data"
+  ros_type_name: "sensor_msgs/msg/Imu"
+  gz_type_name: "gz.msgs.IMU"
+  direction: GZ_TO_ROS
+
+# シャーシの関節状態を Gazebo から ROS 2 へ流す設定
+- ros_topic_name: "/joint_states"
+  gz_topic_name: "/model/umeonigiri_bot/joint_states"
+  ros_type_name: "sensor_msgs/msg/JointState"
+  gz_type_name: "gz.msgs.Model"
+  direction: GZ_TO_ROS
+
+# 6WD ホイール速度指令・4WS ステアリング位置指令・ロッカーボギー位置指令 (ROS 2 -> Gazebo)
+- ros_topic_name: "/gz/chassis/wheel_fl/cmd_vel"
+  gz_topic_name: "/gz/chassis/wheel_fl/cmd_vel"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/gz/chassis/wheel_fr/cmd_vel"
+  gz_topic_name: "/gz/chassis/wheel_fr/cmd_vel"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/gz/chassis/wheel_ml/cmd_vel"
+  gz_topic_name: "/gz/chassis/wheel_ml/cmd_vel"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/gz/chassis/wheel_mr/cmd_vel"
+  gz_topic_name: "/gz/chassis/wheel_mr/cmd_vel"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/gz/chassis/wheel_rl/cmd_vel"
+  gz_topic_name: "/gz/chassis/wheel_rl/cmd_vel"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/gz/chassis/wheel_rr/cmd_vel"
+  gz_topic_name: "/gz/chassis/wheel_rr/cmd_vel"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/gz/chassis/steer_fl/cmd_pos"
+  gz_topic_name: "/gz/chassis/steer_fl/cmd_pos"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/gz/chassis/steer_fr/cmd_pos"
+  gz_topic_name: "/gz/chassis/steer_fr/cmd_pos"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/gz/chassis/steer_rl/cmd_pos"
+  gz_topic_name: "/gz/chassis/steer_rl/cmd_pos"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/gz/chassis/steer_rr/cmd_pos"
+  gz_topic_name: "/gz/chassis/steer_rr/cmd_pos"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/gz/chassis/rocker_left/cmd_pos"
+  gz_topic_name: "/gz/chassis/rocker_left/cmd_pos"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/gz/chassis/rocker_right/cmd_pos"
+  gz_topic_name: "/gz/chassis/rocker_right/cmd_pos"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/gz/chassis/bogie_left/cmd_pos"
+  gz_topic_name: "/gz/chassis/bogie_left/cmd_pos"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/gz/chassis/bogie_right/cmd_pos"
+  gz_topic_name: "/gz/chassis/bogie_right/cmd_pos"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
   direction: ROS_TO_GZ
 
 - ros_topic_name: "/odom"

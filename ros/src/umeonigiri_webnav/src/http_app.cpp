@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "umeonigiri_webnav/http_app.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <memory>
@@ -13,6 +14,7 @@
 
 #include "umeonigiri_webnav/arm_routes.hpp"
 #include "umeonigiri_webnav/command_routes.hpp"
+#include "umeonigiri_webnav/coverage_planner.hpp"
 #include "umeonigiri_webnav/http_support.hpp"
 #include "umeonigiri_webnav/map_store.hpp"
 #include "umeonigiri_webnav/param_routes.hpp"
@@ -59,6 +61,9 @@ std::string ParseWaypoints(const std::string& body, std::vector<Waypoint>& waypo
   }
   try {
     const json parsed = json::parse(body);
+    if (!parsed.is_object()) {
+      return "request body must be a json object";
+    }
     const json& points = parsed.at("waypoints");
     if (!points.is_array() || points.empty()) {
       return "waypoints must be a non-empty list";
@@ -167,7 +172,8 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
 
   server.Post("/api/mode", [&mode_sink](const httplib::Request& req, httplib::Response& res) {
     const json body = json::parse(req.body, nullptr, false);
-    if (body.is_discarded() || !body.contains("mode") || !body["mode"].is_string()) {
+    if (body.is_discarded() || !body.is_object() || !body.contains("mode") ||
+        !body["mode"].is_string()) {
       SendJson(res, json{{"error", "mode is required"}}, 400);
       return;
     }
@@ -192,7 +198,7 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
   server.Post("/api/map/save", [&mode_sink](const httplib::Request& req, httplib::Response& res) {
     const json body = req.body.empty() ? json::object()
                                        : json::parse(req.body, nullptr, false);
-    if (body.is_discarded()) {
+    if (body.is_discarded() || !body.is_object()) {
       SendJson(res, json{{"error", "invalid json"}}, 400);
       return;
     }
@@ -235,7 +241,8 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
   server.Post("/api/initialpose",
               [&mode_sink](const httplib::Request& req, httplib::Response& res) {
                 const json body = json::parse(req.body, nullptr, false);
-                if (body.is_discarded() || !body.contains("x") || !body.contains("y")) {
+                if (body.is_discarded() || !body.is_object() || !body.contains("x") ||
+                    !body.contains("y")) {
                   SendJson(res, json{{"error", "x and y are required"}}, 400);
                   return;
                 }
@@ -299,7 +306,7 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                 bool submit = false;
                 if (!req.body.empty()) {
                   const json body = json::parse(req.body, nullptr, false);
-                  if (body.is_discarded()) {
+                  if (body.is_discarded() || !body.is_object()) {
                     SendJson(res, json{{"error", "invalid json"}}, 400);
                     return;
                   }
@@ -310,7 +317,10 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                     if (body.contains("clearance_m")) {
                       clearance_m = ToDouble(body.at("clearance_m"), "clearance_m");
                     }
-                    if (body.contains("submit") && body["submit"].is_boolean()) {
+                    if (body.contains("submit")) {
+                      if (!body["submit"].is_boolean()) {
+                        throw std::invalid_argument("submit must be a boolean");
+                      }
                       submit = body["submit"].get<bool>();
                     }
                   } catch (const std::exception& exc) {
@@ -318,6 +328,8 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                     return;
                   }
                 }
+                spacing_m = std::clamp(spacing_m, kMinCoverageSpacingM, kMaxCoverageSpacingM);
+                clearance_m = std::clamp(clearance_m, kMinCoverageClearanceM, kMaxCoverageClearanceM);
                 const std::vector<Waypoint> waypoints =
                     map_source.CoverageWaypoints(spacing_m, clearance_m);
                 if (waypoints.empty()) {

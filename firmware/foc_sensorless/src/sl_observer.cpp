@@ -79,11 +79,12 @@ void ActiveFluxOrtegaCore::step(float u_alpha_v, float u_beta_v, float i_alpha_a
   const float psi_sq = psi_m * psi_m;
 
   // Normalized Ortega nonlinear correction pulls ||eta|| back to psi_m without pure-integrator drift.
+  // Clamp dimensionless Euler step to +/-0.5 so high ortega_gain or slow loopFOC ticks never oscillate.
   const float norm_err = clampValue((psi_sq - eta_sq) / psi_sq, -2.0f, 2.0f);
-  const float ortega_rate = p_.ortega_gain_rad_s * norm_err;
+  const float ortega_step = clampValue(p_.ortega_gain_rad_s * norm_err * dt, -0.5f, 0.5f);
 
-  x_alpha_ += (u_a_eff - r_eff * i_alpha_a + ortega_rate * eta_a) * dt;
-  x_beta_ += (u_b_eff - r_eff * i_beta_a + ortega_rate * eta_b) * dt;
+  x_alpha_ += (u_a_eff - r_eff * i_alpha_a) * dt + ortega_step * eta_a;
+  x_beta_ += (u_b_eff - r_eff * i_beta_a) * dt + ortega_step * eta_b;
 
   // Hard safety clamp against extreme transients (> 2.5x rated flux).
   const float max_x = psi_m * 2.5f + p_.lq_h * 4.0f;
@@ -113,9 +114,10 @@ void ActiveFluxOrtegaCore::step(float u_alpha_v, float u_beta_v, float i_alpha_a
     enc_guide = p_.pll_enc_guide_gain_rad_s * (enc_clamped - omega_hat_);
   }
 
+  const float pll_p_step = clampValue(kp * dt, 0.0f, 0.5f);
   omega_hat_ =
       clampValue(omega_hat_ + (ki * theta_err + enc_guide) * dt, -p_.max_elec_rad_s, p_.max_elec_rad_s);
-  theta_hat_ = normalizeAngle2Pi(theta_hat_ + (omega_hat_ + kp * theta_err) * dt);
+  theta_hat_ = normalizeAngle2Pi(theta_hat_ + omega_hat_ * dt + pll_p_step * theta_err);
 
   // Lightweight d-axis LESO: in steady state d-axis BEMF is zero, so u_d - R_eff*i_d + w_e*Lq*i_q
   // isolates unmodeled dead-time / resistance residual.

@@ -73,8 +73,11 @@ int main(int argc, char** argv) {
     auto result_future = client->async_get_result(handle);
     if (rclcpp::spin_until_future_complete(node, result_future) !=
         rclcpp::FutureReturnCode::SUCCESS) {
-      // Cancel active goal on Ctrl+C.
-      client->async_cancel_goal(handle);
+      // Cancel active goal on Ctrl+C if context is still valid.
+      if (rclcpp::ok()) {
+        auto cancel_future = client->async_cancel_goal(handle);
+        rclcpp::spin_until_future_complete(node, cancel_future, std::chrono::seconds(2));
+      }
       std::printf("\nWaypoint tour interrupted.\n");
       rclcpp::shutdown();
       return 1;

@@ -7,6 +7,8 @@ namespace {
 
 using umeonigiri_serial_bridge::ParseDoubleArgument;
 using umeonigiri_serial_bridge::ParseIntArgument;
+using umeonigiri_serial_bridge::ParsePositiveDoubleArgument;
+using umeonigiri_serial_bridge::ParsePositiveIntArgument;
 
 }  // namespace
 
@@ -36,4 +38,13 @@ TEST(CliNumber, RejectsNonFinite) {
   EXPECT_EXIT(ParseDoubleArgument("nan", "--expect-hz"), ::testing::ExitedWithCode(2), "");
   EXPECT_EXIT(ParseDoubleArgument("inf", "--expect-hz"), ::testing::ExitedWithCode(2), "");
   EXPECT_EXIT(ParseDoubleArgument("1e999", "--expect-hz"), ::testing::ExitedWithCode(2), "");
+}
+
+TEST(CliNumber, PositiveParsersRejectZeroAndNegative) {
+  EXPECT_EQ(ParsePositiveIntArgument("115200", "--baud"), 115200);
+  EXPECT_DOUBLE_EQ(ParsePositiveDoubleArgument("2.5", "--timeout"), 2.5);
+  EXPECT_EXIT(ParsePositiveIntArgument("0", "--baud"), ::testing::ExitedWithCode(2), "");
+  EXPECT_EXIT(ParsePositiveIntArgument("-9600", "--baud"), ::testing::ExitedWithCode(2), "");
+  EXPECT_EXIT(ParsePositiveDoubleArgument("0", "--duration"), ::testing::ExitedWithCode(2), "");
+  EXPECT_EXIT(ParsePositiveDoubleArgument("-1.0", "--duration"), ::testing::ExitedWithCode(2), "");
 }

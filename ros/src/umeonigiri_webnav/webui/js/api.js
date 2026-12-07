@@ -24,39 +24,59 @@ export function secondsSinceLastSuccess() {
   return (Date.now() - lastSuccessAt) / 1000;
 }
 
-async function request(path, options, timeoutMs = TIMEOUT_MS) {
-  try {
-    const signal =
-      typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined;
-    const response = await fetch(path, { ...options, signal });
-    if (!response.ok) {
-      let reason = '';
-      try {
-        const body = await response.json();
-        if (body && typeof body.error === 'string' && body.error.length > 0) {
-          reason = body.error;
-        }
-      } catch {
-      }
-      throw new Error(reason || `${path} が ${response.status} を返しました`);
+function buildSignal(timeoutMs, externalSignal) {
+  const timeoutSignal =
+    typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined;
+  if (externalSignal && timeoutSignal) {
+    if (typeof AbortSignal.any === 'function') {
+      return AbortSignal.any([externalSignal, timeoutSignal]);
     }
-    const body = await response.json();
-    consecutiveFailures = 0;
-    lastSuccessAt = Date.now();
-    notify(true);
-    return body;
+    return externalSignal;
+  }
+  return externalSignal || timeoutSignal;
+}
+
+async function request(path, options, timeoutMs = TIMEOUT_MS, externalSignal) {
+  const signal = buildSignal(timeoutMs, externalSignal);
+  let response;
+  try {
+    response = await fetch(path, { ...options, signal });
   } catch (error) {
-    consecutiveFailures += 1;
-    if (consecutiveFailures >= 2) notify(false);
+    if (!externalSignal?.aborted) {
+      consecutiveFailures += 1;
+      if (consecutiveFailures >= 2) notify(false);
+    }
     throw error;
   }
+  // Receiving any HTTP response proves the server is reachable.
+  consecutiveFailures = 0;
+  lastSuccessAt = Date.now();
+  notify(true);
+
+  if (!response.ok) {
+    let reason = '';
+    try {
+      const body = await response.json();
+      if (body && typeof body.error === 'string' && body.error.length > 0) {
+        reason = body.error;
+      }
+    } catch {
+    }
+    throw new Error(reason || `${path} が ${response.status} を返しました`);
+  }
+  return await response.json();
 }
 
-export function getJson(path, timeoutMs) {
-  return request(path, { headers: { Accept: 'application/json' }, cache: 'no-store' }, timeoutMs);
+export function getJson(path, timeoutMs, signal) {
+  return request(
+    path,
+    { headers: { Accept: 'application/json' }, cache: 'no-store' },
+    timeoutMs,
+    signal,
+  );
 }
 
-export function postJson(path, body, timeoutMs) {
+export function postJson(path, body, timeoutMs, signal) {
   return request(
     path,
     {
@@ -65,6 +85,7 @@ export function postJson(path, body, timeoutMs) {
       body: JSON.stringify(body ?? {}),
     },
     timeoutMs,
+    signal,
   );
 }
 

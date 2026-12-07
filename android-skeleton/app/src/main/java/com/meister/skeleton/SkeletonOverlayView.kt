@@ -68,9 +68,10 @@ class SkeletonOverlayView @JvmOverloads constructor(
             for (p in pts) {
                 canvas.drawCircle(mapNX(p.x), mapNY(p.y), 11f, dotPaint)
             }
+            val labelNx = if (mirror) hand.bbox.right / frameW else hand.bbox.left / frameW
             canvas.drawText(
                 "${hand.janken.label} ${"%.2f".format(hand.score)}",
-                mapNX(hand.bbox.left / frameW),
+                mapNX(labelNx),
                 mapNY(hand.bbox.top / frameH) - 8f,
                 textPaint,
             )

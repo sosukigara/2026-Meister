@@ -201,7 +201,11 @@ nlohmann::json MetadataOf(const nav_msgs::msg::OccupancyGrid& grid,
 }
 
 void MapCache::SetGrid(nav_msgs::msg::OccupancyGrid::ConstSharedPtr grid) {
-  if (!grid) {
+  if (!grid || grid->info.width == 0 || grid->info.height == 0 ||
+      grid->info.width > 32768 || grid->info.height > 32768 ||
+      grid->data.size() <
+          static_cast<std::size_t>(grid->info.width) *
+              static_cast<std::size_t>(grid->info.height)) {
     std::lock_guard<std::mutex> state(state_lock_);
     grid_.reset();
     version_.clear();
@@ -293,14 +297,21 @@ std::shared_ptr<const std::string> MapCache::EncodePng(
     const std::optional<CropBounds>& bounds) {
   const int width = static_cast<int>(grid.info.width);
   const int height = static_cast<int>(grid.info.height);
+  if (width <= 0 || height <= 0 ||
+      grid.data.size() < static_cast<std::size_t>(width) * static_cast<std::size_t>(height)) {
+    return nullptr;
+  }
   const int r0 = bounds ? bounds->r0 : 0;
   const int r1 = bounds ? bounds->r1 : height;
   const int c0 = bounds ? bounds->c0 : 0;
   const int c1 = bounds ? bounds->c1 : width;
+  if (r0 < 0 || c0 < 0 || r1 > height || c1 > width) {
+    return nullptr;
+  }
   const int crop_w = c1 - c0;
   const int crop_h = r1 - r0;
   if (crop_w <= 0 || crop_h <= 0) {
-    throw std::runtime_error("PNG の encode に失敗した");
+    return nullptr;
   }
 
   const std::size_t row_bytes = static_cast<std::size_t>(crop_w) + 1U;  // filter byte + pixels
@@ -308,6 +319,9 @@ std::shared_ptr<const std::string> MapCache::EncodePng(
   constexpr std::size_t kMaxBlock = 65535U;
   const std::size_t num_blocks = (raw_size + kMaxBlock - 1U) / kMaxBlock;
   const std::size_t idat_payload = 2U + raw_size + num_blocks * 5U + 4U;  // zlib hdr + blocks + adler32
+  if (idat_payload > 0x7FFFFFFFU) {
+    return nullptr;
+  }
 
   // PNG: 8 sig + 25 IHDR + (12 + idat_payload) IDAT + 12 IEND
   const std::size_t total_size = 8U + 25U + 12U + idat_payload + 12U;
@@ -457,10 +471,15 @@ std::optional<MapImage> MapCache::RenderPng() {
   }
   std::shared_ptr<const std::string> png = EncodePng(*grid, bounds);
   encode_calls_.fetch_add(1);
+  if (!png) {
+    return std::nullopt;
+  }
   {
     std::lock_guard<std::mutex> state(state_lock_);
-    png_ = png;
-    png_version_ = version;
+    if (version == version_) {
+      png_ = png;
+      png_version_ = version;
+    }
   }
   return MapImage{std::move(png), std::move(version)};
 }

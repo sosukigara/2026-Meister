@@ -20,14 +20,15 @@ def generate_launch_description():
 
     def build_nav2_stack(context):
         controller = context.launch_configurations.get('controller', 'rpp')
-        use_smoother = context.launch_configurations.get('use_smoother_path', 'true') == 'true'
+        use_smoother = context.launch_configurations.get('use_smoother_path', 'true').lower() == 'true'
         overlay = context.launch_configurations.get('nav_overlay', '')
         sim_time_bool = context.launch_configurations.get('use_sim_time', 'true').lower() == 'true'
         map_path = context.launch_configurations.get('map', default_map)
 
-        ctrl_params = [nav2_params_file] + ([mppi_overlay] if controller == 'mppi' else [])
+        sim_override = {'use_sim_time': sim_time_bool}
+        ctrl_params = [nav2_params_file] + ([mppi_overlay] if controller == 'mppi' else []) + [sim_override]
         ctrl_remaps = [('cmd_vel', 'cmd_vel_nav')] if use_smoother else []
-        smoother_params = [nav2_params_file] + ([overlay] if overlay else [])
+        smoother_params = [nav2_params_file] + ([overlay] if overlay else []) + [sim_override]
         smoother_remaps = (
             [('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel')] if use_smoother else []
         )
@@ -39,7 +40,7 @@ def generate_launch_description():
             namespace='',
             package='rclcpp_components',
             executable='component_container_mt',
-            parameters=[nav2_params_file],
+            parameters=[nav2_params_file, sim_override],
             output='screen',
             composable_node_descriptions=[
                 ComposableNode(
@@ -54,14 +55,15 @@ def generate_launch_description():
                     package='nav2_planner',
                     plugin='nav2_planner::PlannerServer',
                     name='planner_server',
-                    parameters=[nav2_params_file],
+                    parameters=[nav2_params_file, sim_override],
                     extra_arguments=intra,
                 ),
                 ComposableNode(
                     package='nav2_bt_navigator',
                     plugin='nav2_bt_navigator::BtNavigator',
                     name='bt_navigator',
-                    parameters=[nav2_params_file, {'default_nav_to_pose_bt_xml': bt_xml_file}],
+                    parameters=[nav2_params_file, {'default_nav_to_pose_bt_xml': bt_xml_file,
+                                                   'use_sim_time': sim_time_bool}],
                     extra_arguments=intra,
                 ),
                 ComposableNode(
@@ -126,7 +128,7 @@ def generate_launch_description():
             executable='behavior_server',
             name='behavior_server',
             output='screen',
-            parameters=[nav2_params_file],
+            parameters=[nav2_params_file, sim_override],
             remappings=ctrl_remaps,
         )
         return [nav2_container, behavior_server]
@@ -138,7 +140,8 @@ def generate_launch_description():
         parameters=[{'slam_node': '/slam_toolbox',
                      'map_server_node': '/map_server',
                      'amcl_node': '/amcl',
-                     'initial_mode': 'mapping'}])
+                     'initial_mode': 'mapping',
+                     'use_sim_time': use_sim_time}])
 
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='true'),

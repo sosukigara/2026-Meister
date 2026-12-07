@@ -11,29 +11,23 @@ namespace meister {
 
 class CommandDispatch {
  public:
-  void begin();
+  bool begin();
 
-  void feedRxByte(uint8_t byte);
-  uint8_t rxErrorFlags() const;
+  void feedRxByte(uint8_t byte, uint32_t nowMs);
+  void tick(uint32_t nowMs);
+  uint8_t errorFlags() const;
 
  private:
-  void onFrameComplete(const uint8_t* data, size_t len);
-
-  enum class RxState : uint8_t {
-    kWaitHeader,
-    kWaitType,
-    kPayload,
-    kChecksum,
-  };
+  void dispatchFrame(const proto::Frame& frame, uint32_t nowMs);
 
   BaseChassis chassis_;
   Arm arm_;
+  proto::StreamDecoder decoder_;
 
-  RxState rxState_ = RxState::kWaitHeader;
-  uint8_t rxBuf_[proto::kMaxFrameSize] = {};
-  size_t rxIndex_ = 0;
-  size_t rxPayloadLeft_ = 0;
-  volatile uint32_t rxErrorCount_ = 0;
+  bool servoInitOk_ = true;
+  bool hasValidCommand_ = false;
+  bool timedOut_ = false;
+  uint32_t lastCommandMs_ = 0;
 };
 
 }  // namespace meister

@@ -190,6 +190,15 @@ TEST(MapCacheRenderPng, PixelValuesFollowOccupancy) {
   EXPECT_EQ(image.at<uint8_t>(1, 1), 0);
 }
 
+TEST(MapCacheRenderPng, ShortDataBufferIsRejected) {
+  MapCache cache;
+  auto grid = MakeGrid(10, -1, -1);
+  grid->data.resize(5);
+  cache.SetGrid(grid);
+  EXPECT_FALSE(cache.RenderPng().has_value());
+  EXPECT_FALSE(cache.Snapshot().grid);
+}
+
 TEST(MapCacheRenderPng, EmptyGridIsNotAMap) {
   // 0x0 grid emitted on empty worlds should not trigger encoding.
   MapCache cache;

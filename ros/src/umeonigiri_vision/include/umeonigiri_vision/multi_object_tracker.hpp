@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -46,7 +47,7 @@ class MultiObjectTracker
 {
 public:
   explicit MultiObjectTracker(const TrackerConfig & cfg = TrackerConfig{})
-  : cfg_(cfg) {}
+  : cfg_(SanitizeConfig(cfg)) {}
 
   void Reset()
   {
@@ -70,6 +71,14 @@ public:
     }
 
     det_used_.assign(detections.size(), 0);
+    for (size_t i = 0; i < detections.size(); ++i) {
+      const auto & d = detections[i];
+      if (!std::isfinite(d.x0) || !std::isfinite(d.y0) ||
+          !std::isfinite(d.x1) || !std::isfinite(d.y1) ||
+          !std::isfinite(d.score) || d.x1 <= d.x0 || d.y1 <= d.y0) {
+        det_used_[i] = 1;
+      }
+    }
 
     MatchStage(detections, /*high_only=*/ true);
     MatchStage(detections, /*high_only=*/ false);
@@ -244,6 +253,21 @@ private:
       tr.matched_this_frame = true;
       det_used_[p.det_idx] = 1;
     }
+  }
+
+  static TrackerConfig SanitizeConfig(TrackerConfig cfg) noexcept
+  {
+    cfg.iou_threshold = std::isfinite(cfg.iou_threshold)
+      ? std::clamp(cfg.iou_threshold, 0.0F, 1.0F) : 0.30F;
+    cfg.min_hits = std::max(1, cfg.min_hits);
+    cfg.max_missed = std::max(0, cfg.max_missed);
+    cfg.alpha = std::isfinite(cfg.alpha) ? std::clamp(cfg.alpha, 0.05F, 1.0F) : 0.65F;
+    cfg.beta = std::isfinite(cfg.beta) ? std::clamp(cfg.beta, 0.0F, 1.0F) : 0.25F;
+    cfg.high_score_thres = std::isfinite(cfg.high_score_thres)
+      ? std::clamp(cfg.high_score_thres, 0.0F, 1.0F) : 0.40F;
+    cfg.missed_vel_damping = std::isfinite(cfg.missed_vel_damping)
+      ? std::clamp(cfg.missed_vel_damping, 0.0F, 1.0F) : 0.80F;
+    return cfg;
   }
 
   TrackerConfig cfg_;

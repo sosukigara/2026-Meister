@@ -30,10 +30,21 @@ export class RuriHybridNlu {
       this.worker.onmessage = (e) => this._onWorkerMessage(e.data);
       this.worker.onerror = () => {
         this.isReady = false;
+        if (this._loadResolve) {
+          this._loadResolve(false);
+          this._loadResolve = null;
+        }
+        for (const [, entry] of this.pending) {
+          entry.resolve(null);
+        }
+        this.pending.clear();
       };
     }
 
     return new Promise((resolve) => {
+      if (this._loadResolve) {
+        this._loadResolve(false);
+      }
       this._loadResolve = resolve;
       this.worker.postMessage({
         type: 'load',

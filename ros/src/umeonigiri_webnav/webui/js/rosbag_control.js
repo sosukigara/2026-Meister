@@ -21,6 +21,7 @@ export function createRosbagControl({ buttonEl, labelEl, onNotice }) {
   let state = { available: false, recording: false };
   let polling = false;
   let inFlight = false;
+  let stateSeq = 0;
   let lastReportedError = '';
 
   function render(next) {
@@ -55,9 +56,10 @@ export function createRosbagControl({ buttonEl, labelEl, onNotice }) {
   async function poll() {
     if (document.hidden || polling) return;
     polling = true;
+    const seq = stateSeq;
     try {
       const payload = await getJson('/api/rosbag/status');
-      render(payload);
+      if (seq === stateSeq) render(payload);
     } catch {
       // Offline banner is handled by api.js.
     } finally {
@@ -68,6 +70,7 @@ export function createRosbagControl({ buttonEl, labelEl, onNotice }) {
   async function toggle() {
     if (inFlight || !state.available) return;
     inFlight = true;
+    stateSeq += 1;
     buttonEl.disabled = true;
     const stopping = Boolean(state.recording);
     try {

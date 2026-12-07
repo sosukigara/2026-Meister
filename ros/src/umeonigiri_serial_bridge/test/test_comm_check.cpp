@@ -128,3 +128,24 @@ TEST(CommCheck, ClearsProtocolErrorFlagAfterFinalReset) {
                                         Opener(&esp));
   EXPECT_EQ(m.protocol_errors, 0);
 }
+
+TEST(CommCheck, SkipArmOmitsArmCommandFrame) {
+  const auto frames = msb::NeutralCommandFrames(/*include_arm=*/false);
+  ASSERT_EQ(frames.size(), 3u);
+  EXPECT_EQ(frames[0][1], static_cast<uint8_t>(proto::kCmdMotorVelocity));
+  EXPECT_EQ(frames[1][1], static_cast<uint8_t>(proto::kCmdSteeringAngle));
+  EXPECT_EQ(frames[2][1], static_cast<uint8_t>(proto::kCmdGripper));
+
+  msb::test::FakeEsp32 esp;
+  const auto result = msb::RunCommCheck("fake", msb::kDefaultBaud, 0.2, /*reset=*/false,
+                                        Opener(&esp), /*include_arm=*/false);
+  ASSERT_EQ(result.steps.size(), 3u);
+
+  msb::StreamFrameParser parser;
+  std::vector<proto::Frame> written;
+  parser.Feed(esp.written().data(), esp.written().size(), &written);
+  ASSERT_EQ(written.size(), 3u);
+  for (const auto& f : written) {
+    EXPECT_NE(f.type, proto::kCmdArmAngle);
+  }
+}

@@ -49,7 +49,7 @@ pip install --break-system-packages rknn-toolkit2 rknn-toolkit-lite2
 
    ```bash
    find /path/to/images -name '*.jpg' | head -60 > /tmp/calib/dataset.txt
-   python3 tools/rknn/convert_yolov8n.py \
+   python3 tools/rknn/convert_yolov8.py \
        --onnx /tmp/zoo/examples/yolov8/model/yolov8n.onnx \
        --dataset /tmp/calib/dataset.txt --out /tmp/yolov8n-zoo.rknn
    ```

@@ -33,20 +33,23 @@ def sigmoid(x: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-x))
 
 
-def anchor_decode(reg: np.ndarray, cls: np.ndarray, logit_thres: float):
-    """Filter anchors by raw logit before DFL exp/softmax decoding."""
-    score_map = cls[0].max(axis=0)                 # (h, w) raw logits
-    ys, xs = np.nonzero(score_map > logit_thres)
+def anchor_decode(reg: np.ndarray, cls: np.ndarray, thres: float,
+                  raw_logits: bool = False):
+    """Filter anchors before DFL exp/softmax decoding."""
+    score_map = cls[0].max(axis=0)                 # (h, w)
+    ys, xs = np.nonzero(score_map >= thres)
     if len(ys) == 0:
         return None
     grid_h, grid_w = score_map.shape
+    if grid_h <= 0 or grid_w <= 0:
+        return None
     stride_x, stride_y = IMG_SIZE[0] / grid_w, IMG_SIZE[1] / grid_h
 
     sel = reg[0][:, ys, xs]                        # (64, N)
-    v = sel.reshape(4, 16, -1)
+    v = sel.reshape(4, 16, -1).astype(np.float32)
     v = v - v.max(axis=1, keepdims=True)
     np.exp(v, out=v)
-    v /= v.sum(axis=1, keepdims=True)
+    v /= np.maximum(v.sum(axis=1, keepdims=True), 1e-12)
     acc = np.arange(16, dtype=np.float32).reshape(1, 16, 1)
     dist = (v * acc).sum(axis=1)                   # (4, N)
 
@@ -56,37 +59,46 @@ def anchor_decode(reg: np.ndarray, cls: np.ndarray, logit_thres: float):
     cy2 = (ys + 0.5 + dist[3]) * stride_y
     boxes = np.stack((cx, cy, cx2, cy2), axis=1).astype(np.float32)
 
-    probs = cls[0][:, ys, xs].T                    # (N, 80)
-    probs = 1.0 / (1.0 + np.exp(-probs))
+    probs = cls[0][:, ys, xs].T.astype(np.float32)  # (N, 80)
+    if raw_logits:
+        probs = 1.0 / (1.0 + np.exp(-np.clip(probs, -80.0, 80.0)))
     class_ids = probs.argmax(axis=1)
     scores = probs[np.arange(len(class_ids)), class_ids]
     return boxes, class_ids, scores
 
 
-def post_process(outputs: List[np.ndarray], obj_thres: float):
-    # sigmoid(x) > t  <=>  x > log(t/(1-t))
-    logit_thres = math.log(obj_thres / (1.0 - obj_thres))
+def post_process(outputs: Optional[List[np.ndarray]], obj_thres: float,
+                 raw_logits: bool = False):
+    empty = (np.zeros((0, 4), np.float32), np.zeros((0,), np.int32),
+             np.zeros((0,), np.float32))
+    if not outputs or len(outputs) < 6:
+        return empty
+    obj_thres = min(max(float(obj_thres), 1e-4), 1.0 - 1e-4)
+    # Rockchip model_zoo 9-output models already apply sigmoid inside the graph.
+    thres = math.log(obj_thres / (1.0 - obj_thres)) if raw_logits else obj_thres
     boxes, class_ids, scores = [], [], []
     per = len(outputs) // 3
     for i in range(3):
-        decoded = anchor_decode(outputs[per * i], outputs[per * i + 1], logit_thres)
+        decoded = anchor_decode(
+            outputs[per * i], outputs[per * i + 1], thres, raw_logits=raw_logits)
         if decoded is None:
             continue
         boxes.append(decoded[0])
         class_ids.append(decoded[1])
         scores.append(decoded[2])
     if not boxes:
-        return (np.zeros((0, 4), np.float32), np.zeros((0,), np.int32),
-                np.zeros((0,), np.float32))
+        return empty
 
     boxes = np.concatenate(boxes)
     class_ids = np.concatenate(class_ids)
     scores = np.concatenate(scores)
 
-    xywh = np.concatenate(((boxes[:, 0:2] + boxes[:, 2:4]) / 2,
-                           boxes[:, 2:4] - boxes[:, 0:2]), axis=1).tolist()
+    # cv2.dnn.NMSBoxes expects [x_top_left, y_top_left, width, height].
+    xywh = np.concatenate((boxes[:, 0:2], boxes[:, 2:4] - boxes[:, 0:2]), axis=1).tolist()
     ids = cv2.dnn.NMSBoxes(xywh, scores.tolist(), obj_thres, NMS_THRES)
-    ids = np.array(ids).flatten()[:MAX_DET]
+    if len(ids) == 0:
+        return empty
+    ids = np.asarray(ids, dtype=np.int32).reshape(-1)[:MAX_DET]
     return boxes[ids], class_ids[ids], scores[ids]
 
 
@@ -98,8 +110,8 @@ class GraspTarget:
                 box: Tuple[int, int, int, int]) -> Optional[dict]:
         x0, y0, x1, y1 = box
         x0, y0 = max(0, x0), max(0, y0)
-        x1 = min(image_bgr.shape[1] - 1, x1)
-        y1 = min(image_bgr.shape[0] - 1, y1)
+        x1 = min(image_bgr.shape[1], x1)
+        y1 = min(image_bgr.shape[0], y1)
         if x1 - x0 < 12 or y1 - y0 < 12:
             return None
         roi = image_bgr[y0:y1, x0:x1]
@@ -188,7 +200,15 @@ class GraspNode(Node):
 
     def stop(self) -> None:
         self._stop = True
-        self._cap.release()
+
+    def close(self) -> None:
+        self._stop = True
+        if self._cap is not None:
+            self._cap.release()
+            self._cap = None
+        if self._rknn is not None:
+            self._rknn.release()
+            self._rknn = None
 
     def run(self) -> None:
         infer = threading.Thread(target=self._infer_loop, daemon=True)
@@ -197,8 +217,8 @@ class GraspNode(Node):
             self._capture_loop()
         finally:
             self._stop = True
-            infer.join(timeout=1.0)
-            self._cap.release()
+            infer.join(timeout=2.0)
+            self.close()
 
     def _capture_loop(self) -> None:
         while rclpy.ok() and not self._stop:
@@ -228,12 +248,13 @@ class GraspNode(Node):
             self._publish_annotated(canvas, stamp)
             with self._lock:
                 detections = list(self._detections)
+                infer_ms = self._infer_ms
             self._publish_detections(stamp, detections)
             self._frames += 1
             if self._frames % 60 == 0:
                 self.get_logger().info(
-                    f"表示 {self._frames} フレーム  推論 {self._infer_ms:.1f} ms  "
-                    f"検出 {len(self._detections)}")
+                    f"表示 {self._frames} フレーム  推論 {infer_ms:.1f} ms  "
+                    f"検出 {len(detections)}")
 
     def _infer_loop(self) -> None:
         while rclpy.ok() and not self._stop:
@@ -246,23 +267,33 @@ class GraspNode(Node):
             if frame is None:
                 time.sleep(0.002)
                 continue
-            t0 = time.perf_counter()
-            detections = self._detect(frame)
-            self._infer_ms = (time.perf_counter() - t0) * 1000.0
-            with self._lock:
-                self._detections = detections
+            try:
+                t0 = time.perf_counter()
+                detections = self._detect(frame)
+                infer_ms = (time.perf_counter() - t0) * 1000.0
+                with self._lock:
+                    self._detections = detections
+                    self._infer_ms = infer_ms
+            except Exception as exc:  # noqa: BLE001
+                self.get_logger().error(f"推論に失敗しました (フレームを捨てます): {exc}")
 
     def _detect(self, frame: np.ndarray) -> List[dict]:
         # Letterbox to 640x640 preserving aspect ratio.
+        if frame is None or frame.size == 0 or frame.ndim != 3 or frame.shape[2] != 3:
+            return []
         h, w = frame.shape[:2]
+        if h <= 0 or w <= 0:
+            return []
         scale = min(IMG_SIZE[0] / w, IMG_SIZE[1] / h)
-        nw, nh = int(w * scale), int(h * scale)
+        nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
         canvas = np.full((IMG_SIZE[1], IMG_SIZE[0], 3), 114, np.uint8)
         dx, dy = (IMG_SIZE[0] - nw) // 2, (IMG_SIZE[1] - nh) // 2
         canvas[dy:dy + nh, dx:dx + nw] = cv2.resize(frame, (nw, nh))
         rgb = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)[None, ...]
 
         outputs = self._rknn.inference(inputs=[rgb], data_format="nhwc")
+        if outputs is None:
+            return []
         boxes, class_ids, scores = post_process(outputs, self._conf)
 
         results = []
@@ -335,11 +366,11 @@ class GraspNode(Node):
             box.results.append(hypothesis)
             message.detections.append(box)
         self._pub_detections.publish(message)
-        if detections:
-            target = Detection2DArray()
-            target.header = message.header
+        target = Detection2DArray()
+        target.header = message.header
+        if message.detections:
             target.detections = [message.detections[0]]
-            self._pub_target.publish(target)
+        self._pub_target.publish(target)
 
     def _publish_annotated(self, canvas: np.ndarray, stamp) -> None:
         self._pub_image.publish(self._to_msg(canvas, stamp))
@@ -388,7 +419,7 @@ def main() -> int:
         return 1
     finally:
         if node is not None:
-            node.stop()
+            node.close()
         # rclpy may already be shut down on SIGTERM.
         if rclpy.ok():
             rclpy.shutdown()

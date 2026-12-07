@@ -116,12 +116,20 @@ inline bool IsPassable(const CostGridView& g, int mx, int my, uint8_t limit, boo
 }
 
 inline bool WorldToMap(const CostGridView& g, double wx, double wy, int& mx, int& my) {
-  if (g.resolution <= 1e-9) {
+  if (!std::isfinite(g.resolution) || g.resolution <= 1e-9 ||
+      !std::isfinite(g.origin_x) || !std::isfinite(g.origin_y) ||
+      !std::isfinite(wx) || !std::isfinite(wy)) {
     return false;
   }
   const double inv_res = 1.0 / g.resolution;
-  mx = static_cast<int>(std::floor((wx - g.origin_x) * inv_res));
-  my = static_cast<int>(std::floor((wy - g.origin_y) * inv_res));
+  const double fx = std::floor((wx - g.origin_x) * inv_res);
+  const double fy = std::floor((wy - g.origin_y) * inv_res);
+  if (fx < 0.0 || fy < 0.0 ||
+      fx >= static_cast<double>(g.width) || fy >= static_cast<double>(g.height)) {
+    return false;
+  }
+  mx = static_cast<int>(fx);
+  my = static_cast<int>(fy);
   return InBounds(g, mx, my);
 }
 
@@ -374,7 +382,9 @@ inline bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy,
             const uint64_t ge253 = ((word & ~kHigh) + (3ULL * kLow)) & word & kHigh;
             if (!allow_unk) return ge253;
             const uint64_t inv = ~word;
-            const uint64_t is_ff = ((inv - kLow) & ~inv) & kHigh;
+            // Per-byte zero test on inv without cross-byte borrow propagation.
+            const uint64_t is_ff =
+                ~(((inv & ~kHigh) + 0x7F7F7F7F7F7F7F7FULL) | inv) & kHigh;
             return ge253 & ~is_ff;
           }
           return word;
@@ -582,7 +592,10 @@ bool FilletIsCollisionFree(const CostGridView& g, const std::array<Point2D, 6>& 
   for (int k = 0; k < 5; ++k) {
     approx_len += std::hypot(q[k + 1].x - q[k].x, q[k + 1].y - q[k].y);
   }
-  const int checks = std::clamp(static_cast<int>(std::ceil(approx_len / 0.025)), 11, 31);
+  const double step_m = std::max(0.005, 0.5 * g.resolution);
+  const int checks = std::clamp(static_cast<int>(std::ceil(approx_len / step_m)), 11, 128);
+  int prev_mx = 0, prev_my = 0;
+  bool have_prev = WorldToMap(g, q[0].x, q[0].y, prev_mx, prev_my);
   for (int k = 1; k < checks; ++k) {
     const double u = static_cast<double>(k) / static_cast<double>(checks);
     Point2D p, d;
@@ -592,6 +605,14 @@ bool FilletIsCollisionFree(const CostGridView& g, const std::array<Point2D, 6>& 
         !IsTraversable(CellCost(g, mx, my), allowed_cost, allow_unknown)) {
       return false;
     }
+    if (have_prev && (std::abs(mx - prev_mx) > 1 || std::abs(my - prev_my) > 1)) {
+      if (!LineOfSightClear(g, prev_mx, prev_my, mx, my, allowed_cost, allow_unknown)) {
+        return false;
+      }
+    }
+    prev_mx = mx;
+    prev_my = my;
+    have_prev = true;
   }
   return true;
 }
@@ -637,7 +658,8 @@ void CollapseChamferedCorners(const CostGridView& grid, std::vector<Point2D>& po
       const double rhs_x = poly[i + 1].x - poly[i].x;
       const double rhs_y = poly[i + 1].y - poly[i].y;
       const double t1 = (rhs_x * u2y - rhs_y * u2x) / det;
-      if (t1 < 0.0 || t1 > 0.65) {
+      const double t2 = (u1x * rhs_y - u1y * rhs_x) / det;
+      if (t1 < 0.0 || t1 > 0.65 || t2 < 0.0 || t2 > 0.65) {
         continue;
       }
       const Point2D apex{poly[i].x + t1 * u1x, poly[i].y + t1 * u1y};
@@ -689,7 +711,16 @@ PlanResult PlanShortestSmoothPath(
     const PlannerConfig& cfg,
     const std::function<bool()>& cancel_checker) {
   PlanResult result;
-  if (!grid.data || grid.width <= 1 || grid.height <= 1 || grid.resolution <= 1e-9) {
+  if (!grid.data || grid.width <= 1 || grid.height <= 1 ||
+      !std::isfinite(grid.resolution) || grid.resolution <= 1e-9 ||
+      !std::isfinite(grid.origin_x) || !std::isfinite(grid.origin_y) ||
+      !std::isfinite(start.x) || !std::isfinite(start.y) ||
+      !std::isfinite(goal.x) || !std::isfinite(goal.y)) {
+    return result;
+  }
+  const std::size_t total_cells_check =
+      static_cast<std::size_t>(grid.width) * static_cast<std::size_t>(grid.height);
+  if (total_cells_check > static_cast<std::size_t>(std::numeric_limits<int32_t>::max())) {
     return result;
   }
 
@@ -725,7 +756,8 @@ PlanResult PlanShortestSmoothPath(
     int32_t* parent = g_ws.parent.data();
     uint32_t* visited = g_ws.visited_stamp.data();
     uint32_t* closed = g_ws.closed_stamp.data();
-    const float cost_scale = static_cast<float>(cfg.cost_weight) * (1.0f / 252.0f);
+    const float cost_scale =
+        std::max(0.0f, static_cast<float>(cfg.cost_weight)) * (1.0f / 252.0f);
 
     const auto heuristic = [&](int x, int y) -> float {
       const float dx = static_cast<float>(std::abs(x - gx));
@@ -937,13 +969,21 @@ PlanResult PlanShortestSmoothPath(
   }
   if (!poly.empty()) {
     int mx = 0, my = 0;
-    if (WorldToMap(grid, start.x, start.y, mx, my) &&
-        IsTraversable(CellCost(grid, mx, my), cfg.obstacle_cost, cfg.allow_unknown)) {
-      poly.front() = start;
-    }
-    if (WorldToMap(grid, goal.x, goal.y, mx, my) &&
-        IsTraversable(CellCost(grid, mx, my), cfg.obstacle_cost, cfg.allow_unknown)) {
-      poly.back() = goal;
+    const bool start_safe = WorldToMap(grid, start.x, start.y, mx, my) &&
+                            IsTraversable(CellCost(grid, mx, my), cfg.obstacle_cost, cfg.allow_unknown);
+    const bool goal_safe = WorldToMap(grid, goal.x, goal.y, mx, my) &&
+                           IsTraversable(CellCost(grid, mx, my), cfg.obstacle_cost, cfg.allow_unknown);
+    if (poly.size() == 1 && start_safe && goal_safe &&
+        std::hypot(goal.x - start.x, goal.y - start.y) > 1e-4) {
+      poly[0] = start;
+      poly.push_back(goal);
+    } else {
+      if (start_safe) {
+        poly.front() = start;
+      }
+      if (goal_safe) {
+        poly.back() = goal;
+      }
     }
   }
 
@@ -1235,6 +1275,10 @@ PlanResult PlanShortestSmoothPath(
     }
   }
 
+  if (result.poses.empty() && !poly.empty()) {
+    result.poses.push_back({poly.back().x, poly.back().y, 0.0});
+  }
+
   result.max_curvature_inv_m = ComputeMaxCurvature(result.poses);
   result.success = !result.poses.empty();
   return result;
@@ -1250,9 +1294,15 @@ PlanResult PlanWithPathHysteresis(
     const std::function<bool()>& cancel_checker,
     double max_deviation_m,
     double switch_improvement_ratio) {
+  if (!std::isfinite(start.x) || !std::isfinite(start.y) ||
+      !std::isfinite(goal.x) || !std::isfinite(goal.y)) {
+    return PlanResult{};
+  }
   const double goal_shift = std::hypot(goal.x - prev_goal.x, goal.y - prev_goal.y);
-  if (prev_poses.size() >= 2 && goal_shift < 0.05 &&
-      grid.data && grid.width > 1 && grid.height > 1 && grid.resolution > 1e-9) {
+  if (prev_poses.size() >= 2 && std::isfinite(goal_shift) && goal_shift < 0.05 &&
+      grid.data && grid.width > 1 && grid.height > 1 &&
+      std::isfinite(grid.resolution) && grid.resolution > 1e-9 &&
+      std::isfinite(grid.origin_x) && std::isfinite(grid.origin_y)) {
     // Find closest pose on previous path to current robot start.
     std::size_t best_idx = 0;
     double best_d2 = std::numeric_limits<double>::infinity();
@@ -1322,12 +1372,19 @@ PlanResult PlanWithPathHysteresis(
         }
         PlanResult kept;
         kept.success = true;
-        // Keep 1 pose behind best_idx when available so the tracker always has a valid projection.
-        const std::size_t start_idx = (best_idx > 0) ? (best_idx - 1) : 0;
+        // Keep 1 pose behind best_idx only when that pose is also verified obstacle-free.
+        std::size_t start_idx = best_idx;
+        if (best_idx > 0) {
+          int pmx = 0, pmy = 0;
+          if (WorldToMap(grid, prev_poses[best_idx - 1].x, prev_poses[best_idx - 1].y, pmx, pmy) &&
+              IsTraversable(CellCost(grid, pmx, pmy), cfg.obstacle_cost, cfg.allow_unknown)) {
+            start_idx = best_idx - 1;
+          }
+        }
         kept.poses.assign(prev_poses.begin() + static_cast<std::ptrdiff_t>(start_idx),
                           prev_poses.end());
         kept.path_length_m = rem_len;
-        if (best_idx > 0) {
+        if (start_idx < best_idx) {
           kept.path_length_m += std::hypot(prev_poses[best_idx].x - prev_poses[best_idx - 1].x,
                                            prev_poses[best_idx].y - prev_poses[best_idx - 1].y);
         }
@@ -1384,7 +1441,16 @@ PlanResult PlanWithPathHysteresis(
               const double end_yaw = detour.poses.back().yaw;
               const double rejoin_yaw = prev_poses[rejoin_idx].yaw;
               double yaw_diff = std::remainder(rejoin_yaw - end_yaw, 2.0 * 3.14159265358979323846);
-              if (std::abs(yaw_diff) < 0.75) {
+              int dmx = 0, dmy = 0, rmx = 0, rmy = 0;
+              const auto& next_pose = prev_poses[rejoin_idx + 1];
+              const double join_gap = std::hypot(
+                  next_pose.x - detour.poses.back().x, next_pose.y - detour.poses.back().y);
+              const bool join_clear =
+                  join_gap < 0.35 &&
+                  WorldToMap(grid, detour.poses.back().x, detour.poses.back().y, dmx, dmy) &&
+                  WorldToMap(grid, next_pose.x, next_pose.y, rmx, rmy) &&
+                  LineOfSightClear(grid, dmx, dmy, rmx, rmy, cfg.obstacle_cost, cfg.allow_unknown);
+              if (std::abs(yaw_diff) < 0.75 && join_clear) {
                 PlanResult stitched;
                 stitched.success = true;
                 stitched.poses.reserve(detour.poses.size() + (prev_poses.size() - rejoin_idx));

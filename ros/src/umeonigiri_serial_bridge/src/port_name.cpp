@@ -16,7 +16,8 @@ std::string DescribePort(const std::string& path) {
     if (iter_ec) {
       break;
     }
-    if (std::filesystem::weakly_canonical(entry.path(), iter_ec) == real && !iter_ec) {
+    std::error_code entry_ec;
+    if (std::filesystem::weakly_canonical(entry.path(), entry_ec) == real && !entry_ec) {
       return entry.path().string();
     }
   }

@@ -7,14 +7,26 @@ void FocDrive::stop() {
   // so calling stop() after diagnose()/probeCurrents() doesn't overwrite their 2 s cooldown.
   const bool was_openloop = motor_.enabled && openLoopActive();
   motor_.disable();
+  motor_.controller = MotionControlType::torque;
   resetVelocityPid();
+  motor_.PID_current_q = PIDController(foc_cfg::kPidCurrentP, foc_cfg::kPidCurrentI, 0.0f,
+                                       foc_cfg::kPidCurrentRampVps, foc::kSafeVoltageBaseV);
+  motor_.PID_current_d = PIDController(foc_cfg::kPidCurrentP, foc_cfg::kPidCurrentI, 0.0f,
+                                       foc_cfg::kPidCurrentRampVps, foc_cfg::kPidCurrentDLimitV);
+  motor_.LPF_current_q = LowPassFilter(foc_cfg::kLpfCurrentTf);
+  motor_.LPF_current_d = LowPassFilter(foc_cfg::kLpfCurrentTf);
+  motor_.current_sp = 0.0f;
+  motor_.voltage = {0.0f, 0.0f};
+  motor_.current = {0.0f, 0.0f};
+  motor_.motion_cnt = motor_.motion_downsample;
   if (was_openloop) openloop_cool_until_ = millis() + foc_cfg::kOpenLoopCooldownMs;
   target_ = 0.0f;
-  current_over_ = false;
-  current_hard_ = false;
+  current_over_db_.reset();
+  current_hard_db_.reset();
   cs_suspect_ = false;
   desync_suspect_ = false;
   vin_low_ = false;
+  vin_high_ = false;
   phase_current_max_ = 0.0f;
   motor_.voltage_limit = foc::kSafeVoltageBaseV;
   motor_.PID_current_q.limit = foc::kSafeVoltageBaseV;
@@ -33,12 +45,7 @@ void FocDrive::clearFault() {
 
 float FocDrive::readPhaseCurrentMax() {
   const PhaseCurrent_s c = cs_.getPhaseCurrents();
-  const float ia = c.a >= 0.0f ? c.a : -c.a;
-  const float ib = c.b >= 0.0f ? c.b : -c.b;
-  const float icv = c.a + c.b;  // ic is not wired; recover from ia+ib+ic=0
-  const float ic = icv >= 0.0f ? icv : -icv;
-  const float m = ia > ib ? ia : ib;
-  return ic > m ? ic : m;
+  return foc::clarkePhaseCurrentAmps(c.a, c.b);
 }
 
 void FocDrive::updateDynamicVoltageLimit() {
@@ -51,37 +58,26 @@ void FocDrive::updateDynamicVoltageLimit() {
 bool FocDrive::checkOverCurrent(uint32_t now, float trip_amps, uint32_t trip_ms) {
   // Hard sub-6 A fast backstop (5.6 A / 5 ms) debounces single-sample switching spikes
   // while cutting gates before MOSFET thermal burnout.
-  if (phase_current_max_ >= foc_cfg::kHardOcTripAmps) {
-    if (!current_hard_) {
-      current_hard_ = true;
-      current_hard_since_ms_ = now;
-    } else if (foc::timeoutElapsed(now, current_hard_since_ms_, foc_cfg::kHardOcTripMs)) {
-      const float seen = phase_current_max_;
-      emergencyStop();
-      printPrefix();
-      Serial.print(F("OC_HARD sub-6A trip, I="));
-      Serial.print(seen, 2);
-      Serial.println(F(" A"));
-      return false;
-    }
-  } else {
-    current_hard_ = false;
+  const bool hard_active =
+      !std::isfinite(phase_current_max_) || phase_current_max_ >= foc_cfg::kHardOcTripAmps;
+  if (current_hard_db_.update(now, hard_active, foc_cfg::kHardOcTripMs)) {
+    const float seen = phase_current_max_;
+    emergencyStop();
+    printPrefix();
+    Serial.print(F("OC_HARD sub-6A trip, I="));
+    Serial.print(seen, 2);
+    Serial.println(F(" A"));
+    return false;
   }
-  if (phase_current_max_ > trip_amps) {
-    if (!current_over_) {
-      current_over_ = true;
-      current_over_since_ms_ = now;
-    } else if (foc::timeoutElapsed(now, current_over_since_ms_, trip_ms)) {
-      const float seen = phase_current_max_;
-      emergencyStop();
-      printPrefix();
-      Serial.print(F("OC overcurrent trip, I="));
-      Serial.print(seen, 2);
-      Serial.println(F(" A"));
-      return false;
-    }
-  } else {
-    current_over_ = false;
+  const bool over_active = !std::isfinite(phase_current_max_) || phase_current_max_ > trip_amps;
+  if (current_over_db_.update(now, over_active, trip_ms)) {
+    const float seen = phase_current_max_;
+    emergencyStop();
+    printPrefix();
+    Serial.print(F("OC overcurrent trip, I="));
+    Serial.print(seen, 2);
+    Serial.println(F(" A"));
+    return false;
   }
   return true;
 }
@@ -89,14 +85,18 @@ bool FocDrive::checkOverCurrent(uint32_t now, float trip_amps, uint32_t trip_ms)
 bool FocDrive::checkCurrentSenseFeedback(uint32_t now) {
   if (!foc_cfg::kCurrentSenseCheckEnabled || !ready_) return true;
   const float speed = fabsf(motor_.shaft_velocity);
+  const float vel_rps = speed / _2PI;
   const float vq = fabsf(motor_.voltage.q);
   const float iq = fabsf(motor_.current.q);
-  const float expected = vq / foc_cfg::kPhaseResistanceOhms;
+  const float back_emf = vel_rps * foc_cfg::kBackEmfVPerRps;
+  const float vq_resistive = vq > back_emf ? (vq - back_emf) : 0.0f;
+  float expected = vq_resistive / foc_cfg::kPhaseResistanceOhms;
+  if (expected > user_current_limit_) expected = user_current_limit_;
   const bool low_speed_suspect =
       speed < foc_cfg::kCsCheckMaxSpeedRad &&
       vq >= foc_cfg::kCsCheckMinVoltageVolts &&
       iq < expected * foc_cfg::kCsCheckMinRatio;
-  const bool saturated_suspect = vq > foc_cfg::kCsLossVoltageVolts &&
+  const bool saturated_suspect = vq_resistive > foc_cfg::kCsLossResistiveVolts &&
                                  iq < foc_cfg::kCsLossCurrentAmps;
   if (!low_speed_suspect && !saturated_suspect) {
     cs_suspect_ = false;
@@ -137,6 +137,27 @@ bool FocDrive::checkDesync(uint32_t now) {
     }
   } else {
     desync_suspect_ = false;
+  }
+  return true;
+}
+
+bool FocDrive::checkOvervoltage(uint32_t now) {
+  if (!motor_.enabled) return true;
+  const float vin = board_.vinVolts();
+  if (!std::isfinite(vin) || vin > foc_cfg::kOvervoltageVolts) {
+    if (!vin_high_) {
+      vin_high_ = true;
+      vin_high_since_ms_ = now;
+    } else if (foc::timeoutElapsed(now, vin_high_since_ms_, foc_cfg::kOvervoltageMs)) {
+      emergencyStop();
+      printPrefix();
+      Serial.print(F("VIN_HIGH stopped, vin="));
+      Serial.print(vin, 2);
+      Serial.println(F(" V"));
+      return false;
+    }
+  } else {
+    vin_high_ = false;
   }
   return true;
 }
@@ -187,6 +208,7 @@ void FocDrive::poll() {
   }
 
   const uint32_t now = millis();
+  if (motor_.enabled && !checkOvervoltage(now)) return;
   if (motor_.enabled && !checkHealth(now)) return;
 
   if (openLoopActive()) {
@@ -204,6 +226,11 @@ void FocDrive::poll() {
         return;
       }
       motor_.move(target_);
+      if (sensor_ok_ &&
+          foc::timeoutElapsed(now, last_idle_sensor_ms_, foc_cfg::kSensorPollIdleMs)) {
+        last_idle_sensor_ms_ = now;
+        sensor_.update();
+      }
     }
     return;
   }
@@ -215,9 +242,9 @@ void FocDrive::poll() {
     Serial.println(F("CMD_TIMEOUT stopped"));
     return;
   }
-  if (motor_.enabled) updateDynamicVoltageLimit();
-  motor_.loopFOC();
   if (motor_.enabled) {
+    updateDynamicVoltageLimit();
+    motor_.loopFOC();
     phase_current_max_ = readPhaseCurrentMax();
     if (!checkOverCurrent(now, foc_cfg::kClosedLoopOcTripAmps,
                           foc_cfg::kClosedLoopOcTripMs)) {
@@ -226,5 +253,9 @@ void FocDrive::poll() {
     if (!checkCurrentSenseFeedback(now)) return;
     if (!checkDesync(now)) return;
     motor_.move(target_);
+  } else if (ready_ && sensor_ok_ &&
+             foc::timeoutElapsed(now, last_idle_sensor_ms_, foc_cfg::kSensorPollIdleMs)) {
+    last_idle_sensor_ms_ = now;
+    sensor_.update();
   }
 }
