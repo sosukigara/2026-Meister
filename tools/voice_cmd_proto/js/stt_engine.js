@@ -61,6 +61,7 @@ export class OfflineSttEngine {
     this.isReady = false;
     this.isListening = false;
     this.sessionSeq = 0;
+    this.initSeq = 0;
 
     // Pre-allocated contiguous PCM capture buffer (eliminates per-partial concatChunks copies).
     this.maxSamples = CONFIG.targetSampleRate * CONFIG.maxRecordingSeconds;
@@ -103,6 +104,7 @@ export class OfflineSttEngine {
   }
 
   async init(modelId = this.modelId) {
+    const myInitSeq = ++this.initSeq;
     this.modelId = modelId;
     this.isReady = false;
     this.onStatus('loading', `ローカルアセット確認中 (${modelId})...`);
@@ -113,6 +115,7 @@ export class OfflineSttEngine {
       fetch(libUrl, { method: 'HEAD' }).catch(() => null),
       fetch(modelCfgUrl, { method: 'HEAD' }).catch(() => null),
     ]);
+    if (myInitSeq !== this.initSeq) return;
     if (!libResp || !libResp.ok) {
       throw new Error(
         'ローカルの assets/transformers.min.js が見つかりません。./tools/voice_cmd_proto/fetch_assets.sh を実行してください。'
@@ -135,11 +138,22 @@ export class OfflineSttEngine {
       this.worker = new Worker(workerUrl, { type: 'module' });
       this.worker.onmessage = (event) => this._handleWorkerMessage(event.data);
       this.worker.onerror = (err) => {
-        this.onError(new Error(`Whisper Workerエラー: ${err.message || 'unknown error'}`));
+        const error = new Error(`Whisper Workerエラー: ${err.message || 'unknown error'}`);
+        this.workerBusy = false;
+        if (this._loadReject) {
+          this._loadReject(error);
+          this._loadResolve = null;
+          this._loadReject = null;
+        } else {
+          this.onError(error);
+        }
       };
     }
 
     await new Promise((resolve, reject) => {
+      if (this._loadReject) {
+        this._loadReject(new Error('モデルの再読込によりキャンセルされました。'));
+      }
       this._loadResolve = resolve;
       this._loadReject = reject;
       this.worker.postMessage({
@@ -158,6 +172,7 @@ export class OfflineSttEngine {
       return;
     }
     if (msg.type === 'ready') {
+      if (msg.modelId && msg.modelId !== this.modelId) return;
       this.isReady = true;
       this.device = msg.device || 'wasm';
       this.threadedWasm = Boolean(msg.threaded);
@@ -205,7 +220,14 @@ export class OfflineSttEngine {
         this._loadReject(err);
         this._loadResolve = null;
         this._loadReject = null;
+      } else if (this.pendingFinalAudio) {
+        // Partial decode failed while final audio is waiting; proceed with final decode.
+        this._flushPendingFinal();
       } else {
+        if (msg.requestId === this.activeFinalRequestId) {
+          this.activeFinalRequestId = null;
+          this.pendingFinalSamples = 0;
+        }
         this.onError(err);
       }
     }
@@ -264,7 +286,9 @@ export class OfflineSttEngine {
       if (rms >= CONFIG.minSpeechRms) this.speechSinceLastPartial = true;
       if (rms >= 0.95) this.clippedChunks += 1;
     }
-    this.onLevel(rms);
+    if (this.isListening) {
+      this.onLevel(rms);
+    }
   }
 
   _schedulePartialDecode() {
@@ -356,6 +380,7 @@ export class OfflineSttEngine {
     this.lastVadTrimmedRatio = 0;
     this.recordStartedAt = performance.now();
 
+    this._disconnectAudioNodes();
     this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
     this.zeroGainNode = this.audioContext.createGain();
     this.zeroGainNode.gain.value = 0;
@@ -406,11 +431,45 @@ export class OfflineSttEngine {
   stopListening() {
     if (!this.isListening) return;
     this.isListening = false;
-    this.sessionSeq += 1;
+    const stopSeq = ++this.sessionSeq;
     this._clearPartialTimer();
     this.onLevel(0);
-    this._disconnectAudioNodes();
 
+    const finalize = () => {
+      if (this.sessionSeq !== stopSeq) return;
+      this._disconnectAudioNodes();
+      this._finalizeStoppedRecording();
+    };
+
+    // Wait briefly for AudioWorklet _flushPartial() tail chunk before disconnecting.
+    if (this.captureNode && this.captureNode.port) {
+      let done = false;
+      const finishOnce = () => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        finalize();
+      };
+      const timer = window.setTimeout(finishOnce, 60);
+      this.captureNode.port.onmessage = (event) => {
+        const msg = event.data;
+        if (msg && msg.type === 'chunk') {
+          if (msg.samples && msg.samples.length > 0) {
+            this._appendAudioChunk(msg.samples, msg.rms);
+          }
+          if (msg.flushed) {
+            finishOnce();
+          }
+        }
+      };
+      this.captureNode.port.postMessage({ type: 'stop' });
+      return;
+    }
+
+    finalize();
+  }
+
+  _finalizeStoppedRecording() {
     const minFinal = CONFIG.targetSampleRate * CONFIG.minFinalSeconds;
     const rawSamples = this.totalSamples;
     this.totalSamples = 0;

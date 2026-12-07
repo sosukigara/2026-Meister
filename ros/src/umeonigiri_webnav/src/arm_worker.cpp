@@ -94,22 +94,24 @@ ArmWorker::ArmWorker(NavSink* nav_sink, rclcpp::Node::SharedPtr shared_node)
 ArmWorker::~ArmWorker() { Stop(); }
 
 void ArmWorker::Start() {
-  if (started_) return;
-  started_ = true;
+  if (started_.exchange(true)) return;
   if (owns_executor_) {
     thread_ = std::thread([this] { executor_.spin(); });
   }
 }
 
 void ArmWorker::Stop() {
-  if (!started_) return;
+  if (!started_.exchange(false)) return;
+  state_sub_.reset();
+  target_sub_.reset();
+  telemetry_sub_.reset();
+  grasp_result_sub_.reset();
   if (owns_executor_) {
     executor_.cancel();
     if (thread_.joinable()) {
       thread_.join();
     }
   }
-  started_ = false;
 }
 
 nlohmann::json ArmWorker::Status() const {
@@ -140,6 +142,7 @@ std::string ArmWorker::SetStopOnDetect(bool enabled) {
   req->data = enabled;
   auto future = stop_on_detect_client_->async_send_request(req);
   if (future.wait_for(kServiceCallTimeout) != std::future_status::ready) {
+    stop_on_detect_client_->remove_pending_request(future);
     return "アーム設定の切り替えがタイムアウトしました";
   }
   const auto res = future.get();
@@ -162,6 +165,7 @@ std::string ArmWorker::CallTriggerService(
   auto req = std::make_shared<std_srvs::srv::Trigger::Request>();
   auto future = client->async_send_request(req);
   if (future.wait_for(kServiceCallTimeout) != std::future_status::ready) {
+    client->remove_pending_request(future);
     return std::string("アームサービス ") + name + " がタイムアウトしました";
   }
   const auto res = future.get();

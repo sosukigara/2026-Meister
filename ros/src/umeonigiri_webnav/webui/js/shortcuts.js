@@ -43,7 +43,12 @@ export function createShortcuts({ actions, sendButton, cancelButton, isTeleopKey
     if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
 
     // Let focused buttons/links handle Enter/Space.
-    if (target.closest('button, a, [role="button"], [role="switch"]')) return;
+    if (
+      (event.key === 'Enter' || event.key === ' ') &&
+      target.closest('button, a, [role="button"], [role="switch"]')
+    ) {
+      return;
+    }
     if (event.repeat) return;
 
     if (event.key === 'Enter') {

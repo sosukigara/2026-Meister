@@ -767,7 +767,7 @@
     }
 
     function schedule() {
-      if (!rafId && playing) { prevMs = 0; rafId = requestAnimationFrame(tick); }
+      if (!rafId && playing) { rafId = requestAnimationFrame(tick); }
     }
 
     function tick(ts) {
@@ -784,6 +784,7 @@
     function togglePlay() {
       playing = !playing;
       btnPlay.textContent = playing ? '一時停止' : '再生';
+      if (playing) prevMs = 0;
       schedule();
     }
 

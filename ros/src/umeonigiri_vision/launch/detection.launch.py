@@ -33,6 +33,18 @@ def generate_launch_description():
             "rate", default_value="10.0",
             description="最大処理レート [Hz]"),
         DeclareLaunchArgument(
+            "inference_threads", default_value="4",
+            description="ONNX 推論スレッド数"),
+        DeclareLaunchArgument(
+            "target_class", default_value="-1",
+            description="追跡するクラス ID (-1 は指定なし)"),
+        DeclareLaunchArgument(
+            "target_lock_radius", default_value="120.0",
+            description="同一対象とみなす移動量 [px]"),
+        DeclareLaunchArgument(
+            "lock_grace_frames", default_value="3",
+            description="見失い時にロックを保持するフレーム数"),
+        DeclareLaunchArgument(
             "start_rviz", default_value="false",
             description="rviz2 を起動して検出画像を表示するか"),
         DeclareLaunchArgument(
@@ -51,6 +63,10 @@ def generate_launch_description():
                 "image_topic": LaunchConfiguration("image_topic"),
                 "publish_annotated": LaunchConfiguration("publish_annotated"),
                 "rate": LaunchConfiguration("rate"),
+                "inference_threads": LaunchConfiguration("inference_threads"),
+                "target_class": LaunchConfiguration("target_class"),
+                "target_lock_radius": LaunchConfiguration("target_lock_radius"),
+                "lock_grace_frames": LaunchConfiguration("lock_grace_frames"),
             }],
         ),
         Node(

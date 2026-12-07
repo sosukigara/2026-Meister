@@ -57,9 +57,13 @@ constexpr float kDriverVoltageLimitVolts = 11.0f;
 constexpr float kUndervoltageVolts = 10.0f;         // start gate; TODO: verify under 12 V load
 constexpr float kRuntimeUndervoltageVolts = 9.0f;   // lower than start gate for load sag
 constexpr uint32_t kRuntimeUndervoltageMs = 500;
+constexpr float kOvervoltageVolts = 16.0f;          // OVP trip against regen bus spike on 12 V rail
+constexpr uint32_t kOvervoltageMs = 20;
 
 constexpr float kShuntOhms = 0.01f;
 constexpr float kCurrentSenseGain = 50.0f;
+// ★要確認★ INA240A2 (50 V/V) on 10 mohm shunt (0.5 V/A) clips at +/-3.30 A around 1.65 V bias.
+// Verify actual shunt marking (R010 vs R005) on hardware before raising current limits > 3.3 A.
 constexpr float kCurrentSenseFullScaleAmps = 6.6f;
 
 // Strict sub-6 A multi-layer backstops:
@@ -125,8 +129,11 @@ constexpr float kCsCheckMaxSpeedRad = 1.0f;
 constexpr float kCsCheckMinVoltageVolts = 1.0f;
 constexpr float kCsCheckMinRatio = 0.25f;
 constexpr float kCsLossVoltageVolts = 6.0f;  // > half 12 V rail with ~0 A indicates dead sense
+constexpr float kCsLossResistiveVolts = 2.0f; // resistive drop (vq - back_emf) threshold
 constexpr float kCsLossCurrentAmps = 0.2f;
+constexpr float kBackEmfVPerRps = 0.67f;     // LA8308 90KV (~0.67 V/rps line-to-line peak)
 constexpr uint32_t kCsCheckMs = 200;
+constexpr uint32_t kSensorPollIdleMs = 10;
 
 // Closed-loop desync (pole-slip) guard: synchronized FOC keeps |Id| near 0 A.
 constexpr float kDesyncIdAmps = 2.5f;

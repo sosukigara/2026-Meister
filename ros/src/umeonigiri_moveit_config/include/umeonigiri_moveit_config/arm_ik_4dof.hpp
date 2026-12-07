@@ -102,38 +102,28 @@ inline std::optional<Joint4> solve_ik_4dof_fixed_pitch(
   {
     return std::nullopt;
   }
-  const double r = std::sqrt(tx * tx + ty * ty);
-  const double j1 = (r < 1e-9) ? (ref_joints.has_value() ? (*ref_joints)[0] : 0.0) :
-    std::atan2(ty, tx);
-
-  if (j1 < geom.limits[0].first - 1e-9 || j1 > geom.limits[0].second + 1e-9) {
-    return std::nullopt;
-  }
-
   const double denom = 2.0 * geom.l1 * geom.l2;
   if (denom <= 1e-12) {
     return std::nullopt;
   }
 
-  // Wrist center in the vertical (r, dz) plane.
-  const double rw = r - geom.l3 * std::sin(pitch_rad);
-  const double dzw = (target_xyz[2] - geom.z0) - geom.l3 * std::cos(pitch_rad);
-  const double d_sq = rw * rw + dzw * dzw;
+  const double r_raw = std::sqrt(tx * tx + ty * ty);
+  const double j1_fwd = (r_raw < 1e-9) ? (ref_joints.has_value() ? (*ref_joints)[0] : 0.0) :
+    std::atan2(ty, tx);
 
-  // Guard against the l1 == l2 folded shoulder-wrist singularity (d -> 0).
-  if (d_sq < 1e-8) {
-    return std::nullopt;
-  }
-
-  double cos_j3 = (d_sq - geom.l1 * geom.l1 - geom.l2 * geom.l2) / denom;
-  if (cos_j3 < -1.0 - 1e-9 || cos_j3 > 1.0 + 1e-9) {
-    return std::nullopt;
-  }
-  cos_j3 = std::clamp(cos_j3, -1.0, 1.0);
-
-  const double sin_mag = std::sqrt(std::max(0.0, (1.0 - cos_j3) * (1.0 + cos_j3)));
-  const double base_angle = std::atan2(rw, dzw);
-  const double l1_plus_l2c3 = geom.l1 + geom.l2 * cos_j3;
+  // Evaluate both forward yaw (j1, +r, +pitch) and rear-folded yaw (j1+pi, -r, -pitch)
+  // so targets behind the base (e.g. onboard rear bin where |atan2(y,x)| > j1_max) are reachable.
+  struct YawCandidate
+  {
+    double j1;
+    double r;
+    double pitch;
+    bool flipped;
+  };
+  const std::array<YawCandidate, 2> yaw_cands = {{
+    {j1_fwd, r_raw, pitch_rad, false},
+    {wrap_angle_pi(j1_fwd + kPi), -r_raw, wrap_angle_pi(-pitch_rad), true},
+  }};
 
   const std::array<double, 2> signs = elbow_up ?
     std::array<double, 2>{1.0, -1.0} :
@@ -142,47 +132,74 @@ inline std::optional<Joint4> solve_ik_4dof_fixed_pitch(
   std::optional<Joint4> best;
   double best_cost = std::numeric_limits<double>::infinity();
 
-  for (double sgn : signs) {
-    const double sin_j3 = sgn * sin_mag;
-    const double j3 = std::atan2(sin_j3, cos_j3);
-    const double j2 = base_angle - std::atan2(geom.l2 * sin_j3, l1_plus_l2c3);
-    const double j4 = wrap_angle_pi(pitch_rad - j2 - j3);
-    const Joint4 cand{j1, j2, j3, j4};
-
-    bool in_limits = true;
-    for (int i = 0; i < 4; ++i) {
-      if (!std::isfinite(cand[i]) ||
-        cand[i] < geom.limits[i].first - 1e-9 || cand[i] > geom.limits[i].second + 1e-9)
-      {
-        in_limits = false;
-        break;
-      }
-    }
-    if (!in_limits) {
+  for (const auto & yc : yaw_cands) {
+    if (yc.j1 < geom.limits[0].first - 1e-9 || yc.j1 > geom.limits[0].second + 1e-9) {
       continue;
     }
 
-    const Joint4 clamped{
-      std::clamp(cand[0], geom.limits[0].first, geom.limits[0].second),
-      std::clamp(cand[1], geom.limits[1].first, geom.limits[1].second),
-      std::clamp(cand[2], geom.limits[2].first, geom.limits[2].second),
-      std::clamp(cand[3], geom.limits[3].first, geom.limits[3].second),
-    };
+    // Wrist center in the vertical (r, dz) plane.
+    const double rw = yc.r - geom.l3 * std::sin(yc.pitch);
+    const double dzw = (target_xyz[2] - geom.z0) - geom.l3 * std::cos(yc.pitch);
+    const double d_sq = rw * rw + dzw * dzw;
 
-    double cost = 0.0;
-    if (ref_joints.has_value()) {
-      for (int i = 0; i < 4; ++i) {
-        const double d = clamped[i] - (*ref_joints)[i];
-        cost += d * d;
-      }
-    } else {
-      const double branch_pen = ((elbow_up && sgn > 0.0) || (!elbow_up && sgn < 0.0)) ? 0.0 : 1.0;
-      cost = branch_pen + 0.05 * (clamped[1] * clamped[1] + clamped[2] * clamped[2]);
+    // Guard against the l1 == l2 folded shoulder-wrist singularity (d -> 0).
+    if (d_sq < 1e-8) {
+      continue;
     }
 
-    if (cost < best_cost) {
-      best_cost = cost;
-      best = clamped;
+    double cos_j3 = (d_sq - geom.l1 * geom.l1 - geom.l2 * geom.l2) / denom;
+    if (cos_j3 < -1.0 - 1e-9 || cos_j3 > 1.0 + 1e-9) {
+      continue;
+    }
+    cos_j3 = std::clamp(cos_j3, -1.0, 1.0);
+
+    const double sin_mag = std::sqrt(std::max(0.0, (1.0 - cos_j3) * (1.0 + cos_j3)));
+    const double base_angle = std::atan2(rw, dzw);
+    const double l1_plus_l2c3 = geom.l1 + geom.l2 * cos_j3;
+
+    for (double sgn : signs) {
+      const double sin_j3 = sgn * sin_mag;
+      const double j3 = std::atan2(sin_j3, cos_j3);
+      const double j2 = base_angle - std::atan2(geom.l2 * sin_j3, l1_plus_l2c3);
+      const double j4 = wrap_angle_pi(yc.pitch - j2 - j3);
+      const Joint4 cand{yc.j1, j2, j3, j4};
+
+      bool in_limits = true;
+      for (int i = 0; i < 4; ++i) {
+        if (!std::isfinite(cand[i]) ||
+          cand[i] < geom.limits[i].first - 1e-9 || cand[i] > geom.limits[i].second + 1e-9)
+        {
+          in_limits = false;
+          break;
+        }
+      }
+      if (!in_limits) {
+        continue;
+      }
+
+      const Joint4 clamped{
+        std::clamp(cand[0], geom.limits[0].first, geom.limits[0].second),
+        std::clamp(cand[1], geom.limits[1].first, geom.limits[1].second),
+        std::clamp(cand[2], geom.limits[2].first, geom.limits[2].second),
+        std::clamp(cand[3], geom.limits[3].first, geom.limits[3].second),
+      };
+
+      double cost = 0.0;
+      if (ref_joints.has_value()) {
+        for (int i = 0; i < 4; ++i) {
+          const double d = clamped[i] - (*ref_joints)[i];
+          cost += d * d;
+        }
+      } else {
+        const double branch_pen = ((elbow_up && sgn > 0.0) || (!elbow_up && sgn < 0.0)) ? 0.0 : 1.0;
+        const double flip_pen = yc.flipped ? 0.5 : 0.0;
+        cost = branch_pen + flip_pen + 0.05 * (clamped[1] * clamped[1] + clamped[2] * clamped[2]);
+      }
+
+      if (cost < best_cost) {
+        best_cost = cost;
+        best = clamped;
+      }
     }
   }
   return best;
@@ -211,15 +228,16 @@ inline std::optional<Joint4> solve_ik_4dof(
     return exact;
   }
 
-  if (strict_vertical_pitch) {
+  if (strict_vertical_pitch || !std::isfinite(pitch_search_deg) || pitch_search_deg <= 0.0) {
     return std::nullopt;
   }
 
   // Hybrid fallback: find the exact continuous minimum pitch deviation from target_pitch_rad
-  // via coarse 2-deg bracket search + 16-iteration bisection (precision < 3e-5 deg) so
+  // via coarse bracket search + 16-iteration bisection (precision < 3e-5 deg) so
   // Cartesian trajectories and Hermite interpolation remain C1-smooth across reach boundaries.
-  const double max_rad = std::clamp(std::abs(pitch_search_deg), 1.0, 135.0) * (kPi / 180.0);
+  const double max_rad = std::clamp(pitch_search_deg, 1e-3, 135.0) * (kPi / 180.0);
   constexpr double kCoarseStep = 2.0 * (kPi / 180.0);
+  const double coarse_step = std::min(kCoarseStep, max_rad);
 
   std::optional<Joint4> best;
   double best_score = std::numeric_limits<double>::infinity();
@@ -228,7 +246,7 @@ inline std::optional<Joint4> solve_ik_4dof(
     double lo = 0.0;
     double hi = -1.0;
     std::optional<Joint4> hi_sol;
-    for (double d = kCoarseStep; d <= max_rad + 1e-9; d += kCoarseStep) {
+    for (double d = coarse_step; d <= max_rad + 1e-9; d += coarse_step) {
       const double clamped_d = std::min(d, max_rad);
       const double phi = wrap_angle_pi(target_pitch_rad + sgn * clamped_d);
       auto sol = detail::solve_ik_4dof_fixed_pitch(target_xyz, phi, geom, elbow_up, ref_joints);
@@ -315,14 +333,16 @@ inline std::vector<TrajectoryPoint4> build_quintic_joint_trajectory(
   acc_scale = std::clamp(acc_scale, 0.05, 1.0);
 
   // Peak velocity of quintic is 1.875 * |dq| / T; peak acc is 5.7735 * |dq| / T^2.
-  double duration = min_duration_sec;
+  double duration = std::max(1e-3, min_duration_sec);
   for (int i = 0; i < 4; ++i) {
     const double dq = std::abs(goal_q[i] - start_q[i]);
     if (dq < 1e-9) {
       continue;
     }
-    const double t_vel = 1.875 * dq / (geom.max_vel[i] * vel_scale);
-    const double t_acc = std::sqrt(5.77350269 * dq / (geom.max_acc[i] * acc_scale));
+    const double lim_v = std::max(1e-3, geom.max_vel[i] * vel_scale);
+    const double lim_a = std::max(1e-3, geom.max_acc[i] * acc_scale);
+    const double t_vel = 1.875 * dq / lim_v;
+    const double t_acc = std::sqrt(5.77350269 * dq / lim_a);
     duration = std::max({duration, t_vel, t_acc});
   }
 
@@ -370,7 +390,8 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
   int num_steps = 64,
   bool elbow_up = true,
   double target_pitch_rad = kPi,
-  bool strict_vertical_pitch = false)
+  bool strict_vertical_pitch = false,
+  double pitch_search_deg = 85.0)
 {
   const FKResult start_fk = forward_kinematics_4dof(start_q, geom);
   const Vec3 start_xyz{start_fk.x, start_fk.y, start_fk.z};
@@ -382,7 +403,8 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
 
   // Determine end pitch so wrist pitch interpolates smoothly along the linear segment.
   auto goal_sol = solve_ik_4dof(
-      goal_xyz, geom, elbow_up, start_q, target_pitch_rad, strict_vertical_pitch);
+      goal_xyz, geom, elbow_up, start_q, target_pitch_rad, strict_vertical_pitch,
+      pitch_search_deg);
   if (!goal_sol.has_value()) {
     return std::nullopt;
   }
@@ -410,7 +432,8 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
       start_xyz[2] + s * dz_all,
     };
     const double desired_pitch = wrap_angle_pi(start_pitch + s * d_pitch);
-    auto sol = solve_ik_4dof(p, geom, elbow_up, prev_q, desired_pitch, strict_vertical_pitch);
+    auto sol = solve_ik_4dof(
+        p, geom, elbow_up, prev_q, desired_pitch, strict_vertical_pitch, pitch_search_deg);
     if (!sol.has_value()) {
       return std::nullopt;
     }
@@ -423,8 +446,8 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
 
   vel_scale = std::clamp(vel_scale, 0.05, 1.0);
   acc_scale = std::clamp(acc_scale, 0.05, 1.0);
-  double duration = std::max(min_duration_sec,
-      1.875 * cart_dist / std::max(0.02, max_cart_vel_mps));
+  double duration = std::max({1e-3, min_duration_sec,
+        1.875 * cart_dist / std::max(0.02, max_cart_vel_mps)});
 
   // Enforce both per-segment velocity and 2nd-order acceleration limits across all joints.
   double max_d2q[4] = {0.0, 0.0, 0.0, 0.0};
@@ -437,8 +460,8 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
     }
   }
   for (int i = 0; i < 4; ++i) {
-    const double lim_v = geom.max_vel[i] * vel_scale;
-    const double lim_a = geom.max_acc[i] * acc_scale;
+    const double lim_v = std::max(1e-3, geom.max_vel[i] * vel_scale);
+    const double lim_a = std::max(1e-3, geom.max_acc[i] * acc_scale);
     if (max_joint_step[i] > 1e-9) {
       duration = std::max(duration, max_joint_step[i] * static_cast<double>(steps) / lim_v);
     }

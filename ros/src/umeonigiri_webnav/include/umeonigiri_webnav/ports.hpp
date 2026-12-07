@@ -64,6 +64,10 @@ struct VisionSource {
 
   // Signals intent only; subscription lifecycle is managed on the executor thread.
   virtual void SetEnabled(bool enabled) = 0;
+
+  virtual bool IsEnabled() const { return true; }
+  virtual bool IsShuttingDown() const { return false; }
+  virtual void Shutdown() {}
 };
 
 // Implementations must not block HTTP threads for seconds.

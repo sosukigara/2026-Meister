@@ -14,7 +14,8 @@ def generate_launch_description():
     pkg_share = get_package_share_directory(pkg_name)
 
     xacro_file = os.path.join(pkg_share, 'urdf', 'robot.urdf.xacro')
-    robot_description_raw = xacro.process_file(xacro_file).toxml()
+    robot_description_raw = xacro.process_file(
+        xacro_file, mappings={'use_gazebo': 'true'}).toxml()
 
     use_sim_time = LaunchConfiguration('use_sim_time')
 

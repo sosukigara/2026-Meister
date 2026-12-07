@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Delegates to cv::dnn::NMSBoxes for parity with Python/OpenCV NMS.
+// Class-agnostic greedy Non-Maximum Suppression on cv::Rect boxes.
 #ifndef MEISTER_VISION_NMS_HPP_
 #define MEISTER_VISION_NMS_HPP_
 

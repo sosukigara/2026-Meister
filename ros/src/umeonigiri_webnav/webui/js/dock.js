@@ -15,6 +15,7 @@ export function createDock({
   tabPanes,
   warnBadgeEl,
   jumpButtons,
+  onTabChange,
 }) {
   let activeTab = 'route';
   let unreadWarns = 0;
@@ -66,6 +67,7 @@ export function createDock({
 
   function setTab(name) {
     if (!tabPanes[name]) return;
+    const prevTab = activeTab;
     activeTab = name;
     Object.entries(tabButtons).forEach(([key, btn]) => {
       if (!btn) return;
@@ -82,6 +84,9 @@ export function createDock({
     if (name === 'log' && unreadWarns > 0) {
       unreadWarns = 0;
       renderWarnBadge();
+    }
+    if (prevTab !== name) {
+      onTabChange?.(name, prevTab);
     }
   }
 

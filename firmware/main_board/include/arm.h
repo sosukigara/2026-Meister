@@ -19,13 +19,14 @@ using GripperServoImpl = hal::PwmServoChannel;
 
 class Gripper {
  public:
+  static constexpr int16_t kOpenTenths = 100;  // 10.0 deg; TODO: tune on hardware
+  static constexpr int16_t kCloseTenths = 0;   // 0.0 deg
+
   explicit Gripper(hal::IServoChannel& servo) : servo_(servo) {}
 
   void setCommand(proto::GripperCommand cmd);
 
  private:
-  static constexpr int16_t kOpenTenths = 100;  // 10.0 deg; TODO: tune on hardware
-  static constexpr int16_t kCloseTenths = 0;   // 0.0 deg
   hal::IServoChannel& servo_;
 };
 
@@ -33,7 +34,7 @@ class Arm {
  public:
   Arm();
 
-  void begin();
+  bool begin();
   void setAngles(const int16_t (&angles)[proto::kNumArmServos]);
   void setGripperCommand(proto::GripperCommand cmd);
 

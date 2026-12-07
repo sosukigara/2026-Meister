@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <vector>
 
 #include "umeonigiri_vision/target_selector.hpp"
@@ -172,8 +173,20 @@ TEST(TargetSelector, IgnoresDegenerateBoxes) {
   TargetSelector selector(DefaultOptions());
   const std::vector<Detection> dets = {
       MakeDetection(300, 220, 300, 260, 0, 0.99f),  // zero width
+      MakeDetection(0, 0, std::numeric_limits<float>::infinity(), 10, 0, 0.99f),
   };
   EXPECT_FALSE(selector.Select(dets, 640, 480).valid);
+}
+
+TEST(TargetSelector, NegativeLockRadiusDoesNotLockDistantTarget) {
+  TargetSelectorOptions options = DefaultOptions();
+  options.lock_radius_px = -200.0f;
+  TargetSelector selector(options);
+  selector.Select({MakeDetection(300, 220, 340, 260, 0, 0.90f)}, 640, 480);
+  const Target next = selector.Select(
+      {MakeDetection(350, 220, 390, 260, 0, 0.90f)}, 640, 480);
+  ASSERT_TRUE(next.valid);
+  EXPECT_FALSE(next.locked);
 }
 
 }  // namespace

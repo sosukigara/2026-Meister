@@ -1,8 +1,11 @@
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -41,7 +44,7 @@ class FocBridgeNode final : public rclcpp::Node {
     params.kinematics.wheelbase_m = declare_parameter<double>("wheelbase", 0.6075);
     params.kinematics.track_width_m = declare_parameter<double>("track_width", 0.3425);
     params.kinematics.use_4ws_ackermann = declare_parameter<bool>("use_4ws_ackermann", true);
-    params.kinematics.max_linear_vel_mps = declare_parameter<double>("max_linear_vel", 0.22);
+    params.kinematics.max_linear_vel_mps = declare_parameter<double>("max_linear_vel", 0.396);
     params.kinematics.max_steering_deg = declare_parameter<double>("max_steering_deg", 30.0);
     params.wheel_diameter_m = declare_parameter<double>("wheel_diameter_m", 0.180);
     params.gear_ratio = declare_parameter<double>("gear_ratio", 20.0);
@@ -52,7 +55,45 @@ class FocBridgeNode final : public rclcpp::Node {
     params.enable_wheel_sync = declare_parameter<bool>("enable_wheel_sync", true);
     params.sync_slowdown_min_scale = declare_parameter<double>("sync_slowdown_min_scale", 0.40);
     params.sync_lag_threshold_ratio = declare_parameter<double>("sync_lag_threshold_ratio", 0.65);
-    const double control_hz = std::max(5.0, declare_parameter<double>("control_hz", 20.0));
+    const double raw_control_hz = declare_parameter<double>("control_hz", 20.0);
+
+    // Fail fast at startup rather than throwing inside rclcpp::spin callback.
+    if (params.baud <= 0) {
+      throw std::invalid_argument("baud must be positive");
+    }
+    if (!std::isfinite(params.kinematics.wheelbase_m) || params.kinematics.wheelbase_m <= 0.0) {
+      throw std::invalid_argument("wheelbase must be positive");
+    }
+    if (!std::isfinite(params.kinematics.track_width_m) || params.kinematics.track_width_m < 0.0) {
+      throw std::invalid_argument("track_width must be non-negative");
+    }
+    if (!std::isfinite(params.kinematics.max_linear_vel_mps) ||
+        params.kinematics.max_linear_vel_mps <= 0.0) {
+      throw std::invalid_argument("max_linear_vel must be positive");
+    }
+    if (!std::isfinite(params.kinematics.max_steering_deg) ||
+        params.kinematics.max_steering_deg <= 0.0) {
+      throw std::invalid_argument("max_steering_deg must be positive");
+    }
+    if (!std::isfinite(params.wheel_diameter_m) || params.wheel_diameter_m <= 0.0) {
+      throw std::invalid_argument("wheel_diameter_m must be positive");
+    }
+    if (!std::isfinite(params.gear_ratio) || params.gear_ratio <= 0.0) {
+      throw std::invalid_argument("gear_ratio must be positive");
+    }
+    if (!std::isfinite(params.max_motor_rps) || params.max_motor_rps <= 0.0) {
+      throw std::invalid_argument("max_motor_rps must be positive");
+    }
+    if (!std::isfinite(params.current_limit_a) || params.current_limit_a <= 0.0) {
+      throw std::invalid_argument("current_limit_a must be positive");
+    }
+    if (!std::isfinite(params.cmd_timeout_s) || params.cmd_timeout_s <= 0.0) {
+      throw std::invalid_argument("cmd_timeout must be positive");
+    }
+    if (!std::isfinite(raw_control_hz) || raw_control_hz <= 0.0) {
+      throw std::invalid_argument("control_hz must be positive");
+    }
+    const double control_hz = std::max(5.0, raw_control_hz);
 
     core_ = std::make_unique<FocBridgeCore>(
         params,
@@ -69,6 +110,11 @@ class FocBridgeNode final : public rclcpp::Node {
 
     cmd_sub_ = create_subscription<geometry_msgs::msg::Twist>(
         "/cmd_vel", 10, [this](const geometry_msgs::msg::Twist& msg) {
+          if (!std::isfinite(msg.linear.x) || !std::isfinite(msg.angular.z)) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                                 "ignoring non-finite /cmd_vel");
+            return;
+          }
           core_->OnCmdVel(msg.linear.x, msg.angular.z);
         });
 
@@ -164,7 +210,14 @@ class FocBridgeNode final : public rclcpp::Node {
 
 int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
-  auto node = std::make_shared<umeonigiri_serial_bridge::FocBridgeNode>();
+  std::shared_ptr<umeonigiri_serial_bridge::FocBridgeNode> node;
+  try {
+    node = std::make_shared<umeonigiri_serial_bridge::FocBridgeNode>();
+  } catch (const std::exception& e) {
+    RCLCPP_FATAL(rclcpp::get_logger(umeonigiri_serial_bridge::kNodeName), "%s", e.what());
+    rclcpp::shutdown();
+    return 1;
+  }
   rclcpp::spin(node);
   rclcpp::shutdown();
   return 0;

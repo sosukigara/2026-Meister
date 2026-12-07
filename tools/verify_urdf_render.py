@@ -373,7 +373,8 @@ def render_scene(
             half_w = half_h * aspect
             return (p[0] / half_w * 0.5 + 0.5) * width, (0.5 - p[1] / half_h * 0.5) * height
         f = 1.0 / math.tan(math.radians(fov_deg) / 2.0)
-        return (p[0] / p[2] * (f / aspect) * 0.5 + 0.5) * width, (0.5 - p[1] / p[2] * f * 0.5) * height
+        pz = max(float(p[2]), 1e-4)
+        return (p[0] / pz * (f / aspect) * 0.5 + 0.5) * width, (0.5 - p[1] / pz * f * 0.5) * height
 
     return (np.clip(fb, 0, 1) * 255).astype(np.uint8), project_pt
 

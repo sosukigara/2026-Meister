@@ -10,7 +10,7 @@ namespace umeonigiri_serial_bridge {
 struct TwistKinematics {
   double wheelbase_m = 0.6075;       // [m] front-to-rear steerable axle distance (CAD: 607.5 mm)
   double track_width_m = 0.3425;     // [m] track width (CAD: 342.5 mm, y = ±0.1713 m)
-  double max_linear_vel_mps = 1.0;
+  double max_linear_vel_mps = 0.396;
   double max_steering_deg = 30.0;
   bool steer_invert = false;
   bool drive_invert = false;

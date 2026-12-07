@@ -161,10 +161,10 @@ void RosbagWorker::ReapIfExitedLocked() const {
   if (pid_ <= 0) return;
   int status = 0;
   const pid_t result = waitpid(pid_, &status, WNOHANG);
-  if (result == pid_) {
+  if (result == pid_ || (result < 0 && errno == ECHILD)) {
     last_bag_ = active_bag_;
     last_size_bytes_ = DirectorySizeBytes(active_path_);
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    if (result == pid_ && (!WIFEXITED(status) || WEXITSTATUS(status) != 0)) {
       last_error_ = "ros2 bag record exited unexpectedly";
     }
     pid_ = -1;
@@ -201,6 +201,9 @@ nlohmann::json RosbagWorker::Status() const {
 
 std::string RosbagWorker::Start(const std::string& label) {
   std::lock_guard<std::mutex> lock(mutex_);
+  if (stopping_) {
+    return "rosbag recording is stopping";
+  }
   ReapIfExitedLocked();
   if (pid_ > 0) {
     return "rosbag recording is already running";
@@ -214,9 +217,24 @@ std::string RosbagWorker::Start(const std::string& label) {
   }
 
   const bool sim_mode = IsSimModeFromEnv();
-  const std::string bag_name = TimestampBagName(label, sim_mode);
-  const std::filesystem::path bag_path = bag_root_ / bag_name;
+  const std::string base_name = TimestampBagName(label, sim_mode);
+  std::string bag_name = base_name;
+  std::filesystem::path bag_path = bag_root_ / bag_name;
+  for (int suffix = 1; std::filesystem::exists(bag_path, ec) && suffix < 1000; ++suffix) {
+    bag_name = base_name + "_" + std::to_string(suffix);
+    bag_path = bag_root_ / bag_name;
+  }
   const std::vector<std::string> record_args = BuildRecordArgs(bag_path, sim_mode);
+  std::vector<char*> argv;
+  argv.reserve(record_args.size() + 1);
+  for (const auto& arg : record_args) {
+    argv.push_back(const_cast<char*>(arg.c_str()));
+  }
+  argv.push_back(nullptr);
+  long max_fd = sysconf(_SC_OPEN_MAX);
+  if (max_fd <= 0 || max_fd > 4096) {
+    max_fd = 4096;
+  }
 
   const pid_t child = fork();
   if (child < 0) {
@@ -229,14 +247,13 @@ std::string RosbagWorker::Start(const std::string& label) {
     const int devnull = open("/dev/null", O_RDONLY);
     if (devnull >= 0) {
       dup2(devnull, STDIN_FILENO);
-      close(devnull);
+      if (devnull > STDERR_FILENO) {
+        close(devnull);
+      }
     }
-    std::vector<char*> argv;
-    argv.reserve(record_args.size() + 1);
-    for (const auto& arg : record_args) {
-      argv.push_back(const_cast<char*>(arg.c_str()));
+    for (int fd = 3; fd < static_cast<int>(max_fd); ++fd) {
+      close(fd);
     }
-    argv.push_back(nullptr);
     execvp(argv[0], argv.data());
     _exit(127);
   }
@@ -251,13 +268,24 @@ std::string RosbagWorker::Start(const std::string& label) {
 }
 
 std::string RosbagWorker::Stop() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  ReapIfExitedLocked();
-  if (pid_ <= 0) {
-    return "rosbag recording is not running";
+  pid_t target = -1;
+  std::string bag_name;
+  std::filesystem::path bag_path;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (stopping_) {
+      return "rosbag recording is already stopping";
+    }
+    ReapIfExitedLocked();
+    if (pid_ <= 0) {
+      return "rosbag recording is not running";
+    }
+    stopping_ = true;
+    target = pid_;
+    bag_name = active_bag_;
+    bag_path = active_path_;
   }
 
-  const pid_t target = pid_;
   // SIGINT triggers rosbag2 graceful metadata.yaml flush and clean DB close.
   kill(-target, SIGINT);
 
@@ -282,11 +310,16 @@ std::string RosbagWorker::Stop() {
     }
   }
 
-  last_bag_ = active_bag_;
-  last_size_bytes_ = DirectorySizeBytes(active_path_);
-  pid_ = -1;
-  active_bag_.clear();
-  active_path_.clear();
+  const std::uint64_t size_bytes = DirectorySizeBytes(bag_path);
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    last_bag_ = std::move(bag_name);
+    last_size_bytes_ = size_bytes;
+    pid_ = -1;
+    active_bag_.clear();
+    active_path_.clear();
+    stopping_ = false;
+  }
   return "";
 }
 

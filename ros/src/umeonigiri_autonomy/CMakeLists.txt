@@ -114,6 +114,11 @@ if(BUILD_TESTING)
   ament_add_gtest(test_nav_core test/test_nav_core.cpp)
   target_link_libraries(test_nav_core umeonigiri_nav_core)
 
+  find_package(rclcpp_lifecycle REQUIRED)
+  ament_add_gtest(test_nav_plugins test/test_nav_plugins.cpp)
+  ament_target_dependencies(test_nav_plugins
+    rclcpp rclcpp_lifecycle nav2_core nav2_costmap_2d pluginlib tf2_ros geometry_msgs nav_msgs)
+
   ament_add_gtest(test_active_suspension_core test/test_active_suspension_core.cpp)
   target_link_libraries(test_active_suspension_core active_suspension_core)
 

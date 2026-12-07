@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "umeonigiri_webnav/vision_routes.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -17,6 +18,7 @@ namespace {
 using nlohmann::json;
 
 constexpr char kBoundary[] = "meisterframe";
+constexpr int kMaxMjpegStreams = 8;
 
 // Bounds wait in Latest() so chunked provider can detect client disconnects.
 constexpr double kFrameWaitSeconds = 1.0;
@@ -56,6 +58,8 @@ bool ParseEnabled(const std::string& body, bool& enabled, std::string& error) {
 }  // namespace
 
 void RegisterVisionRoutes(httplib::Server& server, VisionSource& vision_source) {
+  auto active_streams = std::make_shared<std::atomic<int>>(0);
+
   server.Get("/api/vision", [&vision_source](const httplib::Request&,
                                              httplib::Response& res) {
     json payload = vision_source.Status();
@@ -76,24 +80,44 @@ void RegisterVisionRoutes(httplib::Server& server, VisionSource& vision_source) 
     res.set_content(frame->jpeg, "image/jpeg");
   });
 
-  server.Get("/api/vision.mjpg", [&vision_source](const httplib::Request&,
-                                                  httplib::Response& res) {
+  server.Get("/api/vision.mjpg", [&vision_source, active_streams](
+                                      const httplib::Request&,
+                                      httplib::Response& res) {
     const json status = vision_source.Status();
     if (!status.value("monitor", false)) {
       // 204 when monitor is off.
       res.status = 204;
       return;
     }
+    int cur = active_streams->load(std::memory_order_relaxed);
+    while (cur < kMaxMjpegStreams &&
+           !active_streams->compare_exchange_weak(cur, cur + 1, std::memory_order_relaxed)) {
+    }
+    if (cur >= kMaxMjpegStreams) {
+      SendJson(res, json{{"error", "too many mjpeg streams"}}, 503);
+      return;
+    }
+    struct StreamGuard {
+      std::shared_ptr<std::atomic<int>> counter;
+      ~StreamGuard() {
+        if (counter) counter->fetch_sub(1, std::memory_order_relaxed);
+      }
+    };
+    auto guard = std::make_shared<StreamGuard>(StreamGuard{active_streams});
     res.set_header("Cache-Control", "no-store");
     auto last_seq = std::make_shared<long>(-1);
     res.set_chunked_content_provider(
         "multipart/x-mixed-replace; boundary=" + std::string(kBoundary),
-        [&vision_source, last_seq](std::size_t, httplib::DataSink& sink) {
+        [&vision_source, last_seq, guard](std::size_t, httplib::DataSink& sink) {
+          if (!sink.is_writable() || !vision_source.IsEnabled() ||
+              vision_source.IsShuttingDown()) {
+            return false;
+          }
           const std::optional<VisionFrame> frame =
               vision_source.Latest(*last_seq, kFrameWaitSeconds);
           if (!frame) {
-            // Return true without writing on timeout; returning false closes the <img> stream.
-            return true;
+            return sink.is_writable() && vision_source.IsEnabled() &&
+                   !vision_source.IsShuttingDown();
           }
           *last_seq = frame->seq;
           const std::string header = MjpegHeader(*frame);

@@ -53,7 +53,7 @@ object YoloPostprocess {
                     bestClass = c
                 }
             }
-            if (bestScore < confThreshold) continue
+            if (!bestScore.isFinite() || bestScore < confThreshold) continue
 
             val cx = output[0][cell]
             val cy = output[1][cell]

@@ -22,14 +22,24 @@ struct SmoothedBox {
 class BoxCenterFilter {
  public:
   explicit BoxCenterFilter(double alpha = 0.25, double max_jump_px = 12.0)
-      : alpha_(std::clamp(alpha, 0.05, 1.0)),
-        max_jump_px_sq_(max_jump_px * max_jump_px) {}
+      : alpha_(std::isfinite(alpha) ? std::clamp(alpha, 0.05, 1.0) : 0.25),
+        max_jump_px_sq_(
+            (std::isfinite(max_jump_px) && max_jump_px > 0.0)
+                ? max_jump_px * max_jump_px
+                : 0.0) {}
 
   // Applies velocity-adaptive EMA if previous same-class center is within max_jump_px; otherwise resets.
   SmoothedBox Update(const SmoothedBox & measured) {
     SmoothedBox result = measured;
+    if (!std::isfinite(measured.x0) || !std::isfinite(measured.y0) ||
+        !std::isfinite(measured.x1) || !std::isfinite(measured.y1)) {
+      return result;
+    }
     const double cx = (measured.x0 + measured.x1) * 0.5;
     const double cy = (measured.y0 + measured.y1) * 0.5;
+    if (!std::isfinite(cx) || !std::isfinite(cy)) {
+      return result;
+    }
 
     Entry* entry = FindOrInit(measured.class_id, cx, cy);
     if (entry == nullptr) {

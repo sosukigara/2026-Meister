@@ -82,16 +82,18 @@ void MapListener::OnTf(const tf2_msgs::msg::TFMessage& msg) {
   for (const auto& t : msg.transforms) {
     const std::string parent = NormalizeFrameId(t.header.frame_id);
     const std::string child = NormalizeFrameId(t.child_frame_id);
+    const double tx = t.transform.translation.x;
+    const double ty = t.transform.translation.y;
+    const double yaw = YawOf(t.transform.rotation);
+    if (!std::isfinite(tx) || !std::isfinite(ty) || !std::isfinite(yaw)) {
+      continue;
+    }
     if (parent == "map" && child == "odom") {
-      map_odom = PlanarTransform{t.transform.translation.x,
-                                 t.transform.translation.y,
-                                 YawOf(t.transform.rotation)};
+      map_odom = PlanarTransform{tx, ty, yaw};
       found_map_odom = true;
     } else if (parent == "odom" &&
                (child == "base_footprint" || child == "base_link")) {
-      odom_base = PlanarTransform{t.transform.translation.x,
-                                  t.transform.translation.y,
-                                  YawOf(t.transform.rotation)};
+      odom_base = PlanarTransform{tx, ty, yaw};
       found_odom_base = true;
     }
   }

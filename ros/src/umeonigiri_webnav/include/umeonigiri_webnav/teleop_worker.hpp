@@ -4,6 +4,7 @@
 #define UMEONIGIRI_WEBNAV_TELEOP_WORKER_HPP_
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -59,7 +60,7 @@ class TeleopWorker : public TeleopSink {
   bool owns_executor_ = true;
   rclcpp::executors::SingleThreadedExecutor executor_;
   std::thread thread_;
-  bool started_ = false;
+  std::atomic<bool> started_{false};
 
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_pub_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr suspension_pub_;

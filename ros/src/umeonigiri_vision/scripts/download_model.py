@@ -44,24 +44,29 @@ def download_model(output_dir: Path, url: str = MODEL_URL) -> Path:
         dest.unlink()
 
     print(f"[download_model] ダウンロード中: {url}")
-    with urllib.request.urlopen(url, timeout=60) as resp, \
-            tempfile.NamedTemporaryFile(
-                dir=output_dir, prefix=".yolov8n.", delete=False) as tmp:
-        while True:
-            chunk = resp.read(1024 * 1024)
-            if not chunk:
-                break
-            tmp.write(chunk)
-        tmp_path = Path(tmp.name)
+    tmp_path: Path | None = None
+    try:
+        with urllib.request.urlopen(url, timeout=60) as resp, \
+                tempfile.NamedTemporaryFile(
+                    dir=output_dir, prefix=".yolov8n.", delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                tmp.write(chunk)
         size = tmp_path.stat().st_size
 
-    if not (MIN_BYTES <= size <= MAX_BYTES):
-        tmp_path.unlink(missing_ok=True)
-        raise RuntimeError(
-            f"モデルのサイズが想定範囲外です: {size} bytes "
-            f"(期待: {MIN_BYTES}〜{MAX_BYTES} bytes)。ダウンロードが途中終了した可能性があります。")
+        if not (MIN_BYTES <= size <= MAX_BYTES):
+            raise RuntimeError(
+                f"モデルのサイズが想定範囲外です: {size} bytes "
+                f"(期待: {MIN_BYTES}〜{MAX_BYTES} bytes)。ダウンロードが途中終了した可能性があります。")
 
-    tmp_path.rename(dest)
+        tmp_path.replace(dest)
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
     print(f"[download_model] 保存完了: {dest} ({size / 1024 / 1024:.1f} MiB)")
     return dest
 

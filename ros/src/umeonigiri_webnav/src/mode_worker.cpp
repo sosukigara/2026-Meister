@@ -19,8 +19,10 @@ constexpr auto kModeResponseWait = std::chrono::seconds(2);
 
 std::string TimestampNow() {
   const std::time_t now = std::time(nullptr);
+  std::tm tm_local{};
+  localtime_r(&now, &tm_local);
   char buffer[32];
-  std::strftime(buffer, sizeof(buffer), "%Y%m%d-%H%M%S", std::localtime(&now));
+  std::strftime(buffer, sizeof(buffer), "%Y%m%d-%H%M%S", &tm_local);
   return buffer;
 }
 
@@ -66,6 +68,7 @@ bool ModeWorker::CallTrigger(const rclcpp::Client<Trigger>::SharedPtr& client,
                              std::string* message) {
   auto future = client->async_send_request(std::make_shared<Trigger::Request>());
   if (future.wait_for(kModeResponseWait) != std::future_status::ready) {
+    client->remove_pending_request(future);
     *message = std::string(client->get_service_name()) + " が応答しません";
     return false;
   }
@@ -106,6 +109,7 @@ std::string ModeWorker::SwitchVia(const rclcpp::Client<Trigger>::SharedPtr& clie
   }
   auto future = client->async_send_request(std::make_shared<Trigger::Request>());
   if (future.wait_for(kSwitchResponseWait) != std::future_status::ready) {
+    client->remove_pending_request(future);
     return std::string(name) + " が応答しません";
   }
   const auto response = future.get();
@@ -126,9 +130,18 @@ std::string ModeWorker::SaveMap(const std::string& name) {
 
   std::error_code error;
   std::filesystem::create_directories(maps_dir_, error);
+  if (error) {
+    return "地図ディレクトリの作成に失敗しました: " + error.message();
+  }
   const std::filesystem::path target =
-      std::filesystem::absolute(std::filesystem::path(maps_dir_) / resolved);
+      std::filesystem::absolute(std::filesystem::path(maps_dir_) / resolved, error);
+  if (error) {
+    return "地図パスの解決に失敗しました: " + error.message();
+  }
   std::filesystem::create_directories(target.parent_path(), error);
+  if (error) {
+    return "地図ディレクトリの作成に失敗しました: " + error.message();
+  }
 
   if (!save_client_->wait_for_service(kServiceWait)) {
     return "map_saver が見つかりません";
@@ -144,6 +157,7 @@ std::string ModeWorker::SaveMap(const std::string& name) {
   request->occupied_thresh = 0.65f;
   auto future = save_client_->async_send_request(request);
   if (future.wait_for(kSaveResponseWait) != std::future_status::ready) {
+    save_client_->remove_pending_request(future);
     return "map_saver が応答しません";
   }
   if (!future.get()->result) {
@@ -171,10 +185,12 @@ void ModeWorker::SetInitialPose(double x, double y, double yaw) {
   message.pose.covariance[7] = 0.25;
   message.pose.covariance[35] = 0.07;
   // Publish 10x over 0.5s so AMCL receives it even if still subscribing after mode switch.
-  for (int attempt = 0; attempt < 10; ++attempt) {
+  for (int attempt = 0; attempt < 10 && rclcpp::ok(); ++attempt) {
     message.header.stamp = node_->now();
     pose_publisher_->publish(message);
-    rclcpp::sleep_for(std::chrono::milliseconds(50));
+    if (attempt + 1 < 10 && rclcpp::ok()) {
+      rclcpp::sleep_for(std::chrono::milliseconds(50));
+    }
   }
 }
 

@@ -49,6 +49,11 @@ const dock = createDock({
   },
   warnBadgeEl: el('log-warn-badge'),
   jumpButtons: [...document.querySelectorAll('[data-jump-tab]')],
+  onTabChange: (nextTab, prevTab) => {
+    if (prevTab === 'teleop' && nextTab !== 'teleop') {
+      teleopPanel.stopDrive();
+    }
+  },
 });
 
 const rawLog = createEventLog({
@@ -82,8 +87,10 @@ let cmdBusy = false;
 let teleopBusy = false;
 let navReady = false;
 let tourSubmitted = false;
+let tourSending = false;
 let coverageBusy = false;
 let mapBusy = false;
+let pendingForceMap = false;
 let poseBusy = false;
 let lastMapEtag = null;
 let lastMapPollAt = 0;
@@ -143,14 +150,14 @@ const mapView = createMapView({
     signals.setPose({ value: position(pose.x, pose.y), note: degrees(pose.yaw), tone: 'ok' });
   },
   onSelectWaypoint: (index) => {
-    if (busy) {
+    if (busy || tourSending) {
       log.warn('航行中は目的地を編集できません');
       return;
     }
     waypoints.openEdit(index);
   },
   onPlace: (point, yaw) => {
-    if (busy) {
+    if (busy || tourSending) {
       log.warn('航行中は目的地を追加できません');
       return;
     }
@@ -158,7 +165,7 @@ const mapView = createMapView({
     log.info(`目的地 ${waypoints.count()}: ${position(point.x, point.y)} m`);
   },
   onPose: async (point, yaw) => {
-    if (busy) {
+    if (busy || tourSending) {
       log.warn('航行中は初期位置を設定できません');
       return;
     }
@@ -170,6 +177,7 @@ const mapView = createMapView({
     }
   },
   onNotice: (message) => log.warn(message),
+  isArrowKeyBlocked: () => teleopPanel.isKeyboardDriveActive(),
 });
 
 const waypoints = createWaypointPanel({
@@ -178,8 +186,18 @@ const waypoints = createWaypointPanel({
   countEl: el('tour-count'),
   distanceEl: el('tour-distance'),
   onHover: (index) => mapView.highlight(index),
-  onCountChange: () => {
+  onCountChange: (change) => {
     const count = waypoints.count();
+    if (change?.reason === 'delete' && Number.isInteger(change.index)) {
+      if (change.index < resumeIndex) {
+        resumeIndex = Math.max(0, resumeIndex - 1);
+      }
+    } else if (change?.reason === 'move' && Number.isInteger(change.from) && Number.isInteger(change.to)) {
+      if (change.from < resumeIndex || change.to < resumeIndex) {
+        resumeIndex = 0;
+        runBaseOffset = 0;
+      }
+    }
     if (resumeIndex >= count) {
       resumeIndex = 0;
       runBaseOffset = 0;
@@ -240,7 +258,7 @@ const vision = createVisionPanel({
       tone = 'warn';
     }
     signals.setVision({
-      value: status.has_frame ? `${status.fps.toFixed(1)} fps` : '—',
+      value: status.has_frame && Number.isFinite(status.fps) ? `${status.fps.toFixed(1)} fps` : '—',
       note,
       tone,
     });
@@ -395,8 +413,9 @@ const nav = createNavStatus({
 
 function refreshActions() {
   const count = waypoints.count();
+  const navLocked = busy || tourSending;
   const send = el('btn-send');
-  send.disabled = count === 0 || busy || !navReady;
+  send.disabled = count === 0 || navLocked || !navReady;
   if (!navReady) {
     send.textContent = 'Nav2 待ち';
   } else if (resumeIndex > 0 && resumeIndex < count) {
@@ -412,21 +431,25 @@ function refreshActions() {
         ? `通過済みを飛ばして地点 ${resumeIndex + 1}（残り ${count - resumeIndex} 地点）から再開`
         : '登録したルートへ出発 (Enter)';
 
-  el('btn-cancel').disabled = !busy && !cmdBusy && !teleopBusy;
-  el('btn-undo').disabled = count === 0 || busy;
-  el('btn-clear').disabled = count === 0 || busy;
-  el('btn-reverse').disabled = count < 2 || busy;
-  el('btn-add-home').disabled = busy;
-  el('btn-coverage').disabled = busy || coverageBusy || !mapView.hasMap();
+  el('btn-cancel').disabled = !busy && !cmdBusy && !teleopBusy && !tourSubmitted && !tourSending;
+  el('btn-undo').disabled = count === 0 || navLocked;
+  el('btn-clear').disabled = count === 0 || navLocked;
+  el('btn-reverse').disabled = count < 2 || navLocked;
+  el('btn-add-home').disabled = navLocked;
+  el('btn-coverage').disabled = navLocked || coverageBusy || !mapView.hasMap();
   const addCoord = el('btn-add-coord');
-  addCoord.disabled = busy;
-  addCoord.title = busy ? '航行中は目的地を追加できません' : '座標から目的地を追加';
-  waypoints.setLocked(busy);
-  mode.setLocked(busy);
+  addCoord.disabled = navLocked;
+  addCoord.title = navLocked ? '航行中は目的地を追加できません' : '座標から目的地を追加';
+  waypoints.setLocked(navLocked);
+  mode.setLocked(navLocked);
 }
 
 async function loadMap(force = false) {
-  if (document.hidden || mapBusy) return;
+  if (document.hidden) return;
+  if (mapBusy) {
+    if (force) pendingForceMap = true;
+    return;
+  }
   const now = Date.now();
   const minInterval = !mapView.hasMap()
     ? 220
@@ -445,6 +468,7 @@ async function loadMap(force = false) {
       lastMapEtag = null;
       return;
     }
+    const fetched = await fetchMapImage(meta.image_url, force ? null : lastMapEtag);
     mapView.setMapMeta(meta);
     el('map-empty').hidden = true;
     const widthMeters = meta.width * meta.resolution;
@@ -457,7 +481,6 @@ async function loadMap(force = false) {
     const mapGauge = el('gauge-map');
     if (mapGauge) mapGauge.title = `${meta.width}×${meta.height} セル`;
 
-    const fetched = await fetchMapImage(meta.image_url, force ? null : lastMapEtag);
     if (!fetched.unchanged) {
       lastMapEtag = fetched.etag;
       mapView.setImage(fetched.image);
@@ -470,6 +493,10 @@ async function loadMap(force = false) {
     signals.setMap({ value: '—', note: '切断', tone: 'bad' });
   } finally {
     mapBusy = false;
+    if (pendingForceMap) {
+      pendingForceMap = false;
+      loadMap(true);
+    }
   }
 }
 
@@ -578,12 +605,14 @@ async function pollPose() {
 
 async function sendTour() {
   const all = waypoints.list();
-  if (all.length === 0 || busy) return;
+  if (all.length === 0 || busy || tourSending || !navReady) return;
   const startIdx = resumeIndex > 0 && resumeIndex < all.length ? resumeIndex : 0;
   const slice = all.slice(startIdx);
+  tourSending = true;
+  refreshActions();
   try {
-    runBaseOffset = startIdx;
     const result = await postJson('/api/nav', { waypoints: slice });
+    runBaseOffset = startIdx;
     tourSubmitted = true;
     if (startIdx > 0) {
       log.ok(`地点 ${startIdx + 1} から再開しました（残り ${result.count} 地点）`);
@@ -592,11 +621,14 @@ async function sendTour() {
     }
   } catch (error) {
     log.error(`ルートを送信できません: ${error.message}`);
+  } finally {
+    tourSending = false;
+    refreshActions();
   }
 }
 
 async function startCoverage() {
-  if (busy || coverageBusy || !mapView.hasMap()) return;
+  if (busy || tourSending || coverageBusy || !mapView.hasMap()) return;
   coverageBusy = true;
   refreshActions();
   try {
@@ -629,9 +661,10 @@ async function startCoverage() {
 }
 
 async function cancelTour() {
-  if (!busy && !cmdBusy && !teleopBusy) return;
+  if (!busy && !cmdBusy && !teleopBusy && !tourSubmitted && !tourSending) return;
+  // Clear local teleop loop immediately without delaying emergency /api/cancel.
+  teleopPanel.stopDrive({ sendRequest: false });
   try {
-    await teleopPanel.stopDrive();
     await postJson('/api/cancel');
     log.warn('停止を要求しました');
   } catch (error) {
@@ -640,13 +673,13 @@ async function cancelTour() {
 }
 
 function clearRoute() {
-  if (busy || waypoints.count() === 0) return;
+  if (busy || tourSending || waypoints.count() === 0) return;
   const snapshot = waypoints.list();
   const prevResume = resumeIndex;
   resetResume();
   waypoints.clear();
   log.undoable('目的地を全消去しました', '元に戻す', () => {
-    if (busy) {
+    if (busy || tourSending) {
       log.warn('航行中は元に戻せません');
       return;
     }
@@ -663,7 +696,7 @@ function clearRoute() {
 }
 
 function undoLast() {
-  if (busy || waypoints.count() === 0) return;
+  if (busy || tourSending || waypoints.count() === 0) return;
   waypoints.undo();
   log.info('最後の目的地を取り消しました');
 }
@@ -687,12 +720,12 @@ el('btn-undo').addEventListener('click', undoLast);
 el('btn-clear').addEventListener('click', clearRoute);
 el('btn-add-coord').addEventListener('click', () => waypoints.openAdd());
 el('btn-add-home').addEventListener('click', () => {
-  if (busy) return;
+  if (busy || tourSending) return;
   waypoints.add({ x: 0, y: 0, yaw: 0, stop: true });
   log.info('原点 (0.00, 0.00) を追加しました');
 });
 el('btn-reverse').addEventListener('click', () => {
-  if (busy || waypoints.count() < 2) return;
+  if (busy || tourSending || waypoints.count() < 2) return;
   resetResume();
   waypoints.reverse();
   log.info('目的地の順番を逆転しました');
@@ -729,7 +762,7 @@ setInterval(() => {
   if (el('offline').hidden) return;
   const seconds = secondsSinceLastSuccess();
   el('offline-age').textContent =
-    seconds === null ? '未受信' : `${seconds} 秒前`;
+    seconds === null ? '未受信' : `${Math.floor(seconds)} 秒前`;
 }, 1000);
 
 createShortcuts({
@@ -868,6 +901,7 @@ const teleopPanel = createTeleopPanel({
   },
   presetsEl: el('susp-presets'),
   resetSuspBtn: el('btn-susp-reset'),
+  isActiveTab: () => dock.currentTab() === 'teleop',
   onNotice: (message, kind) => {
     if (kind === 'error') log.error(message);
     else if (kind === 'warn') log.warn(message);

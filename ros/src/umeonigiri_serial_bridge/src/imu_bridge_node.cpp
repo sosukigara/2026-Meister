@@ -2,8 +2,10 @@
 #include <chrono>
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
@@ -16,6 +18,17 @@ namespace umeonigiri_serial_bridge {
 namespace {
 
 constexpr char kNodeName[] = "umeonigiri_imu_bridge";
+
+/// Keep broken libserial ports alive until exit; ~SerialPort() throws in noexcept destructor on hangup.
+void QuarantineImuLink(std::shared_ptr<SerialIo> broken) {
+  if (!broken) {
+    return;
+  }
+  static auto* links = new std::vector<std::shared_ptr<SerialIo>>();
+  static auto* mutex = new std::mutex();
+  std::lock_guard<std::mutex> lock(*mutex);
+  links->push_back(std::move(broken));
+}
 
 class ImuBridgeNode final : public rclcpp::Node {
  public:
@@ -66,7 +79,8 @@ class ImuBridgeNode final : public rclcpp::Node {
       } catch (const std::exception& e) {
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
                              "M5Stack IMU read error: %s", e.what());
-        link.reset();
+        QuarantineImuLink(std::move(link));
+        parser.Clear();
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
         continue;
       }
@@ -86,7 +100,8 @@ class ImuBridgeNode final : public rclcpp::Node {
         const ImuYawQuat q = CentiDegYawToQuat(s.yaw_centideg);
         msg.orientation.z = q.z;
         msg.orientation.w = q.w;
-        msg.orientation_covariance = {0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.002};
+        // Yaw-only quaternion (roll/pitch unmeasured -> huge variance so tilt compensation/EKF ignore them).
+        msg.orientation_covariance = {1e6, 0.0, 0.0, 0.0, 1e6, 0.0, 0.0, 0.0, 0.002};
         msg.angular_velocity.x = CentiDegPerSecToRadPerSec(s.gyro[0]);
         msg.angular_velocity.y = CentiDegPerSecToRadPerSec(s.gyro[1]);
         msg.angular_velocity.z = CentiDegPerSecToRadPerSec(s.gyro[2]);

@@ -21,9 +21,16 @@ inline float Dequant(int8_t v, int zp, float scale)
   return (static_cast<float>(v) - static_cast<float>(zp)) * scale;
 }
 
-inline float Sigmoid(float x)
+rknn_core_mask ToRknnCoreMask(int core_mask)
 {
-  return 1.0F / (1.0F + std::exp(-x));
+  switch (core_mask) {
+    case 1: return RKNN_NPU_CORE_0;
+    case 2: return RKNN_NPU_CORE_1;
+    case 4: return RKNN_NPU_CORE_2;
+    case 3: return RKNN_NPU_CORE_0_1;
+    case 7: return RKNN_NPU_CORE_0_1_2;
+    default: return RKNN_NPU_CORE_AUTO;
+  }
 }
 
 }  // namespace
@@ -53,6 +60,11 @@ bool RknnFastSam::Load(const std::string & model_path, int core_mask)
   }
   std::fseek(file, 0, SEEK_END);
   const long size = std::ftell(file);
+  if (size <= 0) {
+    std::fclose(file);
+    std::fprintf(stderr, "FastSAM RKNN モデルサイズが不正です: %ld\n", size);
+    return false;
+  }
   std::fseek(file, 0, SEEK_SET);
   std::vector<char> model(static_cast<size_t>(size));
   const size_t read = std::fread(model.data(), 1, model.size(), file);
@@ -66,8 +78,11 @@ bool RknnFastSam::Load(const std::string & model_path, int core_mask)
     delete ctx;
     return false;
   }
-  if (core_mask == 4) {
-    rknn_set_core_mask(*ctx, RKNN_NPU_CORE_2);
+  if (core_mask != 0) {
+    const int ret = rknn_set_core_mask(*ctx, ToRknnCoreMask(core_mask));
+    if (ret != RKNN_SUCC) {
+      std::fprintf(stderr, "FastSAM rknn_set_core_mask(%d) 失敗: %d (AUTOで継続)\n", core_mask, ret);
+    }
   }
   ctx_ = ctx;
   return true;
@@ -90,9 +105,15 @@ bool RknnFastSam::QueryShapes()
   if (rknn_query(*ctx, RKNN_QUERY_INPUT_ATTR, &in_attr, sizeof(in_attr)) != RKNN_SUCC) {
     return false;
   }
+  if (in_attr.n_dims < 4) {
+    return false;
+  }
   input_size_ = (in_attr.fmt == RKNN_TENSOR_NCHW)
     ? static_cast<int>(in_attr.dims[2])
     : static_cast<int>(in_attr.dims[1]);
+  if (input_size_ <= 0) {
+    return false;
+  }
   input_buffer_.resize(static_cast<size_t>(input_size_) * input_size_ * 3);
 
   // Locate prototype mask tensor [1, 32, H/4, W/4].
@@ -102,7 +123,8 @@ bool RknnFastSam::QueryShapes()
     if (rknn_query(*ctx, RKNN_QUERY_OUTPUT_ATTR, &out, sizeof(out)) != RKNN_SUCC) {
       return false;
     }
-    if (out.n_dims == 4 && out.dims[1] == 32 && out.dims[2] >= 40 && out.dims[3] >= 40) {
+    if (out.n_dims == 4 && out.type == RKNN_TENSOR_INT8 &&
+        out.dims[1] == 32 && out.dims[2] >= 40 && out.dims[3] >= 40) {
       proto_idx_ = i;
       proto_c_ = static_cast<int>(out.dims[1]);
       proto_h_ = static_cast<int>(out.dims[2]);
@@ -118,8 +140,7 @@ bool RknnFastSam::QueryShapes()
 bool RknnFastSam::SegmentBestMask(
   const cv::Mat & image_bgr, const cv::Rect & roi, cv::Mat & mask_out, float conf_thres)
 {
-  (void)conf_thres;
-  if (!ok_ || image_bgr.empty()) {
+  if (!ok_ || image_bgr.empty() || image_bgr.type() != CV_8UC3) {
     return false;
   }
 
@@ -161,11 +182,19 @@ bool RknnFastSam::SegmentBestMask(
 
   // Synthesize foreground mask weighted by prototype activations at ROI center.
   const auto * proto = static_cast<const int8_t *>(outputs[static_cast<size_t>(proto_idx_)].buf);
+  if (proto == nullptr) {
+    rknn_outputs_release(*ctx, static_cast<uint32_t>(n_output_), outputs.data());
+    return false;
+  }
   const size_t plane = static_cast<size_t>(proto_h_) * static_cast<size_t>(proto_w_);
 
   const cv::Rect target = roi.empty()
     ? cv::Rect(image_bgr.cols / 4, image_bgr.rows / 4, image_bgr.cols / 2, image_bgr.rows / 2)
     : (roi & cv::Rect(0, 0, image_bgr.cols, image_bgr.rows));
+  if (target.empty()) {
+    rknn_outputs_release(*ctx, static_cast<uint32_t>(n_output_), outputs.data());
+    return false;
+  }
   // Average prototypes across an inner ROI core and subtract border background prototypes
   // to avoid single-pixel failure on specular highlights, shadows, or labels.
   const float to_proto_x = static_cast<float>(proto_w_) / static_cast<float>(input_size_);
@@ -226,8 +255,9 @@ bool RknnFastSam::SegmentBestMask(
   }
 
   // Fold proto_scale_ and proto_zp_ outside the pixel loop and avoid 25,600 expf() calls.
-  // Sigmoid(acc) >= 0.55f <=> acc >= ln(0.55 / 0.45) = 0.2006707f.
-  constexpr float kLogitThresh = 0.2006707F;
+  const float prob_thres = std::isfinite(conf_thres)
+    ? std::clamp(conf_thres, 0.01F, 0.99F) : 0.55F;
+  const float logit_thresh = std::log(prob_thres / (1.0F - prob_thres));
   float zp_bias = 0.0F;
   std::vector<float> scaled_w(static_cast<size_t>(proto_c_), 0.0F);
   for (int c = 0; c < proto_c_; ++c) {
@@ -253,7 +283,7 @@ bool RknnFastSam::SegmentBestMask(
   const cv::Mat unpadded = full_in(cv::Rect(pad_x, pad_y, new_w, new_h));
   cv::Mat full_logits;
   cv::resize(unpadded, full_logits, image_bgr.size(), 0, 0, cv::INTER_LINEAR);
-  cv::compare(full_logits, kLogitThresh, mask_out, cv::CMP_GE);
+  cv::compare(full_logits, logit_thresh, mask_out, cv::CMP_GE);
   return cv::countNonZero(mask_out) > 0;
 }
 

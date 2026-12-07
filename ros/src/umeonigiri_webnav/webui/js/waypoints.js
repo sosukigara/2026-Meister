@@ -102,6 +102,7 @@ export function createWaypointPanel({
     if (active !== null && active >= waypoints.length) active = null;
     if (completedCount > waypoints.length) completedCount = 0;
     if (nextResume !== null && nextResume >= waypoints.length) nextResume = null;
+    onHover?.(null);
     listEl.replaceChildren();
     waypoints.forEach((point, index) => {
       const item = document.createElement('li');
@@ -178,7 +179,7 @@ export function createWaypointPanel({
       remove.addEventListener('click', () => {
         if (locked) return;
         waypoints.splice(index, 1);
-        update();
+        update({ reason: 'delete', index });
       });
 
       item.addEventListener('pointerenter', () => onHover(index));
@@ -195,10 +196,10 @@ export function createWaypointPanel({
     distanceEl.textContent = meters(totalDistance());
   }
 
-  function update() {
+  function update(change = { reason: 'update' }) {
     persist();
     render();
-    onCountChange();
+    onCountChange(change);
   }
 
   function scrollToEnd() {
@@ -283,12 +284,13 @@ export function createWaypointPanel({
 
   function moveEditing(delta) {
     if (locked || editing === null) return;
+    const from = editing;
     const to = editing + delta;
     if (to < 0 || to >= waypoints.length) return;
     const [moved] = waypoints.splice(editing, 1);
     waypoints.splice(to, 0, moved);
     editing = to;
-    update();
+    update({ reason: 'move', from, to });
     fillPoint(waypoints[to]);
     titleEl.textContent = `目的地 ${to + 1} を編集`;
     syncEditor();

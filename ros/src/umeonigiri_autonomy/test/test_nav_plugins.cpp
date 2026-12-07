@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: MIT
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "geometry_msgs/msg/pose_stamped.hpp"
+#include "geometry_msgs/msg/transform_stamped.hpp"
+#include "geometry_msgs/msg/twist.hpp"
+#include "nav2_core/controller.hpp"
+#include "nav2_core/controller_exceptions.hpp"
+#include "nav2_core/global_planner.hpp"
+#include "nav2_costmap_2d/cost_values.hpp"
+#include "nav2_costmap_2d/costmap_2d_ros.hpp"
+#include "nav_msgs/msg/path.hpp"
+#include "pluginlib/class_loader.hpp"
+#include "rclcpp/rclcpp.hpp"
+#include "rclcpp_lifecycle/lifecycle_node.hpp"
+#include "tf2_ros/buffer.h"
+
+namespace {
+
+std::shared_ptr<nav2_costmap_2d::Costmap2DROS> MakeConfiguredCostmap(
+    const std::string& name, const std::string& global_frame) {
+  rclcpp::NodeOptions opts;
+  opts.arguments({"--ros-args", "-r", "__node:=" + name});
+  opts.parameter_overrides({
+      rclcpp::Parameter("global_frame", global_frame),
+      rclcpp::Parameter("robot_base_frame", "base_link"),
+      rclcpp::Parameter("width", 10),
+      rclcpp::Parameter("height", 10),
+      rclcpp::Parameter("resolution", 0.05),
+      rclcpp::Parameter("plugins", std::vector<std::string>{}),
+  });
+  auto costmap_ros = std::make_shared<nav2_costmap_2d::Costmap2DROS>(opts);
+  costmap_ros->configure();
+  return costmap_ros;
+}
+
+class NavPluginsFixture : public ::testing::Test {
+ protected:
+  static void SetUpTestSuite() {
+    if (!rclcpp::ok()) {
+      int argc = 0;
+      char** argv = nullptr;
+      rclcpp::init(argc, argv);
+    }
+    if (!global_costmap_) {
+      // Intentionally kept alive until process exit to avoid Nav2 Jazzy Costmap2DROS
+      // destructor hang when destroyed without a running executor.
+      global_costmap_ = new std::shared_ptr<nav2_costmap_2d::Costmap2DROS>(
+          MakeConfiguredCostmap("test_global_costmap", "map"));
+    }
+    if (!local_costmap_) {
+      local_costmap_ = new std::shared_ptr<nav2_costmap_2d::Costmap2DROS>(
+          MakeConfiguredCostmap("test_local_costmap", "odom"));
+    }
+  }
+
+  static void TearDownTestSuite() {
+    if (global_costmap_ && *global_costmap_) {
+      (*global_costmap_)->cleanup();
+      (*global_costmap_)->shutdown();
+    }
+    if (local_costmap_ && *local_costmap_) {
+      (*local_costmap_)->cleanup();
+      (*local_costmap_)->shutdown();
+    }
+    if (rclcpp::ok()) {
+      rclcpp::shutdown();
+    }
+  }
+
+  static std::shared_ptr<nav2_costmap_2d::Costmap2DROS>* global_costmap_;
+  static std::shared_ptr<nav2_costmap_2d::Costmap2DROS>* local_costmap_;
+};
+
+std::shared_ptr<nav2_costmap_2d::Costmap2DROS>* NavPluginsFixture::global_costmap_ = nullptr;
+std::shared_ptr<nav2_costmap_2d::Costmap2DROS>* NavPluginsFixture::local_costmap_ = nullptr;
+
+TEST_F(NavPluginsFixture, ShortestSmoothPlannerDynamicParamInvalidatesCacheAndClampsSafetyCost) {
+  pluginlib::ClassLoader<nav2_core::GlobalPlanner> loader("nav2_core", "nav2_core::GlobalPlanner");
+  {
+    auto node = std::make_shared<rclcpp_lifecycle::LifecycleNode>("test_planner_node");
+    auto tf_buf = std::make_shared<tf2_ros::Buffer>(node->get_clock());
+    auto planner = loader.createSharedInstance("umeonigiri_autonomy::ShortestSmoothPlanner");
+
+    planner->configure(node, "GridBased", tf_buf, *global_costmap_);
+    planner->activate();
+
+    auto* cm = (*global_costmap_)->getCostmap();
+    ASSERT_NE(cm, nullptr);
+    for (unsigned int y = 20; y < 80; ++y) {
+      for (unsigned int x = 45; x <= 55; ++x) {
+        cm->setCost(x, y, 190);
+      }
+    }
+
+    geometry_msgs::msg::PoseStamped start;
+    start.header.frame_id = "map";
+    start.pose.position.x = 1.0;
+    start.pose.position.y = 2.5;
+    start.pose.orientation.w = 1.0;
+
+    geometry_msgs::msg::PoseStamped goal;
+    goal.header.frame_id = "map";
+    goal.pose.position.x = 4.0;
+    goal.pose.position.y = 2.5;
+    goal.pose.orientation.w = 1.0;
+
+    const auto p1 = planner->createPlan(start, goal, [] { return false; });
+    ASSERT_FALSE(p1.poses.empty());
+
+    const auto res = node->set_parameters({
+        rclcpp::Parameter("GridBased.obstacle_cost", 150),
+        rclcpp::Parameter("GridBased.safety_cost", 200),
+    });
+    ASSERT_EQ(res.size(), 2u);
+    EXPECT_TRUE(res[0].successful);
+    EXPECT_TRUE(res[1].successful);
+
+    start.pose.position.x = 1.5;
+    const auto p2 = planner->createPlan(start, goal, [] { return false; });
+    ASSERT_FALSE(p2.poses.empty());
+    for (const auto& ps : p2.poses) {
+      unsigned int mx = 0, my = 0;
+      if (cm->worldToMap(ps.pose.position.x, ps.pose.position.y, mx, my)) {
+        EXPECT_LT(cm->getCost(mx, my), 150u);
+      }
+    }
+
+    planner->deactivate();
+    planner->cleanup();
+    planner.reset();
+  }
+}
+
+TEST_F(NavPluginsFixture, ExactPathTrackerRejectsNonFinitePoseAndTransformsCostmapFrame) {
+  pluginlib::ClassLoader<nav2_core::Controller> loader("nav2_core", "nav2_core::Controller");
+  {
+    auto node = std::make_shared<rclcpp_lifecycle::LifecycleNode>("test_controller_node");
+    auto tf_buf = std::make_shared<tf2_ros::Buffer>(node->get_clock());
+    tf_buf->setUsingDedicatedThread(true);
+    auto controller = loader.createSharedInstance("umeonigiri_autonomy::ExactPathTracker");
+
+    controller->configure(node, "FollowPath", tf_buf, *local_costmap_);
+    controller->activate();
+
+    // Register static TF: map -> odom with +2.0 m X offset.
+    geometry_msgs::msg::TransformStamped tf_msg;
+    tf_msg.header.stamp = node->now();
+    tf_msg.header.frame_id = "odom";
+    tf_msg.child_frame_id = "map";
+    tf_msg.transform.translation.x = 2.0;
+    tf_msg.transform.rotation.w = 1.0;
+    tf_buf->setTransform(tf_msg, "test", true);
+
+    nav_msgs::msg::Path path;
+    path.header.frame_id = "map";
+    for (int i = 0; i <= 40; ++i) {
+      geometry_msgs::msg::PoseStamped ps;
+      ps.header.frame_id = "map";
+      ps.pose.position.x = 0.05 * i;
+      ps.pose.position.y = 1.0;
+      ps.pose.orientation.w = 1.0;
+      path.poses.push_back(ps);
+    }
+    controller->setPlan(path);
+
+    // Non-finite pose must throw ControllerException without corrupting state.
+    geometry_msgs::msg::PoseStamped bad_pose;
+    bad_pose.header.frame_id = "map";
+    bad_pose.pose.position.x = std::numeric_limits<double>::quiet_NaN();
+    bad_pose.pose.orientation.w = 1.0;
+    geometry_msgs::msg::Twist vel;
+    EXPECT_THROW(controller->computeVelocityCommands(bad_pose, vel, nullptr),
+                 nav2_core::ControllerException);
+
+    // Place a lethal obstacle patch in odom frame around (x=2.08, y=1.0), which corresponds to map (x=0.08, y=1.0).
+    auto* cm = (*local_costmap_)->getCostmap();
+    ASSERT_NE(cm, nullptr);
+    unsigned int ox = 0, oy = 0;
+    ASSERT_TRUE(cm->worldToMap(2.08, 1.0, ox, oy));
+    for (int dy = -1; dy <= 1; ++dy) {
+      for (int dx = -1; dx <= 1; ++dx) {
+        cm->setCost(static_cast<unsigned int>(static_cast<int>(ox) + dx),
+                    static_cast<unsigned int>(static_cast<int>(oy) + dy),
+                    nav2_costmap_2d::LETHAL_OBSTACLE);
+      }
+    }
+
+    // Ramp up linear velocity over a few ticks at map (0.0, 1.0) so forward clearance horizon reaches +0.08 m.
+    geometry_msgs::msg::PoseStamped map_pose;
+    map_pose.header.frame_id = "map";
+    map_pose.pose.position.x = 0.0;
+    map_pose.pose.position.y = 1.0;
+    map_pose.pose.orientation.w = 1.0;
+    bool threw_no_valid_control = false;
+    for (int k = 0; k < 25; ++k) {
+      try {
+        (void)controller->computeVelocityCommands(map_pose, vel, nullptr);
+      } catch (const nav2_core::NoValidControl&) {
+        threw_no_valid_control = true;
+        break;
+      }
+    }
+    EXPECT_TRUE(threw_no_valid_control);
+
+    controller->deactivate();
+    controller->cleanup();
+    controller.reset();
+  }
+}
+
+}  // namespace

@@ -64,6 +64,9 @@ class ExactPathTrackerCore {
   void SetPath(const std::vector<Point2D>& path,
                double goal_yaw = std::numeric_limits<double>::quiet_NaN());
   void Reset();
+  // Synchronize internal command history when the ROS plugin scales or aborts the output command.
+  void OverrideLastCommand(double vx, double wz);
+  void OnControlAborted();
 
   TrackerCommand ComputeVelocity(
       const Pose2D& robot_pose,
@@ -94,6 +97,7 @@ class ExactPathTrackerCore {
     double wz{0.0};
   };
 
+  void RebuildVelocityProfile();
   double SampleYawNear(std::size_t hint_seg, double s_query) const;
   double SampleCurvatureNear(std::size_t hint_seg, double s_query) const;
   void RecordCommand(double dt, double vx, double wz);

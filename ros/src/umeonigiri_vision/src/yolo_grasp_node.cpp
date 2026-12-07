@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -91,10 +93,15 @@ bool ExtractBestGraspFromMask(
 
 bool ComputeGrasp(const cv::Mat & image_bgr, const YoloBox & box, GraspTarget & out)
 {
-  const int x0 = std::max(0, static_cast<int>(box.x0));
-  const int y0 = std::max(0, static_cast<int>(box.y0));
-  const int x1 = std::min(image_bgr.cols - 1, static_cast<int>(box.x1));
-  const int y1 = std::min(image_bgr.rows - 1, static_cast<int>(box.y1));
+  if (image_bgr.empty() || image_bgr.type() != CV_8UC3 ||
+      !std::isfinite(box.x0) || !std::isfinite(box.y0) ||
+      !std::isfinite(box.x1) || !std::isfinite(box.y1)) {
+    return false;
+  }
+  const int x0 = std::clamp(static_cast<int>(box.x0), 0, image_bgr.cols);
+  const int y0 = std::clamp(static_cast<int>(box.y0), 0, image_bgr.rows);
+  const int x1 = std::clamp(static_cast<int>(box.x1), 0, image_bgr.cols);
+  const int y1 = std::clamp(static_cast<int>(box.y1), 0, image_bgr.rows);
   if (x1 - x0 < 12 || y1 - y0 < 12) {
     return false;
   }
@@ -137,12 +144,17 @@ public:
     tracker_enabled_(tracker_enabled),
     class_agnostic_grasp_fallback_(class_agnostic_grasp_fallback),
     detector_(model, npu_workers), labels_(LoadLabels(labels_csv)),
-    publish_gate_(detection_fps), output_gate_(output_fps), display_gate_(display_fps),
-    tracker_(MakeTrackerConfig(tracker_min_hits, tracker_max_missed)),
+    publish_gate_(detection_fps), display_gate_(display_fps),
+    tracker_(MakeTrackerConfig(tracker_min_hits, tracker_max_missed, conf)),
     fastsam_(fastsam_model.empty() ? nullptr : std::make_unique<RknnFastSam>(fastsam_model))
   {
     if (!detector_.ok()) {
       throw std::runtime_error("RKNN モデルを読めません: " + model);
+    }
+    if (!fastsam_model.empty() && (!fastsam_ || !fastsam_->ok())) {
+      RCLCPP_WARN(node_->get_logger(),
+        "FastSAM モデルの読み込みに失敗したため輪郭フォールバックを使用します: %s",
+        fastsam_model.c_str());
     }
     pub_detections_ = node_->create_publisher<vision_msgs::msg::Detection2DArray>("detections", 10);
     // Match Web UI SensorDataQoS to drop stale annotated frames.
@@ -171,11 +183,7 @@ public:
       return;
     }
 
-    capture_.open(device_, cv::CAP_V4L2);
-    capture_.set(cv::CAP_PROP_FRAME_WIDTH, kCaptureWidth);
-    capture_.set(cv::CAP_PROP_FRAME_HEIGHT, kCaptureHeight);
-    capture_.set(cv::CAP_PROP_BUFFERSIZE, 1);
-    if (!capture_.isOpened()) {
+    if (!OpenCapture()) {
       throw std::runtime_error("カメラを開けません: " + device);
     }
     RCLCPP_INFO(node_->get_logger(),
@@ -204,7 +212,12 @@ public:
       valid_ = std::move(valid);
     }
     ComposeAndPublish(image);
-    RCLCPP_INFO(node_->get_logger(), "静止画像: 検出 %zu 件  推論 %.1f ms", boxes_.size(),
+    size_t det_count = 0;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      det_count = boxes_.size();
+    }
+    RCLCPP_INFO(node_->get_logger(), "静止画像: 検出 %zu 件  推論 %.1f ms", det_count,
       detector_.last_infer_ms());
     std::this_thread::sleep_for(std::chrono::seconds(2));
   }
@@ -227,10 +240,26 @@ public:
       executor.add_node(node_);
       executor.spin();
     } else {
-      CaptureLoop();
+      // Spin ROS executor on a background thread so services (e.g. /grasp_once) stay responsive.
+      rclcpp::executors::SingleThreadedExecutor executor;
+      executor.add_node(node_);
+      std::thread spin_thread([&executor] {executor.spin();});
+      try {
+        CaptureLoop();
+      } catch (const std::exception & e) {
+        RCLCPP_ERROR(node_->get_logger(), "カメラキャプチャループで例外: %s", e.what());
+      }
+      executor.cancel();
+      if (spin_thread.joinable()) {
+        spin_thread.join();
+      }
     }
-    stop_ = true;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stop_.store(true, std::memory_order_release);
+    }
     cond_.notify_all();
+    stop_cv_.notify_all();
     if (publish.joinable()) {
       publish.join();
     }
@@ -279,7 +308,12 @@ public:
 
     if (fastsam_ && fastsam_->ok()) {
       cv::Mat mask;
-      if (fastsam_->SegmentBestMask(frame, roi, mask) &&
+      bool seg_ok = false;
+      {
+        std::lock_guard<std::mutex> fslock(fastsam_mutex_);
+        seg_ok = fastsam_->SegmentBestMask(frame, roi, mask);
+      }
+      if (seg_ok &&
           mask.cols >= roi.x + roi.width && mask.rows >= roi.y + roi.height) {
         const cv::Mat sub = mask(roi);
         ok = ExtractBestGraspFromMask(
@@ -314,29 +348,31 @@ public:
   {
     {
       std::unique_lock<std::mutex> lock(mutex_);
-      cond_.wait(lock, [this] {return !latest_.empty() || stop_;});
+      stop_cv_.wait(
+        lock, [this] {return !latest_.empty() || stop_.load(std::memory_order_acquire);});
     }
     const auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
       std::chrono::duration<double>(output_period_));
     auto next_tick = std::chrono::steady_clock::now();
-    while (!stop_) {
+    while (!stop_.load(std::memory_order_acquire)) {
       next_tick += period;
-      std::this_thread::sleep_until(next_tick);
-      if (stop_) {
-        break;
-      }
-      const auto now = std::chrono::steady_clock::now();
-      if (now - next_tick > period) {
-        next_tick = now;
-      }
       cv::Mat frame;
       {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::unique_lock<std::mutex> lock(mutex_);
+        stop_cv_.wait_until(
+          lock, next_tick, [this] {return stop_.load(std::memory_order_acquire);});
+        if (stop_.load(std::memory_order_acquire)) {
+          break;
+        }
         if (latest_.empty()) {
           continue;
         }
         // Shallow copy via cv::Mat refcount avoids 921 KB/frame clone.
         frame = latest_;
+      }
+      const auto now = std::chrono::steady_clock::now();
+      if (now - next_tick > period) {
+        next_tick = now;
       }
       ComposeAndPublish(frame);
     }
@@ -361,11 +397,37 @@ public:
   }
 
 private:
-  static TrackerConfig MakeTrackerConfig(int min_hits, int max_missed)
+  bool OpenCapture()
+  {
+    const bool numeric = !device_.empty() &&
+      device_.find_first_not_of("0123456789") == std::string::npos;
+    try {
+      if (numeric) {
+        capture_.open(std::stoi(device_), cv::CAP_V4L2);
+      } else {
+        capture_.open(device_, cv::CAP_V4L2);
+      }
+    } catch (const std::exception &) {
+      return false;
+    }
+    if (!capture_.isOpened()) {
+      return false;
+    }
+    capture_.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
+    capture_.set(cv::CAP_PROP_FRAME_WIDTH, kCaptureWidth);
+    capture_.set(cv::CAP_PROP_FRAME_HEIGHT, kCaptureHeight);
+    capture_.set(cv::CAP_PROP_BUFFERSIZE, 2);
+    return true;
+  }
+
+  static TrackerConfig MakeTrackerConfig(int min_hits, int max_missed, float conf)
   {
     TrackerConfig cfg{};
     cfg.min_hits = std::max(1, min_hits);
     cfg.max_missed = std::max(0, max_missed);
+    if (std::isfinite(conf) && conf > 0.0F) {
+      cfg.high_score_thres = std::min(cfg.high_score_thres, conf);
+    }
     return cfg;
   }
 
@@ -375,13 +437,12 @@ private:
     if (path.empty()) {
       return labels;
     }
-    FILE * file = std::fopen(path.c_str(), "r");
-    if (file == nullptr) {
+    std::ifstream file(path);
+    if (!file.is_open()) {
       return labels;
     }
-    char line[128];
-    while (std::fgets(line, sizeof(line), file) != nullptr) {
-      std::string text(line);
+    std::string text;
+    while (std::getline(file, text)) {
       while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
         text.pop_back();
       }
@@ -389,26 +450,46 @@ private:
         labels.push_back(text);
       }
     }
-    std::fclose(file);
     return labels;
   }
 
   void CaptureLoop()
   {
-    while (rclcpp::ok() && !stop_) {
-      cv::Mat frame;
-      if (!capture_.read(frame) || frame.empty()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    int read_failures = 0;
+    while (rclcpp::ok() && !stop_.load(std::memory_order_acquire)) {
+      if (!capture_.isOpened()) {
+        if (!OpenCapture()) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
         continue;
       }
+      cv::Mat frame;
+      if (!capture_.read(frame) || frame.empty()) {
+        if (++read_failures >= 50) {
+          RCLCPP_WARN(node_->get_logger(), "カメラ取得失敗が続いたため再接続します: %s",
+            device_.c_str());
+          capture_.release();
+          read_failures = 0;
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        } else {
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        continue;
+      }
+      read_failures = 0;
+      bool first_frame = false;
       {
         std::lock_guard<std::mutex> lock(mutex_);
+        first_frame = latest_.empty();
         latest_ = frame;
         latest_stamp_ = node_->now();
         ++latest_seq_;
         has_frame_ = true;
       }
       cond_.notify_one();
+      if (first_frame) {
+        stop_cv_.notify_one();
+      }
 
       if (output_period_ > 0.0) {
         continue;
@@ -424,13 +505,18 @@ private:
       ComposeAndPublish(frame);
       ++frames_;
       if (frames_ % 60 == 0) {
+        size_t det_count = 0;
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+          det_count = boxes_.size();
+        }
         RCLCPP_INFO(node_->get_logger(), "表示 %d フレーム  推論 %.1f ms  検出 %zu", frames_,
-          detector_.last_infer_ms(), boxes_.size());
+          detector_.last_infer_ms(), det_count);
       }
     }
   }
 
-  std::vector<YoloBox> ApplyTracking(const std::vector<YoloBox> & raw_boxes)
+  std::vector<YoloBox> ApplyTrackingLocked(const std::vector<YoloBox> & raw_boxes)
   {
     if (!tracker_enabled_) {
       return raw_boxes;
@@ -440,11 +526,7 @@ private:
     for (const auto & b : raw_boxes) {
       inputs.push_back({b.x0, b.y0, b.x1, b.y1, b.score, b.class_id});
     }
-    std::vector<TrackedBox> tracked;
-    {
-      std::lock_guard<std::mutex> lock(tracker_mutex_);
-      tracked = tracker_.Update(inputs);
-    }
+    const auto tracked = tracker_.Update(inputs);
     std::vector<YoloBox> out;
     out.reserve(tracked.size());
     for (const auto & t : tracked) {
@@ -455,14 +537,14 @@ private:
 
   void InferLoop(size_t worker_idx)
   {
-    while (!stop_) {
+    while (!stop_.load(std::memory_order_acquire)) {
       cv::Mat frame;
       rclcpp::Time stamp;
       uint64_t seq = 0;
       {
         std::unique_lock<std::mutex> lock(mutex_);
-        cond_.wait(lock, [this] {return has_frame_ || stop_;});
-        if (stop_) {
+        cond_.wait(lock, [this] {return has_frame_ || stop_.load(std::memory_order_acquire);});
+        if (stop_.load(std::memory_order_acquire)) {
           break;
         }
         frame = latest_;
@@ -472,11 +554,16 @@ private:
       }
       try {
         auto raw_boxes = detector_.DetectOnWorker(worker_idx, frame, conf_, iou_);
-        // Drop out-of-order results from slower NPU workers.
-        if (seq < last_committed_seq_.load(std::memory_order_acquire)) {
-          continue;
+        // Serialize sequence check and tracker update so slower NPU workers cannot corrupt tracker state.
+        std::vector<YoloBox> boxes;
+        {
+          std::lock_guard<std::mutex> tlock(tracker_mutex_);
+          if (seq < last_tracked_seq_) {
+            continue;
+          }
+          last_tracked_seq_ = seq;
+          boxes = ApplyTrackingLocked(raw_boxes);
         }
-        auto boxes = ApplyTracking(raw_boxes);
 
         // Class-agnostic fallback (FastSAM-x on RK3588 NPU preferred, Otsu/Canny contour fallback)
         // runs even without HUD subscribers so autonomous trash grasping gets unknown-object masks & angles.
@@ -493,7 +580,14 @@ private:
           bool found = false;
           if (fastsam_ && fastsam_->ok()) {
             cv::Mat mask;
-            if (fastsam_->SegmentBestMask(frame, center_rect, mask)) {
+            bool seg_ok = false;
+            {
+              std::lock_guard<std::mutex> fslock(fastsam_mutex_);
+              seg_ok = fastsam_->SegmentBestMask(frame, center_rect, mask);
+            }
+            if (seg_ok &&
+                mask.cols >= center_rect.x + center_rect.width &&
+                mask.rows >= center_rect.y + center_rect.height) {
               found = ExtractBestGraspFromMask(
                 mask(center_rect), center_rect.x, center_rect.y,
                 static_cast<float>(center_rect.area()), fallback);
@@ -514,8 +608,8 @@ private:
             const float half_h = std::max(8.0F, 0.5F * fallback.size.height);
             center_roi.x0 = std::max(0.0F, fallback.center.x - half_w);
             center_roi.y0 = std::max(0.0F, fallback.center.y - half_h);
-            center_roi.x1 = std::min(static_cast<float>(frame.cols - 1), fallback.center.x + half_w);
-            center_roi.y1 = std::min(static_cast<float>(frame.rows - 1), fallback.center.y + half_h);
+            center_roi.x1 = std::min(static_cast<float>(frame.cols), fallback.center.x + half_w);
+            center_roi.y1 = std::min(static_cast<float>(frame.rows), fallback.center.y + half_h);
             boxes.push_back(center_roi);
             grasps.push_back(fallback);
             valid.push_back(1);
@@ -528,19 +622,27 @@ private:
           }
           last_committed_seq_.store(seq, std::memory_order_release);
           boxes_ = boxes;
-          grasps_ = std::move(grasps);
-          valid_ = std::move(valid);
+          grasps_ = grasps;
+          valid_ = valid;
         }
         if (topic_input_) {
           const auto now = std::chrono::steady_clock::now();
           const double seconds =
             std::chrono::duration<double>(now.time_since_epoch()).count();
-          if (publish_gate_.Ready(seconds)) {
-            PublishTopicResults(frame, stamp, boxes);
-            ++topic_frames_;
-            if (topic_frames_ % 60 == 0) {
+          bool should_pub = false;
+          int count_for_log = 0;
+          {
+            std::lock_guard<std::mutex> plock(publish_mutex_);
+            if (publish_gate_.Ready(seconds)) {
+              should_pub = true;
+              count_for_log = ++topic_frames_;
+            }
+          }
+          if (should_pub) {
+            PublishTopicResults(frame, stamp, boxes, grasps, valid);
+            if (count_for_log % 60 == 0) {
               RCLCPP_INFO(node_->get_logger(),
-                "トピック入力 %d フレーム  推論 %.1f ms  検出 %zu", topic_frames_,
+                "トピック入力 %d フレーム  推論 %.1f ms  検出 %zu", count_for_log,
                 detector_.last_infer_ms(), boxes.size());
             }
           }
@@ -600,6 +702,12 @@ private:
     return canvas;
   }
 
+  bool ReadyToDisplay(double now_s)
+  {
+    std::lock_guard<std::mutex> plock(publish_mutex_);
+    return display_gate_.Ready(now_s);
+  }
+
   void ComposeAndPublish(const cv::Mat & frame)
   {
     const auto stamp = node_->now();
@@ -608,27 +716,36 @@ private:
     // Throttle annotated image publishing independently of 25 Hz /detections.
     if ((pub_annotated_->get_subscription_count() > 0 ||
          pub_grasp_->get_subscription_count() > 0) &&
-        display_gate_.Ready(now_s))
+        ReadyToDisplay(now_s))
     {
-      const cv::Mat canvas = Compose(frame);
-      Publish(canvas, stamp);
+      try {
+        const cv::Mat canvas = Compose(frame);
+        Publish(canvas, stamp);
+      } catch (const std::exception & e) {
+        RCLCPP_ERROR(node_->get_logger(), "描画画像の生成・配信に失敗しました: %s", e.what());
+      }
     }
     std::vector<YoloBox> boxes;
+    std::vector<GraspTarget> grasps;
+    std::vector<char> valid;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       boxes = boxes_;
+      grasps = grasps_;
+      valid = valid_;
     }
-    PublishDetections(stamp, boxes);
+    PublishDetections(stamp, boxes, grasps, valid);
   }
 
   void PublishTopicResults(
-    const cv::Mat & frame, const rclcpp::Time & stamp, const std::vector<YoloBox> & boxes)
+    const cv::Mat & frame, const rclcpp::Time & stamp, const std::vector<YoloBox> & boxes,
+    const std::vector<GraspTarget> & grasps, const std::vector<char> & valid)
   {
-    PublishDetections(stamp, boxes);
+    PublishDetections(stamp, boxes, grasps, valid);
     const double now_s = std::chrono::duration<double>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
     if ((pub_annotated_->get_subscription_count() > 0 || pub_grasp_->get_subscription_count() > 0) &&
-        display_gate_.Ready(now_s))
+        ReadyToDisplay(now_s))
     {
       Publish(Compose(frame), stamp);
     }
@@ -653,16 +770,9 @@ private:
       cv::resize(canvas, out,
         cv::Size(annotated_width_, std::max(1, static_cast<int>(canvas.rows * scale))));
     }
-    auto message = std::make_unique<sensor_msgs::msg::Image>();
+    auto message = std::make_unique<sensor_msgs::msg::Image>(ImageMsgFromBgr(out));
     message->header.stamp = stamp;
     message->header.frame_id = frame_id_;
-    message->height = static_cast<uint32_t>(out.rows);
-    message->width = static_cast<uint32_t>(out.cols);
-    message->encoding = "bgr8";
-    message->is_bigendian = 0;
-    message->step = static_cast<uint32_t>(out.cols * 3);
-    message->data.resize(static_cast<size_t>(message->step) * message->height);
-    std::memcpy(message->data.data(), out.data, message->data.size());
     if (pub_grasp_->get_subscription_count() > 0) {
       pub_grasp_->publish(*message);
     }
@@ -670,7 +780,8 @@ private:
   }
 
   void PublishDetections(
-    const rclcpp::Time & stamp, const std::vector<YoloBox> & boxes)
+    const rclcpp::Time & stamp, const std::vector<YoloBox> & boxes,
+    const std::vector<GraspTarget> & grasps, const std::vector<char> & valid)
   {
     vision_msgs::msg::Detection2DArray message;
     message.header.stamp = stamp;
@@ -678,7 +789,7 @@ private:
     std::lock_guard<std::mutex> lock(filter_mutex_);
     for (size_t i = 0; i < boxes.size(); ++i) {
       DetectionIdentity identity;
-      if (tracker_enabled_) {
+      if (tracker_enabled_ || i > 0) {
         identity.class_id = boxes[i].class_id;
         identity.class_name = LabelOf(boxes[i].class_id);
         identity.score = boxes[i].score;
@@ -704,20 +815,19 @@ private:
       }
       vision_msgs::msg::Detection2D detection;
       FillDetection2D(identity, detection);
-      {
-        std::lock_guard<std::mutex> glock(mutex_);
-        if (i < valid_.size() && valid_[i] && i < grasps_.size()) {
-          detection.bbox.center.theta = static_cast<double>(grasps_[i].angle_deg) * (3.141592653589793 / 180.0);
-        }
+      if (i < valid.size() && valid[i] && i < grasps.size()) {
+        detection.bbox.center.theta =
+          static_cast<double>(grasps[i].angle_deg) * (3.141592653589793 / 180.0);
       }
       message.detections.push_back(detection);
     }
     pub_detections_->publish(message);
+    vision_msgs::msg::Detection2DArray target;
+    target.header = message.header;
     if (!message.detections.empty()) {
-      vision_msgs::msg::Detection2DArray target = message;
-      target.detections = {message.detections.front()};
-      pub_target_->publish(target);
+      target.detections.push_back(message.detections.front());
     }
+    pub_target_->publish(target);
   }
 
   rclcpp::Node::SharedPtr node_;
@@ -734,24 +844,27 @@ private:
   RknnYoloPool detector_;
   std::vector<std::string> labels_;
   PublishRateGate publish_gate_;
-  PublishRateGate output_gate_;
   PublishRateGate display_gate_;
+  std::mutex publish_mutex_;
   BoxCenterFilter center_filter_;
   std::mutex filter_mutex_;
   MultiObjectTracker tracker_;
   std::mutex tracker_mutex_;
+  uint64_t last_tracked_seq_ = 0;
   std::unique_ptr<RknnFastSam> fastsam_;
+  std::mutex fastsam_mutex_;
 
   cv::VideoCapture capture_;
   std::mutex mutex_;
   std::condition_variable cond_;
+  std::condition_variable stop_cv_;
   cv::Mat latest_;
   rclcpp::Time latest_stamp_{};
   uint64_t latest_seq_ = 0;
   std::atomic<uint64_t> last_committed_seq_{0};
   bool has_frame_ = false;
   int topic_frames_ = 0;
-  bool stop_ = false;
+  std::atomic<bool> stop_{false};
   int frames_ = 0;
   std::chrono::steady_clock::time_point last_publish_ {};
   std::vector<YoloBox> boxes_;
@@ -775,17 +888,28 @@ int main(int argc, char ** argv)
   const std::string model = node->declare_parameter<std::string>("model", "");
   const std::string labels = node->declare_parameter<std::string>("labels", "");
   const std::string device = node->declare_parameter<std::string>("device", "/dev/video0");
-  const double conf = node->declare_parameter<double>("conf", 0.35);
-  const double iou = node->declare_parameter<double>("iou", 0.45);
-  const double display_fps = node->declare_parameter<double>("display_fps", 15.0);
-  const double detection_fps = node->declare_parameter<double>("detection_fps", 25.0);
+  const double raw_conf = node->declare_parameter<double>("conf", 0.35);
+  const double conf = std::isfinite(raw_conf) ? std::clamp(raw_conf, 0.0, 1.0) : 0.35;
+  const double raw_iou = node->declare_parameter<double>("iou", 0.45);
+  const double iou = std::isfinite(raw_iou) ? std::clamp(raw_iou, 0.0, 1.0) : 0.45;
+  const auto sanitize_fps = [](double v, double fallback) {
+    if (!std::isfinite(v) || v < 0.0) {
+      return fallback;
+    }
+    return v == 0.0 ? 0.0 : std::clamp(v, 0.1, 1000.0);
+  };
+  const double display_fps =
+    sanitize_fps(node->declare_parameter<double>("display_fps", 15.0), 15.0);
+  const double detection_fps =
+    sanitize_fps(node->declare_parameter<double>("detection_fps", 25.0), 25.0);
   const std::string image = node->declare_parameter<std::string>("image", "");
   const std::string image_topic = node->declare_parameter<std::string>("image_topic", "");
   const bool topic_input = node->declare_parameter<bool>("use_topic_input", false);
   const std::string frame_id = node->declare_parameter<std::string>("frame_id", "camera_link");
-  const double output_fps = node->declare_parameter<double>("output_fps", 25.0);
-  const int annotated_width = node->declare_parameter<int>("annotated_width", 320);
-  const int npu_workers = node->declare_parameter<int>("npu_workers", 3);
+  const double output_fps =
+    sanitize_fps(node->declare_parameter<double>("output_fps", 25.0), 25.0);
+  const int annotated_width = std::max(0, node->declare_parameter<int>("annotated_width", 320));
+  const int npu_workers = std::clamp(node->declare_parameter<int>("npu_workers", 3), 1, 3);
   const int opencv_threads = node->declare_parameter<int>("opencv_threads", 2);
   const bool tracker_enabled = node->declare_parameter<bool>("tracker_enabled", true);
   const int tracker_min_hits = node->declare_parameter<int>("tracker_min_hits", 2);

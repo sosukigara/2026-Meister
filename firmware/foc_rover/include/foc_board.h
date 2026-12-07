@@ -28,6 +28,7 @@ class FocBoard {
 
   float vinVolts() const;
   bool undervoltage() const;
+  bool overvoltage() const;
 
  private:
   TwoWire i2c_;

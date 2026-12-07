@@ -58,7 +58,7 @@ source install/setup.bash
 python3 src/umeonigiri_vision/scripts/download_model.py
 
 # またはインストール後
-ros2 run umeonigiri_vision download_model
+ros2 run umeonigiri_vision download_model.py
 ```
 
 既にダウンロード済みならスキップされる (冪等)。サイズの簡易チェック

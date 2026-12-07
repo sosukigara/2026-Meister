@@ -4,6 +4,7 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -23,22 +24,37 @@ using json = nlohmann::json;
 
 class StubVisionSource : public VisionSource {
  public:
-  json Status() override { return status_; }
+  json Status() override {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return status_;
+  }
   std::optional<VisionFrame> Latest(long after_seq, double) override {
-    if (!has_frame_ || after_seq >= seq_) {
-      // Brief sleep avoids spinning httplib's chunked loop.
-      std::this_thread::sleep_for(std::chrono::milliseconds(20));
-      return std::nullopt;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (has_frame_ && after_seq < seq_) {
+        return VisionFrame{seq_, jpeg_};
+      }
     }
-    return VisionFrame{seq_, jpeg_};
+    // Brief sleep avoids spinning httplib's chunked loop.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    return std::nullopt;
   }
   void SetEnabled(bool enabled) override {
+    std::lock_guard<std::mutex> lock(mutex_);
     enabled_ = enabled;
     status_["monitor"] = enabled;
   }
+  bool IsEnabled() const override {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return enabled_;
+  }
 
-  bool enabled() const { return enabled_; }
+  bool enabled() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return enabled_;
+  }
   void SetFrame(std::string jpeg) {
+    std::lock_guard<std::mutex> lock(mutex_);
     jpeg_ = std::move(jpeg);
     has_frame_ = true;
     ++seq_;
@@ -46,6 +62,7 @@ class StubVisionSource : public VisionSource {
   }
 
  private:
+  mutable std::mutex mutex_;
   json status_ = json{{"monitor", true}, {"has_frame", false}};
   std::string jpeg_;
   long seq_ = 0;
@@ -103,6 +120,7 @@ class HttpServer {
                    mode_, params_);
     port_ = server_.bind_to_any_port("127.0.0.1");
     thread_ = std::thread([this] { server_.listen_after_bind(); });
+    server_.wait_until_ready();
     client_ = std::make_unique<httplib::Client>("127.0.0.1", port_);
     client_->set_read_timeout(5, 0);
   }

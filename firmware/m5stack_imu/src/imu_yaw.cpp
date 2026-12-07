@@ -1,5 +1,6 @@
 #include "imu_yaw.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "imu_config.h"
@@ -8,6 +9,18 @@ namespace meister_imu {
 namespace {
 
 constexpr uint32_t kMaxBiasSamples = 4096;
+constexpr float kTwoPi = 6.28318530718f;
+constexpr float kMaxPitchRad = 1.50f;  // ~86 deg; keeps cos(pitch) > 0 and prevents gimbal sign flip.
+
+float ClampPitch(float p) {
+  if (p > kMaxPitchRad) {
+    return kMaxPitchRad;
+  }
+  if (p < -kMaxPitchRad) {
+    return -kMaxPitchRad;
+  }
+  return p;
+}
 
 }  // namespace
 
@@ -20,9 +33,18 @@ void YawTracker::Reset() {
   has_last_ = false;
   filtered_ready_ = false;
   tilt_initialized_ = false;
+  bias_samples_ = 0;
+  for (size_t i = 0; i < 3; ++i) {
+    bias_sum_[i] = 0.0;
+  }
 }
 
 void YawTracker::SetBias(const float gyro[3]) {
+  for (size_t i = 0; i < 3; ++i) {
+    if (!std::isfinite(gyro[i])) {
+      return;
+    }
+  }
   for (size_t i = 0; i < 3; ++i) {
     bias_[i] = gyro[i];
   }
@@ -67,7 +89,11 @@ void YawTracker::Update(const RawImu& raw) {
 
   const uint32_t elapsed_us = now_us - last_us_;
   last_us_ = now_us;
-  if (elapsed_us == 0) {
+  if (elapsed_us == 0 || elapsed_us > 0x80000000u) {
+    // Reject zero or backwards timestamp jumps without integrating bogus dt.
+    if (elapsed_us > 0x80000000u) {
+      has_prev_rate_ = false;
+    }
     return;
   }
   float dt = static_cast<float>(elapsed_us) / 1000000.0f;
@@ -109,9 +135,27 @@ void YawTracker::Update(const RawImu& raw) {
       std::fabs(gy) < config::kYawStillGyroThreshold &&
       std::fabs(gz) < config::kYawStillGyroThreshold;
 
+  const bool accel_valid =
+      std::fabs(magnitude - 1.0f) <= config::kYawAccelValidTolerance;
+
   if (still) {
     for (size_t i = 0; i < 3; ++i) {
       bias_[i] += config::kYawBiasAdaptRate * (filtered_gyro_[i] - bias_[i]);
+    }
+    // Keep roll/pitch initialized and converged while stationary (cleanest gravity observation).
+    if (accel_valid) {
+      const float acc_roll = std::atan2(ay, az);
+      const float acc_pitch = ClampPitch(std::atan2(-ax, std::sqrt(ay * ay + az * az)));
+      if (!tilt_initialized_) {
+        last_roll_ = acc_roll;
+        last_pitch_ = acc_pitch;
+        tilt_initialized_ = true;
+      } else {
+        const float a = config::kTiltComplementaryAlpha;
+        const float roll_err = std::remainder(acc_roll - last_roll_, kTwoPi);
+        last_roll_ = std::remainder(last_roll_ + (1.0f - a) * roll_err, kTwoPi);
+        last_pitch_ = ClampPitch(a * last_pitch_ + (1.0f - a) * acc_pitch);
+      }
     }
     yaw_rate_ = 0.0f;
     prev_yaw_rate_ = 0.0f;
@@ -119,12 +163,10 @@ void YawTracker::Update(const RawImu& raw) {
     return;
   }
 
-  const bool accel_valid =
-      std::fabs(magnitude - 1.0f) <= config::kYawAccelValidTolerance;
   if (!tilt_initialized_) {
     if (accel_valid) {
       last_roll_ = std::atan2(ay, az);
-      last_pitch_ = std::atan2(-ax, std::sqrt(ay * ay + az * az));
+      last_pitch_ = ClampPitch(std::atan2(-ax, std::sqrt(ay * ay + az * az)));
       tilt_initialized_ = true;
     }
   } else {
@@ -136,16 +178,16 @@ void YawTracker::Update(const RawImu& raw) {
     const float gx_r = gx * config::kDegToRad;
     const float gy_r = gy * config::kDegToRad;
     const float gz_r = gz * config::kDegToRad;
-    float pred_roll = last_roll_ + (gx_r + (gy_r * sr_prev + gz_r * cr_prev) * tan_pitch) * dt;
-    float pred_pitch = last_pitch_ + (gy_r * cr_prev - gz_r * sr_prev) * dt;
+    float pred_roll = std::remainder(
+        last_roll_ + (gx_r + (gy_r * sr_prev + gz_r * cr_prev) * tan_pitch) * dt, kTwoPi);
+    float pred_pitch = ClampPitch(last_pitch_ + (gy_r * cr_prev - gz_r * sr_prev) * dt);
     if (accel_valid) {
       const float acc_roll = std::atan2(ay, az);
-      const float acc_pitch = std::atan2(-ax, std::sqrt(ay * ay + az * az));
+      const float acc_pitch = ClampPitch(std::atan2(-ax, std::sqrt(ay * ay + az * az)));
       const float a = config::kTiltComplementaryAlpha;
-      constexpr float kTwoPi = 6.28318530718f;
       const float roll_err = std::remainder(acc_roll - pred_roll, kTwoPi);
       pred_roll = std::remainder(pred_roll + (1.0f - a) * roll_err, kTwoPi);
-      pred_pitch = a * pred_pitch + (1.0f - a) * acc_pitch;
+      pred_pitch = ClampPitch(a * pred_pitch + (1.0f - a) * acc_pitch);
     }
     last_roll_ = pred_roll;
     last_pitch_ = pred_pitch;

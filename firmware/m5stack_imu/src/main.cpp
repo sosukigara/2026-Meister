@@ -1,6 +1,7 @@
 #include <M5Unified.h>
 
-#include <math.h>
+#include <atomic>
+#include <cmath>
 #include <stddef.h>
 
 #include "imu_config.h"
@@ -19,12 +20,27 @@ portMUX_TYPE g_sample_mux = portMUX_INITIALIZER_UNLOCKED;
 
 uint32_t g_boot_ms = 0;
 bool g_yaw_calibrated = false;
+bool g_has_imu_sample = false;
+bool g_prev_fresh = false;
 uint32_t g_last_fresh_ms = 0;
 uint32_t g_last_draw_ms = 0;
 uint32_t g_window_start_ms = 0;
 uint32_t g_frames_in_window = 0;
-uint32_t g_tx_hz = 0;
-volatile bool g_tx_ok = false;
+std::atomic<uint32_t> g_tx_hz{0};
+std::atomic<bool> g_tx_ok{false};
+
+uint16_t YawDegToCentiDeg(float yaw_deg) {
+  if (!std::isfinite(yaw_deg)) {
+    return 0;
+  }
+  float wrapped = std::fmod(yaw_deg, 360.0f);
+  if (wrapped < 0.0f) {
+    wrapped += 360.0f;
+  }
+  int32_t cdeg = static_cast<int32_t>(std::lround(wrapped * 100.0f));
+  cdeg = ((cdeg % 36000) + 36000) % 36000;
+  return static_cast<uint16_t>(cdeg);
+}
 
 const char* ImuTypeName(m5::imu_t type) {
   switch (type) {
@@ -42,6 +58,8 @@ const char* ImuTypeName(m5::imu_t type) {
 // Dedicated TX task keeps 50 Hz serial output decoupled from UI draw latency.
 void TxTask(void*) {
   TickType_t wake = xTaskGetTickCount();
+  g_window_start_ms = millis();
+  g_frames_in_window = 0;
   for (;;) {
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(meister_imu::config::kTxIntervalMs));
 
@@ -52,14 +70,15 @@ void TxTask(void*) {
 
     uint8_t frame[meister_imu::protocol::kFrameSize];
     const size_t n = meister_imu::protocol::EncodeFrame(frame, sizeof(frame), sample);
-    g_tx_ok = (n == meister_imu::protocol::kFrameSize) &&
-              (Serial.write(frame, n) == n);
+    const bool ok = (n == meister_imu::protocol::kFrameSize) &&
+                    (Serial.write(frame, n) == n);
+    g_tx_ok.store(ok, std::memory_order_relaxed);
 
     ++g_frames_in_window;
     const uint32_t now = millis();
     const uint32_t elapsed = now - g_window_start_ms;
     if (elapsed >= 1000) {
-      g_tx_hz = g_frames_in_window * 1000 / elapsed;
+      g_tx_hz.store(g_frames_in_window * 1000 / elapsed, std::memory_order_relaxed);
       g_window_start_ms = now;
       g_frames_in_window = 0;
     }
@@ -86,7 +105,9 @@ void setup() {
       M5.Display.height(), meister_imu::config::kYawCalibrationMs);
   g_view.Begin();
 
-  xTaskCreatePinnedToCore(TxTask, "imu_tx", 4096, nullptr, 2, nullptr, 0);
+  if (xTaskCreatePinnedToCore(TxTask, "imu_tx", 4096, nullptr, 2, nullptr, 0) != pdPASS) {
+    Serial.println("M5Stack_IMU ERROR: failed to create imu_tx task");
+  }
 }
 
 void loop() {
@@ -103,6 +124,7 @@ void loop() {
     g_latest.timestamp_ms = data.usec / 1000;
     g_latest.timestamp_us = data.usec;
     g_latest.present = true;
+    g_has_imu_sample = true;
     g_last_fresh_ms = now;
     imu_updated = true;
 
@@ -119,25 +141,27 @@ void loop() {
   }
 
   const bool is_fresh =
-      g_last_fresh_ms != 0 &&
+      g_has_imu_sample &&
       (now - g_last_fresh_ms) <= meister_imu::config::kImuFreshTimeoutMs;
+  const bool freshness_changed = (is_fresh != g_prev_fresh);
   const bool need_draw = (now - g_last_draw_ms) >= meister_imu::config::kDrawIntervalMs;
 
-  if (imu_updated || !is_fresh || need_draw) {
+  if (imu_updated || freshness_changed || need_draw) {
+    g_prev_fresh = is_fresh;
     meister_imu::RawImu raw = g_latest;
     raw.present = is_fresh;
 
     meister_imu::protocol::Sample sample;
     meister_imu::ConvertSample(raw, &sample);
-    sample.yaw_centideg = static_cast<uint16_t>(
-        lroundf(g_yaw.yaw_deg() * 100.0f)) % 36000u;
+    sample.yaw_centideg = YawDegToCentiDeg(g_yaw.yaw_deg());
 
     portENTER_CRITICAL(&g_sample_mux);
     g_tx_sample = sample;
     portEXIT_CRITICAL(&g_sample_mux);
 
     if (need_draw) {
-      g_view.Draw(sample, raw, g_tx_hz, g_tx_ok);
+      g_view.Draw(sample, raw, g_tx_hz.load(std::memory_order_relaxed),
+                  g_tx_ok.load(std::memory_order_relaxed));
       g_last_draw_ms = now;
     }
   }

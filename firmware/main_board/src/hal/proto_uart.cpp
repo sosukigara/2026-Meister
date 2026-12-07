@@ -4,30 +4,27 @@
 
 #include <Arduino.h>
 
-#include "meister_config.h"
-
 namespace meister {
 namespace hal {
 namespace proto_uart {
 namespace {
 
+bool gUseUsb0 = false;
+
 HardwareSerial& port() {
-#if MSTE_UART_BACKEND_USB0
-  return Serial;
-#else
-  return Serial2;
-#endif
+  return gUseUsb0 ? Serial : Serial2;
 }
 
 }  // namespace
 
-void begin() {
-#if MSTE_UART_BACKEND_USB0
-  Serial.begin(MSTE_UART_BAUD);
-#else
-  Serial.begin(115200);
-  Serial2.begin(MSTE_UART_BAUD, SERIAL_8N1, MSTE_UART_RX_PIN, MSTE_UART_TX_PIN);
-#endif
+void begin(uint32_t baud, int8_t rxPin, int8_t txPin, bool useUsb0) {
+  gUseUsb0 = useUsb0;
+  if (gUseUsb0) {
+    Serial.begin(baud);
+  } else {
+    Serial.begin(115200);
+    Serial2.begin(baud, SERIAL_8N1, rxPin, txPin);
+  }
 }
 
 int available() { return port().available(); }

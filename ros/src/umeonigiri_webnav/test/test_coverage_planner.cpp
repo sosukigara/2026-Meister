@@ -54,6 +54,15 @@ TEST(CoveragePlanner, SweepsEntireFreeRoomWithWallClearance) {
   EXPECT_GT(max_y - min_y, 2.8);
 }
 
+TEST(CoveragePlanner, ReturnsEmptyForNonFiniteInputs) {
+  const auto grid = MakeRoom(40, 40, 0.05);
+  EXPECT_TRUE(PlanFloorCoverage(grid, std::numeric_limits<double>::quiet_NaN(), 0.30).empty());
+  EXPECT_TRUE(PlanFloorCoverage(grid, 0.48, std::numeric_limits<double>::infinity()).empty());
+  auto bad_grid = grid;
+  bad_grid.info.resolution = std::numeric_limits<float>::quiet_NaN();
+  EXPECT_TRUE(PlanFloorCoverage(bad_grid, 0.48, 0.30).empty());
+}
+
 TEST(CoveragePlanner, ReturnsEmptyForAllUnknownMap) {
   nav_msgs::msg::OccupancyGrid grid;
   grid.info.width = 20;

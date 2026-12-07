@@ -57,16 +57,18 @@ class BridgeCore {
   void DropLink();
 
  private:
-  /// Caller must hold tx_mutex_.
-  void WriteJoined(const std::vector<uint8_t>& bytes);
+  /// Caller must hold tx_mutex_. Returns true when bytes were written to an active link.
+  bool WriteJoined(const std::vector<uint8_t>& bytes);
 
-  void WriteFrames(const std::vector<std::vector<uint8_t>>& frames);
+  /// Caller must hold tx_mutex_.
+  bool WriteFramesLocked(const std::vector<std::vector<uint8_t>>& frames);
 
   BridgeParams params_;
   LinkFactory factory_;
   Clock clock_;
   std::mutex tx_mutex_;
   std::mutex link_mutex_;
+  std::mutex rx_mutex_;
   std::shared_ptr<SerialIo> link_;
   double next_open_attempt_s_ = 0.0;
   StreamFrameParser parser_;

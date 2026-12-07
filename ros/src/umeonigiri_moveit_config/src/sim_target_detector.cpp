@@ -105,6 +105,10 @@ public:
     map_wall_exclude_margin_m_ = this->declare_parameter<double>("map_wall_exclude_margin_m", 0.12);
     horizontal_fov_rad_ = this->declare_parameter<double>("horizontal_fov_rad", 1.4338);
     floor_z_in_arm_base_ = this->declare_parameter<double>("floor_z_in_arm_base", 0.0);
+    arm_geom_.z0 = this->declare_parameter<double>("arm_z0_m", 0.1310);
+    arm_geom_.l1 = this->declare_parameter<double>("arm_l1_m", 0.2860);
+    arm_geom_.l2 = this->declare_parameter<double>("arm_l2_m", 0.2805);
+    arm_geom_.l3 = this->declare_parameter<double>("arm_l3_m", 0.1172);
     const auto arm_mount = this->declare_parameter<std::vector<double>>(
         "arm_mount_xyz", {0.0419, 0.0, 0.2481});
     if (arm_mount.size() >= 3) {
@@ -192,16 +196,16 @@ private:
   void on_joint_states(const sensor_msgs::msg::JointState & msg)
   {
     umeonigiri_grasp::Joint4 q{};
-    int found = 0;
+    uint8_t found_mask = 0;
     for (size_t i = 0; i < msg.name.size() && i < msg.position.size(); ++i) {
       for (size_t j = 0; j < 4; ++j) {
         if (msg.name[i] == kArmJointNames[j]) {
           q[j] = msg.position[i];
-          ++found;
+          found_mask |= static_cast<uint8_t>(1U << j);
         }
       }
     }
-    if (found < 4) {return;}
+    if (found_mask != 0x0FU) {return;}
     std::lock_guard<std::mutex> lk(mtx_);
     current_joints_ = q;
     has_joints_ = true;
@@ -328,27 +332,37 @@ private:
     }
     const int h = static_cast<int>(msg.height);
     const int w = static_cast<int>(msg.width);
+    auto has_valid_buffer = [&](size_t channels) -> bool {
+        const size_t min_step = static_cast<size_t>(w) * channels;
+        const size_t step = static_cast<size_t>(msg.step);
+        return step >= min_step && msg.data.size() >= static_cast<size_t>(h) * step;
+      };
     if (msg.encoding == "bgr8") {
+      if (!has_valid_buffer(3)) {return false;}
       // Zero-copy view avoids per-frame full-image clone when HUD drawing is skipped.
       bgr_out = cv::Mat(h, w, CV_8UC3, const_cast<uint8_t *>(msg.data.data()), msg.step);
       return true;
     }
     if (msg.encoding == "rgb8") {
+      if (!has_valid_buffer(3)) {return false;}
       cv::Mat rgb(h, w, CV_8UC3, const_cast<uint8_t *>(msg.data.data()), msg.step);
       cv::cvtColor(rgb, bgr_out, cv::COLOR_RGB2BGR);
       return true;
     }
     if (msg.encoding == "bgra8") {
+      if (!has_valid_buffer(4)) {return false;}
       cv::Mat bgra(h, w, CV_8UC4, const_cast<uint8_t *>(msg.data.data()), msg.step);
       cv::cvtColor(bgra, bgr_out, cv::COLOR_BGRA2BGR);
       return true;
     }
     if (msg.encoding == "rgba8") {
+      if (!has_valid_buffer(4)) {return false;}
       cv::Mat rgba(h, w, CV_8UC4, const_cast<uint8_t *>(msg.data.data()), msg.step);
       cv::cvtColor(rgba, bgr_out, cv::COLOR_RGBA2BGR);
       return true;
     }
     if (msg.encoding == "mono8") {
+      if (!has_valid_buffer(1)) {return false;}
       cv::Mat mono(h, w, CV_8UC1, const_cast<uint8_t *>(msg.data.data()), msg.step);
       cv::cvtColor(mono, bgr_out, cv::COLOR_GRAY2BGR);
       return true;
@@ -444,7 +458,8 @@ private:
 
     // Throttle stationary SEARCHING frames to 5 Hz when no HUD viewer is attached (cuts idle CPU ~60%).
     if (vision_active && !want_raw_hud && !want_compressed_hud &&
-        state_copy.rfind("SEARCHING", 0) == 0 && has_odom && has_joints) {
+      state_copy.rfind("SEARCHING", 0) == 0 && has_odom && has_joints)
+    {
       const double d_pos = std::hypot(odom.x - last_idle_odom_.x, odom.y - last_idle_odom_.y);
       const double d_yaw = std::abs(odom.yaw - last_idle_odom_.yaw);
       double d_joint = 0.0;
@@ -452,9 +467,10 @@ private:
         d_joint = std::max(d_joint, std::abs(joints[i] - last_idle_joints_[i]));
       }
       const double since_proc =
-          std::chrono::duration<double>(now_tp - last_idle_proc_tp_).count();
+        std::chrono::duration<double>(now_tp - last_idle_proc_tp_).count();
       if (has_idle_proc_ && d_pos < 0.003 && d_yaw < 0.005 && d_joint < 0.002 &&
-          since_proc < 0.20) {
+        since_proc < 0.20)
+      {
         return;
       }
       last_idle_odom_ = odom;
@@ -494,7 +510,7 @@ private:
         ref_bgr_.release();
       } else {
         const auto [cam_w, r_w_opt] = compute_world_camera_pose(joints, has_base_3d, base_3d);
-        const double plane_z = has_odom ? 0.0 : floor_z_in_arm_base_;
+        const double plane_z = has_base_3d ? 0.0 : floor_z_in_arm_base_;
         // Require downward optical axis so floor homography is well-conditioned.
         if (r_w_opt[2][2] < -0.35) {
           if (!ref_bgr_.empty() && ref_bgr_.size() == bgr.size()) {
@@ -515,7 +531,8 @@ private:
                   ref_cam_pos_, ref_r_opt_, cam_w, r_w_opt, plane_z, intr);
               if (h_mat.has_value()) {
                 parallax_ev = umeonigiri_grasp::compute_parallax_evidence(
-                    ref_bgr_, bgr, *h_mat, baseline, self_mask_bottom_ratio_, parallax_diff_thresh_);
+                    ref_bgr_, bgr, *h_mat, baseline, self_mask_bottom_ratio_,
+                    parallax_diff_thresh_);
               }
               if (baseline >= 0.16) {
                 ref_bgr_ = bgr.clone();
@@ -600,7 +617,8 @@ private:
       const auto [cam_arm, r_arm_opt] = has_joints ?
         umeonigiri_grasp::eye_in_hand_camera_pose(joints, arm_geom_, cam_mount_) :
         std::make_pair(umeonigiri_grasp::Vec3{}, umeonigiri_grasp::Mat3{});
-      const double plane_z_arm = has_odom ? (-arm_mount_xyz_[2] + 0.042) : (floor_z_in_arm_base_ + 0.042);
+      const double plane_z_arm = has_base_3d ? (-arm_mount_xyz_[2] +
+        0.042) : (floor_z_in_arm_base_ + 0.042);
 
       for (auto & lm : landmarks) {
         // 1. Homography parallax gate rejects flat floor patterns & shadows when camera is moving.
@@ -615,7 +633,8 @@ private:
           }
         }
         if (!in_visual_align && floor_model_.ready()) {
-          const double dev = floor_model_.box_floor_deviation(bgr, lm.cx, lm.cy, lm.width, lm.height);
+          const double dev = floor_model_.box_floor_deviation(bgr, lm.cx, lm.cy, lm.width,
+              lm.height);
           if (dev >= 2.2) {
             lm.score = std::min(0.99, lm.score + 0.05);
           }
@@ -644,7 +663,8 @@ private:
 
           // 3. Class-agnostic Lab ROI segmentation + minAreaRect grasp width & yaw.
           // Allow slight oblique projection slack during tilted scan; enforce strict jaw width overhead.
-          const double width_gate = in_visual_align ? max_grasp_width_m_ : (max_grasp_width_m_ * 1.45);
+          const double width_gate = in_visual_align ? max_grasp_width_m_ : (max_grasp_width_m_ *
+            1.45);
           const auto geom = umeonigiri_grasp::extract_class_agnostic_grasp_geometry(
               bgr, lm.cx, lm.cy, lm.width, lm.height,
               cam_arm, r_arm_opt, plane_z_arm, intr, width_gate);
@@ -712,7 +732,8 @@ private:
         cv::Mat hud_small;
         const cv::Mat * encode_src = &hud_bgr;
         if (hud_bgr.cols > 640) {
-          const int sh = std::max(1, static_cast<int>(std::lround(hud_bgr.rows * (640.0 / hud_bgr.cols))));
+          const int sh = std::max(1,
+              static_cast<int>(std::lround(hud_bgr.rows * (640.0 / hud_bgr.cols))));
           cv::resize(hud_bgr, hud_small, cv::Size(640, sh), 0.0, 0.0, cv::INTER_AREA);
           encode_src = &hud_small;
         }

@@ -22,6 +22,9 @@ LetterboxResult LetterboxInto(const cv::Mat& image, cv::Mat& canvas, int side,
   if (image.empty()) {
     throw std::invalid_argument("letterbox: 入力画像が空です");
   }
+  if (image.type() != CV_8UC3) {
+    throw std::invalid_argument("letterbox: 入力画像は CV_8UC3 である必要があります");
+  }
   if (side <= 0) {
     throw std::invalid_argument("letterbox: 出力辺長は正でなければなりません");
   }

@@ -24,9 +24,46 @@ inline double WrapAngle(double a) {
 
 }  // namespace
 
-ExactPathTrackerCore::ExactPathTrackerCore(const TrackerConfig& cfg) : cfg_(cfg) {}
+namespace {
 
-void ExactPathTrackerCore::SetConfig(const TrackerConfig& cfg) { cfg_ = cfg; }
+TrackerConfig SanitizeConfig(TrackerConfig cfg) {
+  auto finite_or = [](double v, double fallback) {
+    return std::isfinite(v) ? v : fallback;
+  };
+  cfg.max_linear_vel = std::max(0.0, finite_or(cfg.max_linear_vel, 0.50));
+  cfg.min_linear_vel = std::clamp(finite_or(cfg.min_linear_vel, 0.08), 0.0, cfg.max_linear_vel);
+  cfg.max_angular_vel = std::max(1e-3, finite_or(cfg.max_angular_vel, 1.40));
+  cfg.max_linear_accel = std::max(1e-3, finite_or(cfg.max_linear_accel, 0.90));
+  cfg.max_linear_decel = std::max(1e-3, finite_or(cfg.max_linear_decel, 1.10));
+  cfg.max_angular_accel = std::max(1e-3, finite_or(cfg.max_angular_accel, 2.40));
+  cfg.max_lateral_accel = std::max(1e-3, finite_or(cfg.max_lateral_accel, 0.45));
+  cfg.k_y = std::max(0.1, finite_or(cfg.k_y, 12.0));
+  cfg.k_theta = std::max(0.1, finite_or(cfg.k_theta, 4.2));
+  cfg.k_i_lat = std::max(0.0, finite_or(cfg.k_i_lat, 0.55));
+  cfg.max_lat_integral_rad = std::max(0.0, finite_or(cfg.max_lat_integral_rad, 0.18));
+  cfg.damping_ratio = std::max(0.5, finite_or(cfg.damping_ratio, 1.00));
+  cfg.actuator_lag_s = std::clamp(finite_or(cfg.actuator_lag_s, 0.08), 0.0, 0.25);
+  cfg.curvature_lookahead_m = std::max(0.0, finite_or(cfg.curvature_lookahead_m, 0.0));
+  cfg.min_turning_radius_m = std::max(0.0, finite_or(cfg.min_turning_radius_m, 0.0));
+  cfg.start_rotate_enter_rad = std::max(0.05, finite_or(cfg.start_rotate_enter_rad, 1.15));
+  cfg.start_rotate_exit_rad = std::clamp(finite_or(cfg.start_rotate_exit_rad, 0.10), 0.01,
+                                         cfg.start_rotate_enter_rad);
+  cfg.start_rotate_vel = std::clamp(finite_or(cfg.start_rotate_vel, 1.00), 0.0, cfg.max_angular_vel);
+  cfg.goal_xy_tolerance = std::max(0.005, finite_or(cfg.goal_xy_tolerance, 0.12));
+  cfg.goal_yaw_tolerance = std::max(0.0, finite_or(cfg.goal_yaw_tolerance, 3.15));
+  return cfg;
+}
+
+}  // namespace
+
+ExactPathTrackerCore::ExactPathTrackerCore(const TrackerConfig& cfg) : cfg_(SanitizeConfig(cfg)) {}
+
+void ExactPathTrackerCore::SetConfig(const TrackerConfig& cfg) {
+  cfg_ = SanitizeConfig(cfg);
+  if (samples_.size() >= 2) {
+    RebuildVelocityProfile();
+  }
+}
 
 void ExactPathTrackerCore::Reset() {
   last_seg_idx_ = 0;
@@ -36,6 +73,27 @@ void ExactPathTrackerCore::Reset() {
   prev_vx_ = 0.0;
   prev_wz_ = 0.0;
   lat_integral_ = 0.0;
+  cmd_hist_head_ = 0;
+  cmd_hist_count_ = 0;
+}
+
+void ExactPathTrackerCore::OverrideLastCommand(double vx, double wz) {
+  if (!std::isfinite(vx) || !std::isfinite(wz)) {
+    OnControlAborted();
+    return;
+  }
+  prev_vx_ = vx;
+  prev_wz_ = wz;
+  if (cmd_hist_count_ > 0) {
+    const std::size_t last_idx = (cmd_hist_head_ + kCmdHistoryCap - 1) % kCmdHistoryCap;
+    cmd_history_[last_idx].vx = vx;
+    cmd_history_[last_idx].wz = wz;
+  }
+}
+
+void ExactPathTrackerCore::OnControlAborted() {
+  prev_vx_ = 0.0;
+  prev_wz_ = 0.0;
   cmd_hist_head_ = 0;
   cmd_hist_count_ = 0;
 }
@@ -103,11 +161,17 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal
   }
 
   samples_.reserve(path.size());
-  samples_.push_back({path.front().x, path.front().y, 0.0, 0.0, 0.0, 0.0,
-                      0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
-  for (std::size_t i = 1; i < path.size(); ++i) {
-    const double dx = path[i].x - samples_.back().x;
-    const double dy = path[i].y - samples_.back().y;
+  for (const auto& pt : path) {
+    if (!std::isfinite(pt.x) || !std::isfinite(pt.y)) {
+      continue;
+    }
+    if (samples_.empty()) {
+      samples_.push_back({pt.x, pt.y, 0.0, 0.0, 0.0, 0.0,
+                          0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+      continue;
+    }
+    const double dx = pt.x - samples_.back().x;
+    const double dy = pt.y - samples_.back().y;
     const double l2 = dx * dx + dy * dy;
     if (l2 > 1e-8) {
       const double len = std::sqrt(l2);
@@ -117,7 +181,7 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal
       prev.inv_l2 = 1.0 / l2;
       prev.seg_len = len;
       prev.inv_seg_len = 1.0 / len;
-      samples_.push_back({path[i].x, path[i].y, prev.s + len, 0.0, 0.0, 0.0,
+      samples_.push_back({pt.x, pt.y, prev.s + len, 0.0, 0.0, 0.0,
                           0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
     }
   }
@@ -177,6 +241,15 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal
     }
   }
 
+  RebuildVelocityProfile();
+}
+
+void ExactPathTrackerCore::RebuildVelocityProfile() {
+  const std::size_t n = samples_.size();
+  if (n < 2) {
+    return;
+  }
+  const double eff_min_v = std::min(cfg_.min_linear_vel, cfg_.max_linear_vel);
   // Curvature + angular-acceleration feasible velocity profile (forward + backward pass).
   for (std::size_t i = 0; i < n; ++i) {
     const double ak = std::abs(samples_[i].curvature);
@@ -194,7 +267,7 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal
         }
       }
     }
-    samples_[i].v_ref = std::max(cfg_.min_linear_vel, v_cap);
+    samples_[i].v_ref = std::min(cfg_.max_linear_vel, std::max(eff_min_v, v_cap));
   }
   samples_.back().v_ref = 0.0;
 
@@ -208,8 +281,8 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal
     }
   }
 
-  const double v0 = std::max(cfg_.min_linear_vel, std::min(prev_vx_, samples_.front().v_ref));
-  samples_.front().v_ref = std::min(samples_.front().v_ref, std::max(v0, cfg_.min_linear_vel));
+  const double v0 = std::max(eff_min_v, std::min(prev_vx_, samples_.front().v_ref));
+  samples_.front().v_ref = std::min(samples_.front().v_ref, std::max(v0, eff_min_v));
   const double two_accel = 2.0 * cfg_.max_linear_accel;
   for (std::size_t i = 1; i < n; ++i) {
     const double ds = samples_[i - 1].seg_len;
@@ -335,6 +408,11 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
       goal_d2 <= cfg_.goal_xy_tolerance * cfg_.goal_xy_tolerance &&
       rem_dist <= cfg_.goal_xy_tolerance * 2.0;
 
+  const double goal_exit_radius = std::max(0.15, 2.5 * cfg_.goal_xy_tolerance);
+  if (rotating_to_goal_ && goal_d2 > goal_exit_radius * goal_exit_radius) {
+    rotating_to_goal_ = false;
+  }
+
   if (in_goal_xy || (check_goal_yaw && rotating_to_goal_)) {
     if (!check_goal_yaw) {
       cmd.goal_reached = true;
@@ -401,10 +479,14 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
 
   // Require a wider heading error before stopping to pivot while already moving so
   // obstacle-avoidance replans curve smoothly instead of halting for small deflections.
+  // Never command in-place rotation when a minimum turning radius constraint is active.
+  const bool allow_in_place_rotate = cfg_.min_turning_radius_m <= 1e-3;
   const double effective_enter_rad =
       (prev_vx_ > 0.12) ? std::max(cfg_.start_rotate_enter_rad, 1.05)
                         : cfg_.start_rotate_enter_rad;
-  if (!rotating_to_start_ && std::abs(raw_e_theta) > effective_enter_rad) {
+  if (!allow_in_place_rotate) {
+    rotating_to_start_ = false;
+  } else if (!rotating_to_start_ && std::abs(raw_e_theta) > effective_enter_rad) {
     rotating_to_start_ = true;
   } else if (rotating_to_start_ && std::abs(raw_e_theta) < cfg_.start_rotate_exit_rad) {
     rotating_to_start_ = false;
@@ -527,7 +609,11 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
   const double max_dw = cfg_.max_angular_accel * dt;
 
   const double vx_cmd = std::clamp(target_vx, prev_vx_ - max_dv_dn, prev_vx_ + max_dv_up);
-  const double wz_cmd = std::clamp(target_wz, prev_wz_ - max_dw, prev_wz_ + max_dw);
+  double wz_cmd = std::clamp(target_wz, prev_wz_ - max_dw, prev_wz_ + max_dw);
+  if (!rotating_to_start_ && cfg_.min_turning_radius_m > 1e-3) {
+    const double max_wz_radius = std::max(0.0, vx_cmd) / cfg_.min_turning_radius_m;
+    wz_cmd = std::clamp(wz_cmd, -max_wz_radius, max_wz_radius);
+  }
 
   prev_vx_ = vx_cmd;
   prev_wz_ = wz_cmd;

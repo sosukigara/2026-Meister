@@ -9,8 +9,8 @@ export ROS_DOMAIN_ID="$TARGET_DOMAIN"
 SKIP_PIDS=" $$ "
 _cur="$$"
 while [ "$_cur" -gt 1 ] 2>/dev/null; do
-  _ppid=$(awk '{print $4}' "/proc/$_cur/stat" 2>/dev/null || echo 1)
-  [ -z "$_ppid" ] || [ "$_ppid" = "$_cur" ] && break
+  _ppid=$(awk -F')' '{print $NF}' "/proc/$_cur/stat" 2>/dev/null | awk '{print $2}')
+  [ -z "${_ppid:-}" ] || [ "$_ppid" = "$_cur" ] && break
   SKIP_PIDS="${SKIP_PIDS}${_ppid} "
   _cur="$_ppid"
 done
@@ -25,42 +25,42 @@ list_target_pids() {
       *" $pid "*) continue ;;
     esac
     [ -r "/proc/$pid/environ" ] || continue
-    if grep -qz "^ROS_DOMAIN_ID=${TARGET_DOMAIN}$" "/proc/$pid/environ" 2>/dev/null; then
+    if grep -qzxF "ROS_DOMAIN_ID=${TARGET_DOMAIN}" "/proc/$pid/environ" 2>/dev/null; then
       echo "$pid"
     fi
   done
 }
 
-PIDS=$(list_target_pids)
-if [ -z "$PIDS" ]; then
+mapfile -t PIDS < <(list_target_pids)
+if [ "${#PIDS[@]}" -eq 0 ]; then
   echo "==> domain $TARGET_DOMAIN に残存プロセスはありません"
   exit 0
 fi
 
 echo "==> ROS 関連プロセスを SIGINT で graceful 終了..."
-kill -INT $PIDS 2>/dev/null || true
+kill -INT "${PIDS[@]}" 2>/dev/null || true
 
 # Poll every 50ms up to 1.5s instead of unconditional sleep 3.
 for _ in $(seq 1 30); do
-  PIDS=$(list_target_pids)
-  [ -z "$PIDS" ] && break
+  mapfile -t PIDS < <(list_target_pids)
+  [ "${#PIDS[@]}" -eq 0 ] && break
   sleep 0.05
 done
 
-if [ -n "$PIDS" ]; then
+if [ "${#PIDS[@]}" -gt 0 ]; then
   echo "==> 残存プロセスを SIGKILL で強制終了..."
-  kill -KILL $PIDS 2>/dev/null || true
+  kill -KILL "${PIDS[@]}" 2>/dev/null || true
   for _ in $(seq 1 10); do
-    PIDS=$(list_target_pids)
-    [ -z "$PIDS" ] && break
+    mapfile -t PIDS < <(list_target_pids)
+    [ "${#PIDS[@]}" -eq 0 ] && break
     sleep 0.05
   done
 fi
 
-if [ -z "$PIDS" ]; then
+if [ "${#PIDS[@]}" -eq 0 ]; then
   echo "==> domain $TARGET_DOMAIN の ROS 関連プロセスを全て停止しました"
 else
-  left=$(echo "$PIDS" | wc -w)
+  left="${#PIDS[@]}"
   echo "==> 警告: domain $TARGET_DOMAIN に $left プロセスが残っています"
-  ps -o pid=,args= -p $(echo "$PIDS" | tr ' ' ',') 2>/dev/null || true
+  (IFS=,; ps -o pid=,args= -p "${PIDS[*]}" 2>/dev/null) || true
 fi

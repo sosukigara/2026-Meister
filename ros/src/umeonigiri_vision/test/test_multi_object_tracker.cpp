@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <limits>
+
 #include "umeonigiri_vision/multi_object_tracker.hpp"
 
 namespace umeonigiri_vision
@@ -55,6 +58,23 @@ TEST(MultiObjectTrackerTest, DropsTrackAfterMaxMissedFrames)
   EXPECT_EQ(tracker.Update({}).size(), 1U);  // missed=1
   EXPECT_EQ(tracker.Update({}).size(), 1U);  // missed=2
   EXPECT_TRUE(tracker.Update({}).empty());   // missed=3 -> dropped
+}
+
+TEST(MultiObjectTrackerTest, IgnoresNaNAndDegenerateBoxes)
+{
+  TrackerConfig cfg{};
+  cfg.min_hits = 1;
+  MultiObjectTracker tracker(cfg);
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  auto out = tracker.Update({
+    {nan, 10.0F, 50.0F, 50.0F, 0.9F, 0},
+    {10.0F, 10.0F, 50.0F, 50.0F, nan, 1},
+    {50.0F, 10.0F, 10.0F, 50.0F, 0.9F, 2},
+    {10.0F, 10.0F, 50.0F, 50.0F, 0.9F, 3},
+  });
+  ASSERT_EQ(out.size(), 1U);
+  EXPECT_EQ(out[0].class_id, 3);
+  EXPECT_TRUE(std::isfinite(out[0].score));
 }
 
 }  // namespace

@@ -24,10 +24,13 @@ class ScopedMutex {
 
 }  // namespace
 
-SlBoard::SlBoard(int i2c_bus, int sda_pin, int scl_pin)
+std::atomic<float> SlBoard::shared_vin_volts_{12.0f};
+
+SlBoard::SlBoard(int i2c_bus, int sda_pin, int scl_pin, bool poll_vin)
     : i2c_(i2c_bus),
       sda_pin_(sda_pin),
       scl_pin_(scl_pin),
+      poll_vin_(poll_vin),
       invert_wheel_(sl_cfg::kInvertWheelEncoderDefault),
       vel_filter_(sl_cfg::kAs5600Alpha, sl_cfg::kAs5600Beta) {}
 
@@ -37,7 +40,7 @@ void SlBoard::begin() {
   }
   i2c_.begin(sda_pin_, scl_pin_, sl_cfg::kI2cClockHz);
   i2c_.setTimeOut(5);  // Keep I2C NACK/bus-glitch stalls short
-  updateVin();
+  if (poll_vin_) updateVin();
 
   const bool fast_ok = setAs5600FastMode();
   as5600_ok_.store(fast_ok, std::memory_order_relaxed);
@@ -64,7 +67,7 @@ void SlBoard::bgTaskEntry(void* arg) {
   const TickType_t period_ticks = pdMS_TO_TICKS(self->bg_period_ms_ > 0 ? self->bg_period_ms_ : 10);
   for (;;) {
     self->updateWheelEncoder(millis());
-    self->updateVin();
+    if (self->poll_vin_) self->updateVin();
     vTaskDelayUntil(&last_wake, period_ticks > 0 ? period_ticks : 1);
   }
 }
@@ -192,6 +195,7 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
 
 void SlBoard::resetOdometry() {
   ScopedMutex lock(i2c_mutex_);
+  if (!lock.locked()) return;
   zero_offset_rad_ = raw_total_rad_;
   wheel_angle_rad_.store(0.0f, std::memory_order_relaxed);
   vel_filter_.reset(0.0f, 0.0f);
@@ -201,6 +205,7 @@ void SlBoard::resetOdometry() {
 
 void SlBoard::setInvertWheelEncoder(bool inv) {
   ScopedMutex lock(i2c_mutex_);
+  if (!lock.locked()) return;
   if (invert_wheel_.load(std::memory_order_relaxed) == inv) return;
   invert_wheel_.store(inv, std::memory_order_relaxed);
   const float new_angle = -wheel_angle_rad_.load(std::memory_order_relaxed);
@@ -215,7 +220,8 @@ float SlBoard::readVinDirect() const {
 }
 
 void SlBoard::updateVin() {
-  vin_volts_.store(readVinDirect(), std::memory_order_relaxed);
+  if (!poll_vin_) return;
+  shared_vin_volts_.store(readVinDirect(), std::memory_order_relaxed);
 }
 
 bool SlBoard::undervoltageStart() const { return vinVolts() < sl_cfg::kUndervoltageStartVolts; }

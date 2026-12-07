@@ -9,7 +9,7 @@ namespace hal {
 
 class ConsoleServoChannel : public IServoChannel {
  public:
-  ConsoleServoChannel(uint8_t pin, int16_t rangeMinTenths, int16_t rangeMaxTenths);
+  ConsoleServoChannel(int8_t pin, int16_t rangeMinTenths, int16_t rangeMaxTenths);
 
   bool begin() override;
   bool setAngleTenths(int16_t tenths) override;

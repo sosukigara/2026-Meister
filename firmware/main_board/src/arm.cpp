@@ -1,8 +1,8 @@
 #ifdef ARDUINO
 
-#include <Arduino.h>
-
 #include "arm.h"
+
+#include <Arduino.h>
 
 #include "meister_config.h"
 
@@ -22,19 +22,58 @@ void Gripper::setCommand(proto::GripperCommand cmd) {
   }
 }
 
+#if defined(MSTE_SERVO_DRIVER_DEBUG)
 Arm::Arm()
-    : armServos_{ArmServoImpl(config::kArmPins[0], proto::kMinArmAngle, proto::kMaxArmAngle),
-                 ArmServoImpl(config::kArmPins[1], proto::kMinArmAngle, proto::kMaxArmAngle),
-                 ArmServoImpl(config::kArmPins[2], proto::kMinArmAngle, proto::kMaxArmAngle),
-                 ArmServoImpl(config::kArmPins[3], proto::kMinArmAngle, proto::kMaxArmAngle)},
-      gripperServoChannel_(config::kGripperPin, proto::kMinArmAngle, proto::kMaxArmAngle),
+    : armServos_{ArmServoImpl(config::kArmPinsActive[0], proto::kMinArmAngle, proto::kMaxArmAngle),
+                 ArmServoImpl(config::kArmPinsActive[1], proto::kMinArmAngle, proto::kMaxArmAngle),
+                 ArmServoImpl(config::kArmPinsActive[2], proto::kMinArmAngle, proto::kMaxArmAngle),
+                 ArmServoImpl(config::kArmPinsActive[3], proto::kMinArmAngle, proto::kMaxArmAngle)},
+      gripperServoChannel_(config::kGripperPinActive, Gripper::kCloseTenths, Gripper::kOpenTenths),
       gripper_(gripperServoChannel_) {}
+#else
+Arm::Arm()
+    : armServos_{ArmServoImpl(config::kArmPinsActive[0], proto::kMinArmAngle, proto::kMaxArmAngle,
+                              static_cast<uint16_t>(config::kServoMinPulseUs),
+                              static_cast<uint16_t>(config::kServoMaxPulseUs),
+                              config::kServoFreqHz,
+                              static_cast<uint8_t>(config::kServoResolution)),
+                 ArmServoImpl(config::kArmPinsActive[1], proto::kMinArmAngle, proto::kMaxArmAngle,
+                              static_cast<uint16_t>(config::kServoMinPulseUs),
+                              static_cast<uint16_t>(config::kServoMaxPulseUs),
+                              config::kServoFreqHz,
+                              static_cast<uint8_t>(config::kServoResolution)),
+                 ArmServoImpl(config::kArmPinsActive[2], proto::kMinArmAngle, proto::kMaxArmAngle,
+                              static_cast<uint16_t>(config::kServoMinPulseUs),
+                              static_cast<uint16_t>(config::kServoMaxPulseUs),
+                              config::kServoFreqHz,
+                              static_cast<uint8_t>(config::kServoResolution)),
+                 ArmServoImpl(config::kArmPinsActive[3], proto::kMinArmAngle, proto::kMaxArmAngle,
+                              static_cast<uint16_t>(config::kServoMinPulseUs),
+                              static_cast<uint16_t>(config::kServoMaxPulseUs),
+                              config::kServoFreqHz,
+                              static_cast<uint8_t>(config::kServoResolution))},
+      gripperServoChannel_(config::kGripperPinActive, Gripper::kCloseTenths, Gripper::kOpenTenths,
+                           static_cast<uint16_t>(config::kServoMinPulseUs),
+                           static_cast<uint16_t>(config::kServoMaxPulseUs),
+                           config::kServoFreqHz,
+                           static_cast<uint8_t>(config::kServoResolution)),
+      gripper_(gripperServoChannel_) {}
+#endif
 
-void Arm::begin() {
+bool Arm::begin() {
+  bool ok = true;
   for (auto& s : armServos_) {
-    s.begin();
+    if (!s.begin()) {
+      ok = false;
+    }
   }
-  gripperServoChannel_.begin();
+  if (!gripperServoChannel_.begin()) {
+    ok = false;
+  } else {
+    // Move to closed position rather than leaving at midpoint.
+    gripper_.setCommand(proto::kGripperClose);
+  }
+  return ok;
 }
 
 void Arm::setAngles(const int16_t (&angles)[proto::kNumArmServos]) {

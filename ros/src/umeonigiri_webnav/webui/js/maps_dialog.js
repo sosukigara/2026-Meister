@@ -12,7 +12,7 @@ export function createMapsDialog({
   statusEl,
   onNotice,
 }) {
-  let loading = false;
+  let loadSeq = 0;
 
   function setStatus(text, tone = '') {
     statusEl.textContent = text;
@@ -72,21 +72,23 @@ export function createMapsDialog({
   }
 
   async function refresh() {
-    if (loading) return;
-    loading = true;
+    const seq = ++loadSeq;
     refreshEl.disabled = true;
     setStatus('読み込み中…');
     try {
       const payload = await getJson('/api/maps');
+      if (seq !== loadSeq) return;
       const maps = Array.isArray(payload?.maps) ? payload.maps : [];
       render(maps);
       setStatus(`${maps.length} 件の保存済み地図`, 'ok');
     } catch (error) {
+      if (seq !== loadSeq) return;
       render([]);
       setStatus(`取得できません: ${error.message}`, 'error');
     } finally {
-      loading = false;
-      refreshEl.disabled = false;
+      if (seq === loadSeq) {
+        refreshEl.disabled = false;
+      }
     }
   }
 

@@ -1,75 +1,41 @@
 #ifdef ARDUINO
 
-#include <Arduino.h>
-
 #include "command_dispatch.h"
+
+#include <Arduino.h>
 
 #include "meister_config.h"
 
 namespace meister {
 
-void CommandDispatch::begin() {
-  chassis_.begin();
-  arm_.begin();
+bool CommandDispatch::begin() {
+  const bool chassisOk = chassis_.begin();
+  const bool armOk = arm_.begin();
+  servoInitOk_ = chassisOk && armOk;
+  decoder_.reset();
+  hasValidCommand_ = false;
+  timedOut_ = false;
+  return servoInitOk_;
 }
 
-void CommandDispatch::feedRxByte(uint8_t byte) {
-  using namespace proto;
-  switch (rxState_) {
-    case RxState::kWaitHeader:
-      if (byte == kHeaderByte) {
-        rxBuf_[0] = byte;
-        rxState_ = RxState::kWaitType;
-      }
-      break;
-
-    case RxState::kWaitType: {
-      const TypeId type = static_cast<TypeId>(byte);
-      if (PayloadSize(type) == 0) {
-        if (byte == kHeaderByte) {
-          rxBuf_[0] = byte;
-          rxState_ = RxState::kWaitType;
-        } else {
-          rxState_ = RxState::kWaitHeader;
-        }
-        return;
-      }
-      rxBuf_[1] = byte;
-      rxPayloadLeft_ = PayloadSize(type);
-      rxIndex_ = 2;
-      rxState_ = (rxPayloadLeft_ > 0) ? RxState::kPayload : RxState::kChecksum;
-      break;
-    }
-
-    case RxState::kPayload:
-      if (rxIndex_ < proto::kMaxFrameSize) {
-        rxBuf_[rxIndex_++] = byte;
-      }
-      if (--rxPayloadLeft_ == 0) {
-        rxState_ = RxState::kChecksum;
-      }
-      break;
-
-    case RxState::kChecksum:
-      if (rxIndex_ < proto::kMaxFrameSize) {
-        rxBuf_[rxIndex_++] = byte;
-      }
-      onFrameComplete(rxBuf_, rxIndex_);
-      rxState_ = RxState::kWaitHeader;
-      break;
+void CommandDispatch::feedRxByte(uint8_t byte, uint32_t nowMs) {
+  const uint32_t prevErrors = decoder_.errorCount();
+  proto::Frame frame;
+  const bool decoded = decoder_.feedByte(byte, &frame);
+  if (decoder_.errorCount() != prevErrors) {
+    MSTE_LOG("[rx] invalid frame (count=%lu)\n",
+             static_cast<unsigned long>(decoder_.errorCount()));
+  }
+  if (decoded) {
+    dispatchFrame(frame, nowMs);
   }
 }
 
-void CommandDispatch::onFrameComplete(const uint8_t* data, size_t len) {
+void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
   using namespace proto;
-  Frame frame;
-  const ParseResult result = ParseFrame(data, len, &frame);
-  if (result != ParseResult::kOk) {
-    ++rxErrorCount_;
-    MSTE_LOG("[rx] invalid frame: %s (count=%lu)\n", ParseResultName(result),
-             static_cast<unsigned long>(rxErrorCount_));
-    return;
-  }
+  hasValidCommand_ = true;
+  timedOut_ = false;
+  lastCommandMs_ = nowMs;
 
   switch (frame.type) {
     case kCmdSteeringAngle: {
@@ -100,8 +66,28 @@ void CommandDispatch::onFrameComplete(const uint8_t* data, size_t len) {
   }
 }
 
-uint8_t CommandDispatch::rxErrorFlags() const {
-  return rxErrorCount_ > 0 ? proto::kFbErrorProtocol : proto::kFbStateNormal;
+void CommandDispatch::tick(uint32_t nowMs) {
+  if (!hasValidCommand_ || timedOut_) {
+    return;
+  }
+  if (nowMs - lastCommandMs_ >= config::kCommandTimeoutMs) {
+    timedOut_ = true;
+    chassis_.neutral();
+    arm_.setGripperCommand(proto::kGripperStop);
+    MSTE_LOG("[failsafe] command timeout (%lu ms); steering neutral\n",
+             static_cast<unsigned long>(config::kCommandTimeoutMs));
+  }
+}
+
+uint8_t CommandDispatch::errorFlags() const {
+  uint8_t flags = proto::kFbStateNormal;
+  if (decoder_.errorCount() > 0) {
+    flags |= proto::kFbErrorProtocol;
+  }
+  if (!servoInitOk_) {
+    flags |= proto::kFbErrorServo;
+  }
+  return flags;
 }
 
 }  // namespace meister

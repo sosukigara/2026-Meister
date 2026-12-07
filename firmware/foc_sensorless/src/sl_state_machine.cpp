@@ -32,7 +32,12 @@ float slewAsymmetric(float current, float target, float accel_rate, float decel_
 }  // namespace
 
 float clampValue(float v, float lo, float hi) {
-  if (!std::isfinite(v)) return lo;
+  if (lo > hi) return lo;
+  if (!std::isfinite(v)) {
+    if (0.0f < lo) return lo;
+    if (0.0f > hi) return hi;
+    return 0.0f;
+  }
   if (v < lo) return lo;
   if (v > hi) return hi;
   return v;
@@ -59,13 +64,17 @@ float computeEffectiveCurrentLimit(float requested_limit_a, float v_dq_mag_v, fl
 
   // VIN sag foldback: derate linearly below kVinFoldbackStartV before hitting 9.0 V UVLO.
   float vin_scale = 1.0f;
-  if (vin_v < sl_cfg::kVinFoldbackStartV) {
+  if (!std::isfinite(vin_v)) {
+    vin_scale = sl_cfg::kVinFoldbackMinScale;
+  } else if (vin_v < sl_cfg::kVinFoldbackStartV) {
     const float span = sl_cfg::kVinFoldbackStartV - sl_cfg::kVinFoldbackFullV;
     const float frac = clampValue((vin_v - sl_cfg::kVinFoldbackFullV) / span, 0.0f, 1.0f);
     vin_scale = sl_cfg::kVinFoldbackMinScale + (1.0f - sl_cfg::kVinFoldbackMinScale) * frac;
   }
   limited *= vin_scale;
-  return clampValue(limited, sl_cfg::kCurrentLimitMinA * 0.5f, req);
+  const float floor_a =
+      (req < sl_cfg::kCurrentLimitMinA * 0.5f) ? req : (sl_cfg::kCurrentLimitMinA * 0.5f);
+  return clampValue(limited, floor_a, req);
 }
 
 float computeHandoffCurrentFf(float openloop_current_a, float phase_err_rad, float cmd_motor_rad_s,
@@ -117,6 +126,8 @@ void DriveStateMachine::reset() {
   stall_active_ = false;
   stall_since_ms_ = 0;
   resync_count_ = 0;
+  clean_run_active_ = false;
+  clean_run_since_ms_ = 0;
   last_cmd_sign_ = 0;
   reversal_until_ms_ = 0;
   openloop_total_enter_ms_ = 0;
@@ -148,6 +159,7 @@ void DriveStateMachine::enterState(DriveState next, uint32_t now_ms, StateOutput
     fallback_low_active_ = false;
     outer_integrator_ = 0.0f;
     stall_active_ = false;
+    clean_run_active_ = false;
   }
   if (next == DriveState::OPENLOOP_RAMP) {
     obs_stable_ = false;
@@ -288,7 +300,19 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
       }
       ramp_vel_rad_s_ = 0.0f;
       outer_integrator_ = 0.0f;
+      clean_run_active_ = false;
       out.resync_triggered = true;
+    } else if (resync_count_ > 0 && !stall_active_) {
+      if (!clean_run_active_) {
+        clean_run_active_ = true;
+        clean_run_since_ms_ = in.now_ms;
+      } else if (static_cast<uint32_t>(in.now_ms - clean_run_since_ms_) >=
+                 sl_cfg::kResyncClearCleanMs) {
+        resync_count_ = 0;
+        clean_run_active_ = false;
+      }
+    } else {
+      clean_run_active_ = false;
     }
     // Plan B synchronous I/f: hold exact commanded frequency so all 6 wheels stay speed-locked;
     // rely on dynamic I/f current boost rather than outer PI speed-up (which risks synchronous pull-out).
@@ -356,6 +380,18 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
       }
       // Low-speed I/f steady mode: boost current via AS5600 lag, but do not push synchronous frequency up
       // with outer PI trim (increasing I/f frequency under load accelerates synchronous pull-out).
+      if (resync_count_ > 0 && !stall_active_) {
+        if (!clean_run_active_) {
+          clean_run_active_ = true;
+          clean_run_since_ms_ = in.now_ms;
+        } else if (static_cast<uint32_t>(in.now_ms - clean_run_since_ms_) >=
+                   sl_cfg::kResyncClearCleanMs) {
+          resync_count_ = 0;
+          clean_run_active_ = false;
+        }
+      } else {
+        clean_run_active_ = false;
+      }
       outer_integrator_ = 0.0f;
       trim = 0.0f;
       const float low_goal = clampValue(cmd, -sl_cfg::kHandoffMotorRadS, sl_cfg::kHandoffMotorRadS);
@@ -502,6 +538,19 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
                                         sl_cfg::kOpenLoopCurrentMaxA);
     out.resync_count = resync_count_;
     return out;
+  }
+
+  if (resync_count_ > 0 && !stall_active_ && !fallback_low_active_) {
+    if (!clean_run_active_) {
+      clean_run_active_ = true;
+      clean_run_since_ms_ = in.now_ms;
+    } else if (static_cast<uint32_t>(in.now_ms - clean_run_since_ms_) >=
+               sl_cfg::kResyncClearCleanMs) {
+      resync_count_ = 0;
+      clean_run_active_ = false;
+    }
+  } else {
+    clean_run_active_ = false;
   }
 
   const float trim = computeOuterTrim(in, dt_s);

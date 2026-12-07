@@ -33,11 +33,16 @@ int ChannelsOf(const std::string& encoding) {
 
 bool ValidateImageMsg(const sensor_msgs::msg::Image& msg) {
   const int channels = ChannelsOf(msg.encoding);
-  if (channels == 0 || msg.width == 0 || msg.height == 0) {
+  if (channels == 0 || msg.width == 0 || msg.height == 0 ||
+      msg.width > 16384U || msg.height > 16384U) {
     return false;
   }
-  if (msg.step < static_cast<std::uint32_t>(msg.width) * channels ||
-      msg.data.size() < static_cast<std::size_t>(msg.step) * msg.height) {
+  const std::uint64_t min_step =
+      static_cast<std::uint64_t>(msg.width) * static_cast<std::uint64_t>(channels);
+  const std::uint64_t min_bytes =
+      static_cast<std::uint64_t>(msg.step) * static_cast<std::uint64_t>(msg.height);
+  if (static_cast<std::uint64_t>(msg.step) < min_step ||
+      static_cast<std::uint64_t>(msg.data.size()) < min_bytes) {
     return false;
   }
   return true;
@@ -119,11 +124,17 @@ void VisionCache::SetDetections(const vision_msgs::msg::Detection2DArray& msg) {
   for (const vision_msgs::msg::Detection2D& detection : msg.detections) {
     VisionDetection entry;
     entry.label = detection.id.empty() ? "unknown" : detection.id;
-    entry.score = detection.results.empty() ? 0.0 : detection.results.front().hypothesis.score;
-    entry.x = detection.bbox.center.position.x;
-    entry.y = detection.bbox.center.position.y;
-    entry.width = detection.bbox.size_x;
-    entry.height = detection.bbox.size_y;
+    const double raw_score =
+        detection.results.empty() ? 0.0 : detection.results.front().hypothesis.score;
+    entry.score = std::isfinite(raw_score) ? raw_score : 0.0;
+    entry.x = std::isfinite(detection.bbox.center.position.x)
+                  ? detection.bbox.center.position.x
+                  : 0.0;
+    entry.y = std::isfinite(detection.bbox.center.position.y)
+                  ? detection.bbox.center.position.y
+                  : 0.0;
+    entry.width = std::isfinite(detection.bbox.size_x) ? detection.bbox.size_x : 0.0;
+    entry.height = std::isfinite(detection.bbox.size_y) ? detection.bbox.size_y : 0.0;
     parsed.push_back(std::move(entry));
   }
   const std::size_t raw_count = parsed.size();
@@ -183,7 +194,9 @@ nlohmann::json VisionCache::Status() const {
 }
 
 std::optional<VisionFrame> VisionCache::Latest(long after_seq, double timeout_s) {
-  const auto ready = [this, after_seq] { return has_frame_ && seq_ > after_seq; };
+  const auto ready = [this, after_seq] {
+    return shutting_down_ || (has_frame_ && seq_ > after_seq);
+  };
   sensor_msgs::msg::Image::ConstSharedPtr msg_to_encode;
   long target_seq = 0;
 
@@ -192,7 +205,7 @@ std::optional<VisionFrame> VisionCache::Latest(long after_seq, double timeout_s)
     if (!ready() && timeout_s > 0.0) {
       frame_cv_.wait_for(lock, std::chrono::duration<double>(timeout_s), ready);
     }
-    if (!ready()) {
+    if (shutting_down_ || !(has_frame_ && seq_ > after_seq)) {
       return std::nullopt;
     }
     if (jpeg_seq_ == seq_) {
@@ -222,6 +235,17 @@ std::optional<VisionFrame> VisionCache::Latest(long after_seq, double timeout_s)
     jpeg_seq_ = target_seq;
   }
   return VisionFrame{target_seq, std::move(jpeg)};
+}
+
+void VisionCache::NotifyAll() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  frame_cv_.notify_all();
+}
+
+void VisionCache::Shutdown() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  shutting_down_ = true;
+  frame_cv_.notify_all();
 }
 
 }  // namespace umeonigiri_webnav

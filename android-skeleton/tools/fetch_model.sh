@@ -8,9 +8,13 @@ ASSETS="$HERE/../app/src/main/assets"
 URL="https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task"
 
 mkdir -p "$ASSETS"
-if [ -f "$ASSETS/hand_landmarker.task" ]; then
+if [ -s "$ASSETS/hand_landmarker.task" ]; then
     echo "already present: $ASSETS/hand_landmarker.task"
     exit 0
 fi
-curl -L --fail -o "$ASSETS/hand_landmarker.task" "$URL"
+TMP_FILE="$ASSETS/hand_landmarker.task.tmp"
+trap 'rm -f "$TMP_FILE"' EXIT
+curl -L --fail -o "$TMP_FILE" "$URL"
+mv "$TMP_FILE" "$ASSETS/hand_landmarker.task"
+trap - EXIT
 ls -lh "$ASSETS/hand_landmarker.task"

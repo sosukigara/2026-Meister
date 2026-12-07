@@ -213,6 +213,14 @@ TEST(CommandParserTest, ParsesWaitAndGotoWaypointAndDiagonal) {
   EXPECT_NEAR(steps[0].value, -M_PI / 4.0, 1e-6);
   EXPECT_EQ(steps[1].kind, MotionStep::Kind::kLinear);
   EXPECT_DOUBLE_EQ(steps[1].value, -0.5);
+
+  const json dup_dist = {
+      {"intent", "move"},
+      {"command", {{"action", "move"}, {"direction", "diag_back_left"}, {"angular_z_deg", -45.0}, {"linear_x_m", -0.5}, {"distance_m", 0.5}}},
+  };
+  EXPECT_EQ(ParseCommandPayload(dup_dist, &steps, &is_stop), "");
+  ASSERT_EQ(steps.size(), 2u);
+  EXPECT_DOUBLE_EQ(steps[1].value, -0.5);
 }
 
 TEST(CommandParserTest, ClampsSafetyLimitsAndRejectsUnknown) {
@@ -232,6 +240,10 @@ TEST(CommandParserTest, ClampsSafetyLimitsAndRejectsUnknown) {
 
 TEST(CommandParserTest, SpeedAndAngleHelpersRespectLimits) {
   EXPECT_NEAR(NormalizeAngleRad(3.5 * M_PI), -0.5 * M_PI, 1e-9);
+  const double huge_norm = NormalizeAngleRad(1e308);
+  EXPECT_TRUE(std::isfinite(huge_norm));
+  EXPECT_GE(huge_norm, -M_PI);
+  EXPECT_LE(huge_norm, M_PI);
   EXPECT_GT(ComputeLinearSpeed(1.0, "normal", false), 0.0);
   EXPECT_LT(ComputeLinearSpeed(1.0, "normal", true), 0.0);
   EXPECT_LT(ComputeLinearSpeed(1.0, "slow", false), ComputeLinearSpeed(1.0, "fast", false));

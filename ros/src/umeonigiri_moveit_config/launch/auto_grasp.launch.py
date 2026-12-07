@@ -489,6 +489,7 @@ def launch_setup(context, *args, **kwargs):
                     os.path.join(config_dir, 'ros2_controllers.yaml'),
                     {'use_sim_time': False},
                 ],
+                remappings=[('/controller_manager/robot_description', '/robot_description')],
                 output='screen',
             )
         )

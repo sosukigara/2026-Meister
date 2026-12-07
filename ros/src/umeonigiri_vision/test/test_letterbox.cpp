@@ -59,6 +59,13 @@ TEST(Letterbox, RejectsDegenerateAspectRatio) {
                std::invalid_argument);
 }
 
+TEST(Letterbox, RejectsNonCv8uc3Input) {
+  EXPECT_THROW(Letterbox(cv::Mat(16, 16, CV_8UC1, cv::Scalar::all(0)), 64),
+               std::invalid_argument);
+  EXPECT_THROW(Letterbox(cv::Mat(64, 64, CV_16UC3, cv::Scalar::all(0)), 64),
+               std::invalid_argument);
+}
+
 TEST(Letterbox, KeepsExtremeButUsableAspectRatio) {
   const LetterboxResult wide = Letterbox(Solid(4, 1280, cv::Scalar::all(0)), 640);
   EXPECT_EQ(wide.padded.rows, 640);

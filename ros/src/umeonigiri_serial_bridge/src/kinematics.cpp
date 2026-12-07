@@ -28,11 +28,14 @@ struct WheelGeom {
 }  // namespace
 
 ActuatorCommand TwistToActuators(double vx, double wz, const TwistKinematics& kin) {
-  if (kin.max_linear_vel_mps <= 0.0) {
+  if (!std::isfinite(kin.max_linear_vel_mps) || kin.max_linear_vel_mps <= 0.0) {
     throw std::invalid_argument("max_linear_vel must be positive");
   }
-  if (kin.max_steering_deg <= 0.0) {
+  if (!std::isfinite(kin.max_steering_deg) || kin.max_steering_deg <= 0.0) {
     throw std::invalid_argument("max_steering_deg must be positive");
+  }
+  if (!std::isfinite(vx) || !std::isfinite(wz)) {
+    return ActuatorCommand{};
   }
 
   const int max_steer_tenths = RoundHalfToEven(kin.max_steering_deg * 10.0);
@@ -66,11 +69,14 @@ ActuatorCommand TwistToActuators(double vx, double wz, const TwistKinematics& ki
 }
 
 SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinematics& kin) {
-  if (kin.max_linear_vel_mps <= 0.0) {
+  if (!std::isfinite(kin.max_linear_vel_mps) || kin.max_linear_vel_mps <= 0.0) {
     throw std::invalid_argument("max_linear_vel must be positive");
   }
-  if (kin.max_steering_deg <= 0.0) {
+  if (!std::isfinite(kin.max_steering_deg) || kin.max_steering_deg <= 0.0) {
     throw std::invalid_argument("max_steering_deg must be positive");
+  }
+  if (!std::isfinite(vx) || !std::isfinite(wz)) {
+    return SixWheelCommand{};
   }
 
   SixWheelCommand out{};

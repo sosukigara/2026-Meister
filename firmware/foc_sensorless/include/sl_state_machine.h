@@ -93,6 +93,8 @@ class DriveStateMachine {
   bool stall_active_ = false;
   uint32_t stall_since_ms_ = 0;
   uint8_t resync_count_ = 0;
+  bool clean_run_active_ = false;
+  uint32_t clean_run_since_ms_ = 0;
   int8_t last_cmd_sign_ = 0;
   uint32_t reversal_until_ms_ = 0;
   uint32_t openloop_total_enter_ms_ = 0;

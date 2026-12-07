@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -57,6 +58,13 @@ TEST(ProbeLayout, RejectsMissingChannelThree) {
 TEST(ProbeLayout, RejectsMonoInput) {
   int side = 0;
   EXPECT_THROW(ProbeLayout({1, 1, 224, 224}, &side), std::runtime_error);
+}
+
+TEST(ProbeLayout, RejectsNonSquareAndBatchNotOne) {
+  int side = 0;
+  EXPECT_THROW(ProbeLayout({1, 3, 192, 256}, &side), std::runtime_error);
+  EXPECT_THROW(ProbeLayout({2, 3, 224, 224}, &side), std::runtime_error);
+  EXPECT_THROW(ProbeLayout({1, 3, 224, 224}, nullptr), std::invalid_argument);
 }
 
 TEST(DecodeHandLandmarks, RejectsWrongElementCount) {
@@ -134,6 +142,25 @@ TEST(DecodeHandLandmarks, HonorsNumLandmarksParameter) {
 TEST(DecodeHandLandmarks, RejectsNonPositiveRatio) {
   EXPECT_THROW(DecodeHandLandmarks(MakeOutput(), kK, 224, 0.0, 0, 0, 640, 480,
                                    0.2f),
+               std::invalid_argument);
+  EXPECT_THROW(DecodeHandLandmarks(MakeOutput(), kK, 224,
+                                   std::numeric_limits<double>::infinity(),
+                                   0, 0, 640, 480, 0.2f),
+               std::invalid_argument);
+}
+
+TEST(DecodeHandLandmarks, RejectsNaNScoreAndCoordsAndInvalidDims) {
+  auto nan_score = MakeOutput();
+  nan_score[2] = std::numeric_limits<float>::quiet_NaN();
+  EXPECT_FALSE(Decode(nan_score).has_value());
+
+  auto nan_coord = MakeOutput();
+  nan_coord[0] = std::numeric_limits<float>::quiet_NaN();
+  EXPECT_FALSE(Decode(nan_coord).has_value());
+
+  EXPECT_THROW(DecodeHandLandmarks(MakeOutput(), kK, 224, 1.0, 0, 0, 0, 480, 0.2f),
+               std::invalid_argument);
+  EXPECT_THROW(DecodeHandLandmarks({}, 0, 224, 1.0, 0, 0, 640, 480, 0.2f),
                std::invalid_argument);
 }
 

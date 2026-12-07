@@ -34,6 +34,16 @@ bool FocDrive::checkMagnetBeforeAlign() {
 }
 
 bool FocDrive::alignNow(float volts, const char* ok_tag) {
+  if (!board_.setAs5600FastMode()) {
+    printPrefix();
+    Serial.println(F("ERR AS5600 CONF write failed, alignment refused"));
+    return false;
+  }
+  if (!sensor_ok_) {
+    sensor_ok_ = true;
+    sensor_.init(&board_.i2c());
+    motor_.linkSensor(&sensor_);
+  }
   if (!checkMagnetBeforeAlign()) return false;
   // Clear both fields so initFOC() does not skip alignment.
   motor_.voltage_sensor_align = volts;
@@ -54,11 +64,6 @@ bool FocDrive::alignNow(float volts, const char* ok_tag) {
 
 bool FocDrive::calibrate() {
   if (!motionAllowed()) return false;
-  if (!sensor_ok_) {
-    printPrefix();
-    Serial.println(F("ERR calibrate needs AS5600"));
-    return false;
-  }
   if (!pole_pairs_confirmed_) {
     printPrefix();
     Serial.println(F("ERR set P <pairs> before C (LA8308 value unconfirmed)"));
@@ -83,11 +88,6 @@ bool FocDrive::setAlignVoltage(float volts) {
     return false;
   }
   if (!motionAllowed()) return false;
-  if (!sensor_ok_) {
-    printPrefix();
-    Serial.println(F("ERR alignment needs AS5600"));
-    return false;
-  }
   if (!pole_pairs_confirmed_) {
     printPrefix();
     Serial.println(F("ERR set P <pairs> before Z"));

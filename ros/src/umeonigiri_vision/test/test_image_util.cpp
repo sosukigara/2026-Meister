@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -177,6 +178,45 @@ TEST(DrawDetections, ClampsOutOfRangeBoxes) {
 TEST(DrawDetections, NoDetectionsIsPlainCopy) {
   const cv::Mat src = cv::Mat::zeros(16, 16, CV_8UC3);
   EXPECT_EQ(cv::countNonZero(DrawDetections(src, {}).reshape(1)), 0);
+}
+
+TEST(DrawDetections, HandlesEmptyImageAndNonFiniteBoxes) {
+  std::vector<Detection> dets(1);
+  dets[0].class_name = "nan";
+  dets[0].x1 = std::numeric_limits<float>::quiet_NaN();
+  dets[0].y1 = 0.0f;
+  dets[0].x2 = 10.0f;
+  dets[0].y2 = 10.0f;
+  EXPECT_TRUE(DrawDetections(cv::Mat(), dets).empty());
+  const cv::Mat src = cv::Mat::zeros(16, 16, CV_8UC3);
+  EXPECT_EQ(cv::countNonZero(DrawDetections(src, dets).reshape(1)), 0);
+}
+
+TEST(BgrFromImageMsg, RejectsUint32StepHeightOverflow) {
+  // 0x10001 * 0x10000 wraps around to 0x10000 in uint32_t, but requires > 4 GiB.
+  auto msg = MakeImage("mono8", 0x10001U, 0x10000U, 0x10001U,
+                       std::vector<uint8_t>(0x10001U, 0));
+  EXPECT_THROW(BgrFromImageMsg(msg), ImageConversionError);
+}
+
+TEST(BgrFromImageMsg, RejectsOddWidthYuyv422) {
+  EXPECT_THROW(BgrFromImageMsg(MakeImage("yuv422_yuy2", 3, 1, 6,
+                                         {128, 0, 128, 0, 128, 0})),
+               ImageConversionError);
+}
+
+TEST(BgrFromImageMsg, DecodesBigEndianDepth) {
+  auto msg16 = MakeImage("16UC1", 1, 1, 2, {0x01, 0x02});
+  msg16.is_bigendian = 1;
+  const cv::Mat u16 = BgrFromImageMsg(msg16);
+  ASSERT_EQ(u16.type(), CV_16UC1);
+  EXPECT_EQ(u16.at<uint16_t>(0, 0), 0x0102);
+
+  auto msg32 = MakeImage("32FC1", 1, 1, 4, {0x3f, 0x80, 0x00, 0x00});
+  msg32.is_bigendian = 1;
+  const cv::Mat f32 = BgrFromImageMsg(msg32);
+  ASSERT_EQ(f32.type(), CV_32FC1);
+  EXPECT_FLOAT_EQ(f32.at<float>(0, 0), 1.0f);
 }
 
 }  // namespace

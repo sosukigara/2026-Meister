@@ -22,16 +22,16 @@ class SlDrive {
           int channel_id = FOC_ACTIVE_CHANNEL);
 
   void begin(bool park_inactive_pins = true);
-  void poll();
+  void poll(bool peer_active = false);
 
   // Verification steps:
   bool runStep1CurrentSenseCheck();
   bool runStep2CharacteriseMotor(float voltage_v);
-  bool runStep3NoLoadMotorRps(float motor_rps);
-  bool runStep4WheelRps(float wheel_rps);
+  bool runStep3NoLoadMotorRps(float motor_rps, bool peer_active = false);
+  bool runStep4WheelRps(float wheel_rps, bool peer_active = false);
 
   // ROS 2 umeonigiri_foc_bridge protocol helpers (W / C commands):
-  bool runBridgeMotorRps(float motor_rps);
+  bool runBridgeMotorRps(float motor_rps, bool peer_active = false);
   bool calibrateCurrentSense();
   void printBridgeTelemetryIfDue(uint32_t now_ms);
 
@@ -63,12 +63,14 @@ class SlDrive {
 
   bool enabled() const { return motor_.enabled != 0; }
   bool faulted() const { return sm_.state() == sl_ctrl::DriveState::FAULT; }
+  bool currentSenseAligned() const { return cs_aligned_; }
 
  private:
-  bool ensureCurrentSenseAligned();
+  bool ensureCurrentSenseAligned(bool peer_active = false);
   void applyGains();
   void applyClosedLoopLimits();
   void applyOpenLoopLimits(float motor_rad_s);
+  void setSharedEnableForBenchOp(bool high);
   void recomputeObserverFluxLinkage();
   void resetObserver();
   void clearRuntimeOutputs();
@@ -98,9 +100,11 @@ class SlDrive {
   float user_current_limit_ = sl_cfg::kCurrentLimitDefaultA;
   float user_voltage_limit_ = sl_cfg::kVoltageLimitDefaultV;
   float openloop_current_ = sl_cfg::kOpenLoopCurrentDefaultA;
-  float max_bus_current_a_ = sl_cfg::kMaxBusCurrentDefaultA;
+  float max_bus_current_a_ =
+      FOC_DUAL_CHANNEL ? sl_cfg::kMaxBusCurrentSixWheelA : sl_cfg::kMaxBusCurrentDefaultA;
   float active_current_limit_ = sl_cfg::kOpenLoopCurrentDefaultA;
   float handoff_iq_ff_ = 0.0f;
+  float handoff_phase_err_rad_ = 0.0f;
   float last_bus_current_est_ = 0.0f;
   float last_phase_err_rad_ = 0.0f;
   bool phase_valid_ = false;
@@ -111,7 +115,6 @@ class SlDrive {
   float last_obs_vel_ = 0.0f;
 
   uint32_t last_outer_ms_ = 0;
-  uint32_t last_oc_ms_ = 0;
   uint32_t last_telem_ms_ = 0;
 
   bool oc_active_ = false;

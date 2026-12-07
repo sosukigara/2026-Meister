@@ -41,19 +41,20 @@ export function createModePanel({ badgeEl, switchEl, saveEl, nameEl, onNotice })
   }
 
   async function poll() {
-    if (polling) return;
+    if (polling || switching) return;
     polling = true;
     try {
       const payload = await getJson('/api/mode');
-      render(payload.mode);
+      if (!switching) render(payload.mode);
     } catch {
-      render('unknown');
+      if (!switching) render('unknown');
     } finally {
       polling = false;
     }
   }
 
   switchEl.addEventListener('click', async () => {
+    if (switching || locked) return;
     switching = true;
     syncSwitch();
     const target = mode === 'mapping' ? 'localization' : 'mapping';
@@ -84,6 +85,7 @@ export function createModePanel({ badgeEl, switchEl, saveEl, nameEl, onNotice })
   });
 
   saveEl.addEventListener('click', async () => {
+    if (saveEl.disabled) return;
     const name = nameEl.value.trim();
     if (name && !MAP_NAME.test(name)) {
       nameEl.setAttribute('aria-invalid', 'true');

@@ -20,29 +20,37 @@ fun ImageProxy.toRgbBitmap(): Bitmap {
     val rotation = imageInfo.rotationDegrees
     if (rotation == 0) return raw
     val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-    val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
-    if (rotated !== raw) {
+    return try {
+        val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+        if (rotated !== raw) {
+            raw.recycle()
+        }
+        rotated
+    } catch (t: Throwable) {
         raw.recycle()
+        throw t
     }
-    return rotated
 }
 
 // Pack pixel-by-pixel because rowStride/pixelStride may not be tightly packed.
 private fun ImageProxy.toYuvImage(): YuvImage {
+    require(format == ImageFormat.YUV_420_888 && planes.size >= 3) {
+        "unsupported image format=$format planes=${planes.size}"
+    }
     val yPlane = planes[0]
     val uPlane = planes[1]
     val vPlane = planes[2]
     val ySize = width * height
-    val nv21 = ByteArray(ySize + width * height / 2)
+    val nv21 = ByteArray(ySize + (width / 2) * (height / 2) * 2)
 
-    val yBuffer = yPlane.buffer
+    val yBuffer = yPlane.buffer.duplicate()
     for (row in 0 until height) {
         yBuffer.position(row * yPlane.rowStride)
         yBuffer.get(nv21, row * width, width)
     }
 
-    val uBuffer = uPlane.buffer
-    val vBuffer = vPlane.buffer
+    val uBuffer = uPlane.buffer.duplicate()
+    val vBuffer = vPlane.buffer.duplicate()
     var pos = ySize
     for (row in 0 until height / 2) {
         for (col in 0 until width / 2) {

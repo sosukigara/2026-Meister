@@ -20,6 +20,13 @@ VisionListener::VisionListener() : rclcpp::Node(kNodeName) {
   reconcile_timer_ = create_wall_timer(kReconcilePeriod, [this] { ApplyEnabled(); });
 }
 
+VisionListener::~VisionListener() { Shutdown(); }
+
+void VisionListener::Shutdown() {
+  shutting_down_.store(true, std::memory_order_relaxed);
+  cache_.Shutdown();
+}
+
 void VisionListener::TouchClientActivity() noexcept {
   const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                           Clock::now().time_since_epoch())
@@ -28,10 +35,13 @@ void VisionListener::TouchClientActivity() noexcept {
 }
 
 bool VisionListener::IsClientRecentlyActive() const noexcept {
+  const auto last_ns = last_client_access_ns_.load(std::memory_order_relaxed);
+  if (last_ns <= 0) {
+    return false;
+  }
   const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                           Clock::now().time_since_epoch())
                           .count();
-  const auto last_ns = last_client_access_ns_.load(std::memory_order_relaxed);
   const auto timeout_ns =
       std::chrono::duration_cast<std::chrono::nanoseconds>(kIdleSuspendTimeout).count();
   return (now_ns - last_ns) <= timeout_ns;
@@ -82,6 +92,9 @@ std::optional<VisionFrame> VisionListener::Latest(long after_seq, double timeout
 void VisionListener::SetEnabled(bool enabled) {
   TouchClientActivity();
   enabled_.store(enabled, std::memory_order_relaxed);
+  if (!enabled) {
+    cache_.NotifyAll();
+  }
 }
 
 }  // namespace umeonigiri_webnav

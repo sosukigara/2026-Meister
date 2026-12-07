@@ -74,10 +74,11 @@ class ActiveFluxOrtegaSensor : public Sensor {
     core_.reset(initial_elec_angle_rad, initial_elec_omega_rad_s);
     electrical_angle = core_.electricalAngleRad();
     electrical_angle_prev = electrical_angle;
-    angle_track_ = 0.0f;
+    const int pp = motor_.pole_pairs > 0 ? motor_.pole_pairs : sl_cfg::kDefaultPolePairs;
+    angle_track_ = electrical_angle;
     velocity = core_.omegaMechRadS();
-    angle_prev = 0.0f;
-    vel_angle_prev = 0.0f;
+    angle_prev = angle_track_ / static_cast<float>(pp);
+    vel_angle_prev = angle_prev;
     full_rotations = 0;
     vel_full_rotations = 0;
     const long now_us = _micros();
@@ -104,17 +105,17 @@ class ActiveFluxOrtegaSensor : public Sensor {
     }
     angle_track_ += d_elec;
 
-    const float full_rot_elec = _2PI * static_cast<float>(motor_.pole_pairs);
-    if (fabsf(angle_track_) >= full_rot_elec) {
-      if (angle_track_ > 0.0f) {
-        full_rotations += 1;
-        angle_track_ -= full_rot_elec;
-      } else {
-        full_rotations -= 1;
-        angle_track_ += full_rot_elec;
-      }
+    const int pp = motor_.pole_pairs > 0 ? motor_.pole_pairs : sl_cfg::kDefaultPolePairs;
+    const float full_rot_elec = _2PI * static_cast<float>(pp);
+    while (angle_track_ >= full_rot_elec) {
+      full_rotations += 1;
+      angle_track_ -= full_rot_elec;
     }
-    angle_prev = angle_track_ / static_cast<float>(motor_.pole_pairs);
+    while (angle_track_ < 0.0f) {
+      full_rotations -= 1;
+      angle_track_ += full_rot_elec;
+    }
+    angle_prev = angle_track_ / static_cast<float>(pp);
     electrical_angle_prev = electrical_angle;
     velocity = core_.omegaMechRadS();
   }

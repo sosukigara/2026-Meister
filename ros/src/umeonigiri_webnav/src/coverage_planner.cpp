@@ -30,13 +30,19 @@ std::vector<Waypoint> PlanFloorCoverage(
   const int w = static_cast<int>(grid.info.width);
   const int h = static_cast<int>(grid.info.height);
   const double res = grid.info.resolution;
-  if (w <= 2 || h <= 2 || res <= 1e-6 ||
-      static_cast<int>(grid.data.size()) < w * h) {
+  if (w <= 2 || h <= 2 ||
+      !std::isfinite(res) || res <= 1e-6 ||
+      !std::isfinite(spacing_m) || !std::isfinite(clearance_m) ||
+      !std::isfinite(grid.info.origin.position.x) ||
+      !std::isfinite(grid.info.origin.position.y) ||
+      grid.data.size() < static_cast<std::size_t>(w) * static_cast<std::size_t>(h)) {
     return {};
   }
 
-  const double eff_spacing = std::clamp(spacing_m, 0.20, 2.0);
-  const double eff_clearance = std::clamp(clearance_m, 0.10, 1.5);
+  const double eff_spacing =
+      std::clamp(spacing_m, kMinCoverageSpacingM, kMaxCoverageSpacingM);
+  const double eff_clearance =
+      std::clamp(clearance_m, kMinCoverageClearanceM, kMaxCoverageClearanceM);
   const double min_dist_px = eff_clearance / res;
   const double min_dist_sq = min_dist_px * min_dist_px;
   const int rad = static_cast<int>(std::ceil(min_dist_px - 1e-6));

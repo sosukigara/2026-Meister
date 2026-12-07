@@ -38,7 +38,7 @@ void RegisterRosbagRoutes(httplib::Server& server, RosbagSink* rosbag_sink) {
                 std::string label;
                 if (!req.body.empty()) {
                   const json body = json::parse(req.body, nullptr, false);
-                  if (body.is_discarded()) {
+                  if (body.is_discarded() || !body.is_object()) {
                     SendJson(res, json{{"error", "invalid json"}}, 400);
                     return;
                   }

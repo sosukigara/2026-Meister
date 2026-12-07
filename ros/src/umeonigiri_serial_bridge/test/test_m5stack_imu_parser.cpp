@@ -66,5 +66,24 @@ TEST(M5ImuParserTest, UnitConversions) {
   EXPECT_NEAR(CentiDegPerSecToRadPerSec(18000), 3.14159265, 1e-6);
 }
 
+TEST(M5ImuParserTest, ClearDiscardsPartialFrame) {
+  meister_imu::protocol::Sample in;
+  in.timestamp_ms = 42;
+  uint8_t frame[meister_imu::protocol::kFrameSize];
+  ASSERT_EQ(meister_imu::protocol::EncodeFrame(frame, sizeof(frame), in),
+            meister_imu::protocol::kFrameSize);
+
+  M5ImuStreamParser parser;
+  std::vector<meister_imu::protocol::Sample> out;
+  parser.Feed(frame, 5, &out);
+  EXPECT_TRUE(out.empty());
+
+  parser.Clear();
+  parser.Feed(frame, sizeof(frame), &out);
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(out[0].timestamp_ms, 42u);
+  EXPECT_EQ(parser.dropped_bytes(), 0u);
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge

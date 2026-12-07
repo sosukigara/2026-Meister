@@ -8,8 +8,9 @@ namespace proto {
 namespace {
 
 void PutI16(uint8_t* dst, int16_t v) {
-  dst[0] = static_cast<uint8_t>(v & 0xFF);
-  dst[1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+  const uint16_t u = static_cast<uint16_t>(v);
+  dst[0] = static_cast<uint8_t>(u & 0xFF);
+  dst[1] = static_cast<uint8_t>((u >> 8) & 0xFF);
 }
 
 int16_t GetI16(const uint8_t* src) {
@@ -20,7 +21,8 @@ int16_t GetI16(const uint8_t* src) {
 size_t BuildFrame(uint8_t* buf, size_t cap, TypeId type,
                   const uint8_t* payload, size_t payloadSize) {
   const size_t frameSize = FrameSize(type);
-  if (cap < frameSize || payloadSize != PayloadSize(type)) {
+  if (buf == nullptr || payload == nullptr ||
+      cap < frameSize || payloadSize != PayloadSize(type)) {
     return 0;
   }
   size_t i = 0;
@@ -36,6 +38,9 @@ size_t BuildFrame(uint8_t* buf, size_t cap, TypeId type,
 }  // namespace
 
 uint8_t ComputeChecksum(const uint8_t* data, size_t len) {
+  if (data == nullptr) {
+    return 0;
+  }
   uint8_t sum = 0;
   for (size_t i = 0; i < len; ++i) {
     sum ^= data[i];
@@ -44,7 +49,7 @@ uint8_t ComputeChecksum(const uint8_t* data, size_t len) {
 }
 
 bool CheckChecksum(const uint8_t* frame, size_t frameSize) {
-  if (frameSize == 0) {
+  if (frame == nullptr || frameSize == 0) {
     return false;
   }
   return ComputeChecksum(frame, frameSize) == 0;
@@ -110,6 +115,9 @@ ParseResult ParseFrame(const uint8_t* data, size_t len, Frame* out) {
   if (out == nullptr) {
     return ParseResult::kUnknownType;
   }
+  if (data == nullptr) {
+    return ParseResult::kBadHeader;
+  }
   if (len < 2) {
     return ParseResult::kNeedMore;
   }
@@ -136,7 +144,7 @@ ParseResult ParseFrame(const uint8_t* data, size_t len, Frame* out) {
 }
 
 int16_t FrameGetInt16(const Frame& frame, size_t offset) {
-  if (offset + sizeof(int16_t) > frame.payloadSize) {
+  if (offset > frame.payloadSize || frame.payloadSize - offset < sizeof(int16_t)) {
     return 0;
   }
   return GetI16(&frame.payload[offset]);
@@ -147,6 +155,79 @@ uint8_t FrameGetU8(const Frame& frame, size_t offset) {
     return 0;
   }
   return frame.payload[offset];
+}
+
+void StreamDecoder::reset() {
+  len_ = 0;
+  errorCount_ = 0;
+}
+
+void StreamDecoder::incrementError() {
+  if (errorCount_ < UINT32_MAX) {
+    ++errorCount_;
+  }
+}
+
+void StreamDecoder::resyncAfterError() {
+  // Scan buffered bytes after index 0 for the next header byte so embedded frames are not lost.
+  size_t nextHeader = len_;
+  for (size_t i = 1; i < len_; ++i) {
+    if (buf_[i] == kHeaderByte) {
+      nextHeader = i;
+      break;
+    }
+  }
+  if (nextHeader < len_) {
+    const size_t remaining = len_ - nextHeader;
+    memmove(buf_, buf_ + nextHeader, remaining);
+    len_ = remaining;
+  } else {
+    len_ = 0;
+  }
+}
+
+bool StreamDecoder::feedByte(uint8_t byte, Frame* out) {
+  if (len_ == 0) {
+    if (byte != kHeaderByte) {
+      return false;
+    }
+    buf_[len_++] = byte;
+    return false;
+  }
+
+  if (len_ < kMaxFrameSize) {
+    buf_[len_++] = byte;
+  } else {
+    incrementError();
+    resyncAfterError();
+    if (len_ < kMaxFrameSize) {
+      buf_[len_++] = byte;
+    }
+  }
+
+  while (len_ >= 2) {
+    Frame tmp;
+    const ParseResult r = ParseFrame(buf_, len_, &tmp);
+    if (r == ParseResult::kNeedMore) {
+      return false;
+    }
+    if (r == ParseResult::kOk) {
+      const size_t consumed = tmp.frameSize;
+      if (consumed < len_) {
+        memmove(buf_, buf_ + consumed, len_ - consumed);
+        len_ -= consumed;
+      } else {
+        len_ = 0;
+      }
+      if (out != nullptr) {
+        *out = tmp;
+      }
+      return true;
+    }
+    incrementError();
+    resyncAfterError();
+  }
+  return false;
 }
 
 }  // namespace proto

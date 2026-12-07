@@ -194,9 +194,20 @@ TEST(RosbagWorker, BuildRecordArgsOmitsHiddenTopicsFlag) {
   EXPECT_NE(std::find(args.begin(), args.end(), "--exclude-regex"), args.end());
 }
 
+TEST(RosbagRoutes, RejectsNonObjectJsonBody) {
+  FakeRosbagSink sink;
+  TestServer srv(&sink);
+  httplib::Client cli("127.0.0.1", srv.port);
+  auto res = cli.Post("/api/rosbag/start", "[]", "application/json");
+  ASSERT_TRUE(res);
+  EXPECT_EQ(res->status, 400);
+}
+
 TEST(RosbagWorker, ResolveDefaultBagRootFindsRenamedLaunchScript) {
   const auto tmp_root =
-      std::filesystem::temp_directory_path() / "meister_rosbag_root_test";
+      std::filesystem::temp_directory_path() /
+      ("meister_rosbag_root_test_" +
+       std::string(testing::UnitTest::GetInstance()->current_test_info()->name()));
   std::error_code ec;
   std::filesystem::remove_all(tmp_root, ec);
   const auto pkg_share =

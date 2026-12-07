@@ -53,12 +53,16 @@ if [ ! -f "ros/install/setup.bash" ]; then
 fi
 
 ROS_SETUP=""
-for _dir in /opt/ros/*/; do
-  if [ -f "${_dir}setup.bash" ]; then
-    ROS_SETUP="${_dir}setup.bash"
-    break
-  fi
-done
+if [ -f "/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash" ]; then
+  ROS_SETUP="/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash"
+else
+  for _dir in /opt/ros/*/; do
+    if [ -f "${_dir}setup.bash" ]; then
+      ROS_SETUP="${_dir}setup.bash"
+      break
+    fi
+  done
+fi
 if [ -z "$ROS_SETUP" ]; then
   echo "ERROR: ROS 2 setup.bash not found under /opt/ros/" >&2
   exit 1
@@ -80,6 +84,8 @@ echo "=== 既存の ROS プロセスを終了します ==="
 "$WORKSPACE_ROOT/kill.sh" || true
 
 cleanup() {
+    local rc=$?
+    trap - SIGINT SIGTERM EXIT
     echo ""
     echo "システムを終了しています..."
     # ここは set -e の下で走る。何も見つからない pkill が 1 を返した時点で trap ごと
@@ -88,9 +94,11 @@ cleanup() {
     pkill -P $$ || true
     "$WORKSPACE_ROOT/kill.sh" || true
     echo "完了。"
-    exit 0
+    exit "$rc"
 }
-trap cleanup SIGINT SIGTERM EXIT
+trap cleanup EXIT
+trap 'exit 130' SIGINT
+trap 'exit 143' SIGTERM
 
 # Web UI が上がらなかった時の案内。シミュレーション/実機の両方から呼ぶ。
 warn_webui_missing() {
@@ -133,11 +141,15 @@ if [ "$SIM" -eq 1 ]; then
     SIM_PROFILE="${MEISTER_SIM_PROFILE:-lite}"
     WITH_ARM="${MEISTER_WITH_ARM:-true}"
     echo "=== センサ: $SIM_PROFILE / アーム統合: $WITH_ARM ==="
+    EXTRA_LAUNCH_ARGS=()
+    if [ -n "${MEISTER_LAUNCH_ARGS:-}" ]; then
+        read -r -a EXTRA_LAUNCH_ARGS <<< "$MEISTER_LAUNCH_ARGS"
+    fi
     ros2 launch umeonigiri_autonomy mapping_nav.launch.py "world:=$WORLD" \
         "gui:=$([ "${MEISTER_GUI:-1}" = "0" ] && echo false || echo true)" \
         "sensor_profile:=$SIM_PROFILE" \
         "with_arm:=$WITH_ARM" \
-        ${MEISTER_LAUNCH_ARGS:-} &
+        "${EXTRA_LAUNCH_ARGS[@]}" &
 else
     echo "=== 実機配線モード (SLAM + Nav2 + センサ/ドライバ + Web UI) を起動します ==="
     echo "=== Mode: real robot wiring (LD-D500: $MEISTAR_LIDAR_PORT / ESP32: $MEISTAR_SERIAL_PORT / IMU: $MEISTER_IMU_PORT) ==="
@@ -160,12 +172,16 @@ else
     elif [ "$VISION_BACKEND" = "onnx" ]; then
         echo "=== Vision: yolov8n-640 既定 (320 が無いため。5Hz 級) ==="
     fi
+    EXTRA_LAUNCH_ARGS=()
+    if [ -n "${MEISTER_LAUNCH_ARGS:-}" ]; then
+        read -r -a EXTRA_LAUNCH_ARGS <<< "$MEISTER_LAUNCH_ARGS"
+    fi
     ros2 launch umeonigiri_autonomy real_robot.launch.py \
         "serial_port:=$MEISTAR_SERIAL_PORT" "lidar_port:=$MEISTAR_LIDAR_PORT" \
         "imu_port:=$MEISTER_IMU_PORT" \
         "vision_model:=$VISION_MODEL" "vision_threads:=$VISION_THREADS" \
         "vision_backend:=$VISION_BACKEND" \
-        ${MEISTER_LAUNCH_ARGS:-} &
+        "${EXTRA_LAUNCH_ARGS[@]}" &
 fi
 LAUNCH_PID=$!
 
@@ -241,4 +257,4 @@ fi
 echo "終了するには Ctrl+C を押してください。"
 echo "------------------------------------------"
 
-wait $LAUNCH_PID
+wait "$LAUNCH_PID"

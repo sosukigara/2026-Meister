@@ -15,6 +15,7 @@ Requires pyserial (pip install pyserial). Board must already run foc_rover.
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import time
 
@@ -137,11 +138,14 @@ def main() -> int:
     ap.add_argument("--skip-probe", action="store_true", help="skip the I 3-phase current probe")
     args = ap.parse_args()
 
-    ramp = [float(x) for x in args.ramp.split(",") if x.strip()]
-    if not ramp or any(abs(x) > MAX_CLOSED_LOOP_RPS for x in ramp):
-        print(f"ERR: ramp must be within +-{MAX_CLOSED_LOOP_RPS:.0f} rps (firmware clamp)", file=sys.stderr)
+    if not (math.isfinite(args.hold) and args.hold > 0):
+        print("ERR: hold must be a positive finite number", file=sys.stderr)
         return 1
-    if not (0.1 <= args.current_limit <= MAX_CURRENT_LIMIT_A):
+    ramp = [float(x) for x in args.ramp.split(",") if x.strip()]
+    if not ramp or any(not math.isfinite(x) or abs(x) > MAX_CLOSED_LOOP_RPS for x in ramp):
+        print(f"ERR: ramp must be finite and within +-{MAX_CLOSED_LOOP_RPS:.0f} rps (firmware clamp)", file=sys.stderr)
+        return 1
+    if not (math.isfinite(args.current_limit) and 0.1 <= args.current_limit <= MAX_CURRENT_LIMIT_A):
         print(f"ERR: current-limit must be 0.1-{MAX_CURRENT_LIMIT_A:.1f} A", file=sys.stderr)
         return 1
 
@@ -150,6 +154,12 @@ def main() -> int:
     try:
         return run(ser, args.channel, args.hold, args.current_limit, ramp, args.skip_probe)
     finally:
+        # Always issue an emergency stop before closing, especially on Ctrl-C during open-loop spin.
+        try:
+            send(ser, "S")
+            ser.flush()
+        except Exception:
+            pass
         ser.close()
 
 

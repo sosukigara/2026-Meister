@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -90,6 +91,9 @@ constexpr float kDegreesPerStep = 360.0f / static_cast<float>(kStepsPerRev);
 }  // namespace reg
 
 inline uint16_t DegreesToSteps(float degrees) {
+  if (!std::isfinite(degrees)) {
+    return 0;
+  }
   float steps = degrees / reg::kDegreesPerStep;
   if (steps < 0.0f) {
     steps = 0.0f;

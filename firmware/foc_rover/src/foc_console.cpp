@@ -35,6 +35,10 @@ void FocConsole::pollSerialRx() {
     const int c = Serial.read();
     if (c < 0) break;
     if (c == '\r') continue;
+    if (c == '\0') {
+      rx_overflow_ = true;
+      continue;
+    }
     if (c == '\n') {
       if (rx_overflow_) {
         rx_len_ = 0;
@@ -56,6 +60,14 @@ void FocConsole::pollSerialRx() {
 }
 
 void FocConsole::poll() {
+  if (guard_.tripped()) {
+    drive0_.emergencyStop();
+    drive1_.emergencyStop();
+    if (!fault_reported_) {
+      Serial.println(F("#GUARD main loop stalled, gates off. S to clear."));
+      fault_reported_ = true;
+    }
+  }
   pollSerialRx();
   serviceTelemetry();
 }
@@ -228,14 +240,15 @@ void FocConsole::serviceTelemetry() {
   const bool was_en0 = drive0_.enabled();
   const bool was_en1 = drive1_.enabled();
   drive0_.poll();
+  if (was_en0 && !drive0_.enabled() && drive1_.enabled()) {
+    drive1_.stop();
+  }
   drive1_.poll();
 
   // M0/M1 share GPIO12 ENABLE: if one channel timed out and dropped ENABLE, sync-stop its sibling
   // so software enabled state never diverges from hardware gate state.
-  if ((was_en0 && !drive0_.enabled() && drive1_.enabled()) ||
-      (was_en1 && !drive1_.enabled() && drive0_.enabled())) {
+  if (was_en1 && !drive1_.enabled() && drive0_.enabled()) {
     drive0_.stop();
-    drive1_.stop();
   }
 
   const uint32_t now = millis();
@@ -243,7 +256,7 @@ void FocConsole::serviceTelemetry() {
   // Combined 2-channel board thermal/current guard.
   if (drive0_.enabled() && drive1_.enabled()) {
     const float total_i = drive0_.phaseCurrentMax() + drive1_.phaseCurrentMax();
-    if (total_i >= foc_cfg::kTotalBoardOcTripAmps) {
+    if (!std::isfinite(total_i) || total_i >= foc_cfg::kTotalBoardOcTripAmps) {
       if (!total_over_) {
         total_over_ = true;
         total_over_since_ms_ = now;
@@ -262,15 +275,6 @@ void FocConsole::serviceTelemetry() {
     total_over_ = false;
   }
 
-  if (guard_.tripped()) {
-    drive0_.emergencyStop();
-    drive1_.emergencyStop();
-    if (!fault_reported_) {
-      Serial.println(F("#GUARD main loop stalled, gates off. S to clear."));
-      fault_reported_ = true;
-    }
-    guard_.clearTrip();
-  }
   if (drive0_.faulted() || drive1_.faulted()) {
     if (!fault_reported_) {
       drive0_.emergencyStop();
@@ -315,6 +319,9 @@ void FocConsole::printRow(uint8_t ch, FocDrive& d, uint32_t now_ms) {
                                        d.angleForTelemetry(), d.shaftVelocityRps(),
                                        d.currentQ(), d.modeCode(), d.currentD(),
                                        d.voltageQ(), d.voltageD());
-  if (len == 0 || Serial.availableForWrite() < static_cast<int>(len + 2)) return;
+  if (len == 0 || len >= sizeof(row) ||
+      Serial.availableForWrite() < static_cast<int>(len + 2)) {
+    return;
+  }
   Serial.println(row);
 }

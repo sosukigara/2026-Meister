@@ -2,6 +2,8 @@
 #include "umeonigiri_vision/draw.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <string>
 
 #include <opencv2/imgproc.hpp>
@@ -29,14 +31,21 @@ cv::Mat DrawDetections(const cv::Mat& bgr,
                        const std::vector<Detection>& detections) {
   cv::Mat out;
   bgr.copyTo(out);
-  const int max_x = out.cols - 1;
-  const int max_y = out.rows - 1;
+  if (out.empty()) {
+    return out;
+  }
+  const double max_x = static_cast<double>(out.cols - 1);
+  const double max_y = static_cast<double>(out.rows - 1);
 
   for (const Detection& det : detections) {
-    const int x1 = std::clamp(static_cast<int>(det.x1), 0, max_x);
-    const int y1 = std::clamp(static_cast<int>(det.y1), 0, max_y);
-    const int x2 = std::clamp(static_cast<int>(det.x2), 0, max_x);
-    const int y2 = std::clamp(static_cast<int>(det.y2), 0, max_y);
+    if (!std::isfinite(det.x1) || !std::isfinite(det.y1) ||
+        !std::isfinite(det.x2) || !std::isfinite(det.y2)) {
+      continue;
+    }
+    const int x1 = static_cast<int>(std::clamp(static_cast<double>(det.x1), 0.0, max_x));
+    const int y1 = static_cast<int>(std::clamp(static_cast<double>(det.y1), 0.0, max_y));
+    const int x2 = static_cast<int>(std::clamp(static_cast<double>(det.x2), 0.0, max_x));
+    const int y2 = static_cast<int>(std::clamp(static_cast<double>(det.y2), 0.0, max_y));
     cv::rectangle(out, cv::Point(x1, y1), cv::Point(x2, y2), kBoxColor,
                   kBoxThickness);
 

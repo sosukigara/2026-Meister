@@ -1,7 +1,10 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include "umeonigiri_serial_bridge/ackermann_imu_odometry.hpp"
 #include "umeonigiri_serial_bridge/kinematics.hpp"
@@ -241,4 +244,21 @@ TEST(AckermannImuOdometry, IntegratesInPlacePivotTurnWhenFourWheelSteeringEnable
   EXPECT_NEAR(odom.state().x, 0.0, 1e-6);
   EXPECT_NEAR(odom.state().y, 0.0, 1e-6);
   EXPECT_NEAR(odom.state().yaw, 0.5, 1e-3);
+}
+
+TEST(TwistToActuators, NonFiniteInputReturnsZeroCommand) {
+  const auto k = Default();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+
+  for (const auto [vx, wz] : std::vector<std::pair<double, double>>{
+           {nan, 0.0}, {0.0, nan}, {inf, 0.0}, {-inf, 0.5}, {0.2, inf}}) {
+    const auto cmd = msb::TwistToActuators(vx, wz, k);
+    EXPECT_EQ(cmd.steering_tenths, 0);
+    EXPECT_EQ(cmd.velocity_permille, 0);
+
+    const auto sw = msb::TwistToSixWheelActuators(vx, wz, k);
+    for (int16_t s : sw.steering_tenths) EXPECT_EQ(s, 0);
+    for (int16_t v : sw.velocity_permille) EXPECT_EQ(v, 0);
+  }
 }

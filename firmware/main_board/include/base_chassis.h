@@ -18,8 +18,9 @@ class BaseChassis {
  public:
   BaseChassis();
 
-  void begin();
+  bool begin();
   void setSteering(const int16_t (&angles)[proto::kNumSteeringServos]);
+  void neutral();
 
  private:
   SteerServoImpl steerServos_[proto::kNumSteeringServos];

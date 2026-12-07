@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <numeric>
 #include <stdexcept>
 #include <utility>
@@ -108,9 +109,9 @@ std::vector<std::string> YoloCandidatePaths() {
 }
 
 void RequireBgr3(const cv::Mat& image) {
-  if (image.empty() || image.dims != 2 || image.channels() != 3) {
+  if (image.empty() || image.dims != 2 || image.type() != CV_8UC3) {
     throw std::invalid_argument(
-        "入力画像は (H, W, 3) の BGR 画像が必要です");
+        "入力画像は (H, W, 3) の CV_8UC3 BGR 画像が必要です");
   }
 }
 
@@ -223,6 +224,16 @@ std::vector<Detection> YoloPostprocess(const std::vector<float>& output,
     active_flags.assign(stride, 0);
   }
   active_cells.clear();
+  struct ActiveFlagsGuard {
+    std::vector<uint8_t>& flags;
+    std::vector<size_t>& cells;
+    ~ActiveFlagsGuard() {
+      for (const size_t idx : cells) {
+        flags[idx] = 0;
+      }
+      cells.clear();
+    }
+  } active_guard{active_flags, active_cells};
 
   const float* const raw = output.data();
   auto record_hit = [&](size_t idx, float score, uint8_t cid) {
@@ -242,15 +253,18 @@ std::vector<Detection> YoloPostprocess(const std::vector<float>& output,
     const uint8_t cid = static_cast<uint8_t>(c);
     size_t a = 0;
     for (; a + 16 <= stride; a += 16) {
-      float blk_max = class_row[a];
-      for (size_t k = 1; k < 16; ++k) {
+      // Initialize to -inf so a leading NaN does not poison the block reduction.
+      float blk_max = -std::numeric_limits<float>::infinity();
+      for (size_t k = 0; k < 16; ++k) {
         const float v = class_row[a + k];
-        blk_max = v > blk_max ? v : blk_max;
+        if (v > blk_max) {
+          blk_max = v;
+        }
       }
       if (blk_max >= conf_threshold) {
         for (size_t k = 0; k < 16; ++k) {
           const float s = class_row[a + k];
-          if (s >= conf_threshold) {
+          if (std::isfinite(s) && s >= conf_threshold) {
             record_hit(a + k, s, cid);
           }
         }
@@ -258,7 +272,7 @@ std::vector<Detection> YoloPostprocess(const std::vector<float>& output,
     }
     for (; a < stride; ++a) {
       const float s = class_row[a];
-      if (s >= conf_threshold) {
+      if (std::isfinite(s) && s >= conf_threshold) {
         record_hit(a, s, cid);
       }
     }
@@ -282,7 +296,6 @@ std::vector<Detection> YoloPostprocess(const std::vector<float>& output,
   const float* const h_row = raw + 3 * stride;
 
   for (const size_t a : active_cells) {
-    active_flags[a] = 0;
 
     const double cx = cx_row[a];
     const double cy = cy_row[a];
@@ -345,7 +358,9 @@ YoloDetector::YoloDetector(const std::string& model_path, float conf_threshold,
                              std::to_string(input_size_));
   }
   const std::vector<int64_t>& out_shape = session_->output_shape();
-  if (out_shape.size() != 3 || out_shape[1] != kYoloNumClasses + kYoloBBoxCols) {
+  if (out_shape.size() != 3 || out_shape[0] != 1 ||
+      out_shape[1] != kYoloNumClasses + kYoloBBoxCols ||
+      out_shape[2] > std::numeric_limits<int>::max()) {
     throw std::runtime_error(
         "YOLO の出力形が想定と違う。[1, 84, N] を期待した");
   }

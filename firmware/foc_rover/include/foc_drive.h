@@ -48,12 +48,17 @@ class FocDrive {
            motor_.controller == MotionControlType::angle_openloop;
   }
   uint8_t modeCode() const { return static_cast<uint8_t>(motor_.controller); }
-  float angleForTelemetry() { return sensor_ok_ ? sensor_.getAngle() : motor_.shaft_angle; }
-  float shaftVelocityRps() const { return motor_.shaft_velocity / _2PI; }
+  float angleForTelemetry() {
+    if (!sensor_ok_) return applyInvert(motor_.shaft_angle);
+    const float raw = sensor_.getAngle();
+    const float dir = (motor_.sensor_direction == Direction::CCW) ? -1.0f : 1.0f;
+    return applyInvert(raw * dir);
+  }
+  float shaftVelocityRps() const { return applyInvert(motor_.shaft_velocity / _2PI); }
   float phaseCurrentMax() const { return phase_current_max_; }
-  float currentQ() const { return motor_.current.q; }
+  float currentQ() const { return applyInvert(motor_.current.q); }
   float currentD() const { return motor_.current.d; }
-  float voltageQ() const { return motor_.voltage.q; }
+  float voltageQ() const { return applyInvert(motor_.voltage.q); }
   float voltageD() const { return motor_.voltage.d; }
 
   // SimpleFOC 2.2.1 has no reset API and protected integrator state; reconstructs PID.
@@ -65,6 +70,7 @@ class FocDrive {
   bool startOpenLoop(float target_rad_s);
   bool checkMagnetBeforeAlign();
   bool checkHealth(uint32_t now);
+  bool checkOvervoltage(uint32_t now);
   bool checkOverCurrent(uint32_t now, float trip_amps, uint32_t trip_ms);
   bool checkCurrentSenseFeedback(uint32_t now);
   bool checkDesync(uint32_t now);
@@ -99,15 +105,16 @@ class FocDrive {
   float user_current_limit_ = foc::kCurrentLimitDefault;
   float openloop_voltage_ = foc_cfg::kOpenLoopVoltageVolts;
 
-  bool current_over_ = false;
-  uint32_t current_over_since_ms_ = 0;
-  bool current_hard_ = false;
-  uint32_t current_hard_since_ms_ = 0;
+  foc::LeakyDebounce current_over_db_;
+  foc::LeakyDebounce current_hard_db_;
   float phase_current_max_ = 0.0f;
 
   uint32_t last_health_ms_ = 0;
+  uint32_t last_idle_sensor_ms_ = 0;
   bool vin_low_ = false;
   uint32_t vin_low_since_ms_ = 0;
+  bool vin_high_ = false;
+  uint32_t vin_high_since_ms_ = 0;
   uint8_t sensor_fail_count_ = 0;
 
   bool cs_suspect_ = false;

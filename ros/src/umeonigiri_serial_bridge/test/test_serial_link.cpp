@@ -113,3 +113,28 @@ TEST(SerialLink, DoesNotSwallowModemControlFailureByDefault) {
   ASSERT_TRUE(pty.Open());
   EXPECT_THROW(msb::OpenSerialPort(pty.slave(), msb::kDefaultBaud), std::exception);
 }
+
+TEST(SerialLink, WriteAndFlushDeliversAllBytesWithoutDiscarding) {
+  PtyPair pty;
+  ASSERT_TRUE(pty.Open());
+  auto io = msb::OpenSerialPort(pty.slave(), msb::kDefaultBaud, /*control_modem_lines=*/false);
+  ASSERT_TRUE(io != nullptr);
+
+  std::array<uint8_t, 30> tx{};
+  for (std::size_t i = 0; i < tx.size(); ++i) {
+    tx[i] = static_cast<uint8_t>(0x20 + i);
+  }
+  io->Write(tx.data(), tx.size());
+  io->Flush();
+  WaitForUart();
+
+  std::array<uint8_t, 64> rx{};
+  std::size_t got = 0;
+  while (got < tx.size()) {
+    const ssize_t n = ::read(pty.master(), rx.data() + got, tx.size() - got);
+    ASSERT_GT(n, 0);
+    got += static_cast<std::size_t>(n);
+  }
+  EXPECT_EQ(got, tx.size());
+  EXPECT_EQ(std::memcmp(rx.data(), tx.data(), tx.size()), 0);
+}

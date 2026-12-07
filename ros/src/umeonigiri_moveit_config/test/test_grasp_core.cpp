@@ -597,17 +597,23 @@ bool test_ground_plane_homography_parallax_rejects_flat_floor()
           const double x0 = 0.05 + ix * 0.05;
           const double y0 = iy * 0.05;
           std::vector<cv::Point> poly;
-          for (auto [dx, dy] : std::array<std::pair<double, double>, 4>{{{0, 0}, {0.05, 0}, {0.05, 0.05}, {0, 0.05}}}) {
+          for (auto [dx, dy] : std::array<std::pair<double, double>,
+            4>{{{0, 0}, {0.05, 0}, {0.05, 0.05}, {0, 0.05}}})
+          {
             auto p = project_pt(cam, Vec3{x0 + dx, y0 + dy, 0.0});
-            poly.emplace_back(static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y)));
+            poly.emplace_back(static_cast<int>(std::lround(p.x)),
+            static_cast<int>(std::lround(p.y)));
           }
           cv::fillConvexPoly(img, poly, cv::Scalar(110, 110, 110));
         }
       }
       std::vector<cv::Point> obj_poly;
-      for (auto [dx, dy] : std::array<std::pair<double, double>, 4>{{{-0.025, -0.025}, {0.025, -0.025}, {0.025, 0.025}, {-0.025, 0.025}}}) {
+      for (auto [dx, dy] : std::array<std::pair<double, double>,
+        4>{{{-0.025, -0.025}, {0.025, -0.025}, {0.025, 0.025}, {-0.025, 0.025}}})
+      {
         auto p = project_pt(cam, Vec3{0.33 + dx, dy, 0.075});
-        obj_poly.emplace_back(static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y)));
+        obj_poly.emplace_back(static_cast<int>(std::lround(p.x)),
+        static_cast<int>(std::lround(p.y)));
       }
       cv::fillConvexPoly(img, obj_poly, cv::Scalar(35, 190, 40));
       return img;
@@ -650,7 +656,8 @@ bool test_two_view_triangulation_and_grasp_geometry()
   const auto [u2, v2] = proj(cam2);
   auto tri = triangulate_two_view_3d(u1, v1, cam1, r_opt, u2, v2, cam2, r_opt, 0.0, intr, 0.02);
   if (!tri.has_value()) {return false;}
-  const double err = std::hypot(tri->xyz[0] - gt[0], std::hypot(tri->xyz[1] - gt[1], tri->xyz[2] - gt[2]));
+  const double err = std::hypot(tri->xyz[0] - gt[0],
+    std::hypot(tri->xyz[1] - gt[1], tri->xyz[2] - gt[2]));
   if (err > 1e-4 || std::abs(tri->height_above_floor_m - 0.068) > 1e-4) {return false;}
 
   cv::Mat scene(360, 640, CV_8UC3, cv::Scalar(160, 165, 170));
@@ -672,7 +679,9 @@ bool test_two_view_triangulation_and_grasp_geometry()
   grid.origin_x = -1.0;
   grid.origin_y = -1.0;
   grid.data.assign(1600, 0);
-  for (int x = 0; x < 40; ++x) {grid.data[30 * 40 + x] = 100;}
+  for (int x = 0; x < 40; ++x) {
+    grid.data[30 * 40 + x] = 100;
+  }
   if (!is_point_near_map_wall(grid, 0.0, 0.45, 0.12)) {return false;}
   if (is_point_near_map_wall(grid, 0.0, 0.10, 0.12)) {return false;}
   return true;
@@ -708,6 +717,102 @@ bool test_online_floor_model_and_oriented_4ws_alignment()
   return true;
 }
 
+bool test_audit_bugfix_regressions()
+{
+  // 1. OnlineFloorModel::update must handle 640x360 image with 320x180 downsampled ParallaxEvidence.
+  {
+    cv::Mat floor_640(360, 640, CV_8UC3, cv::Scalar(160, 175, 190));
+    ParallaxEvidence ev;
+    ev.active = true;
+    ev.scale_x = 0.5;
+    ev.scale_y = 0.5;
+    ev.valid_region = cv::Mat(180, 320, CV_8UC1, cv::Scalar(255));
+    ev.mask = cv::Mat(180, 320, CV_8UC1, cv::Scalar(0));
+    OnlineFloorModel fm;
+    fm.update(floor_640, ev, 0.30);
+    fm.update(floor_640, ev, 0.30);
+    if (!fm.ready()) {return false;}
+  }
+
+  // 2. JointStateInterpolator::is_stationary must detect wrist (j4 / index 3) motion.
+  {
+    JointStateInterpolator interp(32);
+    interp.push(1.00, Joint4{0.0, 0.2, 0.5, 1.00});
+    interp.push(1.05, Joint4{0.0, 0.2, 0.5, 1.00});
+    interp.push(1.10, Joint4{0.0, 0.2, 0.5, 1.05});  // 50 mrad wrist movement
+    if (interp.is_stationary(0.08, 0.005)) {return false;}
+  }
+
+  // 3. Default benchtop drop_joints FK must land inside drop_basket (0.00, 0.26, 0.14).
+  {
+    const ArmGeometry geom;
+    const GraspConfig cfg;
+    const auto fk = forward_kinematics_4dof(cfg.drop_joints, geom);
+    if (std::hypot(fk.x - 0.0, fk.y - 0.26) > 0.005 || std::abs(fk.z - 0.14) > 0.005) {
+      return false;
+    }
+    if (std::abs(wrist_pitch_error_rad(cfg.drop_joints, kPi)) > 0.01) {
+      return false;
+    }
+  }
+
+  // 4. Rear-folded IK branch must solve targets behind the base (e.g. onboard rear bin).
+  {
+    const ArmGeometry geom;
+    const Vec3 rear_bin{-0.1931, 0.0, 0.2319};
+    const Vec3 rear_above{-0.1931, 0.0, 0.2769};
+    auto q_bin = solve_ik_4dof(rear_bin, geom, true, std::nullopt, kPi, true);
+    auto q_above = solve_ik_4dof(rear_above, geom, true, q_bin, kPi, true);
+    if (!q_bin.has_value() || !q_above.has_value()) {return false;}
+    const auto fk = forward_kinematics_4dof(*q_bin, geom);
+    const double err = std::hypot(fk.x - rear_bin[0],
+      std::hypot(fk.y - rear_bin[1], fk.z - rear_bin[2]));
+    if (err > 1e-6) {return false;}
+  }
+
+  // 5. pitch_search_deg == 0.0 must disable fallback tilt even when strict_vertical_pitch == false.
+  {
+    const ArmGeometry geom;
+    // Far target beyond vertical reach l1 + l2 = 0.5665 m but within tilted reach l1 + l2 + l3.
+    const Vec3 far_tgt{0.60, 0.0, 0.131};
+    auto q_no_search = solve_ik_4dof(far_tgt, geom, true, std::nullopt, kPi, false, 0.0);
+    auto q_with_search = solve_ik_4dof(far_tgt, geom, true, std::nullopt, kPi, false, 85.0);
+    if (q_no_search.has_value() || !q_with_search.has_value()) {return false;}
+  }
+
+  // 6. Boundary / NaN / clamped-turn safety guards.
+  {
+    const auto empty_lin = interpolate_trajectory({0.0, 1.0}, {Joint4{}}, 0.5);
+    const auto empty_her = interpolate_trajectory_hermite({0.0, 1.0}, {Joint4{}}, {Joint4{}}, 0.5);
+    if (empty_lin[0] != 0.0 || empty_her[0] != 0.0) {return false;}
+
+    const auto q_traj = build_quintic_joint_trajectory(
+        Joint4{0, 0, 0, 0}, Joint4{0, 0, 0, 0}, ArmGeometry(), 0.8, 0.8, 0.0, 4);
+    if (q_traj.empty() || !std::isfinite(q_traj.back().positions[0]) ||
+      !std::isfinite(q_traj.back().velocities[0]))
+    {
+      return false;
+    }
+
+    ServoAxisMap reversed{90.0, 1.0, 1800, 0};
+    const int16_t nan_tenths = rad_to_servo_tenths(std::numeric_limits<double>::quiet_NaN(),
+      reversed);
+    if (nan_tenths != 900) {return false;}
+
+    CameraIntrinsics bad_intr{0, 0, 0.0};
+    if (!std::isfinite(bad_intr.fx()) || bad_intr.fx() <= 0.0) {return false;}
+
+    // Rear target exceeds max_turn_rad -> must turn first with zero forward drive.
+    const auto m_rear = compute_base_alignment_maneuver(
+        Vec3{-0.50, 0.10, -0.20}, 0.18, 0.54, 0.0419, 0.0, 0.045, 1.20, 0.50);
+    if (!m_rear.needed || std::abs(m_rear.turn_rad) < 1.19 || m_rear.drive_m != 0.0) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 #ifdef STANDALONE_TEST
 int main()
 {
@@ -739,6 +844,13 @@ int main()
     test_map_wall_avoidance_base_alignment);
   run("test_mobile_grasp_z_and_dark_object_detection",
     test_mobile_grasp_z_and_dark_object_detection);
+  run("test_ground_plane_homography_parallax_rejects_flat_floor",
+    test_ground_plane_homography_parallax_rejects_flat_floor);
+  run("test_two_view_triangulation_and_grasp_geometry",
+    test_two_view_triangulation_and_grasp_geometry);
+  run("test_online_floor_model_and_oriented_4ws_alignment",
+    test_online_floor_model_and_oriented_4ws_alignment);
+  run("test_audit_bugfix_regressions", test_audit_bugfix_regressions);
 
   const ArmGeometry geom;
   const GraspConfig cfg;
@@ -822,5 +934,8 @@ TEST(GraspCoreCpp, TwoViewTriangulationAndGraspGeometry) {
 }
 TEST(GraspCoreCpp, OnlineFloorModelAndOriented4wsAlignment) {
   EXPECT_TRUE(test_online_floor_model_and_oriented_4ws_alignment());
+}
+TEST(GraspCoreCpp, AuditBugfixRegressions) {
+  EXPECT_TRUE(test_audit_bugfix_regressions());
 }
 #endif

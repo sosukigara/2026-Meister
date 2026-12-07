@@ -93,6 +93,11 @@ bool RknnYolo::Load(const std::string & model_path, int core_mask)
   }
   std::fseek(file, 0, SEEK_END);
   const long size = std::ftell(file);
+  if (size <= 0) {
+    std::fclose(file);
+    std::fprintf(stderr, "RKNN モデルサイズが不正です: %ld\n", size);
+    return false;
+  }
   std::fseek(file, 0, SEEK_SET);
   std::vector<char> model(static_cast<size_t>(size));
   const size_t read = std::fread(model.data(), 1, model.size(), file);
@@ -136,24 +141,42 @@ bool RknnYolo::QueryShapes()
   if (rknn_query(*ctx, RKNN_QUERY_INPUT_ATTR, &attr, sizeof(attr)) != RKNN_SUCC) {
     return false;
   }
-  if (attr.fmt == RKNN_TENSOR_NCHW) {
-    input_size_ = static_cast<int>(attr.dims[2]);
-  } else {
-    input_size_ = static_cast<int>(attr.dims[1]);
+  if (attr.n_dims < 4) {
+    return false;
   }
+  int input_h = 0;
+  int input_w = 0;
+  if (attr.fmt == RKNN_TENSOR_NCHW) {
+    input_h = static_cast<int>(attr.dims[2]);
+    input_w = static_cast<int>(attr.dims[3]);
+  } else {
+    input_h = static_cast<int>(attr.dims[1]);
+    input_w = static_cast<int>(attr.dims[2]);
+  }
+  if (input_h <= 0 || input_w <= 0 || input_h != input_w) {
+    std::fprintf(stderr, "RKNN 入力形状が正方形ではありません: %dx%d\n", input_w, input_h);
+    return false;
+  }
+  input_size_ = input_h;
   input_buffer_.resize(static_cast<size_t>(input_size_) * input_size_ * 3);
 
 #ifdef HAVE_RKNN_MEM_SYNC
   // DMA zero-copy input via rknn_mem_sync (librknnrt 2.x).
-  attr.type = RKNN_TENSOR_UINT8;
-  attr.fmt = RKNN_TENSOR_NHWC;
-  rknn_tensor_mem * mem = rknn_create_mem(*ctx, attr.size_with_stride);
-  if (mem != nullptr) {
-    if (rknn_set_io_mem(*ctx, mem, &attr) == RKNN_SUCC &&
-        mem->size >= input_buffer_.size()) {
-      input_mem_ = mem;
-    } else {
-      rknn_destroy_mem(*ctx, mem);
+  // Only enable when row stride has no extra padding so contiguous cv::Mat matches DMA layout.
+  const bool stride_contiguous =
+    (attr.w_stride == 0 || attr.w_stride == static_cast<uint32_t>(input_size_)) &&
+    (attr.h_stride == 0 || attr.h_stride == static_cast<uint32_t>(input_size_));
+  if (stride_contiguous) {
+    attr.type = RKNN_TENSOR_UINT8;
+    attr.fmt = RKNN_TENSOR_NHWC;
+    attr.pass_through = 0;
+    rknn_tensor_mem * mem = rknn_create_mem(*ctx, attr.size_with_stride);
+    if (mem != nullptr) {
+      if (mem->size >= input_buffer_.size() && rknn_set_io_mem(*ctx, mem, &attr) == RKNN_SUCC) {
+        input_mem_ = mem;
+      } else {
+        rknn_destroy_mem(*ctx, mem);
+      }
     }
   }
 #endif
@@ -165,6 +188,11 @@ bool RknnYolo::QueryShapes()
     if (rknn_query(*ctx, RKNN_QUERY_OUTPUT_ATTR, &out, sizeof(out)) != RKNN_SUCC) {
       return false;
     }
+    if (out.n_dims != 4 || out.type != RKNN_TENSOR_INT8) {
+      std::fprintf(stderr, "想定外の出力テンソル形式です: idx=%d n_dims=%u type=%d\n",
+        i, out.n_dims, static_cast<int>(out.type));
+      return false;
+    }
     auto & tensor = outputs_[static_cast<size_t>(i)];
     tensor.index = i;
     tensor.channels = static_cast<int>(out.dims[1]);
@@ -172,9 +200,22 @@ bool RknnYolo::QueryShapes()
     tensor.width = static_cast<int>(out.dims[3]);
     tensor.scale = out.scale;
     tensor.zp = out.zp;
+    if (tensor.channels <= 0 || tensor.height <= 0 || tensor.width <= 0 ||
+        !std::isfinite(tensor.scale) || tensor.scale < 0.0F) {
+      return false;
+    }
     for (int d = 0; d < 256; ++d) {
       tensor.exp_diff_lut[static_cast<size_t>(d)] =
         std::exp(-static_cast<float>(d) * out.scale);
+    }
+  }
+  for (int branch = 0; branch < kBranchCount; ++branch) {
+    const size_t base_idx = static_cast<size_t>(branch * branch_stride_);
+    const OutputTensor & reg = outputs_[base_idx];
+    const OutputTensor & cls = outputs_[base_idx + 1];
+    if (reg.channels != 4 * kDflBins || reg.height != cls.height || reg.width != cls.width) {
+      std::fprintf(stderr, "RKNN 出力ブランチ %d の形状が不整合です\n", branch);
+      return false;
     }
   }
   return true;
@@ -217,6 +258,21 @@ void RknnYolo::DecodeScale(
     active_flags.assign(cells, 0);
   }
   active_cells.clear();
+  struct ActiveFlagsGuard
+  {
+    std::vector<uint8_t> & flags;
+    std::vector<size_t> & cells;
+    bool clear_flags = false;
+    ~ActiveFlagsGuard()
+    {
+      if (clear_flags) {
+        for (const size_t idx : cells) {
+          flags[idx] = 0;
+        }
+      }
+      cells.clear();
+    }
+  } active_guard{active_flags, active_cells, false};
 
   // Prune empty cells in O(cells) using 9-output score_sum tensor (1x1xHxW) before scanning classes.
   const bool use_score_sum =
@@ -257,6 +313,7 @@ void RknnYolo::DecodeScale(
       }
     }
   } else {
+    active_guard.clear_flags = true;
     auto record_hit = [&](size_t idx, int8_t v, uint16_t cid) {
       if (!active_flags[idx]) {
         active_flags[idx] = 1;
@@ -304,9 +361,6 @@ void RknnYolo::DecodeScale(
   const auto & exp_lut = reg.exp_diff_lut;
 
   for (const size_t base : active_cells) {
-    if (!use_score_sum) {
-      active_flags[base] = 0;
-    }
     const float score = Dequant(max_raw[base], cls.zp, cls.scale);
     if (score < logit_thres) {
       continue;
@@ -406,7 +460,7 @@ std::vector<YoloBox> RknnYolo::Detect(
   const cv::Mat & image_bgr, float conf_thres, float iou_thres)
 {
   std::vector<YoloBox> result;
-  if (!ok_ || image_bgr.empty()) {
+  if (!ok_ || image_bgr.empty() || image_bgr.type() != CV_8UC3) {
     return result;
   }
   const auto start = std::chrono::steady_clock::now();
@@ -507,6 +561,9 @@ std::vector<YoloBox> RknnYolo::Detect(
     const OutputTensor & cls = outputs_[base_idx + 1];
     const auto * reg_data = static_cast<const int8_t *>(outputs[base_idx].buf);
     const auto * cls_data = static_cast<const int8_t *>(outputs[base_idx + 1].buf);
+    if (reg_data == nullptr || cls_data == nullptr) {
+      continue;
+    }
     const OutputTensor * sum_tensor = has_score_sum ? &outputs_[base_idx + 2] : nullptr;
     const int8_t * sum_data =
       has_score_sum ? static_cast<const int8_t *>(outputs[base_idx + 2].buf) : nullptr;

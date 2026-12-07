@@ -37,5 +37,49 @@ TEST(ScanProcessorTest, TiltProjectionScalesRangeAndRejectsExcessiveTilt) {
   EXPECT_FALSE(std::isfinite(rejected));
 }
 
+TEST(ScanProcessorTest, TiltTransformRejectsNaNAndProjectsAzimuthAndRange) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_FALSE(TiltTransform::FromRollPitch(nan, 0.0, 0.25).valid);
+  EXPECT_FALSE(TiltTransform::FromRollPitch(0.0, nan, 0.25).valid);
+
+  const double pitch = 10.0 * M_PI / 180.0;
+  const TiltTransform t = TiltTransform::FromRollPitch(0.0, pitch, 0.25);
+  ASSERT_TRUE(t.valid);
+  double out_angle = 0.0;
+  double out_range = 0.0;
+  t.ProjectFullCosSin(2.0, 1.0, 0.0, out_angle, out_range);
+  EXPECT_NEAR(out_angle, 0.0, 1e-9);
+  EXPECT_NEAR(out_range, 2.0 * std::cos(pitch), 1e-6);
+}
+
+TEST(ScanProcessorTest, DeskewPointSE2CompensatesMotionAndHandlesNonFinite) {
+  // Pure forward motion (vx=1.0 m/s, scan_time=0.1 s, frac=0.0): point at x=2.0 m moves closer by 0.1 m.
+  const DeskewedPoint p = DeskewPointSE2(2.0, 0.0, 0.0, 0.1, 1.0, 0.0);
+  EXPECT_NEAR(p.angle_rad, 0.0, 1e-9);
+  EXPECT_NEAR(p.range_m, 1.9, 1e-6);
+
+  // Non-finite velocity or fraction must not produce NaN.
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const DeskewedPoint p_nan_v = DeskewPointSE2(2.0, 0.5, 0.0, 0.1, nan, nan);
+  EXPECT_DOUBLE_EQ(p_nan_v.angle_rad, 0.5);
+  EXPECT_DOUBLE_EQ(p_nan_v.range_m, 2.0);
+
+  const DeskewedPoint p_nan_f = DeskewPointSE2(2.0, 0.5, nan, 0.1, 1.0, 0.5);
+  EXPECT_DOUBLE_EQ(p_nan_f.angle_rad, 0.5);
+  EXPECT_DOUBLE_EQ(p_nan_f.range_m, 2.0);
+}
+
+TEST(ScanProcessorTest, SpeckleFilterIgnoresNaNThresholdAndWrapsBoundary) {
+  std::vector<float> ranges = {0.5f, 2.0f, 2.01f, 2.02f, 2.0f};
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  EXPECT_EQ(ApplySpeckleFilter(ranges, nan), 0U);
+  EXPECT_FLOAT_EQ(ranges[0], 0.5f);
+
+  // Boundary index 0 is isolated between index 4 (2.0) and index 1 (2.0).
+  EXPECT_EQ(ApplySpeckleFilter(ranges, 0.25f), 1U);
+  EXPECT_FALSE(std::isfinite(ranges[0]));
+  EXPECT_FLOAT_EQ(ranges[4], 2.0f);
+}
+
 }  // namespace
 }  // namespace umeonigiri_lidar

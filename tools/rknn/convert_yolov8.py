@@ -32,27 +32,32 @@ def main():
         parser.error("--dataset is required when --quant i8")
 
     rknn = RKNN(verbose=False)
-    config_kwargs = dict(
-        mean_values=[[0, 0, 0]],
-        std_values=[[255, 255, 255]],
-        target_platform=args.platform,
-        optimization_level=args.opt_level,
-    )
-    if do_quant:
-        config_kwargs["quantized_dtype"] = "w8a8"
-        config_kwargs["quantized_algorithm"] = "normal"
-    rknn.config(**config_kwargs)
+    try:
+        config_kwargs = dict(
+            mean_values=[[0, 0, 0]],
+            std_values=[[255, 255, 255]],
+            target_platform=args.platform,
+            optimization_level=args.opt_level,
+        )
+        if do_quant:
+            config_kwargs["quantized_dtype"] = "w8a8"
+            config_kwargs["quantized_algorithm"] = "normal"
+        rknn.config(**config_kwargs)
 
-    assert rknn.load_onnx(
-        model=args.onnx,
-        input_size_list=[[1, args.input_size, args.input_size, 3]],
-    ) == 0
-    assert rknn.build(
-        do_quantization=do_quant,
-        dataset=args.dataset if do_quant else None,
-    ) == 0
-    assert rknn.export_rknn(args.out) == 0
-    rknn.release()
+        if rknn.load_onnx(
+            model=args.onnx,
+            input_size_list=[[1, args.input_size, args.input_size, 3]],
+        ) != 0:
+            raise RuntimeError(f"rknn.load_onnx failed for {args.onnx}")
+        if rknn.build(
+            do_quantization=do_quant,
+            dataset=args.dataset if do_quant else None,
+        ) != 0:
+            raise RuntimeError("rknn.build failed")
+        if rknn.export_rknn(args.out) != 0:
+            raise RuntimeError(f"rknn.export_rknn failed for {args.out}")
+    finally:
+        rknn.release()
     print(f"saved {args.out} ({args.platform}, {args.quant}, {args.input_size}x{args.input_size})")
 
 

@@ -19,10 +19,16 @@ namespace umeonigiri_webnav {
 class VisionListener : public rclcpp::Node, public VisionSource {
  public:
   VisionListener();
+  ~VisionListener() override;
 
   nlohmann::json Status() override;
   std::optional<VisionFrame> Latest(long after_seq, double timeout_s) override;
   void SetEnabled(bool enabled) override;
+  bool IsEnabled() const override { return enabled_.load(std::memory_order_relaxed); }
+  bool IsShuttingDown() const override {
+    return shutting_down_.load(std::memory_order_relaxed);
+  }
+  void Shutdown() override;
 
  private:
   using Clock = std::chrono::steady_clock;
@@ -35,6 +41,7 @@ class VisionListener : public rclcpp::Node, public VisionSource {
   rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr detections_sub_;
   rclcpp::TimerBase::SharedPtr reconcile_timer_;
   std::atomic<bool> enabled_{true};
+  std::atomic<bool> shutting_down_{false};
   std::atomic<int64_t> last_client_access_ns_{0};
   bool subscribed_ = false;
   VisionCache cache_;

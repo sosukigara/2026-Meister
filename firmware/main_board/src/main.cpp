@@ -4,7 +4,6 @@
 
 #include "command_dispatch.h"
 #include "feedback.h"
-#include "hal/ledc_pwm.h"
 #include "hal/proto_uart.h"
 #include "imu_reporter.h"
 #include "meister_config.h"
@@ -19,25 +18,31 @@ meister::ImuReporter gImu;
 }  // namespace
 
 void setup() {
-  meister::hal::proto_uart::begin();
-  gDispatch.begin();
+  meister::hal::proto_uart::begin(meister::config::kProtoBaudActive,
+                                  meister::config::kProtoRxPinActive,
+                                  meister::config::kProtoTxPinActive,
+                                  meister::config::kProtoUseUsb0);
+  const bool servoOk = gDispatch.begin();
   gImu.begin();
 
-  MSTE_LOG("[meister-esp] boot OK\n");
-  MSTE_LOG("[ledc] attached=%u failed=%u\n",
-           meister::hal::ledc::attached_count(),
-           meister::hal::ledc::failed_count());
+  MSTE_LOG("[meister-esp] boot OK (servos=%s)\n", servoOk ? "ok" : "FAIL");
   MSTE_LOG("[meister-esp] uart=%s baud=%lu\n", meister::config::kProtoPortName,
-           static_cast<unsigned long>(meister::config::kProtoBaud));
+           static_cast<unsigned long>(meister::config::kProtoBaudActive));
 }
 
 void loop() {
+  const uint32_t now = millis();
   while (meister::hal::proto_uart::available() > 0) {
-    gDispatch.feedRxByte(static_cast<uint8_t>(meister::hal::proto_uart::read()));
+    const int b = meister::hal::proto_uart::read();
+    if (b < 0) {
+      break;
+    }
+    gDispatch.feedRxByte(static_cast<uint8_t>(b), now);
   }
+  gDispatch.tick(now);
   gImu.tick();
   const uint8_t errors = static_cast<uint8_t>(
-      gDispatch.rxErrorFlags() | (gImu.ok() ? 0 : meister::proto::kFbErrorSensor));
+      gDispatch.errorFlags() | (gImu.ok() ? 0 : meister::proto::kFbErrorSensor));
   gFeedback.tick(errors);
 }
 

@@ -30,7 +30,9 @@ struct TiltTransform {
   static TiltTransform FromRollPitch(
       double roll_rad, double pitch_rad, double max_tilt_rad = 0.25) noexcept {
     TiltTransform t{};
-    if ((roll_rad * roll_rad + pitch_rad * pitch_rad) > (max_tilt_rad * max_tilt_rad)) {
+    if (!std::isfinite(roll_rad) || !std::isfinite(pitch_rad) ||
+        !std::isfinite(max_tilt_rad) || max_tilt_rad < 0.0 ||
+        (roll_rad * roll_rad + pitch_rad * pitch_rad) > (max_tilt_rad * max_tilt_rad)) {
       t.valid = false;
       return t;
     }
@@ -137,9 +139,14 @@ inline DeskewedPoint DeskewPointSE2(
     double min_vx_mps = 0.02,
     double min_wz_rad_s = 0.05,
     double deskew_sign = 1.0) noexcept {
-  const bool has_wz = std::fabs(wz_rad_s) >= min_wz_rad_s;
-  const bool has_vx = std::fabs(vx_mps) >= min_vx_mps;
-  if ((!has_wz && !has_vx) || scan_time_s <= 0.0) {
+  if (!std::isfinite(range_m) || !std::isfinite(beam_angle_rad) ||
+      !std::isfinite(point_fraction) || !std::isfinite(scan_time_s) ||
+      !std::isfinite(deskew_sign) || scan_time_s <= 0.0) {
+    return DeskewedPoint{beam_angle_rad, range_m};
+  }
+  const bool has_wz = std::isfinite(wz_rad_s) && std::fabs(wz_rad_s) >= min_wz_rad_s;
+  const bool has_vx = std::isfinite(vx_mps) && std::fabs(vx_mps) >= min_vx_mps;
+  if (!has_wz && !has_vx) {
     return DeskewedPoint{beam_angle_rad, range_m};
   }
   const double clamped_frac =
@@ -162,7 +169,9 @@ inline double ComputeDeskewAngleOffsetDeg(
     double wz_rad_s,
     double min_wz_rad_s = 0.05,
     double deskew_sign = 1.0) noexcept {
-  if (std::fabs(wz_rad_s) < min_wz_rad_s || scan_time_s <= 0.0) {
+  if (!std::isfinite(point_fraction) || !std::isfinite(scan_time_s) ||
+      !std::isfinite(wz_rad_s) || !std::isfinite(deskew_sign) ||
+      std::fabs(wz_rad_s) < min_wz_rad_s || scan_time_s <= 0.0) {
     return 0.0;
   }
   const double clamped_frac = point_fraction < 0.0 ? 0.0 : (point_fraction > 1.0 ? 1.0 : point_fraction);
@@ -188,7 +197,7 @@ inline size_t ApplySpeckleFilter(
     float max_neighbor_diff_m,
     std::vector<float>& scratch) {
   const size_t n = ranges.size();
-  if (n < 3 || max_neighbor_diff_m <= 0.0f) {
+  if (n < 3 || !std::isfinite(max_neighbor_diff_m) || max_neighbor_diff_m <= 0.0f) {
     return 0;
   }
 

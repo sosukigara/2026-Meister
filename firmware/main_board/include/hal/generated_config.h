@@ -92,7 +92,8 @@ constexpr uint32_t kBusBaud       = 1000000;
 constexpr uint8_t  kBusReadChunk  = 2;
 constexpr uint32_t kBusRespTimeoutUs = 3000;
 constexpr uint32_t kBusInterFrameGapUs = 200;
-constexpr uint8_t  kBusSteeringIds[6] = {1, 2, 3, 4};
+constexpr uint8_t  kBusSteeringCount = 4;
+constexpr uint8_t  kBusSteeringIds[kBusSteeringCount] = {1, 2, 3, 4};
 constexpr uint8_t  kBusArmIds[4] = {5, 6, 7, 8};
 
 // ---- バイト順。判定は feetech::Endianness を使う ----

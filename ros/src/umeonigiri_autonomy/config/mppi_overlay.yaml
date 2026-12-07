@@ -5,7 +5,7 @@ controller_server:
     FollowPath:
       plugin: "nav2_mppi_controller::MPPIController"
       time_steps: 56
-      model_dt: 0.05
+      model_dt: 0.04
       batch_size: 2000
       iteration_count: 1
       prune_distance: 1.7
@@ -43,7 +43,7 @@ controller_server:
       ObstaclesCritic:
         enabled: true
         cost_power: 1
-        # Base costmaps use robot_radius without polygon footprint; must stay false.
+        # Keep false for fast circular-inscribed cost evaluation on SBC.
         consider_footprint: false
         repulsion_weight: 1.5
         critical_weight: 20.0

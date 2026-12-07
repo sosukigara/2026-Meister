@@ -37,6 +37,17 @@ def gen_header(cfg) -> str:
     r = proto['ranges']
     ids = bus['servo_ids']
 
+    if proto['feedback_hz'] <= 0 or proto['control_hz'] <= 0:
+        raise ValueError('protocol.feedback_hz and protocol.control_hz must be > 0')
+    if len(ids['steering']) > axes['steering']:
+        raise ValueError(
+            f"bus.servo_ids.steering length ({len(ids['steering'])}) > protocol.axes.steering ({axes['steering']})"
+        )
+    if len(ids['arm']) < axes['arm']:
+        raise ValueError(
+            f"bus.servo_ids.arm length ({len(ids['arm'])}) < protocol.axes.arm ({axes['arm']})"
+        )
+
     def lo(name):
         return r[name][0]
 
@@ -142,7 +153,8 @@ def gen_header(cfg) -> str:
         f'constexpr uint8_t  kBusReadChunk  = {bus["read_chunk"]};',
         f'constexpr uint32_t kBusRespTimeoutUs = {bus["resp_timeout_us"]};',
         f'constexpr uint32_t kBusInterFrameGapUs = {bus["inter_frame_gap_us"]};',
-        f'constexpr uint8_t  kBusSteeringIds[{axes["steering"]}] = {_array(ids["steering"])};',
+        f'constexpr uint8_t  kBusSteeringCount = {len(ids["steering"])};',
+        f'constexpr uint8_t  kBusSteeringIds[kBusSteeringCount] = {_array(ids["steering"])};',
         f'constexpr uint8_t  kBusArmIds[{axes["arm"]}] = {_array(ids["arm"][: axes["arm"]])};',
         '',
         '// ---- バイト順。判定は feetech::Endianness を使う ----',
@@ -167,12 +179,12 @@ def main() -> int:
                     help='生成はするが書き込まない（差分判定用）')
     opts = ap.parse_args()
 
-    cfg = yaml.safe_load(YAML_PATH.read_text())
+    cfg = yaml.safe_load(YAML_PATH.read_text(encoding='utf-8'))
     targets = [(H_OUT, gen_header(cfg))]
 
     stale = []
     for path, content in targets:
-        old = path.read_text() if path.is_file() else None
+        old = path.read_text(encoding='utf-8') if path.is_file() else None
         if old == content:
             print(f'  up-to-date  {path.relative_to(ROOT)}')
             continue
@@ -180,7 +192,8 @@ def main() -> int:
         if opts.check:
             print(f'  STALE       {path.relative_to(ROOT)}')
         else:
-            path.write_text(content)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding='utf-8')
             print(f'  generated   {path.relative_to(ROOT)}')
 
     if opts.check and stale:

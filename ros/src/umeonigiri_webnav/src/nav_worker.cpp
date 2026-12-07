@@ -41,14 +41,26 @@ std::vector<TourLeg> PartitionTourLegs(const std::vector<Waypoint>& waypoints) {
 
 NavWorker::~NavWorker() { Stop(); }
 
-void NavWorker::Start() { thread_ = std::thread([this] { Run(); }); }
+void NavWorker::Start() {
+  if (started_.exchange(true)) {
+    return;
+  }
+  stop_requested_.store(false);
+  thread_ = std::thread([this] { Run(); });
+}
 
 void NavWorker::Stop() {
   stop_requested_.store(true);
+  canceled_up_to_.store(tour_seq_.load());
   wakeup_.notify_all();
   if (thread_.joinable()) {
     thread_.join();
   }
+  started_.store(false);
+}
+
+bool NavWorker::IsTourCanceled(std::uint64_t tour_id) const {
+  return stop_requested_.load() || canceled_up_to_.load() >= tour_id;
 }
 
 nlohmann::json NavWorker::Status() const {
@@ -57,16 +69,32 @@ nlohmann::json NavWorker::Status() const {
 }
 
 void NavWorker::Submit(const std::vector<Waypoint>& waypoints) {
-  // Clear prior cancel flag before queueing so new goals are not immediately canceled.
-  cancel_requested_.store(false);
   {
     std::lock_guard<std::mutex> lock(lock_);
-    queue_.push_back(waypoints);
+    const std::uint64_t id = tour_seq_.fetch_add(1) + 1;
+    canceled_up_to_.store(id - 1);
+    queue_.clear();
+    queue_.push_back(TourJob{id, waypoints});
+    status_.update({{"state", "queued"},
+                    {"tour_id", id},
+                    {"waypoint_count", static_cast<int>(waypoints.size())},
+                    {"current_waypoint", 0},
+                    {"completed_waypoints", 0},
+                    {"message", "ルートを待機中..."}});
   }
   wakeup_.notify_one();
 }
 
-void NavWorker::Cancel() { cancel_requested_.store(true); }
+void NavWorker::Cancel() {
+  std::lock_guard<std::mutex> lock(lock_);
+  canceled_up_to_.store(tour_seq_.load());
+  queue_.clear();
+  const std::string st = status_.value("state", "");
+  if (st == "queued" || st == "sending" || st == "navigating") {
+    status_["state"] = "canceled";
+    status_["message"] = "停止しました";
+  }
+}
 
 void NavWorker::SetStatus(const nlohmann::json& patch) {
   std::lock_guard<std::mutex> lock(lock_);
@@ -93,17 +121,20 @@ void NavWorker::Run() {
   SetStatus({{"state", "idle"}, {"nav2_ready", true}, {"message", "待機中"}});
 
   while (!stop_requested_.load()) {
-    std::vector<Waypoint> tour;
+    TourJob job;
     {
       std::unique_lock<std::mutex> lock(lock_);
       wakeup_.wait(lock, [this] { return stop_requested_.load() || !queue_.empty(); });
       if (stop_requested_.load()) {
         return;
       }
-      tour = std::move(queue_.front());
+      job = std::move(queue_.front());
       queue_.pop_front();
     }
-    RunTour(tour);
+    if (IsTourCanceled(job.id)) {
+      continue;
+    }
+    RunTour(job);
   }
 }
 
@@ -122,11 +153,14 @@ void NavWorker::WaitUntilNav2Active() {
     }
     auto request = std::make_shared<lifecycle_msgs::srv::GetState::Request>();
     auto future = client->async_send_request(request);
-    if (rclcpp::spin_until_future_complete(node_, future, kNavigationWait) ==
-            rclcpp::FutureReturnCode::SUCCESS &&
+    const auto rc = rclcpp::spin_until_future_complete(node_, future, kNavigationWait);
+    if (rc == rclcpp::FutureReturnCode::SUCCESS &&
         future.get()->current_state.label == "active") {
       RCLCPP_INFO(node_->get_logger(), "Nav2 が起動しました");
       return;
+    }
+    if (rc != rclcpp::FutureReturnCode::SUCCESS) {
+      client->remove_pending_request(future);
     }
     WaitFor(kNavigationPoll);
   }
@@ -144,14 +178,14 @@ geometry_msgs::msg::PoseStamped NavWorker::ToPoseStamped(
   return pose;
 }
 
-NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint) {
-  while (rclcpp::ok() && !stop_requested_.load() && !cancel_requested_.load()) {
+NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint, std::uint64_t tour_id) {
+  while (rclcpp::ok() && !IsTourCanceled(tour_id)) {
     if (nav_client_->action_server_is_ready()) {
       break;
     }
     nav_client_->wait_for_action_server(kActionServerWait);
   }
-  if (!rclcpp::ok() || stop_requested_.load() || cancel_requested_.load()) {
+  if (!rclcpp::ok() || IsTourCanceled(tour_id)) {
     return Outcome::kCanceled;
   }
 
@@ -166,25 +200,30 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint) {
   if (!goal_handle_) {
     return Outcome::kRejected;
   }
+  SetStatus({{"state", "navigating"}, {"message", "移動中..."}});
 
   auto result_future = nav_client_->async_get_result(goal_handle_);
   bool cancel_sent = false;
+  std::chrono::steady_clock::time_point cancel_deadline{};
   while (rclcpp::ok() && !stop_requested_.load()) {
     if (rclcpp::spin_until_future_complete(node_, result_future, kResultPoll) ==
         rclcpp::FutureReturnCode::SUCCESS) {
       break;
     }
-    if (cancel_requested_.load() && !cancel_sent) {
+    if (IsTourCanceled(tour_id) && !cancel_sent) {
       auto cancel_future = nav_client_->async_cancel_goal(goal_handle_);
       rclcpp::spin_until_future_complete(node_, cancel_future, kCancelResponseWait);
       cancel_sent = true;
+      cancel_deadline = std::chrono::steady_clock::now() + kCancelResponseWait;
+    } else if (cancel_sent && std::chrono::steady_clock::now() >= cancel_deadline) {
+      break;
     }
   }
   if (stop_requested_.load() && !cancel_sent && rclcpp::ok()) {
     auto cancel_future = nav_client_->async_cancel_goal(goal_handle_);
     rclcpp::spin_until_future_complete(node_, cancel_future, std::chrono::milliseconds(500));
   }
-  if (!rclcpp::ok() || stop_requested_.load() || cancel_requested_.load()) {
+  if (!rclcpp::ok() || IsTourCanceled(tour_id)) {
     // Prefer explicit cancel flag over result code if cancel was requested mid-flight.
     return Outcome::kCanceled;
   }
@@ -200,14 +239,14 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint) {
 
 NavWorker::Outcome NavWorker::GoThroughPoses(
     const std::vector<Waypoint>& waypoints, std::size_t start_idx,
-    std::size_t end_idx, int& completed) {
-  while (rclcpp::ok() && !stop_requested_.load() && !cancel_requested_.load()) {
+    std::size_t end_idx, int& completed, std::uint64_t tour_id) {
+  while (rclcpp::ok() && !IsTourCanceled(tour_id)) {
     if (through_client_->action_server_is_ready()) {
       break;
     }
     through_client_->wait_for_action_server(kActionServerWait);
   }
-  if (!rclcpp::ok() || stop_requested_.load() || cancel_requested_.load()) {
+  if (!rclcpp::ok() || IsTourCanceled(tour_id)) {
     return Outcome::kCanceled;
   }
 
@@ -221,10 +260,10 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
   auto leg_passed = std::make_shared<int>(0);
   auto options = rclcpp_action::Client<NavigateThroughPoses>::SendGoalOptions();
   options.feedback_callback =
-      [this, start_idx, leg_len, leg_passed](
+      [this, start_idx, leg_len, leg_passed, tour_id](
           rclcpp_action::ClientGoalHandle<NavigateThroughPoses>::SharedPtr,
           const std::shared_ptr<const NavigateThroughPoses::Feedback> feedback) {
-        if (!feedback || stop_requested_.load()) {
+        if (!feedback || IsTourCanceled(tour_id)) {
           return;
         }
         const int remaining = static_cast<int>(feedback->number_of_poses_remaining);
@@ -249,18 +288,23 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
   if (!through_goal_handle_) {
     return Outcome::kRejected;
   }
+  SetStatus({{"state", "navigating"}, {"message", "移動中..."}});
 
   auto result_future = through_client_->async_get_result(through_goal_handle_);
   bool cancel_sent = false;
+  std::chrono::steady_clock::time_point cancel_deadline{};
   while (rclcpp::ok() && !stop_requested_.load()) {
     if (rclcpp::spin_until_future_complete(node_, result_future, kResultPoll) ==
         rclcpp::FutureReturnCode::SUCCESS) {
       break;
     }
-    if (cancel_requested_.load() && !cancel_sent) {
+    if (IsTourCanceled(tour_id) && !cancel_sent) {
       auto cancel_future = through_client_->async_cancel_goal(through_goal_handle_);
       rclcpp::spin_until_future_complete(node_, cancel_future, kCancelResponseWait);
       cancel_sent = true;
+      cancel_deadline = std::chrono::steady_clock::now() + kCancelResponseWait;
+    } else if (cancel_sent && std::chrono::steady_clock::now() >= cancel_deadline) {
+      break;
     }
   }
   if (stop_requested_.load() && !cancel_sent && rclcpp::ok()) {
@@ -268,7 +312,7 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
     rclcpp::spin_until_future_complete(node_, cancel_future, std::chrono::milliseconds(500));
   }
   completed = static_cast<int>(start_idx) + *leg_passed;
-  if (!rclcpp::ok() || stop_requested_.load() || cancel_requested_.load()) {
+  if (!rclcpp::ok() || IsTourCanceled(tour_id)) {
     return Outcome::kCanceled;
   }
   switch (result_future.get().code) {
@@ -281,19 +325,20 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
   }
 }
 
-void NavWorker::RunTour(const std::vector<Waypoint>& waypoints) {
+void NavWorker::RunTour(const TourJob& job) {
+  const auto& waypoints = job.waypoints;
   const std::string count = std::to_string(waypoints.size());
   int completed = 0;
   SetStatus({{"state", "sending"},
+             {"tour_id", job.id},
              {"waypoint_count", static_cast<int>(waypoints.size())},
              {"current_waypoint", 0},
              {"completed_waypoints", 0},
              {"message", count + " 地点へのルートを送信中..."}});
-  SetStatus({{"state", "navigating"}, {"message", "移動中..."}});
 
   Outcome outcome = Outcome::kFailed;
   for (const TourLeg& leg : PartitionTourLegs(waypoints)) {
-    if (cancel_requested_.load() || stop_requested_.load()) {
+    if (IsTourCanceled(job.id)) {
       break;
     }
     const bool is_through = (leg.end > leg.start);
@@ -301,25 +346,28 @@ void NavWorker::RunTour(const std::vector<Waypoint>& waypoints) {
                {"completed_waypoints", completed},
                {"message", "地点 " + std::to_string(leg.start + 1) +
                                (is_through ? " を通過中..." : " へ移動中...")}});
-    outcome = is_through ? GoThroughPoses(waypoints, leg.start, leg.end, completed)
-                         : GoToPose(waypoints[leg.start]);
-    if (cancel_requested_.load() || outcome != Outcome::kSucceeded) {
+    outcome = is_through ? GoThroughPoses(waypoints, leg.start, leg.end, completed, job.id)
+                         : GoToPose(waypoints[leg.start], job.id);
+    if (IsTourCanceled(job.id) || outcome != Outcome::kSucceeded) {
       break;
     }
     completed = static_cast<int>(leg.end + 1);
     SetStatus({{"completed_waypoints", completed}});
   }
 
-  if (cancel_requested_.load() || stop_requested_.load()) {
+  if (IsTourCanceled(job.id)) {
     SetStatus({{"state", "canceled"},
+               {"tour_id", job.id},
                {"completed_waypoints", completed},
                {"message", "停止しました"}});
   } else if (outcome == Outcome::kSucceeded) {
     SetStatus({{"state", "succeeded"},
+               {"tour_id", job.id},
                {"completed_waypoints", completed},
                {"message", "全地点に到着しました"}});
   } else {
     SetStatus({{"state", "failed"},
+               {"tour_id", job.id},
                {"completed_waypoints", completed},
                {"message", "ナビゲーションに失敗しました"}});
   }

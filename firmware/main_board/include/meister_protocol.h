@@ -124,5 +124,21 @@ ParseResult ParseFrame(const uint8_t* data, size_t len, Frame* out);
 int16_t FrameGetInt16(const Frame& frame, size_t offset);
 uint8_t FrameGetU8(const Frame& frame, size_t offset);
 
+// Stateful byte-stream decoder with sliding resync on bad checksum/type.
+class StreamDecoder {
+ public:
+  bool feedByte(uint8_t byte, Frame* out);
+  uint32_t errorCount() const { return errorCount_; }
+  void reset();
+
+ private:
+  void incrementError();
+  void resyncAfterError();
+
+  uint8_t buf_[kMaxFrameSize] = {};
+  size_t len_ = 0;
+  uint32_t errorCount_ = 0;
+};
+
 }  // namespace proto
 }  // namespace meister

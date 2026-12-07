@@ -33,6 +33,11 @@ void TargetSelector::Reset() {
 }
 
 bool TargetSelector::IsCandidate(const Detection& det) const {
+  if (!std::isfinite(det.confidence) || !std::isfinite(det.x1) ||
+      !std::isfinite(det.y1) || !std::isfinite(det.x2) ||
+      !std::isfinite(det.y2)) {
+    return false;
+  }
   if (det.confidence < options_.min_confidence) {
     return false;
   }
@@ -61,7 +66,9 @@ Target TargetSelector::Select(const std::vector<Detection>& detections,
   const float pred_y = last_center_y_ + vel_y_;
 
   if (has_lock_) {
-    const float lock_radius_sq = options_.lock_radius_px * options_.lock_radius_px;
+    const float lock_radius =
+        std::isfinite(options_.lock_radius_px) ? std::max(0.0f, options_.lock_radius_px) : 0.0f;
+    const float lock_radius_sq = lock_radius * lock_radius;
     float best_dist = std::numeric_limits<float>::max();
     for (std::size_t i = 0; i < detections.size(); ++i) {
       const Detection& det = detections[i];
@@ -134,18 +141,27 @@ Target TargetSelector::Select(const std::vector<Detection>& detections,
     vel_y_ = 0.0f;
   }
 
+  filtered_cx = std::clamp(filtered_cx, 0.0f, static_cast<float>(image_width));
+  filtered_cy = std::clamp(filtered_cy, 0.0f, static_cast<float>(image_height));
+
   target.valid = true;
   target.detection = det;
   if (kept_lock) {
     const float sx = filtered_cx - meas_cx;
     const float sy = filtered_cy - meas_cy;
-    target.detection.x1 = std::clamp(det.x1 + sx, 0.0f, static_cast<float>(image_width));
-    target.detection.x2 = std::clamp(det.x2 + sx, 0.0f, static_cast<float>(image_width));
-    target.detection.y1 = std::clamp(det.y1 + sy, 0.0f, static_cast<float>(image_height));
-    target.detection.y2 = std::clamp(det.y2 + sy, 0.0f, static_cast<float>(image_height));
+    const float nx1 = std::clamp(det.x1 + sx, 0.0f, static_cast<float>(image_width));
+    const float nx2 = std::clamp(det.x2 + sx, 0.0f, static_cast<float>(image_width));
+    const float ny1 = std::clamp(det.y1 + sy, 0.0f, static_cast<float>(image_height));
+    const float ny2 = std::clamp(det.y2 + sy, 0.0f, static_cast<float>(image_height));
+    if (nx2 > nx1 && ny2 > ny1) {
+      target.detection.x1 = nx1;
+      target.detection.x2 = nx2;
+      target.detection.y1 = ny1;
+      target.detection.y2 = ny2;
+    }
   }
-  target.offset_x = (filtered_cx - center_x) / center_x;
-  target.offset_y = (filtered_cy - center_y) / center_y;
+  target.offset_x = std::clamp((filtered_cx - center_x) / center_x, -1.0f, 1.0f);
+  target.offset_y = std::clamp((filtered_cy - center_y) / center_y, -1.0f, 1.0f);
   target.locked = kept_lock;
 
   has_lock_ = true;

@@ -13,10 +13,17 @@ bool FocDrive::motionAllowed() {
     Serial.println(F("ERR motor not initialized"));
     return false;
   }
-  // Enforce 10 V start gate only when starting from stopped; runtime sag is handled by checkHealth().
+  // Enforce 10 V start gate and OVP gate when starting from stopped; runtime sag is handled by checkHealth().
   if (!motor_.enabled && board_.undervoltage()) {
     printPrefix();
     Serial.print(F("ERR undervoltage, motion refused. vin="));
+    Serial.print(board_.vinVolts(), 2);
+    Serial.println(F(" V"));
+    return false;
+  }
+  if (board_.overvoltage()) {
+    printPrefix();
+    Serial.print(F("ERR overvoltage, motion refused. vin="));
     Serial.print(board_.vinVolts(), 2);
     Serial.println(F(" V"));
     return false;
@@ -46,8 +53,10 @@ bool FocDrive::prepareClosedLoop(MotionControlType type) {
   motor_.PID_velocity.limit = user_current_limit_;
   updateDynamicVoltageLimit();
   // Reset integrator only on mode entry; resetting on deadman resends pulses PWM.
-  if (type == MotionControlType::velocity) resetVelocityPid();
-  motor_.enable();
+  if (type == MotionControlType::velocity || type == MotionControlType::angle) {
+    resetVelocityPid();
+  }
+  if (!motor_.enabled) motor_.enable();
   return true;
 }
 
@@ -135,16 +144,14 @@ bool FocDrive::diagnose() {
   motor_.current_limit = user_current_limit_;
   motor_.voltage_limit = openloop_voltage_;
   motor_.enable();
+  motor_.motion_cnt = motor_.motion_downsample;
   motor_.move(0.0f);
+  delay(10);
   float ia = 0.0f, ib = 0.0f;
   constexpr int kSamples = 100;
   for (int i = 0; i < kSamples; ++i) {
     const PhaseCurrent_s c = cs_.getPhaseCurrents();
-    const float ca = fabsf(c.a);
-    const float cb = fabsf(c.b);
-    const float cc = fabsf(c.a + c.b);
-    float peak = ca > cb ? ca : cb;
-    if (cc > peak) peak = cc;
+    const float peak = foc::clarkePhaseCurrentAmps(c.a, c.b);
     // Blocking loop bypasses poll(), so check OC per sample.
     if (peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kHardOcTripAmps) {
       emergencyStop();
@@ -161,9 +168,11 @@ bool FocDrive::diagnose() {
   motor_.disable();
   ia /= kSamples;
   ib /= kSamples;
-  const float ma = ia >= 0.0f ? ia : -ia;
-  const float mb = ib >= 0.0f ? ib : -ib;
-  const float measured = ma > mb ? ma : mb;
+  const float ma = fabsf(ia);
+  const float mb = fabsf(ib);
+  const float mc = fabsf(ia + ib);
+  float measured = ma > mb ? ma : mb;
+  if (mc > measured) measured = mc;
   const float expected = openloop_voltage_ / foc_cfg::kPhaseResistanceOhms;
   const float ratio = expected > 0.0f ? measured / expected : 0.0f;
   openloop_cool_until_ = millis() + foc_cfg::kDiagnoseCooldownMs;
@@ -212,15 +221,24 @@ bool FocDrive::probeCurrents() {
     driver_.setPwm(ph == 0 ? foc_cfg::kAlignVoltageVolts : 0.0f,
                    ph == 1 ? foc_cfg::kAlignVoltageVolts : 0.0f,
                    ph == 2 ? foc_cfg::kAlignVoltageVolts : 0.0f);
-    delay(200);
+    for (int w = 0; w < 100; ++w) {
+      const PhaseCurrent_s cw = cs_.getPhaseCurrents();
+      const float peak = foc::clarkePhaseCurrentAmps(cw.a, cw.b);
+      if (peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kHardOcTripAmps) {
+        driver_.setPwm(0, 0, 0);
+        emergencyStop();
+        printPrefix();
+        Serial.print(F("PROBE OC aborted, I="));
+        Serial.print(peak, 2);
+        Serial.println(F(" A"));
+        return false;
+      }
+      delay(2);
+    }
     PhaseCurrent_s c = cs_.getPhaseCurrents();
     for (int i = 0; i < 100; ++i) {
       const PhaseCurrent_s c1 = cs_.getPhaseCurrents();
-      const float ca = fabsf(c1.a);
-      const float cb = fabsf(c1.b);
-      const float cc = fabsf(c1.a + c1.b);
-      float peak = ca > cb ? ca : cb;
-      if (cc > peak) peak = cc;
+      const float peak = foc::clarkePhaseCurrentAmps(c1.a, c1.b);
       if (peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kHardOcTripAmps) {
         driver_.setPwm(0, 0, 0);
         emergencyStop();

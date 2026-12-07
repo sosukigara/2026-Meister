@@ -5,8 +5,6 @@
 #include <Arduino.h>
 #include <Wire.h>
 
-#include "meister_config.h"
-
 namespace meister {
 namespace hal {
 namespace imu_bno055 {
@@ -26,8 +24,22 @@ constexpr uint8_t kRegSysTrigger = 0x3F;
 constexpr uint8_t kSysTriggerReset = 0x20;
 constexpr uint8_t kRegPageId = 0x07;
 
+constexpr uint16_t kMaxRawHeading = 5760;  // 360.0 deg * 16 LSB/deg
+constexpr uint16_t kI2cTimeoutMs = 20;
+
+enum class InitPhase : uint8_t {
+  kIdle = 0,
+  kWaitReset,
+  kWaitConfig,
+  kWaitPwr,
+  kWaitNdof,
+  kReady,
+  kFailed,
+};
+
 uint8_t gAddr = 0;
-bool gReady = false;
+InitPhase gPhase = InitPhase::kIdle;
+uint32_t gPhaseStartMs = 0;
 
 bool writeReg(uint8_t reg, uint8_t val) {
   Wire.beginTransmission(gAddr);
@@ -42,7 +54,11 @@ bool readRegs(uint8_t reg, uint8_t* buf, size_t n) {
   if (Wire.endTransmission(false) != 0) {
     return false;
   }
-  if (Wire.requestFrom(gAddr, static_cast<uint8_t>(n)) != n) {
+  const size_t got = Wire.requestFrom(gAddr, static_cast<uint8_t>(n));
+  if (got != n) {
+    while (Wire.available() > 0) {
+      (void)Wire.read();
+    }
     return false;
   }
   for (size_t i = 0; i < n; ++i) {
@@ -53,53 +69,109 @@ bool readRegs(uint8_t reg, uint8_t* buf, size_t n) {
 
 }  // namespace
 
-bool begin(uint8_t sda, uint8_t scl, uint8_t addr) {
+void startInit(uint8_t sda, uint8_t scl, uint8_t addr, uint32_t nowMs) {
   gAddr = addr;
-  gReady = false;
+  gPhase = InitPhase::kFailed;
   Wire.begin(static_cast<int>(sda), static_cast<int>(scl));
+  Wire.setTimeOut(kI2cTimeoutMs);
   if (!writeReg(kRegSysTrigger, kSysTriggerReset)) {
-    return false;  // bail immediately if BNO055 is absent (avoids 650 ms delay)
+    return;
   }
-  delay(650);
-  if (!writeReg(kRegPageId, 0)) {
-    return false;
-  }
-  uint8_t chip = 0;
-  if (!readRegs(kRegChipId, &chip, 1) || chip != kExpectedChipId) {
-    return false;
-  }
-  if (!writeReg(kRegPwrMode, kPwrModeNormal)) {
-    return false;
-  }
-  delay(50);
-  if (!writeReg(kRegOprMode, kOprModeNdof)) {
-    return false;
-  }
-  delay(30);
-  gReady = true;
-  return true;
+  gPhase = InitPhase::kWaitReset;
+  gPhaseStartMs = nowMs;
 }
 
-bool ready() { return gReady; }
+InitStatus pollInit(uint32_t nowMs) {
+  switch (gPhase) {
+    case InitPhase::kWaitReset:
+      if (nowMs - gPhaseStartMs < 650) {
+        return InitStatus::kInProgress;
+      }
+      if (!writeReg(kRegPageId, 0)) {
+        gPhase = InitPhase::kFailed;
+        return InitStatus::kFailed;
+      }
+      {
+        uint8_t chip = 0;
+        if (!readRegs(kRegChipId, &chip, 1) || chip != kExpectedChipId) {
+          gPhase = InitPhase::kFailed;
+          return InitStatus::kFailed;
+        }
+      }
+      if (!writeReg(kRegOprMode, kOprModeConfig)) {
+        gPhase = InitPhase::kFailed;
+        return InitStatus::kFailed;
+      }
+      gPhase = InitPhase::kWaitConfig;
+      gPhaseStartMs = nowMs;
+      return InitStatus::kInProgress;
+
+    case InitPhase::kWaitConfig:
+      if (nowMs - gPhaseStartMs < 20) {
+        return InitStatus::kInProgress;
+      }
+      if (!writeReg(kRegPwrMode, kPwrModeNormal)) {
+        gPhase = InitPhase::kFailed;
+        return InitStatus::kFailed;
+      }
+      gPhase = InitPhase::kWaitPwr;
+      gPhaseStartMs = nowMs;
+      return InitStatus::kInProgress;
+
+    case InitPhase::kWaitPwr:
+      if (nowMs - gPhaseStartMs < 10) {
+        return InitStatus::kInProgress;
+      }
+      if (!writeReg(kRegOprMode, kOprModeNdof)) {
+        gPhase = InitPhase::kFailed;
+        return InitStatus::kFailed;
+      }
+      gPhase = InitPhase::kWaitNdof;
+      gPhaseStartMs = nowMs;
+      return InitStatus::kInProgress;
+
+    case InitPhase::kWaitNdof:
+      if (nowMs - gPhaseStartMs < 30) {
+        return InitStatus::kInProgress;
+      }
+      gPhase = InitPhase::kReady;
+      return InitStatus::kReady;
+
+    case InitPhase::kReady:
+      return InitStatus::kReady;
+
+    case InitPhase::kIdle:
+    case InitPhase::kFailed:
+    default:
+      return InitStatus::kFailed;
+  }
+}
+
+bool ready() { return gPhase == InitPhase::kReady; }
 
 bool readYaw(int16_t* yawTenths, uint8_t* calib) {
-  if (!gReady || yawTenths == nullptr || calib == nullptr) {
+  if (gPhase != InitPhase::kReady || yawTenths == nullptr || calib == nullptr) {
     return false;
   }
   uint8_t raw[2];
   if (!readRegs(kRegEulerHeading, raw, sizeof(raw))) {
-    gReady = false;
+    gPhase = InitPhase::kFailed;
     return false;
   }
-  const int16_t heading =
-      static_cast<int16_t>(static_cast<uint16_t>(raw[0]) |
-                           (static_cast<uint16_t>(raw[1]) << 8));
+  const uint16_t heading = static_cast<uint16_t>(raw[0]) |
+                           static_cast<uint16_t>(static_cast<uint16_t>(raw[1]) << 8);
+  if (heading > kMaxRawHeading) {
+    gPhase = InitPhase::kFailed;
+    return false;
+  }
+  uint8_t calibByte = 0;
+  if (!readRegs(kRegCalibStat, &calibByte, 1)) {
+    gPhase = InitPhase::kFailed;
+    return false;
+  }
   // BNO055 heading LSB = 1/16 deg; convert to 0.1 deg (10/16 = 5/8) with rounding.
-  *yawTenths = static_cast<int16_t>((static_cast<int32_t>(heading) * 5 + 4) / 8);
-  if (!readRegs(kRegCalibStat, calib, 1)) {
-    gReady = false;
-    return false;
-  }
+  *yawTenths = static_cast<int16_t>((static_cast<uint32_t>(heading) * 5u + 4u) / 8u);
+  *calib = calibByte;
   return true;
 }
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include <rclcpp/rclcpp.hpp>
 
 #include <sensor_msgs/msg/imu.hpp>
@@ -11,7 +13,7 @@ namespace umeonigiri_serial_bridge {
 
 class FeedbackPublisher {
  public:
-  explicit FeedbackPublisher(rclcpp::Node& node);
+  explicit FeedbackPublisher(rclcpp::Node& node, const std::string& imu_topic = "/imu/data");
 
   void PublishState(const Feedback& feedback);
   void PublishImu(const ImuReport& imu);

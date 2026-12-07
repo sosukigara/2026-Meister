@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <memory>
@@ -44,14 +46,18 @@ class HandLandmarksNode final : public rclcpp::Node {
   HandLandmarksNode()
       : rclcpp::Node(kNodeName),
         min_interval_(MinInterval(*this)),
-        hand_timeout_(declare_parameter<double>("hand_timeout_sec", 0.5)) {
+        hand_timeout_(SanitizeTimeout(declare_parameter<double>("hand_timeout_sec", 0.5))) {
     const std::string image_topic =
         declare_parameter<std::string>("image_topic", "/camera/image_raw");
+    const double raw_score = declare_parameter<double>("score_threshold", 0.2);
+    const float score_threshold = static_cast<float>(
+        std::isfinite(raw_score) ? std::clamp(raw_score, 0.0, 1.0) : 0.2);
     detector_ = std::make_unique<HandLandmarkDetector>(
         declare_parameter<std::string>("model_path", ""),
-        static_cast<float>(declare_parameter<double>("score_threshold", 0.2)),
+        score_threshold,
         kHandDefaultNumLandmarks,
-        declare_parameter<int>("inference_threads", 2));
+        static_cast<int>(std::max<int64_t>(
+            1, declare_parameter<int>("inference_threads", 2))));
 
     RCLCPP_INFO(get_logger(), "手 keypoint モデルを読み込みました: %s",
                 detector_->model_path().c_str());
@@ -61,21 +67,31 @@ class HandLandmarksNode final : public rclcpp::Node {
                 hand_timeout_);
 
     pub_ = create_publisher<geometry_msgs::msg::PoseArray>("hand_landmarks", 10);
+    auto image_qos = rclcpp::QoS(rclcpp::KeepLast(1));
+    image_qos.best_effort();
+    image_qos.durability_volatile();
     sub_image_ = create_subscription<sensor_msgs::msg::Image>(
-        image_topic, 10,
+        image_topic, image_qos,
         [this](sensor_msgs::msg::Image::ConstSharedPtr msg) { OnImage(*msg); });
   }
 
  private:
   static double MinInterval(rclcpp::Node& node) {
     const double rate = node.declare_parameter<double>("rate", 3.0);
-    return rate > 0.0 ? 1.0 / rate : 0.0;
+    return (std::isfinite(rate) && rate > 0.0) ? 1.0 / rate : 0.0;
+  }
+
+  static double SanitizeTimeout(double v) {
+    return (std::isfinite(v) && v >= 0.0) ? v : 0.5;
   }
 
   // Emit empty PoseArray once after hand_timeout_ elapses.
   bool ClearDue(const rclcpp::Time& stamp) const {
     if (last_detection_time_.nanoseconds() == 0 || clear_published_) {
       return false;
+    }
+    if (stamp < last_detection_time_) {
+      return true;
     }
     return (stamp - last_detection_time_).seconds() >= hand_timeout_;
   }
@@ -86,6 +102,7 @@ class HandLandmarksNode final : public rclcpp::Node {
     }
     const rclcpp::Time stamp = now();
     if (last_process_time_.nanoseconds() != 0 &&
+        stamp >= last_process_time_ &&
         (stamp - last_process_time_).seconds() < min_interval_) {
       return;
     }
@@ -94,7 +111,7 @@ class HandLandmarksNode final : public rclcpp::Node {
 
     std::optional<HandLandmarks> result;
     try {
-      result = detector_->Detect(BgrFromImageMsg(msg));
+      result = detector_->Detect(BgrViewOrConvertFromImageMsg(msg));
     } catch (const std::exception& e) {
       // Log and drop bad frames instead of killing the subscription.
       RCLCPP_ERROR(get_logger(), "手 keypoint 推定に失敗しました: %s", e.what());

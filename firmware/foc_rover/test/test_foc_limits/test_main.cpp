@@ -103,6 +103,26 @@ void test_timeout_wraps_at_49_days() {
   TEST_ASSERT_FALSE(foc::timeoutElapsed(0x100u, 0x100u, 100u));
 }
 
+void test_clarke_phase_current_amps() {
+  // Balanced 3-phase at theta=0: ia = I, ib = -I/2 -> clarke == I
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 4.0f, foc::clarkePhaseCurrentAmps(4.0f, -2.0f));
+  // At 30 deg: ia = sqrt(3)/2*I, ib = 0 -> clarke == I
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 4.0f,
+                           foc::clarkePhaseCurrentAmps(4.0f * 0.8660254f, 0.0f));
+  TEST_ASSERT_FALSE(std::isfinite(foc::clarkePhaseCurrentAmps(NAN, 1.0f)));
+}
+
+void test_leaky_debounce() {
+  foc::LeakyDebounce db;
+  TEST_ASSERT_FALSE(db.update(100, true, 10));
+  TEST_ASSERT_FALSE(db.update(106, true, 10));
+  TEST_ASSERT_FALSE(db.update(107, false, 10));  // accum: 6 -> 5
+  TEST_ASSERT_FALSE(db.update(111, true, 10));   // accum: 5 -> 9
+  TEST_ASSERT_TRUE(db.update(112, true, 10));    // accum: 9 -> 10 (trip)
+  db.reset();
+  TEST_ASSERT_FALSE(db.update(200, false, 10));
+}
+
 }  // namespace
 
 int main() {
@@ -117,5 +137,7 @@ int main() {
   RUN_TEST(test_pole_pair_arg_validation);
   RUN_TEST(test_cooldown_wraps_at_49_days);
   RUN_TEST(test_timeout_wraps_at_49_days);
+  RUN_TEST(test_clarke_phase_current_amps);
+  RUN_TEST(test_leaky_debounce);
   return UNITY_END();
 }
