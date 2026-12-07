@@ -1,6 +1,6 @@
 # Code Map
 
-> Target repository: `sosukigara/2026-Meister` | Created: 2026-09-27 | Updated: 2026-09-27
+> Target repository: `sosukigara/2026-Meister` | Created: 2026-09-27 | Updated: 2026-12-07
 > This file summarizes on a single page which files in this repository do what and what they depend on. **Design decisions belong in the respective design docs, and requirements belong in features.** This file is strictly a map.
 
 ---
@@ -41,7 +41,8 @@ Semi-distributed architecture. **Real-time control runs on the ESP32; perception
 | `umeonigiri_vision` | YOLOv8n ONNX detection → `detections` | `detection_node` / `hand_landmarks_node` / `pc_camera` (all C++) | OpenCV, ONNX Runtime |
 | `umeonigiri_webnav` | Web UI (map, pose, path, vision monitor) | `umeonigiri_webnav_server` (C++) | `umeonigiri_description` |
 | `umeonigiri_serial_bridge` | **`/cmd_vel` → UART frame, `/esp32/state` ← `FB_STATE`** | `umeonigiri_serial_bridge` / `umeonigiri_comm_check` / `umeonigiri_hz_measure` (all C++) | `libserial`, firmware protocol sources |
-| `umeonigiri_lidar` | LD-D500 LiDAR → `/scan` (vendored, MIT) | `d500_node` (C++) | None (`termios` only) |
+| `umeonigiri_lidar` | LD-D500 LiDAR → `/scan` with deskew & 3D IMU tilt compensation (vendored, MIT) | `d500_node` (C++) | None (`termios` only) |
+| `umeonigiri_moveit_config` | 4-DOF virtual arm MoveIt 2 config, Gazebo bridge, analytical IK & auto-grasp | `auto_grasp.launch.py`, `demo.launch.py`, `arm_gazebo_bridge`, `auto_grasp_node` | `umeonigiri_description`, MoveIt 2 |
 
 ### Inside `umeonigiri_serial_bridge` (PC–ESP32 interface — critical path)
 
@@ -119,7 +120,7 @@ Migrated from `ament_python` to `ament_cmake` on 2026-10-05. Executable names re
 |---|---|---|---|
 | `src/main.cpp` | 47 | `setup`/`loop` and wiring only | Arduino dependencies guarded with `#ifdef ARDUINO` |
 | `src/command_dispatch.cpp` | 112 | RX FSM (header → type → payload → checksum) and dispatch to mechanisms | Holds chassis and arm as member instances |
-| `src/base_chassis.cpp` / `src/arm.cpp` | 50 / 50 | Drive base (protocol has 6ch steering; physical robot has 4-wheel steering — see `robot:` section), 3-DOF arm (yaw, shoulder, wrist) + gripper | No static instances; initializer list shows construction order |
+| `src/base_chassis.cpp` / `src/arm.cpp` | 50 / 50 | Drive base (protocol has 6ch steering; physical robot has 4-wheel steering — see `robot:` section), 4-DOF arm (yaw, shoulder, elbow, wrist) + gripper | No static instances; initializer list shows construction order |
 | `src/feedback.cpp` | 34 | Periodic `FB_STATE` transmission | Interval defined by `config::kFeedbackIntervalMs` |
 | `src/hal/*.cpp` | 25–61 | LEDC wrapper / PWM servo / console servo / motor / protocol UART | Isolates 2.x vs 3.x API differences |
 | `include/hal/generated_config.h` | Generated | Generated from `ros/config/meister_robot.yaml` via `tools/gen_config.py` (Python output removed 2026-10-05) | Shared by both firmware and PC-side bridge |
@@ -195,7 +196,7 @@ main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
 | Bridge (C++, gtest) | `colcon test --packages-select umeonigiri_serial_bridge` | 67 tests (61 gtest + 6 CTest) |
 | Vision (C++, gtest) | `colcon test --packages-select umeonigiri_vision` | 54 cases (no real model required) |
 | Firmware build | `cd firmware/main_board && pio run -e esp32dev -e esp32dev_usbuart` | 2 envs |
-| Full build | `./build` | 6 packages |
+| Full build | `./build` | 7 packages |
 | Communication check | `ros2 run umeonigiri_serial_bridge umeonigiri_comm_check --port /dev/ttyUSB0` | 3 steps |
 | `FB_STATE` rate measurement | `ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --expect-hz 100` | — |
 
@@ -207,7 +208,9 @@ main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
 |---|---|
 | `firmware/main_board/platformio.ini` | Build envs and `MSTE_*` overrides (defaults live in `firmware/main_board/include/meister_config.h`) |
 | `ros/src/umeonigiri_description/config/*.yaml` | URDF / Nav2 parameters / bridge (for `ros_gz`; **excludes** serial config) |
-| `build` / `launch` / `launch_vision.sh` / `kill.sh` | Build and launch scripts. `launch` sets `ROS_LOCALHOST_ONLY=1` to avoid VPN multicast issues (**child processes only**; not inherited by `ros2` CLI in separate terminals) |
+| `build` / `launch` / `launch_arm_gasp.sh` / `launch_vision.sh` / `kill.sh` | Build and launch scripts. `launch` sets `ROS_LOCALHOST_ONLY=1` to avoid VPN multicast issues (**child processes only**; not inherited by `ros2` CLI in separate terminals) |
+| `firmware/foc_rover/`, `firmware/foc_sensorless/`, `firmware/m5stack_imu/` | Independent PlatformIO firmware projects for MKS ESP32 FOC V2.0 drive (sensored & sensorless) and M5Stack Tab5 BMI270 IMU |
+| `android/`, `tools/` | `MeisterVision` Android helper app and utility scripts (`gen_config.py`, `verify_urdf_render.py`, `fastsam/`, `grasp/`, `rknn/`, `voice_cmd_proto/`, `vision/`, `nlu_train/`, `rocker_bogie_sim/`) |
 
 ---
 
@@ -216,7 +219,7 @@ main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
 - Changing `MSTE_*` in `firmware/main_board/platformio.ini` → also update the fallback in `firmware/main_board/include/meister_config.h` (`ros/src/` never references macros directly).
 - Changing protocol axis counts → edit `ros/config/meister_robot.yaml` and run `python3 tools/gen_config.py`. The generated `generated_config.h` is consumed by both firmware and the PC bridge.
 - Changing pin numbers → `pio run -e esp32dev -e esp32dev_usbuart` (both envs required) and hardware `comm_check`.
-- Changing firmware C++ → `cd firmware && pio test -e native`. Changing ROS package C++ → `colcon test --packages-select <pkg>`.
+- Changing firmware C++ → `cd firmware/main_board && pio test -e native`. Changing ROS package C++ → `colcon test --packages-select <pkg>`.
 - Changing physical robot behavior → run all 3 `comm_check` steps (`uplink` / `downlink` / `err_flag`).
 
 ## 7. Communication Rate Decisions (Agreed 2026-09-27)
@@ -236,6 +239,6 @@ main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
 | `MSTE_BUS_RESP_TIMEOUT_US` | 3000 µs | **Datasheet not yet obtained** |
 | `MSTE_BUS_INTER_FRAME_GAP_US` | 200 µs | **Datasheet not yet obtained** |
 | `reg::eprom::*` / `reg::sram::*` addresses | Values in respective tables | **Unverified** |
-| `reg::kStepsPerRev` | 4096 | **Unverified** (whether 360° type) |
+| `reg::kStepsPerRev` | 4096 | **Confirmed** from STS3235 datasheet (360°/4096 = 0.088°/step; see `docs/datasheets/README.md`) |
 
 Primary sources (Feetech official Python SDK 1.0.0) only confirm instruction codes, frame structure, checksum calculation `~(sum(tx[2..L-2])) & 0xFF`, error bits, and ID range. Web search is blocked across all providers, and the SDK covers only the protocol layer without model-specific registers. Cross-check against the STS3215 datasheet and update `firmware/main_board/include/meister_config.h` and `firmware/main_board/include/hal/feetech_sts_registers.h`.

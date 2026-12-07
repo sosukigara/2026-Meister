@@ -32,7 +32,9 @@ firmware/
 │       ├── test_protocol/      # プロトコル層のホスト側ユニットテスト（Unity）
 │       ├── test_kinematics/    # キネマティクスの純関数（native）
 │       └── test_bus_protocol/  # STS/SCS バス codec のホスト側ユニットテスト
-└── foc/                        # 別 PlatformIO プロジェクト（下記「MKS ESP32 FOC」参照）
+├── foc_rover/                  # 別 PlatformIO プロジェクト（走行・ベンチ統合 FOC）
+├── foc_sensorless/             # 別 PlatformIO プロジェクト（センサレス FOC + 出力軸 AS5600）
+└── m5stack_imu/                # 別 PlatformIO プロジェクト（M5Stack Tab5 BMI270 IMU）
 ```
 
 依存の向きは片方向のみ: `main → command_dispatch → 機構（base_chassis / arm）→ hal`。
@@ -229,6 +231,8 @@ MKS ESP32 FOC V2.0 用の FOC ファームは本ファームウェアとは**独
 FOC 側を読まない。
 
 - `firmware/foc_rover/` — 走行用・ベンチテスト統合ファーム（3 役 FRONT/MID/REAR × M0/M1 同時駆動、LA8308 90KV @ 12 V。`foc_test/` は 2026-12-02 に統合・削除済み）
+- `firmware/foc_sensorless/` — センサレス FOC 駆動ファーム（I/f 起動 + MXLEMMING オブザーバ + 1:20 出力軸 AS5600 外側監視）
+- `firmware/m5stack_imu/` — M5Stack Tab5 (ESP32-P4) BMI270 IMU 送信ファーム（`0xA5 0x84` 22B フレーム @ 20 Hz）
 
 ```bash
 cd firmware/foc_rover

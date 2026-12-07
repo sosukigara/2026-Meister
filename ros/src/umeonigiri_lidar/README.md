@@ -56,12 +56,23 @@ umeonigiri_lidar/
 | `baudrate`         | `230400`       | Serial baudrate                        |
 | `frame_id`         | `lidar_link`   | Frame ID used in the LaserScan message |
 | `topic_name`       | `/scan`        | Published scan topic                   |
-| `range_min`        | `0.03`         | Minimum valid range in meters          |
-| `range_max`        | `12.0`         | Maximum valid range in meters          |
-| `scan_frequency`   | `10.0`         | Expected scan frequency in Hz          |
-| `clockwise`        | `true`         | Reverse scan direction if needed       |
-| `angle_offset_deg` | `0.0`          | Angular correction in degrees          |
-| `bins`             | `720`          | Number of LaserScan bins               |
+| `odom_topic`                | `/odom`        | Odometry topic used for scan deskewing                  |
+| `imu_topic`                 | `/imu/data`    | IMU topic used for 3D tilt compensation                 |
+| `range_min`                 | `0.12`         | Minimum valid range in meters                           |
+| `range_max`                 | `12.0`         | Maximum valid range in meters                           |
+| `scan_frequency`            | `10.0`         | Expected scan frequency in Hz                           |
+| `clockwise`                 | `true`         | Reverse scan direction if needed                        |
+| `angle_offset_deg`          | `0.0`          | Angular correction in degrees                           |
+| `bins`                      | `720`          | Number of LaserScan bins                                |
+| `speckle_filter_enabled`    | `true`         | Enable neighbor-difference speckle filtering            |
+| `speckle_max_neighbor_diff` | `0.25`         | Max range jump (m) allowed by speckle filter            |
+| `deskew_enabled`            | `true`         | Enable motion deskewing using `odom_topic`              |
+| `deskew_min_wz`             | `0.05`         | Minimum angular velocity (rad/s) to apply yaw deskew    |
+| `deskew_min_vx`             | `0.02`         | Minimum linear velocity (m/s) to apply linear deskew    |
+| `deskew_sign`               | `1.0`          | Sign multiplier for deskew direction                    |
+| `min_intensity`             | `15`           | Minimum reflection intensity threshold                  |
+| `tilt_compensation_enabled` | `false`        | Enable 3D azimuth + range projection from `imu_topic`   |
+| `max_tilt_rad`              | `0.25`         | Max roll/pitch magnitude (rad) for tilt compensation    |
 
 ## Installation
 

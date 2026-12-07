@@ -12,7 +12,7 @@
 ## 2. Build
 
 ```bash
-# Full build (6 packages in parallel)
+# Full build (7 packages in parallel)
 ./build
 
 # Firmware (both envs)
@@ -61,14 +61,16 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
 # Simulation mode (with Gazebo)
 ./launch --sim [grasp_arena|warehouse|maze|empty|stairs]
 # Virtual arm + Gazebo GUI + MoveIt 2 + RViz + vision (one command)
-./launch_arm_gasp.sh [--world maze|warehouse|empty] [--no-gz-gui] [--no-rviz]
+./launch_arm_gasp.sh [--world grasp|maze|warehouse|empty] [--detector vision|yolo|yolo_strict|auto] [--no-gz-gui] [--no-rviz] [--bag|--no-bag]
+# Standalone vision (camera + detector, no Nav2/Gazebo)
+./launch_vision.sh
 # Stop
 ./kill.sh
 ```
 
 - `launch_arm_gasp.sh` wraps `umeonigiri_moveit_config/auto_grasp.launch.py` with `mode:=sim` and `gz_gui:=true`. It drives the virtual arm only; the physical arm and grasping are still unimplemented. `vision_target` is forced off for non-maze worlds because `simulation.launch.py` rejects it there.
 - Prerequisites: MoveIt 2 (`sudo apt install -y ros-jazzy-moveit ros-jazzy-moveit-configs-utils`) and `./build`, which now builds `umeonigiri_moveit_config` too.
-- GL defaults to hardware here: measured GL 4.6 via radeonsi (2026-11-30), while forcing llvmpipe segfaults Gazebo. `MEISTER_GL=software` still opts into llvmpipe for machines without a GPU.
+- `./launch --sim` selects the GL default by CPU architecture: **`hardware` on x86_64** (Mesa 25.2+ segfaults `llvmpipe` in Ogre2) and **`software` (`llvmpipe`) on ARM64/aarch64** (Orange Pi 5 Max / Panfrost GL 3.3 breaks Gazebo LiDAR; see [pitfalls P13](pitfalls.md)). Override with `MEISTER_GL=software` or `MEISTER_GL=hardware`.
 - Hardware mode launches `umeonigiri_autonomy/real_robot.launch.py` (`robot_state_publisher` + LD-D500 + SLAM + Nav2 + `serial_bridge` + Web UI + vision).
 - Ports can be overridden via environment variables (defaults: ESP32 `/dev/ttyUSB0`, LD-D500 `/dev/ttyUSB1`; leaving both on `ttyUSB0` causes a conflict). `by-id` / `by-path` is recommended.
   ```bash
@@ -83,7 +85,7 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
   MEISTER_GUI=0 MEISTER_RVIZ=0 ./launch --sim maze
   ```
   Sensors (`/scan`, `/camera/image_raw`) still run server-side in headless mode.
-- **Simulation uses software rendering (`llvmpipe`) by default.** On this machine, Mali/Panfrost only exposes GL 3.3, causing Ogre2 shaders to fail linking and breaking Gazebo's LiDAR (all points read 0.1 m). `llvmpipe` provides GL 4.5. Disable with `MEISTER_GL=hardware` on machines with a real GPU. See [pitfalls P13](pitfalls.md).
+- On ARM64 (Orange Pi 5 Max), Mali/Panfrost only exposes GL 3.3, causing Ogre2 shaders to fail linking and breaking Gazebo's LiDAR (all points read 0.1 m); `llvmpipe` (GL 4.5) is therefore selected automatically on `aarch64`. On x86_64 with a native GPU, `hardware` is selected automatically. See [pitfalls P13](pitfalls.md).
 - Sensor load is selected via `MEISTER_SIM_PROFILE`. Simulation defaults to `lite`.
   ```bash
   MEISTER_SIM_PROFILE=full ./launch --sim maze   # 640 pts/10 Hz, 640x480/10 Hz
@@ -112,7 +114,7 @@ done   # Run again after 20 seconds and convert delta to 1 core = 100%
 ## 6.5 Worktree Workflow and Landing Changes (R13)
 
 ```bash
-# From main checkout (/home/so/Meistar): start
+# From main checkout (/home/so/Meister): start
 git fetch origin
 git worktree add -b <type>/<topic> .worktrees/<topic> origin/main
 
@@ -121,7 +123,7 @@ cd .worktrees/<topic>
 git diff main...HEAD          # Review (R6)
 
 # From main: merge → push → clean up
-cd /home/so/Meistar
+cd /home/so/Meister
 git merge --no-ff <type>/<topic>
 git push origin main
 git worktree remove .worktrees/<topic> && git branch -d <type>/<topic>
