@@ -108,12 +108,20 @@ bool RknnFastSam::QueryShapes()
   if (in_attr.n_dims < 4) {
     return false;
   }
-  input_size_ = (in_attr.fmt == RKNN_TENSOR_NCHW)
-    ? static_cast<int>(in_attr.dims[2])
-    : static_cast<int>(in_attr.dims[1]);
-  if (input_size_ <= 0) {
+  int input_h = 0;
+  int input_w = 0;
+  if (in_attr.fmt == RKNN_TENSOR_NCHW) {
+    input_h = static_cast<int>(in_attr.dims[2]);
+    input_w = static_cast<int>(in_attr.dims[3]);
+  } else {
+    input_h = static_cast<int>(in_attr.dims[1]);
+    input_w = static_cast<int>(in_attr.dims[2]);
+  }
+  if (input_h <= 0 || input_w <= 0 || input_h != input_w) {
+    std::fprintf(stderr, "FastSAM RKNN 入力形状が正方形ではありません: %dx%d\n", input_w, input_h);
     return false;
   }
+  input_size_ = input_h;
   input_buffer_.resize(static_cast<size_t>(input_size_) * input_size_ * 3);
 
   // Locate prototype mask tensor [1, 32, H/4, W/4].

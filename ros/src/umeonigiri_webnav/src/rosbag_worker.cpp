@@ -304,9 +304,11 @@ std::string RosbagWorker::Stop() {
     kill(-target, SIGTERM);
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
     int status = 0;
-    if (waitpid(target, &status, WNOHANG) != target) {
+    const pid_t term_res = waitpid(target, &status, WNOHANG);
+    if (term_res != target && !(term_res < 0 && errno == ECHILD)) {
       kill(-target, SIGKILL);
-      waitpid(target, &status, 0);
+      while (waitpid(target, &status, 0) < 0 && errno == EINTR) {
+      }
     }
   }
 

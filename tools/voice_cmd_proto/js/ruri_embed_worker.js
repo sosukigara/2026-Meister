@@ -9,6 +9,8 @@ let extractor = null;
 let scorer = null;
 let loadedModelId = null;
 let loadedDevice = 'wasm';
+let latestLoadSeq = 0;
+let opQueue = Promise.resolve();
 
 const CACHE_LIMIT = 256;
 const embedCache = new Map();
@@ -43,35 +45,60 @@ async function ensureTransformersLoaded() {
   pipelineFn = pipeline;
 }
 
-async function loadModel(modelId, preferWebGpu = true) {
+async function loadModel(modelId, preferWebGpu = true, mySeq = latestLoadSeq) {
+  if (mySeq !== latestLoadSeq) return;
   await ensureTransformersLoaded();
+  if (mySeq !== latestLoadSeq) return;
   const t0 = performance.now();
   if (extractor && scorer && loadedModelId === modelId) {
-    self.postMessage({ type: 'ready', modelId, device: loadedDevice, loadMs: 0 });
+    self.postMessage({ type: 'ready', loadSeq: mySeq, modelId, device: loadedDevice, loadMs: 0 });
     return;
   }
 
+  if (extractor && typeof extractor.dispose === 'function') {
+    await extractor.dispose().catch(() => {});
+  }
+  extractor = null;
+  scorer = null;
+  loadedModelId = null;
+
   const useWebGpu = preferWebGpu && (await detectWebGpuAvailable());
+  if (mySeq !== latestLoadSeq) return;
   const targetDevice = useWebGpu ? 'webgpu' : 'wasm';
 
+  let nextExtractor = null;
+  let nextDevice = targetDevice;
   try {
-    extractor = await pipelineFn('feature-extraction', modelId, {
+    nextExtractor = await pipelineFn('feature-extraction', modelId, {
       device: targetDevice,
       dtype: 'q8',
     });
-    loadedDevice = targetDevice;
   } catch (err) {
+    if (mySeq !== latestLoadSeq) return;
     if (targetDevice !== 'webgpu') throw err;
-    extractor = await pipelineFn('feature-extraction', modelId, {
+    nextExtractor = await pipelineFn('feature-extraction', modelId, {
       device: 'wasm',
       dtype: 'q8',
     });
-    loadedDevice = 'wasm';
+    nextDevice = 'wasm';
+  }
+
+  if (mySeq !== latestLoadSeq) {
+    if (nextExtractor && typeof nextExtractor.dispose === 'function') {
+      await nextExtractor.dispose().catch(() => {});
+    }
+    return;
   }
 
   // Batch-encode all command + chatter prototypes once into a contiguous Float32Array.
   const { texts, classIndices, numClasses } = flattenRuriPrototypes();
-  const out = await extractor(texts, { pooling: 'mean', normalize: true });
+  const out = await nextExtractor(texts, { pooling: 'mean', normalize: true });
+  if (mySeq !== latestLoadSeq) {
+    if (nextExtractor && typeof nextExtractor.dispose === 'function') {
+      await nextExtractor.dispose().catch(() => {});
+    }
+    return;
+  }
   const dim = out.dims[out.dims.length - 1];
   const matrix = new Float32Array(out.data.length);
   matrix.set(out.data);
@@ -79,12 +106,15 @@ async function loadModel(modelId, preferWebGpu = true) {
     l2NormalizeInPlace(matrix, p * dim, dim);
   }
 
+  extractor = nextExtractor;
+  loadedDevice = nextDevice;
   scorer = new RuriVectorScorer(matrix, dim, classIndices, numClasses);
   loadedModelId = modelId;
   embedCache.clear();
 
   self.postMessage({
     type: 'ready',
+    loadSeq: mySeq,
     modelId,
     device: loadedDevice,
     dim,
@@ -124,20 +154,28 @@ async function runClassify({ requestId, text, minScore, minMargin }) {
   self.postMessage({ type: 'result', requestId, match, elapsedMs });
 }
 
-self.onmessage = async (event) => {
+self.onmessage = (event) => {
   const msg = event.data;
   if (!msg) return;
-  try {
-    if (msg.type === 'load') {
-      await loadModel(msg.modelId, msg.preferWebGpu !== false);
-    } else if (msg.type === 'classify') {
-      await runClassify(msg);
-    }
-  } catch (err) {
-    self.postMessage({
-      type: 'error',
-      requestId: msg.requestId,
-      message: err instanceof Error ? err.message : String(err),
-    });
+  let seq;
+  if (msg.type === 'load') {
+    seq = msg.loadSeq ?? (latestLoadSeq + 1);
+    if (seq > latestLoadSeq) latestLoadSeq = seq;
   }
+  opQueue = opQueue.then(async () => {
+    try {
+      if (msg.type === 'load') {
+        await loadModel(msg.modelId, msg.preferWebGpu !== false, seq);
+      } else if (msg.type === 'classify') {
+        await runClassify(msg);
+      }
+    } catch (err) {
+      self.postMessage({
+        type: 'error',
+        loadSeq: msg.type === 'load' ? seq : undefined,
+        requestId: msg.requestId,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
 };

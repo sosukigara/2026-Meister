@@ -251,7 +251,7 @@ TEST(TwistToActuators, NonFiniteInputReturnsZeroCommand) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double inf = std::numeric_limits<double>::infinity();
 
-  for (const auto [vx, wz] : std::vector<std::pair<double, double>>{
+  for (const auto& [vx, wz] : std::vector<std::pair<double, double>>{
            {nan, 0.0}, {0.0, nan}, {inf, 0.0}, {-inf, 0.5}, {0.2, inf}}) {
     const auto cmd = msb::TwistToActuators(vx, wz, k);
     EXPECT_EQ(cmd.steering_tenths, 0);

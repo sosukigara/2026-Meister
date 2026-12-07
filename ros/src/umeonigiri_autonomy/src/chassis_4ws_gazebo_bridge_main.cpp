@@ -276,7 +276,6 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
     const bool keepalive =
         !has_cmd_pub_ ||
         std::chrono::duration<double>(wall_now - last_cmd_pub_wall_).count() >= kCmdKeepaliveSec;
-    bool published_any = false;
 
     const double max_dw = kMaxWheelAccelRadS2 * dt;
     for (size_t i = 0; i < kWheels.size(); ++i) {
@@ -288,7 +287,6 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
         w_msg.data = last_wheel_w_[i];
         wheel_pubs_[i]->publish(w_msg);
         pub_wheel_w_[i] = last_wheel_w_[i];
-        published_any = true;
       }
       if (steer_pubs_[i] &&
           (keepalive || std::abs(steer_cmd[i] - pub_steer_cmd_[i]) > 1e-4)) {
@@ -296,7 +294,6 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
         s_msg.data = steer_cmd[i];
         steer_pubs_[i]->publish(s_msg);
         pub_steer_cmd_[i] = steer_cmd[i];
-        published_any = true;
       }
     }
 
@@ -309,10 +306,9 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
         susp_msg.data = last_susp_cmd_[i];
         susp_pubs_[i]->publish(susp_msg);
         pub_susp_cmd_[i] = last_susp_cmd_[i];
-        published_any = true;
       }
     }
-    if (keepalive || published_any) {
+    if (keepalive) {
       last_cmd_pub_wall_ = wall_now;
       has_cmd_pub_ = true;
     }

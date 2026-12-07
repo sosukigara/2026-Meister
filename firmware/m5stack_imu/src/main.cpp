@@ -20,8 +20,9 @@ portMUX_TYPE g_sample_mux = portMUX_INITIALIZER_UNLOCKED;
 
 constexpr uint32_t kImuRecoveryIntervalMs = 2000;
 
-uint32_t g_boot_ms = 0;
 bool g_yaw_calibrated = false;
+bool g_cal_started = false;
+uint32_t g_cal_start_ms = 0;
 bool g_has_imu_sample = false;
 bool g_prev_fresh = false;
 bool g_imu_lost = false;
@@ -99,8 +100,7 @@ void setup() {
 
   M5.Imu.setCalibration(0, 64, 0);
   Serial.begin(meister_imu::config::kSerialBaud);
-  g_boot_ms = millis();
-  g_last_recovery_ms = g_boot_ms;
+  g_last_recovery_ms = millis();
   g_tx_sample.status = meister_imu::protocol::kImuMissing;
 
   Serial.printf(
@@ -137,11 +137,18 @@ void loop() {
     if (g_imu_lost) {
       g_yaw.Reset();
       g_imu_lost = false;
+      if (!g_yaw_calibrated) {
+        g_cal_started = false;
+      }
     }
 
     if (!g_yaw_calibrated) {
+      if (!g_cal_started) {
+        g_cal_start_ms = now;
+        g_cal_started = true;
+      }
       g_yaw.BiasSample(g_latest.gyro);
-      if (now - g_boot_ms >= meister_imu::config::kYawCalibrationMs) {
+      if (now - g_cal_start_ms >= meister_imu::config::kYawCalibrationMs) {
         g_yaw.FinishBias();
         g_yaw.Reset();
         g_yaw_calibrated = true;

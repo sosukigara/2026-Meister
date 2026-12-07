@@ -147,6 +147,8 @@ bool FocDrive::checkDesync(uint32_t now) {
 
 bool FocDrive::checkOvervoltage(uint32_t now) {
   if (!motor_.enabled) return true;
+  if (static_cast<uint32_t>(now - last_ovp_ms_) < 2u) return true;
+  last_ovp_ms_ = now;
   const float vin = board_.vinVolts();
   if (!std::isfinite(vin) || vin > foc_cfg::kOvervoltageVolts) {
     if (!vin_high_) {

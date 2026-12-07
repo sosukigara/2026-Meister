@@ -40,6 +40,7 @@ enum class InitPhase : uint8_t {
 uint8_t gAddr = 0;
 InitPhase gPhase = InitPhase::kIdle;
 uint32_t gPhaseStartMs = 0;
+bool gWireStarted = false;
 
 bool writeReg(uint8_t reg, uint8_t val) {
   Wire.beginTransmission(gAddr);
@@ -72,7 +73,13 @@ bool readRegs(uint8_t reg, uint8_t* buf, size_t n) {
 void startInit(uint8_t sda, uint8_t scl, uint8_t addr, uint32_t nowMs) {
   gAddr = addr;
   gPhase = InitPhase::kFailed;
-  Wire.begin(static_cast<int>(sda), static_cast<int>(scl));
+  if (gWireStarted) {
+    Wire.end();
+  }
+  gWireStarted = Wire.begin(static_cast<int>(sda), static_cast<int>(scl));
+  if (!gWireStarted) {
+    return;
+  }
   Wire.setTimeOut(kI2cTimeoutMs);
   if (!writeReg(kRegSysTrigger, kSysTriggerReset)) {
     return;

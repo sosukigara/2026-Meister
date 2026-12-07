@@ -403,7 +403,17 @@ public:
         std::thread([this, weak_self]() {
           auto self = weak_self.lock();
           if (!self) {return;}
-          startup_sequence();
+          try {
+            startup_sequence();
+          } catch (const std::exception & ex) {
+            RCLCPP_ERROR(this->get_logger(), "Startup worker exception: %s", ex.what());
+            std::lock_guard<std::mutex> lk(mtx_);
+            busy_ = false;
+          } catch (...) {
+            RCLCPP_ERROR(this->get_logger(), "Startup worker unknown exception.");
+            std::lock_guard<std::mutex> lk(mtx_);
+            busy_ = false;
+          }
         }).detach();
         },
         cb_group_);
@@ -794,12 +804,25 @@ private:
     std::thread([this, weak_self]() {
         auto self = weak_self.lock();
         if (!self) {return;}
-        move_joint_quintic(grasp_cfg_.look_floor_joints);
+        struct BusyResetGuard
         {
-          std::lock_guard<std::mutex> lk(mtx_);
-          busy_ = false;
+          AutoGraspNode * node;
+          ~BusyResetGuard()
+          {
+            std::lock_guard<std::mutex> lk(node->mtx_);
+            node->busy_ = false;
+          }
+        } guard{this};
+        try {
+          move_joint_quintic(grasp_cfg_.look_floor_joints);
+          if (rclcpp::ok()) {
+            set_state("SEARCHING");
+          }
+        } catch (const std::exception & ex) {
+          RCLCPP_ERROR(this->get_logger(), "Reset search worker exception: %s", ex.what());
+        } catch (...) {
+          RCLCPP_ERROR(this->get_logger(), "Reset search worker unknown exception.");
         }
-        set_state("SEARCHING");
     }).detach();
     res->success = true;
     res->message = "Mission reset; moving to look_floor posture.";
@@ -825,8 +848,23 @@ private:
       target_theta]() {
         auto self = weak_self.lock();
         if (!self) {return;}
-        execute_pick_and_place(
-            target_xyz, label, scan_u, scan_v, scan_joints, odom_at_det, target_theta);
+        struct BusyResetGuard
+        {
+          AutoGraspNode * node;
+          ~BusyResetGuard()
+          {
+            std::lock_guard<std::mutex> lk(node->mtx_);
+            node->busy_ = false;
+          }
+        } guard{this};
+        try {
+          execute_pick_and_place(
+              target_xyz, label, scan_u, scan_v, scan_joints, odom_at_det, target_theta);
+        } catch (const std::exception & ex) {
+          RCLCPP_ERROR(this->get_logger(), "Grasp worker exception: %s", ex.what());
+        } catch (...) {
+          RCLCPP_ERROR(this->get_logger(), "Grasp worker unknown exception.");
+        }
       }).detach();
     return true;
   }
@@ -1613,17 +1651,16 @@ private:
             *shift_plan->inspect_xyz, grasp_cfg_.tip_pitch_rad,
             *shift_plan->inspect_joints, grasp_cfg_.strict_vertical_pitch, 0.25))
       {
-        const double after_shift_t = monotonic_sec();
         std::this_thread::sleep_for(std::chrono::duration<double>(grasp_cfg_.align_settle_sec));
+        const double after_settle_t = monotonic_sec();
         std::vector<DetectionItem> items2;
         Joint4 q2{};
         bool got_fresh = false;
-        const double parallax_dl = after_shift_t +
-          std::max(0.50, grasp_cfg_.align_settle_sec + 0.35);
+        const double parallax_dl = after_settle_t + 0.50;
         while (monotonic_sec() < parallax_dl && rclcpp::ok()) {
           {
             std::lock_guard<std::mutex> lk(mtx_);
-            if (latest_det_stamp_ > after_shift_t && joint_interp_.is_stationary(0.03, 0.004)) {
+            if (latest_det_stamp_ > after_settle_t && joint_interp_.is_stationary(0.03, 0.004)) {
               items2 = latest_detections_;
               q2 = joint_interp_.lookup(latest_det_ros_sec_, current_joints_);
               got_fresh = true;
@@ -2101,6 +2138,8 @@ private:
       }
     } catch (const std::exception & ex) {
       RCLCPP_ERROR(this->get_logger(), "Pick-and-place exception: %s", ex.what());
+    } catch (...) {
+      RCLCPP_ERROR(this->get_logger(), "Pick-and-place unknown exception.");
     }
 
 cleanup:

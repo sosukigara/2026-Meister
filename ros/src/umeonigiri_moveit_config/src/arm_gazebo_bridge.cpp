@@ -431,6 +431,8 @@ private:
     const double duration = times_s.back();
     const auto sleep_dur = std::chrono::duration<double>(1.0 / std::max(1.0, rate_hz_));
     const double start_t = now_sec();
+    const auto wall_traj_deadline = std::chrono::steady_clock::now() +
+      std::chrono::duration<double>(std::max(10.0, duration * 5.0 + 5.0));
 
     while (rclcpp::ok()) {
       if (gh->is_canceling()) {
@@ -439,6 +441,14 @@ private:
         return;
       }
       if (traj_gen_.load() != my_gen) {
+        result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
+        gh->abort(result);
+        return;
+      }
+      if (std::chrono::steady_clock::now() >= wall_traj_deadline) {
+        RCLCPP_ERROR(
+            this->get_logger(),
+            "Trajectory playback wall-clock timeout (sim clock stalled); aborting.");
         result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
         gh->abort(result);
         return;
@@ -497,13 +507,17 @@ private:
     }
 
     const double settle_deadline = now_sec() + settle_timeout_sec_;
+    const auto wall_settle_deadline = std::chrono::steady_clock::now() +
+      std::chrono::duration<double>(std::max(5.0, settle_timeout_sec_ * 5.0 + 2.0));
     const auto final_target = positions.back();
     const auto target_fk = umeonigiri_grasp::forward_kinematics_4dof(final_target, arm_geom_);
     const double target_pitch = umeonigiri_grasp::wrist_pitch_rad(final_target);
 
     bool converged = false;
     umeonigiri_grasp::Joint4 last_errs{};
-    while (rclcpp::ok() && now_sec() < settle_deadline) {
+    while (rclcpp::ok() && now_sec() < settle_deadline &&
+      std::chrono::steady_clock::now() < wall_settle_deadline)
+    {
       if (gh->is_canceling()) {
         result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
         gh->canceled(result);

@@ -62,19 +62,20 @@ void TeleopWorker::Start() {
 }
 
 void TeleopWorker::Stop() {
-  if (!started_.exchange(false)) return;
-  StopDrive();
-  if (timer_) {
-    timer_->cancel();
-    timer_.reset();
+  if (started_.exchange(false)) {
+    StopDrive();
   }
-  joint_state_sub_.reset();
   if (owns_executor_) {
     executor_.cancel();
     if (thread_.joinable()) {
       thread_.join();
     }
   }
+  if (timer_) {
+    timer_->cancel();
+    timer_.reset();
+  }
+  joint_state_sub_.reset();
 }
 
 nlohmann::json TeleopWorker::Status() const {

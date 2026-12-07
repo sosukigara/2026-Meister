@@ -125,9 +125,11 @@ class FocBridgeCore {
  private:
   double ComputeCooperativeSyncScaleLocked(double now_s,
                                            const std::array<double, 6>& cmd_rps) const;
-  std::shared_ptr<SerialIo> EnsureLink(std::size_t board_idx, std::string* error = nullptr);
+  std::shared_ptr<SerialIo> EnsureLink(std::size_t board_idx, std::string* error = nullptr,
+                                       bool force_open = false);
   void DropLink(std::size_t board_idx);
-  bool WriteBoard(std::size_t board_idx, const std::string& text, std::string* error = nullptr);
+  bool WriteBoard(std::size_t board_idx, const std::string& text, std::string* error = nullptr,
+                  bool force_open = false);
   void EmergencyStopAllLocked();
 
   FocBridgeParams params_;

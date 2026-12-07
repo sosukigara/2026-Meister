@@ -184,7 +184,7 @@ class FocBridgeNode final : public rclcpp::Node {
   }
 
   void RxLoop(std::size_t idx) {
-    while (!rx_stop_) {
+    while (!rx_stop_ && rclcpp::ok()) {
       std::string fault;
       if (!core_->PollRx(idx, 20, &fault)) {
         if (!fault.empty()) {
@@ -223,6 +223,7 @@ int main(int argc, char** argv) {
     return 1;
   }
   rclcpp::spin(node);
+  node.reset();
   rclcpp::shutdown();
   return 0;
 }

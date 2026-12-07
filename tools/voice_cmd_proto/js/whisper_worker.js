@@ -6,6 +6,8 @@ let loadedModelId = null;
 let loadedDevice = 'wasm';
 let cachedPromptIds = null;
 let transformerEnv = null;
+let latestLoadSeq = 0;
+let opQueue = Promise.resolve();
 
 // Known Whisper Japanese hallucinations emitted on near-silent audio.
 const SILENCE_HALLUCINATIONS = new Set([
@@ -87,7 +89,10 @@ function buildPromptIds(pipe, initialPrompt) {
 }
 
 async function loadModel(modelId, options = {}) {
+  const mySeq = options.loadSeq ?? latestLoadSeq;
+  if (mySeq !== latestLoadSeq) return;
   await ensureTransformersLoaded();
+  if (mySeq !== latestLoadSeq) return;
   const loadStartedAt = performance.now();
   const initialPrompt = typeof options.initialPrompt === 'string' ? options.initialPrompt : '';
   const preferWebGpu = options.preferWebGpu !== false;
@@ -95,6 +100,7 @@ async function loadModel(modelId, options = {}) {
   if (transcriber && loadedModelId === modelId) {
     self.postMessage({
       type: 'ready',
+      loadSeq: mySeq,
       modelId,
       device: loadedDevice,
       threaded: Boolean(self.crossOriginIsolated),
@@ -113,6 +119,7 @@ async function loadModel(modelId, options = {}) {
   cachedPromptIds = null;
 
   const useWebGpu = preferWebGpu && (await detectWebGpuAvailable());
+  if (mySeq !== latestLoadSeq) return;
   const targetDevice = useWebGpu ? 'webgpu' : 'wasm';
 
   self.postMessage({
@@ -121,6 +128,7 @@ async function loadModel(modelId, options = {}) {
   });
 
   const progressCb = (info) => {
+    if (mySeq !== latestLoadSeq) return;
     if (info && info.status === 'progress' && typeof info.progress === 'number') {
       self.postMessage({
         type: 'progress',
@@ -129,32 +137,44 @@ async function loadModel(modelId, options = {}) {
     }
   };
 
+  let nextTranscriber = null;
+  let nextDevice = targetDevice;
   try {
-    transcriber = await pipelineFn('automatic-speech-recognition', modelId, {
+    nextTranscriber = await pipelineFn('automatic-speech-recognition', modelId, {
       device: targetDevice,
       dtype: 'q8',
       progress_callback: progressCb,
     });
-    loadedDevice = targetDevice;
   } catch (gpuErr) {
+    if (mySeq !== latestLoadSeq) return;
     if (targetDevice !== 'webgpu') throw gpuErr;
     self.postMessage({
       type: 'progress',
       message: 'WebGPU初期化に失敗したためWASMへフォールバック中...',
     });
-    transcriber = await pipelineFn('automatic-speech-recognition', modelId, {
+    nextTranscriber = await pipelineFn('automatic-speech-recognition', modelId, {
       device: 'wasm',
       dtype: 'q8',
       progress_callback: progressCb,
     });
-    loadedDevice = 'wasm';
+    nextDevice = 'wasm';
   }
 
+  if (mySeq !== latestLoadSeq) {
+    if (nextTranscriber && typeof nextTranscriber.dispose === 'function') {
+      await nextTranscriber.dispose().catch(() => {});
+    }
+    return;
+  }
+
+  transcriber = nextTranscriber;
+  loadedDevice = nextDevice;
   loadedModelId = modelId;
   cachedPromptIds = buildPromptIds(transcriber, initialPrompt);
 
   self.postMessage({
     type: 'ready',
+    loadSeq: mySeq,
     modelId,
     device: loadedDevice,
     threaded: Boolean(self.crossOriginIsolated),
@@ -216,23 +236,32 @@ async function runTranscribe({ audio, requestId, isPartial, maxNewTokens }) {
   });
 }
 
-self.onmessage = async (event) => {
+self.onmessage = (event) => {
   const msg = event.data;
   if (!msg) return;
-  try {
-    if (msg.type === 'load') {
-      await loadModel(msg.modelId, {
-        initialPrompt: msg.initialPrompt,
-        preferWebGpu: msg.preferWebGpu,
-      });
-    } else if (msg.type === 'transcribe') {
-      await runTranscribe(msg);
-    }
-  } catch (err) {
-    self.postMessage({
-      type: 'error',
-      requestId: msg.requestId,
-      message: err instanceof Error ? err.message : String(err),
-    });
+  let seq;
+  if (msg.type === 'load') {
+    seq = msg.loadSeq ?? (latestLoadSeq + 1);
+    if (seq > latestLoadSeq) latestLoadSeq = seq;
   }
+  opQueue = opQueue.then(async () => {
+    try {
+      if (msg.type === 'load') {
+        await loadModel(msg.modelId, {
+          loadSeq: seq,
+          initialPrompt: msg.initialPrompt,
+          preferWebGpu: msg.preferWebGpu,
+        });
+      } else if (msg.type === 'transcribe') {
+        await runTranscribe(msg);
+      }
+    } catch (err) {
+      self.postMessage({
+        type: 'error',
+        loadSeq: msg.type === 'load' ? seq : undefined,
+        requestId: msg.requestId,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
 };

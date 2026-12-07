@@ -372,11 +372,14 @@ const nav = createNavStatus({
   },
   onState: (status, prev) => {
     const wasBusy = Boolean(prev && BUSY_STATES.has(prev.state));
+    const routeOwned =
+      tourSubmitted ||
+      (wasBusy && !cmdBusy && status.waypoint_count === waypoints.count() - runBaseOffset);
     busy = BUSY_STATES.has(status.state);
     document.title = `${status.message} — Meister`;
     log.info(`航行: ${status.message}`);
 
-    if (status.state === 'succeeded' && (wasBusy || tourSubmitted)) {
+    if (status.state === 'succeeded' && routeOwned) {
       tourSubmitted = false;
       resumeIndex = 0;
       runBaseOffset = 0;
@@ -386,7 +389,7 @@ const nav = createNavStatus({
       log.ok('全地点に到達しました。登録地点をリセットしました');
     } else if (
       (status.state === 'canceled' || status.state === 'failed' || status.state === 'error') &&
-      (wasBusy || tourSubmitted)
+      routeOwned
     ) {
       tourSubmitted = false;
       const passedInRun = Number.isInteger(status.completed_waypoints)

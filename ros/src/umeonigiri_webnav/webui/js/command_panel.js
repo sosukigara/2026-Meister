@@ -104,7 +104,7 @@ export function createCommandPanel({
   let voiceStarting = false;
   let running = false;
   let pollBusy = false;
-  let submitting = false;
+  let inFlightCount = 0;
   let stateSeq = 0;
   let lastState = 'idle';
   let lastExecuted = null;
@@ -237,9 +237,9 @@ export function createCommandPanel({
   }
 
   async function executeParsed(text, parsed, source = 'text') {
-    if (submitting && parsed.intent !== 'stop') return;
-    submitting = true;
-    stateSeq += 1;
+    if (inFlightCount > 0 && parsed.intent !== 'stop') return;
+    inFlightCount += 1;
+    const seq = ++stateSeq;
     try {
       const resp = await postJson('/api/command', parsed);
       if (parsed.intent !== 'stop') {
@@ -250,14 +250,14 @@ export function createCommandPanel({
       const prefix = source === 'voice' ? '音声指令' : 'テキスト指令';
       onNotice?.(`${prefix}: ${summary}`, parsed.intent === 'stop' ? 'warn' : 'ok');
       pushHistory(text, parsed, parsed.intent === 'stop' ? '停止' : '送信', parsed.intent === 'stop' ? 'warn' : 'ok');
-      if (resp && resp.command) {
+      if (seq === stateSeq && resp && resp.command) {
         applyStatus(resp.command);
       }
     } catch (error) {
       onNotice?.(`指令を実行できません: ${error.message}`, 'error');
       pushHistory(text, parsed, 'エラー', 'bad');
     } finally {
-      submitting = false;
+      inFlightCount = Math.max(0, inFlightCount - 1);
     }
   }
 
@@ -283,11 +283,11 @@ export function createCommandPanel({
   }
 
   async function cancelCommand() {
-    stateSeq += 1;
+    const seq = ++stateSeq;
     try {
       const resp = await postJson('/api/command/cancel');
       onNotice?.('音声/テキスト指令を停止しました', 'warn');
-      if (resp && resp.command) applyStatus(resp.command);
+      if (seq === stateSeq && resp && resp.command) applyStatus(resp.command);
     } catch (error) {
       onNotice?.(`指令を停止できません: ${error.message}`, 'error');
     }

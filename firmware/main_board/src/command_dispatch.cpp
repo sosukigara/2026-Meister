@@ -49,10 +49,6 @@ void CommandDispatch::feedRxByte(uint8_t byte, uint32_t nowMs) {
 
 void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
   using namespace proto;
-  hasValidCommand_ = true;
-  timedOut_ = false;
-  lastCommandMs_ = nowMs;
-
   switch (frame.type) {
     case kCmdSteeringAngle: {
       int16_t angles[kNumSteeringServos];
@@ -76,10 +72,18 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
       arm_.setGripperCommand(static_cast<GripperCommand>(FrameGetU8(frame, 0)));
       break;
 
-    // Drive velocity is handled by the FOC boards; accept and drop here for protocol compatibility.
-    default:
+    case kCmdMotorVelocity:
+      // Drive velocity is handled by the FOC boards; accept and drop here for protocol compatibility.
       break;
+
+    default:
+      // Ignore non-command frames (e.g. echoed kFb*) without refreshing the failsafe watchdog.
+      return;
   }
+
+  hasValidCommand_ = true;
+  timedOut_ = false;
+  lastCommandMs_ = nowMs;
 }
 
 void CommandDispatch::tick(uint32_t nowMs) {

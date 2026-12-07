@@ -31,9 +31,12 @@ void FocConsole::begin() {
 
 void FocConsole::pollSerialRx() {
   // Non-blocking byte-by-byte parser: never stalls loopFOC() waiting for '\n'.
-  while (Serial.available() > 0) {
+  constexpr size_t kMaxRxBytesPerLoop = 64;
+  size_t rx_count = 0;
+  while (rx_count < kMaxRxBytesPerLoop && Serial.available() > 0) {
     const int c = Serial.read();
     if (c < 0) break;
+    ++rx_count;
     if (c == '\r') continue;
     if (c == '\0') {
       rx_overflow_ = true;
@@ -44,7 +47,7 @@ void FocConsole::pollSerialRx() {
         rx_len_ = 0;
         rx_overflow_ = false;
         Serial.println(F("#ERR line too long"));
-        continue;
+        return;
       }
       rx_buf_[rx_len_] = '\0';
       rx_len_ = 0;

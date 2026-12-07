@@ -124,7 +124,8 @@ FocBridgeCore::FocBridgeCore(FocBridgeParams params, LinkFactory factory, Clock 
       clock_(std::move(clock)),
       last_cmd_time_s_(clock_()) {}
 
-std::shared_ptr<SerialIo> FocBridgeCore::EnsureLink(std::size_t board_idx, std::string* error) {
+std::shared_ptr<SerialIo> FocBridgeCore::EnsureLink(std::size_t board_idx, std::string* error,
+                                                    bool force_open) {
   if (board_idx >= kFocBoardCount) {
     return nullptr;
   }
@@ -132,7 +133,10 @@ std::shared_ptr<SerialIo> FocBridgeCore::EnsureLink(std::size_t board_idx, std::
     return links_[board_idx];
   }
   const double now = clock_();
-  if (now < next_open_attempt_s_[board_idx]) {
+  if (!force_open && now < next_open_attempt_s_[board_idx]) {
+    if (error) {
+      *error = "reopen backoff active";
+    }
     return nullptr;
   }
   next_open_attempt_s_[board_idx] = now + kReopenIntervalS;
@@ -170,8 +174,8 @@ void FocBridgeCore::DropLink(std::size_t board_idx) {
 }
 
 bool FocBridgeCore::WriteBoard(std::size_t board_idx, const std::string& text,
-                               std::string* error) {
-  auto link = EnsureLink(board_idx, error);
+                               std::string* error, bool force_open) {
+  auto link = EnsureLink(board_idx, error, force_open);
   if (!link) {
     return false;
   }
@@ -251,7 +255,7 @@ bool FocBridgeCore::ArmAll(std::string* error) {
 
   for (std::size_t i = 0; i < kFocBoardCount; ++i) {
     std::string err;
-    if (!WriteBoard(i, arm_seq, &err)) {
+    if (!WriteBoard(i, arm_seq, &err, true)) {
       if (error) {
         *error = std::string(FocRoleName(static_cast<FocBoardRole>(i))) + ": " + err;
       }

@@ -156,6 +156,7 @@ bool WritePgm(const std::string& path, const MapSpec& spec,
     out.write(reinterpret_cast<const char*>(grid.data() + offset), w);
   }
   // Check stream state after flush to catch disk-full errors.
+  out.flush();
   return static_cast<bool>(out);
 }
 
@@ -184,6 +185,7 @@ bool WriteMapYaml(const std::string& path, const MapSpec& spec,
   out << "negate: 0\n";
   out << "occupied_thresh: 0.65\n";
   out << "free_thresh: 0.25\n";
+  out.flush();
   return static_cast<bool>(out);
 }
 

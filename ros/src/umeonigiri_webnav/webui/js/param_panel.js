@@ -233,7 +233,11 @@ export function createParamPanel({
       selectedNode = node;
       const parameters = Array.isArray(payload.parameters) ? payload.parameters : [];
       render(parameters);
-      applyFilter();
+      if (parameters.length === 0) {
+        setStatus('0 個のパラメータ');
+      } else {
+        applyFilter();
+      }
     } catch (error) {
       if (seq !== loadSeq) return;
       rows = [];

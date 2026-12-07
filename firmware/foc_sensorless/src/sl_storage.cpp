@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
 
 #include "sl_config.h"
 
@@ -77,9 +78,11 @@ bool loadChannelCalibration(int channel_id, ChannelCalibration& out) {
 
 bool saveChannelCalibration(int channel_id, const ChannelCalibration& in) {
   if (!validCal(in)) return false;
-  CalBlob blob{};
+  CalBlob blob;
+  std::memset(&blob, 0, sizeof(blob));
   blob.magic = kCalMagic;
   blob.cal = in;
+  std::memset(blob.cal.reserved, 0, sizeof(blob.cal.reserved));
   blob.crc32 = computeCrc32(&blob, offsetof(CalBlob, crc32));
 
   char ns[16];

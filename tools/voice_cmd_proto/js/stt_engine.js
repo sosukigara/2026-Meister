@@ -158,6 +158,7 @@ export class OfflineSttEngine {
       this._loadReject = reject;
       this.worker.postMessage({
         type: 'load',
+        loadSeq: myInitSeq,
         modelId,
         initialPrompt: CONFIG.whisperInitialPrompt,
         preferWebGpu: CONFIG.preferWebGpu,
@@ -172,6 +173,7 @@ export class OfflineSttEngine {
       return;
     }
     if (msg.type === 'ready') {
+      if (msg.loadSeq !== undefined && msg.loadSeq !== this.initSeq) return;
       if (msg.modelId && msg.modelId !== this.modelId) return;
       this.isReady = true;
       this.device = msg.device || 'wasm';
@@ -214,6 +216,18 @@ export class OfflineSttEngine {
       return;
     }
     if (msg.type === 'error') {
+      if (msg.loadSeq !== undefined) {
+        if (msg.loadSeq !== this.initSeq) return;
+        const err = new Error(msg.message || 'Whisperモデル読込エラー');
+        if (this._loadReject) {
+          this._loadReject(err);
+          this._loadResolve = null;
+          this._loadReject = null;
+        } else {
+          this.onError(err);
+        }
+        return;
+      }
       this.workerBusy = false;
       const err = new Error(msg.message || 'Whisper推論エラー');
       if (this._loadReject) {

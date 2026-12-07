@@ -111,6 +111,7 @@ class FocDrive {
   foc::LeakyDebounce current_hard_db_;
   float phase_current_max_ = 0.0f;
 
+  uint32_t last_ovp_ms_ = 0;
   uint32_t last_health_ms_ = 0;
   uint32_t last_idle_sensor_ms_ = 0;
   bool vin_low_ = false;

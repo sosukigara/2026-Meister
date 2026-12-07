@@ -520,7 +520,8 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
                                            samples_.back().x - ctrl_pose.x);
     const double e_psi = WrapAngle(goal_bearing - ctrl_pose.yaw);
     const double cos_scale = std::max(0.25, std::cos(e_psi));
-    const double creep_v = std::min(cfg_.min_linear_vel, std::max(0.025, 0.35 * goal_dist));
+    const double cap_v = (cfg_.min_linear_vel > 0.0) ? cfg_.min_linear_vel : cfg_.max_linear_vel;
+    const double creep_v = std::min(cap_v, std::max(0.025, 0.35 * goal_dist));
     target_vx = std::clamp(creep_v * cos_scale, 0.0, cfg_.max_linear_vel);
     const double max_dv_up = cfg_.max_linear_accel * dt;
     const double max_dv_dn = cfg_.max_linear_decel * dt;

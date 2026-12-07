@@ -462,7 +462,8 @@ private:
       state_copy.rfind("SEARCHING", 0) == 0 && has_odom && has_joints)
     {
       const double d_pos = std::hypot(odom.x - last_idle_odom_.x, odom.y - last_idle_odom_.y);
-      const double d_yaw = std::abs(odom.yaw - last_idle_odom_.yaw);
+      const double d_yaw = std::abs(umeonigiri_grasp::wrap_angle_pi(odom.yaw -
+          last_idle_odom_.yaw));
       double d_joint = 0.0;
       for (size_t i = 0; i < 4; ++i) {
         d_joint = std::max(d_joint, std::abs(joints[i] - last_idle_joints_[i]));
@@ -505,7 +506,10 @@ private:
         base_3d = *tf_base_3d;
         has_base_3d = true;
       }
-      const auto map_pose = map_grid ? lookup_map_pose_2d(msg.header.stamp) : std::nullopt;
+      std::optional<umeonigiri_grasp::BasePose2D> map_pose;
+      if (map_grid) {
+        map_pose = lookup_map_pose_2d(msg.header.stamp);
+      }
 
       if (!allow_parallax) {
         ref_bgr_.release();

@@ -241,7 +241,6 @@ export function createTeleopPanel({
   }
 
   window.addEventListener('keydown', (event) => {
-    if (!isKeyboardDriveActive()) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
     if (document.querySelector('dialog[open]')) return;
     const target = event.target instanceof Element ? event.target : null;
@@ -250,12 +249,13 @@ export function createTeleopPanel({
 
     if (key === ' ') {
       const hasDrive = activePadKey !== null || pressedKeys.size > 0 || lastDriveActive;
-      if (!isTextInput || hasDrive) {
+      if (hasDrive || (isKeyboardDriveActive() && !isTextInput)) {
         event.preventDefault();
         stopDrive();
       }
       return;
     }
+    if (!isKeyboardDriveActive()) return;
     if (isTextInput) return;
     if (!DRIVE_KEYS.has(key)) return;
     if (target?.matches('input[type="range"]') && key.startsWith('arrow')) return;

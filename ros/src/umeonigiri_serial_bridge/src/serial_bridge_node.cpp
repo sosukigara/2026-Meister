@@ -248,7 +248,7 @@ class SerialBridgeNode final : public rclcpp::Node {
     std::vector<ImuReport> imus;
     std::string error;
 
-    while (!rx_stop_) {
+    while (!rx_stop_ && rclcpp::ok()) {
       states.clear();
       fb_errors.clear();
       imus.clear();
@@ -323,6 +323,7 @@ int main(int argc, char** argv) {
   }
   rclcpp::spin(node);
   node->SendStopFrames();
+  node.reset();
   rclcpp::shutdown();
   return 0;
 }

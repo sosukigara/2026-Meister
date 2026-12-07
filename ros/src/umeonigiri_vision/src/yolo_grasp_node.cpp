@@ -586,9 +586,12 @@ private:
           for (size_t i = 0; i < boxes.size(); ++i) {
             valid[i] = ComputeGrasp(frame, boxes[i], grasps[i]) ? 1 : 0;
           }
-        } else if (class_agnostic_grasp_fallback_) {
+        } else if (class_agnostic_grasp_fallback_ && frame.cols >= 4 && frame.rows >= 4) {
           const cv::Rect center_rect(
             frame.cols / 4, frame.rows / 4, frame.cols / 2, frame.rows / 2);
+          if (center_rect.empty()) {
+            continue;
+          }
           GraspTarget fallback{};
           bool found = false;
           if (fastsam_ && fastsam_->ok()) {

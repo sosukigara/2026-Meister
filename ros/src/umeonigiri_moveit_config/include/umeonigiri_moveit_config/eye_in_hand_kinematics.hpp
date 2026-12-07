@@ -159,7 +159,10 @@ inline Vec3 compute_camera_centered_hover_xyz(
   const Vec3 & target_xyz,
   double hover_height_m,
   const ArmGeometry & geom = ArmGeometry(),
-  const EyeInHandMount & mount = EyeInHandMount()) noexcept
+  const EyeInHandMount & mount = EyeInHandMount(),
+  double target_pitch_rad = kPi,
+  bool strict_vertical_pitch = false,
+  double pitch_search_deg = 85.0) noexcept
 {
   const double r_tgt = std::sqrt(target_xyz[0] * target_xyz[0] + target_xyz[1] * target_xyz[1]);
   const double inv_r = (r_tgt > 1e-9) ? (1.0 / r_tgt) : 0.0;
@@ -185,7 +188,8 @@ inline Vec3 compute_camera_centered_hover_xyz(
   };
 
   auto eval_hit = [&](const Vec3 & p, double & hx, double & hy) -> bool {
-      auto q = solve_ik_4dof(p, geom, true);
+      auto q = solve_ik_4dof(
+          p, geom, true, std::nullopt, target_pitch_rad, strict_vertical_pitch, pitch_search_deg);
       if (!q.has_value()) {return false;}
       const auto [cam_pos, r_opt] = eye_in_hand_camera_pose(*q, geom, mount);
       if (r_opt[2][2] >= -0.5) {return false;}

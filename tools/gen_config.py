@@ -40,10 +40,15 @@ def gen_header(cfg) -> str:
     if proto['feedback_hz'] <= 0 or proto['control_hz'] <= 0:
         raise ValueError('protocol.feedback_hz and protocol.control_hz must be > 0')
     steer_pwm = pins.get('steer_pwm', [])
+    if not steer_pwm:
+        raise ValueError('pins.steer_pwm must not be empty')
     if len(steer_pwm) != axes['steering']:
         raise ValueError(
             f"pins.steer_pwm length ({len(steer_pwm)}) != protocol.axes.steering ({axes['steering']})"
         )
+    arm_pwm = pins.get('arm_pwm_provisional', [])
+    if not arm_pwm:
+        raise ValueError('pins.arm_pwm_provisional must not be empty')
     if not ids['steering']:
         raise ValueError('bus.servo_ids.steering must not be empty')
     if len(ids['steering']) > axes['steering']:
@@ -117,13 +122,13 @@ def gen_header(cfg) -> str:
         '',
         '// 既存コードが使う別名。値が重複定義されないよう using で公開する。',
         f'constexpr uint8_t kNumSteerPwm = {axes["steering"]};  // ★Phase 2 で 0 になる',
-        f'constexpr uint8_t kNumArmPwm = {len(pins["arm_pwm_provisional"])};',
+        f'constexpr uint8_t kNumArmPwm = {len(arm_pwm)};',
         '// kNumArmPwm は PWM ピン列の長さであり、バス軸数 (kNumJoints) とは別。',
         '// Phase 2 でバス化したら PWM 列を再割当する。',
         f'constexpr uint8_t kSteerPins[] = '
         f'{_array(steer_pwm)};',
         f'constexpr uint8_t kArmPins[kNumArmPwm] = '
-        f'{_array(pins["arm_pwm_provisional"])};',
+        f'{_array(arm_pwm)};',
         f'constexpr uint8_t kGripperPin = {pins.get("gripper_pwm", 0)};',
         f'constexpr uint8_t kBusTxPin = {pins["bus_tx"]};',
         f'constexpr uint8_t kBusRxPin = {pins["bus_rx"]};',

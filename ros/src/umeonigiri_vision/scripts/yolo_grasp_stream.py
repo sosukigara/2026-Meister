@@ -73,7 +73,10 @@ def post_process(outputs: Optional[List[np.ndarray]], obj_thres: float,
              np.zeros((0,), np.float32))
     if not outputs or len(outputs) < 6:
         return empty
-    obj_thres = min(max(float(obj_thres), 1e-4), 1.0 - 1e-4)
+    raw_thres = float(obj_thres)
+    if not math.isfinite(raw_thres):
+        raw_thres = OBJ_THRES
+    obj_thres = min(max(raw_thres, 1e-4), 1.0 - 1e-4)
     # Rockchip model_zoo 9-output models already apply sigmoid inside the graph.
     thres = math.log(obj_thres / (1.0 - obj_thres)) if raw_logits else obj_thres
     boxes, class_ids, scores = [], [], []
@@ -164,8 +167,10 @@ class GraspNode(Node):
         from rknnlite.api import RKNNLite
 
         self._labels = labels
-        self._conf = conf
-        self._display_period = 1.0 / display_fps if display_fps > 0 else 0.0
+        self._conf = conf if math.isfinite(conf) else OBJ_THRES
+        self._display_period = (
+            1.0 / display_fps if (math.isfinite(display_fps) and display_fps > 0.0) else 0.0
+        )
         self._grasp = GraspTarget()
         # Keep topic names compatible with Web UI and arm controller.
         self._pub = self.create_publisher(Image, topic, 1)
@@ -213,12 +218,16 @@ class GraspNode(Node):
         self._capture_w = capture_w
         self._capture_h = capture_h
         self._stop = False
+        self._closed = False
         self.get_logger().info(f"入力 {IMG_SIZE} / ラベル {len(labels)} 件 / {device}")
 
     def stop(self) -> None:
         self._stop = True
 
     def close(self, release_rknn: bool = True) -> None:
+        if self._closed:
+            return
+        self._closed = True
         self._stop = True
         if self._cap is not None:
             self._cap.release()

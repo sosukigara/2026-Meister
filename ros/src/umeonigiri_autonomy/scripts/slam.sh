@@ -1,7 +1,11 @@
 #!/bin/bash
 # Launch robot + Gazebo + SLAM (to generate a map before Nav2)
-conda deactivate 2>/dev/null
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+conda deactivate 2>/dev/null || true
 source /opt/ros/jazzy/setup.bash
+if [ -f "$SCRIPT_DIR/../../../install/setup.bash" ]; then
+    source "$SCRIPT_DIR/../../../install/setup.bash"
+fi
 
 echo "============================================"
 echo "  SLAM MODE — drive around to build a map"

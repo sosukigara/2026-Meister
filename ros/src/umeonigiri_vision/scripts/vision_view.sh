@@ -35,10 +35,13 @@ xacro ros/install/umeonigiri_description/share/umeonigiri_description/urdf/robot
 
 pids=()
 cleanup() {
+  local rc=$?
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
-  exit 0
+  exit "$rc"
 }
-trap cleanup SIGINT SIGTERM EXIT
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 ros2 run robot_state_publisher robot_state_publisher --ros-args \
   -p robot_description:="$(cat /tmp/vision_view_robot.urdf)" \

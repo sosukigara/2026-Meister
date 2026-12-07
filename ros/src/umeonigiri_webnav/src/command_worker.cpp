@@ -341,20 +341,23 @@ void CommandWorker::Start() {
 }
 
 void CommandWorker::Stop() {
-  if (!started_.exchange(false)) return;
+  started_.store(false);
   stop_requested_.store(true);
   canceled_up_to_.store(job_seq_.load());
   wakeup_.notify_all();
   if (worker_thread_.joinable()) {
     worker_thread_.join();
   }
-  odom_sub_.reset();
-  cmd_vel_pub_.reset();
   if (owns_executor_) {
     executor_.cancel();
     if (ros_thread_.joinable()) {
       ros_thread_.join();
     }
+  }
+  odom_sub_.reset();
+  {
+    std::lock_guard<std::mutex> lock(lock_);
+    cmd_vel_pub_.reset();
   }
 }
 
@@ -473,11 +476,16 @@ void CommandWorker::Cancel() {
 }
 
 void CommandWorker::PublishTwist(double vx, double wz) {
-  if (!cmd_vel_pub_ || !rclcpp::ok()) return;
+  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr pub;
+  {
+    std::lock_guard<std::mutex> lock(lock_);
+    pub = cmd_vel_pub_;
+  }
+  if (!pub || !rclcpp::ok()) return;
   geometry_msgs::msg::Twist msg;
   msg.linear.x = vx;
   msg.angular.z = wz;
-  cmd_vel_pub_->publish(msg);
+  pub->publish(msg);
 }
 
 void CommandWorker::PublishZeroBurst() {

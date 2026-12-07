@@ -15,13 +15,22 @@ std::string BaseStateOf(const std::string& raw) {
   return colon == std::string::npos ? raw : raw.substr(0, colon);
 }
 
+rclcpp::ExecutorOptions MakeExecutorOptions(const rclcpp::Node::SharedPtr& node) {
+  rclcpp::ExecutorOptions opts;
+  if (node) {
+    opts.context = node->get_node_base_interface()->get_context();
+  }
+  return opts;
+}
+
 }  // namespace
 
 ArmWorker::ArmWorker(NavSink* nav_sink, rclcpp::Node::SharedPtr shared_node)
     : nav_sink_(nav_sink),
       node_(shared_node ? shared_node
                         : std::make_shared<rclcpp::Node>("umeonigiri_webnav_arm")),
-      owns_executor_(shared_node == nullptr) {
+      owns_executor_(shared_node == nullptr),
+      executor_(MakeExecutorOptions(shared_node)) {
   state_sub_ = node_->create_subscription<std_msgs::msg::String>(
       "/auto_grasp/state", 10,
       [this](const std_msgs::msg::String::SharedPtr msg) {
@@ -101,17 +110,17 @@ void ArmWorker::Start() {
 }
 
 void ArmWorker::Stop() {
-  if (!started_.exchange(false)) return;
-  state_sub_.reset();
-  target_sub_.reset();
-  telemetry_sub_.reset();
-  grasp_result_sub_.reset();
+  started_.store(false);
   if (owns_executor_) {
     executor_.cancel();
     if (thread_.joinable()) {
       thread_.join();
     }
   }
+  state_sub_.reset();
+  target_sub_.reset();
+  telemetry_sub_.reset();
+  grasp_result_sub_.reset();
 }
 
 nlohmann::json ArmWorker::Status() const {

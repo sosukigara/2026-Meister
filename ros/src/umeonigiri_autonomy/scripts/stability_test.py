@@ -22,19 +22,6 @@ GOALS = [
 TIMEOUT_S = 180.0
 
 
-def get(path):
-    with urllib.request.urlopen(BASE + path, timeout=5) as r:
-        return json.load(r)
-
-
-def post(path, payload):
-    data = json.dumps(payload).encode()
-    req = urllib.request.Request(BASE + path, data=data,
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default=BASE, help="Web UI の URL")
@@ -44,14 +31,20 @@ def main(argv=None):
     parser.add_argument("--post-delay", type=float, default=2.0,
                         help="ゴール間の待ち時間 [s]")
     args = parser.parse_args(argv)
+    if not (math.isfinite(args.timeout) and args.timeout > 0.0):
+        parser.error("--timeout must be a positive finite number")
     base = args.base.rstrip("/")
     # Normalize 2-tuple (x, y) and 3-tuple (x, y, yaw) goals.
     goals = [(goal[0], goal[1], 0.0) for goal in GOALS]
     if args.goals:
         with open(args.goals, encoding="utf-8") as handle:
             loaded = json.load(handle)
+        if not isinstance(loaded, list):
+            parser.error("--goals JSON must be a list of [x, y] or [x, y, yaw] entries")
         goals = []
-        for goal in loaded:
+        for idx, goal in enumerate(loaded):
+            if not isinstance(goal, (list, tuple)) or len(goal) not in (2, 3):
+                parser.error(f"--goals entry #{idx} must have length 2 or 3")
             if len(goal) == 2:
                 goals.append((goal[0], goal[1], 0.0))
             else:
