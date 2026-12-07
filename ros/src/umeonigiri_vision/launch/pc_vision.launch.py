@@ -46,7 +46,7 @@ def generate_launch_description():
             "image_topic", default_value="/camera/image_raw",
             description="検出ノードが購読する画像トピック名"),
         DeclareLaunchArgument(
-            "conf_threshold", default_value="0.35",
+            "conf_threshold", default_value="0.45",
             description="信頼度しきい値（トラッカの単発FP除去と併用）"),
         DeclareLaunchArgument(
             "iou_threshold", default_value="0.45",
