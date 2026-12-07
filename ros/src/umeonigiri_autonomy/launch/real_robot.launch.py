@@ -7,7 +7,8 @@ from launch.actions import (
 )
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
-from launch_ros.actions import Node, LifecycleNode
+from launch_ros.actions import ComposableNodeContainer, Node, LifecycleNode
+from launch_ros.descriptions import ComposableNode
 from launch_ros.event_handlers import OnStateTransition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from ament_index_python.packages import get_package_share_directory
@@ -331,66 +332,72 @@ def generate_launch_description():
         }],
     )
 
-    controller_server_mppi = Node(
-        package='nav2_controller',
-        executable='controller_server',
-        name='controller_server',
+    intra = [{'use_intra_process_comms': True}]
+    nav2_container_mppi = ComposableNodeContainer(
+        name='nav2_container',
+        namespace='',
+        package='rclcpp_components',
+        executable='component_container_mt',
+        parameters=[nav2_params_file],
         prefix=big_core_prefix,
         output='screen',
         condition=use_mppi,
-        parameters=[nav2_params_file],
+        composable_node_descriptions=[
+            ComposableNode(
+                package='nav2_controller', plugin='nav2_controller::ControllerServer',
+                name='controller_server', parameters=[nav2_params_file], extra_arguments=intra),
+            ComposableNode(
+                package='nav2_planner', plugin='nav2_planner::PlannerServer',
+                name='planner_server', parameters=[nav2_params_file], extra_arguments=intra),
+            ComposableNode(
+                package='nav2_bt_navigator', plugin='nav2_bt_navigator::BtNavigator',
+                name='bt_navigator',
+                parameters=[nav2_params_file, {'default_nav_to_pose_bt_xml': bt_xml_file}],
+                extra_arguments=intra),
+            ComposableNode(
+                package='nav2_velocity_smoother', plugin='nav2_velocity_smoother::VelocitySmoother',
+                name='velocity_smoother', parameters=[nav2_params_file], extra_arguments=intra),
+            ComposableNode(
+                package='nav2_lifecycle_manager', plugin='nav2_lifecycle_manager::LifecycleManager',
+                name='lifecycle_manager', parameters=[nav2_params_file], extra_arguments=intra),
+        ],
     )
 
-    controller_server_rpp = Node(
-        package='nav2_controller',
-        executable='controller_server',
-        name='controller_server',
+    nav2_container_rpp = ComposableNodeContainer(
+        name='nav2_container',
+        namespace='',
+        package='rclcpp_components',
+        executable='component_container_mt',
+        parameters=[nav2_params_file, rpp_overlay_file],
         prefix=big_core_prefix,
         output='screen',
         condition=use_rpp,
-        parameters=[nav2_params_file, rpp_overlay_file],
-    )
-
-    planner_server = Node(
-        package='nav2_planner',
-        executable='planner_server',
-        name='planner_server',
-        prefix=big_core_prefix,
-        output='screen',
-        parameters=[nav2_params_file],
+        composable_node_descriptions=[
+            ComposableNode(
+                package='nav2_controller', plugin='nav2_controller::ControllerServer',
+                name='controller_server', parameters=[nav2_params_file, rpp_overlay_file],
+                extra_arguments=intra),
+            ComposableNode(
+                package='nav2_planner', plugin='nav2_planner::PlannerServer',
+                name='planner_server', parameters=[nav2_params_file], extra_arguments=intra),
+            ComposableNode(
+                package='nav2_bt_navigator', plugin='nav2_bt_navigator::BtNavigator',
+                name='bt_navigator',
+                parameters=[nav2_params_file, {'default_nav_to_pose_bt_xml': bt_xml_file}],
+                extra_arguments=intra),
+            ComposableNode(
+                package='nav2_velocity_smoother', plugin='nav2_velocity_smoother::VelocitySmoother',
+                name='velocity_smoother', parameters=[nav2_params_file], extra_arguments=intra),
+            ComposableNode(
+                package='nav2_lifecycle_manager', plugin='nav2_lifecycle_manager::LifecycleManager',
+                name='lifecycle_manager', parameters=[nav2_params_file], extra_arguments=intra),
+        ],
     )
 
     behavior_server = Node(
         package='nav2_behaviors',
         executable='behavior_server',
         name='behavior_server',
-        prefix=little_core_prefix,
-        output='screen',
-        parameters=[nav2_params_file],
-    )
-
-    bt_navigator = Node(
-        package='nav2_bt_navigator',
-        executable='bt_navigator',
-        name='bt_navigator',
-        prefix=little_core_prefix,
-        output='screen',
-        parameters=[nav2_params_file, {'default_nav_to_pose_bt_xml': bt_xml_file}],
-    )
-
-    velocity_smoother = Node(
-        package='nav2_velocity_smoother',
-        executable='velocity_smoother',
-        name='velocity_smoother',
-        prefix=little_core_prefix,
-        output='screen',
-        parameters=[nav2_params_file],
-    )
-
-    lifecycle_manager = Node(
-        package='nav2_lifecycle_manager',
-        executable='lifecycle_manager',
-        name='lifecycle_manager',
         prefix=little_core_prefix,
         output='screen',
         parameters=[nav2_params_file],
@@ -411,6 +418,7 @@ def generate_launch_description():
             'range_min': 0.12,
             'speckle_filter_enabled': True,
             'deskew_enabled': True,
+            'tilt_compensation_enabled': True,
         }],
     )
 
@@ -479,13 +487,9 @@ def generate_launch_description():
         imu_bridge,
 
         TimerAction(period=6.0, actions=[
-            controller_server_mppi,
-            controller_server_rpp,
-            planner_server,
+            nav2_container_mppi,
+            nav2_container_rpp,
             behavior_server,
-            bt_navigator,
-            velocity_smoother,
-            lifecycle_manager,
         ]),
 
         web_nav,
