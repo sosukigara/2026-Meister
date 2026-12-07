@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <memory>
 #include <stdexcept>
@@ -116,6 +117,11 @@ class SerialBridgeNode final : public rclcpp::Node {
     // Separate arm/gripper subscriptions so one failure does not block /cmd_vel.
     cmd_sub_ = create_subscription<geometry_msgs::msg::Twist>(
         "/cmd_vel", 10, [this](const geometry_msgs::msg::Twist& msg) {
+          if (!std::isfinite(msg.linear.x) || !std::isfinite(msg.angular.z)) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                                 "ignoring non-finite /cmd_vel");
+            return;
+          }
           odometry_->UpdateTwistCommand(msg.linear.x, msg.angular.z, NowSeconds());
           const std::string error =
               RunSerialOp(*core_, [&] { core_->OnCmdVel(msg.linear.x, msg.angular.z); });

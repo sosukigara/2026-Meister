@@ -18,6 +18,8 @@ void YawTracker::Reset() {
   has_prev_rate_ = false;
   last_us_ = 0;
   has_last_ = false;
+  filtered_ready_ = false;
+  tilt_initialized_ = false;
 }
 
 void YawTracker::SetBias(const float gyro[3]) {
@@ -29,6 +31,11 @@ void YawTracker::SetBias(const float gyro[3]) {
 void YawTracker::BiasSample(const float gyro[3]) {
   if (bias_samples_ >= kMaxBiasSamples) {
     return;
+  }
+  for (size_t i = 0; i < 3; ++i) {
+    if (!std::isfinite(gyro[i])) {
+      return;
+    }
   }
   for (size_t i = 0; i < 3; ++i) {
     bias_sum_[i] += static_cast<double>(gyro[i]);

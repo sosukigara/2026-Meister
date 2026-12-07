@@ -64,7 +64,7 @@ std::string MimeTypeOf(const std::filesystem::path& path) {
 }
 
 bool IsInside(const std::filesystem::path& root, const std::filesystem::path& target) {
-  if (target == root) {
+  if (root.empty() || target == root) {
     return false;
   }
   const std::string root_str = root.string();

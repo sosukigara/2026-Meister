@@ -32,6 +32,9 @@ double LinearMpsToMotorRps(double v_mps, double wheel_diameter_m, double gear_ra
   if (wheel_diameter_m <= 0.0 || gear_ratio <= 0.0 || max_motor_rps <= 0.0) {
     throw std::invalid_argument("wheel_diameter_m, gear_ratio, max_motor_rps must be positive");
   }
+  if (!std::isfinite(v_mps)) {
+    return 0.0;
+  }
   const double wheel_circumference = kPi * wheel_diameter_m;
   const double motor_rps = (v_mps / wheel_circumference) * gear_ratio;
   return std::clamp(motor_rps, -max_motor_rps, max_motor_rps);
@@ -342,6 +345,10 @@ bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* f
 
   std::lock_guard<std::mutex> lock(mtx_);
   std::string& rx = rx_buffers_[board_idx];
+  constexpr std::size_t kMaxRxBufferBytes = 8192;
+  if (rx.size() + n > kMaxRxBufferBytes) {
+    rx.clear();
+  }
   rx.append(reinterpret_cast<const char*>(buf), n);
   std::size_t pos = 0;
   while ((pos = rx.find('\n')) != std::string::npos) {

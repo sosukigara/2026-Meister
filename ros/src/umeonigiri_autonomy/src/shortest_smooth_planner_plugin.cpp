@@ -60,12 +60,15 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
   }
 
   void cleanup() override {
+    std::lock_guard<std::mutex> lock(cached_plans_mutex_);
     cached_plans_.clear();
   }
   void activate() override {
+    std::lock_guard<std::mutex> lock(cached_plans_mutex_);
     cached_plans_.clear();
   }
   void deactivate() override {
+    std::lock_guard<std::mutex> lock(cached_plans_mutex_);
     cached_plans_.clear();
   }
 
@@ -85,20 +88,19 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
     const Point2D start_pt{start.pose.position.x, start.pose.position.y};
     const Point2D goal_pt{goal.pose.position.x, goal.pose.position.y};
 
-    // Match cached leg by goal position so NavigateThroughPoses preserves hysteresis per leg.
-    std::size_t match_idx = cached_plans_.size();
-    for (std::size_t i = 0; i < cached_plans_.size(); ++i) {
-      if (std::hypot(cached_plans_[i].goal.x - goal_pt.x,
-                     cached_plans_[i].goal.y - goal_pt.y) < 0.05) {
-        match_idx = i;
-        break;
+    // Snapshot cached leg under lock so lifecycle transitions cannot race with createPlan().
+    std::vector<Pose2D> prev_poses;
+    Point2D prev_goal{};
+    {
+      std::lock_guard<std::mutex> lock(cached_plans_mutex_);
+      for (const auto& entry : cached_plans_) {
+        if (std::hypot(entry.goal.x - goal_pt.x, entry.goal.y - goal_pt.y) < 0.05) {
+          prev_poses = entry.poses;
+          prev_goal = entry.goal;
+          break;
+        }
       }
     }
-    const std::vector<Pose2D> empty_poses;
-    const std::vector<Pose2D>& prev_poses =
-        (match_idx < cached_plans_.size()) ? cached_plans_[match_idx].poses : empty_poses;
-    const Point2D prev_goal =
-        (match_idx < cached_plans_.size()) ? cached_plans_[match_idx].goal : Point2D{};
 
     PlanResult res;
     {
@@ -122,21 +124,34 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
     }
 
     if (!res.success || res.poses.empty()) {
-      if (match_idx < cached_plans_.size()) {
-        cached_plans_.erase(cached_plans_.begin() + static_cast<std::ptrdiff_t>(match_idx));
+      std::lock_guard<std::mutex> lock(cached_plans_mutex_);
+      for (auto it = cached_plans_.begin(); it != cached_plans_.end(); ++it) {
+        if (std::hypot(it->goal.x - goal_pt.x, it->goal.y - goal_pt.y) < 0.05) {
+          cached_plans_.erase(it);
+          break;
+        }
       }
       throw nav2_core::NoValidPathCouldBeFound("ShortestSmoothPlanner failed to find a path");
     }
 
-    if (match_idx < cached_plans_.size()) {
-      cached_plans_[match_idx].goal = goal_pt;
-      cached_plans_[match_idx].poses = res.poses;
-    } else {
-      constexpr std::size_t kMaxCachedGoals = 16;
-      if (cached_plans_.size() >= kMaxCachedGoals) {
-        cached_plans_.erase(cached_plans_.begin());
+    {
+      std::lock_guard<std::mutex> lock(cached_plans_mutex_);
+      bool updated = false;
+      for (auto& entry : cached_plans_) {
+        if (std::hypot(entry.goal.x - goal_pt.x, entry.goal.y - goal_pt.y) < 0.05) {
+          entry.goal = goal_pt;
+          entry.poses = res.poses;
+          updated = true;
+          break;
+        }
       }
-      cached_plans_.push_back({goal_pt, res.poses});
+      if (!updated) {
+        constexpr std::size_t kMaxCachedGoals = 16;
+        if (cached_plans_.size() >= kMaxCachedGoals) {
+          cached_plans_.erase(cached_plans_.begin());
+        }
+        cached_plans_.push_back({goal_pt, res.poses});
+      }
     }
 
     path.poses.reserve(res.poses.size());
@@ -167,6 +182,7 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
     Point2D goal{};
     std::vector<Pose2D> poses;
   };
+  std::mutex cached_plans_mutex_;
   std::vector<CachedGoalPlan> cached_plans_;
 };
 

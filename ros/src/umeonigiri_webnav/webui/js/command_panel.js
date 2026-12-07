@@ -102,6 +102,7 @@ export function createCommandPanel({
   let recognition = null;
   let listening = false;
   let running = false;
+  let pollBusy = false;
   let lastState = 'idle';
   let lastExecuted = null;
   let history = [];
@@ -319,11 +320,15 @@ export function createCommandPanel({
   }
 
   async function poll() {
+    if (pollBusy) return;
+    pollBusy = true;
     try {
       const st = await getJson('/api/command/status');
       applyStatus(st);
     } catch {
       // Offline banner is handled globally by api.js.
+    } finally {
+      pollBusy = false;
     }
   }
 

@@ -180,6 +180,10 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint) {
       cancel_sent = true;
     }
   }
+  if (stop_requested_.load() && !cancel_sent && rclcpp::ok()) {
+    auto cancel_future = nav_client_->async_cancel_goal(goal_handle_);
+    rclcpp::spin_until_future_complete(node_, cancel_future, std::chrono::milliseconds(500));
+  }
   if (!rclcpp::ok() || stop_requested_.load() || cancel_requested_.load()) {
     // Prefer explicit cancel flag over result code if cancel was requested mid-flight.
     return Outcome::kCanceled;
@@ -220,7 +224,7 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
       [this, start_idx, leg_len, leg_passed](
           rclcpp_action::ClientGoalHandle<NavigateThroughPoses>::SharedPtr,
           const std::shared_ptr<const NavigateThroughPoses::Feedback> feedback) {
-        if (!feedback) {
+        if (!feedback || stop_requested_.load()) {
           return;
         }
         const int remaining = static_cast<int>(feedback->number_of_poses_remaining);
@@ -258,6 +262,10 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
       rclcpp::spin_until_future_complete(node_, cancel_future, kCancelResponseWait);
       cancel_sent = true;
     }
+  }
+  if (stop_requested_.load() && !cancel_sent && rclcpp::ok()) {
+    auto cancel_future = through_client_->async_cancel_goal(through_goal_handle_);
+    rclcpp::spin_until_future_complete(node_, cancel_future, std::chrono::milliseconds(500));
   }
   completed = static_cast<int>(start_idx) + *leg_passed;
   if (!rclcpp::ok() || stop_requested_.load() || cancel_requested_.load()) {

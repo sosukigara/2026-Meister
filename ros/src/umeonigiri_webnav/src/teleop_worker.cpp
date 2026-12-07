@@ -96,6 +96,9 @@ nlohmann::json TeleopWorker::Status() const {
 }
 
 std::string TeleopWorker::SetVelocity(double vx, double wz) {
+  if (!std::isfinite(vx) || !std::isfinite(wz)) {
+    return "velocity must be finite";
+  }
   const double clamped_vx = std::clamp(vx, -kTeleopMaxLinearMps, kTeleopMaxLinearMps);
   const double clamped_wz = std::clamp(wz, -kTeleopMaxAngularRadS, kTeleopMaxAngularRadS);
   const bool moving = (std::abs(clamped_vx) > 1e-4) || (std::abs(clamped_wz) > 1e-4);
@@ -134,6 +137,10 @@ void TeleopWorker::StopDrive() {
 std::string TeleopWorker::SetSuspension(double rocker_left, double rocker_right,
                                         double bogie_left, double bogie_right,
                                         const std::string& mode) {
+  if (!std::isfinite(rocker_left) || !std::isfinite(rocker_right) ||
+      !std::isfinite(bogie_left) || !std::isfinite(bogie_right)) {
+    return "suspension angles must be finite";
+  }
   const std::array<double, 4> clamped = {
       std::clamp(rocker_left, -kRockerLimitRad, kRockerLimitRad),
       std::clamp(rocker_right, -kRockerLimitRad, kRockerLimitRad),

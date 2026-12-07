@@ -26,7 +26,12 @@ void CommandDispatch::feedRxByte(uint8_t byte) {
     case RxState::kWaitType: {
       const TypeId type = static_cast<TypeId>(byte);
       if (PayloadSize(type) == 0) {
-        rxState_ = RxState::kWaitHeader;
+        if (byte == kHeaderByte) {
+          rxBuf_[0] = byte;
+          rxState_ = RxState::kWaitType;
+        } else {
+          rxState_ = RxState::kWaitHeader;
+        }
         return;
       }
       rxBuf_[1] = byte;

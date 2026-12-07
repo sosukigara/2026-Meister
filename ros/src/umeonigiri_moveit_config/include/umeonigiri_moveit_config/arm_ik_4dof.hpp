@@ -97,6 +97,11 @@ inline std::optional<Joint4> solve_ik_4dof_fixed_pitch(
 {
   const double tx = target_xyz[0];
   const double ty = target_xyz[1];
+  if (!std::isfinite(tx) || !std::isfinite(ty) || !std::isfinite(target_xyz[2]) ||
+    !std::isfinite(pitch_rad))
+  {
+    return std::nullopt;
+  }
   const double r = std::sqrt(tx * tx + ty * ty);
   const double j1 = (r < 1e-9) ? (ref_joints.has_value() ? (*ref_joints)[0] : 0.0) :
     std::atan2(ty, tx);
@@ -146,7 +151,9 @@ inline std::optional<Joint4> solve_ik_4dof_fixed_pitch(
 
     bool in_limits = true;
     for (int i = 0; i < 4; ++i) {
-      if (cand[i] < geom.limits[i].first - 1e-9 || cand[i] > geom.limits[i].second + 1e-9) {
+      if (!std::isfinite(cand[i]) ||
+        cand[i] < geom.limits[i].first - 1e-9 || cand[i] > geom.limits[i].second + 1e-9)
+      {
         in_limits = false;
         break;
       }
