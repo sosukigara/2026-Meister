@@ -189,6 +189,9 @@ SolveStatus SolveInverseWithGeometry(const int16_t* wheel_velocity,
     return SolveStatus::kNoSolution;
   }
   auto clamp_i16 = [](double val) -> int16_t {
+    if (!isfinite(val)) return 0;
+    if (val >= 32767.0) return 32767;
+    if (val <= -32768.0) return -32768;
     const long r = lround(val);
     if (r > 32767L) return 32767;
     if (r < -32768L) return -32768;

@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdio>
 
+#include "sl_config.h"
+
 namespace sl_store {
 
 namespace {
@@ -23,7 +25,15 @@ bool validCal(const ChannelCalibration& c) {
          std::isfinite(c.kv_rating) && c.kv_rating >= 5.0f && c.kv_rating <= 5000.0f &&
          std::isfinite(c.v_deadtime_v) && c.v_deadtime_v >= 0.0f && c.v_deadtime_v <= 0.6f &&
          std::isfinite(c.ortega_gain_rad_s) && c.ortega_gain_rad_s >= 100.0f &&
-         c.ortega_gain_rad_s <= 5000.0f;
+         c.ortega_gain_rad_s <= 5000.0f &&
+         std::isfinite(c.current_limit_a) && c.current_limit_a >= sl_cfg::kCurrentLimitMinA &&
+         c.current_limit_a <= sl_cfg::kCurrentLimitMaxA &&
+         std::isfinite(c.voltage_limit_v) && c.voltage_limit_v >= sl_cfg::kVoltageLimitMinV &&
+         c.voltage_limit_v <= sl_cfg::kVoltageLimitMaxV &&
+         std::isfinite(c.openloop_current_a) && c.openloop_current_a >= sl_cfg::kOpenLoopCurrentMinA &&
+         c.openloop_current_a <= sl_cfg::kOpenLoopCurrentMaxA &&
+         std::isfinite(c.max_bus_current_a) && c.max_bus_current_a >= sl_cfg::kMaxBusCurrentMinA &&
+         c.max_bus_current_a <= sl_cfg::kMaxBusCurrentMaxA;
 }
 
 }  // namespace

@@ -14,6 +14,7 @@ void FocDrive::stop() {
   current_hard_ = false;
   cs_suspect_ = false;
   desync_suspect_ = false;
+  vin_low_ = false;
   phase_current_max_ = 0.0f;
   motor_.voltage_limit = foc::kSafeVoltageBaseV;
   motor_.PID_current_q.limit = foc::kSafeVoltageBaseV;

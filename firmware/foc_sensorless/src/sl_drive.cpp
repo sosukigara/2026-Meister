@@ -583,6 +583,7 @@ void SlDrive::clearFault() {
   oc_active_ = false;
   hard_oc_active_ = false;
   vin_low_ = false;
+  vin_high_ = false;
   Serial.println(F("#FAULT_CLEARED"));
 }
 
@@ -664,7 +665,9 @@ void SlDrive::poll() {
       active_current_limit_ =
           sl_ctrl::computeEffectiveCurrentLimit(requested_cur, v_mag, vin_v, max_bus_current_a_);
       // Regenerative OVP foldback: taper braking current smoothly above 13.0 V before hitting 14.5 V OVP.
-      const bool regenerating = (motor_.current.q * out.motor_target_rad_s) < 0.0f;
+      // Use actual rotor velocity rather than target velocity so deceleration to 0 rad/s still folds back.
+      const float actual_vel = out.closed_loop ? last_obs_vel_ : motor_.shaft_velocity;
+      const bool regenerating = (motor_.current.q * actual_vel) < 0.0f;
       if (regenerating && vin_v > sl_cfg::kVinOvpFoldbackStartV) {
         active_current_limit_ *= sl_ctrl::computeOvpRegenScale(vin_v);
       }
