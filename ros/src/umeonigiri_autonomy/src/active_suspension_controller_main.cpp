@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: MIT
+/// Reactive active-servo stair-climbing suspension controller for position-controlled
+/// rocker & bogie servos. Yields automatically when manual /chassis/suspension_cmd arrives.
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <memory>
+#include <string>
+
+#include <geometry_msgs/msg/twist.hpp>
+#include <nav_msgs/msg/odometry.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/joint_state.hpp>
+
+#include "umeonigiri_autonomy/active_suspension_core.hpp"
+
+namespace {
+
+constexpr const char* kAutoFrameId = "active_suspension_auto";
+constexpr double kControlPeriodSec = 0.02;  // 50 Hz
+constexpr double kCmdTimeoutSec = 0.5;
+constexpr double kOdomTimeoutSec = 0.5;
+constexpr std::array<const char*, 4> kJointNames = {{
+    "rocker_left_joint",
+    "rocker_right_joint",
+    "bogie_left_joint",
+    "bogie_right_joint",
+}};
+
+}  // namespace
+
+class ActiveSuspensionControllerNode : public rclcpp::Node {
+ public:
+  ActiveSuspensionControllerNode() : rclcpp::Node("active_suspension_controller") {
+    umeonigiri_autonomy::ActiveSuspensionConfig cfg;
+    cfg.stall_trigger_sec = declare_parameter<double>("stall_trigger_sec", cfg.stall_trigger_sec);
+    cfg.stall_speed_ratio = declare_parameter<double>("stall_speed_ratio", cfg.stall_speed_ratio);
+    cfg.front_lift_rocker_rad =
+        declare_parameter<double>("front_lift_rocker_rad", cfg.front_lift_rocker_rad);
+    cfg.front_lift_bogie_rad =
+        declare_parameter<double>("front_lift_bogie_rad", cfg.front_lift_bogie_rad);
+    core_ = umeonigiri_autonomy::ActiveSuspensionCore(cfg);
+
+    susp_pub_ = create_publisher<sensor_msgs::msg::JointState>("/chassis/suspension_cmd", 10);
+
+    cmd_vel_sub_ = create_subscription<geometry_msgs::msg::Twist>(
+        "/cmd_vel", 10,
+        [this](const geometry_msgs::msg::Twist::SharedPtr msg) {
+          cmd_vx_ = msg->linear.x;
+          cmd_wz_ = msg->angular.z;
+          last_cmd_wall_ = std::chrono::steady_clock::now();
+          has_cmd_ = true;
+        });
+
+    odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
+        "/odom", 10,
+        [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
+          OnOdom(*msg);
+        });
+
+    // Listen for external (Web UI manual) suspension commands so auto-climb never fights teleop.
+    susp_sub_ = create_subscription<sensor_msgs::msg::JointState>(
+        "/chassis/suspension_cmd", 10,
+        [this](const sensor_msgs::msg::JointState::SharedPtr msg) {
+          if (msg->header.frame_id == kAutoFrameId) return;
+          bool all_zero = !msg->position.empty();
+          for (double p : msg->position) {
+            if (std::abs(p) > 1e-3) {
+              all_zero = false;
+              break;
+            }
+          }
+          core_.NotifyManualOverride(all_zero);
+        });
+
+    last_step_wall_ = std::chrono::steady_clock::now();
+    timer_ = create_wall_timer(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::duration<double>(kControlPeriodSec)),
+        [this] { Step(); });
+
+    RCLCPP_INFO(get_logger(), "active_suspension_controller ready (position-servo stair gait)");
+  }
+
+ private:
+  void OnOdom(const nav_msgs::msg::Odometry& msg) {
+    const auto now_wall = std::chrono::steady_clock::now();
+    // Derive forward speed in body X from pose delta so both Gazebo and real odom work identically.
+    const auto& q = msg.pose.pose.orientation;
+    const double siny = 2.0 * (q.w * q.z + q.x * q.y);
+    const double cosy = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+    const double yaw = std::atan2(siny, cosy);
+    const double x = msg.pose.pose.position.x;
+    const double y = msg.pose.pose.position.y;
+    if (has_odom_) {
+      const double dt = std::chrono::duration<double>(now_wall - last_odom_wall_).count();
+      if (dt > 1e-3 && dt < 0.5) {
+        const double dx = x - last_odom_x_;
+        const double dy = y - last_odom_y_;
+        meas_vx_ = (dx * std::cos(yaw) + dy * std::sin(yaw)) / dt;
+      }
+    }
+    last_odom_x_ = x;
+    last_odom_y_ = y;
+    last_odom_wall_ = now_wall;
+    has_odom_ = true;
+  }
+
+  void Step() {
+    const auto now_wall = std::chrono::steady_clock::now();
+    const double dt = std::chrono::duration<double>(now_wall - last_step_wall_).count();
+    last_step_wall_ = now_wall;
+
+    umeonigiri_autonomy::ActiveSuspensionInput in;
+    in.dt_sec = std::clamp(dt, 0.001, 0.1);
+    if (has_cmd_ &&
+        std::chrono::duration<double>(now_wall - last_cmd_wall_).count() <= kCmdTimeoutSec) {
+      in.cmd_vx_mps = cmd_vx_;
+      in.cmd_wz_rads = cmd_wz_;
+    }
+    if (has_odom_ &&
+        std::chrono::duration<double>(now_wall - last_odom_wall_).count() <= kOdomTimeoutSec) {
+      in.has_odom = true;
+      in.meas_vx_mps = meas_vx_;
+    }
+
+    const auto out = core_.Step(in);
+    if (out.should_publish) {
+      sensor_msgs::msg::JointState msg;
+      msg.header.stamp = now();
+      msg.header.frame_id = kAutoFrameId;
+      msg.name.assign(kJointNames.begin(), kJointNames.end());
+      msg.position.assign(out.target_rad.begin(), out.target_rad.end());
+      susp_pub_->publish(msg);
+    }
+  }
+
+  umeonigiri_autonomy::ActiveSuspensionCore core_;
+  bool has_cmd_{false};
+  double cmd_vx_{0.0};
+  double cmd_wz_{0.0};
+  std::chrono::steady_clock::time_point last_cmd_wall_{};
+
+  bool has_odom_{false};
+  double last_odom_x_{0.0};
+  double last_odom_y_{0.0};
+  double meas_vx_{0.0};
+  std::chrono::steady_clock::time_point last_odom_wall_{};
+  std::chrono::steady_clock::time_point last_step_wall_{};
+
+  rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr susp_pub_;
+  rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr susp_sub_;
+  rclcpp::TimerBase::SharedPtr timer_;
+};
+
+int main(int argc, char** argv) {
+  rclcpp::init(argc, argv);
+  rclcpp::spin(std::make_shared<ActiveSuspensionControllerNode>());
+  rclcpp::shutdown();
+  return 0;
+}

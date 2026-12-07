@@ -190,6 +190,13 @@ def _build_bridges(context):
         parameters=[{'use_sim_time': True, 'max_wheel_speed_mps': 0.396}],
         output='screen',
     )
+    active_suspension = Node(
+        package='umeonigiri_autonomy',
+        executable='active_suspension_controller',
+        name='active_suspension_controller',
+        parameters=[{'use_sim_time': True}],
+        output='screen',
+    )
     camera_args = ['/arm_camera_image@sensor_msgs/msg/Image[gz.msgs.Image']
     camera_remappings = [('/arm_camera_image', '/arm_camera/image_raw')]
     if not with_arm:
@@ -205,7 +212,7 @@ def _build_bridges(context):
         parameters=[{'use_sim_time': True}],
         output='screen',
     )
-    return [control_bridge, camera_bridge, chassis_4ws_bridge]
+    return [control_bridge, camera_bridge, chassis_4ws_bridge, active_suspension]
 
 
 def generate_launch_description():

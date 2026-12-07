@@ -485,6 +485,13 @@ def generate_launch_description():
         serial_bridge,
         foc_bridge,
         imu_bridge,
+        Node(
+            package='umeonigiri_autonomy',
+            executable='active_suspension_controller',
+            name='active_suspension_controller',
+            parameters=[{'use_sim_time': False}],
+            output='screen',
+        ),
 
         TimerAction(period=6.0, actions=[
             nav2_container_mppi,

@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <array>
+
+namespace umeonigiri_autonomy {
+
+enum class SuspensionPhase {
+  kIdle,
+  kManualHold,
+  kFrontLift,
+  kMidLift,
+  kRearLift,
+  kSettle,
+};
+
+struct ActiveSuspensionConfig {
+  // Joint limits match chassis.xacro (rocker +/-30 deg, bogie +/-35 deg).
+  double max_rocker_rad{0.5236};
+  double max_bogie_rad{0.6109};
+
+  double min_forward_cmd_mps{0.05};
+  double max_turn_rate_rads{0.25};
+  double stall_speed_ratio{0.35};
+  double stall_trigger_sec{0.30};
+  double speed_filter_alpha{0.25};
+
+  double front_lift_sec{0.90};
+  double mid_lift_sec{0.90};
+  double rear_lift_sec{0.80};
+  double settle_sec{0.40};
+
+  // Equal-and-opposite rocker/bogie keeps bogie flat on ground while lifting front wheels ~105 mm.
+  double front_lift_rocker_rad{-0.36};
+  double front_lift_bogie_rad{0.36};
+  double mid_lift_rocker_rad{0.16};
+  double mid_lift_bogie_rad{-0.44};
+  double rear_lift_rocker_rad{-0.08};
+  double rear_lift_bogie_rad{0.44};
+};
+
+struct ActiveSuspensionInput {
+  double dt_sec{0.02};
+  double cmd_vx_mps{0.0};
+  double cmd_wz_rads{0.0};
+  double meas_vx_mps{0.0};
+  bool has_odom{false};
+};
+
+struct ActiveSuspensionOutput {
+  SuspensionPhase phase{SuspensionPhase::kIdle};
+  // [rocker_left, rocker_right, bogie_left, bogie_right] in radians.
+  std::array<double, 4> target_rad{0.0, 0.0, 0.0, 0.0};
+  bool should_publish{false};
+};
+
+class ActiveSuspensionCore {
+ public:
+  explicit ActiveSuspensionCore(const ActiveSuspensionConfig& cfg = {});
+
+  void NotifyManualOverride(bool is_neutral_reset);
+  void Reset();
+  ActiveSuspensionOutput Step(const ActiveSuspensionInput& in);
+
+  SuspensionPhase phase() const { return phase_; }
+  int climb_cycles() const { return climb_cycles_; }
+
+ private:
+  ActiveSuspensionConfig cfg_;
+  SuspensionPhase phase_{SuspensionPhase::kIdle};
+  double phase_elapsed_sec_{0.0};
+  double stall_accum_sec_{0.0};
+  double filtered_vx_mps_{0.0};
+  bool need_neutral_publish_{false};
+  int climb_cycles_{0};
+};
+
+}  // namespace umeonigiri_autonomy
