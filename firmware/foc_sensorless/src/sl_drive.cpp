@@ -730,6 +730,9 @@ void SlDrive::poll(bool peer_active) {
         if (sl_cfg::kEnablePulseIpdDefault && !ipd_ran_for_start_ && !peer_active) {
           ipd_ran_for_start_ = true;
           runPulseIpd(false);
+          if (faulted()) {
+            return;
+          }
         }
       }
     }

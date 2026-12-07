@@ -105,6 +105,12 @@ export class OfflineSttEngine {
 
   async init(modelId = this.modelId) {
     const myInitSeq = ++this.initSeq;
+    if (this._loadReject) {
+      const prevReject = this._loadReject;
+      this._loadResolve = null;
+      this._loadReject = null;
+      prevReject(new Error('モデルの再読込によりキャンセルされました。'));
+    }
     this.modelId = modelId;
     this.isReady = false;
     this.onStatus('loading', `ローカルアセット確認中 (${modelId})...`);

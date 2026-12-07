@@ -425,6 +425,9 @@ std::string CommandWorker::Execute(const nlohmann::json& payload) {
     return "";
   }
 
+  if (nav_sink_ != nullptr) {
+    nav_sink_->Cancel();
+  }
   {
     std::lock_guard<std::mutex> lock(lock_);
     const std::uint64_t id = job_seq_.fetch_add(1) + 1;
@@ -444,9 +447,6 @@ std::string CommandWorker::Execute(const nlohmann::json& payload) {
         {"progress", 0.0},
     });
     queue_.push_back(std::move(job));
-  }
-  if (nav_sink_ != nullptr) {
-    nav_sink_->Cancel();
   }
   wakeup_.notify_one();
   return "";
