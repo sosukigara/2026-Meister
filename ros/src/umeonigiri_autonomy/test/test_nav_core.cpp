@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "umeonigiri_autonomy/exact_path_tracker_core.hpp"
@@ -804,6 +805,68 @@ TEST(ExactPathTrackerCore, DynamicSpeedLimitAndOverrideSyncAndSanitizeConfig) {
   const auto c2 = tracker.ComputeVelocity({0.1, 0.02, 0.1}, 0.04);
   EXPECT_TRUE(std::isfinite(c2.vx));
   EXPECT_TRUE(std::isfinite(c2.wz));
+}
+
+TEST(ExactPathTrackerCore, RecoversFromTerminalLateralOffsetWithoutStalling) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 40; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  TrackerConfig cfg;
+  cfg.goal_xy_tolerance = 0.04;
+  cfg.goal_yaw_tolerance = 3.15;
+  cfg.actuator_lag_s = 0.0;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path);
+
+  // Robot is at s = total_s (rem_dist == 0) but laterally offset by 10 cm (> goal_xy_tolerance).
+  Pose2D robot{2.0, 0.10, 0.0};
+  constexpr double kDt = 0.04;
+  bool reached = false;
+  for (int k = 0; k < 300; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, kDt);
+    ASSERT_TRUE(std::isfinite(cmd.vx));
+    ASSERT_TRUE(std::isfinite(cmd.wz));
+    if (cmd.goal_reached) {
+      reached = true;
+      break;
+    }
+    const double mid_yaw = robot.yaw + 0.5 * cmd.wz * kDt;
+    robot.x += cmd.vx * std::cos(mid_yaw) * kDt;
+    robot.y += cmd.vx * std::sin(mid_yaw) * kDt;
+    robot.yaw += cmd.wz * kDt;
+  }
+  EXPECT_TRUE(reached);
+  EXPECT_LE(std::hypot(robot.x - 2.0, robot.y), cfg.goal_xy_tolerance + 0.01);
+}
+
+TEST(ShortestSmoothPlannerCore, SanitizesDegenerateConfigAndNonFiniteHysteresisPoses) {
+  const int w = 60, h = 60;
+  std::vector<uint8_t> data(w * h, 0);
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+
+  PlannerConfig bad_cfg;
+  bad_cfg.obstacle_cost = 0;
+  bad_cfg.safety_cost = 255;
+  bad_cfg.goal_tolerance_m = std::numeric_limits<double>::quiet_NaN();
+  bad_cfg.cost_weight = std::numeric_limits<double>::infinity();
+  bad_cfg.sample_spacing_m = -1.0;
+  bad_cfg.max_expansions = -5;
+  const auto res1 = PlanShortestSmoothPath(grid, {0.5, 0.5}, {2.0, 2.0}, bad_cfg);
+  EXPECT_TRUE(res1.success);
+
+  bad_cfg.goal_tolerance_m = 1e9;
+  const auto res2 = PlanShortestSmoothPath(grid, {0.5, 0.5}, {2.0, 2.0}, bad_cfg);
+  EXPECT_TRUE(res2.success);
+
+  // Non-finite poses in cached hysteresis tail must not cause UB or failure.
+  std::vector<Pose2D> bad_prev = {
+      {0.5, 0.5, 0.0},
+      {std::numeric_limits<double>::quiet_NaN(), 1.0, 0.0},
+      {2.0, 2.0, 0.0},
+  };
+  const auto res3 = PlanWithPathHysteresis(grid, {0.5, 0.5}, {2.0, 2.0}, bad_prev, {2.0, 2.0});
+  EXPECT_TRUE(res3.success);
 }
 
 }  // namespace

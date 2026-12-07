@@ -9,7 +9,14 @@ THREADS="${THREADS:-2}"
 CONF="${CONF:-0.25}"
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$SCRIPT_DIR/../../../.." && pwd)
+ROOT="$SCRIPT_DIR"
+while [ "$ROOT" != "/" ] && [ ! -f "$ROOT/ros/install/setup.bash" ]; do
+  ROOT=$(dirname "$ROOT")
+done
+if [ ! -f "$ROOT/ros/install/setup.bash" ]; then
+  echo "ERROR: ros/install/setup.bash not found above $SCRIPT_DIR" >&2
+  exit 1
+fi
 cd "$ROOT"
 
 source /opt/ros/jazzy/setup.bash

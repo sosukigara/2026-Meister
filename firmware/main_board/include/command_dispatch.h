@@ -28,6 +28,10 @@ class CommandDispatch {
   bool hasValidCommand_ = false;
   bool timedOut_ = false;
   uint32_t lastCommandMs_ = 0;
+  bool protocolErrorActive_ = false;
+  uint32_t lastProtocolErrorMs_ = 0;
+  bool hasLoggedRxError_ = false;
+  uint32_t lastRxErrorLogMs_ = 0;
 };
 
 }  // namespace meister

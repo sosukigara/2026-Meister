@@ -38,7 +38,8 @@
 #include "std_msgs/msg/string.hpp"
 #include "std_srvs/srv/set_bool.hpp"
 #include "std_srvs/srv/trigger.hpp"
-#include "tf2_msgs/msg/tf_message.hpp"
+#include "tf2_ros/buffer.h"
+#include "tf2_ros/transform_listener.h"
 #include "trajectory_msgs/msg/joint_trajectory.hpp"
 #include "trajectory_msgs/msg/joint_trajectory_point.hpp"
 #include "vision_msgs/msg/detection2_d_array.hpp"
@@ -233,7 +234,7 @@ public:
       this->declare_parameter<bool>("require_map_for_base_motion", false);
     const auto map_topic = this->declare_parameter<std::string>("map_topic", "/map");
     map_frame_ = normalize_frame_id(this->declare_parameter<std::string>("map_frame", "map"));
-    odom_frame_ = normalize_frame_id(this->declare_parameter<std::string>("odom_frame", "odom"));
+    (void)this->declare_parameter<std::string>("odom_frame", "odom");
     robot_base_frame_ = normalize_frame_id(
         this->declare_parameter<std::string>("robot_base_frame", "base_footprint"));
     map_safety_cfg_.footprint_half_x_m =
@@ -333,18 +334,8 @@ public:
         [this](const nav_msgs::msg::OccupancyGrid::SharedPtr msg) {on_map(*msg);},
           sub_opts);
 
-      tf_sub_ = this->create_subscription<tf2_msgs::msg::TFMessage>(
-          "/tf",
-          rclcpp::QoS(50),
-        [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) {on_tf(*msg);},
-          sub_opts);
-
-      auto tf_static_qos = rclcpp::QoS(rclcpp::KeepLast(10)).reliable().transient_local();
-      tf_static_sub_ = this->create_subscription<tf2_msgs::msg::TFMessage>(
-          "/tf_static",
-          tf_static_qos,
-        [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) {on_tf(*msg);},
-          sub_opts);
+      tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
+      tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_, this, false);
     }
 
     // Services
@@ -549,54 +540,28 @@ private:
     map_grid_ = std::move(grid);
   }
 
-  void on_tf(const tf2_msgs::msg::TFMessage & msg)
-  {
-    std::optional<BasePose2D> map_odom_upd;
-    std::optional<BasePose2D> odom_base_upd;
-    for (const auto & t : msg.transforms) {
-      const std::string parent = normalize_frame_id(t.header.frame_id);
-      const std::string child = normalize_frame_id(t.child_frame_id);
-      if (parent == map_frame_ && child == odom_frame_) {
-        map_odom_upd = BasePose2D{
-          t.transform.translation.x,
-          t.transform.translation.y,
-          quat_to_yaw(t.transform.rotation),
-        };
-      } else if (parent == odom_frame_ &&
-        (child == robot_base_frame_ || child == "base_footprint" || child == "base_link"))
-      {
-        odom_base_upd = BasePose2D{
-          t.transform.translation.x,
-          t.transform.translation.y,
-          quat_to_yaw(t.transform.rotation),
-        };
-      }
-    }
-    if (!map_odom_upd.has_value() && !odom_base_upd.has_value()) {
-      return;
-    }
-    std::lock_guard<std::mutex> lk(mtx_);
-    if (map_odom_upd.has_value()) {
-      tf_map_odom_ = *map_odom_upd;
-    }
-    if (odom_base_upd.has_value()) {
-      tf_odom_base_ = *odom_base_upd;
-    }
-  }
-
   std::pair<std::optional<BasePose2D>, std::shared_ptr<const OccupancyGrid2D>>
   current_map_pose_and_grid()
   {
-    std::lock_guard<std::mutex> lk(mtx_);
+    std::shared_ptr<const OccupancyGrid2D> grid;
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      grid = map_grid_;
+    }
     std::optional<BasePose2D> map_pose;
-    if (tf_map_odom_.has_value()) {
-      if (tf_odom_base_.has_value()) {
-        map_pose = umeonigiri_grasp::compose_pose_2d(*tf_map_odom_, *tf_odom_base_);
-      } else if (has_odom_) {
-        map_pose = umeonigiri_grasp::compose_pose_2d(*tf_map_odom_, odom_pose_);
+    if (tf_buffer_) {
+      try {
+        const auto tf = tf_buffer_->lookupTransform(
+            map_frame_, robot_base_frame_, tf2::TimePointZero);
+        map_pose = BasePose2D{
+          tf.transform.translation.x,
+          tf.transform.translation.y,
+          quat_to_yaw(tf.transform.rotation),
+        };
+      } catch (const tf2::TransformException &) {
       }
     }
-    return {map_pose, map_grid_};
+    return {map_pose, grid};
   }
 
   void on_grasp_result(const std_msgs::msg::String & msg)
@@ -1648,17 +1613,28 @@ private:
             *shift_plan->inspect_xyz, grasp_cfg_.tip_pitch_rad,
             *shift_plan->inspect_joints, grasp_cfg_.strict_vertical_pitch, 0.25))
       {
+        const double after_shift_t = monotonic_sec();
         std::this_thread::sleep_for(std::chrono::duration<double>(grasp_cfg_.align_settle_sec));
         std::vector<DetectionItem> items2;
         Joint4 q2{};
-        {
-          std::lock_guard<std::mutex> lk(mtx_);
-          items2 = latest_detections_;
-          q2 = joint_interp_.lookup(latest_det_ros_sec_, current_joints_);
+        bool got_fresh = false;
+        const double parallax_dl = after_shift_t +
+          std::max(0.50, grasp_cfg_.align_settle_sec + 0.35);
+        while (monotonic_sec() < parallax_dl && rclcpp::ok()) {
+          {
+            std::lock_guard<std::mutex> lk(mtx_);
+            if (latest_det_stamp_ > after_shift_t && joint_interp_.is_stationary(0.03, 0.004)) {
+              items2 = latest_detections_;
+              q2 = joint_interp_.lookup(latest_det_ros_sec_, current_joints_);
+              got_fresh = true;
+            }
+          }
+          if (got_fresh) {break;}
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        auto cand2 = umeonigiri_grasp::select_nearest_visual_landmark(
+        auto cand2 = got_fresh ? umeonigiri_grasp::select_nearest_visual_landmark(
             items2, target_classes_, min_conf_, max_width_ratio_,
-            cam_cfg_, q2, refined, arm_geom_, 0.08);
+            cam_cfg_, q2, refined, arm_geom_, 0.08) : std::nullopt;
         if (cand2.has_value()) {
           const auto [cam2, ropt2] =
             umeonigiri_grasp::eye_in_hand_camera_pose(q2, arm_geom_, cam_cfg_.to_mount());
@@ -2060,10 +2036,13 @@ private:
       const Vec3 drop_above{drop_fk.x + off[0], drop_fk.y + off[1], drop_fk.z + 0.045};
       const Vec3 drop_place{drop_fk.x + off[0], drop_fk.y + off[1], drop_fk.z - 0.005};
       const auto drop_above_q = umeonigiri_grasp::solve_ik_4dof(
-          drop_above, arm_geom_, true, final_plan.lift_joints);
+          drop_above, arm_geom_, true, final_plan.lift_joints,
+          grasp_cfg_.tip_pitch_rad, grasp_cfg_.strict_vertical_pitch, grasp_cfg_.pitch_search_deg);
       const auto drop_place_q = drop_above_q.has_value() ?
         umeonigiri_grasp::solve_ik_4dof(
-            drop_place, arm_geom_, true, *drop_above_q) :
+            drop_place, arm_geom_, true, *drop_above_q,
+            grasp_cfg_.tip_pitch_rad, grasp_cfg_.strict_vertical_pitch,
+            grasp_cfg_.pitch_search_deg) :
         std::nullopt;
 
       if (drop_above_q.has_value() && drop_place_q.has_value()) {
@@ -2429,12 +2408,11 @@ cleanup:
   bool map_wall_avoidance_enabled_ = true;
   bool require_map_for_base_motion_ = false;
   std::string map_frame_ = "map";
-  std::string odom_frame_ = "odom";
   std::string robot_base_frame_ = "base_footprint";
   MapSafetyConfig map_safety_cfg_;
   std::shared_ptr<const OccupancyGrid2D> map_grid_;
-  std::optional<BasePose2D> tf_map_odom_;
-  std::optional<BasePose2D> tf_odom_base_;
+  std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
+  std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
   std::vector<std::string> target_classes_;
   double min_conf_ = 0.35;
   double max_width_ratio_ = 0.65;
@@ -2490,8 +2468,6 @@ cleanup:
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr grasp_res_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
-  rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_sub_;
-  rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_static_sub_;
 
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr trigger_srv_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_srv_;

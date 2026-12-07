@@ -73,16 +73,25 @@ export function createRosbagControl({ buttonEl, labelEl, onNotice }) {
     stateSeq += 1;
     buttonEl.disabled = true;
     const stopping = Boolean(state.recording);
+    let renderedFromRes = false;
     try {
       if (stopping) {
         const res = await postJson('/api/rosbag/stop', {}, 15000);
-        if (res?.rosbag) render(res.rosbag);
+        inFlight = false;
+        if (res?.rosbag) {
+          render(res.rosbag);
+          renderedFromRes = true;
+        }
         const saved = res?.rosbag?.last_bag || '';
         const sz = formatBytes(res?.rosbag?.size_bytes || 0);
         onNotice?.(`ROSBAG 録画を保存しました: ROSBAG/${saved} (${sz})`, 'ok');
       } else {
         const res = await postJson('/api/rosbag/start', {}, 10000);
-        if (res?.rosbag) render(res.rosbag);
+        inFlight = false;
+        if (res?.rosbag) {
+          render(res.rosbag);
+          renderedFromRes = true;
+        }
         const name = res?.rosbag?.active_bag || '';
         onNotice?.(`ROSBAG 録画を開始しました: ROSBAG/${name}`, 'info');
       }
@@ -90,6 +99,9 @@ export function createRosbagControl({ buttonEl, labelEl, onNotice }) {
       onNotice?.(`ROSBAG 操作失敗: ${error.message}`, 'error');
     } finally {
       inFlight = false;
+      if (!renderedFromRes) {
+        render(state);
+      }
       await poll();
     }
   }

@@ -168,8 +168,6 @@ velocity_smoother:
     odom_topic: odom
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]
-    velocity_topic: cmd_vel_nav
-    smoothed_velocity_topic: cmd_vel
 
 local_costmap:
   local_costmap:

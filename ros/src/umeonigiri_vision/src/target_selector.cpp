@@ -20,7 +20,17 @@ float DistSq(float ax, float ay, float bx, float by) {
 }  // namespace
 
 TargetSelector::TargetSelector(TargetSelectorOptions options)
-    : options_(options) {}
+    : options_(options) {
+  if (!std::isfinite(options_.min_confidence)) {
+    options_.min_confidence = 0.25f;
+  }
+  options_.alpha_pos = std::isfinite(options_.alpha_pos)
+      ? std::clamp(options_.alpha_pos, 0.05f, 1.0f)
+      : 1.0f;
+  options_.beta_vel = std::isfinite(options_.beta_vel)
+      ? std::clamp(options_.beta_vel, 0.0f, 1.0f)
+      : 0.0f;
+}
 
 void TargetSelector::Reset() {
   has_lock_ = false;

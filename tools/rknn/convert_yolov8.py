@@ -46,7 +46,7 @@ def main():
 
         if rknn.load_onnx(
             model=args.onnx,
-            input_size_list=[[1, args.input_size, args.input_size, 3]],
+            input_size_list=[[1, 3, args.input_size, args.input_size]],
         ) != 0:
             raise RuntimeError(f"rknn.load_onnx failed for {args.onnx}")
         if rknn.build(

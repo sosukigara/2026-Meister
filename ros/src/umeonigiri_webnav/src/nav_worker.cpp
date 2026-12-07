@@ -101,6 +101,18 @@ void NavWorker::SetStatus(const nlohmann::json& patch) {
   status_.update(patch);
 }
 
+void NavWorker::SetTourStatus(std::uint64_t tour_id, const nlohmann::json& patch,
+                              bool allow_if_canceled) {
+  std::lock_guard<std::mutex> lock(lock_);
+  if (tour_seq_.load() != tour_id) {
+    return;
+  }
+  if (!allow_if_canceled && IsTourCanceled(tour_id)) {
+    return;
+  }
+  status_.update(patch);
+}
+
 bool NavWorker::WaitFor(std::chrono::milliseconds timeout) {
   std::unique_lock<std::mutex> lock(lock_);
   return !wakeup_.wait_for(lock, timeout,
@@ -113,12 +125,23 @@ void NavWorker::Run() {
   through_client_ = rclcpp_action::create_client<NavigateThroughPoses>(
       node_, "navigate_through_poses");
 
-  SetStatus({{"message", "Nav2の起動を待っています..."}});
+  {
+    std::lock_guard<std::mutex> lock(lock_);
+    if (queue_.empty() && tour_seq_.load() == 0) {
+      status_.update({{"message", "Nav2の起動を待っています..."}});
+    }
+  }
   WaitUntilNav2Active();
   if (stop_requested_.load()) {
     return;
   }
-  SetStatus({{"state", "idle"}, {"nav2_ready", true}, {"message", "待機中"}});
+  {
+    std::lock_guard<std::mutex> lock(lock_);
+    status_["nav2_ready"] = true;
+    if (queue_.empty() && tour_seq_.load() == 0) {
+      status_.update({{"state", "idle"}, {"message", "待機中"}});
+    }
+  }
 
   while (!stop_requested_.load()) {
     TourJob job;
@@ -200,7 +223,7 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint, std::uint64_t t
   if (!goal_handle_) {
     return Outcome::kRejected;
   }
-  SetStatus({{"state", "navigating"}, {"message", "移動中..."}});
+  SetTourStatus(tour_id, {{"state", "navigating"}, {"message", "移動中..."}});
 
   auto result_future = nav_client_->async_get_result(goal_handle_);
   bool cancel_sent = false;
@@ -272,10 +295,11 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
           *leg_passed = passed;
           const int done = static_cast<int>(start_idx) + passed;
           const bool is_last = (passed == leg_len - 1);
-          SetStatus({{"current_waypoint", done},
-                     {"completed_waypoints", done},
-                     {"message", "地点 " + std::to_string(done + 1) +
-                                     (is_last ? " へ移動中..." : " を通過中...")}});
+          SetTourStatus(tour_id,
+                        {{"current_waypoint", done},
+                         {"completed_waypoints", done},
+                         {"message", "地点 " + std::to_string(done + 1) +
+                                         (is_last ? " へ移動中..." : " を通過中...")}});
         }
       };
 
@@ -288,7 +312,7 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
   if (!through_goal_handle_) {
     return Outcome::kRejected;
   }
-  SetStatus({{"state", "navigating"}, {"message", "移動中..."}});
+  SetTourStatus(tour_id, {{"state", "navigating"}, {"message", "移動中..."}});
 
   auto result_future = through_client_->async_get_result(through_goal_handle_);
   bool cancel_sent = false;
@@ -329,12 +353,12 @@ void NavWorker::RunTour(const TourJob& job) {
   const auto& waypoints = job.waypoints;
   const std::string count = std::to_string(waypoints.size());
   int completed = 0;
-  SetStatus({{"state", "sending"},
-             {"tour_id", job.id},
-             {"waypoint_count", static_cast<int>(waypoints.size())},
-             {"current_waypoint", 0},
-             {"completed_waypoints", 0},
-             {"message", count + " 地点へのルートを送信中..."}});
+  SetTourStatus(job.id, {{"state", "sending"},
+                         {"tour_id", job.id},
+                         {"waypoint_count", static_cast<int>(waypoints.size())},
+                         {"current_waypoint", 0},
+                         {"completed_waypoints", 0},
+                         {"message", count + " 地点へのルートを送信中..."}});
 
   Outcome outcome = Outcome::kFailed;
   for (const TourLeg& leg : PartitionTourLegs(waypoints)) {
@@ -342,34 +366,36 @@ void NavWorker::RunTour(const TourJob& job) {
       break;
     }
     const bool is_through = (leg.end > leg.start);
-    SetStatus({{"current_waypoint", static_cast<int>(leg.start)},
-               {"completed_waypoints", completed},
-               {"message", "地点 " + std::to_string(leg.start + 1) +
-                               (is_through ? " を通過中..." : " へ移動中...")}});
+    SetTourStatus(job.id, {{"current_waypoint", static_cast<int>(leg.start)},
+                           {"completed_waypoints", completed},
+                           {"message", "地点 " + std::to_string(leg.start + 1) +
+                                           (is_through ? " を通過中..." : " へ移動中...")}});
     outcome = is_through ? GoThroughPoses(waypoints, leg.start, leg.end, completed, job.id)
                          : GoToPose(waypoints[leg.start], job.id);
     if (IsTourCanceled(job.id) || outcome != Outcome::kSucceeded) {
       break;
     }
     completed = static_cast<int>(leg.end + 1);
-    SetStatus({{"completed_waypoints", completed}});
+    SetTourStatus(job.id, {{"completed_waypoints", completed}});
   }
 
   if (IsTourCanceled(job.id)) {
-    SetStatus({{"state", "canceled"},
-               {"tour_id", job.id},
-               {"completed_waypoints", completed},
-               {"message", "停止しました"}});
+    SetTourStatus(job.id,
+                  {{"state", "canceled"},
+                   {"tour_id", job.id},
+                   {"completed_waypoints", completed},
+                   {"message", "停止しました"}},
+                  /*allow_if_canceled=*/true);
   } else if (outcome == Outcome::kSucceeded) {
-    SetStatus({{"state", "succeeded"},
-               {"tour_id", job.id},
-               {"completed_waypoints", completed},
-               {"message", "全地点に到着しました"}});
+    SetTourStatus(job.id, {{"state", "succeeded"},
+                           {"tour_id", job.id},
+                           {"completed_waypoints", completed},
+                           {"message", "全地点に到着しました"}});
   } else {
-    SetStatus({{"state", "failed"},
-               {"tour_id", job.id},
-               {"completed_waypoints", completed},
-               {"message", "ナビゲーションに失敗しました"}});
+    SetTourStatus(job.id, {{"state", "failed"},
+                           {"tour_id", job.id},
+                           {"completed_waypoints", completed},
+                           {"message", "ナビゲーションに失敗しました"}});
   }
 }
 

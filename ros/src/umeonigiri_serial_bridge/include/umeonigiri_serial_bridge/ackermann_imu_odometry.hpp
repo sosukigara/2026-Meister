@@ -13,6 +13,7 @@ struct OdometryConfig {
   double wheelbase_m = 0.6075;           // [m] front-to-rear steerable axle distance (meister_robot.yaml)
   double track_width_m = 0.3425;         // [m] track width (meister_robot.yaml; 0 = bicycle 4WS model)
   bool four_wheel_steering = true;       // Counter-phase front/rear 4WS (matches kinematics.cpp)
+  double max_linear_vel_mps = 0.396;     // [m/s] wheel speed cap for 4WS pivot wz clamp
   double max_steering_deg = 30.0;
   double imu_yaw_fusion_gain = 0.85;     // Legacy absolute-yaw fusion gain
   double imu_wz_fusion_gain = 0.70;      // Differential wz fusion gain
@@ -47,7 +48,9 @@ struct OdometryState {
 class AckermannImuOdometry {
  public:
   explicit AckermannImuOdometry(const OdometryConfig& cfg = OdometryConfig{})
-      : cfg_(cfg), max_kappa_(ComputeMaxKappa(cfg)) {}
+      : cfg_(cfg),
+        max_kappa_(ComputeMaxKappa(cfg)),
+        max_pivot_wz_(ComputeMaxPivotWz(cfg)) {}
 
   void UpdateTwistCommand(double vx, double wz, double now_s) noexcept {
     if (!std::isfinite(vx) || !std::isfinite(wz) || !std::isfinite(now_s)) {
@@ -59,7 +62,7 @@ class AckermannImuOdometry {
       cmd_wz_ = std::clamp(wz, -max_wz, +max_wz);
     } else if (cfg_.four_wheel_steering) {
       // 6W 4WS (front 2 + rear 2 steered) executes zero-radius pivot turns at vx == 0.
-      cmd_wz_ = wz;
+      cmd_wz_ = (max_pivot_wz_ > 0.0) ? std::clamp(wz, -max_pivot_wz_, +max_pivot_wz_) : wz;
     } else {
       cmd_wz_ = 0.0;
     }
@@ -184,7 +187,7 @@ class AckermannImuOdometry {
           const double max_wz = std::fabs(vx) * max_kappa_;
           wz = std::clamp(cmd_wz_, -max_wz, +max_wz);
         } else if (cfg_.four_wheel_steering) {
-          wz = cmd_wz_;
+          wz = (max_pivot_wz_ > 0.0) ? std::clamp(cmd_wz_, -max_pivot_wz_, +max_pivot_wz_) : cmd_wz_;
         }
       }
     } else if (cmd_fresh) {
@@ -279,8 +282,20 @@ class AckermannImuOdometry {
     return 1.0 / std::max(min_r, 1e-3);
   }
 
+  static double ComputeMaxPivotWz(const OdometryConfig& cfg) noexcept {
+    if (!cfg.four_wheel_steering || !std::isfinite(cfg.max_linear_vel_mps) ||
+        cfg.max_linear_vel_mps <= 0.0) {
+      return 0.0;
+    }
+    const double half_l = 0.5 * std::max(cfg.wheelbase_m, 1e-3);
+    const double half_w = 0.5 * std::max(cfg.track_width_m, 0.0);
+    const double corner_r = std::hypot(half_l, half_w);
+    return (corner_r > 1e-6) ? (cfg.max_linear_vel_mps / corner_r) : 0.0;
+  }
+
   OdometryConfig cfg_;
   double max_kappa_ = 0.0;
+  double max_pivot_wz_ = 0.0;
   OdometryState state_{};
   bool has_imu_ = false;
   double imu_yaw_offset_ = 0.0;

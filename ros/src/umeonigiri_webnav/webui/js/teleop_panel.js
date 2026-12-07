@@ -141,8 +141,9 @@ export function createTeleopPanel({
   async function stopDrive({ sendRequest = true } = {}) {
     driveSeq += 1;
     const wasInFlight = driveInFlight;
+    const wasActive = lastDriveActive;
     const hadDriveActivity =
-      wasInFlight || lastDriveActive || activePadKey !== null || pressedKeys.size > 0 || driveTimer !== null;
+      wasInFlight || wasActive || activePadKey !== null || pressedKeys.size > 0 || driveTimer !== null;
     if (driveAbortController) {
       driveAbortController.abort();
       driveAbortController = null;
@@ -159,7 +160,7 @@ export function createTeleopPanel({
     try {
       await postJson('/api/teleop/stop', {}, 1500);
     } catch (error) {
-      if (wasInFlight || lastDriveActive) {
+      if (wasInFlight || wasActive) {
         onNotice?.(`手動停止エラー: ${error.message}`, 'error');
       }
     }
@@ -216,19 +217,25 @@ export function createTeleopPanel({
     maxVx = Number(linRangeEl.value);
     updateSpeedLabels();
   });
+  linRangeEl?.addEventListener('change', () => linRangeEl.blur());
   angRangeEl?.addEventListener('input', () => {
     maxWz = Number(angRangeEl.value);
     updateSpeedLabels();
   });
+  angRangeEl?.addEventListener('change', () => angRangeEl.blur());
 
   kbToggleEl?.addEventListener('change', () => {
     kbEnabled = Boolean(kbToggleEl.checked);
-    if (!kbEnabled && pressedKeys.size > 0) {
+    if (kbEnabled) {
+      kbToggleEl.blur();
+    } else if (pressedKeys.size > 0) {
       stopDrive();
     }
   });
 
   const DRIVE_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright']);
+  const TEXT_INPUT_SELECTOR =
+    'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="range"]), textarea, select, [contenteditable="true"]';
   function isKeyboardDriveActive() {
     return kbEnabled && (typeof isActiveTab !== 'function' || isActiveTab());
   }
@@ -238,15 +245,20 @@ export function createTeleopPanel({
     if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
     if (document.querySelector('dialog[open]')) return;
     const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-
+    const isTextInput = Boolean(target?.closest(TEXT_INPUT_SELECTOR));
     const key = event.key.toLowerCase();
+
     if (key === ' ') {
-      event.preventDefault();
-      stopDrive();
+      const hasDrive = activePadKey !== null || pressedKeys.size > 0 || lastDriveActive;
+      if (!isTextInput || hasDrive) {
+        event.preventDefault();
+        stopDrive();
+      }
       return;
     }
+    if (isTextInput) return;
     if (!DRIVE_KEYS.has(key)) return;
+    if (target?.matches('input[type="range"]') && key.startsWith('arrow')) return;
     event.preventDefault();
     if (!pressedKeys.has(key)) {
       pressedKeys.add(key);
@@ -388,6 +400,10 @@ export function createTeleopPanel({
     targetDeg.br = Number(sliders.br.value);
     syncSliderDom();
     scheduleSuspensionSend();
+  });
+
+  Object.values(sliders).forEach((slider) => {
+    slider?.addEventListener('change', () => slider.blur());
   });
 
   presetsEl?.querySelectorAll('[data-preset]').forEach((btn) => {

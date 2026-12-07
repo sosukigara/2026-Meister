@@ -213,7 +213,7 @@ inline bool is_clearance_step_allowed(
     return true;
   }
   if (prev_clearance < cfg.safety_margin_m &&
-    cand_clearance > 0.0 &&
+    (prev_clearance <= 0.0 || cand_clearance > 0.0) &&
     cand_clearance > prev_clearance + 1e-4)
   {
     return true;

@@ -33,12 +33,22 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
  public:
   ActiveSuspensionControllerNode() : rclcpp::Node("active_suspension_controller") {
     umeonigiri_autonomy::ActiveSuspensionConfig cfg;
-    cfg.stall_trigger_sec = declare_parameter<double>("stall_trigger_sec", cfg.stall_trigger_sec);
-    cfg.stall_speed_ratio = declare_parameter<double>("stall_speed_ratio", cfg.stall_speed_ratio);
-    cfg.front_lift_rocker_rad =
-        declare_parameter<double>("front_lift_rocker_rad", cfg.front_lift_rocker_rad);
-    cfg.front_lift_bogie_rad =
-        declare_parameter<double>("front_lift_bogie_rad", cfg.front_lift_bogie_rad);
+    auto finite_or = [](double v, double fallback) {
+      return std::isfinite(v) ? v : fallback;
+    };
+    cfg.stall_trigger_sec = std::max(
+        0.05, finite_or(declare_parameter<double>("stall_trigger_sec", cfg.stall_trigger_sec),
+                        cfg.stall_trigger_sec));
+    cfg.stall_speed_ratio = std::clamp(
+        finite_or(declare_parameter<double>("stall_speed_ratio", cfg.stall_speed_ratio),
+                  cfg.stall_speed_ratio),
+        0.0, 1.0);
+    cfg.front_lift_rocker_rad = finite_or(
+        declare_parameter<double>("front_lift_rocker_rad", cfg.front_lift_rocker_rad),
+        cfg.front_lift_rocker_rad);
+    cfg.front_lift_bogie_rad = finite_or(
+        declare_parameter<double>("front_lift_bogie_rad", cfg.front_lift_bogie_rad),
+        cfg.front_lift_bogie_rad);
     core_ = umeonigiri_autonomy::ActiveSuspensionCore(cfg);
 
     susp_pub_ = create_publisher<sensor_msgs::msg::JointState>("/chassis/suspension_cmd", 10);
@@ -68,7 +78,7 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
           if (msg->header.frame_id == kAutoFrameId) return;
           bool all_zero = !msg->position.empty();
           for (double p : msg->position) {
-            if (std::abs(p) > 1e-3) {
+            if (!std::isfinite(p) || std::abs(p) > 1e-3) {
               all_zero = false;
               break;
             }

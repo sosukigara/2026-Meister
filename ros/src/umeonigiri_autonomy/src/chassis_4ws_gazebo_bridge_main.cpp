@@ -126,7 +126,9 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
           }
         });
 
-    timer_ = create_wall_timer(
+    last_step_time_ = now();
+    timer_ = rclcpp::create_timer(
+        this, get_clock(),
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::duration<double>(kControlPeriodSec)),
         [this] { Step(); });
@@ -157,7 +159,8 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
     for (size_t k = 0; k < n; ++k) {
       for (size_t i = 0; i < kWheels.size(); ++i) {
         if (kWheels[i].steer_joint_name != nullptr &&
-            msg.name[k] == kWheels[i].steer_joint_name) {
+            msg.name[k] == kWheels[i].steer_joint_name &&
+            std::isfinite(msg.position[k])) {
           actual_steer_[i] = msg.position[k];
           has_steer_fb_ = true;
         }
@@ -178,9 +181,16 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
   }
 
   void Step() {
+    const rclcpp::Time t_now = now();
+    const double raw_dt = (t_now - last_step_time_).seconds();
+    last_step_time_ = t_now;
+    if (raw_dt <= 0.0) {
+      return;
+    }
+    const double dt = std::clamp(raw_dt, 0.001, 0.1);
+
     double vx = 0.0;
     double wz = 0.0;
-    const rclcpp::Time t_now = now();
     if (has_cmd_) {
       const double cmd_age = (t_now - last_cmd_time_).seconds();
       if (cmd_age >= 0.0 && cmd_age <= kCmdTimeoutSec) {
@@ -197,7 +207,7 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
     const double imu_age = has_imu_ ? (t_now - last_imu_time_).seconds() : -1.0;
     if (std::abs(wz) > 0.05 && has_imu_ && imu_age >= 0.0 && imu_age <= 0.25) {
       const double wz_err = wz - imu_wz_;
-      wz_int_ = std::clamp(wz_int_ + wz_err * kControlPeriodSec, -0.35, 0.35);
+      wz_int_ = std::clamp(wz_int_ + wz_err * dt, -0.35, 0.35);
       const double max_trim = 0.25 * std::abs(wz);
       const double trim = std::clamp(0.45 * wz_err + 2.20 * wz_int_, -max_trim, max_trim);
       wz_eff = wz + trim;
@@ -268,7 +278,7 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
         std::chrono::duration<double>(wall_now - last_cmd_pub_wall_).count() >= kCmdKeepaliveSec;
     bool published_any = false;
 
-    const double max_dw = kMaxWheelAccelRadS2 * kControlPeriodSec;
+    const double max_dw = kMaxWheelAccelRadS2 * dt;
     for (size_t i = 0; i < kWheels.size(); ++i) {
       const double target_w = wheel_v[i] / kWheelRadiusM;
       const double dw = std::clamp(target_w - last_wheel_w_[i], -max_dw, max_dw);
@@ -290,7 +300,7 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
       }
     }
 
-    const double max_ds = kMaxSuspSpeedRadS * kControlPeriodSec;
+    const double max_ds = kMaxSuspSpeedRadS * dt;
     for (size_t i = 0; i < kSuspensionJoints.size(); ++i) {
       const double ds = std::clamp(target_susp_[i] - last_susp_cmd_[i], -max_ds, max_ds);
       last_susp_cmd_[i] += ds;
@@ -331,6 +341,7 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
   double imu_wz_{0.0};
   double wz_int_{0.0};
   rclcpp::Time last_imu_time_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_step_time_{0, 0, RCL_ROS_TIME};
 
   std::array<rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr, 6> wheel_pubs_;
   std::array<rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr, 6> steer_pubs_;

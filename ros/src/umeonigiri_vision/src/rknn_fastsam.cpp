@@ -125,6 +125,9 @@ bool RknnFastSam::QueryShapes()
     }
     if (out.n_dims == 4 && out.type == RKNN_TENSOR_INT8 &&
         out.dims[1] == 32 && out.dims[2] >= 40 && out.dims[3] >= 40) {
+      if (!std::isfinite(out.scale) || out.scale <= 0.0F) {
+        return false;
+      }
       proto_idx_ = i;
       proto_c_ = static_cast<int>(out.dims[1]);
       proto_h_ = static_cast<int>(out.dims[2]);

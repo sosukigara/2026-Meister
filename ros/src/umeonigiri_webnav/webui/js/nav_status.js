@@ -6,6 +6,7 @@ import { getJson } from './api.js';
 const STATE_LABELS = {
   starting: '初期化中',
   idle: '待機中',
+  queued: '送信待ち',
   sending: '送信中',
   navigating: '移動中',
   succeeded: '到着',
@@ -17,6 +18,7 @@ const STATE_LABELS = {
 const STATE_TONES = {
   starting: 'warn',
   idle: 'idle',
+  queued: 'active',
   sending: 'active',
   navigating: 'active',
   succeeded: 'ok',
@@ -25,7 +27,7 @@ const STATE_TONES = {
   error: 'bad',
 };
 
-export const BUSY_STATES = new Set(['sending', 'navigating']);
+export const BUSY_STATES = new Set(['queued', 'sending', 'navigating']);
 
 export function stateLabel(state) {
   return STATE_LABELS[state] ?? state;

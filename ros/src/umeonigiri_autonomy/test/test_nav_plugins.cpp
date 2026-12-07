@@ -215,4 +215,37 @@ TEST_F(NavPluginsFixture, ExactPathTrackerRejectsNonFinitePoseAndTransformsCostm
   }
 }
 
+TEST_F(NavPluginsFixture, ExactPathTrackerGuardsNullTfAndResetsOnTfError) {
+  pluginlib::ClassLoader<nav2_core::Controller> loader("nav2_core", "nav2_core::Controller");
+  {
+    auto node = std::make_shared<rclcpp_lifecycle::LifecycleNode>("test_controller_null_tf");
+    auto controller = loader.createSharedInstance("umeonigiri_autonomy::ExactPathTracker");
+
+    controller->configure(node, "FollowPath", nullptr, *local_costmap_);
+    controller->activate();
+
+    nav_msgs::msg::Path path;
+    path.header.frame_id = "map";
+    for (int i = 0; i <= 10; ++i) {
+      geometry_msgs::msg::PoseStamped ps;
+      ps.header.frame_id = "map";
+      ps.pose.position.x = 0.05 * i;
+      ps.pose.orientation.w = 1.0;
+      path.poses.push_back(ps);
+    }
+    controller->setPlan(path);
+
+    geometry_msgs::msg::PoseStamped odom_pose;
+    odom_pose.header.frame_id = "odom";
+    odom_pose.pose.orientation.w = 1.0;
+    geometry_msgs::msg::Twist vel;
+    EXPECT_THROW(controller->computeVelocityCommands(odom_pose, vel, nullptr),
+                 nav2_core::ControllerTFError);
+
+    controller->deactivate();
+    controller->cleanup();
+    controller.reset();
+  }
+}
+
 }  // namespace

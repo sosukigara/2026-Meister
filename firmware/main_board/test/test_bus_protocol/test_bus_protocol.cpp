@@ -292,6 +292,21 @@ void test_status_parser_feed_overflow_drops_from_front(void) {
   TEST_ASSERT_EQUAL_UINT(0, parser.pending());
 }
 
+void test_status_parser_recovers_after_leading_0xff_glitch(void) {
+  uint8_t stream[1 + sizeof(kStatusB)];
+  stream[0] = 0xFF;
+  memcpy(stream + 1, kStatusB, sizeof(kStatusB));
+
+  StatusParser parser;
+  parser.feed(stream, sizeof(stream));
+  Status out[2];
+  TEST_ASSERT_EQUAL_UINT(1, parser.drain(out, 2));
+  TEST_ASSERT_EQUAL_UINT8(0x06, out[0].id);
+  TEST_ASSERT_FALSE(out[0].has_error());
+  TEST_ASSERT_EQUAL_UINT(0, parser.pending());
+  TEST_ASSERT_EQUAL_UINT(1, parser.dropped());
+}
+
 void test_status_parser_partial_drain_preserves_returned_data(void) {
   uint8_t stream[sizeof(kStatusA) + sizeof(kStatusB)];
   memcpy(stream, kStatusA, sizeof(kStatusA));
@@ -406,6 +421,7 @@ int main(void) {
   RUN_TEST(test_status_parser_data_points_into_internal_buffer);
   RUN_TEST(test_status_parser_clear_keeps_dropped);
   RUN_TEST(test_status_parser_feed_overflow_drops_from_front);
+  RUN_TEST(test_status_parser_recovers_after_leading_0xff_glitch);
   RUN_TEST(test_status_parser_partial_drain_preserves_returned_data);
 
   RUN_TEST(test_build_rejects_bad_id_and_small_buffer);

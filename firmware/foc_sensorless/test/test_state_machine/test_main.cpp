@@ -335,6 +335,21 @@ void test_reversal_grace_suppresses_backlash_false_stall() {
   StateOutput out = sm.step(in);
   TEST_ASSERT_FALSE(out.resync_triggered);
   TEST_ASSERT_EQUAL_UINT8(0, out.resync_count);
+
+  // After 24.85-day half-rollover (0x80000001u), stall detection must remain active (not masked by grace).
+  DriveStateMachine sm_wrap;
+  StateInput in_wrap;
+  in_wrap.use_observer = false;
+  in_wrap.outer_loop_enabled = true;
+  in_wrap.as5600_ok = true;
+  in_wrap.cmd_motor_rad_s = 20.0f;
+  in_wrap.wheel_meas_rad_s = 0.0f;
+  in_wrap.now_ms = 0x80000001u;
+  sm_wrap.step(in_wrap);
+  in_wrap.now_ms += sl_cfg::kStallDetectMs;
+  out = sm_wrap.step(in_wrap);
+  TEST_ASSERT_TRUE(out.resync_triggered);
+  TEST_ASSERT_EQUAL_UINT8(1, out.resync_count);
 }
 
 void test_slow_observer_lock_warning_after_15s() {

@@ -34,8 +34,10 @@ struct Measurement {
   }
 };
 
-/// Measure FB_STATE arrival rate and inter-arrival latency (read-only).
+/// Measure FB_STATE arrival rate and inter-arrival latency (read-only unless with_commands=true).
+/// Pass include_arm=false when a physical arm is connected to avoid commanding 0 deg.
 Measurement MeasureFeedbackHz(const std::string& port, int baud, double duration_s,
-                               bool with_commands, bool reset, const SerialOpener& opener);
+                               bool with_commands, bool reset, const SerialOpener& opener,
+                               bool include_arm = true);
 
 }  // namespace umeonigiri_serial_bridge

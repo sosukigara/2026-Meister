@@ -201,23 +201,30 @@ export function classifySemanticIntent(text, minScore = 0.36) {
   let qNormSq = 0;
   let touchedCount = 0;
 
-  // Accumulate sparse dot products directly via inverted postings.
+  // Aggregate query n-gram term frequencies so repeated n-grams normalize accurately.
+  const qCounts = new Map();
   for (let n = 2; n <= 3; n += 1) {
     const end = len - n;
     for (let i = 0; i <= end; i += 1) {
       const g = clean.slice(i, i + n);
-      const idfW = INDEX.idf.get(g);
-      if (idfW === undefined) continue;
-      qNormSq += idfW * idfW;
-      const post = INDEX.postings.get(g);
-      if (!post) continue;
-      for (let p = 0; p < post.length; p += 2) {
-        const dIdx = post[p] | 0;
-        if (docDots[dIdx] === 0) {
-          touchedDocs[touchedCount++] = dIdx;
-        }
-        docDots[dIdx] += idfW * post[p + 1];
+      if (!INDEX.idf.has(g)) continue;
+      qCounts.set(g, (qCounts.get(g) || 0) + 1);
+    }
+  }
+
+  // Accumulate sparse dot products directly via inverted postings.
+  for (const [g, tf] of qCounts.entries()) {
+    const idfW = INDEX.idf.get(g);
+    const qW = tf * idfW;
+    qNormSq += qW * qW;
+    const post = INDEX.postings.get(g);
+    if (!post) continue;
+    for (let p = 0; p < post.length; p += 2) {
+      const dIdx = post[p] | 0;
+      if (docDots[dIdx] === 0) {
+        touchedDocs[touchedCount++] = dIdx;
       }
+      docDots[dIdx] += qW * post[p + 1];
     }
   }
 

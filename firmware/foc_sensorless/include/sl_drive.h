@@ -21,6 +21,10 @@ class SlDrive {
   SlDrive(SlBoard& board, const sl_cfg::ChannelPins& pins = sl_cfg::kActivePins,
           int channel_id = FOC_ACTIVE_CHANNEL);
 
+  // Two-phase bring-up: call beginDriver() on all channels before alignIfPowered()
+  // so shared GPIO12 ENABLE is never raised while the peer channel's PWM pins are uninitialized.
+  void beginDriver(bool park_inactive_pins = true);
+  void alignIfPowered();
   void begin(bool park_inactive_pins = true);
   void poll(bool peer_active = false);
 

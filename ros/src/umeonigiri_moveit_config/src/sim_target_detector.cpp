@@ -374,6 +374,7 @@ private:
   {
     return state.empty() || state.rfind("INIT", 0) == 0 ||
            state.rfind("SEARCHING", 0) == 0 || state.rfind("STOPPING", 0) == 0 ||
+           state.rfind("BASE_ALIGN", 0) == 0 || state.rfind("BACKING_UP", 0) == 0 ||
            state.rfind("VISUAL_ALIGN", 0) == 0 || state.rfind("ACTIVE_PARALLAX", 0) == 0;
   }
 

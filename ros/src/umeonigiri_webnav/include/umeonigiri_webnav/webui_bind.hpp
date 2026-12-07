@@ -18,6 +18,7 @@ constexpr std::chrono::milliseconds kBindRetryTimeout{10000};
 // 判定と待機だけを担い、ソケットには触れないので単体テストできる。
 bool RetryUntilSucceeds(const std::function<bool()>& attempt,
                         std::chrono::milliseconds timeout,
-                        std::chrono::milliseconds interval);
+                        std::chrono::milliseconds interval,
+                        const std::function<bool()>& should_stop = nullptr);
 
 }  // namespace umeonigiri_webnav

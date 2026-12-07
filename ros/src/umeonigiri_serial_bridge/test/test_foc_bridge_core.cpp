@@ -49,6 +49,7 @@ FocBridgeParams DefaultParams() {
   p.boards[0].port = "/dev/foc_front";
   p.boards[1].port = "/dev/foc_mid";
   p.boards[2].port = "/dev/foc_rear";
+  p.arm_settle_s = 0.0;
   return p;
 }
 
@@ -343,6 +344,90 @@ TEST(FocBridgeCoreTest, CooperativeSyncGuardsNonPositiveMinTargetRps) {
 
   core.StepControl(now);
   EXPECT_DOUBLE_EQ(core.last_sync_scale(), 1.0);
+}
+
+TEST(FocBridgeCoreTest, GuardAndOcTotalLinesTriggerFaultAndCrossBoardEstop) {
+  const auto guard = ParseFocLine("#GUARD main loop stalled, gates off. S to clear.");
+  EXPECT_TRUE(guard.is_fault);
+  EXPECT_FALSE(guard.has_telemetry);
+
+  const auto oc_total = ParseFocLine("#OC_TOTAL board current trip, I_tot=8.50 A");
+  EXPECT_TRUE(oc_total.is_fault);
+  EXPECT_FALSE(oc_total.has_telemetry);
+
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  FocBridgeCore core(
+      DefaultParams(),
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [] { return 1.0; });
+
+  ASSERT_TRUE(core.ArmAll());
+  for (auto& b : boards) b->tx_log.clear();
+
+  boards[0]->rx_queue = "#GUARD main loop stalled\n";
+  std::string fault_msg;
+  ASSERT_TRUE(core.PollRx(0, 0, &fault_msg));
+  EXPECT_FALSE(core.is_armed());
+  EXPECT_TRUE(core.is_faulted());
+  EXPECT_NE(fault_msg.find("#GUARD"), std::string::npos);
+  for (const auto& b : boards) {
+    EXPECT_NE(b->tx_log.find("S\n"), std::string::npos);
+  }
+}
+
+TEST(FocBridgeCoreTest, ParseFocLineRejectsNonFiniteTelemetry) {
+  EXPECT_FALSE(ParseFocLine("1.0,0,0.0,nan,0.5,VEL").has_telemetry);
+  EXPECT_FALSE(ParseFocLine("1.0,0,0.0,inf,0.5,VEL").has_telemetry);
+  EXPECT_FALSE(ParseFocLine("1.0,0,0.0,-inf,0.5,VEL").has_telemetry);
+  EXPECT_FALSE(ParseFocLine("nan,0,0.0,1.0,0.5,VEL").has_telemetry);
+}
+
+TEST(FocBridgeCoreTest, ArmSettleWindowGatesStepControlAndClampsCurrentLimit) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  auto params = DefaultParams();
+  params.current_limit_a = 4.5;  // Must clamp to 2.50 A
+  params.arm_settle_s = 2.5;
+  double now = 10.0;
+  FocBridgeCore core(
+      params,
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [&] { return now; });
+
+  ASSERT_TRUE(core.ArmAll());
+  for (const auto& b : boards) {
+    EXPECT_NE(b->tx_log.find("L 2.50\n"), std::string::npos);
+    b->tx_log.clear();
+  }
+
+  core.OnCmdVel(0.15, 0.0);
+  now = 11.0;
+  core.StepControl(now);
+  for (const auto& b : boards) {
+    EXPECT_TRUE(b->tx_log.empty());
+  }
+
+  now = 12.6;
+  core.OnCmdVel(0.15, 0.0);
+  core.StepControl(now);
+  for (const auto& b : boards) {
+    EXPECT_NE(b->tx_log.find("M 0\nW "), std::string::npos);
+  }
 }
 
 }  // namespace

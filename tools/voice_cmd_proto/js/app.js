@@ -72,6 +72,7 @@ const historyItems = [];
 let lastJsonString = '';
 let pttActive = false;
 let utteranceSeq = 0;
+let initRunSeq = 0;
 const ruriNlu = new RuriHybridNlu();
 
 const engine = new OfflineSttEngine({
@@ -316,10 +317,13 @@ function bindEvents() {
 }
 
 async function initEngine(modelId = CONFIG.defaultModelId) {
+  const mySeq = ++initRunSeq;
   try {
     await engine.init(modelId);
+    if (mySeq !== initRunSeq) return;
     renderDetail();
   } catch (err) {
+    if (mySeq !== initRunSeq) return;
     setStatus('error', err.message || String(err));
     renderDetail();
   }

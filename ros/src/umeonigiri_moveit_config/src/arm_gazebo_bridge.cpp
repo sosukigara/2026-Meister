@@ -174,7 +174,13 @@ public:
         std::thread([this, weak_self, gh]() {
           auto self = weak_self.lock();
           if (!self) {return;}
-          execute_arm_trajectory(gh);
+          try {
+            execute_arm_trajectory(gh);
+          } catch (const std::exception & ex) {
+            RCLCPP_ERROR(this->get_logger(), "Arm trajectory worker exception: %s", ex.what());
+          } catch (...) {
+            RCLCPP_ERROR(this->get_logger(), "Arm trajectory worker unknown exception.");
+          }
         }).detach();
         },
         rcl_action_server_get_default_options(),
@@ -194,7 +200,13 @@ public:
         std::thread([this, weak_self, gh]() {
           auto self = weak_self.lock();
           if (!self) {return;}
-          execute_gripper(gh);
+          try {
+            execute_gripper(gh);
+          } catch (const std::exception & ex) {
+            RCLCPP_ERROR(this->get_logger(), "Gripper worker exception: %s", ex.what());
+          } catch (...) {
+            RCLCPP_ERROR(this->get_logger(), "Gripper worker unknown exception.");
+          }
         }).detach();
         },
         rcl_action_server_get_default_options(),
@@ -421,9 +433,14 @@ private:
     const double start_t = now_sec();
 
     while (rclcpp::ok()) {
-      if (gh->is_canceling() || traj_gen_.load() != my_gen) {
+      if (gh->is_canceling()) {
         result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
         gh->canceled(result);
+        return;
+      }
+      if (traj_gen_.load() != my_gen) {
+        result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
+        gh->abort(result);
         return;
       }
       const double elapsed = std::max(0.0, now_sec() - start_t);
@@ -446,9 +463,14 @@ private:
     if (!rclcpp::ok()) {
       return;
     }
-    if (gh->is_canceling() || traj_gen_.load() != my_gen) {
+    if (gh->is_canceling()) {
       result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
       gh->canceled(result);
+      return;
+    }
+    if (traj_gen_.load() != my_gen) {
+      result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
+      gh->abort(result);
       return;
     }
 
@@ -482,9 +504,14 @@ private:
     bool converged = false;
     umeonigiri_grasp::Joint4 last_errs{};
     while (rclcpp::ok() && now_sec() < settle_deadline) {
-      if (gh->is_canceling() || traj_gen_.load() != my_gen) {
+      if (gh->is_canceling()) {
         result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
         gh->canceled(result);
+        return;
+      }
+      if (traj_gen_.load() != my_gen) {
+        result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
+        gh->abort(result);
         return;
       }
       umeonigiri_grasp::Joint4 cur_q{};
@@ -544,9 +571,20 @@ private:
 
   void execute_gripper(const std::shared_ptr<GoalHandleGrip> gh)
   {
-    const uint64_t my_grip_gen = ++grip_gen_;
     const double raw_pos = gh->get_goal()->command.position;
     const double target = std::isfinite(raw_pos) ? std::clamp(raw_pos, 0.0, 0.04) : 0.04;
+    if (!wait_for_sim_clock(15.0)) {
+      if (!rclcpp::ok()) {
+        return;
+      }
+      RCLCPP_ERROR(this->get_logger(), "Simulation clock not active; aborting gripper command.");
+      auto res = std::make_shared<GripperCommand::Result>();
+      res->position = target;
+      res->reached_goal = false;
+      gh->abort(res);
+      return;
+    }
+    const uint64_t my_grip_gen = ++grip_gen_;
     std::string label;
     {
       std::lock_guard<std::mutex> lk(mtx_);
@@ -561,12 +599,23 @@ private:
     }
 
     const double wait_end = now_sec() + gripper_settle_sec_;
-    while (rclcpp::ok() && now_sec() < wait_end) {
-      if (gh->is_canceling() || grip_gen_.load() != my_grip_gen) {
+    const auto wall_wait_end = std::chrono::steady_clock::now() +
+      std::chrono::duration<double>(std::max(1.0, gripper_settle_sec_ * 5.0 + 1.0));
+    while (rclcpp::ok() && now_sec() < wait_end &&
+      std::chrono::steady_clock::now() < wall_wait_end)
+    {
+      if (gh->is_canceling()) {
         auto res = std::make_shared<GripperCommand::Result>();
         res->position = target;
         res->reached_goal = false;
         gh->canceled(res);
+        return;
+      }
+      if (grip_gen_.load() != my_grip_gen) {
+        auto res = std::make_shared<GripperCommand::Result>();
+        res->position = target;
+        res->reached_goal = false;
+        gh->abort(res);
         return;
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -574,11 +623,18 @@ private:
     if (!rclcpp::ok()) {
       return;
     }
-    if (gh->is_canceling() || grip_gen_.load() != my_grip_gen) {
+    if (gh->is_canceling()) {
       auto res = std::make_shared<GripperCommand::Result>();
       res->position = target;
       res->reached_goal = false;
       gh->canceled(res);
+      return;
+    }
+    if (grip_gen_.load() != my_grip_gen) {
+      auto res = std::make_shared<GripperCommand::Result>();
+      res->position = target;
+      res->reached_goal = false;
+      gh->abort(res);
       return;
     }
 
@@ -630,7 +686,25 @@ private:
         }
         // Brief settle so Gazebo DetachableJoint locks before vertical lift.
         const double lock_end = now_sec() + 0.04;
-        while (rclcpp::ok() && now_sec() < lock_end) {
+        const auto wall_lock_end =
+          std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+        while (rclcpp::ok() && now_sec() < lock_end &&
+          std::chrono::steady_clock::now() < wall_lock_end)
+        {
+          if (gh->is_canceling()) {
+            auto res = std::make_shared<GripperCommand::Result>();
+            res->position = target;
+            res->reached_goal = false;
+            gh->canceled(res);
+            return;
+          }
+          if (grip_gen_.load() != my_grip_gen) {
+            auto res = std::make_shared<GripperCommand::Result>();
+            res->position = target;
+            res->reached_goal = false;
+            gh->abort(res);
+            return;
+          }
           std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         RCLCPP_INFO(

@@ -45,8 +45,8 @@ object YoloPostprocess {
         val candidates = mutableListOf<Candidate>()
         for (cell in 0 until gridCells) {
             var bestClass = 0
-            var bestScore = output[BBOX_COLS][cell]
-            for (c in 1 until NUM_CLASSES) {
+            var bestScore = Float.NEGATIVE_INFINITY
+            for (c in 0 until NUM_CLASSES) {
                 val s = output[BBOX_COLS + c][cell]
                 if (s > bestScore) {
                     bestScore = s

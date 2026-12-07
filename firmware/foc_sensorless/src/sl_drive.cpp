@@ -180,7 +180,7 @@ bool SlDrive::autoTuneCurrentController(float bw_hz_override) {
   return true;
 }
 
-void SlDrive::begin(bool park_inactive_pins) {
+void SlDrive::beginDriver(bool park_inactive_pins) {
   SimpleFOCDebug::enable(&Serial);
 
   // M0 and M1 share GPIO12 ENABLE; in 1ch mode park the inactive channel's PWM pins LOW.
@@ -265,12 +265,20 @@ void SlDrive::begin(bool park_inactive_pins) {
   applyGains();
   autoTuneCurrentController(sl_cfg::kCurrentBwDefaultHz);
 
+}
+
+void SlDrive::alignIfPowered() {
   if (!board_.undervoltageStart()) {
     ensureCurrentSenseAligned();
   } else {
     Serial.println(F("#NOTE VIN < 10V at boot; CS alignment deferred until 12V is applied."));
   }
   printStatus();
+}
+
+void SlDrive::begin(bool park_inactive_pins) {
+  beginDriver(park_inactive_pins);
+  alignIfPowered();
 }
 
 bool SlDrive::ensureCurrentSenseAligned(bool peer_active) {
@@ -728,13 +736,11 @@ void SlDrive::poll(bool peer_active) {
       active_current_limit_ =
           sl_ctrl::computeEffectiveCurrentLimit(requested_cur, v_mag, vin_v, max_bus_current_a_);
       // Regenerative OVP foldback: taper braking current smoothly above 13.0 V before hitting 14.5 V OVP.
-      // Use actual rotor velocity rather than target velocity so deceleration to 0 rad/s still folds back.
-      const float actual_vel =
-          out.closed_loop
-              ? last_obs_vel_
-              : (board_.as5600Ok() ? (board_.wheelVelocityRadS() * sl_cfg::kGearRatio)
-                                   : last_out_.motor_target_rad_s);
-      const bool regenerating = (motor_.current.q * actual_vel) < 0.0f;
+      // Use signed electrical power (Vq*Iq + Vd*Id < 0) so regen is detected accurately in both
+      // closed-loop and open-loop I/f (where forced open-loop Iq is always positive regardless of sign).
+      const float p_elec =
+          motor_.voltage.q * motor_.current.q + motor_.voltage.d * motor_.current.d;
+      const bool regenerating = p_elec < 0.0f;
       if (regenerating && vin_v > sl_cfg::kVinOvpFoldbackStartV) {
         active_current_limit_ *= sl_ctrl::computeOvpRegenScale(vin_v);
       }

@@ -290,11 +290,17 @@ public:
     cv::Rect roi(frame.cols / 4, frame.rows / 4, frame.cols / 2, frame.rows / 2);
     if (!boxes.empty()) {
       const auto & b = boxes.front();
-      roi = cv::Rect(
-        std::max(0, static_cast<int>(b.x0)),
-        std::max(0, static_cast<int>(b.y0)),
-        std::max(1, static_cast<int>(b.x1 - b.x0)),
-        std::max(1, static_cast<int>(b.y1 - b.y0))) & cv::Rect(0, 0, frame.cols, frame.rows);
+      if (std::isfinite(b.x0) && std::isfinite(b.y0) &&
+          std::isfinite(b.x1) && std::isfinite(b.y1))
+      {
+        const int x0 = std::clamp(static_cast<int>(b.x0), 0, frame.cols);
+        const int y0 = std::clamp(static_cast<int>(b.y0), 0, frame.rows);
+        const int x1 = std::clamp(static_cast<int>(b.x1), 0, frame.cols);
+        const int y1 = std::clamp(static_cast<int>(b.y1), 0, frame.rows);
+        roi = cv::Rect(x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0));
+      } else {
+        roi = cv::Rect();
+      }
     }
 
     GraspTarget target{};
@@ -382,6 +388,13 @@ public:
   {
     try {
       cv::Mat bgr = BgrFromImageMsg(*msg);
+      if (bgr.empty() || bgr.type() != CV_8UC3) {
+        RCLCPP_WARN_THROTTLE(
+          node_->get_logger(), *node_->get_clock(), 5000,
+          "非 BGR (CV_8UC3) 画像を捨てます: encoding=%s type=%d",
+          msg->encoding.c_str(), bgr.type());
+        return;
+      }
       const rclcpp::Time stamp(msg->header.stamp);
       {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -629,22 +642,21 @@ private:
           const auto now = std::chrono::steady_clock::now();
           const double seconds =
             std::chrono::duration<double>(now.time_since_epoch()).count();
-          bool should_pub = false;
           int count_for_log = 0;
+          bool published = false;
           {
             std::lock_guard<std::mutex> plock(publish_mutex_);
-            if (publish_gate_.Ready(seconds)) {
-              should_pub = true;
+            if (seq >= last_published_seq_ && publish_gate_.Ready(seconds)) {
+              last_published_seq_ = seq;
               count_for_log = ++topic_frames_;
+              PublishTopicResultsLocked(frame, stamp, seconds, boxes, grasps, valid);
+              published = true;
             }
           }
-          if (should_pub) {
-            PublishTopicResults(frame, stamp, boxes, grasps, valid);
-            if (count_for_log % 60 == 0) {
-              RCLCPP_INFO(node_->get_logger(),
-                "トピック入力 %d フレーム  推論 %.1f ms  検出 %zu", count_for_log,
-                detector_.last_infer_ms(), boxes.size());
-            }
+          if (published && count_for_log % 60 == 0) {
+            RCLCPP_INFO(node_->get_logger(),
+              "トピック入力 %d フレーム  推論 %.1f ms  検出 %zu", count_for_log,
+              detector_.last_infer_ms(), boxes.size());
           }
         }
       } catch (const std::exception & e) {
@@ -655,7 +667,6 @@ private:
 
   cv::Mat Compose(const cv::Mat & frame)
   {
-    cv::Mat canvas = frame.clone();
     std::vector<YoloBox> boxes;
     std::vector<GraspTarget> grasps;
     std::vector<char> valid;
@@ -665,6 +676,14 @@ private:
       grasps = grasps_;
       valid = valid_;
     }
+    return Compose(frame, boxes, grasps, valid);
+  }
+
+  cv::Mat Compose(
+    const cv::Mat & frame, const std::vector<YoloBox> & boxes,
+    const std::vector<GraspTarget> & grasps, const std::vector<char> & valid)
+  {
+    cv::Mat canvas = frame.clone();
     for (size_t i = 0; i < boxes.size(); ++i) {
       const bool is_target = i == 0;
       const cv::Scalar color = is_target ? cv::Scalar(0, 255, 0) : cv::Scalar(200, 200, 200);
@@ -737,17 +756,16 @@ private:
     PublishDetections(stamp, boxes, grasps, valid);
   }
 
-  void PublishTopicResults(
-    const cv::Mat & frame, const rclcpp::Time & stamp, const std::vector<YoloBox> & boxes,
-    const std::vector<GraspTarget> & grasps, const std::vector<char> & valid)
+  void PublishTopicResultsLocked(
+    const cv::Mat & frame, const rclcpp::Time & stamp, double now_s,
+    const std::vector<YoloBox> & boxes, const std::vector<GraspTarget> & grasps,
+    const std::vector<char> & valid)
   {
     PublishDetections(stamp, boxes, grasps, valid);
-    const double now_s = std::chrono::duration<double>(
-      std::chrono::steady_clock::now().time_since_epoch()).count();
     if ((pub_annotated_->get_subscription_count() > 0 || pub_grasp_->get_subscription_count() > 0) &&
-        ReadyToDisplay(now_s))
+        display_gate_.Ready(now_s))
     {
-      Publish(Compose(frame), stamp);
+      Publish(Compose(frame, boxes, grasps, valid), stamp);
     }
   }
 
@@ -814,6 +832,7 @@ private:
         identity.y1 = smooth.y1;
       }
       vision_msgs::msg::Detection2D detection;
+      detection.header = message.header;
       FillDetection2D(identity, detection);
       if (i < valid.size() && valid[i] && i < grasps.size()) {
         detection.bbox.center.theta =
@@ -863,6 +882,7 @@ private:
   uint64_t latest_seq_ = 0;
   std::atomic<uint64_t> last_committed_seq_{0};
   bool has_frame_ = false;
+  uint64_t last_published_seq_ = 0;
   int topic_frames_ = 0;
   std::atomic<bool> stop_{false};
   int frames_ = 0;

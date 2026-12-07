@@ -89,6 +89,10 @@ class ExactPathTracker : public nav2_core::Controller {
     node->get_parameter(name_ + ".goal_yaw_tolerance", base_cfg_.goal_yaw_tolerance);
     node->get_parameter(name_ + ".transform_tolerance", transform_tolerance_);
     node->get_parameter(name_ + ".collision_check_time_s", collision_check_time_s_);
+    transform_tolerance_ =
+        std::isfinite(transform_tolerance_) ? std::max(0.0, transform_tolerance_) : 0.15;
+    collision_check_time_s_ =
+        std::isfinite(collision_check_time_s_) ? std::clamp(collision_check_time_s_, 0.0, 5.0) : 0.55;
 
     active_cfg_ = base_cfg_;
     core_.SetConfig(active_cfg_);
@@ -138,11 +142,16 @@ class ExactPathTracker : public nav2_core::Controller {
     std::lock_guard<std::mutex> lock(state_mutex_);
     geometry_msgs::msg::PoseStamped plan_pose = pose;
     if (!global_frame_.empty() && pose.header.frame_id != global_frame_) {
+      if (!tf_) {
+        core_.OnControlAborted();
+        throw nav2_core::ControllerTFError("TF buffer is null in ExactPathTracker");
+      }
       try {
         geometry_msgs::msg::PoseStamped in = pose;
         in.header.stamp = rclcpp::Time(0, 0, clock_->get_clock_type());
         plan_pose = tf_->transform(in, global_frame_, tf2::durationFromSec(transform_tolerance_));
       } catch (const tf2::TransformException& ex) {
+        core_.OnControlAborted();
         throw nav2_core::ControllerTFError(std::string("TF error in ExactPathTracker: ") + ex.what());
       }
     }
@@ -267,6 +276,12 @@ class ExactPathTracker : public nav2_core::Controller {
     double x = costmap_pose.pose.position.x;
     double y = costmap_pose.pose.position.y;
     double yaw = tf2::getYaw(costmap_pose.pose.orientation);
+    if (!std::isfinite(origin_x) || !std::isfinite(origin_y) ||
+        !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(yaw)) {
+      res.blocked = true;
+      res.speed_scale = 0.0;
+      return res;
+    }
 
     const int mx0 = static_cast<int>(std::floor((x - origin_x) * inv_res));
     const int my0 = static_cast<int>(std::floor((y - origin_y) * inv_res));

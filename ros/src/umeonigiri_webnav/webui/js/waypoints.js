@@ -350,8 +350,8 @@ export function createWaypointPanel({
     add(point) {
       addPoint(point);
     },
-    set(points) {
-      if (locked) return;
+    set(points, { force = false } = {}) {
+      if (locked && !force) return;
       waypoints = points.map((point) => ({
         x: point.x,
         y: point.y,

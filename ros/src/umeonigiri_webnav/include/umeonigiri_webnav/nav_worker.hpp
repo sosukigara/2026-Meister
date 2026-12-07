@@ -64,6 +64,8 @@ class NavWorker : public NavSink {
                          std::size_t end_idx, int& completed, std::uint64_t tour_id);
   geometry_msgs::msg::PoseStamped ToPoseStamped(const Waypoint& waypoint) const;
   void SetStatus(const nlohmann::json& patch);
+  void SetTourStatus(std::uint64_t tour_id, const nlohmann::json& patch,
+                     bool allow_if_canceled = false);
   bool WaitFor(std::chrono::milliseconds timeout);
 
   mutable std::mutex lock_;

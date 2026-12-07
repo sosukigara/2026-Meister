@@ -54,6 +54,7 @@ struct FocBridgeParams {
   double max_motor_rps = 14.0;   // Matches foc_rover W command limit (87.96 rad/s).
   double current_limit_a = 1.0;  // Safe default matching foc_rover L command.
   double cmd_timeout_s = 0.5;
+  double arm_settle_s = 2.5;     // Post-arm calibration settle window before streaming W commands.
   // Cooperative 6-wheel speed sync: slows all 6 wheels uniformly if any wheel lags or resyncs.
   bool enable_wheel_sync = true;
   double sync_slowdown_min_scale = 0.40;
@@ -140,6 +141,7 @@ class FocBridgeCore {
 
   bool armed_ = false;
   bool faulted_ = false;
+  double armed_at_s_ = 0.0;
   double last_cmd_time_s_ = 0.0;
   std::array<double, 6> target_motor_rps_{};
   std::array<double, 6> measured_motor_rps_{};

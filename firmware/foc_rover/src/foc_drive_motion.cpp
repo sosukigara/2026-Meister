@@ -93,7 +93,8 @@ bool FocDrive::startOpenLoop(float target_rad_s) {
     Serial.println(F("ERR stop the closed loop first"));
     return false;
   }
-  if (foc::cooldownActive(millis(), openloop_cool_until_)) {
+  if (foc::cooldownActive(openloop_cool_active_, millis(), openloop_cool_since_ms_,
+                          openloop_cool_duration_ms_)) {
     printPrefix();
     Serial.println(F("BUSY cooling, wait"));
     return false;
@@ -134,7 +135,8 @@ bool FocDrive::diagnose() {
     Serial.println(F("ERR diagnosis needs a stopped channel"));
     return false;
   }
-  if (foc::cooldownActive(millis(), openloop_cool_until_)) {
+  if (foc::cooldownActive(openloop_cool_active_, millis(), openloop_cool_since_ms_,
+                          openloop_cool_duration_ms_)) {
     printPrefix();
     Serial.println(F("BUSY cooling, wait"));
     return false;
@@ -175,7 +177,9 @@ bool FocDrive::diagnose() {
   if (mc > measured) measured = mc;
   const float expected = openloop_voltage_ / foc_cfg::kPhaseResistanceOhms;
   const float ratio = expected > 0.0f ? measured / expected : 0.0f;
-  openloop_cool_until_ = millis() + foc_cfg::kDiagnoseCooldownMs;
+  openloop_cool_active_ = true;
+  openloop_cool_since_ms_ = millis();
+  openloop_cool_duration_ms_ = foc_cfg::kDiagnoseCooldownMs;
 
   printPrefix();
   Serial.print(F("DIAG ia_a="));
@@ -201,7 +205,8 @@ bool FocDrive::probeCurrents() {
     Serial.println(F("ERR probe needs a stopped channel"));
     return false;
   }
-  if (foc::cooldownActive(millis(), openloop_cool_until_)) {
+  if (foc::cooldownActive(openloop_cool_active_, millis(), openloop_cool_since_ms_,
+                          openloop_cool_duration_ms_)) {
     printPrefix();
     Serial.println(F("BUSY cooling, wait"));
     return false;
@@ -265,7 +270,9 @@ bool FocDrive::probeCurrents() {
     Serial.println(c.b != 0.0f ? fabsf(c.a / c.b) : 0.0f, 3);
   }
   motor_.disable();
-  openloop_cool_until_ = millis() + foc_cfg::kDiagnoseCooldownMs;
+  openloop_cool_active_ = true;
+  openloop_cool_since_ms_ = millis();
+  openloop_cool_duration_ms_ = foc_cfg::kDiagnoseCooldownMs;
   return true;
 }
 

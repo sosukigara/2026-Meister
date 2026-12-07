@@ -16,16 +16,17 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.meister.skeleton.databinding.ActivityMainBinding
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
 
     companion object {
         const val LOG_TAG = "MeisterSkeleton"
         const val LOG_INTERVAL_NS = 1_000_000_000L
-        // Internal model input is 256px; 320x240 cuts YUV->JPEG->Bitmap overhead.
+        // Internal model input is 256px; 320x240 cuts per-frame conversion overhead.
         const val ANALYSIS_WIDTH = 320
         const val ANALYSIS_HEIGHT = 240
     }
@@ -36,7 +37,11 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var fake: FakeSkeleton? = null
     @Volatile private var destroyed = false
     @Volatile private var detectorStatus = "loading..."
-    private var lastTimestampMs = -1L
+    @Volatile private var cameraErrorMessage: String? = null
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var imageAnalysis: ImageAnalysis? = null
+    // Probe in HandLandmarkerDetector.init uses timestamp 0L; frames start >= 1L.
+    private var lastTimestampMs = 0L
     private var lensFacing = CameraSelector.LENS_FACING_BACK
     private val counter = FpsCounter()
     private val cpu = CpuMonitor()
@@ -52,7 +57,8 @@ class MainActivity : AppCompatActivity() {
             if (granted) {
                 startCamera()
             } else {
-                binding.hudDet.text = "camera permission denied"
+                cameraErrorMessage = "camera permission denied"
+                binding.hudDet.text = cameraErrorMessage
             }
         }
 
@@ -60,6 +66,23 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        val baseLeft = binding.hudContainer.paddingLeft
+        val baseTop = binding.hudContainer.paddingTop
+        val baseRight = binding.hudContainer.paddingRight
+        val baseBottom = binding.hudContainer.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(binding.hudContainer) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            view.setPadding(
+                baseLeft + bars.left,
+                baseTop + bars.top,
+                baseRight + bars.right,
+                baseBottom,
+            )
+            insets
+        }
 
         binding.hudDet.text = detectorStatus
         // Run heavy init off the main thread to avoid ANR on low-end devices.
@@ -100,20 +123,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun initDetector() {
         try {
-            val d = HandLandmarkerDetector(this)
+            val d = HandLandmarkerDetector(applicationContext)
             if (destroyed) {
                 d.close()
                 return
             }
-            detector = d
             detectorStatus = d.label()
+            detector = d
         } catch (e: Exception) {
+            if (destroyed) return
             detectorStatus = "FAKE (${e.message})"
             fake = FakeSkeleton()
         }
         Log.i(LOG_TAG, "detector ready: $detectorStatus")
         runOnUiThread {
-            if (!isDestroyed && !isFinishing) {
+            if (!isDestroyed && !isFinishing && cameraErrorMessage == null) {
                 binding.hudDet.text = detectorStatus
             }
         }
@@ -130,6 +154,7 @@ class MainActivity : AppCompatActivity() {
             if (isDestroyed || isFinishing) return@addListener
             try {
                 val provider = providerFuture.get()
+                cameraProvider = provider
                 val preview = Preview.Builder().build().also {
                     it.setSurfaceProvider(binding.previewView.surfaceProvider)
                 }
@@ -143,19 +168,25 @@ class MainActivity : AppCompatActivity() {
                             ),
                         ).build(),
                     )
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                     .also { it.setAnalyzer(analysisExecutor, ::analyze) }
+                imageAnalysis?.clearAnalyzer()
+                imageAnalysis = analysis
                 provider.unbindAll()
                 binding.overlay.setMirror(lensFacing == CameraSelector.LENS_FACING_FRONT)
                 provider.bindToLifecycle(this, selector, preview, analysis)
+                cameraErrorMessage = null
+                binding.hudDet.text = detectorStatus
             } catch (e: Exception) {
                 Log.e(LOG_TAG, "startCamera failed for lens=$lensFacing", e)
                 if (fallbackLens != null && fallbackLens != lensFacing) {
                     lensFacing = fallbackLens
                     startCamera(fallbackLens = null)
                 } else {
-                    binding.hudDet.text = "camera error: ${e.message}"
+                    cameraErrorMessage = "camera error: ${e.message}"
+                    binding.hudDet.text = cameraErrorMessage
                 }
             }
         }, ContextCompat.getMainExecutor(this))
@@ -164,10 +195,10 @@ class MainActivity : AppCompatActivity() {
     private fun analyze(image: ImageProxy) {
         val t0 = System.nanoTime()
         try {
+            if (destroyed) return
             val activeDetector = detector
             val activeFake = fake
             if (activeDetector == null && activeFake == null) return
-            // MediaImageBuilder requires RGBA_8888, so YUV cannot be passed directly.
             val tJpeg0 = System.nanoTime()
             val bitmap = image.toRgbBitmap()
             val tJpeg = (System.nanoTime() - tJpeg0) / 1_000_000
@@ -234,20 +265,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         destroyed = true
-        // Wait for in-flight analyze() to finish before closing native landmarker.
-        analysisExecutor.shutdown()
-        val terminated = try {
-            analysisExecutor.awaitTermination(5, TimeUnit.SECONDS)
-        } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
-        }
-        if (terminated) {
+        imageAnalysis?.clearAnalyzer()
+        imageAnalysis = null
+        cameraProvider?.unbindAll()
+        cameraProvider = null
+        // Queue native close on the single-threaded executor so it runs strictly after
+        // any in-flight initDetector()/analyze() without blocking the UI thread.
+        analysisExecutor.execute {
             detector?.close()
             detector = null
-        } else {
-            Log.w(LOG_TAG, "analysisExecutor did not terminate in time; skipping unsafe native close")
         }
+        analysisExecutor.shutdown()
         super.onDestroy()
     }
 }

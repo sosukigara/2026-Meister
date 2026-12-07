@@ -471,8 +471,14 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
   const double raw_dy = raw_ref_y - robot_pose.y;
   const double raw_cy = std::cos(robot_pose.yaw);
   const double raw_sy = std::sin(robot_pose.yaw);
+  // If along-track distance is exhausted while still outside goal_xy_tolerance (lateral offset
+  // or slight overshoot), steer directly toward the goal point instead of stalling at v_ref = 0.
+  const bool terminal_approach = (rem_dist <= cfg_.goal_xy_tolerance);
+  const double goal_dist = std::sqrt(goal_d2);
+  const double align_ref_yaw =
+      terminal_approach ? std::atan2(gdy, gdx) : raw_ref_yaw;
   const double raw_e_y = -raw_dx * raw_sy + raw_dy * raw_cy;
-  const double raw_e_theta = WrapAngle(raw_ref_yaw - robot_pose.yaw);
+  const double raw_e_theta = WrapAngle(align_ref_yaw - robot_pose.yaw);
 
   cmd.cross_track_error_m = raw_e_y;
   cmd.heading_error_rad = raw_e_theta;
@@ -502,11 +508,27 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     // Deceleration-bounded heading alignment prevents overshoot when exiting in-place spin.
     const double lag = std::clamp(cfg_.actuator_lag_s, 0.0, 0.25);
     const Pose2D pred_pose = PredictPoseWithLag(robot_pose, lag, meas_vx, meas_wz);
-    const double e_th_pred = WrapAngle(raw_ref_yaw - pred_pose.yaw);
+    const double e_th_pred = WrapAngle(align_ref_yaw - pred_pose.yaw);
     const double abs_e = std::abs(e_th_pred);
     const double w_brake = std::sqrt(2.0 * (0.70 * cfg_.max_angular_accel) * abs_e);
     const double w_mag = std::min({cfg_.start_rotate_vel, 2.8 * abs_e, w_brake});
     target_wz = std::copysign(w_mag, e_th_pred);
+  } else if (terminal_approach) {
+    const double lag = std::clamp(cfg_.actuator_lag_s, 0.0, 0.25);
+    const Pose2D ctrl_pose = PredictPoseWithLag(robot_pose, lag, meas_vx, meas_wz);
+    const double goal_bearing = std::atan2(samples_.back().y - ctrl_pose.y,
+                                           samples_.back().x - ctrl_pose.x);
+    const double e_psi = WrapAngle(goal_bearing - ctrl_pose.yaw);
+    const double cos_scale = std::max(0.25, std::cos(e_psi));
+    const double creep_v = std::min(cfg_.min_linear_vel, std::max(0.025, 0.35 * goal_dist));
+    target_vx = std::clamp(creep_v * cos_scale, 0.0, cfg_.max_linear_vel);
+    const double max_dv_up = cfg_.max_linear_accel * dt;
+    const double max_dv_dn = cfg_.max_linear_decel * dt;
+    const double v_exec = std::clamp(target_vx, prev_vx_ - max_dv_dn, prev_vx_ + max_dv_up);
+    const double k_th_eff = std::clamp(cfg_.k_theta, 0.8, 6.0);
+    lat_integral_ *= std::exp(-2.0 * dt);
+    target_wz = std::clamp(k_th_eff * e_psi, -cfg_.max_angular_vel, cfg_.max_angular_vel);
+    target_vx = v_exec;
   } else {
     // Smith-predictor forward pose rollout over actual recent commands cancels loop phase lag.
     const double lag = std::clamp(cfg_.actuator_lag_s, 0.0, 0.25);

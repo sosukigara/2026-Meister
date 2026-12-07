@@ -21,7 +21,7 @@ void FocConsole::begin() {
   Serial.println(board_.vinVolts(), 2);
   Serial.println(F("#CH 0 (M command selects the channel; M0 = left, M1 = right)"));
   Serial.println(F("#Gate: S stops BOTH channels and clears a fault. No holding brake."));
-  Serial.println(F("#SAFE P=20; L<=4A (def 1.0A) OC=5.0A/50ms HARD=5.6A/5ms TOT=8A/100ms W<=12rps"));
+  Serial.println(F("#SAFE P=20; L<=2.5A (def 1.0A) OC=2.95A/50ms HARD=3.15A/5ms TOT=5.8A/100ms W<=12rps"));
   Serial.println(F("#SAFE Dual-channel M0+M1 enabled; SVPWM + non-blocking UART + Id desync guard."));
   Serial.println(F("#SAFE C is required for closed loop; S clears a fault."));
   Serial.println(F("#SF lines are SimpleFOC diagnostics; all other '#' lines are one-shot."));
@@ -209,7 +209,7 @@ void FocConsole::dispatch(const foc::Request& req) {
 void FocConsole::printHelp() {
   Serial.println(F("#HELP M <0|1>   select channel (0 = M0/left, 1 = M1/right)"));
   Serial.println(F("#HELP C         recalibrate selected channel (needs AS5600 + magnet MD=1)"));
-  Serial.println(F("#HELP L <amps>  closed-loop current limit, 0.1-4.0, default 1.0"));
+  Serial.println(F("#HELP L <amps>  closed-loop current limit, 0.1-2.5, default 1.0"));
   Serial.println(F("#HELP Z <volts> alignment voltage, 0.10-0.50, default 0.30"));
   Serial.println(F("#HELP T <torque> torque mode (closed loop)"));
   Serial.println(F("#HELP W <rps>   velocity mode |rps|<=12. W 0 = ACTIVE BRAKING"));
@@ -222,7 +222,7 @@ void FocConsole::printHelp() {
   Serial.println(F("#HELP S         STOP BOTH + clear fault. This is the only stop."));
   Serial.println(F("#HELP ?         this help"));
   Serial.println(F("#HELP"));
-  Serial.println(F("#HELP WARN 1: Sub-6A protection: L<=4A, OC=5.0A/50ms, HARD=5.6A/5ms, total=8A/100ms."));
+  Serial.println(F("#HELP WARN 1: INA240A2 sub-3.3A clip protection: L<=2.5A, OC=2.95A/50ms, HARD=3.15A/5ms, total=5.8A/100ms."));
   Serial.println(F("#HELP WARN 2: Always use a 5-6 A inline fuse + current-limited supply on bench."));
   Serial.println(F("#HELP WARN 3: Verify shunt marking is R010 (10 mohm), not R001."));
   Serial.println(F("#HELP WARN 4: M0/M1 share GPIO12 ENABLE; both can run together, any stop/fault stops both."));

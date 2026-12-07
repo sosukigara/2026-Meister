@@ -19,7 +19,11 @@ void FocDrive::stop() {
   motor_.voltage = {0.0f, 0.0f};
   motor_.current = {0.0f, 0.0f};
   motor_.motion_cnt = motor_.motion_downsample;
-  if (was_openloop) openloop_cool_until_ = millis() + foc_cfg::kOpenLoopCooldownMs;
+  if (was_openloop) {
+    openloop_cool_active_ = true;
+    openloop_cool_since_ms_ = millis();
+    openloop_cool_duration_ms_ = foc_cfg::kOpenLoopCooldownMs;
+  }
   target_ = 0.0f;
   current_over_db_.reset();
   current_hard_db_.reset();
@@ -56,8 +60,8 @@ void FocDrive::updateDynamicVoltageLimit() {
 }
 
 bool FocDrive::checkOverCurrent(uint32_t now, float trip_amps, uint32_t trip_ms) {
-  // Hard sub-6 A fast backstop (5.6 A / 5 ms) debounces single-sample switching spikes
-  // while cutting gates before MOSFET thermal burnout.
+  // Hard fast backstop (3.15 A / 5 ms, below +/-3.30 A INA240A2 clip) debounces
+  // single-sample switching spikes while cutting gates before ADC saturation.
   const bool hard_active =
       !std::isfinite(phase_current_max_) || phase_current_max_ >= foc_cfg::kHardOcTripAmps;
   if (current_hard_db_.update(now, hard_active, foc_cfg::kHardOcTripMs)) {

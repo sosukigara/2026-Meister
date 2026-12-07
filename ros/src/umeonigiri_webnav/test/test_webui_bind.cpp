@@ -56,4 +56,18 @@ TEST(RetryUntilSucceeds, DoesNotSleepPastDeadline) {
   EXPECT_LT(std::chrono::steady_clock::now() - started, 200ms);
 }
 
+TEST(RetryUntilSucceeds, AbortsEarlyWhenStopRequested) {
+  int calls = 0;
+  const auto started = std::chrono::steady_clock::now();
+  const bool ok = umeonigiri_webnav::RetryUntilSucceeds(
+      [&calls] {
+        ++calls;
+        return false;
+      },
+      2s, 100ms, [&calls] { return calls >= 1; });
+  EXPECT_FALSE(ok);
+  EXPECT_EQ(calls, 1);
+  EXPECT_LT(std::chrono::steady_clock::now() - started, 200ms);
+}
+
 }  // namespace

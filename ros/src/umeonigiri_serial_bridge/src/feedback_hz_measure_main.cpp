@@ -12,10 +12,12 @@ namespace {
 void PrintUsage() {
   std::printf(
       "usage: umeonigiri_hz_measure [--port PATH] [--baud N] [--duration SEC]\n"
-      "                         [--with-commands] [--no-reset] [--expect-hz HZ]\n"
+      "                         [--with-commands] [--skip-arm] [--no-reset] [--expect-hz HZ]\n"
       "\n"
       "FB_STATE の送信周期を実測する。読み取りのみ、ROS 不要。\n"
+      "注意: --with-commands は CMD_ARM_ANGLE に絶対角 0 度を送るため、実機アーム接続時は --skip-arm を指定すること。\n"
       "  --with-commands  %g Hz で零指令を流し、双方向健全性を確認する\n"
+      "  --skip-arm       --with-commands 時に CMD_ARM_ANGLE を省略する\n"
       "  --expect-hz      設定値。指定すると実測値との差を表示する\n",
       umeonigiri_serial_bridge::kCommandHz);
 }
@@ -29,6 +31,7 @@ int main(int argc, char** argv) {
   int baud = kDefaultBaud;
   double duration = kDefaultDurationS;
   bool with_commands = false;
+  bool include_arm = true;
   bool reset = true;
   bool expect_given = false;
   double expect_hz = 0.0;
@@ -50,6 +53,8 @@ int main(int argc, char** argv) {
       duration = ParsePositiveDoubleArgument(next("--duration").c_str(), "--duration");
     } else if (arg == "--with-commands") {
       with_commands = true;
+    } else if (arg == "--skip-arm") {
+      include_arm = false;
     } else if (arg == "--no-reset") {
       reset = false;
     } else if (arg == "--expect-hz") {
@@ -69,7 +74,8 @@ int main(int argc, char** argv) {
   Measurement m;
   try {
     m = MeasureFeedbackHz(port, baud, duration, with_commands, reset,
-                          [](const std::string& p, int b) { return std::shared_ptr<SerialIo>(OpenSerialPort(p, b)); });
+                          [](const std::string& p, int b) { return std::shared_ptr<SerialIo>(OpenSerialPort(p, b)); },
+                          include_arm);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "ERROR: %s\n", e.what());
     return 1;
