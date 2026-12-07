@@ -110,7 +110,7 @@ cd ros && PATH=/usr/bin:/bin:/usr/local/bin bash -c \
    colcon test --packages-select umeonigiri_vision && colcon test-result --verbose'
 
 # Measurement (separate shell; launch running in background)
-cd /home/so/Meistar/.worktrees/arm-cam-30fps-slam
+cd /home/so/Meister/.worktrees/arm-cam-30fps-slam
 export ROS_DOMAIN_ID=5 ROS_LOCALHOST_ONLY=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
 source /opt/ros/jazzy/setup.bash && source ros/install/setup.bash
 ros2 topic hz /arm_camera/image_raw     # 20 s

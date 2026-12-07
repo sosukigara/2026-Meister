@@ -39,12 +39,12 @@ Added a partial person on the left edge of `bus.jpg` to GT (previously treated a
 
 ## Implementation
 
-- Added [convert_yolov8.py](../tools/rknn/convert_yolov8.py) (runs on aarch64 with `rknn-toolkit2` 2.5.0).
+- Added [convert_yolov8.py](../../tools/rknn/convert_yolov8.py) (runs on aarch64 with `rknn-toolkit2` 2.5.0).
   Converts Rockchip-optimized ONNX to RKNN with INT8 quantization.
   Calibration uses 60 COCO images (originals + flips + brightness variations + 4-way crops).
 - Changed the default model in `pc_vision.launch.py` and `vision_node_common.py` to **prefer `yolov8s`, falling back to `yolov8n`** (R2: selection in one place per launch path).
 - `.rknn` is gitignored, so the model itself is not committed.
-  See [tools/rknn/README.md](../tools/rknn/README.md) and below for generation steps.
+  See [tools/rknn/README.md](../../tools/rknn/README.md) and below for generation steps.
 
 ```bash
 # Model generation (already run on this machine)

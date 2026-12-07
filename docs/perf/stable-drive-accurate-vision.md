@@ -20,7 +20,7 @@ Here, our goal was **uninterrupted detection near 30fps during autonomous drivin
 ## Single-Command Launch (Default Behavior Unchanged)
 
 ```bash
-cd /home/so/Meistar/.worktrees/stable-drive-accurate-vision
+cd /home/so/Meister/.worktrees/stable-drive-accurate-vision
 export ROS_DOMAIN_ID=5 ROS_LOCALHOST_ONLY=1
 export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe   # llvmpipe required (P13)
 source /opt/ros/jazzy/setup.bash && source ros/install/setup.bash
@@ -121,7 +121,7 @@ GT boxes on labeled static images were annotated manually by inspecting the imag
 ## Build & Test (Run Inside Worktree)
 
 ```bash
-cd /home/so/Meistar/.worktrees/stable-drive-accurate-vision
+cd /home/so/Meister/.worktrees/stable-drive-accurate-vision
 PATH=/usr/bin:/bin:/usr/local/bin ./build.sh                 # 6 packages finished, exit 0
 cd ros && bash -c 'source /opt/ros/jazzy/setup.bash && source install/setup.bash && \
   colcon test --packages-select umeonigiri_vision umeonigiri_autonomy && \

@@ -14,17 +14,22 @@ Simulation (dev) and the real machine (planned) are different stages of the same
 simulation serves as the preliminary stage for real-machine development.
 
 - Simulation stage (implemented): mapping with SLAM, autonomous navigation with Nav2,
-  teleoperation via Web UI
-- Real machine (in progress): 6-wheel rocker-bogie + ESP32 + 3-axis arm + LD-D500 LiDAR.
-  Arm, inverse kinematics and grasping are **not implemented**; treat any claim otherwise
-  as ✗ unverified. Where each behaviour lives: [docs/code-map.md](docs/code-map.md).
+  4-DOF virtual arm with MoveIt 2 / Gazebo auto-grasp (`umeonigiri_moveit_config`), and
+  teleoperation via Web UI (`umeonigiri_webnav`).
+- Real machine (in progress): 6-wheel rocker-bogie + 4WS + ESP32 + 4-DOF arm + LD-D500 LiDAR + M5Stack IMU.
+  Physical arm hardware integration and real-world grasping remain **unverified**; treat any
+  untested physical-arm claim as ✗ unverified. Where each behaviour lives: [docs/code-map.md](docs/code-map.md).
 
-The MCU layer (ESP32 firmware) is `firmware/main_board/` (PlatformIO + Arduino).
-`firmware/foc_rover/` is the unified FOC drive project (MKS ESP32 FOC V2.0, LA8308 90KV @ 12 V, 3 axle roles × M0/M1 dual-channel; `foc_test/` was merged in on 2026-12-02).
+MCU / firmware projects (PlatformIO):
+- `firmware/main_board/`: main ESP32 (steering, 4-DOF arm, gripper, `0xA5` binary protocol).
+- `firmware/foc_rover/`: unified FOC drive project (MKS ESP32 FOC V2.0, LA8308 90KV @ 12 V, 3 axle roles × M0/M1 dual-channel; `foc_test/` merged on 2026-12-02).
+- `firmware/foc_sensorless/`: sensorless FOC drive (hybrid I/f + MXLEMMING observer + 1:20 wheel-side AS5600).
+- `firmware/m5stack_imu/`: M5Stack Tab5 BMI270 IMU (`0xA5 0x84` 22-byte frame @ 20 Hz).
 
 Goals: **G1** auto-drive / **G2** retrieve objects with the arm / **G3** manual operation.
-G1 is served by the nav, LiDAR, serial bridge and FOC layers. G2 is unbuilt (G1 first, then
-arm -> approach -> grasp). G3 is the Web UI command path (`umeonigiri_webnav`).
+G1 is served by the nav, LiDAR, serial bridge and FOC layers. G2 is implemented in Gazebo
+simulation (`umeonigiri_moveit_config`) and pending physical-hardware verification. G3 is the
+Web UI command path (`umeonigiri_webnav`).
 
 ## 2. Tech Stack
 
@@ -84,13 +89,13 @@ Additional NGs:
 - `ros/src/` must not reference `MSTE_*` macros directly
 - When changing the protocol axis count, update the firmware config and the firmware/PC tests together
 - Never break what already works in order to move forward
-- Never edit files, build, or commit in the main checkout (`/home/so/Meistar`) as part of a task
+- Never edit files, build, or commit in the main checkout (`/home/so/Meister`) as part of a task
 - Never `git push` from inside a feature worktree; only the main checkout pushes after merging
 
 ## 4.1 Worktree Workflow (R13 — mandatory)
 
 ```
-/home/so/Meistar  (main checkout, branch main)   ← fetch / merge / review / push ONLY
+/home/so/Meister  (main checkout, branch main)   ← fetch / merge / review / push ONLY
   └─ .worktrees/<topic>  (branch <type>/<topic>)  ← all edits, builds, tests, commits
 ```
 
@@ -117,7 +122,12 @@ Additional NGs:
 | [docs/commands.md](docs/commands.md) | Run / test / verification commands |
 | [docs/pitfalls.md](docs/pitfalls.md) | Traps AI has fallen into before, project-specific constraints |
 | [docs/code-map.md](docs/code-map.md) | File-level code map — where each behaviour lives |
-| [docs/datasheets/](docs/datasheets/) | 部品の一次情報（PDF）と、値の出所。物理値はここを見る |
+| [docs/datasheets/](docs/datasheets/README.md) | 部品の一次情報（PDF）と、値の出所。物理値はここを見る |
+| [docs/moveit-setup.md](docs/moveit-setup.md) | MoveIt 2・仮想アーム構成と検証記録 |
+| [docs/cad-urdf-import-guide.md](docs/cad-urdf-import-guide.md) | STEP CAD → URDF / STL インポート手順 |
+| [docs/perf/README.md](docs/perf/README.md) | 性能・精度ベンチマーク記録インデックス |
+| [docs/superpowers/README.md](docs/superpowers/README.md) | 個別機能の短期設計書（specs）・実装計画（plans） |
+| [DESIGN.md](DESIGN.md) | Web UI 運行コンソールのデザインシステム仕様（v3） |
 
 ## 6. Tacit Knowledge (Excerpt — Not Obvious from Code Alone)
 

@@ -35,7 +35,9 @@ flowchart TB
 
 - Simulation (Gazebo) and the physical robot are **different stages of the same robot**, with simulation serving as the pre-stage for hardware development.
 - The `robot:` section of `ros/config/meister_robot.yaml` is the single source of truth for the physical hardware configuration (6 wheels, 4-wheel front/rear steering = STS3225 12V bus servos, LA8308 1:20 drive motors, 100 mm tire diameter, 12 V power rail). Primary component specs and value sources are in `docs/datasheets/`.
-- `firmware/foc_rover/` is the single unified PlatformIO project for **MKS ESP32 FOC V2.0** boards driving **LA8308 90KV** motors on the **12 V** rail (3 axle roles × M0/M1 simultaneous dual-channel, independent of `firmware/main_board/`). `foc_winch/` was removed on 2026-11-09 and `foc_test/` was merged into `foc_rover/` on 2026-12-02.
+- `firmware/foc_rover/` is the unified PlatformIO project for **MKS ESP32 FOC V2.0** boards driving **LA8308 90KV** motors on the **12 V** rail (3 axle roles × M0/M1 simultaneous dual-channel, independent of `firmware/main_board/`). `foc_winch/` was removed on 2026-11-09 and `foc_test/` was merged into `foc_rover/` on 2026-12-02.
+- `firmware/foc_sensorless/` is a separate PlatformIO project for sensorless FOC operation (open-loop I/f startup + `MXLEMMINGObserverSensor` + 1:20 wheel-side AS5600 outer-loop monitoring).
+- Recent runtime architecture optimizations: Nav2 servers run composed in `component_container_mt`, `umeonigiri_webnav` shares a single ROS node / `MultiThreadedExecutor` across lightweight workers, and `umeonigiri_lidar` (`d500_node`) supports full 3D azimuth + range tilt compensation from IMU.
 
 ## 2. Layers and Dependency Direction (Unidirectional Only)
 
@@ -56,7 +58,7 @@ hal/bus_protocol ← Arduino-independent (testable with pio test -e native)
 | `main.cpp` | `setup`/`loop` and wiring only | ~50 lines; no business logic |
 | `command_dispatch` | RX FSM (header → type → payload → checksum) and dispatch to mechanisms | Holds chassis and arm as member instances |
 | `base_chassis` | Drive base (6 motors + steering) | No static instances |
-| `arm` | 3-DOF arm (yaw, shoulder, wrist) + gripper | Same as above |
+| `arm` | 4-DOF arm (yaw, shoulder, elbow, wrist) + gripper | Same as above |
 | `feedback` | Periodic `FB_STATE` transmission | Interval defined by `config::kFeedbackIntervalMs` |
 | `hal/ledc_pwm` | LEDC wrapper (supports both arduino-esp32 2.x and 3.x) | Isolates API differences here |
 | `hal/pwm_servo` | PWM servo (50 Hz LEDC) | DS 150kg, etc. |
@@ -127,7 +129,7 @@ hal/bus_protocol ← Arduino-independent (testable with pio test -e native)
 | `MSTE_BUS_RESP_TIMEOUT_US` | 3000 µs | Datasheet not yet obtained |
 | `MSTE_BUS_INTER_FRAME_GAP_US` | 200 µs | Datasheet not yet obtained |
 | `reg::eprom::*` / `reg::sram::*` addresses | Values in respective tables | Unverified against datasheet |
-| `reg::kStepsPerRev` | 4096 | Unverified (whether 360° type) |
+| `reg::kStepsPerRev` | 4096 | Confirmed from STS3235 datasheet (0.088°/step, 360°/4096); see `docs/datasheets/README.md` |
 
 Primary sources (Feetech official Python SDK 1.0.0) only confirm instruction codes, frame structure, checksum `~(sum(tx[2..L-2])) & 0xFF`, error bits, and ID range. Cross-check against the STS3215 datasheet.
 

@@ -22,7 +22,7 @@ The choice for Condition 2 is **(b) a textured target added to the world for tes
 ## Single-Command Launch
 
 ```bash
-cd /home/so/Meistar/.worktrees/arm-cam-live-detections   # inside worktree
+cd /home/so/Meister/.worktrees/arm-cam-live-detections   # inside worktree
 export ROS_DOMAIN_ID=5 ROS_LOCALHOST_ONLY=1
 export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe   # llvmpipe required (P13)
 source /opt/ros/jazzy/setup.bash && source ros/install/setup.bash
@@ -87,7 +87,7 @@ The known issue where INT8 quantization pins score at 0.5 remains (`tools/grasp/
 ## Build & Test (Run Inside Worktree)
 
 ```bash
-cd /home/so/Meistar/.worktrees/arm-cam-live-detections
+cd /home/so/Meister/.worktrees/arm-cam-live-detections
 PATH=/usr/bin:/bin:/usr/local/bin ./build.sh            # 6 packages finished, exit 0
 cd ros && PATH=/usr/bin:/bin:/usr/local/bin bash -c \
   'source /opt/ros/jazzy/setup.bash && source install/setup.bash && \
@@ -105,7 +105,7 @@ Added [test_vision_target.py](../../ros/src/umeonigiri_autonomy/test/test_vision
 # Launch using "Single-Command Launch" above. In another shell after sourcing:
 export ROS_DOMAIN_ID=5 ROS_LOCALHOST_ONLY=1
 source /opt/ros/jazzy/setup.bash && source ros/install/setup.bash
-cd /home/so/Meistar/.worktrees/arm-cam-live-detections
+cd /home/so/Meister/.worktrees/arm-cam-live-detections
 timeout 21 ros2 topic hz /arm_camera/image_raw
 timeout 21 ros2 topic hz /detections
 python3 docs/perf/capture_detections_live.py --seconds 20 \

@@ -1,0 +1,23 @@
+# Performance & Accuracy Benchmark Index (`docs/perf/`)
+
+Orange Pi 5 Max (RK3588) および Gazebo シミュレーション環境での性能・精度・安定性の実測記録一覧です。測定ログやスクリプトは同ディレクトリおよび `docs/perf/logs/` に保管されています。
+
+## レポート一覧
+
+| ファイル | 対象・概要 | 主な記録・結論 |
+|---|---|---|
+| [orangepi5max-tuning.md](orangepi5max-tuning.md) | Orange Pi 5 Max (RK3588) 自律走行・アームビジョン調整ガイド | マッピング / ローカライゼーション / 低CPUフォールバック起動モードとチューニング指針 |
+| [accuracy-cpu-25hz.md](accuracy-cpu-25hz.md) | 固定 25Hz・高精度検出・CPU <= 40%（2026-11-26） | `yolov8n-zoo.rknn` + `conf=0.45` で 24.7Hz・検出ノード CPU 32.3–32.6%・GT 7/7 検出 (0 FP) |
+| [real-camera-30fps.md](real-camera-30fps.md) | 実カメラ入力での 30Hz 検出達成（2026-11-26 / RK3588） | USB カメラ実入力上限 25fps の裏付けと、30Hz 固定パブリッシュスケジューラの挙動記録 |
+| [more-objects-detection.md](more-objects-detection.md) | より多くの物体検出（2026-11-26） | `yolov8s-zoo.rknn` への切替で混雑シーン 537 GT の Recall が 21.0% → 38.0% に改善（25Hz / ~16% CPU） |
+| [arm-cam-30fps-slam.md](arm-cam-30fps-slam.md) | アームカメラ 30fps 検出 + ヘッドレス SLAM 並列ベンチマーク | `arm_vision_slam.launch.py` で RTF >= 0.8 を維持しつつ 30fps 級 NPU 推論を実測 |
+| [arm-cam-live-detections.md](arm-cam-live-detections.md) | 非空検出（クラス名付き）>= 28Hz + ヘッドレス SLAM | テストターゲット (`vision_target:=true`) を用いた非空 `/detections` 継続パブリッシュの実測記録 |
+| [stable-drive-accurate-vision.md](stable-drive-accurate-vision.md) | 自律走行安定化 + 30fps 高精度検出の同時達成（Round 3） | 6/6 ゴール到達・走行中 33.6Hz（0 ギャップ / 258.6s）・RTF 中央値 0.897–0.950 を実測 |
+
+## 関連スクリプト
+
+- `measure_static_accuracy.py` — 静止画（`bus.jpg`, `person_dog_horse.jpg`）での `conf` 閾値スイープ評価
+- `evaluate_coco_subset.py` — COCO val2017 混雑サブセット（11枚 / 537 GT）評価
+- `measure_rtf.py` — Gazebo RTF 計測
+- `capture_arm_image.py` / `capture_detections.py` / `capture_detections_live.py` — カメラ・検出結果キャプチャ
+- `drive_in_view.py` / `record_stable_drive.py` / `summarize_bag.py` / `summarize_stable_drive.py` — 走行安定性計測・集計
