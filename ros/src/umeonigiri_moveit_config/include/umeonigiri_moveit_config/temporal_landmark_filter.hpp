@@ -56,43 +56,65 @@ public:
     std::vector<uint8_t> track_matched(tracks_.size(), 0);
     std::vector<size_t> det_to_track(n_det, tracks_.size());
 
-    // Greedy nearest-neighbor matching (candidate count is typically <= 8).
+    // Global distance-sorted matching against velocity-predicted tracks prevents ID swaps on crossing.
+    struct PairCand {
+      size_t di;
+      size_t ti;
+      double d2;
+    };
     const double max_r2 = cfg_.match_radius_px * cfg_.match_radius_px;
+    std::vector<PairCand> pairs;
+    pairs.reserve(n_det * tracks_.size());
     for (size_t di = 0; di < n_det; ++di) {
       const auto & d = detections[di];
       if (!std::isfinite(d.cx) || !std::isfinite(d.cy)) {
         continue;
       }
-      size_t best_ti = tracks_.size();
-      double best_d2 = max_r2;
       for (size_t ti = 0; ti < tracks_.size(); ++ti) {
-        if (track_matched[ti]) {
-          continue;
-        }
-        const double dx = d.cx - tracks_[ti].cx;
-        const double dy = d.cy - tracks_[ti].cy;
+        const double pred_x = tracks_[ti].cx + (require_confirmation ? tracks_[ti].vx : 0.0);
+        const double pred_y = tracks_[ti].cy + (require_confirmation ? tracks_[ti].vy : 0.0);
+        const double dx = d.cx - pred_x;
+        const double dy = d.cy - pred_y;
         const double d2 = dx * dx + dy * dy;
-        if (d2 <= best_d2) {
-          best_d2 = d2;
-          best_ti = ti;
+        if (d2 <= max_r2) {
+          pairs.push_back(PairCand{di, ti, d2});
         }
       }
-      if (best_ti < tracks_.size()) {
-        det_matched[di] = 1;
-        track_matched[best_ti] = 1;
-        det_to_track[di] = best_ti;
-        auto & tr = tracks_[best_ti];
-        const double dx = d.cx - tr.cx;
-        const double dy = d.cy - tr.cy;
-        const double dist = std::hypot(dx, dy);
-        // Tight smoothing for sub-pixel jitter; faster tracking on real motion.
-        const double ramp = std::min(1.0, dist / cfg_.jitter_radius_px);
-        const double gain = cfg_.ema_alpha * (0.35 + 0.65 * ramp);
-        tr.cx += gain * dx;
-        tr.cy += gain * dy;
-        tr.hits = std::min(tr.hits + 1, 1000);
-        tr.missed = 0;
+    }
+    std::sort(pairs.begin(), pairs.end(),
+      [](const PairCand & a, const PairCand & b) {return a.d2 < b.d2;});
+
+    for (const auto & p : pairs) {
+      if (det_matched[p.di] || track_matched[p.ti]) {
+        continue;
       }
+      det_matched[p.di] = 1;
+      track_matched[p.ti] = 1;
+      det_to_track[p.di] = p.ti;
+      const auto & d = detections[p.di];
+      auto & tr = tracks_[p.ti];
+      const double pred_x = tr.cx + (require_confirmation ? tr.vx : 0.0);
+      const double pred_y = tr.cy + (require_confirmation ? tr.vy : 0.0);
+      const double dx = d.cx - pred_x;
+      const double dy = d.cy - pred_y;
+      const double dist = std::hypot(dx, dy);
+      // Tight smoothing for sub-pixel jitter; faster alpha-beta tracking on real motion.
+      const double ramp = std::min(1.0, dist / cfg_.jitter_radius_px);
+      const double gain = cfg_.ema_alpha * (0.35 + 0.65 * ramp);
+      const double prev_cx = tr.cx;
+      const double prev_cy = tr.cy;
+      tr.cx = pred_x + gain * dx;
+      tr.cy = pred_y + gain * dy;
+      if (dist > cfg_.jitter_radius_px) {
+        constexpr double kBetaVel = 0.20;
+        tr.vx = std::clamp(tr.vx + kBetaVel * (tr.cx - prev_cx - tr.vx), -30.0, 30.0);
+        tr.vy = std::clamp(tr.vy + kBetaVel * (tr.cy - prev_cy - tr.vy), -30.0, 30.0);
+      } else {
+        tr.vx *= 0.5;
+        tr.vy *= 0.5;
+      }
+      tr.hits = std::min(tr.hits + 1, 1000);
+      tr.missed = 0;
     }
 
     // Age unmatched tracks and prune expired ones.
@@ -112,7 +134,7 @@ public:
         continue;
       }
       det_to_track[di] = tracks_.size();
-      tracks_.push_back(Track{d.cx, d.cy, 1, 0});
+      tracks_.push_back(Track{d.cx, d.cy, 0.0, 0.0, 1, 0});
     }
 
     // Emit detections preserving caller priority order (e.g. closest-to-robot first).
@@ -149,6 +171,8 @@ private:
   {
     double cx = 0.0;
     double cy = 0.0;
+    double vx = 0.0;
+    double vy = 0.0;
     int hits = 0;
     int missed = 0;
   };

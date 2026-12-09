@@ -145,8 +145,8 @@ inline ParallaxEvidence compute_parallax_evidence(
     return out;
   }
 
-  // Run homography warp + Lab residual at <=320px width (~4x fewer pixels vs 640px).
-  constexpr int kMaxParallaxWidth = 320;
+  // Run homography warp + Lab residual at <=160px width (~16x fewer pixels vs 640px).
+  constexpr int kMaxParallaxWidth = 160;
   cv::Mat prev_work = prev_bgr;
   cv::Mat curr_work = curr_bgr;
   cv::Mat h_work = h_prev_to_curr;
@@ -183,9 +183,9 @@ inline ParallaxEvidence compute_parallax_evidence(
   cv::warpPerspective(
       ones, valid, h_work, curr_work.size(),
       cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
-  const int erode_sz = (sx < 0.75) ? 5 : 7;
-  const cv::Mat erode_k = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(erode_sz, erode_sz));
-  cv::erode(valid, valid, erode_k);
+  static const cv::Mat kErodeSmall = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
+  static const cv::Mat kErodeLarge = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(7, 7));
+  cv::erode(valid, valid, (sx < 0.75) ? kErodeSmall : kErodeLarge);
 
   if (bottom_exclude_ratio > 0.0) {
     const int valid_h = std::max(
@@ -206,29 +206,32 @@ inline ParallaxEvidence compute_parallax_evidence(
   cv::cvtColor(curr_blur, curr_lab, cv::COLOR_BGR2Lab);
   cv::cvtColor(warp_blur, warp_lab, cv::COLOR_BGR2Lab);
 
-  cv::Mat abs_lab;
-  cv::absdiff(curr_lab, warp_lab, abs_lab);
-  std::vector<cv::Mat> ch;
-  cv::split(abs_lab, ch);
-  // Weight chromaticity (a, b) higher than L to stay invariant to mild exposure shifts.
-  cv::Mat score_f;
-  ch[0].convertTo(score_f, CV_32F, 0.65);
-  cv::Mat a_f, b_f;
-  ch[1].convertTo(a_f, CV_32F, 1.35);
-  ch[2].convertTo(b_f, CV_32F, 1.35);
-  score_f += a_f + b_f;
+  // Single-pass integer weighted Lab residual avoids 6 temporary cv::Mat allocations per frame.
+  cv::Mat mask(curr_lab.rows, curr_lab.cols, CV_8UC1);
+  const int thresh_q = static_cast<int>(std::lround(diff_thresh * 20.0));
+  for (int y = 0; y < curr_lab.rows; ++y) {
+    const cv::Vec3b * cp = curr_lab.ptr<cv::Vec3b>(y);
+    const cv::Vec3b * wp = warp_lab.ptr<cv::Vec3b>(y);
+    const uint8_t * vp = valid.ptr<uint8_t>(y);
+    uint8_t * mp = mask.ptr<uint8_t>(y);
+    for (int x = 0; x < curr_lab.cols; ++x) {
+      if (vp[x] == 0) {
+        mp[x] = 0;
+        continue;
+      }
+      const int dl = std::abs(static_cast<int>(cp[x][0]) - static_cast<int>(wp[x][0]));
+      const int da = std::abs(static_cast<int>(cp[x][1]) - static_cast<int>(wp[x][1]));
+      const int db = std::abs(static_cast<int>(cp[x][2]) - static_cast<int>(wp[x][2]));
+      // 13/20 = 0.65, 27/20 = 1.35 (exact fixed-point equivalent).
+      mp[x] = ((13 * dl + 27 * (da + db)) > thresh_q) ? 255 : 0;
+    }
+  }
 
-  cv::Mat mask;
-  cv::threshold(score_f, mask, diff_thresh, 255.0, cv::THRESH_BINARY);
-  mask.convertTo(mask, CV_8UC1);
-  cv::bitwise_and(mask, valid, mask);
-
-  const int close_sz = (sx < 0.75) ? 5 : 9;
-  const cv::Mat k_open = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(3, 3));
-  const cv::Mat k_close = cv::getStructuringElement(cv::MORPH_ELLIPSE,
-      cv::Size(close_sz, close_sz));
-  cv::morphologyEx(mask, mask, cv::MORPH_OPEN, k_open);
-  cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, k_close);
+  static const cv::Mat kOpen = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(3, 3));
+  static const cv::Mat kCloseSmall = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
+  static const cv::Mat kCloseLarge = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(9, 9));
+  cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kOpen);
+  cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, (sx < 0.75) ? kCloseSmall : kCloseLarge);
 
   out.mask = std::move(mask);
   out.valid_region = std::move(valid);
@@ -359,15 +362,17 @@ inline GraspGeometry extract_class_agnostic_grasp_geometry(
   cv::cvtColor(bgr(cv::Rect(x0, y0, rw, rh)), roi_lab, cv::COLOR_BGR2Lab);
   cv::GaussianBlur(roi_lab, roi_lab, cv::Size(3, 3), 0.0);
 
-  // Estimate local background Lab color from the 1-px ROI border.
-  double sum_l = 0.0, sum_a = 0.0, sum_b = 0.0;
-  int cnt = 0;
+  // Robust median of the 1-px ROI border resists adjacent objects and cast shadows.
+  const size_t border_cap = static_cast<size_t>(2 * (rw + rh));
+  std::vector<uint8_t> bl, ba, bb;
+  bl.reserve(border_cap);
+  ba.reserve(border_cap);
+  bb.reserve(border_cap);
   auto accum = [&](int y, int x) {
       const cv::Vec3b & p = roi_lab.at<cv::Vec3b>(y, x);
-      sum_l += p[0];
-      sum_a += p[1];
-      sum_b += p[2];
-      ++cnt;
+      bl.push_back(p[0]);
+      ba.push_back(p[1]);
+      bb.push_back(p[2]);
     };
   for (int x = 0; x < rw; ++x) {
     accum(0, x);
@@ -377,9 +382,15 @@ inline GraspGeometry extract_class_agnostic_grasp_geometry(
     accum(y, 0);
     if (rw > 1) {accum(y, rw - 1);}
   }
-  const double bg_l = sum_l / std::max(1, cnt);
-  const double bg_a = sum_a / std::max(1, cnt);
-  const double bg_b = sum_b / std::max(1, cnt);
+  auto median_u8 = [](std::vector<uint8_t> & v) -> double {
+      if (v.empty()) {return 128.0;}
+      const size_t mid = v.size() / 2;
+      std::nth_element(v.begin(), v.begin() + static_cast<ptrdiff_t>(mid), v.end());
+      return static_cast<double>(v[mid]);
+    };
+  const double bg_l = median_u8(bl);
+  const double bg_a = median_u8(ba);
+  const double bg_b = median_u8(bb);
 
   cv::Mat dist_u8(rh, rw, CV_8UC1);
   for (int y = 0; y < rh; ++y) {
@@ -398,10 +409,10 @@ inline GraspGeometry extract_class_agnostic_grasp_geometry(
 
   cv::Mat mask;
   cv::threshold(dist_u8, mask, 0.0, 255.0, cv::THRESH_BINARY | cv::THRESH_OTSU);
-  const cv::Mat k_open = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(3, 3));
-  const cv::Mat k_close = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
-  cv::morphologyEx(mask, mask, cv::MORPH_OPEN, k_open);
-  cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, k_close);
+  static const cv::Mat kOpen = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(3, 3));
+  static const cv::Mat kClose = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
+  cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kOpen);
+  cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kClose);
 
   std::vector<std::vector<cv::Point>> contours;
   cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
@@ -523,45 +534,89 @@ public:
     double alpha = 0.12)
   {
     if (bgr.empty()) {return;}
+    // Downscale to <=160px before BGR->Lab (~16x faster than 640x360) and use histogram median+MAD
+    // so large objects or shadows in frame cannot bias the learned floor distribution.
+    constexpr int kMaxFloorWidth = 160;
+    cv::Mat small_bgr = bgr;
+    if (bgr.cols > kMaxFloorWidth) {
+      const int sh = std::max(
+          1, static_cast<int>(std::lround(
+              static_cast<double>(bgr.rows) * (static_cast<double>(kMaxFloorWidth) / bgr.cols))));
+      cv::resize(bgr, small_bgr, cv::Size(kMaxFloorWidth, sh), 0.0, 0.0, cv::INTER_AREA);
+    }
     cv::Mat lab;
-    cv::cvtColor(bgr, lab, cv::COLOR_BGR2Lab);
+    cv::cvtColor(small_bgr, lab, cv::COLOR_BGR2Lab);
 
-    // Build pure-floor sample mask: valid warped region minus parallax hotspots.
-    cv::Mat sample_mask(bgr.size(), CV_8UC1, cv::Scalar(255));
-    if (bottom_exclude_ratio > 0.0) {
-      const int valid_h = std::max(
-          1,
-          static_cast<int>(std::floor(
-              static_cast<double>(bgr.rows) * (1.0 - std::clamp(bottom_exclude_ratio, 0.0,
-          0.45)))));
-      if (valid_h < sample_mask.rows) {
-        sample_mask.rowRange(valid_h, sample_mask.rows).setTo(0);
+    const int valid_h = (bottom_exclude_ratio > 0.0) ?
+      std::max(1, static_cast<int>(std::floor(
+          static_cast<double>(lab.rows) * (1.0 - std::clamp(bottom_exclude_ratio, 0.0, 0.45))))) :
+      lab.rows;
+
+    cv::Mat valid_small, mask_small;
+    const bool use_parallax =
+      parallax_ev.active && !parallax_ev.valid_region.empty() && !parallax_ev.mask.empty();
+    if (use_parallax) {
+      valid_small = parallax_ev.valid_region;
+      mask_small = parallax_ev.mask;
+      if (valid_small.size() != lab.size()) {
+        cv::resize(valid_small, valid_small, lab.size(), 0.0, 0.0, cv::INTER_NEAREST);
+      }
+      if (mask_small.size() != lab.size()) {
+        cv::resize(mask_small, mask_small, lab.size(), 0.0, 0.0, cv::INTER_NEAREST);
       }
     }
-    if (parallax_ev.active && !parallax_ev.valid_region.empty() && !parallax_ev.mask.empty()) {
-      cv::Mat valid_full = parallax_ev.valid_region;
-      cv::Mat mask_full = parallax_ev.mask;
-      if (valid_full.size() != sample_mask.size()) {
-        cv::resize(valid_full, valid_full, sample_mask.size(), 0.0, 0.0, cv::INTER_NEAREST);
-      }
-      if (mask_full.size() != sample_mask.size()) {
-        cv::resize(mask_full, mask_full, sample_mask.size(), 0.0, 0.0, cv::INTER_NEAREST);
-      }
-      cv::Mat not_hot;
-      cv::bitwise_not(mask_full, not_hot);
-      cv::bitwise_and(sample_mask, valid_full, sample_mask);
-      cv::bitwise_and(sample_mask, not_hot, sample_mask);
-    }
-    if (cv::countNonZero(sample_mask) < 200) {return;}
 
-    cv::Scalar mean_s, std_s;
-    cv::meanStdDev(lab, mean_s, std_s, sample_mask);
-    const std::array<double, 3> cur_mean{mean_s[0], mean_s[1], mean_s[2]};
-    const std::array<double, 3> cur_var{
-      std::max(16.0, std_s[0] * std_s[0]),
-      std::max(9.0, std_s[1] * std_s[1]),
-      std::max(9.0, std_s[2] * std_s[2]),
-    };
+    std::array<std::array<int, 256>, 3> hist{};
+    int total_px = 0;
+    for (int y = 0; y < valid_h; ++y) {
+      const cv::Vec3b * lp = lab.ptr<cv::Vec3b>(y);
+      const uint8_t * vp = use_parallax ? valid_small.ptr<uint8_t>(y) : nullptr;
+      const uint8_t * mp = use_parallax ? mask_small.ptr<uint8_t>(y) : nullptr;
+      for (int x = 0; x < lab.cols; ++x) {
+        if (use_parallax && (vp[x] == 0 || mp[x] != 0)) {
+          continue;
+        }
+        ++hist[0][lp[x][0]];
+        ++hist[1][lp[x][1]];
+        ++hist[2][lp[x][2]];
+        ++total_px;
+      }
+    }
+    if (total_px < 40) {return;}
+
+    std::array<double, 3> cur_mean{};
+    std::array<double, 3> cur_var{};
+    const std::array<double, 3> min_var{16.0, 9.0, 9.0};
+    const int half = total_px / 2;
+    for (int c = 0; c < 3; ++c) {
+      int acc = 0;
+      int med = 128;
+      for (int v = 0; v < 256; ++v) {
+        acc += hist[c][static_cast<size_t>(v)];
+        if (acc > half) {
+          med = v;
+          break;
+        }
+      }
+      // Compute MAD directly from the 256-bin histogram (O(256), robust to 49% outliers).
+      int mad_acc = 0;
+      int mad = 0;
+      for (int d = 0; d < 256; ++d) {
+        if (d == 0) {
+          mad_acc += hist[c][static_cast<size_t>(med)];
+        } else {
+          if (med - d >= 0) {mad_acc += hist[c][static_cast<size_t>(med - d)];}
+          if (med + d < 256) {mad_acc += hist[c][static_cast<size_t>(med + d)];}
+        }
+        if (mad_acc > half) {
+          mad = d;
+          break;
+        }
+      }
+      const double sigma = 1.4826 * static_cast<double>(mad);
+      cur_mean[c] = static_cast<double>(med);
+      cur_var[c] = std::max(min_var[c], sigma * sigma);
+    }
 
     if (!initialized_) {
       mean_ = cur_mean;
