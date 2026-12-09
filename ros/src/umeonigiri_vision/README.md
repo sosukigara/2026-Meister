@@ -178,6 +178,22 @@ ros2 topic echo /detections --once
 ros2 run rqt_image_view rqt_image_view
 ```
 
+### Web ビューア (画像認識だけ)
+
+`vision_web.launch.py` は PC カメラ・検出・Web ビューアだけを起動する
+(Nav2 / Gazebo / アームは不要)。`vision_web` は C++ ノードで、
+`/detection_image` を MJPEG に変換して配信する。
+
+```bash
+export MEISTER_VISION_MODEL=/path/to/yolov8n.onnx
+ros2 launch umeonigiri_vision vision_web.launch.py device:=/dev/video2
+# ブラウザで http://<PC>:8099 を開く (処理レート・遅延・検出表を表示)
+```
+
+`model` 引数が空なら `MEISTER_VISION_MODEL`、次にパッケージ share の
+`models/yolov8n.onnx` を探す。ビューアは `/detection_image` を購読し続けるため、
+映像を見ていない間も推論は止まらない点に注意。
+
 ## テスト
 
 ```bash
