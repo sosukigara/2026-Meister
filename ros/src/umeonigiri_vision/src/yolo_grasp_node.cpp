@@ -119,9 +119,11 @@ bool ComputeGrasp(const cv::Mat & image_bgr, const YoloBox & box, GraspTarget & 
   }
 
   // Stage 2: Canny + dilation fallback for low-contrast targets
+  static const cv::Mat kDilateKernel =
+    cv::getStructuringElement(cv::MORPH_RECT, cv::Size(5, 5));
   cv::Mat edges;
   cv::Canny(gray, edges, 40.0, 120.0);
-  cv::dilate(edges, edges, cv::getStructuringElement(cv::MORPH_RECT, cv::Size(5, 5)));
+  cv::dilate(edges, edges, kDilateKernel);
   return ExtractBestGraspFromMask(edges, x0, y0, roi_area, out);
 }
 
@@ -136,13 +138,15 @@ public:
     const std::string & image_topic, bool topic_input, double detection_fps,
     const std::string & frame_id, double output_fps, int annotated_width,
     int npu_workers, bool tracker_enabled, int tracker_min_hits, int tracker_max_missed,
-    bool class_agnostic_grasp_fallback, const std::string & fastsam_model)
+    bool class_agnostic_grasp_fallback, const std::string & fastsam_model,
+    bool compute_grasp_in_node = true)
   : node_(node), device_(device), conf_(conf), iou_(iou), topic_input_(topic_input),
     frame_id_(frame_id), display_period_(display_fps > 0.0 ? 1.0 / display_fps : 0.0),
     output_period_(output_fps > 0.0 ? 1.0 / output_fps : 0.0),
     annotated_width_(annotated_width),
     tracker_enabled_(tracker_enabled),
     class_agnostic_grasp_fallback_(class_agnostic_grasp_fallback),
+    compute_grasp_in_node_(compute_grasp_in_node),
     detector_(model, npu_workers), labels_(LoadLabels(labels_csv)),
     publish_gate_(detection_fps), display_gate_(display_fps),
     tracker_(MakeTrackerConfig(tracker_min_hits, tracker_max_missed, conf)),
@@ -583,10 +587,12 @@ private:
         std::vector<GraspTarget> grasps(boxes.size());
         std::vector<char> valid(boxes.size(), 0);
         if (!boxes.empty()) {
-          for (size_t i = 0; i < boxes.size(); ++i) {
-            valid[i] = ComputeGrasp(frame, boxes[i], grasps[i]) ? 1 : 0;
+          if (compute_grasp_in_node_) {
+            for (size_t i = 0; i < boxes.size(); ++i) {
+              valid[i] = ComputeGrasp(frame, boxes[i], grasps[i]) ? 1 : 0;
+            }
           }
-        } else if (class_agnostic_grasp_fallback_ && frame.cols >= 4 && frame.rows >= 4) {
+        } else if (compute_grasp_in_node_ && class_agnostic_grasp_fallback_ && frame.cols >= 4 && frame.rows >= 4) {
           const cv::Rect center_rect(
             frame.cols / 4, frame.rows / 4, frame.cols / 2, frame.rows / 2);
           if (center_rect.empty()) {
@@ -735,18 +741,6 @@ private:
     const auto stamp = node_->now();
     const double now_s = std::chrono::duration<double>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
-    // Throttle annotated image publishing independently of 25 Hz /detections.
-    if ((pub_annotated_->get_subscription_count() > 0 ||
-         pub_grasp_->get_subscription_count() > 0) &&
-        ReadyToDisplay(now_s))
-    {
-      try {
-        const cv::Mat canvas = Compose(frame);
-        Publish(canvas, stamp);
-      } catch (const std::exception & e) {
-        RCLCPP_ERROR(node_->get_logger(), "描画画像の生成・配信に失敗しました: %s", e.what());
-      }
-    }
     std::vector<YoloBox> boxes;
     std::vector<GraspTarget> grasps;
     std::vector<char> valid;
@@ -755,6 +749,18 @@ private:
       boxes = boxes_;
       grasps = grasps_;
       valid = valid_;
+    }
+    // Throttle annotated image publishing independently of 25 Hz /detections.
+    if ((pub_annotated_->get_subscription_count() > 0 ||
+         pub_grasp_->get_subscription_count() > 0) &&
+        ReadyToDisplay(now_s))
+    {
+      try {
+        const cv::Mat canvas = Compose(frame, boxes, grasps, valid);
+        Publish(canvas, stamp);
+      } catch (const std::exception & e) {
+        RCLCPP_ERROR(node_->get_logger(), "描画画像の生成・配信に失敗しました: %s", e.what());
+      }
     }
     PublishDetections(stamp, boxes, grasps, valid);
   }
@@ -797,7 +803,9 @@ private:
     if (pub_grasp_->get_subscription_count() > 0) {
       pub_grasp_->publish(*message);
     }
-    pub_annotated_->publish(std::move(message));
+    if (pub_annotated_->get_subscription_count() > 0) {
+      pub_annotated_->publish(std::move(message));
+    }
   }
 
   void PublishDetections(
@@ -863,6 +871,7 @@ private:
   int annotated_width_;
   bool tracker_enabled_;
   bool class_agnostic_grasp_fallback_;
+  bool compute_grasp_in_node_;
   RknnYoloPool detector_;
   std::vector<std::string> labels_;
   PublishRateGate publish_gate_;
@@ -941,6 +950,8 @@ int main(int argc, char ** argv)
     node->declare_parameter<bool>("class_agnostic_grasp_fallback", true);
   const std::string fastsam_model =
     node->declare_parameter<std::string>("fastsam_model", "");
+  const bool compute_grasp_in_node =
+    node->declare_parameter<bool>("compute_grasp_in_node", true);
 
   // Cap OpenCV thread pool so it does not starve Nav2/SLAM on RK3588.
   if (opencv_threads > 0) {
@@ -952,7 +963,7 @@ int main(int argc, char ** argv)
       node, model, device, static_cast<float>(conf), static_cast<float>(iou), labels, display_fps,
       image_topic, topic_input, detection_fps, frame_id, output_fps, annotated_width,
       npu_workers, tracker_enabled, tracker_min_hits, tracker_max_missed,
-      class_agnostic_grasp_fallback, fastsam_model);
+      class_agnostic_grasp_fallback, fastsam_model, compute_grasp_in_node);
     if (image.empty()) {
       grasp->Run();
     } else {

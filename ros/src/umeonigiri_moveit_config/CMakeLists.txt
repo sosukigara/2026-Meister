@@ -79,6 +79,14 @@ if(BUILD_TESTING)
       ${OpenCV_INCLUDE_DIRS})
     target_link_libraries(test_grasp_core ${OpenCV_LIBS})
   endif()
+
+  ament_add_gtest(test_vision_hybrid test/test_vision_hybrid.cpp)
+  if(TARGET test_vision_hybrid)
+    target_include_directories(test_vision_hybrid PUBLIC
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+      ${OpenCV_INCLUDE_DIRS})
+    target_link_libraries(test_vision_hybrid ${OpenCV_LIBS})
+  endif()
 endif()
 
 install(TARGETS
