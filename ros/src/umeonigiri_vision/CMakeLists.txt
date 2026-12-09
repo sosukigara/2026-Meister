@@ -27,6 +27,11 @@ find_package(ament_index_cpp REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio dnn)
 find_package(onnxruntime_vendor REQUIRED)
 find_package(ament_cmake_gtest REQUIRED)
+# Web view: cpp-httplib は CMake config を同梱しないので pkg-config で引く
+# (umeonigiri_webnav と同じ流儀)。
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(HTTPLIB REQUIRED IMPORTED_TARGET cpp-httplib)
+find_package(nlohmann_json REQUIRED)
 
 add_library(umeonigiri_vision_core SHARED
   src/letterbox.cpp
@@ -81,6 +86,14 @@ install(TARGETS umeonigiri_vision_core
 install(TARGETS detection_node hand_landmarks_node pc_camera
   DESTINATION lib/${PROJECT_NAME}
 )
+
+add_executable(vision_web src/vision_web_node.cpp)
+target_link_libraries(vision_web
+  umeonigiri_vision_core
+  PkgConfig::HTTPLIB
+  nlohmann_json::nlohmann_json
+)
+install(TARGETS vision_web DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY rviz DESTINATION share/${PROJECT_NAME})
