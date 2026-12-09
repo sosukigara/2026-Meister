@@ -9,6 +9,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include "umeonigiri_moveit_config/eye_in_hand_kinematics.hpp"
+#include "umeonigiri_moveit_config/parallax_object_detector.hpp"
 #include "umeonigiri_moveit_config/temporal_landmark_filter.hpp"
 #include "umeonigiri_moveit_config/visual_landmark_detector.hpp"
 
@@ -190,6 +191,99 @@ TEST(VisionHybridTest, StructuralDetectionRunsUnder5MsPerFrameAt640x360)
     avg_ms, 1000.0 / std::max(1e-3, avg_ms));
   EXPECT_EQ(total_found, static_cast<size_t>(kIters * 3));
   EXPECT_LT(avg_ms, 5.0);
+}
+
+TEST(VisionHybridTest, OnlineFloorModelMedianMadResistsLargeOutliersAndRunsFast)
+{
+  cv::Mat img = make_classroom_floor(640, 360, true);
+  // Cover ~30% of the frame with a bright high-chroma foreground obstacle.
+  cv::rectangle(img, cv::Rect(0, 0, 240, 280), cv::Scalar(40, 60, 230), cv::FILLED);
+  // Small target on clean floor.
+  cv::circle(img, cv::Point(460, 180), 16, cv::Scalar(220, 110, 60), cv::FILLED);
+
+  OnlineFloorModel model;
+  ParallaxEvidence no_parallax;
+  // Warmup (2 updates needed for ready())
+  model.update(img, no_parallax, 0.20, 0.20);
+  model.update(img, no_parallax, 0.20, 0.20);
+  ASSERT_TRUE(model.ready());
+
+  const double floor_dev = model.box_floor_deviation(img, 360.0, 200.0, 40.0, 40.0);
+  const double obj_dev = model.box_floor_deviation(img, 460.0, 180.0, 32.0, 32.0);
+  EXPECT_LT(floor_dev, 2.5);
+  EXPECT_GT(obj_dev, 5.0);
+
+  constexpr int kIters = 50;
+  const auto t0 = std::chrono::steady_clock::now();
+  for (int i = 0; i < kIters; ++i) {
+    model.update(img, no_parallax, 0.20, 0.12);
+  }
+  const auto t1 = std::chrono::steady_clock::now();
+  const double avg_ms =
+    std::chrono::duration<double, std::milli>(t1 - t0).count() / static_cast<double>(kIters);
+  std::printf("[VisionHybridBench] OnlineFloorModel 640x360 avg = %.3f ms/update\n", avg_ms);
+  EXPECT_LT(avg_ms, 1.5);
+}
+
+TEST(VisionHybridTest, TemporalFilterTracksVelocityAndPreservesCrossingTargets)
+{
+  TemporalFilterConfig cfg;
+  cfg.confirm_frames = 2;
+  cfg.max_missed = 2;
+  cfg.match_radius_px = 45.0;
+  cfg.ema_alpha = 0.45;
+  cfg.jitter_radius_px = 6.0;
+  TemporalLandmarkFilter filter(cfg);
+
+  // Move two targets along crossing horizontal trajectories (+12 px/frame vs -12 px/frame).
+  std::vector<VisualLandmark> out;
+  for (int f = 0; f < 6; ++f) {
+    VisualLandmark a;
+    a.label = "visual_object";
+    a.cx = 200.0 + 12.0 * f;
+    a.cy = 150.0;
+    a.width = 24.0;
+    a.height = 24.0;
+    a.score = 0.9;
+
+    VisualLandmark b = a;
+    b.cx = 260.0 - 12.0 * f;
+    b.cy = 156.0;
+
+    out = filter.update({a, b}, /*require_confirmation=*/true);
+  }
+  ASSERT_EQ(out.size(), 2u);
+  EXPECT_EQ(filter.active_track_count(), 2u);
+  // After 6 frames: true positions are a.cx = 260, b.cx = 200.
+  EXPECT_NEAR(out[0].cx, 260.0, 12.0);
+  EXPECT_NEAR(out[1].cx, 200.0, 12.0);
+}
+
+TEST(VisionHybridTest, ExtractGraspGeometryResistsBorderShadow)
+{
+  cv::Mat img = make_classroom_floor(640, 360, false);
+  // Dark shadow band right next to the target (touches the ROI border).
+  cv::rectangle(img, cv::Rect(320, 110, 45, 70), cv::Scalar(40, 40, 40), cv::FILLED);
+  // Target centered at (300, 145): 28x16 px colored block.
+  cv::rectangle(img, cv::Rect(286, 137, 28, 16), cv::Scalar(220, 110, 50), cv::FILLED);
+
+  ArmGeometry geom{};
+  geom.z0 = 0.1310;
+  geom.l1 = 0.2860;
+  geom.l2 = 0.2805;
+  geom.l3 = 0.1172;
+  EyeInHandMount mount{};
+  mount.xyz_wrist = {-0.062, 0.0, 0.030};
+  mount.rpy_wrist = {0.0, -kPi * 0.5, 0.0};
+  const Joint4 pre_grasp{0.0, 0.98, 0.28, 1.88};
+  const auto [cam_arm, r_arm_opt] = eye_in_hand_camera_pose(pre_grasp, geom, mount);
+  const CameraIntrinsics intr{640, 360, 1.4338};
+
+  const GraspGeometry g = extract_class_agnostic_grasp_geometry(
+    img, 302.0, 147.0, 30.0, 20.0, cam_arm, r_arm_opt, -0.206, intr, 0.09);
+  ASSERT_TRUE(g.valid);
+  EXPECT_NEAR(g.cx, 300.0, 3.0);
+  EXPECT_NEAR(g.cy, 145.0, 3.0);
 }
 
 }  // namespace

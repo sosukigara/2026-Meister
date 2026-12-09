@@ -5,7 +5,7 @@
   <gazebo reference="base_link">
     <sensor name="imu_sensor" type="imu">
       <topic>/imu/data</topic>
-      <update_rate>100</update_rate>
+      <update_rate>50</update_rate>
       <always_on>1</always_on>
       <gz_frame_id>base_link</gz_frame_id>
       <imu>
@@ -31,7 +31,7 @@
       name="gz::sim::systems::OdometryPublisher">
       <odom_topic>/model/umeonigiri_bot/odometry</odom_topic>
       <tf_topic>/model/umeonigiri_bot/tf</tf_topic>
-      <odom_publish_frequency>63</odom_publish_frequency>
+      <odom_publish_frequency>30</odom_publish_frequency>
       <odom_frame>odom</odom_frame>
       <robot_base_frame>base_footprint</robot_base_frame>
       <dimensions>3</dimensions>
@@ -42,7 +42,7 @@
       filename="gz-sim-joint-state-publisher-system"
       name="gz::sim::systems::JointStatePublisher">
       <topic>/model/umeonigiri_bot/joint_states</topic>
-      <update_rate>50</update_rate>
+      <update_rate>25</update_rate>
       <joint_name>rocker_left_joint</joint_name>
       <joint_name>rocker_right_joint</joint_name>
       <joint_name>bogie_left_joint</joint_name>

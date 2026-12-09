@@ -17,7 +17,7 @@
 namespace {
 
 constexpr const char* kAutoFrameId = "active_suspension_auto";
-constexpr double kControlPeriodSec = 0.02;  // 50 Hz
+constexpr double kControlPeriodSec = 0.04;  // 25 Hz
 constexpr double kCmdTimeoutSec = 0.5;
 constexpr double kOdomTimeoutSec = 0.5;
 constexpr std::array<const char*, 4> kJointNames = {{

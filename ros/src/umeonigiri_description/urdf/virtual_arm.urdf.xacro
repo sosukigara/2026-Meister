@@ -344,7 +344,7 @@
       <plugin filename="gz-sim-joint-state-publisher-system"
               name="gz::sim::systems::JointStatePublisher">
         <topic>/gz/arm/joint_states</topic>
-        <update_rate>30</update_rate>
+        <update_rate>20</update_rate>
         <joint_name>virtual_joint1</joint_name>
         <joint_name>virtual_joint2</joint_name>
         <joint_name>virtual_joint3</joint_name>

@@ -94,6 +94,8 @@ public:
     self_mask_bottom_ratio_ = std::clamp(
         this->declare_parameter<double>("self_mask_bottom_ratio", 0.30), 0.0, 0.45);
     publish_hud_ = this->declare_parameter<bool>("publish_hud", true);
+    raw_hud_rate_hz_ = this->declare_parameter<double>("raw_hud_rate_hz", 3.0);
+    idle_detect_rate_hz_ = this->declare_parameter<double>("idle_detect_rate_hz", 2.0);
     compressed_hud_rate_hz_ = this->declare_parameter<double>("compressed_hud_rate_hz", 2.0);
     compressed_hud_jpeg_quality_ = this->declare_parameter<int>("compressed_hud_jpeg_quality", 75);
 
@@ -197,6 +199,7 @@ public:
         });
 
     last_frame_tp_ = std::chrono::steady_clock::now();
+    last_raw_hud_tp_ = last_frame_tp_;
     last_compressed_hud_tp_ = last_frame_tp_;
     RCLCPP_INFO(
         this->get_logger(),
@@ -440,7 +443,14 @@ private:
       }
     }
 
-    const bool want_raw_hud = publish_hud_ && hud_pub_->get_subscription_count() > 0;
+    bool want_raw_hud = false;
+    if (publish_hud_ && raw_hud_rate_hz_ > 0.0 && hud_pub_->get_subscription_count() > 0) {
+      const double since_raw =
+        std::chrono::duration<double>(now_tp - last_raw_hud_tp_).count();
+      if (!has_raw_hud_ || since_raw >= (1.0 / raw_hud_rate_hz_)) {
+        want_raw_hud = true;
+      }
+    }
     bool want_compressed_hud = false;
     if (publish_hud_ && compressed_hud_rate_hz_ > 0.0 &&
       compressed_hud_pub_->get_subscription_count() > 0)
@@ -457,10 +467,12 @@ private:
       return;
     }
 
-    // Throttle stationary SEARCHING frames to 5 Hz when no HUD viewer is attached (cuts idle CPU ~60%).
-    if (vision_active && !want_raw_hud && !want_compressed_hud &&
-      state_copy.rfind("SEARCHING", 0) == 0 && has_odom && has_joints)
-    {
+    // Throttle stationary SEARCHING/INIT frames independently of HUD subscribers
+    // so an open RViz viewer cannot defeat idle CPU savings.
+    const bool idle_state =
+      state_copy.empty() || state_copy.rfind("INIT", 0) == 0 ||
+      state_copy.rfind("SEARCHING", 0) == 0;
+    if (vision_active && idle_state && has_odom && has_joints) {
       const double d_pos = std::hypot(odom.x - last_idle_odom_.x, odom.y - last_idle_odom_.y);
       const double d_yaw = std::abs(umeonigiri_grasp::wrap_angle_pi(odom.yaw -
           last_idle_odom_.yaw));
@@ -468,10 +480,11 @@ private:
       for (size_t i = 0; i < 4; ++i) {
         d_joint = std::max(d_joint, std::abs(joints[i] - last_idle_joints_[i]));
       }
+      const double min_idle_period = 1.0 / std::max(0.5, idle_detect_rate_hz_);
       const double since_proc =
         std::chrono::duration<double>(now_tp - last_idle_proc_tp_).count();
-      if (has_idle_proc_ && d_pos < 0.003 && d_yaw < 0.005 && d_joint < 0.002 &&
-        since_proc < 0.20)
+      if (has_idle_proc_ && d_pos < 0.002 && d_yaw < 0.004 && d_joint < 0.001 &&
+        since_proc < min_idle_period)
       {
         return;
       }
@@ -609,8 +622,8 @@ private:
         active_mode_tag = "YOLO-STRICT";
       }
 
-      // Update online adaptive floor Lab model from zero-parallax floor pixels.
-      if (!in_visual_align) {
+      // Update online adaptive floor Lab model every 5th active frame (floor color is quasi-static).
+      if (!in_visual_align && (!floor_model_.ready() || (++floor_update_tick_ % 5) == 0)) {
         floor_model_.update(bgr, parallax_ev, self_mask_bottom_ratio_);
       }
 
@@ -730,6 +743,15 @@ private:
             if (!in_visual_align && !geom.graspable && geom.short_width_m > width_gate) {
               continue;
             }
+            // Apply Lab-segmented sub-pixel centroid refinement during VISUAL_ALIGN IBVS.
+            if (in_visual_align &&
+              std::abs(geom.cx - lm.cx) <= 0.25 * std::max(12.0, lm.width) &&
+              std::abs(geom.cy - lm.cy) <= 0.25 * std::max(12.0, lm.height))
+            {
+              lm.cx = geom.cx;
+              lm.cy = geom.cy;
+              lm.refined_subpixel = true;
+            }
             grasp_theta = geom.grasp_yaw_rad;
           }
         }
@@ -784,6 +806,8 @@ private:
           }
         }
         hud_pub_->publish(hud_msg);
+        last_raw_hud_tp_ = now_tp;
+        has_raw_hud_ = true;
       }
       if (want_compressed_hud) {
         cv::Mat hud_small;
@@ -825,6 +849,8 @@ private:
   double overhead_roi_radius_px_ = 180.0;
   double self_mask_bottom_ratio_ = 0.30;
   bool publish_hud_ = true;
+  double raw_hud_rate_hz_ = 3.0;
+  double idle_detect_rate_hz_ = 2.0;
   double compressed_hud_rate_hz_ = 2.0;
   int compressed_hud_jpeg_quality_ = 75;
 
@@ -863,8 +889,11 @@ private:
   std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
 
   std::chrono::steady_clock::time_point last_frame_tp_;
+  std::chrono::steady_clock::time_point last_raw_hud_tp_;
+  bool has_raw_hud_ = false;
   std::chrono::steady_clock::time_point last_compressed_hud_tp_;
   bool has_compressed_hud_ = false;
+  uint64_t floor_update_tick_ = 0;
   bool has_idle_proc_ = false;
   umeonigiri_grasp::BasePose2D last_idle_odom_{};
   umeonigiri_grasp::Joint4 last_idle_joints_{};
