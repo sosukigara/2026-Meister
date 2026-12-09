@@ -6,6 +6,7 @@
 // (zero HSV or color thresholding) so grasping works on any object regardless of color.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <optional>
@@ -141,9 +142,13 @@ public:
     return cy >= static_cast<double>(valid_height_for_bottom_mask(img_h, bottom_exclude_ratio));
   }
 
-  // Color-agnostic structural landmark detector (fallback when no YOLO model is loaded).
-  // Detects compact objects that stand out from the workbench in luminance or edge structure
-  // while rejecting cast shadows (which sit strictly darker than local background).
+  // Color- and class-agnostic foreground landmark detector.
+  // Single-pass downscale (<=240px width) fuses:
+  //   1) Shadow-immune Lab chroma deviation from dominant floor color (catches colored caps/trash
+  //      that match floor luminance while rejecting cast shadows),
+  //   2) Positive local luminance excess (bright objects without cast shadows),
+  //   3) Single-Canny dark-object branch (crisp dark objects without diffuse shadows),
+  // followed by native-resolution ROI sub-pixel centroid refinement.
   std::vector<VisualLandmark> detect_structural_landmarks(
     const cv::Mat & bgr,
     double min_area_px = 180.0,
@@ -155,35 +160,52 @@ public:
       return results;
     }
 
-    cv::Mat gray;
-    if (bgr.channels() >= 3) {
-      cv::cvtColor(bgr, gray, cv::COLOR_BGR2GRAY);
-    } else {
-      gray = bgr;
-    }
-
-    // Crop bottom self-arm/gripper band on native grayscale before downscaling.
-    cv::Mat native_gray = gray;
+    // Crop bottom self-arm/gripper band on native view before single-pass downscaling.
+    cv::Mat native_roi = bgr;
     if (bottom_exclude_ratio > 0.0) {
-      const int valid_h = valid_height_for_bottom_mask(native_gray.rows, bottom_exclude_ratio);
-      if (valid_h < native_gray.rows) {
-        native_gray = native_gray.rowRange(0, valid_h);
+      const int valid_h = valid_height_for_bottom_mask(native_roi.rows, bottom_exclude_ratio);
+      if (valid_h < native_roi.rows) {
+        native_roi = native_roi.rowRange(0, valid_h);
       }
     }
 
-    // Coarse-to-fine: scan structure at <=320px width (~4x fewer pixels than 640px),
-    // then refine each candidate centroid on native-resolution intensity ROI.
+    // Single-pass downscale directly to <=240px width (~7x fewer pixels than 640px,
+    // avoiding double-resizing and keeping per-frame CPU < 1.5 ms on RK3588).
     double scale = 1.0;
-    cv::Mat scan_gray = native_gray;
-    if (native_gray.cols > 360) {
-      scale = 320.0 / static_cast<double>(native_gray.cols);
+    cv::Mat scan_bgr = native_roi;
+    constexpr int kScanMaxWidth = 240;
+    if (native_roi.cols > kScanMaxWidth) {
+      scale = static_cast<double>(kScanMaxWidth) / static_cast<double>(native_roi.cols);
       cv::resize(
-          native_gray, scan_gray,
-          cv::Size(320, std::max(1, static_cast<int>(std::lround(native_gray.rows * scale)))),
+          native_roi, scan_bgr,
+          cv::Size(
+              kScanMaxWidth,
+              std::max(1, static_cast<int>(std::lround(native_roi.rows * scale)))),
           0.0, 0.0, cv::INTER_AREA);
     }
     const double inv_scale = 1.0 / scale;
     const double eff_min_area = min_area_px * scale * scale;
+
+    cv::Mat scan_gray;
+    cv::Mat chroma_mask;
+    if (scan_bgr.channels() >= 3) {
+      cv::Mat lab;
+      cv::cvtColor(scan_bgr, lab, cv::COLOR_BGR2Lab);
+      std::array<cv::Mat, 3> ch;
+      cv::split(lab, ch.data());
+      scan_gray = ch[0];
+
+      // Floor dominates top-down view: fast histogram median of Lab a/b captures floor chroma.
+      const int med_a = fast_u8_median(ch[1]);
+      const int med_b = fast_u8_median(ch[2]);
+      cv::Mat da, db, chroma_dev;
+      cv::absdiff(ch[1], cv::Scalar(med_a), da);
+      cv::absdiff(ch[2], cv::Scalar(med_b), db);
+      cv::add(da, db, chroma_dev);
+      cv::threshold(chroma_dev, chroma_mask, 18.0, 255.0, cv::THRESH_BINARY);
+    } else {
+      scan_gray = scan_bgr;
+    }
 
     const int img_w = scan_gray.cols;
     const int img_h = scan_gray.rows;
@@ -196,11 +218,10 @@ public:
 
     // Local background model via large box blur removes global illumination gradients.
     cv::Mat bg;
-    const int ksize = std::max(31, ((std::min(img_w, img_h) / 6) | 1));
+    const int ksize = std::max(25, ((std::min(img_w, img_h) / 5) | 1));
     cv::boxFilter(blur, bg, -1, cv::Size(ksize, ksize));
 
-    // Positive luminance excess (blur - bg > 0) isolates physical objects without cast
-    // shadows, which are strictly darker than the surrounding workbench surface.
+    // Positive luminance excess (blur - bg > 0) isolates bright objects without cast shadows.
     cv::Mat pos_diff;
     cv::subtract(blur, bg, pos_diff);
 
@@ -211,8 +232,7 @@ public:
       cv::threshold(pos_diff, contrast_mask, 14.0, 255.0, cv::THRESH_BINARY);
     }
 
-    // Separate genuine dark objects (sharp edge boundary + strong interior contrast)
-    // from soft cast shadows (diffuse low-gradient darkening).
+    // Single Canny pass shared by both bright-edge and sharp dark-object branches.
     cv::Mat dark_diff;
     cv::subtract(bg, blur, dark_diff);
     cv::Mat not_shadow;
@@ -222,24 +242,23 @@ public:
     cv::Canny(blur, edges, 45.0, 130.0);
     cv::Mat bright_edges;
     cv::bitwise_and(edges, not_shadow, bright_edges);
-    cv::morphologyEx(bright_edges, bright_edges, cv::MORPH_CLOSE, kernel_close_);
 
     // Dark physical objects: require both strong darkening (>= 24) and crisp Canny edges.
     cv::Mat dark_core;
     cv::threshold(dark_diff, dark_core, 24.0, 255.0, cv::THRESH_BINARY);
-    cv::Mat sharp_edges;
-    cv::Canny(blur, sharp_edges, 55.0, 145.0);
-    cv::Mat sharp_band;
-    cv::dilate(sharp_edges, sharp_band, kernel_close_);
+    cv::Mat edge_band;
+    cv::dilate(edges, edge_band, kernel_close_);
     cv::Mat dark_obj;
-    cv::bitwise_and(dark_core, sharp_band, dark_obj);
-    cv::morphologyEx(dark_obj, dark_obj, cv::MORPH_CLOSE, kernel_close_);
+    cv::bitwise_and(dark_core, edge_band, dark_obj);
 
     cv::Mat combined;
     cv::bitwise_or(contrast_mask, bright_edges, combined);
     cv::bitwise_or(combined, dark_obj, combined);
-    cv::morphologyEx(combined, combined, cv::MORPH_OPEN, kernel_open_);
+    if (!chroma_mask.empty()) {
+      cv::bitwise_or(combined, chroma_mask, combined);
+    }
     cv::morphologyEx(combined, combined, cv::MORPH_CLOSE, kernel_close_);
+    cv::morphologyEx(combined, combined, cv::MORPH_OPEN, kernel_open_);
 
     std::vector<std::vector<cv::Point>> contours;
     cv::findContours(combined, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
@@ -254,18 +273,18 @@ public:
       // Reject thin mat border strips / elongated background lines via aspect ratio & solidity.
       const double aspect = static_cast<double>(std::max(box.width, box.height)) /
         std::max(1.0, static_cast<double>(std::min(box.width, box.height)));
-      if (aspect > 3.6) {
+      if (aspect > 4.2) {
         continue;
       }
       std::vector<cv::Point> hull;
       cv::convexHull(cnt, hull);
       const double hull_area = cv::contourArea(hull);
       const double solidity = (hull_area > 1e-6) ? (area / hull_area) : 0.0;
-      if (solidity < 0.55) {
+      if (solidity < 0.50) {
         continue;
       }
       const double fill = area / std::max(1.0, static_cast<double>(box.width * box.height));
-      if (fill < 0.35) {
+      if (fill < 0.30) {
         continue;
       }
 
@@ -275,18 +294,24 @@ public:
       }
       double cx = (m.m10 / m.m00) * inv_scale;
       double cy = (m.m01 / m.m00) * inv_scale;
-      // Native-resolution intensity-weighted sub-pixel centroid refinement inside tight ROI.
+      // Native-resolution intensity/chroma-weighted sub-pixel centroid refinement inside tight ROI.
       {
         const int pad = 4;
         const int rx0 = std::clamp(static_cast<int>(std::floor(box.x * inv_scale)) - pad, 0,
-            native_gray.cols - 1);
+            native_roi.cols - 1);
         const int ry0 = std::clamp(static_cast<int>(std::floor(box.y * inv_scale)) - pad, 0,
-            native_gray.rows - 1);
+            native_roi.rows - 1);
         const int rx1 = std::clamp(static_cast<int>(std::ceil((box.x + box.width) * inv_scale)) +
-            pad, rx0 + 1, native_gray.cols);
+            pad, rx0 + 1, native_roi.cols);
         const int ry1 = std::clamp(static_cast<int>(std::ceil((box.y + box.height) * inv_scale)) +
-            pad, ry0 + 1, native_gray.rows);
-        const cv::Mat roi_g = native_gray(cv::Rect(rx0, ry0, rx1 - rx0, ry1 - ry0));
+            pad, ry0 + 1, native_roi.rows);
+        const cv::Mat roi_patch = native_roi(cv::Rect(rx0, ry0, rx1 - rx0, ry1 - ry0));
+        cv::Mat roi_g;
+        if (roi_patch.channels() >= 3) {
+          cv::cvtColor(roi_patch, roi_g, cv::COLOR_BGR2GRAY);
+        } else {
+          roi_g = roi_patch;
+        }
         const double bg_luma = border_median_luma(roi_g);
         double sw = 0.0, sx = 0.0, sy = 0.0;
         double dsw = 0.0, dsx = 0.0, dsy = 0.0;
@@ -312,6 +337,32 @@ public:
         } else if (dsw > 1e-3) {
           cx = dsx / dsw;
           cy = dsy / dsw;
+        } else if (roi_patch.channels() >= 3) {
+          // Equal-luminance colored objects: refine centroid via Lab chroma deviation from ROI border.
+          cv::Mat roi_lab;
+          cv::cvtColor(roi_patch, roi_lab, cv::COLOR_BGR2Lab);
+          std::array<cv::Mat, 3> rch;
+          cv::split(roi_lab, rch.data());
+          const double bg_a = border_median_luma(rch[1]);
+          const double bg_b = border_median_luma(rch[2]);
+          double csw = 0.0, csx = 0.0, csy = 0.0;
+          for (int y = 0; y < roi_lab.rows; ++y) {
+            const uint8_t * ap = rch[1].ptr<uint8_t>(y);
+            const uint8_t * bp = rch[2].ptr<uint8_t>(y);
+            for (int x = 0; x < roi_lab.cols; ++x) {
+              const double cd = std::abs(static_cast<double>(ap[x]) - bg_a) +
+                std::abs(static_cast<double>(bp[x]) - bg_b);
+              if (cd > 14.0) {
+                csw += cd;
+                csx += cd * static_cast<double>(rx0 + x);
+                csy += cd * static_cast<double>(ry0 + y);
+              }
+            }
+          }
+          if (csw > 1e-3) {
+            cx = csx / csw;
+            cy = csy / csw;
+          }
         }
       }
       const cv::RotatedRect rrect = cv::minAreaRect(cnt);
@@ -559,6 +610,29 @@ public:
   }
 
 private:
+  // O(N + 256) exact median for 8-bit single-channel downscaled Lab planes.
+  static int fast_u8_median(const cv::Mat & plane)
+  {
+    std::array<int, 256> hist{};
+    const int rows = plane.rows;
+    const int cols = plane.cols;
+    for (int y = 0; y < rows; ++y) {
+      const uint8_t * p = plane.ptr<uint8_t>(y);
+      for (int x = 0; x < cols; ++x) {
+        ++hist[p[x]];
+      }
+    }
+    const int half = (rows * cols) / 2;
+    int acc = 0;
+    for (int v = 0; v < 256; ++v) {
+      acc += hist[static_cast<size_t>(v)];
+      if (acc > half) {
+        return v;
+      }
+    }
+    return 128;
+  }
+
   static double border_median_luma(const cv::Mat & gray)
   {
     std::vector<uchar> border;

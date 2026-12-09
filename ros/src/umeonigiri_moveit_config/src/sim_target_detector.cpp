@@ -37,6 +37,7 @@
 #include "umeonigiri_moveit_config/grasp_core.hpp"
 #include "umeonigiri_moveit_config/map_safety.hpp"
 #include "umeonigiri_moveit_config/parallax_object_detector.hpp"
+#include "umeonigiri_moveit_config/temporal_landmark_filter.hpp"
 #include "umeonigiri_moveit_config/visual_landmark_detector.hpp"
 
 namespace
@@ -98,10 +99,24 @@ public:
 
     // Class-agnostic 3D geometry & parallax gating parameters.
     parallax_enabled_ = this->declare_parameter<bool>("parallax_enabled", true);
+    parallax_hard_gate_ = this->declare_parameter<bool>("parallax_hard_gate", false);
     parallax_min_baseline_m_ = this->declare_parameter<double>("parallax_min_baseline_m", 0.025);
     parallax_diff_thresh_ = this->declare_parameter<double>("parallax_diff_thresh", 24.0);
     parallax_overlap_min_ = this->declare_parameter<double>("parallax_overlap_min", 0.08);
     max_grasp_width_m_ = this->declare_parameter<double>("max_grasp_width_m", 0.078);
+    strict_grasp_width_gate_ = this->declare_parameter<bool>("strict_grasp_width_gate", false);
+    coarse_max_object_width_m_ = this->declare_parameter<double>("coarse_max_object_width_m", 0.22);
+    min_box_width_ratio_ = std::clamp(
+        this->declare_parameter<double>("min_box_width_ratio", 0.015), 0.0, 0.2);
+    max_box_width_ratio_ = std::clamp(
+        this->declare_parameter<double>("max_box_width_ratio", 0.45), 0.1, 0.95);
+    temporal_confirm_frames_ = std::max(
+        1, static_cast<int>(this->declare_parameter<int>("temporal_confirm_frames", 2)));
+    {
+      umeonigiri_grasp::TemporalFilterConfig tcfg;
+      tcfg.confirm_frames = temporal_confirm_frames_;
+      temporal_filter_ = umeonigiri_grasp::TemporalLandmarkFilter(tcfg);
+    }
     map_wall_exclude_margin_m_ = this->declare_parameter<double>("map_wall_exclude_margin_m", 0.12);
     horizontal_fov_rad_ = this->declare_parameter<double>("horizontal_fov_rad", 1.4338);
     floor_z_in_arm_base_ = this->declare_parameter<double>("floor_z_in_arm_base", 0.0);
@@ -381,25 +396,10 @@ private:
   std::vector<umeonigiri_grasp::VisualLandmark> detect_structural_fast(
     const cv::Mat & bgr, double eff_min_area) const
   {
-    if (bgr.cols <= 640) {
-      return detector_.detect_structural_landmarks(
-          bgr, eff_min_area, max_area_ratio_, self_mask_bottom_ratio_);
-    }
-    const double inv_scale = 640.0 / static_cast<double>(bgr.cols);
-    const double scale = static_cast<double>(bgr.cols) / 640.0;
-    const int small_h = std::max(1, static_cast<int>(std::lround(bgr.rows * inv_scale)));
-    cv::Mat small;
-    cv::resize(bgr, small, cv::Size(640, small_h), 0.0, 0.0, cv::INTER_LINEAR);
-    auto lms = detector_.detect_structural_landmarks(
-        small, min_area_px_, max_area_ratio_, self_mask_bottom_ratio_);
-    for (auto & lm : lms) {
-      lm.cx *= scale;
-      lm.cy *= scale;
-      lm.width *= scale;
-      lm.height *= scale;
-      lm.area *= scale * scale;
-    }
-    return lms;
+    // Single-pass downscale inside VisualLandmarkDetector avoids double-resizing
+    // while preserving native-resolution ROI sub-pixel centroid refinement.
+    return detector_.detect_structural_landmarks(
+        bgr, eff_min_area, max_area_ratio_, self_mask_bottom_ratio_);
   }
 
   void on_image(const sensor_msgs::msg::Image & msg)
@@ -614,23 +614,42 @@ private:
         floor_model_.update(bgr, parallax_ev, self_mask_bottom_ratio_);
       }
 
-      // Filter candidates via parallax evidence, floor deviation, /map wall exclusion, and Lab graspability.
-      std::vector<umeonigiri_grasp::VisualLandmark> filtered;
-      filtered.reserve(landmarks.size());
-      landmark_thetas.reserve(landmarks.size());
+      // Filter candidates via coarse size guard, non-destructive parallax boost,
+      // /map wall exclusion, closest-to-robot prioritization, and temporal confirmation.
+      struct RankedCandidate
+      {
+        umeonigiri_grasp::VisualLandmark lm;
+        double priority_dist = 0.0;
+      };
+      std::vector<RankedCandidate> ranked;
+      ranked.reserve(landmarks.size());
 
       const auto [cam_arm, r_arm_opt] = has_joints ?
         umeonigiri_grasp::eye_in_hand_camera_pose(joints, arm_geom_, cam_mount_) :
         std::make_pair(umeonigiri_grasp::Vec3{}, umeonigiri_grasp::Mat3{});
       const double plane_z_arm = has_base_3d ? (-arm_mount_xyz_[2] +
         0.042) : (floor_z_in_arm_base_ + 0.042);
+      const double img_w_d = std::max(1.0, static_cast<double>(bgr.cols));
+      const double img_cx = (img_w_d - 1.0) * 0.5;
+      const double img_cy = (static_cast<double>(bgr.rows) - 1.0) * 0.5;
 
       for (auto & lm : landmarks) {
-        // 1. Homography parallax gate rejects flat floor patterns & shadows when camera is moving.
+        // 0. Coarse normalized-width guard drops point noise and huge floor/wall blobs
+        // without rejecting tall objects (e.g. upright bottles) enlarged by perspective.
+        const double max_dim_ratio = std::max(lm.width, lm.height) / img_w_d;
+        const double min_dim_ratio = std::min(lm.width, lm.height) / img_w_d;
+        if (!in_visual_align) {
+          if (max_dim_ratio < min_box_width_ratio_ || min_dim_ratio > max_box_width_ratio_) {
+            continue;
+          }
+        }
+
+        // 1. Homography parallax: boost 3D objects; only hard-reject when explicitly enabled
+        // so flat trash (paper scraps, bottle caps) is never dropped during driving.
         if (parallax_ev.active && !in_visual_align) {
           const double ov = umeonigiri_grasp::parallax_box_overlap_ratio(
               parallax_ev, lm.cx, lm.cy, lm.width, lm.height);
-          if (ov >= 0.0 && ov < parallax_overlap_min_) {
+          if (parallax_hard_gate_ && ov >= 0.0 && ov < parallax_overlap_min_) {
             continue;
           }
           if (ov >= parallax_overlap_min_) {
@@ -645,15 +664,17 @@ private:
           }
         }
 
-        double grasp_theta = 0.0;
+        double priority_dist = std::hypot(lm.cx - img_cx, lm.cy - img_cy);
         if (has_joints) {
-          // 2. /map wall exclusion rejects walls and fixed structures.
-          if (map_grid && map_pose.has_value() && !in_visual_align) {
-            auto arm_pt = umeonigiri_grasp::pixel_to_base_3d(
-                lm.cx, lm.cy, plane_z_arm, cam_arm, r_arm_opt, intr, 0.05, 2.5);
-            if (arm_pt.has_value()) {
-              const double bx = (*arm_pt)[0] + arm_mount_xyz_[0];
-              const double by = (*arm_pt)[1] + arm_mount_xyz_[1];
+          auto arm_pt = umeonigiri_grasp::pixel_to_base_3d(
+              lm.cx, lm.cy, plane_z_arm, cam_arm, r_arm_opt, intr, 0.05, 2.5);
+          if (arm_pt.has_value()) {
+            const double bx = (*arm_pt)[0] + arm_mount_xyz_[0];
+            const double by = (*arm_pt)[1] + arm_mount_xyz_[1];
+            // Prioritize the object closest to the robot base (current position).
+            priority_dist = std::hypot(bx, by);
+            // 2. /map wall exclusion rejects walls and fixed structures.
+            if (map_grid && map_pose.has_value() && !in_visual_align) {
               const double c = std::cos(map_pose->yaw);
               const double s = std::sin(map_pose->yaw);
               const double mx = map_pose->x + c * bx - s * by;
@@ -665,11 +686,43 @@ private:
               }
             }
           }
+        }
 
-          // 3. Class-agnostic Lab ROI segmentation + minAreaRect grasp width & yaw.
-          // Allow slight oblique projection slack during tilted scan; enforce strict jaw width overhead.
-          const double width_gate = in_visual_align ? max_grasp_width_m_ : (max_grasp_width_m_ *
-            1.45);
+        ranked.push_back(RankedCandidate{std::move(lm), priority_dist});
+      }
+
+      std::sort(
+          ranked.begin(), ranked.end(),
+        [](const RankedCandidate & a, const RankedCandidate & b) {
+          return a.priority_dist < b.priority_dist;
+          });
+
+      std::vector<umeonigiri_grasp::VisualLandmark> filtered;
+      filtered.reserve(ranked.size());
+      for (auto & item : ranked) {
+        filtered.push_back(std::move(item.lm));
+      }
+
+      // Temporal confirmation suppresses single-frame driving false positives while
+      // passing through low-latency smoothed centroids during VISUAL_ALIGN IBVS.
+      const bool require_confirm =
+        !in_visual_align && (state_copy.rfind("SEARCHING", 0) == 0);
+      landmarks = temporal_filter_.update(filtered, require_confirm);
+
+      // Compute detailed Lab grasp geometry only when needed (VISUAL_ALIGN, strict width gate,
+      // or top-1 priority target) to avoid O(N) full-res Lab segmentation per frame.
+      std::vector<umeonigiri_grasp::VisualLandmark> final_lms;
+      final_lms.reserve(landmarks.size());
+      landmark_thetas.reserve(landmarks.size());
+      const double width_gate = in_visual_align ?
+        max_grasp_width_m_ :
+        (strict_grasp_width_gate_ ? (max_grasp_width_m_ * 1.45) : coarse_max_object_width_m_);
+      for (size_t idx = 0; idx < landmarks.size(); ++idx) {
+        auto & lm = landmarks[idx];
+        double grasp_theta = 0.0;
+        const bool run_grasp_geom = has_joints &&
+          (in_visual_align || strict_grasp_width_gate_ || idx == 0);
+        if (run_grasp_geom) {
           const auto geom = umeonigiri_grasp::extract_class_agnostic_grasp_geometry(
               bgr, lm.cx, lm.cy, lm.width, lm.height,
               cam_arm, r_arm_opt, plane_z_arm, intr, width_gate);
@@ -680,11 +733,10 @@ private:
             grasp_theta = geom.grasp_yaw_rad;
           }
         }
-
-        filtered.push_back(std::move(lm));
+        final_lms.push_back(std::move(lm));
         landmark_thetas.push_back(grasp_theta);
       }
-      landmarks = std::move(filtered);
+      landmarks = std::move(final_lms);
 
       vision_msgs::msg::Detection2DArray out;
       out.header = msg.header;
@@ -760,6 +812,7 @@ private:
 
   umeonigiri_grasp::VisualLandmarkDetector detector_;
   umeonigiri_grasp::OnlineFloorModel floor_model_;
+  umeonigiri_grasp::TemporalLandmarkFilter temporal_filter_;
   umeonigiri_grasp::ArmGeometry arm_geom_;
   umeonigiri_grasp::EyeInHandMount cam_mount_;
   umeonigiri_grasp::Vec3 arm_mount_xyz_{0.0419, 0.0, 0.2481};
@@ -776,10 +829,16 @@ private:
   int compressed_hud_jpeg_quality_ = 75;
 
   bool parallax_enabled_ = true;
+  bool parallax_hard_gate_ = false;
   double parallax_min_baseline_m_ = 0.025;
   double parallax_diff_thresh_ = 24.0;
   double parallax_overlap_min_ = 0.08;
   double max_grasp_width_m_ = 0.078;
+  bool strict_grasp_width_gate_ = false;
+  double coarse_max_object_width_m_ = 0.22;
+  double min_box_width_ratio_ = 0.015;
+  double max_box_width_ratio_ = 0.45;
+  int temporal_confirm_frames_ = 2;
   double map_wall_exclude_margin_m_ = 0.12;
   double horizontal_fov_rad_ = 1.4338;
   double floor_z_in_arm_base_ = 0.0;
