@@ -57,7 +57,7 @@ public:
   {
     cb_group_ = this->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
 
-    rate_hz_ = this->declare_parameter<double>("control_rate_hz", 100.0);
+    rate_hz_ = this->declare_parameter<double>("control_rate_hz", 50.0);
     cmd_rate_hz_ = this->declare_parameter<double>("cmd_publish_rate_hz", 50.0);
     cmd_keepalive_sec_ = this->declare_parameter<double>("cmd_keepalive_sec", 0.5);
     graspable_models_ = this->declare_parameter<std::vector<std::string>>(
@@ -325,15 +325,32 @@ private:
       }
     }
 
-    // Throttle /joint_states to ~50 Hz while keeping internal Hermite playback at rate_hz_.
-    const int js_div = std::max(1, static_cast<int>(std::llround(rate_hz_ / 50.0)));
+    // Publish /joint_states at up to 25 Hz during arm motion, or 2 Hz keepalive when stationary.
+    const int js_div = std::max(1, static_cast<int>(std::llround(rate_hz_ / 25.0)));
     if ((++js_pub_tick_ % js_div) == 0) {
-      sensor_msgs::msg::JointState js;
-      js.header.stamp = this->get_clock()->now();
-      js.name.assign(kAllJoints.begin(), kAllJoints.end());
-      js.position.assign(positions.begin(), positions.end());
-      js.velocity.assign(velocities.begin(), velocities.end());
-      js_pub_->publish(js);
+      const auto now_wall = std::chrono::steady_clock::now();
+      bool changed = !js_pub_init_;
+      if (!changed) {
+        for (size_t i = 0; i < kAllJoints.size(); ++i) {
+          if (std::abs(positions[i] - last_pub_js_pos_[i]) > 1e-4) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      const double elapsed =
+        js_pub_init_ ? std::chrono::duration<double>(now_wall - last_js_pub_wall_).count() : 1.0;
+      if (changed || elapsed >= cmd_keepalive_sec_) {
+        sensor_msgs::msg::JointState js;
+        js.header.stamp = this->get_clock()->now();
+        js.name.assign(kAllJoints.begin(), kAllJoints.end());
+        js.position.assign(positions.begin(), positions.end());
+        js.velocity.assign(velocities.begin(), velocities.end());
+        js_pub_->publish(js);
+        last_pub_js_pos_ = positions;
+        last_js_pub_wall_ = now_wall;
+        js_pub_init_ = true;
+      }
     }
   }
 
@@ -794,6 +811,9 @@ private:
   std::array<double, kAllJoints.size()> last_pub_cmd_{};
   std::array<std::chrono::steady_clock::time_point, kAllJoints.size()> last_pub_wall_{};
   std::array<bool, kAllJoints.size()> cmd_pub_init_{};
+  std::array<double, kAllJoints.size()> last_pub_js_pos_{};
+  std::chrono::steady_clock::time_point last_js_pub_wall_{};
+  bool js_pub_init_ = false;
   std::vector<std::string> graspable_models_;
   double gripper_close_threshold_ = 0.015;
   double settle_timeout_sec_ = 1.5;

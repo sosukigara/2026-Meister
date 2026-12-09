@@ -3,8 +3,8 @@
   <world name="grasp_arena">
     <!-- Combined mobile navigation (SLAM + Nav2) and eye-in-hand arm grasping arena.
          Robot spawns at (0, 0, 0.1) with virtual_arm_base_link at (0.26, 0.0, 0.05). -->
-    <physics name="4ms" type="ignored">
-      <max_step_size>0.004</max_step_size>
+    <physics name="8ms" type="ignored">
+      <max_step_size>0.008</max_step_size>
       <real_time_factor>1.0</real_time_factor>
     </physics>
 

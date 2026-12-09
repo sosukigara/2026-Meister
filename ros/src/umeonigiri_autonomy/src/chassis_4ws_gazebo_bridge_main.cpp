@@ -37,7 +37,8 @@ constexpr std::array<WheelSpec, 6> kWheels = {{
     {"wheel_rl", "steer_rl", "steer_rl_joint", -0.3037,  0.1713},
     {"wheel_rr", "steer_rr", "steer_rr_joint", -0.3037, -0.1713},
 }};
-constexpr double kJointStateMinPeriodSec = 0.02;  // 50 Hz cap on /joint_states forwarding
+constexpr double kJointStateMinPeriodSec = 0.04;  // 25 Hz cap on /joint_states forwarding
+constexpr double kJointStateKeepaliveSec = 0.50;  // 2 Hz keepalive when chassis joints are static
 constexpr double kCmdKeepaliveSec = 0.50;         // 2 Hz keepalive when commands are unchanged
 
 constexpr double kCmdTimeoutSec = 0.5;
@@ -171,11 +172,23 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
       const double elapsed =
           has_js_pub_ ? std::chrono::duration<double>(wall_now - last_js_pub_wall_).count() : 1.0;
       if (elapsed >= kJointStateMinPeriodSec) {
-        auto out = msg;
-        out.header.stamp = now();
-        js_pub_->publish(out);
-        last_js_pub_wall_ = wall_now;
-        has_js_pub_ = true;
+        bool changed = !has_js_pub_ || msg.position.size() != last_js_positions_.size();
+        if (!changed) {
+          for (size_t k = 0; k < msg.position.size(); ++k) {
+            if (std::abs(msg.position[k] - last_js_positions_[k]) > 1e-4) {
+              changed = true;
+              break;
+            }
+          }
+        }
+        if (changed || elapsed >= kJointStateKeepaliveSec) {
+          auto out = msg;
+          out.header.stamp = now();
+          js_pub_->publish(out);
+          last_js_positions_ = msg.position;
+          last_js_pub_wall_ = wall_now;
+          has_js_pub_ = true;
+        }
       }
     }
   }
@@ -333,6 +346,7 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
   std::chrono::steady_clock::time_point last_cmd_pub_wall_{};
   bool has_js_pub_{false};
   std::chrono::steady_clock::time_point last_js_pub_wall_{};
+  std::vector<double> last_js_positions_;
   bool has_imu_{false};
   double imu_wz_{0.0};
   double wz_int_{0.0};

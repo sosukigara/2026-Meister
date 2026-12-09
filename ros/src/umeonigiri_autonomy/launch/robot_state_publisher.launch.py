@@ -17,7 +17,7 @@ def generate_launch_description():
     use_gazebo = LaunchConfiguration('use_gazebo', default='true')
     attach_to_chassis = LaunchConfiguration('attach_to_chassis', default='true')
     # Empty string uses Xacro defaults.
-    arm_camera_rate = LaunchConfiguration('arm_camera_rate', default='15')
+    arm_camera_rate = LaunchConfiguration('arm_camera_rate', default='10')
     arm_camera_width = LaunchConfiguration('arm_camera_width', default='640')
     arm_camera_height = LaunchConfiguration('arm_camera_height', default='360')
     base_camera_rate = LaunchConfiguration('base_camera_rate', default='')
@@ -53,7 +53,7 @@ def generate_launch_description():
                               description='Gazebo プラグインを有効にするか'),
         DeclareLaunchArgument('attach_to_chassis', default_value='true',
                               description='virtual_arm を base_link に接続するか'),
-        DeclareLaunchArgument('arm_camera_rate', default_value='15',
+        DeclareLaunchArgument('arm_camera_rate', default_value='10',
                               description='手先カメラの gz update_rate'),
         DeclareLaunchArgument('arm_camera_width', default_value='640',
                               description='手先カメラの幅'),
