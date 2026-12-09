@@ -3,19 +3,56 @@
 # Usage: ./build [pkg...|all] [extra colcon args]
 # - ./build (default) or ./build all: all 7 Meister packages.
 # - ./build <pkg>: that package (fast direct ninja path when already configured).
-# - BUILD_TYPE=Debug|Release (default: Release).
+# - BUILD_TYPE=Release|Debug (default: Release).
+# - BUILD_TESTING=OFF|ON (default: OFF for fast builds; set BUILD_TESTING=ON before colcon test).
 # - Set MEISTER_FAST_BUILD=0 to disable Ninja/ccache/mold/direct-ninja fast paths.
 # No `set -u`: ROS setup.bash reads unset vars (AMENT_TRACE_SETUP_FILES).
 set -eo pipefail
 
+# Zero-fork path resolution for the common `./build` and `/abs/path/build` cases.
 if [[ "$0" == /* && ! -L "$0" ]]; then
-  _SELF="$0"
+  WORKSPACE_ROOT="${0%/*}"
+elif [[ "$0" == "./build" && ! -L "$0" ]]; then
+  WORKSPACE_ROOT="$PWD"
 else
   _SELF="$(readlink -f "$0")"
+  WORKSPACE_ROOT="${_SELF%/*}"
 fi
-WORKSPACE_ROOT="${_SELF%/*}"
 WS="$WORKSPACE_ROOT/ros"
 SRC_ROOT="$WS/src"
+
+BUILD_TYPE="${BUILD_TYPE:-Release}"
+case "${BUILD_TESTING:-OFF}" in
+  1|ON|on|true|TRUE|yes|YES) BUILD_TESTING="ON" ;;
+  *) BUILD_TESTING="OFF" ;;
+esac
+FAST_BUILD="${MEISTER_FAST_BUILD:-1}"
+
+ROS_SETUP="/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash"
+if [[ ! -f "$ROS_SETUP" ]]; then
+  ROS_SETUP=""
+  for _dir in /opt/ros/*/; do
+    if [[ -f "${_dir}setup.bash" ]]; then
+      ROS_SETUP="${_dir}setup.bash"
+      break
+    fi
+  done
+  if [[ -z "$ROS_SETUP" ]]; then
+    echo "ERROR: ROS 2 setup.bash not found under /opt/ros/" >&2
+    exit 1
+  fi
+fi
+
+NINJA_BIN=""
+if [[ "$FAST_BUILD" != "0" ]]; then
+  if [[ -x "$HOME/.local/bin/ninja" ]]; then
+    NINJA_BIN="$HOME/.local/bin/ninja"
+  elif [[ -x /usr/bin/ninja ]]; then
+    NINJA_BIN="/usr/bin/ninja"
+  else
+    NINJA_BIN="$(command -v ninja 2>/dev/null || true)"
+  fi
+fi
 
 DEFAULT_PKGS=(
   umeonigiri_description
@@ -39,41 +76,9 @@ else
   IS_ALL=0
 fi
 
-# Default to Release: -O0 slows image pre/post-processing several-fold on RK3588. Override with BUILD_TYPE=Debug.
-BUILD_TYPE="${BUILD_TYPE:-Release}"
-FAST_BUILD="${MEISTER_FAST_BUILD:-1}"
-
-ROS_SETUP=""
-if [[ -f "/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash" ]]; then
-  ROS_SETUP="/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash"
-else
-  for _dir in /opt/ros/*/; do
-    if [[ -f "${_dir}setup.bash" ]]; then
-      ROS_SETUP="${_dir}setup.bash"
-      break
-    fi
-  done
-fi
-if [[ -z "$ROS_SETUP" ]]; then
-  echo "ERROR: ROS 2 setup.bash not found under /opt/ros/" >&2
-  exit 1
-fi
-
 _ensure_local_bin() {
   [[ -d "$HOME/.local/bin" && ":$PATH:" != *":$HOME/.local/bin:"* ]] && export PATH="$HOME/.local/bin:$PATH" || true
 }
-_ensure_local_bin
-
-NINJA_BIN=""
-if [[ "$FAST_BUILD" != "0" ]]; then
-  if [[ -x "$HOME/.local/bin/ninja" ]]; then
-    NINJA_BIN="$HOME/.local/bin/ninja"
-  elif [[ -x /usr/bin/ninja ]]; then
-    NINJA_BIN="/usr/bin/ninja"
-  else
-    NINJA_BIN="$(command -v ninja 2>/dev/null || true)"
-  fi
-fi
 
 _source_cached_env() {
   local cache_file="$1"; shift
@@ -92,7 +97,6 @@ _source_cached_env() {
   fi
   local env_out
   env_out="$([[ -d "${cache_file%/*}" ]] && mktemp "${cache_file}.XXXXXX" || mktemp)"
-  # Generate env diff in a clean subshell so pre-sourced ROS vars never pollute the cache.
   if env -i PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" HOME="$HOME" \
     bash -c '
       set -eo pipefail
@@ -149,18 +153,18 @@ _ensure_fast_build_bin() {
   fi
 }
 
-# Ultra-fast native C++ incremental build runner (~2-5 ms no-op for all 7 pkgs,
-# direct topological parallel ninja for dirty pkgs, exit 42 -> colcon fallback).
+# Ultra-fast native C++ incremental build runner (~2 ms no-op, 0 ms for config/webui/launch edits,
+# ~50-150 ms single-file C++ rebuild via direct ninja without cmake_install.cmake).
 if [[ "$FAST_BUILD" != "0" && $# -eq 0 && -n "$NINJA_BIN" && -d "$WS/install" ]]; then
   if _ensure_fast_build_bin; then
     _fb_rc=0
-    "$_FAST_BUILD_BIN" "$SRC_ROOT" "$WS" "$NINJA_BIN" "$WORKSPACE_ROOT" "$BUILD_TYPE" "$ROS_SETUP" "${PKGS[@]}" || _fb_rc=$?
+    "$_FAST_BUILD_BIN" "$SRC_ROOT" "$WS" "$NINJA_BIN" "$WORKSPACE_ROOT" "$BUILD_TYPE" "$BUILD_TESTING" "$ROS_SETUP" "${PKGS[@]}" || _fb_rc=$?
     if (( _fb_rc == 43 )); then
       _source_cached_env "$WS/install/.meister_launch_env_cache.sh" \
         "$ROS_SETUP" "$WS/install/setup.bash" "$WS/install/local_setup.bash"
       if [[ "${AMENT_PREFIX_PATH:-}" == *"$WS/install"* ]]; then
         _fb_rc=0
-        "$_FAST_BUILD_BIN" "$SRC_ROOT" "$WS" "$NINJA_BIN" "$WORKSPACE_ROOT" "$BUILD_TYPE" "$ROS_SETUP" "${PKGS[@]}" || _fb_rc=$?
+        "$_FAST_BUILD_BIN" "$SRC_ROOT" "$WS" "$NINJA_BIN" "$WORKSPACE_ROOT" "$BUILD_TYPE" "$BUILD_TESTING" "$ROS_SETUP" "${PKGS[@]}" || _fb_rc=$?
       else
         _fb_rc=42
       fi
@@ -173,10 +177,29 @@ if [[ "$FAST_BUILD" != "0" && $# -eq 0 && -n "$NINJA_BIN" && -d "$WS/install" ]]
   fi
 fi
 
+_ensure_local_bin
+
+# Cross-worktree ccache hit rate maximization (depend mode skips double preprocessing).
+export CCACHE_NOHASHDIR="${CCACHE_NOHASHDIR:-1}"
+export CCACHE_BASEDIR="${CCACHE_BASEDIR:-$WORKSPACE_ROOT}"
+export CCACHE_DEPEND="${CCACHE_DEPEND:-1}"
+export CCACHE_SLOPPINESS="${CCACHE_SLOPPINESS:-include_file_ctime,include_file_mtime,time_macros,file_stat_matches,pch_defines}"
+export CCACHE_COMPILERCHECK="${CCACHE_COMPILERCHECK:-content}"
+
 # CMake can pick a local Python without catkin_pkg, which breaks ament packages.
-FAST_CMAKE_ARGS=(-DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DPython3_EXECUTABLE=/usr/bin/python3)
+FAST_CMAKE_ARGS=(
+  --no-warn-unused-cli
+  -DCMAKE_BUILD_TYPE="$BUILD_TYPE"
+  -DBUILD_TESTING="$BUILD_TESTING"
+  -DPython3_EXECUTABLE=/usr/bin/python3
+)
 WANT_GENERATOR=""
 if [[ "$FAST_BUILD" != "0" ]]; then
+  FAST_CMAKE_ARGS+=(
+    -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG"
+    -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG"
+    -DCMAKE_SKIP_INSTALL_ALL_DEPENDENCY=ON
+  )
   if [[ -n "$NINJA_BIN" ]]; then
     FAST_CMAKE_ARGS+=(-G Ninja)
     WANT_GENERATOR="Ninja"
@@ -238,7 +261,6 @@ else
 fi
 
 WORKERS=$(nproc)
-(( WORKERS > 8 )) && WORKERS=8
 
 COLCON_EXTRA=()
 _has_cmake_args=0
@@ -247,15 +269,18 @@ for _a in "$@"; do
 done
 (( ! _has_cmake_args )) && COLCON_EXTRA+=(--cmake-args "${FAST_CMAKE_ARGS[@]}")
 
-echo "=== ビルド開始 (workers=$WORKERS, type=$BUILD_TYPE, gen=${WANT_GENERATOR:-default}) ==="
+echo "=== ビルド開始 (workers=$WORKERS, type=$BUILD_TYPE, tests=$BUILD_TESTING, gen=${WANT_GENERATOR:-default}) ==="
 cd "$WS"
 _colcon_rc=0
 colcon build --symlink-install --parallel-workers "$WORKERS" \
     --packages-select "${PKGS[@]}" "$@" "${COLCON_EXTRA[@]}" || _colcon_rc=$?
 
 if (( _colcon_rc == 0 )) && [[ "$FAST_BUILD" != "0" && -n "$NINJA_BIN" ]]; then
+  # Pre-warm launch env cache right after colcon build so the first dirty incremental ninja skips env refresh.
+  _source_cached_env "$WS/install/.meister_launch_env_cache.sh" \
+    "$ROS_SETUP" "$WS/install/setup.bash" "$WS/install/local_setup.bash" >/dev/null 2>&1 || true
   if _ensure_fast_build_bin; then
-    "$_FAST_BUILD_BIN" --stamp-only "$SRC_ROOT" "$WS" "$NINJA_BIN" "$WORKSPACE_ROOT" "$BUILD_TYPE" "$ROS_SETUP" "${PKGS[@]}" 2>/dev/null || true
+    "$_FAST_BUILD_BIN" --stamp-only "$SRC_ROOT" "$WS" "$NINJA_BIN" "$WORKSPACE_ROOT" "$BUILD_TYPE" "$BUILD_TESTING" "$ROS_SETUP" "${PKGS[@]}" 2>/dev/null || true
   fi
 fi
 (( _colcon_rc == 0 )) && echo "=== ビルド完了 ==="
