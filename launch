@@ -348,11 +348,15 @@ else
         "serial_port:=$MEISTAR_SERIAL_PORT"
         "lidar_port:=$MEISTAR_LIDAR_PORT"
         "imu_port:=$MEISTER_IMU_PORT"
-        "vision_model:=$VISION_MODEL"
         "vision_threads:=$VISION_THREADS"
         "vision_backend:=$VISION_BACKEND"
         "${EXTRA_LAUNCH_ARGS[@]}"
     )
+    # 空値 "name:=" を渡すと ros2 launch は malformed launch argument で即終了する。
+    # vision_model の空文字は「モデル自動解決」の意味なので、値がある時だけ渡す。
+    if [[ -n "$VISION_MODEL" ]]; then
+        LAUNCH_ARGS+=("vision_model:=$VISION_MODEL")
+    fi
     PLAN_KEY="real_${VISION_BACKEND}_${VISION_THREADS}"
 fi
 
@@ -463,6 +467,14 @@ else
     ALL_PIDS+=("$LAUNCH_PID")
 fi
 
+# kill -0 は未 reap のゾンビにも成功するため、即死した子を「生きている」と誤認する。
+# stat が Z でないことを確認して、起動直後の失敗を取りこぼさない。
+_launch_alive() {
+    local stat
+    stat=$(ps -o stat= -p "$LAUNCH_PID" 2>/dev/null | tr -d ' ' || true)
+    [[ -n "$stat" && "$stat" != Z* ]]
+}
+
 # Launch RViz in parallel with Gazebo/Nav2 bringup so window init overlaps node startup.
 if [[ "${MEISTER_RVIZ:-1}" = "0" ]]; then
     echo "=== RViz は MEISTER_RVIZ=0 のため起動しません (Web UI で地図と姿勢は見えます) ==="
@@ -479,7 +491,7 @@ if (( SIM )); then
     READY=0
     WEBUI_SEEN=0
     for i in $(seq 1 600); do
-      if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
+      if ! _launch_alive; then
         echo "ERROR: launch exited unexpectedly" >&2
         wait "$LAUNCH_PID" || exit $?
         exit 1
@@ -507,7 +519,7 @@ if (( SIM )); then
 else
     echo "=== 実機センサ (LD-D500 /scan) の準備ができるまで待機中… (最大30秒) ==="
     for i in $(seq 1 30); do
-      if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
+      if ! _launch_alive; then
         echo "ERROR: launch exited unexpectedly" >&2
         wait "$LAUNCH_PID" || exit $?
         exit 1
@@ -540,4 +552,9 @@ fi
 echo "終了するには Ctrl+C を押してください。"
 echo "------------------------------------------"
 
-wait "$LAUNCH_PID"
+wait "$LAUNCH_PID" || {
+    _rc=$?
+    echo "" >&2
+    echo "ERROR: ROS スタックが終了しました (exit $_rc)。上のログを確認してください。" >&2
+    exit "$_rc"
+}
