@@ -1,0 +1,588 @@
+#!/usr/bin/env python3
+"""Offline compiler for Meister 2026 ROS 2 launch trees.
+
+Walks mapping_nav.launch.py / real_robot.launch.py once without spawning
+processes, evaluates all substitutions/conditions/OpaqueFunctions/xacro, and emits:
+  1. A V2 length-prefixed manifest consumed directly by meister_component_container.
+  2. A shell snippet launching all standalone processes (Gazebo, bridges, SLAM,
+     WebUI, RViz, drivers, timers, per-process env & taskset prefixes).
+
+Exits non-zero on unsupported launch actions so ./launch falls back cleanly.
+"""
+
+import json
+import os
+import re
+import shlex
+import sys
+from collections import OrderedDict
+
+import yaml
+import launch.frontend.parse_substitution as _lps
+import launch.frontend.parser as _lfp
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
+from ament_index_python.resources import get_resource
+from launch.actions import (
+    DeclareLaunchArgument,
+    ExecuteProcess,
+    GroupAction,
+    IncludeLaunchDescription,
+    LogInfo,
+    OpaqueFunction,
+    PopEnvironment,
+    PopLaunchConfigurations,
+    PushEnvironment,
+    PushLaunchConfigurations,
+    ResetEnvironment,
+    ResetLaunchConfigurations,
+    SetEnvironmentVariable,
+    SetLaunchConfiguration,
+    TimerAction,
+    UnsetLaunchConfiguration,
+)
+from launch.launch_context import LaunchContext
+from launch.launch_description import LaunchDescription
+from launch.launch_description_sources import AnyLaunchDescriptionSource
+from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
+from launch_ros.actions import ComposableNodeContainer, LoadComposableNodes, Node
+from launch_ros.utilities import evaluate_parameters, make_namespace_absolute
+
+_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_PASSTHROUGH_ACTIONS = (
+    LaunchDescription,
+    DeclareLaunchArgument,
+    IncludeLaunchDescription,
+    GroupAction,
+    OpaqueFunction,
+    SetLaunchConfiguration,
+    UnsetLaunchConfiguration,
+    PushLaunchConfigurations,
+    PopLaunchConfigurations,
+    ResetLaunchConfigurations,
+    PushEnvironment,
+    PopEnvironment,
+    ResetEnvironment,
+)
+
+# --- Launch-frontend speedups (behaviour preserving) -------------------------
+_orig_parse_substitution = _lps.parse_substitution
+_parse_tree_cache = {}
+
+
+def _fast_parse_substitution(value):
+    if not value or ("$" not in value and "\\" not in value):
+        return [_lps.TextSubstitution(text=value)]
+    if _lps._parser is None:
+        _orig_parse_substitution(value)
+    tree = _parse_tree_cache.get(value)
+    if tree is None:
+        tree = _parse_tree_cache[value] = _lps._parser.parse(value)
+    return _lps.ExtractSubstitution().transform(tree)
+
+
+_lps.parse_substitution = _lfp.parse_substitution = _fast_parse_substitution
+
+
+def _fast_launch_arguments(self, conditional_inclusion=False):
+    out, seen = [], set()
+
+    def walk(entities, conditional):
+        for entity in entities:
+            if isinstance(entity, DeclareLaunchArgument):
+                if entity.name in seen:
+                    continue
+                seen.add(entity.name)
+                entity._conditionally_included = conditional or (entity.condition is not None)
+                out.append((entity, None))
+            elif not isinstance(entity, IncludeLaunchDescription):
+                walk(entity.describe_sub_entities(), False)
+                for _, sub in entity.describe_conditional_sub_entities():
+                    walk(sub, True)
+
+    walk(self.entities, conditional_inclusion)
+    return out
+
+
+LaunchDescription.get_launch_arguments_with_include_launch_description_actions = (
+    _fast_launch_arguments
+)
+
+
+def _eval_sub(context, value):
+    if value is None:
+        return ""
+    if isinstance(value, (str, int, float)):
+        return str(value)
+    return perform_substitutions(context, normalize_to_list_of_substitutions(value))
+
+
+def _flatten_params(mapping, prefix=""):
+    for k, v in mapping.items():
+        full_key = f"{prefix}.{k}" if prefix else str(k)
+        if isinstance(v, dict):
+            yield from _flatten_params(v, full_key)
+        else:
+            yield full_key, v
+
+
+_YAML_CACHE = {}
+_LIB_CACHE = {}
+
+# Heavy Nav2 composable nodes scheduled first (LPT) to minimize parallel tail latency.
+_HEAVY_PLUGINS = {
+    "nav2_controller::ControllerServer": 0,
+    "nav2_planner::PlannerServer": 1,
+    "nav2_bt_navigator::BtNavigator": 2,
+    "nav2_amcl::AmclNode": 3,
+    "nav2_velocity_smoother::VelocitySmoother": 4,
+    "nav2_map_server::MapServer": 5,
+    "nav2_map_server::MapSaver": 6,
+    "nav2_lifecycle_manager::LifecycleManager": 7,
+}
+
+
+def _resolve_plugin_library(pkg, plugin):
+    plugins = _LIB_CACHE.get(pkg)
+    if plugins is None:
+        plugins = {}
+        try:
+            content, base_path = get_resource("rclcpp_components", pkg)
+            for line in content.splitlines():
+                if ";" not in line:
+                    continue
+                entry, rel = line.split(";", 1)
+                rel = rel.strip()
+                plugins[entry.strip()] = rel if rel.startswith("/") else os.path.join(base_path, rel)
+        except Exception:
+            pass
+        _LIB_CACHE[pkg] = plugins
+    return plugins.get(plugin, "")
+
+
+def _is_supported_param_value(v):
+    if isinstance(v, (bool, int, float, str)):
+        return True
+    if isinstance(v, (list, tuple)):
+        return all(isinstance(x, (bool, int, float, str)) for x in v)
+    return False
+
+
+def _try_inline_yaml_params(path, ns, name, out_params):
+    if not os.path.isfile(path):
+        return False
+    doc = _YAML_CACHE.get(path)
+    if doc is None:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                doc = yaml.safe_load(f)
+        except Exception:
+            doc = False
+        _YAML_CACHE[path] = doc
+    if not isinstance(doc, dict):
+        return False
+
+    ns_clean = (ns or "").rstrip("/")
+    fqn = f"{ns_clean}/{name}" if name else ns_clean
+    fqn_no_lead = fqn.lstrip("/")
+
+    matched = []
+    for idx, (sec_key, sec_val) in enumerate(doc.items()):
+        if not isinstance(sec_val, dict) or "ros__parameters" not in sec_val:
+            continue
+        rp = sec_val["ros__parameters"]
+        if rp is None:
+            continue
+        if not isinstance(rp, dict):
+            return False
+
+        key = str(sec_key)
+        prio = None
+        if key == "/**":
+            prio = 0
+        elif ns_clean and (key == f"{ns_clean}/**" or key == f"{ns_clean}/*"):
+            prio = 1
+        elif key == fqn or key == fqn_no_lead or (not ns_clean and name and key == name):
+            prio = 2
+        elif "*" in key:
+            return False
+
+        if prio is not None:
+            matched.append((prio, idx, rp))
+
+    matched.sort(key=lambda t: (t[0], t[1]))
+    staged = []
+    for _, _, rp in matched:
+        for k, v in _flatten_params(rp):
+            if not _is_supported_param_value(v):
+                return False
+            staged.append((k, list(v) if isinstance(v, tuple) else v))
+
+    for k, v in staged:
+        out_params[k] = v
+    return True
+
+
+def _extract_additional_env(context, action):
+    raw_env = getattr(action, "additional_env", None)
+    if not raw_env:
+        return OrderedDict()
+    out = OrderedDict()
+    if isinstance(raw_env, dict):
+        items = raw_env.items()
+    else:
+        items = raw_env
+    for k_sub, v_sub in items:
+        k = _eval_sub(context, k_sub)
+        v = _eval_sub(context, v_sub)
+        if k and _ENV_NAME_RE.match(k):
+            out[k] = v
+    return out
+
+
+def _extract_prefix(context, action):
+    desc = getattr(action, "_ExecuteLocal__process_description", None)
+    if desc is None:
+        return []
+    raw_prefix = getattr(desc, "prefix", None)
+    if not raw_prefix:
+        return []
+    val = _eval_sub(context, raw_prefix).strip()
+    return shlex.split(val) if val else []
+
+
+def _extract_composable_node(context, desc):
+    pkg = _eval_sub(context, desc.package)
+    plugin = _eval_sub(context, desc.node_plugin)
+    name = _eval_sub(context, desc.node_name) if desc.node_name is not None else ""
+    ns = _eval_sub(context, desc.node_namespace) if desc.node_namespace is not None else ""
+    if ns:
+        ns = make_namespace_absolute(ns)
+
+    param_files, params = [], OrderedDict()
+    if desc.parameters:
+        for entry in evaluate_parameters(context, desc.parameters):
+            if isinstance(entry, dict):
+                for k, v in _flatten_params(entry):
+                    params[k] = list(v) if isinstance(v, tuple) else v
+            elif str(entry):
+                pfile = str(entry)
+                if not _try_inline_yaml_params(pfile, ns, name, params):
+                    param_files.append(pfile)
+
+    remappings = [
+        (_eval_sub(context, src), _eval_sub(context, dst))
+        for src, dst in (desc.remappings or ())
+    ]
+    use_intra = bool(
+        desc.extra_arguments
+        and any(
+            isinstance(e, dict) and e.get("use_intra_process_comms")
+            for e in evaluate_parameters(context, desc.extra_arguments)
+        )
+    )
+    return {
+        "package": pkg,
+        "plugin": plugin,
+        "library": _resolve_plugin_library(pkg, plugin),
+        "name": name,
+        "namespace": ns,
+        "use_intra_process": use_intra,
+        "param_files": param_files,
+        "remappings": remappings,
+        "params": params,
+    }
+
+
+def _resolve_ros2_run_cmd(cmd):
+    if len(cmd) >= 4 and cmd[0] == "ros2" and cmd[1] == "run":
+        pkg, exe = cmd[2], cmd[3]
+        try:
+            cand = os.path.join(get_package_prefix(pkg), "lib", pkg, exe)
+            if os.path.isfile(cand) and os.access(cand, os.X_OK):
+                return [cand] + cmd[4:]
+        except Exception:
+            pass
+    return cmd
+
+
+def _extract_node_spec(context, node_action, delay_s):
+    pkg = _eval_sub(context, getattr(node_action, "node_package", getattr(node_action, "_Node__package", None)))
+    exe = _eval_sub(context, getattr(node_action, "node_executable", getattr(node_action, "_Node__node_executable", None)))
+    binary = os.path.join(get_package_prefix(pkg), "lib", pkg, exe)
+    if not (os.path.isfile(binary) and os.access(binary, os.X_OK)):
+        raise RuntimeError(f"executable not found: {binary}")
+
+    cmd = _extract_prefix(context, node_action) + [binary] + [
+        _eval_sub(context, a) for a in (getattr(node_action, "_Node__arguments", None) or ())
+    ]
+    ros_args = []
+    for attr, flag in (("_Node__node_name", "__node"), ("_Node__node_namespace", "__ns")):
+        raw = getattr(node_action, attr, None)
+        val = _eval_sub(context, raw) if raw else ""
+        if val:
+            ros_args += ["-r", f"{flag}:={val}"]
+
+    raw_params = getattr(node_action, "_Node__parameters", None)
+    if raw_params:
+        for entry in evaluate_parameters(context, raw_params):
+            if isinstance(entry, dict):
+                for k, v in _flatten_params(entry):
+                    if isinstance(v, (bool, str, list, tuple)):
+                        val = json.dumps(list(v) if isinstance(v, tuple) else v)
+                    else:
+                        val = str(v)
+                    ros_args += ["-p", f"{k}:={val}"]
+            elif str(entry):
+                ros_args += ["--params-file", str(entry)]
+
+    for src, dst in (getattr(node_action, "_Node__remappings", None) or ()):
+        ros_args += ["-r", f"{_eval_sub(context, src)}:={_eval_sub(context, dst)}"]
+    if ros_args:
+        cmd += ["--ros-args"] + ros_args
+
+    return {
+        "cmd": cmd,
+        "shell": False,
+        "env": _extract_additional_env(context, node_action),
+        "delay": delay_s,
+    }
+
+
+def _extract_exec_spec(context, exec_action, delay_s):
+    parts = [_eval_sub(context, p) for p in exec_action.cmd]
+    shell = bool(getattr(exec_action, "shell", False))
+    prefix = _extract_prefix(context, exec_action)
+    if not shell:
+        parts = prefix + _resolve_ros2_run_cmd(parts)
+    else:
+        if prefix:
+            parts = [" ".join(shlex.quote(x) for x in prefix)] + parts
+    return {
+        "cmd": parts,
+        "shell": shell,
+        "env": _extract_additional_env(context, exec_action),
+        "delay": delay_s,
+    }
+
+
+def _write_len_str(out, s):
+    b = s.encode("utf-8")
+    out.write(f"{len(b)} ".encode("ascii") + b + b"\n")
+
+
+def _write_param(out, k, v):
+    if isinstance(v, bool):
+        out.write(b"PBOOL\n")
+        _write_len_str(out, k)
+        out.write(b"1\n" if v else b"0\n")
+    elif isinstance(v, int):
+        out.write(b"PINT\n")
+        _write_len_str(out, k)
+        out.write(f"{v}\n".encode("ascii"))
+    elif isinstance(v, float):
+        out.write(b"PDOUBLE\n")
+        _write_len_str(out, k)
+        out.write(f"{v!r}\n".encode("ascii"))
+    elif isinstance(v, list):
+        if not v:
+            out.write(b"PSTR_ARR\n")
+            _write_len_str(out, k)
+            out.write(b"0\n")
+        elif all(isinstance(x, bool) for x in v):
+            out.write(b"PBOOL_ARR\n")
+            _write_len_str(out, k)
+            out.write(f"{len(v)}\n".encode("ascii"))
+            out.writelines(b"1\n" if x else b"0\n" for x in v)
+        elif all(isinstance(x, int) and not isinstance(x, bool) for x in v):
+            out.write(b"PINT_ARR\n")
+            _write_len_str(out, k)
+            out.write(f"{len(v)}\n".encode("ascii"))
+            out.writelines(f"{x}\n".encode("ascii") for x in v)
+        elif all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v):
+            out.write(b"PDOUBLE_ARR\n")
+            _write_len_str(out, k)
+            out.write(f"{len(v)}\n".encode("ascii"))
+            out.writelines(f"{float(x)!r}\n".encode("ascii") for x in v)
+        else:
+            out.write(b"PSTR_ARR\n")
+            _write_len_str(out, k)
+            out.write(f"{len(v)}\n".encode("ascii"))
+            for x in v:
+                _write_len_str(out, str(x))
+    else:
+        out.write(b"PSTR\n")
+        _write_len_str(out, k)
+        _write_len_str(out, v if isinstance(v, str) else str(v))
+
+
+def _atomic_write(path, mode, write_fn):
+    tmp = f"{path}.{os.getpid()}.tmp"
+    kwargs = {} if "b" in mode else {"encoding": "utf-8"}
+    try:
+        with open(tmp, mode, **kwargs) as out:
+            write_fn(out)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _write_manifest(path, composable_nodes):
+    ordered = sorted(
+        enumerate(composable_nodes),
+        key=lambda item: (_HEAVY_PLUGINS.get(item[1]["plugin"], 100), item[0]),
+    )
+
+    def _emit(out):
+        out.write(b"MEISTER_MANIFEST_V2\n")
+        for _, n in ordered:
+            out.write(b"NODE\n")
+            for field in ("package", "plugin", "library", "name", "namespace"):
+                _write_len_str(out, n[field])
+            out.write(b"1\n" if n["use_intra_process"] else b"0\n")
+            for pf in n["param_files"]:
+                out.write(b"PFILE\n")
+                _write_len_str(out, pf)
+            for src, dst in n["remappings"]:
+                out.write(b"REMAP\n")
+                _write_len_str(out, src)
+                _write_len_str(out, dst)
+            for k, v in n["params"].items():
+                _write_param(out, k, v)
+        out.write(b"END\n")
+
+    _atomic_write(path, "wb", _emit)
+
+
+def _format_proc_cmd(spec):
+    env_prefix = " ".join(f"{k}={shlex.quote(v)}" for k, v in spec["env"].items())
+    if spec["shell"]:
+        body = " ".join(spec["cmd"])
+        if env_prefix:
+            return f"env {env_prefix} sh -c {shlex.quote(body)}"
+        return f"sh -c {shlex.quote(body)}"
+    cmd_str = " ".join(shlex.quote(c) for c in spec["cmd"])
+    return f"{env_prefix} {cmd_str}" if env_prefix else cmd_str
+
+
+def _write_procs_script(path, env_vars, processes, container_delay, container_prefix):
+    lines = ["# Auto-generated by compile_launch_plan.py; sourced by ./launch"]
+    for k, v in env_vars.items():
+        if not _ENV_NAME_RE.match(k):
+            raise RuntimeError(f"invalid environment variable name: {k!r}")
+        lines.append(f"export {k}={shlex.quote(v)}")
+    lines.append(f"CONTAINER_DELAY={shlex.quote(str(container_delay))}")
+    lines.append(
+        "CONTAINER_PREFIX=(" + " ".join(shlex.quote(x) for x in container_prefix) + ")"
+    )
+    lines.append("EXTRA_PIDS=()")
+    for spec in processes:
+        cmd_line = _format_proc_cmd(spec)
+        delay = spec["delay"]
+        if delay > 0.0:
+            lines.append(f"( sleep {delay:g}; exec {cmd_line} ) &")
+        else:
+            lines.append(f"{cmd_line} &")
+        lines.append("EXTRA_PIDS+=($!)")
+    payload = "\n".join(lines) + "\n"
+    _atomic_write(path, "w", lambda out: out.write(payload))
+
+
+def main():
+    if len(sys.argv) < 5:
+        print(
+            "Usage: compile_launch_plan.py <pkg> <launch_file> <manifest_out> <procs_out> [k:=v ...]",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
+    package_name, file_name, manifest_out, procs_out = sys.argv[1:5]
+    extra = sys.argv[5:]
+    parsed = OrderedDict()
+    for arg in extra:
+        if ":=" not in arg:
+            raise SystemExit(f"invalid launch argument (expected k:=v): {arg!r}")
+        k, v = arg.split(":=", maxsplit=1)
+        parsed[k] = v
+
+    context = LaunchContext(argv=extra)
+    root_ld = LaunchDescription([
+        IncludeLaunchDescription(
+            AnyLaunchDescriptionSource(
+                os.path.join(get_package_share_directory(package_name), "launch", file_name)
+            ),
+            launch_arguments=parsed.items(),
+        )
+    ])
+
+    composable_nodes, processes, env_vars = [], [], OrderedDict()
+    container_delay = 0.0
+    container_prefix = []
+
+    def walk(entity, delay_s=0.0):
+        nonlocal container_delay, container_prefix
+        if entity is None:
+            return
+        cond = getattr(entity, "condition", None)
+        if cond is not None and not cond.evaluate(context):
+            return
+
+        if isinstance(entity, LogInfo):
+            return
+
+        if isinstance(entity, TimerAction):
+            period_val = float(_eval_sub(context, entity.period))
+            for sub in (entity.actions or ()):
+                walk(sub, delay_s + period_val)
+            return
+
+        if isinstance(entity, (ComposableNodeContainer, LoadComposableNodes)):
+            if isinstance(entity, ComposableNodeContainer):
+                container_delay = max(container_delay, delay_s)
+                pfx = _extract_prefix(context, entity)
+                if pfx:
+                    container_prefix = pfx
+            cls_name = type(entity).__name__
+            descs = getattr(
+                entity,
+                "composable_node_descriptions",
+                getattr(entity, f"_{cls_name}__composable_node_descriptions", ()),
+            )
+            for d in descs:
+                d_cond = d.condition()
+                if d_cond is None or d_cond.evaluate(context):
+                    composable_nodes.append(_extract_composable_node(context, d))
+            return
+
+        if isinstance(entity, Node):
+            processes.append(_extract_node_spec(context, entity, delay_s))
+            return
+
+        if isinstance(entity, ExecuteProcess):
+            processes.append(_extract_exec_spec(context, entity, delay_s))
+            return
+
+        if isinstance(entity, SetEnvironmentVariable):
+            env_vars[_eval_sub(context, entity.name)] = _eval_sub(context, entity.value)
+            entity.visit(context)
+            return
+
+        if not isinstance(entity, _PASSTHROUGH_ACTIONS):
+            raise RuntimeError(f"unsupported launch action: {type(entity).__name__}")
+
+        for sub in (entity.visit(context) or ()):
+            walk(sub, delay_s)
+
+    walk(root_ld, 0.0)
+    if not composable_nodes:
+        raise RuntimeError("no composable nodes discovered in launch tree")
+
+    _write_manifest(manifest_out, composable_nodes)
+    _write_procs_script(procs_out, env_vars, processes, container_delay, container_prefix)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,6 +1,8 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Usage: ./launch [--sim|--gazebo [grasp_arena|warehouse|maze|empty|stairs]]
 # Default (no args): real-hardware wiring mode (requires LD-D500 + ESP32). Run ./build first.
+# Set MEISTER_FAST_LAUNCH=0 to force legacy Python LaunchService; MEISTER_LAUNCH_PROFILE=1 prints timings.
+# No `set -u`: ROS setup.bash reads unset vars (AMENT_TRACE_SETUP_FILES).
 set -eo pipefail
 
 usage() {
@@ -27,8 +29,8 @@ case "${1:-}" in
         ;;
 esac
 
-if [ "$SIM" -eq 1 ]; then
-    if [ "$#" -gt 1 ]; then
+if (( SIM )); then
+    if (( $# > 1 )); then
         usage >&2
         exit 1
     fi
@@ -42,33 +44,85 @@ if [ "$SIM" -eq 1 ]; then
     esac
 fi
 
-SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-WORKSPACE_ROOT=$(cd "$SCRIPT_DIR" && pwd)
-
+if [[ "$0" == /* && ! -L "$0" ]]; then
+    _SELF="$0"
+else
+    _SELF="$(readlink -f "$0")"
+fi
+WORKSPACE_ROOT="${_SELF%/*}"
+WS="$WORKSPACE_ROOT/ros"
 cd "$WORKSPACE_ROOT"
 
-if [ ! -f "ros/install/setup.bash" ]; then
+if [[ ! -f "$WS/install/setup.bash" ]]; then
     echo "ERROR: ros/install/setup.bash が見つかりません。先に ./build を実行してください。" >&2
     exit 1
 fi
 
 ROS_SETUP=""
-if [ -f "/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash" ]; then
-  ROS_SETUP="/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash"
+if [[ -f "/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash" ]]; then
+    ROS_SETUP="/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash"
 else
-  for _dir in /opt/ros/*/; do
-    if [ -f "${_dir}setup.bash" ]; then
-      ROS_SETUP="${_dir}setup.bash"
-      break
+    for _dir in /opt/ros/*/; do
+        if [[ -f "${_dir}setup.bash" ]]; then
+            ROS_SETUP="${_dir}setup.bash"
+            break
+        fi
+    done
+fi
+if [[ -z "$ROS_SETUP" ]]; then
+    echo "ERROR: ROS 2 setup.bash not found under /opt/ros/" >&2
+    exit 1
+fi
+
+# Cached ROS + workspace environment (~1 ms vs ~600 ms full setup.bash).
+ENV_CACHE="$WS/install/.meister_launch_env_cache.sh"
+_ros_setups=("$ROS_SETUP" "$WS/install/setup.bash" "$WS/install/local_setup.bash")
+_env_cache_fresh() {
+    [[ -f "$ENV_CACHE" ]] || return 1
+    local f
+    for f in "${_ros_setups[@]}"; do
+        [[ -e "$f" && "$f" -nt "$ENV_CACHE" ]] && return 1
+    done
+    return 0
+}
+if _env_cache_fresh; then
+    # shellcheck disable=SC1090
+    source "$ENV_CACHE"
+else
+    _env_out="$(mktemp "${ENV_CACHE}.XXXXXX")"
+    if env -i PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" HOME="$HOME" \
+      bash -c '
+        set -eo pipefail
+        out="$1"; shift
+        before="$(mktemp)"
+        trap "rm -f \"\$before\"" EXIT
+        env -0 > "$before"
+        for f in "$@"; do [[ -f "$f" ]] && source "$f"; done
+        declare -A old=()
+        while IFS= read -r -d "" kv; do old["${kv%%=*}"]="${kv#*=}"; done < "$before"
+        while IFS= read -r -d "" kv; do
+          k="${kv%%=*}"; v="${kv#*=}"
+          [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+          case "$k" in SHLVL|PWD|OLDPWD|_) continue;; esac
+          if [[ "${old[$k]+set}" != set || "${old[$k]}" != "$v" ]]; then
+            printf "export %s=%q\n" "$k" "$v" >> "$out"
+          fi
+        done < <(env -0)
+      ' _ "$_env_out" "$ROS_SETUP" "$WS/install/setup.bash" && \
+      [[ -s "$_env_out" ]] && grep -Fq "$WS/install" "$_env_out"; then
+        mv "$_env_out" "$ENV_CACHE" || rm -f "$_env_out"
+        # shellcheck disable=SC1090
+        [[ -f "$ENV_CACHE" ]] && source "$ENV_CACHE"
+    else
+        rm -f "$_env_out" "$ENV_CACHE"
     fi
-  done
+    unset _env_out
 fi
-if [ -z "$ROS_SETUP" ]; then
-  echo "ERROR: ROS 2 setup.bash not found under /opt/ros/" >&2
-  exit 1
+if [[ "${AMENT_PREFIX_PATH:-}" != *"$WS/install"* ]]; then
+    # shellcheck disable=SC1090,SC1091
+    source "$ROS_SETUP"
+    source "$WS/install/setup.bash"
 fi
-source "$ROS_SETUP"
-source ros/install/setup.bash
 
 # Force TCP localhost; UDP multicast discovery fails when VPN (tun0) is active.
 export GZ_IP=127.0.0.1
@@ -79,26 +133,135 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 # Fixed default domain to isolate from other ROS stacks; override via ROS_DOMAIN_ID.
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
 
-# Clear leftover ROS/gz/Web UI processes before launching to avoid port/topic conflicts.
-echo "=== 既存の ROS プロセスを終了します ==="
-"$WORKSPACE_ROOT/kill.sh" || true
-
-cleanup() {
-    local rc=$?
-    trap - SIGINT SIGTERM EXIT
-    echo ""
-    echo "システムを終了しています..."
-    # ここは set -e の下で走る。何も見つからない pkill が 1 を返した時点で trap ごと
-    # 打ち切られ、Gazebo/Nav2/Web UI が孤児として残って次の起動とポートを奪い合う。
-    # 個別の pkill を並べず、ドメイン単位で掃除する kill.sh に一本化する。
-    pkill -P $$ || true
-    "$WORKSPACE_ROOT/kill.sh" || true
-    echo "完了。"
-    exit "$rc"
+# FastDDS fast-discovery profile (10 ms initial announcements vs default ~100 ms+).
+FASTDDS_PROFILE="$WS/install/.meister_fastdds_profile.xml"
+_ensure_fastdds_profile() {
+    [[ -n "${FASTRTPS_DEFAULT_PROFILES_FILE:-}" || -n "${FASTDDS_DEFAULT_PROFILES_FILE:-}" ]] && return 0
+    if [[ ! -s "$FASTDDS_PROFILE" && -d "$WS/install" ]]; then
+        local tmp
+        tmp="$(mktemp "${FASTDDS_PROFILE}.XXXXXX")"
+        cat > "$tmp" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <participant profile_name="meister_fast_participant" is_default_profile="true">
+    <rtps>
+      <builtin>
+        <discovery_config>
+          <initialAnnouncements>
+            <count>5</count>
+            <period><sec>0</sec><nanosec>10000000</nanosec></period>
+          </initialAnnouncements>
+          <leaseAnnouncement><sec>0</sec><nanosec>500000000</nanosec></leaseAnnouncement>
+        </discovery_config>
+      </builtin>
+    </rtps>
+  </participant>
+</profiles>
+XML
+        mv "$tmp" "$FASTDDS_PROFILE" 2>/dev/null || rm -f "$tmp"
+    fi
+    if [[ -s "$FASTDDS_PROFILE" ]]; then
+        export FASTRTPS_DEFAULT_PROFILES_FILE="$FASTDDS_PROFILE"
+        export FASTDDS_DEFAULT_PROFILES_FILE="$FASTDDS_PROFILE"
+    fi
 }
-trap cleanup EXIT
-trap 'exit 130' SIGINT
-trap 'exit 143' SIGTERM
+_ensure_fastdds_profile
+
+# Clear leftover ROS/gz/Web UI processes in this domain (~1.5 ms native vs ~50-200 ms bash).
+_FAST_CLEANER="$WS/install/.meister_fast_build"
+echo "=== 既存の ROS プロセスを終了します ==="
+if [[ -x "$_FAST_CLEANER" ]]; then
+    "$_FAST_CLEANER" --clean-stale "$ROS_DOMAIN_ID" || true
+else
+    "$WORKSPACE_ROOT/kill.sh" || true
+fi
+
+# Fallback Python LaunchService driver when MEISTER_FAST_LAUNCH=0 or fast launch fails.
+_launch_driver() {
+    python3 - "$@" <<'PY'
+import os, sys
+from collections import OrderedDict
+import launch
+import launch.frontend.parse_substitution as _lps
+import launch.frontend.parser as _lfp
+from ament_index_python.packages import get_package_share_directory
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.launch_description import LaunchDescription
+from launch.launch_description_sources import AnyLaunchDescriptionSource
+
+_orig = _lps.parse_substitution
+_cache = {}
+def _fast_parse(val):
+    if not val or ("$" not in val and "\\" not in val):
+        return [_lps.TextSubstitution(text=val)]
+    if _lps._parser is None:
+        _orig(val)
+    tree = _cache.get(val)
+    if tree is None:
+        tree = _cache[val] = _lps._parser.parse(val)
+    return _lps.ExtractSubstitution().transform(tree)
+_lps.parse_substitution = _lfp.parse_substitution = _fast_parse
+
+def _fast_args(self, conditional_inclusion=False):
+    out, seen = [], set()
+    def walk(entities, cond):
+        for e in entities:
+            if isinstance(e, DeclareLaunchArgument):
+                if e.name in seen:
+                    continue
+                seen.add(e.name)
+                e._conditionally_included = cond or (e.condition is not None)
+                out.append((e, None))
+            elif not isinstance(e, IncludeLaunchDescription):
+                walk(e.describe_sub_entities(), False)
+                for _, sub in e.describe_conditional_sub_entities():
+                    walk(sub, True)
+    walk(self.entities, conditional_inclusion)
+    return out
+LaunchDescription.get_launch_arguments_with_include_launch_description_actions = _fast_args
+
+pkg, fname, extra = sys.argv[1], sys.argv[2], sys.argv[3:]
+parsed = OrderedDict(a.split(":=", maxsplit=1) for a in extra)
+svc = launch.LaunchService(argv=extra)
+svc.include_launch_description(LaunchDescription([
+    IncludeLaunchDescription(
+        AnyLaunchDescriptionSource(os.path.join(get_package_share_directory(pkg), "launch", fname)),
+        launch_arguments=parsed.items(),
+    )
+]))
+sys.exit(svc.run())
+PY
+}
+
+FAST_CONTAINER="$WS/install/.meister_component_container"
+FAST_CONTAINER_SRC="$WORKSPACE_ROOT/scripts/meister_fast_container.cpp"
+PLAN_COMPILER="$WORKSPACE_ROOT/scripts/compile_launch_plan.py"
+ROS_PREFIX="${ROS_SETUP%/setup.bash}"
+
+_ensure_fast_container() {
+    [[ -f "$FAST_CONTAINER_SRC" && -d "$WS/install" ]] || return 1
+    if [[ -x "$FAST_CONTAINER" && "$FAST_CONTAINER" -nt "$FAST_CONTAINER_SRC" ]] && \
+       [[ ! -e "$ROS_SETUP" || "$FAST_CONTAINER" -nt "$ROS_SETUP" ]]; then
+        return 0
+    fi
+    command -v g++ >/dev/null 2>&1 || return 1
+    local inc_flags=(-I"$ROS_PREFIX/include") d
+    for d in "$ROS_PREFIX"/include/*; do [[ -d "$d" ]] && inc_flags+=(-I"$d"); done
+    local cxx=(g++) ld_flags=() tmp
+    command -v ccache >/dev/null 2>&1 && cxx=(ccache g++)
+    command -v mold >/dev/null 2>&1 && ld_flags=(-fuse-ld=mold)
+    tmp="$(mktemp "${FAST_CONTAINER}.XXXXXX")"
+    if "${cxx[@]}" -O3 -march=native -pipe -std=c++17 "$FAST_CONTAINER_SRC" "${inc_flags[@]}" "${ld_flags[@]}" \
+      -L"$ROS_PREFIX/lib" -Wl,-rpath,"$ROS_PREFIX/lib" \
+      -lrclcpp -lament_index_cpp -lclass_loader -lconsole_bridge -lrcutils -lpthread \
+      -o "$tmp"; then
+        chmod 0755 "$tmp"
+        mv "$tmp" "$FAST_CONTAINER"
+    else
+        rm -f "$tmp"
+        return 1
+    fi
+}
 
 # Web UI が上がらなかった時の案内。シミュレーション/実機の両方から呼ぶ。
 warn_webui_missing() {
@@ -112,7 +275,14 @@ export MEISTAR_SERIAL_PORT="${MEISTAR_SERIAL_PORT:-/dev/ttyUSB0}"
 export MEISTAR_LIDAR_PORT="${MEISTAR_LIDAR_PORT:-/dev/ttyUSB1}"
 export MEISTER_IMU_PORT="${MEISTER_IMU_PORT:-/dev/ttyACM0}"
 
-if [ "$SIM" -eq 1 ]; then
+LAUNCH_FILE=""
+LAUNCH_ARGS=()
+EXTRA_LAUNCH_ARGS=()
+if [[ -n "${MEISTER_LAUNCH_ARGS:-}" ]]; then
+    read -r -a EXTRA_LAUNCH_ARGS <<< "$MEISTER_LAUNCH_ARGS"
+fi
+
+if (( SIM )); then
     echo "=== Gazebo + SLAM + Nav2 + アーム自動把持 + Web UI を起動します ==="
     echo "=== Mode: simulation (Gazebo full stack) / World: $WORLD ==="
     export MEISTAR_USE_SIM_TIME=true
@@ -125,7 +295,7 @@ if [ "$SIM" -eq 1 ]; then
         *) DEFAULT_GL="hardware" ;;
     esac
     GL_MODE="${MEISTER_GL:-$DEFAULT_GL}"
-    if [ "$GL_MODE" = "software" ]; then
+    if [[ "$GL_MODE" = "software" ]]; then
         unset __EGL_VENDOR_LIBRARY_FILENAMES
         export LIBGL_ALWAYS_SOFTWARE=1
         export GALLIUM_DRIVER=llvmpipe
@@ -133,23 +303,24 @@ if [ "$SIM" -eq 1 ]; then
     else
         unset LIBGL_ALWAYS_SOFTWARE
         unset GALLIUM_DRIVER
-        if [ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]; then
+        if [[ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]]; then
             export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
         fi
         echo "=== GL: hardware ($ARCH ネイティブGPU。ソフトウェア描画は MEISTER_GL=software) ==="
     fi
     SIM_PROFILE="${MEISTER_SIM_PROFILE:-lite}"
     WITH_ARM="${MEISTER_WITH_ARM:-true}"
+    GUI_BOOL="true"; [[ "${MEISTER_GUI:-1}" = "0" ]] && GUI_BOOL="false"
     echo "=== センサ: $SIM_PROFILE / アーム統合: $WITH_ARM ==="
-    EXTRA_LAUNCH_ARGS=()
-    if [ -n "${MEISTER_LAUNCH_ARGS:-}" ]; then
-        read -r -a EXTRA_LAUNCH_ARGS <<< "$MEISTER_LAUNCH_ARGS"
-    fi
-    ros2 launch umeonigiri_autonomy mapping_nav.launch.py "world:=$WORLD" \
-        "gui:=$([ "${MEISTER_GUI:-1}" = "0" ] && echo false || echo true)" \
-        "sensor_profile:=$SIM_PROFILE" \
-        "with_arm:=$WITH_ARM" \
-        "${EXTRA_LAUNCH_ARGS[@]}" &
+    LAUNCH_FILE="mapping_nav.launch.py"
+    LAUNCH_ARGS=(
+        "world:=$WORLD"
+        "gui:=$GUI_BOOL"
+        "sensor_profile:=$SIM_PROFILE"
+        "with_arm:=$WITH_ARM"
+        "${EXTRA_LAUNCH_ARGS[@]}"
+    )
+    PLAN_KEY="sim_${WORLD}_gui${GUI_BOOL}_${SIM_PROFILE}_arm${WITH_ARM}"
 else
     echo "=== 実機配線モード (SLAM + Nav2 + センサ/ドライバ + Web UI) を起動します ==="
     echo "=== Mode: real robot wiring (LD-D500: $MEISTAR_LIDAR_PORT / ESP32: $MEISTAR_SERIAL_PORT / IMU: $MEISTER_IMU_PORT) ==="
@@ -158,80 +329,186 @@ else
     VISION_MODEL=""
     VISION_THREADS="4"
     VISION_BACKEND="onnx"
-    VISION_RKNN="$WORKSPACE_ROOT/ros/install/umeonigiri_vision/share/umeonigiri_vision/models/yolov8n-zoo.rknn"
+    VISION_RKNN="$WS/install/umeonigiri_vision/share/umeonigiri_vision/models/yolov8n-zoo.rknn"
     # Prefer RKNN NPU model (see tools/rknn/README.md); fall back to ONNX CPU.
-    if [ -f "$VISION_RKNN" ]; then
+    if [[ -f "$VISION_RKNN" ]]; then
         VISION_BACKEND="npu"
         echo "=== Vision: NPU (RKNN yolov8n, 601/80 クラス) ==="
     fi
-    if [ "$VISION_BACKEND" = "onnx" ] && \
-       [ -f "$WORKSPACE_ROOT/ros/install/umeonigiri_vision/share/umeonigiri_vision/models/yolov8n-320.onnx" ]; then
-        VISION_MODEL="$WORKSPACE_ROOT/ros/install/umeonigiri_vision/share/umeonigiri_vision/models/yolov8n-320.onnx"
+    if [[ "$VISION_BACKEND" = "onnx" ]] && \
+       [[ -f "$WS/install/umeonigiri_vision/share/umeonigiri_vision/models/yolov8n-320.onnx" ]]; then
+        VISION_MODEL="$WS/install/umeonigiri_vision/share/umeonigiri_vision/models/yolov8n-320.onnx"
         VISION_THREADS="2"
         echo "=== Vision: yolov8n-320 + 2 threads (10Hz eco) ==="
-    elif [ "$VISION_BACKEND" = "onnx" ]; then
+    elif [[ "$VISION_BACKEND" = "onnx" ]]; then
         echo "=== Vision: yolov8n-640 既定 (320 が無いため。5Hz 級) ==="
     fi
-    EXTRA_LAUNCH_ARGS=()
-    if [ -n "${MEISTER_LAUNCH_ARGS:-}" ]; then
-        read -r -a EXTRA_LAUNCH_ARGS <<< "$MEISTER_LAUNCH_ARGS"
-    fi
-    ros2 launch umeonigiri_autonomy real_robot.launch.py \
-        "serial_port:=$MEISTAR_SERIAL_PORT" "lidar_port:=$MEISTAR_LIDAR_PORT" \
-        "imu_port:=$MEISTER_IMU_PORT" \
-        "vision_model:=$VISION_MODEL" "vision_threads:=$VISION_THREADS" \
-        "vision_backend:=$VISION_BACKEND" \
-        "${EXTRA_LAUNCH_ARGS[@]}" &
+    LAUNCH_FILE="real_robot.launch.py"
+    LAUNCH_ARGS=(
+        "serial_port:=$MEISTAR_SERIAL_PORT"
+        "lidar_port:=$MEISTAR_LIDAR_PORT"
+        "imu_port:=$MEISTER_IMU_PORT"
+        "vision_model:=$VISION_MODEL"
+        "vision_threads:=$VISION_THREADS"
+        "vision_backend:=$VISION_BACKEND"
+        "${EXTRA_LAUNCH_ARGS[@]}"
+    )
+    PLAN_KEY="real_${VISION_BACKEND}_${VISION_THREADS}"
 fi
-LAUNCH_PID=$!
+
+# Include non-default extra args / ports in PLAN_KEY without colliding caches.
+if (( ${#EXTRA_LAUNCH_ARGS[@]} > 0 )) || (( ! SIM )); then
+    _sig="$(printf '%s\n' "${LAUNCH_ARGS[@]}" | cksum)"
+    PLAN_KEY="${PLAN_KEY}_${_sig%% *}"
+    unset _sig
+fi
+
+MANIFEST_CACHE="$WS/install/.meister_launch_plan_${PLAN_KEY}.manifest"
+PROCS_CACHE="$WS/install/.meister_launch_procs_${PLAN_KEY}.sh"
+
+_plan_cache_fresh() {
+    [[ -s "$MANIFEST_CACHE" && -s "$PROCS_CACHE" ]] || return 1
+    local f
+    for f in \
+      "$_SELF" "$0" "$PLAN_COMPILER" \
+      "$WS/install/setup.bash" "$WS/install/local_setup.bash" \
+      "$WS/install/umeonigiri_autonomy/share/umeonigiri_autonomy/launch"/*.py \
+      "$WS/install/umeonigiri_autonomy/share/umeonigiri_autonomy/config"/*.yaml \
+      "$WS/install/umeonigiri_autonomy/share/umeonigiri_autonomy/config"/*.xml \
+      "$WS/install/umeonigiri_autonomy/share/umeonigiri_autonomy/worlds"/*.sdf \
+      "$WS/install/umeonigiri_description/share/umeonigiri_description/urdf"/* \
+      "$WS/install/umeonigiri_webnav/share/umeonigiri_webnav/launch"/*.py \
+      "$WS/install/umeonigiri_vision/share/umeonigiri_vision/launch"/*.py \
+      "$WS/install/umeonigiri_moveit_config/share/umeonigiri_moveit_config/config"/*.yaml; do
+        [[ -e "$f" && ( "$f" -nt "$MANIFEST_CACHE" || "$f" -nt "$PROCS_CACHE" ) ]] && return 1
+    done
+    # Verify any generated /tmp world SDF referenced by the cached procs script still exists.
+    if (( SIM )); then
+        local _sdf
+        while IFS= read -r _sdf; do
+            [[ -n "$_sdf" && ! -f "$_sdf" ]] && return 1
+        done < <(grep -oE '/tmp/meister_[^[:space:]'\''"]+\.sdf' "$PROCS_CACHE" 2>/dev/null || true)
+    fi
+    return 0
+}
+
+_ensure_launch_plan() {
+    _plan_cache_fresh && return 0
+    [[ -f "$PLAN_COMPILER" ]] || return 1
+    python3 "$PLAN_COMPILER" umeonigiri_autonomy "$LAUNCH_FILE" \
+        "$MANIFEST_CACHE" "$PROCS_CACHE" "${LAUNCH_ARGS[@]}"
+}
+
+USE_FAST_LAUNCH=0
+if [[ "${MEISTER_FAST_LAUNCH:-1}" != "0" ]]; then
+    if _ensure_fast_container && _ensure_launch_plan; then
+        USE_FAST_LAUNCH=1
+    else
+        echo "WARNING: fast launch unavailable; falling back to Python LaunchService." >&2
+    fi
+fi
+
+set -m
+ALL_PIDS=()
+_CLEANED=0
+cleanup() {
+    local rc=$?
+    (( _CLEANED )) && exit "$rc"
+    _CLEANED=1
+    trap - SIGINT SIGTERM EXIT
+    echo ""
+    echo "システムを終了しています..."
+    local pid _i _alive
+    for pid in "${ALL_PIDS[@]}"; do kill -INT -- -"$pid" 2>/dev/null || true; done
+    for (( _i = 0; _i < 50; ++_i )); do
+        _alive=0
+        for pid in "${ALL_PIDS[@]}"; do
+            if kill -0 -- -"$pid" 2>/dev/null; then _alive=1; break; fi
+        done
+        (( _alive )) || break
+        sleep 0.01
+    done
+    for pid in "${ALL_PIDS[@]}"; do kill -KILL -- -"$pid" 2>/dev/null || true; done
+    if [[ -x "$_FAST_CLEANER" ]]; then
+        "$_FAST_CLEANER" --clean-stale "$ROS_DOMAIN_ID" --quiet || true
+    else
+        "$WORKSPACE_ROOT/kill.sh" >/dev/null 2>&1 || true
+    fi
+    echo "完了。"
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' SIGINT
+trap 'exit 143' SIGTERM
 
 START_MS=$(date +%s%3N)
 
+if (( USE_FAST_LAUNCH )); then
+    CONTAINER_DELAY="0"
+    CONTAINER_PREFIX=()
+    EXTRA_PIDS=()
+    # shellcheck disable=SC1090
+    source "$PROCS_CACHE"
+    ALL_PIDS+=("${EXTRA_PIDS[@]}")
+    if [[ "$CONTAINER_DELAY" != "0" && "$CONTAINER_DELAY" != "0.0" && -n "$CONTAINER_DELAY" ]]; then
+        ( sleep "$CONTAINER_DELAY"; exec "${CONTAINER_PREFIX[@]}" "$FAST_CONTAINER" --manifest "$MANIFEST_CACHE" ) &
+    else
+        "${CONTAINER_PREFIX[@]}" "$FAST_CONTAINER" --manifest "$MANIFEST_CACHE" &
+    fi
+    LAUNCH_PID=$!
+    ALL_PIDS+=("$LAUNCH_PID")
+else
+    _launch_driver umeonigiri_autonomy "$LAUNCH_FILE" "${LAUNCH_ARGS[@]}" &
+    LAUNCH_PID=$!
+    ALL_PIDS+=("$LAUNCH_PID")
+fi
+
 # Launch RViz in parallel with Gazebo/Nav2 bringup so window init overlaps node startup.
-if [ "${MEISTER_RVIZ:-1}" = "0" ]; then
+if [[ "${MEISTER_RVIZ:-1}" = "0" ]]; then
     echo "=== RViz は MEISTER_RVIZ=0 のため起動しません (Web UI で地図と姿勢は見えます) ==="
 else
     echo "=== RViz を並列起動します ==="
-    "$WORKSPACE_ROOT/ros/src/umeonigiri_autonomy/scripts/rviz.sh" &
+    rviz2 -d "$WORKSPACE_ROOT/ros/src/umeonigiri_autonomy/config/nav2_rviz.rviz" \
+        --ros-args -p "use_sim_time:=${MEISTAR_USE_SIM_TIME:-true}" &
+    ALL_PIDS+=($!)
 fi
 
-if [ "$SIM" -eq 1 ]; then
+if (( SIM )); then
     echo "=== Gazebo + SLAM + Nav2 の準備ができるまで待機中… ==="
     # Poll C++ webnav /api/status (5ms/req, no Python ros2 CLI or daemon startup overhead).
     READY=0
     WEBUI_SEEN=0
     for i in $(seq 1 600); do
       if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
-        echo "ERROR: ros2 launch exited unexpectedly" >&2
+        echo "ERROR: launch exited unexpectedly" >&2
         wait "$LAUNCH_PID" || exit $?
         exit 1
       fi
       STATUS_JSON=$(curl -sf --max-time 0.5 http://127.0.0.1:8088/api/status 2>/dev/null || true)
-      if [ -n "$STATUS_JSON" ]; then
+      if [[ -n "$STATUS_JSON" ]]; then
         WEBUI_SEEN=1
       fi
-      if echo "$STATUS_JSON" | grep -q '"nav2_ready":true'; then
+      if [[ "$STATUS_JSON" == *'"nav2_ready":true'* ]]; then
         ELAPSED_MS=$(( $(date +%s%3N) - START_MS ))
         echo "   全システム準備完了 ($((ELAPSED_MS / 1000)).$(((ELAPSED_MS % 1000) / 100)) 秒)"
         READY=1
         break
       fi
-      if [ $((i % 50)) -eq 0 ]; then
+      if (( i % 50 == 0 )); then
         echo "   待機中… $((i / 10))秒経過"
       fi
       sleep 0.1
     done
-    if [ "$READY" -eq 0 ] && [ "$WEBUI_SEEN" -eq 0 ]; then
-      # Nav2 の話ではなく Web UI 自体が上がっていない。原因を切り分けて出す。
+    if (( READY == 0 && WEBUI_SEEN == 0 )); then
       warn_webui_missing
-    elif [ "$READY" -eq 0 ]; then
+    elif (( READY == 0 )); then
       echo "   警告: 60秒以内に Nav2 が準備完了になりませんでした。ログを確認してください。"
     fi
 else
     echo "=== 実機センサ (LD-D500 /scan) の準備ができるまで待機中… (最大30秒) ==="
     for i in $(seq 1 30); do
       if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
-        echo "ERROR: ros2 launch exited unexpectedly" >&2
+        echo "ERROR: launch exited unexpectedly" >&2
         wait "$LAUNCH_PID" || exit $?
         exit 1
       fi
@@ -239,15 +516,11 @@ else
         echo "   /scan 検出 ($i 秒)"
         break
       fi
-      if [ "$i" -eq 30 ]; then
+      if (( i == 30 )); then
         echo "   警告: /scan が見つかりません。LD-D500 ($MEISTAR_LIDAR_PORT) の接続・権限(dialout)を確認してください。"
       fi
       sleep 1
     done
-fi
-
-# 実機モードは Web UI の待機をしないので、ここで一度だけ生存確認する。
-if [ "$SIM" -ne 1 ]; then
     if ! curl -sf --max-time 1 http://127.0.0.1:8088/api/status >/dev/null 2>&1; then
         warn_webui_missing
     fi
@@ -259,7 +532,7 @@ echo "- 手動操作: 別ターミナルで teleop を実行。"
 echo "- 自動移動: RVizで '2D Nav Goal' を指定。"
 echo "- Web UI: http://localhost:8088 で地図上に複数地点を指定して移動できます。"
 echo "- 画像認識: /detection_imageをRVizで確認"
-if [ "$SIM" -eq 1 ]; then
+if (( SIM )); then
     echo "- ロボット目線カメラ: Gazebo映像を使用 (PCカメラはuse_pc_camera:=trueで切替可)"
 else
     echo "- ロボット目線カメラ: PCカメラを使用 (/dev/video0)"

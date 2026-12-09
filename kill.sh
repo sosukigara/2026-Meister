@@ -1,9 +1,27 @@
 #!/usr/bin/env bash
 # Only touch processes in TARGET_DOMAIN so other ROS stacks (e.g. robocon) are unaffected.
+# Usage: ./kill.sh [custom_pattern]
 set -u
 
 TARGET_DOMAIN="${ROS_DOMAIN_ID:-5}"
 export ROS_DOMAIN_ID="$TARGET_DOMAIN"
+CUSTOM_PAT="${1:-}"
+
+# Fast native single-pass /proc cleaner (~1-2 ms vs ~50-200 ms bash+pgrep+grep) when available.
+if [[ "$0" == /* && ! -L "$0" ]]; then
+  _SELF="$0"
+else
+  _SELF="$(readlink -f "$0")"
+fi
+_ROOT="${_SELF%/*}"
+_FAST_CLEANER="$_ROOT/ros/install/.meister_fast_build"
+if [[ -x "$_FAST_CLEANER" ]]; then
+  if [[ -n "$CUSTOM_PAT" ]]; then
+    exec "$_FAST_CLEANER" --clean-stale "$TARGET_DOMAIN" "$CUSTOM_PAT"
+  else
+    exec "$_FAST_CLEANER" --clean-stale "$TARGET_DOMAIN"
+  fi
+fi
 
 # Collect self + ancestor PIDs so kill.sh never targets its own caller shell (e.g. launch).
 SKIP_PIDS=" $$ "
@@ -16,7 +34,8 @@ while [ "$_cur" -gt 1 ] 2>/dev/null; do
 done
 
 # Combined regex avoids 70+ sequential pgrep forks per invocation.
-PATTERN='ros-args|ros2 launch|ros2 run|ros2 bag record|ros2 daemon|ros2-daemon|gz sim|gz launch|slam_toolbox|umeonigiri_webnav_server|robot_state_publisher|ros_gz_bridge|parameter_bridge|rviz2|component_container|lifecycle_manager|bt_navigator|controller_server|planner_server|smoother_server|behavior_server|waypoint_follower|velocity_smoother|map_server|amcl|param_dashboard|smartphone_receiver|unified_udp_bridge|gamepad_command_to_joy|mode_and_goal_manager|monitor_node|detection_node|pc_camera|d500_node|arm_gazebo_bridge|auto_grasp_node|sim_target_detector|nav_mode_manager|chassis_4ws_gazebo_bridge|umeonigiri_foc_bridge|umeonigiri_imu_bridge|umeonigiri_serial_bridge'
+PATTERN='ros-args|ros2 launch|ros2 run|ros2 bag record|ros2 daemon|ros2-daemon|gz sim|gz launch|slam_toolbox|umeonigiri_webnav_server|robot_state_publisher|ros_gz_bridge|parameter_bridge|rviz2|component_container|meister_component_container|lifecycle_manager|bt_navigator|controller_server|planner_server|smoother_server|behavior_server|waypoint_follower|velocity_smoother|map_server|amcl|param_dashboard|smartphone_receiver|unified_udp_bridge|gamepad_command_to_joy|mode_and_goal_manager|monitor_node|detection_node|pc_camera|d500_node|arm_gazebo_bridge|auto_grasp_node|sim_target_detector|nav_mode_manager|chassis_4ws_gazebo_bridge|active_suspension_controller|umeonigiri_foc_bridge|umeonigiri_imu_bridge|umeonigiri_serial_bridge|yolo_grasp_node'
+[ -n "$CUSTOM_PAT" ] && PATTERN="$CUSTOM_PAT"
 
 list_target_pids() {
   local pid
