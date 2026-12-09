@@ -1,16 +1,16 @@
 // Ultra-fast incremental ROS 2 Ninja build orchestrator and domain-isolated /proc cleaner for Meister 2026.
 //
-// Fast path when packages are already configured with Ninja:
-//   1. Loads cached package dependency graph (validated by package.xml & dir mtimes).
-//   2. Scans target package source trees + shared firmware protocol sources (<1-3 ms).
-//   3. Skips clean packages completely (0 ms) when no source/header/config/dep changed.
-//   4. Executes `ninja -C ros/build/<pkg> install` in topological level order for dirty packages.
+// Fast path when packages are already configured with Ninja + --symlink-install:
+//   1. Loads cached package build-dependency graph (validated by package.xml & dir mtimes).
+//   2. Scans target package source trees in parallel (<1-2 ms).
+//   3. Non-compiled edits (.yaml/.py/.js/.html/.urdf/.sdf) are already symlinked into install/ -> 0 ms skip.
+//   4. Compiled edits run `ninja -C ros/build/<pkg>` directly (skipping redundant cmake_install.cmake)
+//      with ccache depend-mode + mold, propagating dirty downstream ONLY on header/IDL interface changes.
 //   5. Exits with code 42 to hand off to colcon whenever CMake reconfiguration is needed
-//      (CMakeLists.txt/package.xml updated, source files added/removed, BUILD_TYPE changed, etc.).
+//      (CMakeLists.txt/package.xml updated, files added/removed, BUILD_TYPE/BUILD_TESTING changed, etc.).
 //
 // Also provides `--clean-stale <domain_id> [--quiet] [custom_pat]`:
-//   Single-pass /proc cleaner (~1-2 ms) strictly isolated to ROS_DOMAIN_ID=<domain_id>
-//   so other ROS stacks (e.g. robocon on domain 7) are never affected.
+//   Single-pass /proc cleaner (~1-2 ms) strictly isolated to ROS_DOMAIN_ID=<domain_id>.
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -45,8 +45,8 @@ namespace {
 
 constexpr int kFallbackExitCode = 42;
 constexpr int kEnvRefreshExitCode = 43;
-constexpr const char *kGraphCacheMagic = "MEISTER_PKG_GRAPH_V1";
-constexpr const char *kStampMagic = "MEISTER_STAMP_V1";
+constexpr const char *kGraphCacheMagic = "MEISTER_PKG_GRAPH_V2";
+constexpr const char *kStampMagic = "MEISTER_STAMP_V2";
 
 bool DebugEnabled() {
   static const bool enabled = []() {
@@ -96,10 +96,15 @@ bool EndsWith(std::string_view s, std::string_view suffix) {
          s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-bool IsTrackedSourceFile(std::string_view name) {
-  return EndsWith(name, ".c") || EndsWith(name, ".cc") || EndsWith(name, ".cpp") ||
-         EndsWith(name, ".cxx") || EndsWith(name, ".cu") || EndsWith(name, ".msg") ||
+bool IsInterfaceFile(std::string_view name) {
+  return EndsWith(name, ".h") || EndsWith(name, ".hh") || EndsWith(name, ".hpp") ||
+         EndsWith(name, ".hxx") || EndsWith(name, ".inl") || EndsWith(name, ".msg") ||
          EndsWith(name, ".srv") || EndsWith(name, ".action") || EndsWith(name, ".idl");
+}
+
+bool IsCompiledFile(std::string_view name) {
+  return EndsWith(name, ".c") || EndsWith(name, ".cc") || EndsWith(name, ".cpp") ||
+         EndsWith(name, ".cxx") || EndsWith(name, ".cu") || IsInterfaceFile(name);
 }
 
 bool IsCmakeInputFile(std::string_view name) {
@@ -110,6 +115,11 @@ bool ShouldSkipDir(std::string_view name) {
   return name == "." || name == ".." || name == ".git" || name == "build" ||
          name == "install" || name == "log" || name == "__pycache__" || name == ".cache" ||
          name == ".pio";
+}
+
+bool ShouldSkipTempFile(std::string_view name) {
+  return name.empty() || name[0] == '.' || EndsWith(name, "~") || EndsWith(name, ".swp") ||
+         EndsWith(name, ".tmp") || EndsWith(name, ".pyc");
 }
 
 struct PkgInfo {
@@ -126,6 +136,7 @@ struct DirStamp {
   int64_t mtime_ns = 0;
 };
 
+// Extract only build-time dependencies (not exec_depend/test_depend) to avoid false downstream rebuilds.
 bool ParsePackageXml(const std::string &xml_path, PkgInfo &out) {
   std::ifstream in(xml_path);
   if (!in) return false;
@@ -179,7 +190,7 @@ bool ParsePackageXml(const std::string &xml_path, PkgInfo &out) {
 
   const char *dep_tags[] = {
       "depend", "build_depend", "build_export_depend", "buildtool_depend",
-      "buildtool_export_depend", "exec_depend", "test_depend"};
+      "buildtool_export_depend"};
   for (const char *tag : dep_tags) {
     extract_tags(tag, out.raw_deps);
   }
@@ -351,10 +362,11 @@ void SaveGraphCache(const std::string &cache_path, const std::string &src_root,
 }
 
 struct TreeScan {
-  int64_t max_mtime_ns = 0;
+  int64_t compile_mtime_ns = 0;
+  int64_t interface_mtime_ns = 0;
   int64_t cmake_mtime_ns = 0;
-  uint64_t src_hash = 14695981039346656037ULL;
-  std::vector<std::string> src_files;
+  uint64_t file_list_hash = 14695981039346656037ULL;
+  std::vector<std::string> all_files;
 };
 
 void ScanTreeRec(const std::string &base, const std::string &rel, TreeScan &out) {
@@ -371,13 +383,17 @@ void ScanTreeRec(const std::string &base, const std::string &rel, TreeScan &out)
     if (S_ISDIR(st.st_mode)) {
       ScanTreeRec(base, child_rel, out);
     } else if (S_ISREG(st.st_mode)) {
+      if (ShouldSkipTempFile(name)) continue;
+      out.all_files.push_back(child_rel);
       const int64_t mt = StatMtimeNs(st);
-      if (mt > out.max_mtime_ns) out.max_mtime_ns = mt;
       if (IsCmakeInputFile(name) && mt > out.cmake_mtime_ns) {
         out.cmake_mtime_ns = mt;
       }
-      if (IsTrackedSourceFile(name)) {
-        out.src_files.push_back(child_rel);
+      if (IsCompiledFile(name)) {
+        if (mt > out.compile_mtime_ns) out.compile_mtime_ns = mt;
+        if (IsInterfaceFile(name) && mt > out.interface_mtime_ns) {
+          out.interface_mtime_ns = mt;
+        }
       }
     }
   }
@@ -387,13 +403,13 @@ void ScanTreeRec(const std::string &base, const std::string &rel, TreeScan &out)
 TreeScan ScanPackageTree(const std::string &dir) {
   TreeScan res;
   ScanTreeRec(dir, "", res);
-  std::sort(res.src_files.begin(), res.src_files.end());
+  std::sort(res.all_files.begin(), res.all_files.end());
   uint64_t h = 14695981039346656037ULL;
-  for (const auto &f : res.src_files) {
+  for (const auto &f : res.all_files) {
     h = Fnv1aUpdate(h, f);
     h = Fnv1aUpdate(h, "\n");
   }
-  res.src_hash = h;
+  res.file_list_hash = h;
   return res;
 }
 
@@ -426,25 +442,26 @@ int64_t ScanMaxMtimeOnly(const std::string &dir) {
 
 struct BuildStamp {
   bool valid = false;
-  int64_t max_mtime_ns = 0;
-  int64_t shared_mtime_ns = 0;
+  int64_t compile_mtime_ns = 0;
+  int64_t interface_mtime_ns = 0;
+  int64_t fw_mtime_ns = 0;
   int64_t ninja_mtime_ns = 0;
-  int64_t dep_stamp_max_ns = 0;
-  int64_t stamp_mtime_ns = 0;
-  uint64_t src_hash = 0;
+  int64_t dep_iface_max_ns = 0;
+  uint64_t file_list_hash = 0;
   int64_t cmake_cache_mtime_ns = 0;
   std::string build_type;
+  std::string build_testing;
 };
 
 BuildStamp ReadBuildStamp(const std::string &path) {
   BuildStamp s;
-  if (!GetStatMtimeNs(path, s.stamp_mtime_ns)) return s;
   std::ifstream in(path);
   if (!in) return s;
   std::string magic;
   if (!(in >> magic) || magic != kStampMagic) return s;
-  if (!(in >> s.max_mtime_ns >> s.shared_mtime_ns >> s.ninja_mtime_ns >>
-        s.dep_stamp_max_ns >> s.src_hash >> s.cmake_cache_mtime_ns >> s.build_type)) {
+  if (!(in >> s.compile_mtime_ns >> s.interface_mtime_ns >> s.fw_mtime_ns >>
+        s.ninja_mtime_ns >> s.dep_iface_max_ns >> s.file_list_hash >>
+        s.cmake_cache_mtime_ns >> s.build_type >> s.build_testing)) {
     return s;
   }
   s.valid = true;
@@ -455,9 +472,10 @@ void WriteBuildStamp(const std::string &path, const BuildStamp &s) {
   const std::string tmp = path + "." + std::to_string(::getpid()) + ".tmp";
   std::ofstream out(tmp);
   if (!out) return;
-  out << kStampMagic << ' ' << s.max_mtime_ns << ' ' << s.shared_mtime_ns << ' '
-      << s.ninja_mtime_ns << ' ' << s.dep_stamp_max_ns << ' ' << s.src_hash << ' '
-      << s.cmake_cache_mtime_ns << ' ' << s.build_type << '\n';
+  out << kStampMagic << ' ' << s.compile_mtime_ns << ' ' << s.interface_mtime_ns << ' '
+      << s.fw_mtime_ns << ' ' << s.ninja_mtime_ns << ' ' << s.dep_iface_max_ns << ' '
+      << s.file_list_hash << ' ' << s.cmake_cache_mtime_ns << ' '
+      << s.build_type << ' ' << s.build_testing << '\n';
   out.close();
   if (out) {
     ::rename(tmp.c_str(), path.c_str());
@@ -467,10 +485,10 @@ void WriteBuildStamp(const std::string &path, const BuildStamp &s) {
 }
 
 bool ValidateCmakeCache(const std::string &cache_path, const std::string &src_root,
-                        const std::string &want_build_type) {
+                        const std::string &want_build_type, const std::string &want_testing) {
   std::ifstream in(cache_path);
   if (!in) return false;
-  std::string line, home_dir, gen, btype;
+  std::string line, home_dir, gen, btype, btest;
   while (std::getline(in, line)) {
     if (line.rfind("CMAKE_HOME_DIRECTORY:INTERNAL=", 0) == 0) {
       home_dir = line.substr(30);
@@ -478,11 +496,14 @@ bool ValidateCmakeCache(const std::string &cache_path, const std::string &src_ro
       gen = line.substr(25);
     } else if (line.rfind("CMAKE_BUILD_TYPE:STRING=", 0) == 0) {
       btype = line.substr(24);
+    } else if (line.rfind("BUILD_TESTING:BOOL=", 0) == 0) {
+      btest = line.substr(19);
     }
-    if (!home_dir.empty() && !gen.empty() && !btype.empty()) break;
+    if (!home_dir.empty() && !gen.empty() && !btype.empty() && !btest.empty()) break;
   }
   if (gen != "Ninja") return false;
   if (!want_build_type.empty() && btype != want_build_type) return false;
+  if (!want_testing.empty() && !btest.empty() && btest != want_testing) return false;
   const std::string p1 = src_root + "/";
   return home_dir.rfind(p1, 0) == 0;
 }
@@ -560,12 +581,14 @@ bool LoadCachedEnv(const std::string &ws_dir, const std::string &ros_setup) {
   return has_ws;
 }
 
-int RunNinjaInstall(const std::string &ninja_bin, const std::string &build_dir, int jobs) {
+// Under --symlink-install, binaries/libs in install/ symlink directly to build/<pkg>/,
+// so running ninja default target (without cmake_install.cmake) updates install/ instantaneously.
+int RunNinjaBuild(const std::string &ninja_bin, const std::string &build_dir, int jobs) {
   pid_t pid = ::fork();
   if (pid < 0) return 1;
   if (pid == 0) {
     std::string j_arg = "-j" + std::to_string(std::max(1, jobs));
-    const char *argv[] = {ninja_bin.c_str(), "-C", build_dir.c_str(), j_arg.c_str(), "install", nullptr};
+    const char *argv[] = {ninja_bin.c_str(), "-C", build_dir.c_str(), j_arg.c_str(), nullptr};
     ::execv(ninja_bin.c_str(), const_cast<char *const *>(argv));
     _exit(127);
   }
@@ -591,7 +614,6 @@ std::unordered_set<pid_t> CollectAncestorPids() {
     ::close(fd);
     if (n <= 0) break;
     buf[n] = '\0';
-    // PPID is field 4 (2nd token after the last ')').
     const char *rparen = std::strrchr(buf, ')');
     if (!rparen) break;
     char state = 0;
@@ -641,7 +663,6 @@ bool ProcessInDomain(long pid_l, std::string_view domain_kv) {
   return !carry.empty() && carry == domain_kv;
 }
 
-// Single-pass domain-isolated /proc cleaner (~1-2 ms) replacing bash pgrep+awk+grep loops.
 int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view custom_pat) {
   const auto skip_pids = CollectAncestorPids();
   const std::string domain_kv = "ROS_DOMAIN_ID=" + std::string(target_domain);
@@ -817,8 +838,8 @@ int main(int argc, char **argv) {
     stamp_only = true;
     ++argi;
   }
-  if (argc - argi < 6) {
-    std::cerr << "Usage: meister_fast_build [--stamp-only] <SRC_ROOT> <WS> <NINJA_BIN> <REPO_ROOT> <BUILD_TYPE> <ROS_SETUP> [pkg...]\n";
+  if (argc - argi < 7) {
+    std::cerr << "Usage: meister_fast_build [--stamp-only] <SRC_ROOT> <WS> <NINJA_BIN> <REPO_ROOT> <BUILD_TYPE> <BUILD_TESTING> <ROS_SETUP> [pkg...]\n";
     return 2;
   }
   const std::string src_root = argv[argi++];
@@ -826,6 +847,7 @@ int main(int argc, char **argv) {
   const std::string ninja_bin = argv[argi++];
   const std::string repo_root = argv[argi++];
   const std::string build_type = argv[argi++];
+  const std::string build_testing = argv[argi++];
   const std::string ros_setup = argv[argi++];
 
   std::vector<std::string> requested;
@@ -833,8 +855,8 @@ int main(int argc, char **argv) {
   const bool build_all =
       requested.empty() || (requested.size() == 1 && requested[0] == "all");
 
-  // 1. Load or build package dependency graph.
-  const std::string graph_cache = ws_dir + "/install/.meister_pkg_graph_v1.cache";
+  // 1. Load or build package build-dependency graph.
+  const std::string graph_cache = ws_dir + "/install/.meister_pkg_graph_v2.cache";
   std::vector<PkgInfo> pkgs;
   if (!LoadGraphCache(graph_cache, src_root, pkgs)) {
     std::vector<DirStamp> dirs;
@@ -861,22 +883,27 @@ int main(int argc, char **argv) {
     }
   }
 
-  // 2. Shared firmware protocol sources compiled by umeonigiri_serial_bridge.
-  int64_t shared_mtime_ns = 0;
-  shared_mtime_ns = std::max(shared_mtime_ns, ScanMaxMtimeOnly(repo_root + "/firmware/main_board/include"));
-  shared_mtime_ns = std::max(shared_mtime_ns, ScanMaxMtimeOnly(repo_root + "/firmware/main_board/src"));
-  shared_mtime_ns = std::max(shared_mtime_ns, ScanMaxMtimeOnly(repo_root + "/firmware/m5stack_imu/include"));
-  shared_mtime_ns = std::max(shared_mtime_ns, ScanMaxMtimeOnly(repo_root + "/firmware/m5stack_imu/src"));
+  // 2. Shared firmware protocol sources (only compiled by umeonigiri_serial_bridge).
+  int64_t fw_mtime_ns = 0;
+  for (int idx : targets) {
+    if (pkgs[idx].name == "umeonigiri_serial_bridge") {
+      fw_mtime_ns = std::max(fw_mtime_ns, ScanMaxMtimeOnly(repo_root + "/firmware/main_board/include"));
+      fw_mtime_ns = std::max(fw_mtime_ns, ScanMaxMtimeOnly(repo_root + "/firmware/main_board/src"));
+      fw_mtime_ns = std::max(fw_mtime_ns, ScanMaxMtimeOnly(repo_root + "/firmware/m5stack_imu/include"));
+      fw_mtime_ns = std::max(fw_mtime_ns, ScanMaxMtimeOnly(repo_root + "/firmware/m5stack_imu/src"));
+      break;
+    }
+  }
 
-  // Stamp-only mode: record fresh stamps right after a successful colcon build.
   if (stamp_only) {
     int max_lvl = 0;
     for (int idx : targets) max_lvl = std::max(max_lvl, pkgs[idx].level);
     std::vector<std::vector<int>> lvls(max_lvl + 1);
     for (int idx : targets) lvls[pkgs[idx].level].push_back(idx);
-    std::vector<int64_t> stamp_times(pkgs.size(), 0);
+    std::vector<int64_t> iface_times(pkgs.size(), 0);
     for (int i = 0; i < static_cast<int>(pkgs.size()); ++i) {
-      GetStatMtimeNs(ws_dir + "/build/" + pkgs[i].name + "/.meister_build_stamp", stamp_times[i]);
+      BuildStamp prev = ReadBuildStamp(ws_dir + "/build/" + pkgs[i].name + "/.meister_build_stamp_v2");
+      if (prev.valid) iface_times[i] = prev.interface_mtime_ns;
     }
     for (int lvl = 0; lvl <= max_lvl; ++lvl) {
       for (int idx : lvls[lvl]) {
@@ -891,27 +918,29 @@ int main(int argc, char **argv) {
         TreeScan sc = ScanPackageTree(pkg.src_dir);
         BuildStamp ns;
         ns.valid = true;
-        ns.max_mtime_ns = sc.max_mtime_ns;
-        ns.shared_mtime_ns = shared_mtime_ns;
+        ns.compile_mtime_ns = sc.compile_mtime_ns;
+        ns.interface_mtime_ns = sc.interface_mtime_ns;
+        ns.fw_mtime_ns = (pkg.name == "umeonigiri_serial_bridge") ? fw_mtime_ns : 0;
         ns.ninja_mtime_ns = ninja_mt;
-        ns.src_hash = sc.src_hash;
+        ns.file_list_hash = sc.file_list_hash;
         ns.cmake_cache_mtime_ns = cache_mt;
         ns.build_type = build_type;
+        ns.build_testing = build_testing;
         int64_t dep_max = 0;
-        for (int dep : pkg.ws_deps) dep_max = std::max(dep_max, stamp_times[dep]);
-        ns.dep_stamp_max_ns = dep_max;
-        const std::string spath = bdir + "/.meister_build_stamp";
-        WriteBuildStamp(spath, ns);
-        GetStatMtimeNs(spath, stamp_times[idx]);
+        for (int dep : pkg.ws_deps) dep_max = std::max(dep_max, iface_times[dep]);
+        ns.dep_iface_max_ns = dep_max;
+        WriteBuildStamp(bdir + "/.meister_build_stamp_v2", ns);
+        iface_times[idx] = ns.interface_mtime_ns;
       }
     }
     return 0;
   }
 
-  // 3. Scan target packages and determine dirty / fallback status.
+  // 3. Scan target packages in parallel and classify clean / dirty / fallback.
   struct PkgCheck {
     bool is_target = false;
     bool dirty = false;
+    bool iface_dirty = false;
     bool need_fallback = false;
     int64_t ninja_mtime_ns = 0;
     int64_t cmake_cache_mtime_ns = 0;
@@ -924,7 +953,7 @@ int main(int argc, char **argv) {
   for (int idx : targets) {
     for (int dep : pkgs[idx].ws_deps) {
       if (!checks[dep].is_target && !checks[dep].stamp.valid) {
-        checks[dep].stamp = ReadBuildStamp(ws_dir + "/build/" + pkgs[dep].name + "/.meister_build_stamp");
+        checks[dep].stamp = ReadBuildStamp(ws_dir + "/build/" + pkgs[dep].name + "/.meister_build_stamp_v2");
       }
     }
   }
@@ -946,15 +975,16 @@ int main(int argc, char **argv) {
       return;
     }
 
-    ck.stamp = ReadBuildStamp(bdir + "/.meister_build_stamp");
-    if (ck.stamp.valid && ck.stamp.build_type != build_type) {
-      DebugLog("fallback: build_type changed for " + pkg.name);
+    ck.stamp = ReadBuildStamp(bdir + "/.meister_build_stamp_v2");
+    if (ck.stamp.valid &&
+        (ck.stamp.build_type != build_type || ck.stamp.build_testing != build_testing)) {
+      DebugLog("fallback: build_type/testing changed for " + pkg.name);
       ck.need_fallback = true;
       any_fallback.store(true, std::memory_order_relaxed);
       return;
     }
     if (!ck.stamp.valid || ck.stamp.cmake_cache_mtime_ns != ck.cmake_cache_mtime_ns) {
-      if (!ValidateCmakeCache(cache_file, src_root, build_type)) {
+      if (!ValidateCmakeCache(cache_file, src_root, build_type, build_testing)) {
         DebugLog("fallback: invalid CMakeCache for " + pkg.name);
         ck.need_fallback = true;
         any_fallback.store(true, std::memory_order_relaxed);
@@ -971,17 +1001,20 @@ int main(int argc, char **argv) {
       return;
     }
 
-    if (ck.stamp.valid && ck.stamp.src_hash != ck.scan.src_hash) {
-      DebugLog("fallback: src_hash changed for " + pkg.name);
+    if (ck.stamp.valid && ck.stamp.file_list_hash != ck.scan.file_list_hash) {
+      DebugLog("fallback: file list changed for " + pkg.name);
       ck.need_fallback = true;
       any_fallback.store(true, std::memory_order_relaxed);
       return;
     }
 
-    if (!ck.stamp.valid || ck.scan.max_mtime_ns > ck.stamp.max_mtime_ns ||
-        shared_mtime_ns > ck.stamp.shared_mtime_ns ||
-        ck.ninja_mtime_ns > ck.stamp.ninja_mtime_ns) {
+    const int64_t pkg_fw_mt = (pkg.name == "umeonigiri_serial_bridge") ? fw_mtime_ns : 0;
+    if (!ck.stamp.valid || ck.scan.compile_mtime_ns > ck.stamp.compile_mtime_ns ||
+        pkg_fw_mt > ck.stamp.fw_mtime_ns || ck.ninja_mtime_ns > ck.stamp.ninja_mtime_ns) {
       ck.dirty = true;
+    }
+    if (!ck.stamp.valid || ck.scan.interface_mtime_ns > ck.stamp.interface_mtime_ns) {
+      ck.iface_dirty = true;
     }
   };
 
@@ -1016,25 +1049,28 @@ int main(int argc, char **argv) {
   std::vector<std::vector<int>> levels(max_level + 1);
   for (int idx : targets) levels[pkgs[idx].level].push_back(idx);
 
+  // Propagate dirty downstream ONLY when an upstream build dependency's headers/IDL changed.
   bool any_dirty = false;
   for (int lvl = 0; lvl <= max_level; ++lvl) {
     for (int idx : levels[lvl]) {
       auto &ck = checks[idx];
-      int64_t dep_max = 0;
+      int64_t dep_iface_max = 0;
       for (int dep : pkgs[idx].ws_deps) {
-        if (checks[dep].dirty) ck.dirty = true;
-        if (checks[dep].stamp.valid) {
-          dep_max = std::max(dep_max, checks[dep].stamp.stamp_mtime_ns);
+        if (checks[dep].iface_dirty) {
+          ck.dirty = true;
+          ck.iface_dirty = true;
         }
+        const int64_t dep_imt = checks[dep].is_target ? checks[dep].scan.interface_mtime_ns
+                                                      : checks[dep].stamp.interface_mtime_ns;
+        dep_iface_max = std::max(dep_iface_max, dep_imt);
       }
-      if (ck.stamp.valid && dep_max > ck.stamp.dep_stamp_max_ns) {
+      if (ck.stamp.valid && dep_iface_max > ck.stamp.dep_iface_max_ns) {
         ck.dirty = true;
       }
       if (ck.dirty) any_dirty = true;
     }
   }
 
-  // Fast exit: everything is up to date!
   if (!any_dirty) {
     return 0;
   }
@@ -1042,7 +1078,12 @@ int main(int argc, char **argv) {
   if (!LoadCachedEnv(ws_dir, ros_setup)) {
     return kEnvRefreshExitCode;
   }
-  ::setenv("CMAKE_INSTALL_MESSAGE", "LAZY", 0);
+  // High-hit-rate ccache configuration (depend mode skips redundant preprocessor pass).
+  ::setenv("CCACHE_NOHASHDIR", "1", 0);
+  ::setenv("CCACHE_BASEDIR", repo_root.c_str(), 0);
+  ::setenv("CCACHE_DEPEND", "1", 0);
+  ::setenv("CCACHE_SLOPPINESS", "include_file_ctime,include_file_mtime,time_macros,file_stat_matches,pch_defines", 0);
+  ::setenv("CCACHE_COMPILERCHECK", "content", 0);
 
   const int total_cpus = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
 
@@ -1067,7 +1108,7 @@ int main(int argc, char **argv) {
           if (k >= dirty_in_lvl.size()) break;
           const int idx = dirty_in_lvl[k];
           const std::string bdir = ws_dir + "/build/" + pkgs[idx].name;
-          const int rc = RunNinjaInstall(ninja_bin, bdir, jobs_per_pkg);
+          const int rc = RunNinjaBuild(ninja_bin, bdir, jobs_per_pkg);
           if (rc != 0) {
             int expected = 0;
             first_rc.compare_exchange_strong(expected, rc);
@@ -1076,22 +1117,22 @@ int main(int argc, char **argv) {
           auto &ck = checks[idx];
           BuildStamp ns;
           ns.valid = true;
-          ns.max_mtime_ns = ck.scan.max_mtime_ns;
-          ns.shared_mtime_ns = shared_mtime_ns;
+          ns.compile_mtime_ns = ck.scan.compile_mtime_ns;
+          ns.interface_mtime_ns = ck.scan.interface_mtime_ns;
+          ns.fw_mtime_ns = (pkgs[idx].name == "umeonigiri_serial_bridge") ? fw_mtime_ns : 0;
           ns.ninja_mtime_ns = ck.ninja_mtime_ns;
-          ns.src_hash = ck.scan.src_hash;
+          ns.file_list_hash = ck.scan.file_list_hash;
           ns.cmake_cache_mtime_ns = ck.cmake_cache_mtime_ns;
           ns.build_type = build_type;
+          ns.build_testing = build_testing;
           int64_t dep_max = 0;
           for (int dep : pkgs[idx].ws_deps) {
-            if (checks[dep].stamp.valid) {
-              dep_max = std::max(dep_max, checks[dep].stamp.stamp_mtime_ns);
-            }
+            const int64_t dep_imt = checks[dep].is_target ? checks[dep].scan.interface_mtime_ns
+                                                          : checks[dep].stamp.interface_mtime_ns;
+            dep_max = std::max(dep_max, dep_imt);
           }
-          ns.dep_stamp_max_ns = dep_max;
-          const std::string spath = bdir + "/.meister_build_stamp";
-          WriteBuildStamp(spath, ns);
-          GetStatMtimeNs(spath, ns.stamp_mtime_ns);
+          ns.dep_iface_max_ns = dep_max;
+          WriteBuildStamp(bdir + "/.meister_build_stamp_v2", ns);
           ck.stamp = ns;
         }
       });
