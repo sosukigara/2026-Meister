@@ -56,9 +56,12 @@ let fails = 0;
 function attach() { img.src = '/mjpeg?t=' + Date.now(); }
 img.onerror = () => { fails++; setTimeout(attach, Math.min(1000 * fails, 5000)); };
 attach();
+let wasDown = false;
 async function tick() {
   try {
     const s = await (await fetch('/stats', { cache: 'no-store' })).json();
+    // The <img> stream dies with the server; reattach once it is back.
+    if (wasDown) { wasDown = false; fails = 0; attach(); }
     document.getElementById('rate').textContent = s.rate.toFixed(1);
     document.getElementById('lat').textContent = s.latency_ms.toFixed(0);
     document.getElementById('count').textContent = s.detections.length;
@@ -74,7 +77,7 @@ async function tick() {
         `<tr><td>${d.label}</td><td>${d.score.toFixed(2)}</td>` +
         `<td>${d.cx}, ${d.cy}</td><td>${d.w}×${d.h}</td></tr>`).join('');
     }
-  } catch (e) { /* keep polling while the server restarts */ }
+  } catch (e) { wasDown = true; /* keep polling while the server restarts */ }
   setTimeout(tick, 500);
 }
 tick();
