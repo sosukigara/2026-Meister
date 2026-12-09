@@ -1,36 +1,262 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Build Meister 2026 ROS 2 packages into ros/.
+# Usage: ./build [pkg...|all] [extra colcon args]
+# - ./build (default) or ./build all: all 7 Meister packages.
+# - ./build <pkg>: that package (fast direct ninja path when already configured).
+# - BUILD_TYPE=Debug|Release (default: Release).
+# - Set MEISTER_FAST_BUILD=0 to disable Ninja/ccache/mold/direct-ninja fast paths.
+# No `set -u`: ROS setup.bash reads unset vars (AMENT_TRACE_SETUP_FILES).
 set -eo pipefail
 
-WORKSPACE_ROOT=$(cd "$(dirname "$0")" && pwd)
-cd "$WORKSPACE_ROOT"
+if [[ "$0" == /* && ! -L "$0" ]]; then
+  _SELF="$0"
+else
+  _SELF="$(readlink -f "$0")"
+fi
+WORKSPACE_ROOT="${_SELF%/*}"
+WS="$WORKSPACE_ROOT/ros"
+SRC_ROOT="$WS/src"
+
+DEFAULT_PKGS=(
+  umeonigiri_description
+  umeonigiri_vision
+  umeonigiri_webnav
+  umeonigiri_serial_bridge
+  umeonigiri_autonomy
+  umeonigiri_lidar
+  umeonigiri_moveit_config
+)
+
+PKGS=()
+while [[ $# -gt 0 && "$1" != -* ]]; do
+  PKGS+=("$1")
+  shift
+done
+if (( ${#PKGS[@]} == 0 )) || { (( ${#PKGS[@]} == 1 )) && [[ "${PKGS[0]}" == "all" ]]; }; then
+  PKGS=("${DEFAULT_PKGS[@]}")
+  IS_ALL=1
+else
+  IS_ALL=0
+fi
+
+# Default to Release: -O0 slows image pre/post-processing several-fold on RK3588. Override with BUILD_TYPE=Debug.
+BUILD_TYPE="${BUILD_TYPE:-Release}"
+FAST_BUILD="${MEISTER_FAST_BUILD:-1}"
 
 ROS_SETUP=""
-if [ -f "/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash" ]; then
+if [[ -f "/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash" ]]; then
   ROS_SETUP="/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash"
 else
   for _dir in /opt/ros/*/; do
-    if [ -f "${_dir}setup.bash" ]; then
+    if [[ -f "${_dir}setup.bash" ]]; then
       ROS_SETUP="${_dir}setup.bash"
       break
     fi
   done
 fi
-if [ -z "$ROS_SETUP" ]; then
+if [[ -z "$ROS_SETUP" ]]; then
   echo "ERROR: ROS 2 setup.bash not found under /opt/ros/" >&2
   exit 1
 fi
-source "$ROS_SETUP"
+
+_ensure_local_bin() {
+  [[ -d "$HOME/.local/bin" && ":$PATH:" != *":$HOME/.local/bin:"* ]] && export PATH="$HOME/.local/bin:$PATH" || true
+}
+_ensure_local_bin
+
+NINJA_BIN=""
+if [[ "$FAST_BUILD" != "0" ]]; then
+  if [[ -x "$HOME/.local/bin/ninja" ]]; then
+    NINJA_BIN="$HOME/.local/bin/ninja"
+  elif [[ -x /usr/bin/ninja ]]; then
+    NINJA_BIN="/usr/bin/ninja"
+  else
+    NINJA_BIN="$(command -v ninja 2>/dev/null || true)"
+  fi
+fi
+
+_source_cached_env() {
+  local cache_file="$1"; shift
+  local fresh=0 f
+  if [[ -f "$cache_file" ]]; then
+    fresh=1
+    for f in "$@"; do
+      if [[ -e "$f" && "$f" -nt "$cache_file" ]]; then fresh=0; break; fi
+    done
+  fi
+  if (( fresh )); then
+    # shellcheck disable=SC1090
+    source "$cache_file"
+    _ensure_local_bin
+    return 0
+  fi
+  local env_out
+  env_out="$([[ -d "${cache_file%/*}" ]] && mktemp "${cache_file}.XXXXXX" || mktemp)"
+  # Generate env diff in a clean subshell so pre-sourced ROS vars never pollute the cache.
+  if env -i PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" HOME="$HOME" \
+    bash -c '
+      set -eo pipefail
+      out="$1"; shift
+      before="$(mktemp)"
+      trap "rm -f \"\$before\"" EXIT
+      env -0 > "$before"
+      for f in "$@"; do [[ -f "$f" ]] && source "$f"; done
+      declare -A old=()
+      while IFS= read -r -d "" kv; do old["${kv%%=*}"]="${kv#*=}"; done < "$before"
+      while IFS= read -r -d "" kv; do
+        k="${kv%%=*}"; v="${kv#*=}"
+        [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+        case "$k" in SHLVL|PWD|OLDPWD|_) continue;; esac
+        if [[ "${old[$k]+set}" != set || "${old[$k]}" != "$v" ]]; then
+          printf "export %s=%q\n" "$k" "$v" >> "$out"
+        fi
+      done < <(env -0)
+    ' _ "$env_out" "$@" && [[ -d "${cache_file%/*}" && -s "$env_out" ]]; then
+    mv "$env_out" "$cache_file" 2>/dev/null || rm -f "$env_out"
+  else
+    rm -f "$env_out"
+  fi
+  if [[ -f "$cache_file" ]]; then
+    # shellcheck disable=SC1090
+    source "$cache_file"
+  else
+    for f in "$@"; do
+      # shellcheck disable=SC1090,SC1091
+      [[ -f "$f" ]] && source "$f"
+    done
+  fi
+  _ensure_local_bin
+}
+
+_FAST_BUILD_BIN="$WS/install/.meister_fast_build"
+_FAST_BUILD_SRC="$WORKSPACE_ROOT/scripts/meister_fast_build.cpp"
+_ensure_fast_build_bin() {
+  [[ -f "$_FAST_BUILD_SRC" && -d "$WS/install" ]] || return 1
+  if [[ -x "$_FAST_BUILD_BIN" && "$_FAST_BUILD_BIN" -nt "$_FAST_BUILD_SRC" ]]; then
+    return 0
+  fi
+  command -v g++ >/dev/null 2>&1 || return 1
+  local _fb_tmp _fb_cxx=(g++) _fb_ld=()
+  command -v ccache >/dev/null 2>&1 && _fb_cxx=(ccache g++)
+  command -v mold >/dev/null 2>&1 && _fb_ld=(-fuse-ld=mold)
+  _fb_tmp="$(mktemp "${_FAST_BUILD_BIN}.XXXXXX")"
+  if "${_fb_cxx[@]}" -O3 -march=native -pipe -std=c++17 "$_FAST_BUILD_SRC" "${_fb_ld[@]}" -lpthread -o "$_fb_tmp"; then
+    chmod 0755 "$_fb_tmp"
+    mv "$_fb_tmp" "$_FAST_BUILD_BIN"
+  else
+    rm -f "$_fb_tmp"
+    return 1
+  fi
+}
+
+# Ultra-fast native C++ incremental build runner (~2-5 ms no-op for all 7 pkgs,
+# direct topological parallel ninja for dirty pkgs, exit 42 -> colcon fallback).
+if [[ "$FAST_BUILD" != "0" && $# -eq 0 && -n "$NINJA_BIN" && -d "$WS/install" ]]; then
+  if _ensure_fast_build_bin; then
+    _fb_rc=0
+    "$_FAST_BUILD_BIN" "$SRC_ROOT" "$WS" "$NINJA_BIN" "$WORKSPACE_ROOT" "$BUILD_TYPE" "$ROS_SETUP" "${PKGS[@]}" || _fb_rc=$?
+    if (( _fb_rc == 43 )); then
+      _source_cached_env "$WS/install/.meister_launch_env_cache.sh" \
+        "$ROS_SETUP" "$WS/install/setup.bash" "$WS/install/local_setup.bash"
+      if [[ "${AMENT_PREFIX_PATH:-}" == *"$WS/install"* ]]; then
+        _fb_rc=0
+        "$_FAST_BUILD_BIN" "$SRC_ROOT" "$WS" "$NINJA_BIN" "$WORKSPACE_ROOT" "$BUILD_TYPE" "$ROS_SETUP" "${PKGS[@]}" || _fb_rc=$?
+      else
+        _fb_rc=42
+      fi
+    fi
+    if (( _fb_rc == 0 )); then
+      exit 0
+    elif (( _fb_rc != 42 )); then
+      exit "$_fb_rc"
+    fi
+  fi
+fi
+
+# CMake can pick a local Python without catkin_pkg, which breaks ament packages.
+FAST_CMAKE_ARGS=(-DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DPython3_EXECUTABLE=/usr/bin/python3)
+WANT_GENERATOR=""
+if [[ "$FAST_BUILD" != "0" ]]; then
+  if [[ -n "$NINJA_BIN" ]]; then
+    FAST_CMAKE_ARGS+=(-G Ninja)
+    WANT_GENERATOR="Ninja"
+  fi
+  command -v ccache >/dev/null 2>&1 && \
+    FAST_CMAKE_ARGS+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+  command -v mold >/dev/null 2>&1 && \
+    FAST_CMAKE_ARGS+=(-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=mold -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=mold -DCMAKE_MODULE_LINKER_FLAGS=-fuse-ld=mold)
+else
+  WANT_GENERATOR="Unix Makefiles"
+fi
+
+# Drop stale CMakeCaches when source tree moved or generator switched.
+for cache in "$WS"/build/*/CMakeCache.txt; do
+  [[ -f "$cache" ]] || continue
+  _pdir="${cache%/CMakeCache.txt}"
+  pkg="${_pdir##*/}"
+  _match=0
+  for _want in "${PKGS[@]}"; do
+    if [[ "$pkg" == "$_want" ]]; then _match=1; break; fi
+  done
+  (( _match )) || continue
+  src=""; gen=""
+  while IFS='=' read -r _k _v; do
+    case "$_k" in
+      CMAKE_HOME_DIRECTORY:INTERNAL) src="$_v" ;;
+      CMAKE_GENERATOR:INTERNAL) gen="$_v" ;;
+    esac
+  done < <(grep -m2 -E '^CMAKE_(HOME_DIRECTORY|GENERATOR):INTERNAL=' "$cache" 2>/dev/null || true)
+  _stale_reason=""
+  case "$src" in
+    "$SRC_ROOT"/*) ;;
+    *) _stale_reason="was built from ${src:-an unknown path}" ;;
+  esac
+  if [[ -z "$_stale_reason" && -n "$WANT_GENERATOR" && -n "$gen" && "$gen" != "$WANT_GENERATOR" ]]; then
+    _stale_reason="switching CMake generator ${gen} -> ${WANT_GENERATOR}"
+  fi
+  if [[ -n "$_stale_reason" ]]; then
+    echo "Dropping stale build/install for $pkg ($_stale_reason)"
+    rm -rf "$WS/build/$pkg" "$WS/install/$pkg"
+  fi
+done
+
+mkdir -p "$WS/install"
+if (( ! IS_ALL )) && [[ -f "$WS/install/setup.bash" ]]; then
+  _source_cached_env "$WS/install/.meister_launch_env_cache.sh" \
+    "$ROS_SETUP" "$WS/install/setup.bash" "$WS/install/local_setup.bash"
+  if [[ "${AMENT_PREFIX_PATH:-}" != *"$WS/install"* ]]; then
+    # shellcheck disable=SC1090,SC1091
+    source "$ROS_SETUP"
+    source "$WS/install/setup.bash"
+  fi
+else
+  _source_cached_env "$WS/install/.meister_ros_base_env_cache.sh" "$ROS_SETUP"
+  if [[ -z "${ROS_DISTRO:-}" ]]; then
+    # shellcheck disable=SC1090,SC1091
+    source "$ROS_SETUP"
+  fi
+fi
 
 WORKERS=$(nproc)
-[ "$WORKERS" -gt 8 ] && WORKERS=8
+(( WORKERS > 8 )) && WORKERS=8
 
-# Default to Release: -O0 slows image pre/post-processing several-fold on RK3588. Override with BUILD_TYPE=Debug.
-BUILD_TYPE="${BUILD_TYPE:-Release}"
+COLCON_EXTRA=()
+_has_cmake_args=0
+for _a in "$@"; do
+  if [[ "$_a" == "--cmake-args" ]]; then _has_cmake_args=1; break; fi
+done
+(( ! _has_cmake_args )) && COLCON_EXTRA+=(--cmake-args "${FAST_CMAKE_ARGS[@]}")
 
-echo "=== ビルド開始 (workers=$WORKERS, type=$BUILD_TYPE) ==="
-cd "$WORKSPACE_ROOT/ros"
-# CMake can pick a local Python without catkin_pkg, which breaks ament packages.
+echo "=== ビルド開始 (workers=$WORKERS, type=$BUILD_TYPE, gen=${WANT_GENERATOR:-default}) ==="
+cd "$WS"
+_colcon_rc=0
 colcon build --symlink-install --parallel-workers "$WORKERS" \
-    --cmake-args -DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DPython3_EXECUTABLE=/usr/bin/python3 \
-    --packages-select umeonigiri_description umeonigiri_vision umeonigiri_webnav umeonigiri_serial_bridge umeonigiri_autonomy umeonigiri_lidar umeonigiri_moveit_config
-echo "=== ビルド完了 ==="
+    --packages-select "${PKGS[@]}" "$@" "${COLCON_EXTRA[@]}" || _colcon_rc=$?
+
+if (( _colcon_rc == 0 )) && [[ "$FAST_BUILD" != "0" && -n "$NINJA_BIN" ]]; then
+  if _ensure_fast_build_bin; then
+    "$_FAST_BUILD_BIN" --stamp-only "$SRC_ROOT" "$WS" "$NINJA_BIN" "$WORKSPACE_ROOT" "$BUILD_TYPE" "$ROS_SETUP" "${PKGS[@]}" 2>/dev/null || true
+  fi
+fi
+(( _colcon_rc == 0 )) && echo "=== ビルド完了 ==="
+exit "$_colcon_rc"
