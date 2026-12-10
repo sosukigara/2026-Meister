@@ -79,7 +79,8 @@ class ManifestCursor {
     char *next = nullptr;
     errno = 0;
     const long long val = std::strtoll(cur_, &next, 10);
-    if (errno != 0 || next == cur_) {
+    if (errno != 0 || next == cur_ ||
+        (next < end_ && !std::isspace(static_cast<unsigned char>(*next)))) {
       throw std::runtime_error(std::string("manifest: bad ") + what);
     }
     cur_ = next;
@@ -94,7 +95,8 @@ class ManifestCursor {
     char *next = nullptr;
     errno = 0;
     const double val = std::strtod(cur_, &next);
-    if (errno == ERANGE || next == cur_) {
+    if (errno == ERANGE || next == cur_ ||
+        (next < end_ && !std::isspace(static_cast<unsigned char>(*next)))) {
       throw std::runtime_error(std::string("manifest: bad ") + what);
     }
     cur_ = next;
@@ -335,6 +337,10 @@ int main(int argc, char **argv) {
     std::cerr << "[meister_fast_container] " << e.what() << "\n";
     return 1;
   }
+  if (specs.empty()) {
+    std::cerr << "[meister_fast_container] manifest contains no nodes: " << manifest_path << "\n";
+    return 1;
+  }
   if (profile) {
     std::cerr << "[meister_fast_container] manifest parsed (" << specs.size()
               << " nodes): " << ElapsedMs(t_start) << " ms\n";
@@ -400,9 +406,11 @@ int main(int argc, char **argv) {
       std::rethrow_exception(dlopen_err);
     } catch (const std::exception &e) {
       std::cerr << "[meister_fast_container] failed to load component library: " << e.what() << "\n";
+    } catch (...) {
+      std::cerr << "[meister_fast_container] failed to load component library: unknown exception\n";
     }
     loaded_libs.clear();
-    rclcpp::shutdown();
+    if (rclcpp::ok()) rclcpp::shutdown();
     return 1;
   }
   if (profile) {
@@ -417,13 +425,16 @@ int main(int argc, char **argv) {
   std::size_t added_nodes = 0;
 
   auto teardown = [&]() {
-    for (std::size_t i = 0; i < added_nodes; ++i) {
-      executor.remove_node(wrappers[i].get_node_base_interface());
+    for (std::size_t i = added_nodes; i-- > 0;) {
+      if (auto base_iface = wrappers[i].get_node_base_interface()) {
+        executor.remove_node(base_iface);
+      }
     }
     added_nodes = 0;
-    wrappers.clear();
-    factories.clear();
-    loaded_libs.clear();
+    // Destroy node instances in strict reverse creation order before unloading factories/libs.
+    while (!wrappers.empty()) wrappers.pop_back();
+    while (!factories.empty()) factories.pop_back();
+    while (!loaded_libs.empty()) loaded_libs.pop_back();
     if (rclcpp::ok()) rclcpp::shutdown();
   };
 
@@ -516,11 +527,19 @@ int main(int argc, char **argv) {
     if (first_err) std::rethrow_exception(first_err);
 
     for (std::size_t i = 0; i < n_nodes; ++i) {
-      executor.add_node(wrappers[i].get_node_base_interface());
+      auto base_iface = wrappers[i].get_node_base_interface();
+      if (!base_iface) {
+        throw std::runtime_error("null node base interface for plugin: " + specs[i].plugin);
+      }
+      executor.add_node(base_iface);
       ++added_nodes;
     }
   } catch (const std::exception &e) {
     std::cerr << "[meister_fast_container] node creation failed: " << e.what() << "\n";
+    teardown();
+    return 1;
+  } catch (...) {
+    std::cerr << "[meister_fast_container] node creation failed: unknown exception\n";
     teardown();
     return 1;
   }
@@ -541,6 +560,10 @@ int main(int argc, char **argv) {
     executor.spin();
   } catch (const std::exception &e) {
     std::cerr << "[meister_fast_container] executor error: " << e.what() << "\n";
+    teardown();
+    return 1;
+  } catch (...) {
+    std::cerr << "[meister_fast_container] executor error: unknown exception\n";
     teardown();
     return 1;
   }

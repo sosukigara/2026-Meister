@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Only touch processes in TARGET_DOMAIN so other ROS stacks (e.g. robocon) are unaffected.
 # Usage: ./kill.sh [custom_pattern]
-set -u
+set -euo pipefail
 
 TARGET_DOMAIN="${ROS_DOMAIN_ID:-5}"
 export ROS_DOMAIN_ID="$TARGET_DOMAIN"
@@ -27,19 +27,21 @@ fi
 SKIP_PIDS=" $$ "
 _cur="$$"
 while [ "$_cur" -gt 1 ] 2>/dev/null; do
-  _ppid=$(awk -F')' '{print $NF}' "/proc/$_cur/stat" 2>/dev/null | awk '{print $2}')
-  [ -z "${_ppid:-}" ] || [ "$_ppid" = "$_cur" ] && break
+  _ppid=$(awk -F')' '{print $NF}' "/proc/$_cur/stat" 2>/dev/null | awk '{print $2}' || true)
+  if [ -z "${_ppid:-}" ] || [ "$_ppid" = "$_cur" ]; then break; fi
   SKIP_PIDS="${SKIP_PIDS}${_ppid} "
   _cur="$_ppid"
 done
 
 # Combined regex avoids 70+ sequential pgrep forks per invocation.
 PATTERN='ros-args|ros2 launch|ros2 run|ros2 bag record|ros2 daemon|ros2-daemon|gz sim|gz launch|slam_toolbox|umeonigiri_webnav_server|robot_state_publisher|ros_gz_bridge|parameter_bridge|rviz2|component_container|meister_component_container|lifecycle_manager|bt_navigator|controller_server|planner_server|smoother_server|behavior_server|waypoint_follower|velocity_smoother|map_server|amcl|param_dashboard|smartphone_receiver|unified_udp_bridge|gamepad_command_to_joy|mode_and_goal_manager|monitor_node|detection_node|pc_camera|d500_node|arm_gazebo_bridge|auto_grasp_node|sim_target_detector|nav_mode_manager|chassis_4ws_gazebo_bridge|active_suspension_controller|umeonigiri_foc_bridge|umeonigiri_imu_bridge|umeonigiri_serial_bridge|yolo_grasp_node'
-[ -n "$CUSTOM_PAT" ] && PATTERN="$CUSTOM_PAT"
+if [ -n "$CUSTOM_PAT" ]; then
+  PATTERN="$CUSTOM_PAT"
+fi
 
 list_target_pids() {
   local pid
-  for pid in $(pgrep -f "$PATTERN" 2>/dev/null); do
+  for pid in $(pgrep -f -- "$PATTERN" 2>/dev/null || true); do
     case "$SKIP_PIDS" in
       *" $pid "*) continue ;;
     esac

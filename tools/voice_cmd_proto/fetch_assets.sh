@@ -12,6 +12,17 @@ ORT_VER="1.31.0-dev.20260914-8d85527a0"
 
 TFJS_URL="https://cdn.jsdelivr.net/npm/@huggingface/transformers@${TFJS_VER}/dist/transformers.min.js"
 ORT_BASE="https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist"
+CURRENT_TMP=""
+
+cleanup_tmp() {
+  if [ -n "$CURRENT_TMP" ]; then
+    rm -f "$CURRENT_TMP"
+    CURRENT_TMP=""
+  fi
+}
+trap cleanup_tmp EXIT
+trap 'cleanup_tmp; exit 130' INT
+trap 'cleanup_tmp; exit 143' TERM
 
 fetch_file() {
   local url="$1"
@@ -23,15 +34,18 @@ fetch_file() {
     return 0
   fi
   echo "downloading: $out"
-  if ! curl -L --fail --progress-bar -o "${out}.tmp" "$url"; then
-    rm -f "${out}.tmp"
+  CURRENT_TMP="${out}.tmp"
+  if ! curl -L --fail --progress-bar -o "$CURRENT_TMP" "$url"; then
+    rm -f "$CURRENT_TMP"
+    CURRENT_TMP=""
     if [ "$optional" = "1" ]; then
       echo "skipped optional: $url"
       return 0
     fi
     return 1
   fi
-  mv "${out}.tmp" "$out"
+  mv "$CURRENT_TMP" "$out"
+  CURRENT_TMP=""
 }
 
 fetch_whisper_model() {

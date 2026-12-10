@@ -15,6 +15,7 @@ SERVER_LOG="$(mktemp)"
 URL=""
 
 cleanup() {
+  trap - INT TERM EXIT
   if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
@@ -28,6 +29,9 @@ trap 'exit 143' TERM
 PORT=""
 for offset in $(seq 0 $((MAX_TRIES - 1))); do
   candidate=$((REQUESTED_PORT + offset))
+  if [ "$candidate" -gt 65535 ]; then
+    break
+  fi
   if ! python3 -c 'import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.close()' "$candidate" 2>/dev/null; then
     continue
   fi

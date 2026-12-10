@@ -47,6 +47,21 @@ constexpr int kFallbackExitCode = 42;
 constexpr int kEnvRefreshExitCode = 43;
 constexpr const char *kGraphCacheMagic = "MEISTER_PKG_GRAPH_V2";
 constexpr const char *kStampMagic = "MEISTER_STAMP_V2";
+constexpr std::size_t kMaxCachedDirs = 65536;
+constexpr std::size_t kMaxCachedPkgs = 4096;
+
+struct DirId {
+  dev_t dev;
+  ino_t ino;
+  bool operator==(const DirId &other) const { return dev == other.dev && ino == other.ino; }
+};
+
+struct DirIdHash {
+  std::size_t operator()(const DirId &id) const {
+    return std::hash<uint64_t>{}(static_cast<uint64_t>(id.dev)) ^
+           (std::hash<uint64_t>{}(static_cast<uint64_t>(id.ino)) << 1);
+  }
+};
 
 bool DebugEnabled() {
   static const bool enabled = []() {
@@ -200,9 +215,12 @@ bool ParsePackageXml(const std::string &xml_path, PkgInfo &out) {
 }
 
 void DiscoverPackagesRec(const std::string &dir, std::vector<PkgInfo> &pkgs,
-                         std::vector<DirStamp> &scanned_dirs) {
-  int64_t dir_mtime = 0;
-  if (!GetStatMtimeNs(dir, dir_mtime)) return;
+                         std::vector<DirStamp> &scanned_dirs,
+                         std::unordered_set<DirId, DirIdHash> &visited_dirs) {
+  struct stat dir_st {};
+  if (::stat(dir.c_str(), &dir_st) != 0 || !S_ISDIR(dir_st.st_mode)) return;
+  if (!visited_dirs.insert({dir_st.st_dev, dir_st.st_ino}).second) return;
+  const int64_t dir_mtime = StatMtimeNs(dir_st);
 
   if (FileExists(dir + "/COLCON_IGNORE") || FileExists(dir + "/AMENT_IGNORE")) return;
 
@@ -235,7 +253,7 @@ void DiscoverPackagesRec(const std::string &dir, std::vector<PkgInfo> &pkgs,
   ::closedir(dp);
   std::sort(subdirs.begin(), subdirs.end());
   for (const auto &sub : subdirs) {
-    DiscoverPackagesRec(sub, pkgs, scanned_dirs);
+    DiscoverPackagesRec(sub, pkgs, scanned_dirs, visited_dirs);
   }
 }
 
@@ -290,7 +308,7 @@ bool LoadGraphCache(const std::string &cache_path, const std::string &src_root,
   if (!std::getline(in, line) || line != src_root) return false;
 
   std::size_t n_dirs = 0;
-  if (!(in >> n_dirs)) return false;
+  if (!(in >> n_dirs) || n_dirs > kMaxCachedDirs) return false;
   std::getline(in, line);
   for (std::size_t i = 0; i < n_dirs; ++i) {
     int64_t cached_mtime = 0;
@@ -303,7 +321,7 @@ bool LoadGraphCache(const std::string &cache_path, const std::string &src_root,
   }
 
   std::size_t n_pkgs = 0;
-  if (!(in >> n_pkgs)) return false;
+  if (!(in >> n_pkgs) || n_pkgs == 0 || n_pkgs > kMaxCachedPkgs) return false;
   std::getline(in, line);
   pkgs.clear();
   pkgs.reserve(n_pkgs);
@@ -311,6 +329,7 @@ bool LoadGraphCache(const std::string &cache_path, const std::string &src_root,
     PkgInfo p;
     std::size_t n_deps = 0;
     if (!(in >> p.level >> p.pkg_xml_mtime_ns >> n_deps)) return false;
+    if (p.level < 0 || static_cast<std::size_t>(p.level) >= n_pkgs || n_deps > n_pkgs) return false;
     if (in.get() != '\t') return false;
     if (!std::getline(in, p.name, '\t')) return false;
     if (!std::getline(in, p.src_dir)) return false;
@@ -318,6 +337,7 @@ bool LoadGraphCache(const std::string &cache_path, const std::string &src_root,
     if (n_deps > 0) {
       for (std::size_t j = 0; j < n_deps; ++j) {
         if (!(in >> p.ws_deps[j])) return false;
+        if (p.ws_deps[j] < 0 || static_cast<std::size_t>(p.ws_deps[j]) >= n_pkgs) return false;
       }
       std::getline(in, line);
     }
@@ -354,9 +374,7 @@ void SaveGraphCache(const std::string &cache_path, const std::string &src_root,
     }
   }
   out.close();
-  if (out) {
-    ::rename(tmp.c_str(), cache_path.c_str());
-  } else {
+  if (!out || ::rename(tmp.c_str(), cache_path.c_str()) != 0) {
     ::unlink(tmp.c_str());
   }
 }
@@ -369,8 +387,12 @@ struct TreeScan {
   std::vector<std::string> all_files;
 };
 
-void ScanTreeRec(const std::string &base, const std::string &rel, TreeScan &out) {
+void ScanTreeRec(const std::string &base, const std::string &rel, TreeScan &out,
+                 std::unordered_set<DirId, DirIdHash> &visited_dirs) {
   const std::string cur = rel.empty() ? base : (base + "/" + rel);
+  struct stat cur_st {};
+  if (::stat(cur.c_str(), &cur_st) != 0 || !S_ISDIR(cur_st.st_mode)) return;
+  if (!visited_dirs.insert({cur_st.st_dev, cur_st.st_ino}).second) return;
   DIR *dp = ::opendir(cur.c_str());
   if (!dp) return;
   while (struct dirent *ent = ::readdir(dp)) {
@@ -381,7 +403,7 @@ void ScanTreeRec(const std::string &base, const std::string &rel, TreeScan &out)
     struct stat st {};
     if (::stat(child_full.c_str(), &st) != 0) continue;
     if (S_ISDIR(st.st_mode)) {
-      ScanTreeRec(base, child_rel, out);
+      ScanTreeRec(base, child_rel, out, visited_dirs);
     } else if (S_ISREG(st.st_mode)) {
       if (ShouldSkipTempFile(name)) continue;
       out.all_files.push_back(child_rel);
@@ -402,7 +424,8 @@ void ScanTreeRec(const std::string &base, const std::string &rel, TreeScan &out)
 
 TreeScan ScanPackageTree(const std::string &dir) {
   TreeScan res;
-  ScanTreeRec(dir, "", res);
+  std::unordered_set<DirId, DirIdHash> visited_dirs;
+  ScanTreeRec(dir, "", res, visited_dirs);
   std::sort(res.all_files.begin(), res.all_files.end());
   uint64_t h = 14695981039346656037ULL;
   for (const auto &f : res.all_files) {
@@ -416,7 +439,12 @@ TreeScan ScanPackageTree(const std::string &dir) {
 int64_t ScanMaxMtimeOnly(const std::string &dir) {
   int64_t max_mt = 0;
   std::vector<std::string> stack;
-  if (DirExists(dir)) stack.push_back(dir);
+  std::unordered_set<DirId, DirIdHash> visited_dirs;
+  struct stat root_st {};
+  if (::stat(dir.c_str(), &root_st) == 0 && S_ISDIR(root_st.st_mode)) {
+    visited_dirs.insert({root_st.st_dev, root_st.st_ino});
+    stack.push_back(dir);
+  }
   while (!stack.empty()) {
     std::string cur = std::move(stack.back());
     stack.pop_back();
@@ -429,7 +457,9 @@ int64_t ScanMaxMtimeOnly(const std::string &dir) {
       struct stat st {};
       if (::stat(full.c_str(), &st) != 0) continue;
       if (S_ISDIR(st.st_mode)) {
-        stack.push_back(std::move(full));
+        if (visited_dirs.insert({st.st_dev, st.st_ino}).second) {
+          stack.push_back(std::move(full));
+        }
       } else if (S_ISREG(st.st_mode)) {
         const int64_t mt = StatMtimeNs(st);
         if (mt > max_mt) max_mt = mt;
@@ -477,9 +507,7 @@ void WriteBuildStamp(const std::string &path, const BuildStamp &s) {
       << s.file_list_hash << ' ' << s.cmake_cache_mtime_ns << ' '
       << s.build_type << ' ' << s.build_testing << '\n';
   out.close();
-  if (out) {
-    ::rename(tmp.c_str(), path.c_str());
-  } else {
+  if (!out || ::rename(tmp.c_str(), path.c_str()) != 0) {
     ::unlink(tmp.c_str());
   }
 }
@@ -510,34 +538,50 @@ bool ValidateCmakeCache(const std::string &cache_path, const std::string &src_ro
 
 bool UnquoteBashWord(std::string_view raw, std::string &out) {
   out.clear();
-  if (raw.size() >= 3 && raw[0] == '$' && raw[1] == '\'' && raw.back() == '\'') {
-    for (std::size_t i = 2; i + 1 < raw.size(); ++i) {
-      if (raw[i] == '\\' && i + 2 < raw.size()) {
-        char c = raw[++i];
-        switch (c) {
-          case 'n': out.push_back('\n'); break;
-          case 't': out.push_back('\t'); break;
-          case 'r': out.push_back('\r'); break;
-          case '\\': out.push_back('\\'); break;
-          case '\'': out.push_back('\''); break;
-          default: out.push_back(c); break;
-        }
-      } else {
-        out.push_back(raw[i]);
-      }
-    }
-    return true;
-  }
-  if (raw.size() >= 2 && raw.front() == '\'' && raw.back() == '\'') {
-    out.assign(raw.substr(1, raw.size() - 2));
-    return true;
-  }
   out.reserve(raw.size());
-  for (std::size_t i = 0; i < raw.size(); ++i) {
-    if (raw[i] == '\\' && i + 1 < raw.size()) {
-      out.push_back(raw[++i]);
+  for (std::size_t i = 0; i < raw.size();) {
+    if (raw[i] == '$' && i + 1 < raw.size() && raw[i + 1] == '\'') {
+      i += 2;
+      bool closed = false;
+      while (i < raw.size()) {
+        if (raw[i] == '\'') {
+          ++i;
+          closed = true;
+          break;
+        }
+        if (raw[i] == '\\' && i + 1 < raw.size()) {
+          const char c = raw[++i];
+          switch (c) {
+            case 'n': out.push_back('\n'); break;
+            case 't': out.push_back('\t'); break;
+            case 'r': out.push_back('\r'); break;
+            case '\\': out.push_back('\\'); break;
+            case '\'': out.push_back('\''); break;
+            default: out.push_back(c); break;
+          }
+          ++i;
+        } else {
+          out.push_back(raw[i++]);
+        }
+      }
+      if (!closed) return false;
+    } else if (raw[i] == '\'') {
+      ++i;
+      bool closed = false;
+      while (i < raw.size()) {
+        if (raw[i] == '\'') {
+          ++i;
+          closed = true;
+          break;
+        }
+        out.push_back(raw[i++]);
+      }
+      if (!closed) return false;
+    } else if (raw[i] == '\\' && i + 1 < raw.size()) {
+      out.push_back(raw[i + 1]);
+      i += 2;
     } else {
-      out.push_back(raw[i]);
+      out.push_back(raw[i++]);
     }
   }
   return true;
@@ -596,8 +640,17 @@ int RunNinjaBuild(const std::string &ninja_bin, const std::string &build_dir, in
   while (::waitpid(pid, &status, 0) < 0) {
     if (errno != EINTR) return 1;
   }
-  if (WIFEXITED(status)) return WEXITSTATUS(status);
-  return 1;
+  int rc = 1;
+  if (WIFEXITED(status)) {
+    rc = WEXITSTATUS(status);
+  } else if (WIFSIGNALED(status)) {
+    rc = 128 + WTERMSIG(status);
+  }
+  // Avoid colliding with internal sentinel codes handled by ./build.
+  if (rc == kFallbackExitCode || rc == kEnvRefreshExitCode) {
+    return 1;
+  }
+  return rc;
 }
 
 std::unordered_set<pid_t> CollectAncestorPids() {
@@ -632,13 +685,17 @@ bool ProcessInDomain(long pid_l, std::string_view domain_kv) {
   if (fd < 0) return false;
   char buf[32768];
   std::string carry;
+  bool skip_until_nul = false;
   while (true) {
     const ssize_t n = ::read(fd, buf, sizeof(buf));
     if (n <= 0) break;
     std::size_t start = 0;
     for (ssize_t i = 0; i < n; ++i) {
       if (buf[i] == '\0') {
-        if (carry.empty()) {
+        if (skip_until_nul) {
+          skip_until_nul = false;
+          carry.clear();
+        } else if (carry.empty()) {
           if (std::string_view(buf + start, static_cast<std::size_t>(i) - start) == domain_kv) {
             ::close(fd);
             return true;
@@ -654,13 +711,18 @@ bool ProcessInDomain(long pid_l, std::string_view domain_kv) {
         start = static_cast<std::size_t>(i) + 1;
       }
     }
-    if (start < static_cast<std::size_t>(n)) {
-      carry.append(buf + start, static_cast<std::size_t>(n) - start);
-      if (carry.size() > 65536) carry.clear();
+    if (!skip_until_nul && start < static_cast<std::size_t>(n)) {
+      const std::size_t rem = static_cast<std::size_t>(n) - start;
+      if (carry.size() + rem > 65536) {
+        carry.clear();
+        skip_until_nul = true;
+      } else {
+        carry.append(buf + start, rem);
+      }
     }
   }
   ::close(fd);
-  return !carry.empty() && carry == domain_kv;
+  return !skip_until_nul && !carry.empty() && carry == domain_kv;
 }
 
 int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view custom_pat) {
@@ -766,10 +828,28 @@ int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view c
   }
   for (pid_t p : targets) ::kill(p, SIGINT);
 
+  auto is_live_non_zombie = [](pid_t p) -> bool {
+    if (::kill(p, 0) != 0) return false;
+    char spath[64];
+    std::snprintf(spath, sizeof(spath), "/proc/%d/stat", static_cast<int>(p));
+    const int fd = ::open(spath, O_RDONLY);
+    if (fd < 0) return false;
+    char sbuf[512];
+    const ssize_t n = ::read(fd, sbuf, sizeof(sbuf) - 1);
+    ::close(fd);
+    if (n <= 0) return false;
+    sbuf[n] = '\0';
+    const char *rparen = std::strrchr(sbuf, ')');
+    if (!rparen) return true;
+    char state = 0;
+    if (std::sscanf(rparen + 1, " %c", &state) != 1) return true;
+    return state != 'Z' && state != 'X';
+  };
+
   auto alive_count = [&]() {
     std::size_t cnt = 0;
     for (pid_t p : targets) {
-      if (::kill(p, 0) == 0) ++cnt;
+      if (is_live_non_zombie(p)) ++cnt;
     }
     return cnt;
   };
@@ -780,7 +860,7 @@ int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view c
       std::cout << "==> 残存プロセスを SIGKILL で強制終了...\n";
     }
     for (pid_t p : targets) {
-      if (::kill(p, 0) == 0) ::kill(p, SIGKILL);
+      if (is_live_non_zombie(p)) ::kill(p, SIGKILL);
     }
     for (int i = 0; i < 50 && alive_count() > 0; ++i) ::usleep(10000);
   }
@@ -860,7 +940,8 @@ int main(int argc, char **argv) {
   std::vector<PkgInfo> pkgs;
   if (!LoadGraphCache(graph_cache, src_root, pkgs)) {
     std::vector<DirStamp> dirs;
-    DiscoverPackagesRec(src_root, pkgs, dirs);
+    std::unordered_set<DirId, DirIdHash> visited_dirs;
+    DiscoverPackagesRec(src_root, pkgs, dirs, visited_dirs);
     if (pkgs.empty() || !ComputeTopoLevels(pkgs)) return kFallbackExitCode;
     SaveGraphCache(graph_cache, src_root, dirs, pkgs);
   }
@@ -876,10 +957,13 @@ int main(int argc, char **argv) {
     targets.resize(pkgs.size());
     for (int i = 0; i < static_cast<int>(pkgs.size()); ++i) targets[i] = i;
   } else {
+    std::unordered_set<int> seen_targets;
     for (const auto &r : requested) {
       auto it = name_to_idx.find(r);
       if (it == name_to_idx.end()) return kFallbackExitCode;
-      targets.push_back(it->second);
+      if (seen_targets.insert(it->second).second) {
+        targets.push_back(it->second);
+      }
     }
   }
 

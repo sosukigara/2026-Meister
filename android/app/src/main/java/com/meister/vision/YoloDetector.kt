@@ -8,8 +8,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
 import android.util.Log
 import java.nio.FloatBuffer
+import java.util.Arrays
 
 // Pre/infer/post pipeline matches PC yolo_detector.cpp.
 class YoloDetector(
@@ -51,11 +54,23 @@ class YoloDetector(
     private val inputName: String
     val inputSize: Int
     val usingNnapi: Boolean
+    private val pixelCount: Int
+    private val inputData: FloatArray
+    private val inputBuffer: FloatBuffer
+    private val inputPixels: IntArray
+    private val inputShape: LongArray
+    private val paddedBitmap: Bitmap
+    private val paddedCanvas: Canvas
+    private val srcRect = Rect()
+    private val dstRect = Rect()
+    private val resizePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    @Volatile private var closed: Boolean = false
     @Volatile var lastPreMs: Long = 0
     @Volatile var lastInferMs: Long = 0
 
     init {
         check(modelName.isNotBlank()) { "modelName is blank" }
+        require(threads > 0) { "threads must be > 0, got $threads" }
         val modelBytes = try {
             context.assets.open(modelName).use { it.readBytes() }
         } catch (e: Exception) {
@@ -73,72 +88,81 @@ class YoloDetector(
         }
         session = created.first
         usingNnapi = created.second
-        inputName = session.inputNames.firstOrNull() ?: "images"
-        val shape = (session.inputInfo[inputName]?.info as? TensorInfo)?.shape
-        inputSize = if (shape != null && shape.size == 4 && shape[0] == 1L &&
-            shape[1] == 3L && shape[2] == shape[3] && shape[2] > 0
-        ) {
-            shape[2].toInt()
-        } else {
-            DEFAULT_INPUT_SIZE
+        try {
+            inputName = session.inputNames.firstOrNull() ?: "images"
+            val shape = (session.inputInfo[inputName]?.info as? TensorInfo)?.shape
+            inputSize = if (shape != null && shape.size == 4 && shape[0] == 1L &&
+                shape[1] == 3L && shape[2] == shape[3] && shape[2] > 0
+            ) {
+                shape[2].toInt()
+            } else {
+                DEFAULT_INPUT_SIZE
+            }
+            pixelCount = inputSize * inputSize
+            inputData = FloatArray(3 * pixelCount)
+            inputBuffer = FloatBuffer.wrap(inputData)
+            inputPixels = IntArray(pixelCount)
+            inputShape = longArrayOf(1, 3, inputSize.toLong(), inputSize.toLong())
+            paddedBitmap = Bitmap.createBitmap(inputSize, inputSize, Bitmap.Config.ARGB_8888)
+            paddedCanvas = Canvas(paddedBitmap)
+        } catch (t: Throwable) {
+            session.close()
+            throw t
         }
     }
 
     override fun label(): String = "YOLOv8n-$inputSize+" + if (usingNnapi) "NNAPI" else "CPU"
 
     // Run a dummy pass to verify the session works; call off the UI thread.
+    @Synchronized
     fun validate() {
-        val n = inputSize * inputSize
-        val zeros = FloatBuffer.wrap(FloatArray(3 * n))
-        val shape = longArrayOf(1, 3, inputSize.toLong(), inputSize.toLong())
-        OnnxTensor.createTensor(env, zeros, shape).use { tensor ->
+        check(!closed) { "YoloDetector is closed" }
+        Arrays.fill(inputData, 0f)
+        inputBuffer.rewind()
+        OnnxTensor.createTensor(env, inputBuffer, inputShape).use { tensor ->
             session.run(mapOf(inputName to tensor)).use { result ->
                 @Suppress("UNCHECKED_CAST")
-                val out = (result[0].value as Array<Array<FloatArray>>)[0]
+                val batch = result[0].value as Array<Array<FloatArray>>
+                require(batch.isNotEmpty()) { "empty batch output" }
+                val out = batch[0]
                 require(out.size == YoloPostprocess.CHANNELS) { "bad channels: ${out.size}" }
                 require(out[0].isNotEmpty()) { "empty output" }
             }
         }
     }
 
+    @Synchronized
     override fun detect(input: Bitmap, threshold: Float): List<Detection> {
+        if (closed || paddedBitmap.isRecycled || input.isRecycled) return emptyList()
+        if (input.width <= 0 || input.height <= 0) return emptyList()
+
         val tPre0 = System.nanoTime()
         val lb = YoloPostprocess.letterboxMath(input.width, input.height, inputSize)
-        val n = inputSize * inputSize
-        val data = FloatArray(3 * n)
-        val pixels = IntArray(n)
-        val padded = Bitmap.createBitmap(inputSize, inputSize, Bitmap.Config.ARGB_8888)
-        try {
-            padded.eraseColor(Color.rgb(PAD_COLOR, PAD_COLOR, PAD_COLOR))
-            val scaled = if (lb.newW == input.width && lb.newH == input.height) {
-                input
-            } else {
-                Bitmap.createScaledBitmap(input, lb.newW, lb.newH, true)
-            }
-            try {
-                Canvas(padded).drawBitmap(scaled, lb.padW.toFloat(), lb.padH.toFloat(), null)
-            } finally {
-                if (scaled !== input) scaled.recycle()
-            }
-            padded.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
-        } finally {
-            padded.recycle()
-        }
+        val n = pixelCount
+        paddedBitmap.eraseColor(Color.rgb(PAD_COLOR, PAD_COLOR, PAD_COLOR))
+        srcRect.set(0, 0, input.width, input.height)
+        dstRect.set(lb.padW, lb.padH, lb.padW + lb.newW, lb.padH + lb.newH)
+        paddedCanvas.drawBitmap(input, srcRect, dstRect, resizePaint)
+        paddedBitmap.getPixels(inputPixels, 0, inputSize, 0, 0, inputSize, inputSize)
+        val inv255 = 1f / 255f
+        val n2 = 2 * n
         for (i in 0 until n) {
-            val p = pixels[i]
-            data[i] = ((p shr 16) and 0xFF) / 255f
-            data[n + i] = ((p shr 8) and 0xFF) / 255f
-            data[2 * n + i] = (p and 0xFF) / 255f
+            val p = inputPixels[i]
+            inputData[i] = ((p shr 16) and 0xFF) * inv255
+            inputData[n + i] = ((p shr 8) and 0xFF) * inv255
+            inputData[n2 + i] = (p and 0xFF) * inv255
         }
+        inputBuffer.rewind()
 
         lastPreMs = (System.nanoTime() - tPre0) / 1_000_000
         val tInfer0 = System.nanoTime()
         val channels: Array<FloatArray> = try {
-            OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1, 3, inputSize.toLong(), inputSize.toLong())).use { tensor ->
+            OnnxTensor.createTensor(env, inputBuffer, inputShape).use { tensor ->
                 session.run(mapOf(inputName to tensor)).use { result ->
                     @Suppress("UNCHECKED_CAST")
-                    val out = (result[0].value as Array<Array<FloatArray>>)[0]
-                    out
+                    val batch = result[0].value as Array<Array<FloatArray>>
+                    if (batch.isEmpty()) return emptyList()
+                    batch[0]
                 }
             }
         } catch (e: Exception) {
@@ -151,12 +175,25 @@ class YoloDetector(
             return emptyList()
         }
         val gridCells = channels[0].size
+        if (gridCells == 0 || channels.any { it.size != gridCells }) {
+            Log.e(TAG, "malformed output grid cells: $gridCells")
+            return emptyList()
+        }
         return YoloPostprocess.postprocess(
             channels, gridCells, lb, input.width, input.height, threshold, IOU_THRESHOLD,
         )
     }
 
+    @Synchronized
     override fun close() {
-        session.close()
+        if (closed) return
+        closed = true
+        try {
+            if (!paddedBitmap.isRecycled) {
+                paddedBitmap.recycle()
+            }
+        } finally {
+            session.close()
+        }
     }
 }

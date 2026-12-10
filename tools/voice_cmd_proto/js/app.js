@@ -73,6 +73,7 @@ let lastJsonString = '';
 let pttActive = false;
 let utteranceSeq = 0;
 let initRunSeq = 0;
+let copyResetTimerId = null;
 const ruriNlu = new RuriHybridNlu();
 
 const engine = new OfflineSttEngine({
@@ -162,7 +163,13 @@ function setStatus(state, message) {
 async function handleUtterance(rawText, source, timing = {}) {
   const mySeq = ++utteranceSeq;
   const parseStartedAt = performance.now();
-  const result = await ruriNlu.parse(rawText);
+  let result;
+  try {
+    result = await ruriNlu.parse(rawText);
+  } catch (_) {
+    // Fall back to deterministic Tier 1 parser if the semantic worker fails unexpectedly.
+    result = parseCommand(rawText);
+  }
   if (mySeq !== utteranceSeq) return;
   const parseMs = performance.now() - parseStartedAt;
   const e2eMs = Number.isFinite(timing.inputAt) ? Math.round(performance.now() - timing.inputAt) : 0;
@@ -248,8 +255,8 @@ function bindEvents() {
   el.gainValue.textContent = `${CONFIG.defaultMicGain.toFixed(1)}x`;
   el.gainSlider.addEventListener('input', () => {
     const val = Number.parseFloat(el.gainSlider.value);
-    el.gainValue.textContent = `${val.toFixed(1)}x`;
     engine.setMicGain(val);
+    el.gainValue.textContent = `${engine.micGain.toFixed(1)}x`;
   });
 
   el.pttBtn.addEventListener('pointerdown', (e) => {
@@ -301,15 +308,20 @@ function bindEvents() {
 
   el.copyBtn.addEventListener('click', async () => {
     if (!lastJsonString) return;
+    if (copyResetTimerId !== null) {
+      window.clearTimeout(copyResetTimerId);
+      copyResetTimerId = null;
+    }
     try {
       await navigator.clipboard.writeText(lastJsonString);
       el.copyBtn.textContent = 'コピーしました';
-      window.setTimeout(() => {
-        el.copyBtn.textContent = 'コピー';
-      }, 1500);
     } catch (_) {
       el.copyBtn.textContent = 'コピー失敗';
     }
+    copyResetTimerId = window.setTimeout(() => {
+      copyResetTimerId = null;
+      el.copyBtn.textContent = 'コピー';
+    }, 1500);
   });
 
   el.reloadBtn.addEventListener('click', () => initEngine(el.modelSelect.value));

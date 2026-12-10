@@ -4,10 +4,14 @@
 import { RURI_CLASSES } from './ruri_prototypes.js';
 
 export function l2NormalizeInPlace(vec, offset = 0, dim = vec.length) {
+  if (!vec || offset < 0 || dim <= 0 || offset + dim > vec.length) {
+    return vec;
+  }
   let sumSq = 0;
   const end = offset + dim;
   for (let i = offset; i < end; i += 1) {
     const v = vec[i];
+    if (!Number.isFinite(v)) return vec;
     sumSq += v * v;
   }
   const norm = Math.sqrt(sumSq);
@@ -20,6 +24,20 @@ export function l2NormalizeInPlace(vec, offset = 0, dim = vec.length) {
 
 export class RuriVectorScorer {
   constructor(protoMatrix, dim, classIndices, numClasses = RURI_CLASSES.length) {
+    if (!Number.isInteger(dim) || dim <= 0) {
+      throw new RangeError(`dim must be a positive integer, got ${dim}`);
+    }
+    if (!Number.isInteger(numClasses) || numClasses <= 0 || numClasses > RURI_CLASSES.length) {
+      throw new RangeError(`numClasses out of range: ${numClasses}`);
+    }
+    if (!protoMatrix || !classIndices || protoMatrix.length < classIndices.length * dim) {
+      throw new RangeError('protoMatrix length does not match classIndices * dim');
+    }
+    for (let p = 0; p < classIndices.length; p += 1) {
+      if (classIndices[p] < 0 || classIndices[p] >= numClasses) {
+        throw new RangeError(`classIndices[${p}]=${classIndices[p]} out of range [0, ${numClasses})`);
+      }
+    }
     this.matrix = protoMatrix; // flat normalized Float32Array [numProtos * dim]
     this.dim = dim;
     this.classIndices = classIndices; // Uint8Array [numProtos]
@@ -32,6 +50,7 @@ export class RuriVectorScorer {
     const minScore = options.minScore ?? 0.52;
     const minMargin = options.minMargin ?? 0.03;
     const dim = this.dim;
+    if (!queryVec || queryVec.length < dim) return null;
     const matrix = this.matrix;
     const classIndices = this.classIndices;
     const classScores = this.classScores;
@@ -57,6 +76,7 @@ export class RuriVectorScorer {
       for (; j < dim; j += 1) {
         dot += queryVec[j] * matrix[base + j];
       }
+      if (!Number.isFinite(dot)) return null;
       const cIdx = classIndices[p];
       if (dot > classScores[cIdx]) classScores[cIdx] = dot;
     }
