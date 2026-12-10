@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -18,6 +19,28 @@ struct ScanFilterConfig {
   double max_tilt_rad = 0.25;              // [rad] reject scans tilted beyond this
 };
 
+inline ScanFilterConfig SanitizeScanFilterConfig(ScanFilterConfig cfg) noexcept {
+  if (!std::isfinite(cfg.speckle_max_neighbor_diff_m) || cfg.speckle_max_neighbor_diff_m < 0.0f) {
+    cfg.speckle_max_neighbor_diff_m = 0.25f;
+  }
+  if (!std::isfinite(cfg.deskew_min_wz_rad_s) || cfg.deskew_min_wz_rad_s < 0.0) {
+    cfg.deskew_min_wz_rad_s = 0.05;
+  }
+  if (!std::isfinite(cfg.deskew_min_vx_mps) || cfg.deskew_min_vx_mps < 0.0) {
+    cfg.deskew_min_vx_mps = 0.02;
+  }
+  if (!std::isfinite(cfg.deskew_sign) || cfg.deskew_sign == 0.0) {
+    cfg.deskew_sign = 1.0;
+  }
+  cfg.min_intensity = std::clamp(cfg.min_intensity, 0, 255);
+  if (!std::isfinite(cfg.max_tilt_rad) || cfg.max_tilt_rad < 0.0) {
+    cfg.max_tilt_rad = 0.25;
+  } else {
+    cfg.max_tilt_rad = std::min(cfg.max_tilt_rad, 1.5);
+  }
+  return cfg;
+}
+
 /// Precomputed per-scan/packet IMU tilt coefficients to avoid per-point sin/cos/hypot calls.
 struct TiltTransform {
   double sin_pitch = 0.0;
@@ -32,7 +55,7 @@ struct TiltTransform {
     TiltTransform t{};
     if (!std::isfinite(roll_rad) || !std::isfinite(pitch_rad) ||
         !std::isfinite(max_tilt_rad) || max_tilt_rad < 0.0 ||
-        (roll_rad * roll_rad + pitch_rad * pitch_rad) > (max_tilt_rad * max_tilt_rad)) {
+        std::hypot(roll_rad, pitch_rad) > max_tilt_rad) {
       t.valid = false;
       return t;
     }
@@ -51,7 +74,8 @@ struct TiltTransform {
 
   /// Zero-trig range-only projection (preserved for API compatibility).
   float ProjectCosSin(float range_m, double cos_beam, double sin_beam) const noexcept {
-    if (!valid || !std::isfinite(range_m) || range_m <= 0.0f) {
+    if (!valid || !std::isfinite(range_m) || range_m <= 0.0f ||
+        !std::isfinite(cos_beam) || !std::isfinite(sin_beam)) {
       return std::numeric_limits<float>::infinity();
     }
     const double z_world = -sin_pitch * cos_beam + cos_pitch_sin_roll * sin_beam;
@@ -66,7 +90,8 @@ struct TiltTransform {
   void ProjectFullCosSin(
       double range_m, double cos_beam, double sin_beam,
       double& out_angle_rad, double& out_range_m) const noexcept {
-    if (!valid || !std::isfinite(range_m) || range_m <= 0.0) {
+    if (!valid || !std::isfinite(range_m) || range_m <= 0.0 ||
+        !std::isfinite(cos_beam) || !std::isfinite(sin_beam)) {
       out_angle_rad = 0.0;
       out_range_m = std::numeric_limits<double>::infinity();
       return;
@@ -119,6 +144,13 @@ inline DeskewedPoint DeskewPointSE2CosSin(
     double dt,
     double vx_mps,
     double dtheta) noexcept {
+  if (!std::isfinite(range_m) || range_m <= 0.0 ||
+      !std::isfinite(cos_adj) || !std::isfinite(sin_adj)) {
+    return DeskewedPoint{0.0, std::numeric_limits<double>::infinity()};
+  }
+  if (!std::isfinite(dt) || !std::isfinite(vx_mps) || !std::isfinite(dtheta)) {
+    return DeskewedPoint{std::atan2(sin_adj, cos_adj), range_m};
+  }
   const double half = 0.5 * dtheta;
   double sin_h = 0.0, cos_h = 1.0, sinc_h = 1.0;
   detail::FastSmallHalfAngle(half, sin_h, cos_h, sinc_h);
@@ -139,13 +171,17 @@ inline DeskewedPoint DeskewPointSE2(
     double min_vx_mps = 0.02,
     double min_wz_rad_s = 0.05,
     double deskew_sign = 1.0) noexcept {
-  if (!std::isfinite(range_m) || !std::isfinite(beam_angle_rad) ||
+  if (!std::isfinite(range_m) || range_m <= 0.0 || !std::isfinite(beam_angle_rad) ||
       !std::isfinite(point_fraction) || !std::isfinite(scan_time_s) ||
       !std::isfinite(deskew_sign) || scan_time_s <= 0.0) {
     return DeskewedPoint{beam_angle_rad, range_m};
   }
-  const bool has_wz = std::isfinite(wz_rad_s) && std::fabs(wz_rad_s) >= min_wz_rad_s;
-  const bool has_vx = std::isfinite(vx_mps) && std::fabs(vx_mps) >= min_vx_mps;
+  const double safe_min_vx =
+      (std::isfinite(min_vx_mps) && min_vx_mps >= 0.0) ? min_vx_mps : 0.02;
+  const double safe_min_wz =
+      (std::isfinite(min_wz_rad_s) && min_wz_rad_s >= 0.0) ? min_wz_rad_s : 0.05;
+  const bool has_wz = std::isfinite(wz_rad_s) && std::fabs(wz_rad_s) >= safe_min_wz;
+  const bool has_vx = std::isfinite(vx_mps) && std::fabs(vx_mps) >= safe_min_vx;
   if (!has_wz && !has_vx) {
     return DeskewedPoint{beam_angle_rad, range_m};
   }
@@ -169,9 +205,11 @@ inline double ComputeDeskewAngleOffsetDeg(
     double wz_rad_s,
     double min_wz_rad_s = 0.05,
     double deskew_sign = 1.0) noexcept {
+  const double safe_min_wz =
+      (std::isfinite(min_wz_rad_s) && min_wz_rad_s >= 0.0) ? min_wz_rad_s : 0.05;
   if (!std::isfinite(point_fraction) || !std::isfinite(scan_time_s) ||
       !std::isfinite(wz_rad_s) || !std::isfinite(deskew_sign) ||
-      std::fabs(wz_rad_s) < min_wz_rad_s || scan_time_s <= 0.0) {
+      std::fabs(wz_rad_s) < safe_min_wz || scan_time_s <= 0.0) {
     return 0.0;
   }
   const double clamped_frac = point_fraction < 0.0 ? 0.0 : (point_fraction > 1.0 ? 1.0 : point_fraction);
