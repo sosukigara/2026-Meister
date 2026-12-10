@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.util.AttributeSet
 import android.view.View
+import java.util.Locale
 import kotlin.math.max
 
 // Must match PreviewView FILL (centerCrop) transform.
@@ -30,7 +31,7 @@ class DetectionOverlayView @JvmOverloads constructor(
     }
 
     fun setDetections(detections: List<Detection>, imageWidth: Int, imageHeight: Int) {
-        items = detections
+        items = if (detections.isEmpty()) emptyList() else detections.toList()
         frameW = imageWidth.toFloat().coerceAtLeast(1f)
         frameH = imageHeight.toFloat().coerceAtLeast(1f)
         postInvalidate()
@@ -43,9 +44,11 @@ class DetectionOverlayView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (width <= 0 || height <= 0 || items.isEmpty()) return
         val scale = max(width / frameW, height / frameH)
         val dx = (width - frameW * scale) / 2f
         val dy = (height - frameH * scale) / 2f
+        val minTextY = textPaint.textSize
         for (d in items) {
             val left = dx + d.x1 * scale
             val right = dx + d.x2 * scale
@@ -54,8 +57,9 @@ class DetectionOverlayView @JvmOverloads constructor(
             val l = if (mirror) width - right else left
             val r = if (mirror) width - left else right
             canvas.drawRect(l, top, r, bottom, boxPaint)
-            val tx = if (mirror) width - right else left
-            canvas.drawText("${d.className} ${"%.2f".format(d.score)}", tx, top - 8f, textPaint)
+            val ty = (top - 8f).coerceAtLeast(minTextY)
+            val label = String.format(Locale.US, "%s %.2f", d.className, d.score)
+            canvas.drawText(label, l, ty, textPaint)
         }
     }
 }
