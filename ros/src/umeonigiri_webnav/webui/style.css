@@ -1541,9 +1541,78 @@ kbd {
   color: var(--ink);
   letter-spacing: 0.02em;
 }
-.teleop-pad {
+.gamepad-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.gamepad-name {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gamepad-hint {
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.gamepad-axes {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.gamepad-axis {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: 20px minmax(0, 1fr) 42px;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.gamepad-axis-key {
+  letter-spacing: 0.04em;
+}
+.gamepad-axis b {
+  font-weight: 500;
+  text-align: right;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.gamepad-axis-track {
+  position: relative;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--surface-3);
+}
+.gamepad-axis-track::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: 50%;
+  width: 1px;
+  background: var(--line-strong);
+}
+.gamepad-axis-track i {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  transform: translate(-50%, -50%);
+  transition: left 40ms linear, background 80ms linear;
+}
+.gamepad-axis-track i[data-active="true"] {
+  background: var(--cyan);
+}
+.teleop-pad {
+  display: grid;  grid-template-columns: repeat(3, 1fr);
   gap: 5px;
   max-width: 210px;
   margin: 0 auto;

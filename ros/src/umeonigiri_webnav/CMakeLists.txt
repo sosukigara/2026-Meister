@@ -38,8 +38,12 @@ add_library(umeonigiri_webnav_core SHARED
   src/command_routes.cpp
   src/command_worker.cpp
   src/coverage_planner.cpp
+  src/gamepad_mapping.cpp
+  src/gamepad_routes.cpp
+  src/gamepad_worker.cpp
   src/http_app.cpp
   src/http_support.cpp
+  src/linux_joystick.cpp
   src/map_cache.cpp
   src/map_store.cpp
   src/mode_worker.cpp
@@ -137,6 +141,12 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_teleop_routes test/test_teleop_routes.cpp)
   target_link_libraries(test_teleop_routes umeonigiri_webnav_core)
+
+  ament_add_gtest(test_gamepad_mapping test/test_gamepad_mapping.cpp)
+  target_link_libraries(test_gamepad_mapping umeonigiri_webnav_core)
+
+  ament_add_gtest(test_gamepad_routes test/test_gamepad_routes.cpp)
+  target_link_libraries(test_gamepad_routes umeonigiri_webnav_core)
 
   ament_add_gtest(test_webui_bind test/test_webui_bind.cpp)
   target_link_libraries(test_webui_bind umeonigiri_webnav_core)

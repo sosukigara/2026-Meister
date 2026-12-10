@@ -268,3 +268,14 @@ cd .. && ./kill.sh                     # Clean up (same domain only)
 - Defaults: eye-in-hand camera 80×60 at 45 sim Hz, physics step 10 ms, base camera 1 sim Hz. All can be overridden via launch arguments (do not modify Xacro defaults).
 - Do not throttle physics with `gz sim -z`, as it slows sensor updates as well (measured 9.6 Hz).
 - With `use_topic_input:=false`, `yolo_grasp_node` opens `/dev/video0` as before.
+
+## 15. Controller Teleop (Web UI)
+
+A gamepad plugged into the PC drives the same `/cmd_vel` path as the on-screen pad. Arm it with the **PAD** toggle in the 手動 tab; the browser sends a heartbeat on every poll and the server disarms 2.5 s after the UI stops polling (tab hidden, page closed, network loss).
+
+- Default mapping (DualShock 4, verified against the SDL mapping): left stick Y = forward/back, right stick X = turn, `✕` = stop, deadzone 0.12. Axis indices come from `gamepad_mapping.hpp`.
+- The controller is armed only while the 手動 tab is open. Switching tabs, pressing 停止, or the emergency cancel disarms it.
+- Device override (for a second pad or a different `/dev/input/js*`): `MEISTER_GAMEPAD_DEVICE=/dev/input/js1 ros2 run umeonigiri_webnav umeonigiri_webnav_server`.
+- Inspect from a shell: `curl -s http://localhost:8088/api/teleop/gamepad` shows connection, axes, button state, and the applied limits.
+- The stick limits follow the 並進速度 / 旋回速度 sliders in the 手動 tab.
+

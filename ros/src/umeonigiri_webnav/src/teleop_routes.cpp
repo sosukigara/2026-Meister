@@ -13,18 +13,6 @@ namespace {
 
 using nlohmann::json;
 
-bool ExtractFiniteDouble(const json& obj, const char* key, double* out) {
-  if (!obj.contains(key) || !obj[key].is_number()) {
-    return false;
-  }
-  const double value = obj[key].get<double>();
-  if (!std::isfinite(value)) {
-    return false;
-  }
-  *out = value;
-  return true;
-}
-
 bool IsValidSuspensionMode(const std::string& mode) {
   return mode == "sync" || mode == "differential" || mode == "independent";
 }
