@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
-  <!-- Realistic 100 Hz BMI270-class IMU on base_link (matches real m5stack_imu /imu/data). -->
+  <!-- Realistic 50 Hz BMI270-class IMU on base_link (matches real m5stack_imu /imu/data). -->
   <gazebo reference="base_link">
     <sensor name="imu_sensor" type="imu">
       <topic>/imu/data</topic>
