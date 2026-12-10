@@ -8,7 +8,7 @@
 #include <cmath>
 #include <memory>
 #include <string>
-#include <unordered_map>
+#include <vector>
 
 #include <geometry_msgs/msg/twist.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -16,34 +16,20 @@
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <std_msgs/msg/float64.hpp>
 
+#include "umeonigiri_autonomy/chassis_4ws_kinematics.hpp"
+
 namespace {
 
-struct WheelSpec {
-  const char* wheel_name;
-  const char* steer_name;       // nullptr for non-steerable middle wheels
-  const char* steer_joint_name; // precomputed to avoid per-callback std::string allocations
-  double x;
-  double y;
-};
+using umeonigiri_autonomy::kChassisWheelRadiusM;
+using umeonigiri_autonomy::kChassisWheels;
 
-// CAD-verified 6W 4WS geometry (ros/config/meister_robot.yaml / A0000_2026マイスター_全体.STEP).
-constexpr double kWheelRadiusM = 0.090;
-constexpr double kMaxSteerRad = M_PI_2;
-constexpr std::array<WheelSpec, 6> kWheels = {{
-    {"wheel_fl", "steer_fl", "steer_fl_joint",  0.3037,  0.1713},
-    {"wheel_fr", "steer_fr", "steer_fr_joint",  0.3037, -0.1713},
-    {"wheel_ml", nullptr,    nullptr,          -0.0004,  0.1713},
-    {"wheel_mr", nullptr,    nullptr,          -0.0004, -0.1713},
-    {"wheel_rl", "steer_rl", "steer_rl_joint", -0.3037,  0.1713},
-    {"wheel_rr", "steer_rr", "steer_rr_joint", -0.3037, -0.1713},
-}};
 constexpr double kJointStateMinPeriodSec = 0.04;  // 25 Hz cap on /joint_states forwarding
 constexpr double kJointStateKeepaliveSec = 0.50;  // 2 Hz keepalive when chassis joints are static
 constexpr double kCmdKeepaliveSec = 0.50;         // 2 Hz keepalive when commands are unchanged
 
 constexpr double kCmdTimeoutSec = 0.5;
 constexpr double kControlPeriodSec = 0.02;  // 50 Hz
-// Realistic FOC wheel angular acceleration cap (12 rad/s^2 ~= 1.08 m/s^2 linear).
+// Realistic FOC wheel angular acceleration cap (28 rad/s^2 ~= 2.52 m/s^2 linear at R = 0.090 m).
 constexpr double kMaxWheelAccelRadS2 = 28.0;
 
 struct SuspensionSpec {
@@ -68,16 +54,17 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
  public:
   Chassis4wsGazeboBridge() : rclcpp::Node("chassis_4ws_gazebo_bridge") {
     // 14 motor rps / 20:1 gear * pi * 0.180 m = 0.396 m/s (meister_robot.yaml).
-    max_wheel_speed_mps_ = std::max(0.01, declare_parameter<double>("max_wheel_speed_mps", 0.396));
+    const double raw_vmax = declare_parameter<double>("max_wheel_speed_mps", 0.396);
+    max_wheel_speed_mps_ = std::isfinite(raw_vmax) ? std::clamp(raw_vmax, 0.01, 5.0) : 0.396;
     publish_joint_states_ = declare_parameter<bool>("publish_joint_states", true);
 
     const auto cmd_qos = rclcpp::QoS(rclcpp::KeepLast(1));
-    for (size_t i = 0; i < kWheels.size(); ++i) {
+    for (size_t i = 0; i < kChassisWheels.size(); ++i) {
       wheel_pubs_[i] = create_publisher<std_msgs::msg::Float64>(
-          std::string("/gz/chassis/") + kWheels[i].wheel_name + "/cmd_vel", cmd_qos);
-      if (kWheels[i].steer_name != nullptr) {
+          std::string("/gz/chassis/") + kChassisWheels[i].wheel_name + "/cmd_vel", cmd_qos);
+      if (kChassisWheels[i].steer_name != nullptr) {
         steer_pubs_[i] = create_publisher<std_msgs::msg::Float64>(
-            std::string("/gz/chassis/") + kWheels[i].steer_name + "/cmd_pos", cmd_qos);
+            std::string("/gz/chassis/") + kChassisWheels[i].steer_name + "/cmd_pos", cmd_qos);
       }
       last_steer_cmd_[i] = 0.0;
       actual_steer_[i] = 0.0;
@@ -136,7 +123,7 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
 
     RCLCPP_INFO(get_logger(),
                 "C++ chassis_4ws_gazebo_bridge ready (6WD+4WS ICR, R=%.3fm, vmax=%.3fm/s)",
-                kWheelRadiusM, max_wheel_speed_mps_);
+                kChassisWheelRadiusM, max_wheel_speed_mps_);
   }
 
  private:
@@ -158,10 +145,10 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
   void OnGzJointStates(const sensor_msgs::msg::JointState& msg) {
     const size_t n = std::min(msg.name.size(), msg.position.size());
     for (size_t k = 0; k < n; ++k) {
-      for (size_t i = 0; i < kWheels.size(); ++i) {
-        if (kWheels[i].steer_joint_name != nullptr &&
-            msg.name[k] == kWheels[i].steer_joint_name &&
-            std::isfinite(msg.position[k])) {
+      if (!std::isfinite(msg.position[k])) continue;
+      for (size_t i = 0; i < kChassisWheels.size(); ++i) {
+        if (kChassisWheels[i].steer_joint_name != nullptr &&
+            msg.name[k] == kChassisWheels[i].steer_joint_name) {
           actual_steer_[i] = msg.position[k];
           has_steer_fb_ = true;
         }
@@ -172,20 +159,20 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
       const double elapsed =
           has_js_pub_ ? std::chrono::duration<double>(wall_now - last_js_pub_wall_).count() : 1.0;
       if (elapsed >= kJointStateMinPeriodSec) {
-        bool changed = !has_js_pub_ || msg.position.size() != last_js_positions_.size();
-        if (!changed) {
+        const bool changed = !has_js_pub_ ||
+            umeonigiri_autonomy::HasJointPositionChange(msg.position, last_js_positions_, 1e-4);
+        if (changed || elapsed >= kJointStateKeepaliveSec) {
+          js_out_ = msg;
+          js_out_.header.stamp = now();
+          js_pub_->publish(js_out_);
+          if (last_js_positions_.size() != msg.position.size()) {
+            last_js_positions_.assign(msg.position.size(), 0.0);
+          }
           for (size_t k = 0; k < msg.position.size(); ++k) {
-            if (std::abs(msg.position[k] - last_js_positions_[k]) > 1e-4) {
-              changed = true;
-              break;
+            if (std::isfinite(msg.position[k])) {
+              last_js_positions_[k] = msg.position[k];
             }
           }
-        }
-        if (changed || elapsed >= kJointStateKeepaliveSec) {
-          auto out = msg;
-          out.header.stamp = now();
-          js_pub_->publish(out);
-          last_js_positions_ = msg.position;
           last_js_pub_wall_ = wall_now;
           has_js_pub_ = true;
         }
@@ -198,6 +185,12 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
     const double raw_dt = (t_now - last_step_time_).seconds();
     last_step_time_ = t_now;
     if (raw_dt <= 0.0) {
+      if (raw_dt < 0.0) {
+        // Sim clock jumped backwards (world reset); clear integrator and stale timestamps.
+        wz_int_ = 0.0;
+        has_cmd_ = false;
+        has_imu_ = false;
+      }
       return;
     }
     const double dt = std::clamp(raw_dt, 0.001, 0.1);
@@ -212,9 +205,6 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
       }
     }
 
-    std::array<double, 6> wheel_v{};
-    std::array<double, 6> steer_cmd = last_steer_cmd_;
-
     // Closed-loop IMU yaw-rate PI trim compensates middle-wheel scrub during 4WS turns.
     double wz_eff = wz;
     const double imu_age = has_imu_ ? (t_now - last_imu_time_).seconds() : -1.0;
@@ -228,61 +218,10 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
       wz_int_ = 0.0;
     }
 
-    const bool moving = (std::abs(vx) > 1e-4) || (std::abs(wz_eff) > 1e-4);
-    if (moving) {
-      double max_abs_v = 0.0;
-      for (size_t i = 0; i < kWheels.size(); ++i) {
-        const double v_xi = vx - wz_eff * kWheels[i].y;
-        const double v_yi = wz_eff * kWheels[i].x;
-        if (kWheels[i].steer_name != nullptr) {
-          double angle = std::atan2(v_yi, v_xi);
-          double dir = 1.0;
-          // Wrap into [-pi/2, pi/2] by reversing wheel spin so servos never hit +/-90 deg stops.
-          if (angle > M_PI_2) {
-            angle -= M_PI;
-            dir = -1.0;
-          } else if (angle < -M_PI_2) {
-            angle += M_PI;
-            dir = -1.0;
-          }
-          // Hysteresis near +/-pi/2 boundary to prevent 180-deg servo chattering when vx ~= 0.
-          if (std::abs(std::abs(angle) - M_PI_2) < 0.08) {
-            const double flipped = (angle >= 0.0) ? (angle - M_PI) : (angle + M_PI);
-            if (std::abs(flipped) <= kMaxSteerRad + 0.08 &&
-                std::abs(flipped - last_steer_cmd_[i]) < std::abs(angle - last_steer_cmd_[i])) {
-              angle = flipped;
-              dir = -dir;
-            }
-          }
-          steer_cmd[i] = std::clamp(angle, -kMaxSteerRad, kMaxSteerRad);
-          wheel_v[i] = dir * std::hypot(v_xi, v_yi);
-        } else {
-          wheel_v[i] = v_xi;
-        }
-        max_abs_v = std::max(max_abs_v, std::abs(wheel_v[i]));
-      }
-      if (max_abs_v > max_wheel_speed_mps_ && max_abs_v > 1e-6) {
-        const double scale = max_wheel_speed_mps_ / max_abs_v;
-        for (double& v : wheel_v) {
-          v *= scale;
-        }
-      }
-      // Cosine-attenuate wheel speed while 4WS forks slew across large angle changes to avoid tire scrub.
-      if (has_steer_fb_) {
-        double max_err = 0.0;
-        for (size_t i = 0; i < kWheels.size(); ++i) {
-          if (kWheels[i].steer_name != nullptr) {
-            max_err = std::max(max_err, std::abs(steer_cmd[i] - actual_steer_[i]));
-          }
-        }
-        if (max_err > 0.25) {
-          const double align_scale = std::max(0.35, std::cos(std::min(max_err, M_PI_2)));
-          for (double& v : wheel_v) {
-            v *= align_scale;
-          }
-        }
-      }
-      last_steer_cmd_ = steer_cmd;
+    const auto kin = umeonigiri_autonomy::ComputeChassis4wsKinematics(
+        vx, wz_eff, max_wheel_speed_mps_, last_steer_cmd_, has_steer_fb_, actual_steer_);
+    if (kin.moving) {
+      last_steer_cmd_ = kin.steer_rad;
     }
 
     const auto wall_now = std::chrono::steady_clock::now();
@@ -291,8 +230,8 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
         std::chrono::duration<double>(wall_now - last_cmd_pub_wall_).count() >= kCmdKeepaliveSec;
 
     const double max_dw = kMaxWheelAccelRadS2 * dt;
-    for (size_t i = 0; i < kWheels.size(); ++i) {
-      const double target_w = wheel_v[i] / kWheelRadiusM;
+    for (size_t i = 0; i < kChassisWheels.size(); ++i) {
+      const double target_w = kin.wheel_omega_rads[i];
       const double dw = std::clamp(target_w - last_wheel_w_[i], -max_dw, max_dw);
       last_wheel_w_[i] += dw;
       if (keepalive || std::abs(last_wheel_w_[i] - pub_wheel_w_[i]) > 1e-4) {
@@ -302,11 +241,11 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
         pub_wheel_w_[i] = last_wheel_w_[i];
       }
       if (steer_pubs_[i] &&
-          (keepalive || std::abs(steer_cmd[i] - pub_steer_cmd_[i]) > 1e-4)) {
+          (keepalive || std::abs(kin.steer_rad[i] - pub_steer_cmd_[i]) > 1e-4)) {
         std_msgs::msg::Float64 s_msg;
-        s_msg.data = steer_cmd[i];
+        s_msg.data = kin.steer_rad[i];
         steer_pubs_[i]->publish(s_msg);
-        pub_steer_cmd_[i] = steer_cmd[i];
+        pub_steer_cmd_[i] = kin.steer_rad[i];
       }
     }
 
@@ -347,6 +286,7 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
   bool has_js_pub_{false};
   std::chrono::steady_clock::time_point last_js_pub_wall_{};
   std::vector<double> last_js_positions_;
+  sensor_msgs::msg::JointState js_out_;
   bool has_imu_{false};
   double imu_wz_{0.0};
   double wz_int_{0.0};

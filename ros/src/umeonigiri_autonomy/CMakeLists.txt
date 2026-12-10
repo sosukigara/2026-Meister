@@ -74,6 +74,8 @@ target_include_directories(active_suspension_core PUBLIC
 target_compile_features(active_suspension_core PUBLIC cxx_std_17)
 
 add_executable(chassis_4ws_gazebo_bridge src/chassis_4ws_gazebo_bridge_main.cpp)
+target_include_directories(chassis_4ws_gazebo_bridge PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/include)
 ament_target_dependencies(chassis_4ws_gazebo_bridge rclcpp geometry_msgs sensor_msgs std_msgs)
 
 add_executable(active_suspension_controller src/active_suspension_controller_main.cpp)
@@ -121,6 +123,10 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_active_suspension_core test/test_active_suspension_core.cpp)
   target_link_libraries(test_active_suspension_core active_suspension_core)
+
+  ament_add_gtest(test_chassis_4ws_kinematics test/test_chassis_4ws_kinematics.cpp)
+  target_include_directories(test_chassis_4ws_kinematics PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 endif()
 

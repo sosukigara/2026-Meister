@@ -117,17 +117,17 @@ class ExactPathTracker : public nav2_core::Controller {
   }
 
   void setPlan(const nav_msgs::msg::Path& path) override {
-    std::vector<Point2D> pts;
-    pts.reserve(path.poses.size());
-    for (const auto& ps : path.poses) {
-      pts.push_back({ps.pose.position.x, ps.pose.position.y});
-    }
     const double goal_yaw = path.poses.empty()
         ? std::numeric_limits<double>::quiet_NaN()
         : tf2::getYaw(path.poses.back().pose.orientation);
     std::lock_guard<std::mutex> lock(state_mutex_);
+    plan_pts_scratch_.clear();
+    plan_pts_scratch_.reserve(path.poses.size());
+    for (const auto& ps : path.poses) {
+      plan_pts_scratch_.push_back({ps.pose.position.x, ps.pose.position.y});
+    }
     global_frame_ = path.header.frame_id;
-    core_.SetPath(pts, goal_yaw);
+    core_.SetPath(plan_pts_scratch_, goal_yaw);
   }
 
   geometry_msgs::msg::TwistStamped computeVelocityCommands(
@@ -204,7 +204,7 @@ class ExactPathTracker : public nav2_core::Controller {
   void setSpeedLimit(const double& speed_limit, const bool& percentage) override {
     std::lock_guard<std::mutex> lock(state_mutex_);
     active_cfg_ = base_cfg_;
-    if (speed_limit > 0.0) {
+    if (std::isfinite(speed_limit) && speed_limit > 0.0) {
       if (percentage) {
         active_cfg_.max_linear_vel = base_cfg_.max_linear_vel * std::clamp(speed_limit / 100.0, 0.1, 1.0);
       } else {
@@ -283,12 +283,24 @@ class ExactPathTracker : public nav2_core::Controller {
       return res;
     }
 
-    const int mx0 = static_cast<int>(std::floor((x - origin_x) * inv_res));
-    const int my0 = static_cast<int>(std::floor((y - origin_y) * inv_res));
+    auto world_to_cell = [&](double wx, double wy, std::size_t& mx_out, std::size_t& my_out) -> bool {
+      const double fx = std::floor((wx - origin_x) * inv_res);
+      const double fy = std::floor((wy - origin_y) * inv_res);
+      if (fx < 0.0 || fy < 0.0 ||
+          fx >= static_cast<double>(size_x) || fy >= static_cast<double>(size_y)) {
+        return false;
+      }
+      mx_out = static_cast<std::size_t>(fx);
+      my_out = static_cast<std::size_t>(fy);
+      return true;
+    };
+
+    const std::size_t stride_x = static_cast<std::size_t>(size_x);
+    std::size_t mx0 = 0;
+    std::size_t my0 = 0;
     bool start_in_collision = false;
-    if (static_cast<unsigned>(mx0) < static_cast<unsigned>(size_x) &&
-        static_cast<unsigned>(my0) < static_cast<unsigned>(size_y)) {
-      const unsigned char c0 = char_map[my0 * size_x + mx0];
+    if (world_to_cell(x, y, mx0, my0)) {
+      const unsigned char c0 = char_map[my0 * stride_x + mx0];
       start_in_collision =
           (c0 != nav2_costmap_2d::NO_INFORMATION) &&
           (c0 >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE);
@@ -311,13 +323,12 @@ class ExactPathTracker : public nav2_core::Controller {
       const double next_sin = sin_mid * cos_d + cos_mid * sin_d;
       cos_mid = next_cos;
       sin_mid = next_sin;
-      const int mx = static_cast<int>(std::floor((x - origin_x) * inv_res));
-      const int my = static_cast<int>(std::floor((y - origin_y) * inv_res));
-      if (static_cast<unsigned>(mx) >= static_cast<unsigned>(size_x) ||
-          static_cast<unsigned>(my) >= static_cast<unsigned>(size_y)) {
+      std::size_t mx = 0;
+      std::size_t my = 0;
+      if (!world_to_cell(x, y, mx, my)) {
         break;
       }
-      const unsigned char c = char_map[my * size_x + mx];
+      const unsigned char c = char_map[my * stride_x + mx];
       if (c == nav2_costmap_2d::NO_INFORMATION) {
         continue;
       }
@@ -352,6 +363,7 @@ class ExactPathTracker : public nav2_core::Controller {
   std::string global_frame_;
   TrackerConfig base_cfg_;
   TrackerConfig active_cfg_;
+  std::vector<Point2D> plan_pts_scratch_;
   ExactPathTrackerCore core_;
   rclcpp::Time last_cmd_time_{0, 0, RCL_ROS_TIME};
   double transform_tolerance_{0.15};

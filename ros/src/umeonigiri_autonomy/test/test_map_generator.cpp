@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,25 @@ TEST(MapGenerator, ReportsWriteFailure) {
   MapSpec bad_spec;
   bad_spec.resolution = 0.0;
   EXPECT_FALSE(WritePgm("/tmp/invalid_res.pgm", bad_spec, grid));
+
+  // Reject NaN/Inf/oversized dimensions and invalid YAML parameters cleanly.
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  MapSpec nan_width;
+  nan_width.width_m = nan;
+  EXPECT_TRUE(BuildNavWorldGrid(nan_width).empty());
+  EXPECT_FALSE(WritePgm("/tmp/invalid_nan_w.pgm", nan_width, grid));
+
+  MapSpec huge_dim;
+  huge_dim.width_m = 1e9;
+  huge_dim.resolution = 0.001;
+  EXPECT_TRUE(BuildNavWorldGrid(huge_dim).empty());
+  EXPECT_FALSE(WritePgm("/tmp/invalid_huge.pgm", huge_dim, grid));
+
+  MapSpec bad_yaml;
+  bad_yaml.origin_x = inf;
+  EXPECT_FALSE(WriteMapYaml("/tmp/invalid_origin.yaml", bad_yaml, "nav_world.pgm"));
+  EXPECT_FALSE(WriteMapYaml("/tmp/invalid_empty_img.yaml", spec, ""));
 }
 
 int At(const MapSpec& spec, const std::vector<uint8_t>& grid, double wx, double wy) {

@@ -5,9 +5,36 @@
 #include <cmath>
 
 namespace umeonigiri_autonomy {
+namespace {
+
+ActiveSuspensionConfig SanitizeConfig(ActiveSuspensionConfig cfg) {
+  auto finite_or = [](double v, double fallback) {
+    return std::isfinite(v) ? v : fallback;
+  };
+  cfg.max_rocker_rad = std::clamp(finite_or(cfg.max_rocker_rad, 0.5236), 0.0, 1.57);
+  cfg.max_bogie_rad = std::clamp(finite_or(cfg.max_bogie_rad, 0.6109), 0.0, 1.57);
+  cfg.min_forward_cmd_mps = std::max(0.0, finite_or(cfg.min_forward_cmd_mps, 0.05));
+  cfg.max_turn_rate_rads = std::max(0.0, finite_or(cfg.max_turn_rate_rads, 0.25));
+  cfg.stall_speed_ratio = std::clamp(finite_or(cfg.stall_speed_ratio, 0.35), 0.0, 1.0);
+  cfg.stall_trigger_sec = std::max(0.01, finite_or(cfg.stall_trigger_sec, 0.30));
+  cfg.speed_filter_alpha = std::clamp(finite_or(cfg.speed_filter_alpha, 0.25), 0.01, 1.0);
+  cfg.front_lift_sec = std::max(0.01, finite_or(cfg.front_lift_sec, 0.90));
+  cfg.mid_lift_sec = std::max(0.01, finite_or(cfg.mid_lift_sec, 0.90));
+  cfg.rear_lift_sec = std::max(0.01, finite_or(cfg.rear_lift_sec, 0.80));
+  cfg.settle_sec = std::max(0.01, finite_or(cfg.settle_sec, 0.40));
+  cfg.front_lift_rocker_rad = finite_or(cfg.front_lift_rocker_rad, 0.0);
+  cfg.front_lift_bogie_rad = finite_or(cfg.front_lift_bogie_rad, 0.0);
+  cfg.mid_lift_rocker_rad = finite_or(cfg.mid_lift_rocker_rad, 0.0);
+  cfg.mid_lift_bogie_rad = finite_or(cfg.mid_lift_bogie_rad, 0.0);
+  cfg.rear_lift_rocker_rad = finite_or(cfg.rear_lift_rocker_rad, 0.0);
+  cfg.rear_lift_bogie_rad = finite_or(cfg.rear_lift_bogie_rad, 0.0);
+  return cfg;
+}
+
+}  // namespace
 
 ActiveSuspensionCore::ActiveSuspensionCore(const ActiveSuspensionConfig& cfg)
-    : cfg_(cfg) {}
+    : cfg_(SanitizeConfig(cfg)) {}
 
 void ActiveSuspensionCore::NotifyManualOverride(bool is_neutral_reset) {
   if (is_neutral_reset) {
@@ -32,7 +59,7 @@ void ActiveSuspensionCore::Reset() {
 
 ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& in) {
   ActiveSuspensionOutput out;
-  const double dt = std::max(0.0, in.dt_sec);
+  const double dt = (std::isfinite(in.dt_sec) && in.dt_sec > 0.0) ? std::min(in.dt_sec, 1.0) : 0.0;
 
   if (phase_ == SuspensionPhase::kManualHold) {
     out.phase = phase_;
@@ -41,11 +68,13 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
   }
 
   if (in.has_odom && std::isfinite(in.meas_vx_mps)) {
-    const double a = std::clamp(cfg_.speed_filter_alpha, 0.01, 1.0);
+    const double a = cfg_.speed_filter_alpha;
     filtered_vx_mps_ = (1.0 - a) * filtered_vx_mps_ + a * in.meas_vx_mps;
   }
 
+  const bool cmd_finite = std::isfinite(in.cmd_vx_mps) && std::isfinite(in.cmd_wz_rads);
   const bool forward_driving =
+      cmd_finite &&
       in.cmd_vx_mps >= cfg_.min_forward_cmd_mps &&
       std::abs(in.cmd_wz_rads) <= cfg_.max_turn_rate_rads;
 
