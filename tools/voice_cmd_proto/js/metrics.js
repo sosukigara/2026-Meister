@@ -4,6 +4,9 @@ import { CONFIG } from './config.js';
 const DASH = '—';
 
 export function summarizeHistory(items) {
+  if (!Array.isArray(items)) {
+    return { count: 0, byIntent: {}, unknownRate: 0, avgConfidence: 0 };
+  }
   const recent = items.slice(0, CONFIG.maxHistoryItems);
   const byIntent = {};
   let totalConfidence = 0;
