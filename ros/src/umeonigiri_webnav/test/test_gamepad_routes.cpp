@@ -7,7 +7,10 @@
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 
+#include <limits>
+
 #include "umeonigiri_webnav/gamepad_routes.hpp"
+#include "umeonigiri_webnav/gamepad_worker.hpp"
 #include "umeonigiri_webnav/http_app.hpp"
 #include "umeonigiri_webnav/ports.hpp"
 #include "umeonigiri_webnav/teleop_worker.hpp"
@@ -179,6 +182,18 @@ TEST_F(GamepadRoutesTest, OfflineWhenSinkIsNull) {
                             "application/json");
   ASSERT_TRUE(enable);
   EXPECT_EQ(enable->status, 503);
+}
+
+TEST(GamepadWorkerUnit, UnarmedHeartbeatIsNegativeOneAndNonFiniteLimitsClampToZero) {
+  GamepadWorker worker(nullptr);
+  const json initial = worker.Status();
+  EXPECT_EQ(initial.at("heartbeat_ms").get<int>(), -1);
+
+  worker.SetSpeedLimits(std::numeric_limits<double>::quiet_NaN(),
+                        std::numeric_limits<double>::infinity());
+  const json after = worker.Status();
+  EXPECT_DOUBLE_EQ(after.at("mapping").at("max_vx").get<double>(), 0.0);
+  EXPECT_DOUBLE_EQ(after.at("mapping").at("max_wz").get<double>(), 0.0);
 }
 
 }  // namespace

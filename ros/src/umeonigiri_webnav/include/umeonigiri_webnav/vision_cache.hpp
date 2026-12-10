@@ -54,6 +54,9 @@ class VisionCache {
  private:
   using Clock = std::chrono::steady_clock;
 
+  // Lock ordering: acquire encode_mutex_ before mutex_ to deduplicate JPEG encodes
+  // without stalling SetFrame() or Status().
+  std::mutex encode_mutex_;
   mutable std::mutex mutex_;
   std::condition_variable frame_cv_;
   bool shutting_down_ = false;

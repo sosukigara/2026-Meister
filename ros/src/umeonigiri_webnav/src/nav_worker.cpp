@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <future>
 #include <memory>
 #include <string>
 #include <utility>
@@ -120,6 +121,18 @@ bool NavWorker::WaitFor(std::chrono::milliseconds timeout) {
 }
 
 void NavWorker::Run() {
+  // Release ROS handles before Run() exits so teardown never runs after rclcpp::shutdown().
+  struct RosCleanup {
+    NavWorker* self;
+    ~RosCleanup() {
+      self->goal_handle_.reset();
+      self->through_goal_handle_.reset();
+      self->nav_client_.reset();
+      self->through_client_.reset();
+      self->node_.reset();
+    }
+  } cleanup{this};
+
   node_ = std::make_shared<rclcpp::Node>("umeonigiri_webnav_commander");
   nav_client_ = rclcpp_action::create_client<NavigateToPose>(node_, "navigate_to_pose");
   through_client_ = rclcpp_action::create_client<NavigateThroughPoses>(
@@ -215,13 +228,29 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint, std::uint64_t t
   NavigateToPose::Goal goal;
   goal.pose = ToPoseStamped(waypoint);
   auto goal_future = nav_client_->async_send_goal(goal);
-  if (rclcpp::spin_until_future_complete(node_, goal_future, kGoalResponseWait) !=
-      rclcpp::FutureReturnCode::SUCCESS) {
-    return Outcome::kFailed;
+  const auto goal_deadline = std::chrono::steady_clock::now() + kGoalResponseWait;
+  bool goal_ready = false;
+  while (rclcpp::ok() && !IsTourCanceled(tour_id)) {
+    if (rclcpp::spin_until_future_complete(node_, goal_future, kResultPoll) ==
+        rclcpp::FutureReturnCode::SUCCESS) {
+      goal_ready = true;
+      break;
+    }
+    if (std::chrono::steady_clock::now() >= goal_deadline) {
+      break;
+    }
+  }
+  if (!goal_ready) {
+    return IsTourCanceled(tour_id) ? Outcome::kCanceled : Outcome::kFailed;
   }
   goal_handle_ = goal_future.get();
   if (!goal_handle_) {
     return Outcome::kRejected;
+  }
+  if (IsTourCanceled(tour_id)) {
+    auto cancel_future = nav_client_->async_cancel_goal(goal_handle_);
+    rclcpp::spin_until_future_complete(node_, cancel_future, std::chrono::milliseconds(500));
+    return Outcome::kCanceled;
   }
   SetTourStatus(tour_id, {{"state", "navigating"}, {"message", "移動中..."}});
 
@@ -249,6 +278,9 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint, std::uint64_t t
   if (!rclcpp::ok() || IsTourCanceled(tour_id)) {
     // Prefer explicit cancel flag over result code if cancel was requested mid-flight.
     return Outcome::kCanceled;
+  }
+  if (result_future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+    return Outcome::kFailed;
   }
   switch (result_future.get().code) {
     case rclcpp_action::ResultCode::SUCCEEDED:
@@ -304,13 +336,29 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
       };
 
   auto goal_future = through_client_->async_send_goal(goal, options);
-  if (rclcpp::spin_until_future_complete(node_, goal_future, kGoalResponseWait) !=
-      rclcpp::FutureReturnCode::SUCCESS) {
-    return Outcome::kFailed;
+  const auto goal_deadline = std::chrono::steady_clock::now() + kGoalResponseWait;
+  bool goal_ready = false;
+  while (rclcpp::ok() && !IsTourCanceled(tour_id)) {
+    if (rclcpp::spin_until_future_complete(node_, goal_future, kResultPoll) ==
+        rclcpp::FutureReturnCode::SUCCESS) {
+      goal_ready = true;
+      break;
+    }
+    if (std::chrono::steady_clock::now() >= goal_deadline) {
+      break;
+    }
+  }
+  if (!goal_ready) {
+    return IsTourCanceled(tour_id) ? Outcome::kCanceled : Outcome::kFailed;
   }
   through_goal_handle_ = goal_future.get();
   if (!through_goal_handle_) {
     return Outcome::kRejected;
+  }
+  if (IsTourCanceled(tour_id)) {
+    auto cancel_future = through_client_->async_cancel_goal(through_goal_handle_);
+    rclcpp::spin_until_future_complete(node_, cancel_future, std::chrono::milliseconds(500));
+    return Outcome::kCanceled;
   }
   SetTourStatus(tour_id, {{"state", "navigating"}, {"message", "移動中..."}});
 
@@ -338,6 +386,9 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
   completed = static_cast<int>(start_idx) + *leg_passed;
   if (!rclcpp::ok() || IsTourCanceled(tour_id)) {
     return Outcome::kCanceled;
+  }
+  if (result_future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+    return Outcome::kFailed;
   }
   switch (result_future.get().code) {
     case rclcpp_action::ResultCode::SUCCEEDED:

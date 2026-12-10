@@ -35,6 +35,7 @@ export function createVisionPanel({
   let dialogOpen = false;
   let retryTimer = null;
   let polling = false;
+  let repollRequested = false;
   let detectionsKey = null;
   let streamStartedAt = 0;
   let stallRetryMs = STALL_MS;
@@ -87,16 +88,28 @@ export function createVisionPanel({
     if (retryTimer === null) {
       retryTimer = setTimeout(() => {
         retryTimer = null;
+        if (!document.hidden && current) {
+          ensureStream(Boolean(current.monitor && current.has_frame));
+        }
       }, RETRY_MS);
     }
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) return;
-    streaming = false;
-    imageEl.removeAttribute('src');
-    imageEl.hidden = true;
-    if (dialogEl?.open) dialogEl.close();
+    if (document.hidden) {
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      streaming = false;
+      imageEl.removeAttribute('src');
+      imageEl.hidden = true;
+      if (dialogEl?.open) dialogEl.close();
+      return;
+    }
+    if (current) {
+      ensureStream(Boolean(current.monitor && current.has_frame));
+    }
   });
 
   if (expandEl && dialogEl && dialogImgEl) {
@@ -118,6 +131,11 @@ export function createVisionPanel({
     dialogCloseEl?.addEventListener('click', closeDialog);
     dialogEl.addEventListener('click', (event) => {
       if (event.target === dialogEl) closeDialog();
+    });
+    dialogImgEl.addEventListener('error', () => {
+      if (!dialogOpen) return;
+      dialogImgEl.removeAttribute('src');
+      onNotice('拡大表示の認識映像が途切れました', 'warn');
     });
     dialogEl.addEventListener('close', () => {
       dialogOpen = false;
@@ -231,14 +249,22 @@ export function createVisionPanel({
     onState(status);
   }
 
-  async function poll() {
-    if (document.hidden || polling) return;
+  async function poll(force = false) {
+    if (document.hidden) return;
+    if (polling) {
+      if (force) repollRequested = true;
+      return;
+    }
     polling = true;
     try {
       render(await getJson('/api/vision'));
     } catch {
     } finally {
       polling = false;
+      if (repollRequested) {
+        repollRequested = false;
+        poll();
+      }
     }
   }
 
@@ -257,7 +283,7 @@ export function createVisionPanel({
       onNotice(`認識モニターを切り替えられません: ${error.message}`, 'error');
     } finally {
       toggleEl.disabled = false;
-      await poll();
+      await poll(true);
     }
   });
 

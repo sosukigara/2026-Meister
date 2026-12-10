@@ -76,6 +76,9 @@ void TeleopWorker::Stop() {
     timer_.reset();
   }
   joint_state_sub_.reset();
+  std::lock_guard<std::mutex> lock(mutex_);
+  cmd_vel_pub_.reset();
+  suspension_pub_.reset();
 }
 
 nlohmann::json TeleopWorker::Status() const {
@@ -123,10 +126,13 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
     cmd_vx_ = moving ? clamped_vx : 0.0;
     cmd_wz_ = moving ? clamped_wz : 0.0;
     drive_active_ = moving;
+    if (rising_edge) {
+      canceling_autonomy_ = true;
+    }
     last_drive_cmd_ = std::chrono::steady_clock::now();
   }
 
-  // Cancel active autonomy or voice commands once on drive start so manual teleop has priority.
+  // Cancel active autonomy or voice commands once on drive start before publishing velocity.
   if (rising_edge) {
     if (nav_sink_ != nullptr) {
       nav_sink_->Cancel();
@@ -134,6 +140,12 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
     if (command_sink_ != nullptr) {
       command_sink_->Cancel();
     }
+    std::lock_guard<std::mutex> lock(mutex_);
+    canceling_autonomy_ = false;
+    if (!drive_active_) {
+      return "";
+    }
+    last_drive_cmd_ = std::chrono::steady_clock::now();
   }
 
   PublishTwist(moving ? clamped_vx : 0.0, moving ? clamped_wz : 0.0);
@@ -194,7 +206,7 @@ void TeleopWorker::OnTimer() {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     ++tick_count_;
-    if (drive_active_) {
+    if (drive_active_ && !canceling_autonomy_) {
       if ((std::chrono::steady_clock::now() - last_drive_cmd_) > kDriveWatchdog) {
         drive_active_ = false;
         cmd_vx_ = 0.0;
@@ -245,20 +257,30 @@ void TeleopWorker::OnJointStates(const sensor_msgs::msg::JointState& msg) {
 }
 
 void TeleopWorker::PublishTwist(double vx, double wz) {
-  if (!cmd_vel_pub_ || !rclcpp::ok()) return;
+  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr pub;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    pub = cmd_vel_pub_;
+  }
+  if (!pub || !rclcpp::ok()) return;
   geometry_msgs::msg::Twist msg;
   msg.linear.x = vx;
   msg.angular.z = wz;
-  cmd_vel_pub_->publish(msg);
+  pub->publish(msg);
 }
 
 void TeleopWorker::PublishSuspension(const std::array<double, 4>& angles) {
-  if (!suspension_pub_ || !rclcpp::ok()) return;
+  rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr pub;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    pub = suspension_pub_;
+  }
+  if (!pub || !rclcpp::ok()) return;
   sensor_msgs::msg::JointState msg;
   msg.header.stamp = node_->now();
   msg.name.assign(kSuspJointNames.begin(), kSuspJointNames.end());
   msg.position.assign(angles.begin(), angles.end());
-  suspension_pub_->publish(msg);
+  pub->publish(msg);
 }
 
 }  // namespace umeonigiri_webnav

@@ -244,5 +244,39 @@ TEST(VisionCacheLatest, SecondFrameRaisesFps) {
   EXPECT_GT(cache.Status().at("fps").get<double>(), 0.0);
 }
 
+TEST(VisionCacheLatest, ConcurrentClientsReceiveIdenticalEncodedFrame) {
+  VisionCache cache;
+  ASSERT_TRUE(cache.SetFrame(MakeImage(80, 60)));
+
+  constexpr int kThreads = 6;
+  std::vector<std::optional<VisionFrame>> results(kThreads);
+  std::vector<std::thread> workers;
+  workers.reserve(kThreads);
+  for (int i = 0; i < kThreads; ++i) {
+    workers.emplace_back([&cache, &results, i] { results[i] = cache.Latest(-1, 1.0); });
+  }
+  for (auto& t : workers) {
+    t.join();
+  }
+  ASSERT_TRUE(results[0].has_value());
+  EXPECT_EQ(results[0]->seq, 1);
+  ASSERT_GE(results[0]->jpeg.size(), 4u);
+  for (int i = 1; i < kThreads; ++i) {
+    ASSERT_TRUE(results[i].has_value());
+    EXPECT_EQ(results[i]->seq, results[0]->seq);
+    EXPECT_EQ(results[i]->jpeg, results[0]->jpeg);
+  }
+}
+
+TEST(VisionCacheFrame, BurstArrivalsStayBoundedAndAgesStayNonNegative) {
+  VisionCache cache;
+  for (int i = 0; i < 400; ++i) {
+    ASSERT_TRUE(cache.SetFrame(MakeImage(16, 16)));
+  }
+  const json status = cache.Status();
+  EXPECT_EQ(status.at("seq").get<long>(), 400);
+  EXPECT_GE(status.at("frame_age_ms").get<int>(), 0);
+}
+
 }  // namespace
 }  // namespace umeonigiri_webnav

@@ -17,6 +17,9 @@ function notify(online) {
 export function onConnectionChange(listener) {
   listeners.add(listener);
   listener(reportedOnline);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 export function secondsSinceLastSuccess() {
@@ -25,33 +28,77 @@ export function secondsSinceLastSuccess() {
 }
 
 function buildSignal(timeoutMs, externalSignal) {
-  const timeoutSignal =
-    typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined;
-  if (externalSignal && timeoutSignal) {
-    if (typeof AbortSignal.any === 'function') {
-      return AbortSignal.any([externalSignal, timeoutSignal]);
+  const hasTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0;
+  if (externalSignal && hasTimeout) {
+    if (typeof AbortSignal.timeout === 'function' && typeof AbortSignal.any === 'function') {
+      return {
+        signal: AbortSignal.any([externalSignal, AbortSignal.timeout(timeoutMs)]),
+        cleanup: null,
+      };
     }
-    return externalSignal;
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort(externalSignal.reason);
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    const timer = setTimeout(() => {
+      controller.abort(new DOMException('Request timed out', 'TimeoutError'));
+    }, timeoutMs);
+    return {
+      signal: controller.signal,
+      cleanup: () => {
+        clearTimeout(timer);
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      },
+    };
   }
-  return externalSignal || timeoutSignal;
+  if (externalSignal) {
+    return { signal: externalSignal, cleanup: null };
+  }
+  if (hasTimeout && typeof AbortSignal.timeout === 'function') {
+    return { signal: AbortSignal.timeout(timeoutMs), cleanup: null };
+  }
+  if (hasTimeout) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort(new DOMException('Request timed out', 'TimeoutError'));
+    }, timeoutMs);
+    return {
+      signal: controller.signal,
+      cleanup: () => clearTimeout(timer),
+    };
+  }
+  return { signal: undefined, cleanup: null };
+}
+
+function markReachable() {
+  consecutiveFailures = 0;
+  lastSuccessAt = Date.now();
+  notify(true);
+}
+
+function markUnreachable() {
+  consecutiveFailures += 1;
+  if (consecutiveFailures >= 2) notify(false);
 }
 
 async function request(path, options, timeoutMs = TIMEOUT_MS, externalSignal) {
-  const signal = buildSignal(timeoutMs, externalSignal);
+  const { signal, cleanup } = buildSignal(timeoutMs, externalSignal);
   let response;
   try {
     response = await fetch(path, { ...options, signal });
   } catch (error) {
     if (!externalSignal?.aborted) {
-      consecutiveFailures += 1;
-      if (consecutiveFailures >= 2) notify(false);
+      markUnreachable();
     }
     throw error;
+  } finally {
+    cleanup?.();
   }
   // Receiving any HTTP response proves the server is reachable.
-  consecutiveFailures = 0;
-  lastSuccessAt = Date.now();
-  notify(true);
+  markReachable();
 
   if (!response.ok) {
     let reason = '';
@@ -103,10 +150,18 @@ export function deleteJson(path, timeoutMs) {
 // Fetch map PNG bypassing the browser's in-memory <img> cache while preserving
 // zero-byte ETag/304 revalidation so live SLAM updates render without reload.
 export async function fetchMapImage(url, lastEtag, timeoutMs = TIMEOUT_MS) {
-  const signal =
-    typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined;
+  const { signal, cleanup } = buildSignal(timeoutMs, undefined);
   const headers = lastEtag ? { 'If-None-Match': lastEtag } : {};
-  const response = await fetch(url, { headers, cache: 'no-store', signal });
+  let response;
+  try {
+    response = await fetch(url, { headers, cache: 'no-store', signal });
+  } catch (error) {
+    markUnreachable();
+    throw error;
+  } finally {
+    cleanup?.();
+  }
+  markReachable();
   if (response.status === 304) {
     return { unchanged: true, etag: lastEtag };
   }

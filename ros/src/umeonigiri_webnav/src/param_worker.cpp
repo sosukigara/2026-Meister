@@ -66,6 +66,7 @@ void ParamWorker::Stop() {
     executor_.cancel();
     spinner_.join();
   }
+  std::lock_guard<std::mutex> busy_guard(busy_);
   std::lock_guard<std::mutex> guard(clients_mutex_);
   clients_.clear();
 }
@@ -245,12 +246,21 @@ bool ParamWorker::FromJson(const nlohmann::json& value, uint8_t type,
           *error = "byte_array の要素は整数で指定してください";
           return false;
         }
-        const auto byte = element.get<std::int64_t>();
-        if (byte < 0 || byte > 255) {
-          *error = "byte_array の要素は 0..255 です";
-          return false;
+        if (element.is_number_unsigned()) {
+          const auto byte = element.get<std::uint64_t>();
+          if (byte > 255U) {
+            *error = "byte_array の要素は 0..255 です";
+            return false;
+          }
+          out->byte_array_value.push_back(static_cast<std::uint8_t>(byte));
+        } else {
+          const auto byte = element.get<std::int64_t>();
+          if (byte < 0 || byte > 255) {
+            *error = "byte_array の要素は 0..255 です";
+            return false;
+          }
+          out->byte_array_value.push_back(static_cast<std::uint8_t>(byte));
         }
-        out->byte_array_value.push_back(static_cast<std::uint8_t>(byte));
       }
       return true;
     }
@@ -449,11 +459,13 @@ std::string ParamWorker::Set(const std::string& node, const std::string& name,
   }
 
   // Re-read to return the actual clamped/normalized value.
-  ParameterValue applied;
-  if (GetOne(clients, name, &applied).empty()) {
-    *actual = ToJson(applied);
-  } else {
-    *actual = value;
+  if (actual != nullptr) {
+    ParameterValue applied;
+    if (GetOne(clients, name, &applied).empty()) {
+      *actual = ToJson(applied);
+    } else {
+      *actual = value;
+    }
   }
   return {};
 }
