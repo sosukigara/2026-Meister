@@ -96,9 +96,15 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
     const WheelGeometry& w = geo.wheels[i];
     vix_arr[i] = vx - wz * w.y;
     viy_arr[i] = wz * w.x;
+    if (!isfinite(vix_arr[i]) || !isfinite(viy_arr[i])) {
+      return SolveStatus::kNoSolution;
+    }
     if (w.steerable) {
       base_heading[i] = atan2f(viy_arr[i], vix_arr[i]) * kRadToDeg;
-      base_speed[i] = sqrtf(vix_arr[i] * vix_arr[i] + viy_arr[i] * viy_arr[i]);
+      base_speed[i] = hypotf(vix_arr[i], viy_arr[i]);
+      if (!isfinite(base_speed[i])) {
+        return SolveStatus::kNoSolution;
+      }
     }
   }
   const float inv_max_speed_permille = 1000.0f / max_speed;
@@ -152,23 +158,35 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
     // Uniformly scale wheel velocities when any wheel exceeds 1000 per mille to preserve curvature.
     float permille_arr[config::kNumDriveMotors] = {};
     float max_abs_permille = 0.0f;
+    bool permille_finite = true;
     for (uint8_t i = 0; i < config::kNumDriveMotors; ++i) {
       permille_arr[i] = speed[i] * inv_max_speed_permille;
+      if (!isfinite(permille_arr[i])) {
+        permille_finite = false;
+        break;
+      }
       const float abs_p = fabsf(permille_arr[i]);
       if (abs_p > max_abs_permille) {
         max_abs_permille = abs_p;
       }
     }
+    if (!permille_finite) {
+      continue;
+    }
     const float scale = max_abs_permille > 1000.0f ? (1000.0f / max_abs_permille) : 1.0f;
 
     for (uint8_t i = 0; i < config::kNumDriveMotors; ++i) {
       const float permille = permille_arr[i] * scale;
-      out->wheel_velocity[i] = static_cast<int16_t>(permille >= 0 ? permille + 0.5f
-                                                                  : permille - 0.5f);
+      int32_t vel = static_cast<int32_t>(permille >= 0.0f ? permille + 0.5f : permille - 0.5f);
+      if (vel > config::kMaxVelocity) vel = config::kMaxVelocity;
+      if (vel < config::kMinVelocity) vel = config::kMinVelocity;
+      out->wheel_velocity[i] = static_cast<int16_t>(vel);
+
       const float rel_tenths = rel_steer[i] * kDegToTenths;
-      out->wheel_steering[i] =
-          static_cast<int16_t>(rel_tenths >= 0 ? rel_tenths + 0.5f
-                                               : rel_tenths - 0.5f);
+      int32_t steer = static_cast<int32_t>(rel_tenths >= 0.0f ? rel_tenths + 0.5f : rel_tenths - 0.5f);
+      if (steer > config::kMaxSteering) steer = config::kMaxSteering;
+      if (steer < config::kMinSteering) steer = config::kMinSteering;
+      out->wheel_steering[i] = static_cast<int16_t>(steer);
     }
     out->rocker_angle[0] = row.servo_angle[0];
     out->rocker_angle[1] = row.servo_angle[1];

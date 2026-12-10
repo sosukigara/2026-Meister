@@ -50,6 +50,9 @@ bool writeReg(uint8_t reg, uint8_t val) {
 }
 
 bool readRegs(uint8_t reg, uint8_t* buf, size_t n) {
+  if (buf == nullptr || n == 0 || n > 255) {
+    return false;
+  }
   Wire.beginTransmission(gAddr);
   Wire.write(reg);
   if (Wire.endTransmission(false) != 0) {
@@ -160,7 +163,7 @@ bool readYaw(int16_t* yawTenths, uint8_t* calib) {
   if (gPhase != InitPhase::kReady || yawTenths == nullptr || calib == nullptr) {
     return false;
   }
-  uint8_t raw[2];
+  uint8_t raw[2] = {};
   if (!readRegs(kRegEulerHeading, raw, sizeof(raw))) {
     gPhase = InitPhase::kFailed;
     return false;
