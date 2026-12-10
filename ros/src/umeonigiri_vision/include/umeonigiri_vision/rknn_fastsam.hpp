@@ -1,7 +1,9 @@
 #ifndef MEISTER_VISION__RKNN_FASTSAM_HPP_
 #define MEISTER_VISION__RKNN_FASTSAM_HPP_
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 #include <opencv2/core.hpp>
 
@@ -41,6 +43,13 @@ private:
   float proto_scale_ = 1.0F;
   int proto_zp_ = 0;
   std::vector<int8_t> input_buffer_;
+  // Reusable scratch buffers to avoid per-frame heap churn during segmentation.
+  cv::Mat resized_buf_;
+  cv::Mat proto_logits_buf_;
+  cv::Mat sub_logits_buf_;
+  cv::Mat sub_mask_buf_;
+  std::vector<float> weights_buf_;
+  std::vector<float> scaled_w_buf_;
 };
 
 }  // namespace umeonigiri_vision

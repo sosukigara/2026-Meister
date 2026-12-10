@@ -34,8 +34,8 @@ LetterboxResult LetterboxInto(const cv::Mat& image, cv::Mat& canvas, int side,
   LetterboxResult out;
   out.ratio = std::min(static_cast<double>(side) / h,
                        static_cast<double>(side) / w);
-  const int new_h = RoundHalfToEven(h * out.ratio);
-  const int new_w = RoundHalfToEven(w * out.ratio);
+  const int new_h = std::min(side, RoundHalfToEven(h * out.ratio));
+  const int new_w = std::min(side, RoundHalfToEven(w * out.ratio));
   if (new_h < 1 || new_w < 1) {
     throw std::invalid_argument(
         "letterbox: 縦横比が大きすぎて縮小後の短辺が 0 になります (" +

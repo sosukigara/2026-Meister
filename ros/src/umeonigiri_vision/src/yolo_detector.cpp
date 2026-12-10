@@ -212,6 +212,9 @@ std::vector<Detection> YoloPostprocess(const std::vector<float>& output,
   if (image_width <= 0 || image_height <= 0) {
     throw std::invalid_argument("画像サイズが 0 以下です");
   }
+  if (!std::isfinite(conf_threshold) || !std::isfinite(iou_threshold)) {
+    throw std::invalid_argument("しきい値は有限値である必要があります");
+  }
 
   // 16-wide block max pre-scan for SIMD reduction before recording active cells.
   thread_local std::vector<float> max_scores;
@@ -337,6 +340,9 @@ YoloDetector::YoloDetector(const std::string& model_path, float conf_threshold,
     : model_path_(model_path.empty() ? ResolveYoloModelPath() : model_path),
       conf_threshold_(conf_threshold),
       iou_threshold_(iou_threshold) {
+  if (!std::isfinite(conf_threshold_) || !std::isfinite(iou_threshold_)) {
+    throw std::invalid_argument("しきい値は有限値である必要があります");
+  }
   const std::vector<std::string> tried = YoloCandidatePaths();
   if (!std::filesystem::exists(model_path_)) {
     throw std::runtime_error("モデルが見つかりません: " + model_path_ +
@@ -360,6 +366,7 @@ YoloDetector::YoloDetector(const std::string& model_path, float conf_threshold,
   const std::vector<int64_t>& out_shape = session_->output_shape();
   if (out_shape.size() != 3 || out_shape[0] != 1 ||
       out_shape[1] != kYoloNumClasses + kYoloBBoxCols ||
+      out_shape[2] <= 0 ||
       out_shape[2] > std::numeric_limits<int>::max()) {
     throw std::runtime_error(
         "YOLO の出力形が想定と違う。[1, 84, N] を期待した");

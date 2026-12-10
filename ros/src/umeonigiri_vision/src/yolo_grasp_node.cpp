@@ -52,6 +52,10 @@ struct GraspTarget
 bool ExtractBestGraspFromMask(
   const cv::Mat & binary, int x0, int y0, float roi_area, GraspTarget & out)
 {
+  if (binary.empty() || binary.type() != CV_8UC1 ||
+      !std::isfinite(roi_area) || roi_area <= 0.0F) {
+    return false;
+  }
   std::vector<std::vector<cv::Point>> contours;
   cv::findContours(binary, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
   const std::vector<cv::Point> * best = nullptr;
@@ -692,25 +696,50 @@ private:
     const cv::Mat & frame, const std::vector<YoloBox> & boxes,
     const std::vector<GraspTarget> & grasps, const std::vector<char> & valid)
   {
+    if (frame.empty()) {
+      return cv::Mat();
+    }
     cv::Mat canvas = frame.clone();
     for (size_t i = 0; i < boxes.size(); ++i) {
+      if (!std::isfinite(boxes[i].x0) || !std::isfinite(boxes[i].y0) ||
+          !std::isfinite(boxes[i].x1) || !std::isfinite(boxes[i].y1)) {
+        continue;
+      }
       const bool is_target = i == 0;
       const cv::Scalar color = is_target ? cv::Scalar(0, 255, 0) : cv::Scalar(200, 200, 200);
-      const cv::Point p0(static_cast<int>(boxes[i].x0), static_cast<int>(boxes[i].y0));
-      const cv::Point p1(static_cast<int>(boxes[i].x1), static_cast<int>(boxes[i].y1));
+      const cv::Point p0(
+        std::clamp(static_cast<int>(boxes[i].x0), 0, canvas.cols - 1),
+        std::clamp(static_cast<int>(boxes[i].y0), 0, canvas.rows - 1));
+      const cv::Point p1(
+        std::clamp(static_cast<int>(boxes[i].x1), 0, canvas.cols - 1),
+        std::clamp(static_cast<int>(boxes[i].y1), 0, canvas.rows - 1));
       cv::rectangle(canvas, p0, p1, color, is_target ? 2 : 1);
       const std::string label = LabelOf(boxes[i].class_id);
       char text[96];
-      std::snprintf(text, sizeof(text), "%s %.2f", label.c_str(), boxes[i].score);
+      std::snprintf(text, sizeof(text), "%s %.2f", label.c_str(),
+        std::isfinite(boxes[i].score) ? boxes[i].score : 0.0F);
       cv::putText(canvas, text, cv::Point(p0.x, std::max(14, p0.y - 6)),
         cv::FONT_HERSHEY_SIMPLEX, 0.5, color, 1);
-      if (i >= valid.size() || !valid[i]) {
+      if (i >= valid.size() || i >= grasps.size() || !valid[i]) {
+        continue;
+      }
+      if (!std::isfinite(grasps[i].center.x) || !std::isfinite(grasps[i].center.y) ||
+          !std::isfinite(grasps[i].angle_deg) || !std::isfinite(grasps[i].size.width)) {
         continue;
       }
       cv::Point2f pts[4];
       grasps[i].rect.points(pts);
+      bool pts_finite = true;
       for (int k = 0; k < 4; ++k) {
-        cv::line(canvas, pts[k], pts[(k + 1) % 4], cv::Scalar(0, 255, 255), 2);
+        if (!std::isfinite(pts[k].x) || !std::isfinite(pts[k].y)) {
+          pts_finite = false;
+          break;
+        }
+      }
+      if (pts_finite) {
+        for (int k = 0; k < 4; ++k) {
+          cv::line(canvas, pts[k], pts[(k + 1) % 4], cv::Scalar(0, 255, 255), 2);
+        }
       }
       cv::circle(canvas, grasps[i].center, 5, cv::Scalar(0, 255, 255), -1);
       if (is_target) {
@@ -718,7 +747,7 @@ private:
         std::snprintf(line, sizeof(line), "TARGET %s (%.0f,%.0f) angle %.1f width %.0fpx",
           label.c_str(), grasps[i].center.x, grasps[i].center.y, grasps[i].angle_deg,
           grasps[i].size.width);
-        cv::putText(canvas, line, cv::Point(8, canvas.rows - 12),
+        cv::putText(canvas, line, cv::Point(8, std::max(14, canvas.rows - 12)),
           cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(0, 255, 255), 2);
       }
     }
@@ -791,6 +820,9 @@ private:
 
   void Publish(const cv::Mat & canvas, const rclcpp::Time & stamp)
   {
+    if (canvas.empty()) {
+      return;
+    }
     cv::Mat out = canvas;
     if (annotated_width_ > 0 && canvas.cols > annotated_width_) {
       const double scale = static_cast<double>(annotated_width_) / canvas.cols;
@@ -812,9 +844,11 @@ private:
     const rclcpp::Time & stamp, const std::vector<YoloBox> & boxes,
     const std::vector<GraspTarget> & grasps, const std::vector<char> & valid)
   {
+    static constexpr double kDegToRad = 3.141592653589793 / 180.0;
     vision_msgs::msg::Detection2DArray message;
     message.header.stamp = stamp;
     message.header.frame_id = frame_id_;
+    message.detections.reserve(boxes.size());
     std::lock_guard<std::mutex> lock(filter_mutex_);
     for (size_t i = 0; i < boxes.size(); ++i) {
       DetectionIdentity identity;
@@ -847,9 +881,9 @@ private:
       FillDetection2D(identity, detection);
       if (i < valid.size() && valid[i] && i < grasps.size()) {
         detection.bbox.center.theta =
-          static_cast<double>(grasps[i].angle_deg) * (3.141592653589793 / 180.0);
+          static_cast<double>(grasps[i].angle_deg) * kDegToRad;
       }
-      message.detections.push_back(detection);
+      message.detections.push_back(std::move(detection));
     }
     pub_detections_->publish(message);
     vision_msgs::msg::Detection2DArray target;
@@ -940,8 +974,10 @@ int main(int argc, char ** argv)
   const std::string frame_id = node->declare_parameter<std::string>("frame_id", "camera_link");
   const double output_fps =
     sanitize_fps(node->declare_parameter<double>("output_fps", 25.0), 25.0);
-  const int annotated_width = std::max(0, node->declare_parameter<int>("annotated_width", 320));
-  const int npu_workers = std::clamp(node->declare_parameter<int>("npu_workers", 3), 1, 3);
+  const int annotated_width = std::max(
+    0, static_cast<int>(node->declare_parameter<int>("annotated_width", 320)));
+  const int npu_workers = std::clamp(
+    static_cast<int>(node->declare_parameter<int>("npu_workers", 3)), 1, 3);
   const int opencv_threads = node->declare_parameter<int>("opencv_threads", 2);
   const bool tracker_enabled = node->declare_parameter<bool>("tracker_enabled", true);
   const int tracker_min_hits = node->declare_parameter<int>("tracker_min_hits", 2);

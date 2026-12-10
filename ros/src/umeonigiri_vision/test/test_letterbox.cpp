@@ -75,5 +75,21 @@ TEST(Letterbox, KeepsExtremeButUsableAspectRatio) {
   EXPECT_EQ(tall.padded.cols, 640);
 }
 
+TEST(Letterbox, ReusesCanvasAndClampsRoiBounds) {
+  cv::Mat canvas;
+  const LetterboxResult r1 =
+      LetterboxInto(Solid(480, 640, cv::Scalar(10, 20, 30)), canvas, 640, 114);
+  const uchar* ptr1 = canvas.data;
+  const LetterboxResult r2 =
+      LetterboxInto(Solid(361, 641, cv::Scalar(40, 50, 60)), canvas, 640, 114);
+  EXPECT_EQ(canvas.data, ptr1);
+  EXPECT_GE(r1.pad_w, 0);
+  EXPECT_GE(r1.pad_h, 0);
+  EXPECT_GE(r2.pad_w, 0);
+  EXPECT_GE(r2.pad_h, 0);
+  EXPECT_EQ(r2.padded.rows, 640);
+  EXPECT_EQ(r2.padded.cols, 640);
+}
+
 }  // namespace
 }  // namespace umeonigiri_vision

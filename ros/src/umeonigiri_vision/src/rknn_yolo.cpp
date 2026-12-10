@@ -230,7 +230,7 @@ void RknnYolo::DecodeScale(
   const int grid_h = cls.height;
   const int grid_w = cls.width;
   const int classes = cls.channels;
-  if (grid_h <= 0 || grid_w <= 0 || classes <= 0) {
+  if (grid_h <= 0 || grid_w <= 0 || classes <= 0 || classes > 65535 || !std::isfinite(logit_thres)) {
     return;
   }
   const size_t cells = static_cast<size_t>(grid_h) * static_cast<size_t>(grid_w);
@@ -408,6 +408,7 @@ void RknnYolo::Nms(std::vector<YoloBox> & boxes, float iou_thres)
   if (boxes.size() <= 1) {
     return;
   }
+  const float safe_iou = std::isfinite(iou_thres) ? std::clamp(iou_thres, 0.0F, 1.0F) : 0.45F;
   std::sort(
     boxes.begin(), boxes.end(),
     [](const YoloBox & a, const YoloBox & b) {return a.score > b.score;});
@@ -448,7 +449,7 @@ void RknnYolo::Nms(std::vector<YoloBox> & boxes, float iou_thres)
       }
       const float inter = iw * ih;
       const float uni = area_i + areas[j] - inter;
-      if (uni > 0.0F && inter > iou_thres * uni) {
+      if (uni > 0.0F && inter > safe_iou * uni) {
         removed[j] = 1;
       }
     }
@@ -460,16 +461,20 @@ std::vector<YoloBox> RknnYolo::Detect(
   const cv::Mat & image_bgr, float conf_thres, float iou_thres)
 {
   std::vector<YoloBox> result;
-  if (!ok_ || image_bgr.empty() || image_bgr.type() != CV_8UC3) {
+  if (!ok_ || image_bgr.empty() || image_bgr.type() != CV_8UC3 || input_size_ <= 0) {
     return result;
   }
+  const float safe_conf = std::isfinite(conf_thres) ? conf_thres : 0.25F;
+  const float safe_iou = std::isfinite(iou_thres) ? std::clamp(iou_thres, 0.0F, 1.0F) : 0.45F;
   const auto start = std::chrono::steady_clock::now();
 
   const double scale = std::min(
     static_cast<double>(input_size_) / static_cast<double>(image_bgr.cols),
     static_cast<double>(input_size_) / static_cast<double>(image_bgr.rows));
-  const int new_w = std::max(1, RoundHalfToEven(static_cast<double>(image_bgr.cols) * scale));
-  const int new_h = std::max(1, RoundHalfToEven(static_cast<double>(image_bgr.rows) * scale));
+  const int new_w = std::clamp(
+    RoundHalfToEven(static_cast<double>(image_bgr.cols) * scale), 1, input_size_);
+  const int new_h = std::clamp(
+    RoundHalfToEven(static_cast<double>(image_bgr.rows) * scale), 1, input_size_);
   const int pad_x = (input_size_ - new_w) / 2;
   const int pad_y = (input_size_ - new_h) / 2;
 
@@ -561,13 +566,23 @@ std::vector<YoloBox> RknnYolo::Detect(
     const OutputTensor & cls = outputs_[base_idx + 1];
     const auto * reg_data = static_cast<const int8_t *>(outputs[base_idx].buf);
     const auto * cls_data = static_cast<const int8_t *>(outputs[base_idx + 1].buf);
-    if (reg_data == nullptr || cls_data == nullptr) {
+    const size_t reg_bytes = static_cast<size_t>(reg.channels) * reg.height * reg.width;
+    const size_t cls_bytes = static_cast<size_t>(cls.channels) * cls.height * cls.width;
+    if (reg_data == nullptr || cls_data == nullptr ||
+        outputs[base_idx].size < reg_bytes || outputs[base_idx + 1].size < cls_bytes) {
       continue;
     }
-    const OutputTensor * sum_tensor = has_score_sum ? &outputs_[base_idx + 2] : nullptr;
-    const int8_t * sum_data =
-      has_score_sum ? static_cast<const int8_t *>(outputs[base_idx + 2].buf) : nullptr;
-    DecodeScale(reg, reg_data, cls, cls_data, sum_tensor, sum_data, conf_thres, result);
+    const OutputTensor * sum_tensor = nullptr;
+    const int8_t * sum_data = nullptr;
+    if (has_score_sum) {
+      const OutputTensor & cand = outputs_[base_idx + 2];
+      const size_t sum_bytes = static_cast<size_t>(cand.channels) * cand.height * cand.width;
+      if (outputs[base_idx + 2].buf != nullptr && outputs[base_idx + 2].size >= sum_bytes) {
+        sum_tensor = &cand;
+        sum_data = static_cast<const int8_t *>(outputs[base_idx + 2].buf);
+      }
+    }
+    DecodeScale(reg, reg_data, cls, cls_data, sum_tensor, sum_data, safe_conf, result);
   }
 
   rknn_outputs_release(*ctx, static_cast<uint32_t>(n_output_), outputs.data());
@@ -588,7 +603,7 @@ std::vector<YoloBox> RknnYolo::Detect(
   }
   result.resize(write_idx);
 
-  Nms(result, iou_thres);
+  Nms(result, safe_iou);
 
   last_infer_ms_.store(
     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),

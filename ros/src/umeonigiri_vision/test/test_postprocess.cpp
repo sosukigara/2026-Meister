@@ -166,6 +166,18 @@ TEST(YoloPostprocess, DropsNonFiniteScores) {
   EXPECT_TRUE(Decode(out).empty());
 }
 
+TEST(YoloPostprocess, RejectsNonFiniteThresholds) {
+  const std::vector<float> out = MakeOutput();
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  EXPECT_THROW(
+      YoloPostprocess(out, kYoloGridCells, 1.0, 0, 0, 640, 640, nan, 0.45f),
+      std::invalid_argument);
+  EXPECT_THROW(
+      YoloPostprocess(out, kYoloGridCells, 1.0, 0, 0, 640, 640, 0.25f, inf),
+      std::invalid_argument);
+}
+
 TEST(NonMaximumSuppression, EmptyInput) {
   EXPECT_TRUE(NonMaximumSuppression({}, {}, 0.0f, 0.45f).empty());
 }
@@ -173,6 +185,44 @@ TEST(NonMaximumSuppression, EmptyInput) {
 TEST(NonMaximumSuppression, RejectsMismatchedLengths) {
   EXPECT_THROW(NonMaximumSuppression({cv::Rect(0, 0, 1, 1)}, {}, 0.0f, 0.45f),
                std::invalid_argument);
+}
+
+TEST(NonMaximumSuppression, RejectsNonFiniteThresholds) {
+  const std::vector<cv::Rect> boxes = {cv::Rect(0, 0, 10, 10)};
+  const std::vector<float> scores = {0.9f};
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  EXPECT_THROW(NonMaximumSuppression(boxes, scores, nan, 0.45f),
+               std::invalid_argument);
+  EXPECT_THROW(NonMaximumSuppression(boxes, scores, 0.25f, nan),
+               std::invalid_argument);
+}
+
+TEST(NonMaximumSuppression, DropsNonFiniteScores) {
+  const std::vector<cv::Rect> boxes = {
+      cv::Rect(0, 0, 10, 10),
+      cv::Rect(50, 50, 10, 10),
+      cv::Rect(100, 100, 10, 10),
+  };
+  const std::vector<float> scores = {
+      std::numeric_limits<float>::quiet_NaN(),
+      std::numeric_limits<float>::infinity(),
+      0.7f,
+  };
+  const auto keep = NonMaximumSuppression(boxes, scores, 0.2f, 0.45f);
+  ASSERT_EQ(keep.size(), 1U);
+  EXPECT_EQ(keep[0], 2);
+}
+
+TEST(NonMaximumSuppression, HandlesExtremeCoordinatesWithoutOverflow) {
+  const int hi = std::numeric_limits<int>::max() - 10;
+  const std::vector<cv::Rect> boxes = {
+      cv::Rect(hi, hi, 100, 100),
+      cv::Rect(hi, hi, 100, 100),
+  };
+  const std::vector<float> scores = {0.9f, 0.8f};
+  const auto keep = NonMaximumSuppression(boxes, scores, 0.2f, 0.45f);
+  ASSERT_EQ(keep.size(), 1U);
+  EXPECT_EQ(keep[0], 0);
 }
 
 TEST(NonMaximumSuppression, KeepsNonOverlappingBoxes) {
