@@ -286,5 +286,77 @@ TEST(VisionHybridTest, ExtractGraspGeometryResistsBorderShadow)
   EXPECT_NEAR(g.cy, 145.0, 3.0);
 }
 
+TEST(VisionHybridTest, GuardsNon8uImagesBgraAndNonFiniteInputs)
+{
+  const double kNaN = std::numeric_limits<double>::quiet_NaN();
+  VisualLandmarkDetector det;
+
+  // Non-8U depth images must return empty without OpenCV assertions.
+  const cv::Mat img16(120, 160, CV_16UC3, cv::Scalar(1000, 1000, 1000));
+  const cv::Mat img32(120, 160, CV_32FC3, cv::Scalar(0.5F, 0.5F, 0.5F));
+  EXPECT_TRUE(det.detect_structural_landmarks(img16).empty());
+  EXPECT_TRUE(det.detect_structural_landmarks(img32).empty());
+  EXPECT_FALSE(det.detect_overhead_center_landmark(img16).has_value());
+  EXPECT_FALSE(det.refine_yolo_box(img16, "obj", "0", 0.9, 80.0, 60.0, 20.0,
+        20.0).refined_subpixel);
+
+  // 4-channel BGRA image must be handled safely.
+  cv::Mat bgra(240, 320, CV_8UC4, cv::Scalar(150, 150, 150, 255));
+  cv::circle(bgra, cv::Point(160, 120), 22, cv::Scalar(30, 30, 220, 255), cv::FILLED);
+  const auto bgra_lms = det.detect_structural_landmarks(bgra, 100.0, 0.20, 0.30);
+  EXPECT_FALSE(bgra_lms.empty());
+
+  // 1x1 tiny image and NaN boxes must not crash border median or HUD rendering.
+  const cv::Mat tiny(1, 1, CV_8UC3, cv::Scalar(100, 100, 100));
+  EXPECT_FALSE(det.refine_yolo_box(tiny, "obj", "0", 0.9, 0.0, 0.0, 1.0, 1.0).refined_subpixel);
+  const auto nan_ref = det.refine_yolo_box(bgra, "obj", "0", kNaN, kNaN, 100.0, 20.0, 20.0);
+  EXPECT_FALSE(nan_ref.refined_subpixel);
+  EXPECT_TRUE(std::isfinite(nan_ref.cx) && std::isfinite(nan_ref.score));
+
+  cv::Mat hud_img(120, 160, CV_8UC3, cv::Scalar(80, 80, 80));
+  VisualLandmark bad_lm;
+  bad_lm.label = "bad";
+  bad_lm.cx = kNaN;
+  bad_lm.cy = 50.0;
+  bad_lm.width = 20.0;
+  bad_lm.height = 20.0;
+  VisualLandmark offscreen_lm;
+  offscreen_lm.label = "off";
+  offscreen_lm.cx = -500.0;
+  offscreen_lm.cy = 900.0;
+  offscreen_lm.width = 40.0;
+  offscreen_lm.height = 40.0;
+  EXPECT_NO_THROW(det.draw_hud(hud_img, {bad_lm, offscreen_lm}, "TEST", "IDLE", "", 30.0, 0.1));
+
+  // TemporalLandmarkFilter must sanitize NaN config and reject NaN detections.
+  TemporalFilterConfig bad_cfg;
+  bad_cfg.match_radius_px = kNaN;
+  bad_cfg.ema_alpha = kNaN;
+  bad_cfg.jitter_radius_px = kNaN;
+  TemporalLandmarkFilter filter(bad_cfg);
+  EXPECT_TRUE(filter.update({bad_lm}, false).empty());
+
+  // Parallax & OnlineFloorModel must guard wrong Mat types and non-finite inputs.
+  const cv::Mat gray(120, 160, CV_8UC1, cv::Scalar(120));
+  const cv::Mat h32 = cv::Mat::eye(3, 3, CV_32F);
+  const auto ev_gray = compute_parallax_evidence(gray, gray, h32, 0.05);
+  EXPECT_FALSE(ev_gray.active);
+  const cv::Mat bgr(120, 160, CV_8UC3, cv::Scalar(120, 120, 120));
+  const auto ev_h32 = compute_parallax_evidence(bgr, bgr, h32, 0.05);
+  EXPECT_TRUE(ev_h32.active);
+  const Mat3 eye_rot{{Vec3{1.0, 0.0, 0.0}, Vec3{0.0, 1.0, 0.0}, Vec3{0.0, 0.0, 1.0}}};
+  const CameraIntrinsics intr{640, 360, 1.4338};
+  EXPECT_FALSE(triangulate_two_view_3d(
+    kNaN, 180.0, Vec3{0.0, 0.0, 0.2}, eye_rot,
+    320.0, 180.0, Vec3{0.1, 0.0, 0.2}, eye_rot,
+    -0.2, intr).has_value());
+
+  OnlineFloorModel floor_model;
+  ParallaxEvidence no_parallax;
+  floor_model.update(gray, no_parallax, 0.2, 0.2);
+  EXPECT_FALSE(floor_model.ready());
+  EXPECT_DOUBLE_EQ(floor_model.box_floor_deviation(bgr, kNaN, 50.0, 20.0, 20.0), 0.0);
+}
+
 }  // namespace
 }  // namespace umeonigiri_grasp

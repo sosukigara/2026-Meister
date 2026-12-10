@@ -33,9 +33,12 @@ public:
   {
     cfg_.confirm_frames = std::max(1, cfg_.confirm_frames);
     cfg_.max_missed = std::max(0, cfg_.max_missed);
-    cfg_.match_radius_px = std::max(4.0, cfg_.match_radius_px);
-    cfg_.ema_alpha = std::clamp(cfg_.ema_alpha, 0.05, 1.0);
-    cfg_.jitter_radius_px = std::max(1.0, cfg_.jitter_radius_px);
+    cfg_.match_radius_px = std::isfinite(cfg_.match_radius_px) ?
+      std::max(4.0, cfg_.match_radius_px) : 48.0;
+    cfg_.ema_alpha = std::isfinite(cfg_.ema_alpha) ?
+      std::clamp(cfg_.ema_alpha, 0.05, 1.0) : 0.45;
+    cfg_.jitter_radius_px = std::isfinite(cfg_.jitter_radius_px) ?
+      std::max(1.0, cfg_.jitter_radius_px) : 6.0;
   }
 
   void reset()
@@ -52,19 +55,16 @@ public:
     bool require_confirmation)
   {
     const size_t n_det = detections.size();
-    std::vector<uint8_t> det_matched(n_det, 0);
-    std::vector<uint8_t> track_matched(tracks_.size(), 0);
-    std::vector<size_t> det_to_track(n_det, tracks_.size());
+    det_matched_.assign(n_det, 0);
+    track_matched_.assign(tracks_.size(), 0);
+    det_to_track_.assign(n_det, tracks_.size());
 
     // Global distance-sorted matching against velocity-predicted tracks prevents ID swaps on crossing.
-    struct PairCand {
-      size_t di;
-      size_t ti;
-      double d2;
-    };
     const double max_r2 = cfg_.match_radius_px * cfg_.match_radius_px;
-    std::vector<PairCand> pairs;
-    pairs.reserve(n_det * tracks_.size());
+    pairs_.clear();
+    if (pairs_.capacity() < n_det * tracks_.size()) {
+      pairs_.reserve(n_det * tracks_.size());
+    }
     for (size_t di = 0; di < n_det; ++di) {
       const auto & d = detections[di];
       if (!std::isfinite(d.cx) || !std::isfinite(d.cy)) {
@@ -77,20 +77,20 @@ public:
         const double dy = d.cy - pred_y;
         const double d2 = dx * dx + dy * dy;
         if (d2 <= max_r2) {
-          pairs.push_back(PairCand{di, ti, d2});
+          pairs_.push_back(PairCand{di, ti, d2});
         }
       }
     }
-    std::sort(pairs.begin(), pairs.end(),
+    std::sort(pairs_.begin(), pairs_.end(),
       [](const PairCand & a, const PairCand & b) {return a.d2 < b.d2;});
 
-    for (const auto & p : pairs) {
-      if (det_matched[p.di] || track_matched[p.ti]) {
+    for (const auto & p : pairs_) {
+      if (det_matched_[p.di] || track_matched_[p.ti]) {
         continue;
       }
-      det_matched[p.di] = 1;
-      track_matched[p.ti] = 1;
-      det_to_track[p.di] = p.ti;
+      det_matched_[p.di] = 1;
+      track_matched_[p.ti] = 1;
+      det_to_track_[p.di] = p.ti;
       const auto & d = detections[p.di];
       auto & tr = tracks_[p.ti];
       const double pred_x = tr.cx + (require_confirmation ? tr.vx : 0.0);
@@ -119,21 +119,21 @@ public:
 
     // Age unmatched tracks and prune expired ones.
     for (size_t ti = 0; ti < tracks_.size(); ++ti) {
-      if (!track_matched[ti]) {
+      if (!track_matched_[ti]) {
         ++tracks_[ti].missed;
       }
     }
 
     // Spawn tracks for unmatched detections.
     for (size_t di = 0; di < n_det; ++di) {
-      if (det_matched[di]) {
+      if (det_matched_[di]) {
         continue;
       }
       const auto & d = detections[di];
       if (!std::isfinite(d.cx) || !std::isfinite(d.cy)) {
         continue;
       }
-      det_to_track[di] = tracks_.size();
+      det_to_track_[di] = tracks_.size();
       tracks_.push_back(Track{d.cx, d.cy, 0.0, 0.0, 1, 0});
     }
 
@@ -141,7 +141,7 @@ public:
     std::vector<VisualLandmark> out;
     out.reserve(n_det);
     for (size_t di = 0; di < n_det; ++di) {
-      const size_t ti = det_to_track[di];
+      const size_t ti = det_to_track_[di];
       if (ti >= tracks_.size()) {
         continue;
       }
@@ -177,8 +177,19 @@ private:
     int missed = 0;
   };
 
+  struct PairCand
+  {
+    size_t di;
+    size_t ti;
+    double d2;
+  };
+
   TemporalFilterConfig cfg_;
   std::vector<Track> tracks_;
+  std::vector<uint8_t> det_matched_;
+  std::vector<uint8_t> track_matched_;
+  std::vector<size_t> det_to_track_;
+  std::vector<PairCand> pairs_;
 };
 
 }  // namespace umeonigiri_grasp

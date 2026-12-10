@@ -133,7 +133,9 @@ struct GraspPlan
 class StabilityGate {
 public:
   StabilityGate(int required_frames = 2, double max_pixel_jump = 35.0)
-  : required_frames_(std::max(1, required_frames)), max_pixel_jump_(max_pixel_jump) {}
+  : required_frames_(std::max(1, required_frames)),
+    max_pixel_jump_((std::isfinite(max_pixel_jump) && max_pixel_jump >= 0.0) ?
+      max_pixel_jump : 35.0) {}
 
   void reset() noexcept
   {
@@ -143,7 +145,7 @@ public:
 
   std::pair<bool, int> update(const std::optional<DetectionItem> & item)
   {
-    if (!item.has_value()) {
+    if (!item.has_value() || !std::isfinite(item->cx) || !std::isfinite(item->cy)) {
       reset();
       return {false, 0};
     }
@@ -171,10 +173,16 @@ private:
 class JointStateInterpolator {
 public:
   explicit JointStateInterpolator(size_t max_samples = 256)
-  : max_samples_(max_samples) {}
+  : max_samples_(std::max<size_t>(1, max_samples)) {}
 
   void push(double stamp_sec, const Joint4 & joints)
   {
+    if (!std::isfinite(stamp_sec) ||
+      !std::isfinite(joints[0]) || !std::isfinite(joints[1]) ||
+      !std::isfinite(joints[2]) || !std::isfinite(joints[3]))
+    {
+      return;
+    }
     if (!stamps_.empty() && stamp_sec < stamps_.back()) {
       stamps_.clear();
       joints_.clear();
@@ -190,10 +198,12 @@ public:
   Joint4 lookup(double stamp_sec, const Joint4 & fallback, double max_extrap_sec = 0.15) const
   {
     const size_t n = stamps_.size();
-    if (n == 0) {return fallback;}
+    if (n == 0 || !std::isfinite(stamp_sec)) {return fallback;}
     if (n == 1 || stamp_sec <= 0.0) {return joints_.back();}
+    const double safe_extrap =
+      (std::isfinite(max_extrap_sec) && max_extrap_sec >= 0.0) ? max_extrap_sec : 0.15;
     if (stamp_sec >= stamps_.back()) {
-      return ((stamp_sec - stamps_.back()) <= max_extrap_sec) ? joints_.back() : fallback;
+      return ((stamp_sec - stamps_.back()) <= safe_extrap) ? joints_.back() : fallback;
     }
     if (stamp_sec <= stamps_.front()) {return joints_.front();}
 
@@ -225,7 +235,11 @@ public:
 
   bool is_stationary(double window_sec = 0.08, double max_delta_rad = 0.005) const
   {
-    if (stamps_.size() < 2) {return false;}
+    if (stamps_.size() < 2 || !std::isfinite(window_sec) || !std::isfinite(max_delta_rad) ||
+      window_sec < 0.0 || max_delta_rad < 0.0)
+    {
+      return false;
+    }
     const double latest_t = stamps_.back();
     if (latest_t - stamps_.front() < window_sec) {return false;}
     Joint4 q_min = joints_.back();
@@ -256,8 +270,9 @@ public:
   TargetPoseEstimator(
     size_t window_size = 12, double huber_delta_m = 0.001, double outlier_gate_m = 0.045)
   : window_size_(std::max<size_t>(1, window_size)),
-    huber_delta_m_(huber_delta_m),
-    outlier_gate_sq_(outlier_gate_m * outlier_gate_m) {}
+    huber_delta_m_((std::isfinite(huber_delta_m) && huber_delta_m > 1e-6) ? huber_delta_m : 0.001),
+    outlier_gate_sq_((std::isfinite(outlier_gate_m) && outlier_gate_m > 0.0) ?
+      (outlier_gate_m * outlier_gate_m) : (0.045 * 0.045)) {}
 
   void clear(const std::optional<std::string> & label = std::nullopt)
   {
@@ -271,6 +286,10 @@ public:
   Vec3 add_observation(const std::string & label, const Vec3 & xyz, double weight = 1.0)
   {
     const std::string key = to_lower_trim(label);
+    if (!std::isfinite(xyz[0]) || !std::isfinite(xyz[1]) || !std::isfinite(xyz[2])) {
+      auto it = samples_.find(key);
+      return (it != samples_.end() && !it->second.empty()) ? estimate_buffer(it->second) : Vec3{};
+    }
     auto & buf = samples_[key];
     if (buf.size() >= 3) {
       const Vec3 cur = estimate_buffer(buf);
@@ -283,7 +302,8 @@ public:
     if (buf.size() >= window_size_) {
       buf.pop_front();
     }
-    buf.push_back(Sample{xyz[0], xyz[1], xyz[2], std::max(1e-3, weight)});
+    const double safe_w = (std::isfinite(weight) && weight > 0.0) ? std::max(1e-3, weight) : 1.0;
+    buf.push_back(Sample{xyz[0], xyz[1], xyz[2], safe_w});
     return estimate_buffer(buf);
   }
 
@@ -305,12 +325,16 @@ private:
 
   Vec3 estimate_buffer(const std::deque<Sample> & buf) const noexcept
   {
+    if (buf.empty()) {return Vec3{};}
     double wx = 0.0, wy = 0.0, wz = 0.0, wsum = 0.0;
     for (const auto & s : buf) {
       wx += s.x * s.w;
       wy += s.y * s.w;
       wz += s.z * s.w;
       wsum += s.w;
+    }
+    if (wsum <= 1e-12) {
+      return Vec3{buf.back().x, buf.back().y, buf.back().z};
     }
     double ex = wx / wsum;
     double ey = wy / wsum;
@@ -356,8 +380,10 @@ private:
 class SpatialTargetTracker {
 public:
   explicit SpatialTargetTracker(double match_radius_m = 0.055, size_t window_size = 12)
-  : match_radius_sq_(match_radius_m * match_radius_m),
-    estimator_(window_size, 0.001, match_radius_m) {}
+  : match_radius_sq_((std::isfinite(match_radius_m) && match_radius_m > 0.0) ?
+      (match_radius_m * match_radius_m) : (0.055 * 0.055)),
+    estimator_(window_size, 0.001,
+      (std::isfinite(match_radius_m) && match_radius_m > 0.0) ? match_radius_m : 0.055) {}
 
   void clear()
   {
@@ -368,6 +394,11 @@ public:
 
   void remove_near(const Vec3 & xyz, double radius_m)
   {
+    if (!std::isfinite(xyz[0]) || !std::isfinite(xyz[1]) ||
+      !std::isfinite(radius_m) || radius_m < 0.0)
+    {
+      return;
+    }
     const double r_sq = radius_m * radius_m;
     for (auto it = tracks_.begin(); it != tracks_.end(); ) {
       const double dx = it->xyz[0] - xyz[0];
@@ -384,6 +415,9 @@ public:
   std::pair<std::string, Vec3> update_observation(
     const std::string & base_label, const Vec3 & xyz, double weight = 1.0)
   {
+    if (!std::isfinite(xyz[0]) || !std::isfinite(xyz[1]) || !std::isfinite(xyz[2])) {
+      return {"", Vec3{}};
+    }
     Track * best = nullptr;
     double best_d2 = match_radius_sq_;
     for (auto & tr : tracks_) {
@@ -594,6 +628,11 @@ inline std::optional<GraspPlan> build_grasp_plan(
   const std::optional<Joint4> & ref_joints = std::nullopt,
   const EyeInHandMount & mount = EyeInHandMount()) noexcept
 {
+  if (!std::isfinite(target_xyz[0]) || !std::isfinite(target_xyz[1]) ||
+    !std::isfinite(target_xyz[2]))
+  {
+    return std::nullopt;
+  }
   const double r = std::sqrt(target_xyz[0] * target_xyz[0] + target_xyz[1] * target_xyz[1]);
   if (r < cfg.workspace_min_r || r > cfg.workspace_max_r) {
     return std::nullopt;
@@ -652,7 +691,7 @@ inline Joint4 interpolate_trajectory(
   if (times_s.empty() || positions.empty() || times_s.size() != positions.size()) {
     return Joint4{};
   }
-  if (query_t <= times_s.front() || times_s.size() == 1) {
+  if (!std::isfinite(query_t) || query_t <= times_s.front() || times_s.size() == 1) {
     return positions.front();
   }
   if (query_t >= times_s.back()) {
@@ -663,6 +702,9 @@ inline Joint4 interpolate_trajectory(
   size_t hi = static_cast<size_t>(std::distance(times_s.begin(), it));
   if (hi == 0) {
     return positions.front();
+  }
+  if (hi >= times_s.size()) {
+    return positions.back();
   }
   const size_t lo = hi - 1;
   const double span = times_s[hi] - times_s[lo];
@@ -690,7 +732,7 @@ inline Joint4 interpolate_trajectory_hermite(
   if (times_s.empty() || positions.empty() || times_s.size() != positions.size()) {
     return Joint4{};
   }
-  if (query_t <= times_s.front() || times_s.size() == 1) {
+  if (!std::isfinite(query_t) || query_t <= times_s.front() || times_s.size() == 1) {
     return positions.front();
   }
   if (query_t >= times_s.back()) {
@@ -701,6 +743,9 @@ inline Joint4 interpolate_trajectory_hermite(
   size_t hi = static_cast<size_t>(std::distance(times_s.begin(), it));
   if (hi == 0) {
     return positions.front();
+  }
+  if (hi >= times_s.size()) {
+    return positions.back();
   }
   const size_t lo = hi - 1;
   const double dt = times_s[hi] - times_s[lo];
@@ -787,6 +832,12 @@ inline GraspCaptureResult evaluate_grasp_capture(
 {
   GraspCaptureResult res;
   res.tcp_xyz = tcp_xyz;
+  if (!std::isfinite(tcp_xyz[0]) || !std::isfinite(tcp_xyz[1]) || !std::isfinite(tcp_xyz[2]) ||
+    !std::isfinite(xy_tol_m) || !std::isfinite(z_tol_m) || xy_tol_m < 0.0 || z_tol_m < 0.0)
+  {
+    res.reason = "invalid_tcp_or_tolerance";
+    return res;
+  }
 
   std::string best_model;
   double best_rank = std::numeric_limits<double>::infinity();
@@ -802,6 +853,9 @@ inline GraspCaptureResult evaluate_grasp_capture(
       continue;
     }
     const Vec3 & obj = it->second;
+    if (!std::isfinite(obj[0]) || !std::isfinite(obj[1]) || !std::isfinite(obj[2])) {
+      continue;
+    }
     const double d_xy = std::hypot(tcp_xyz[0] - obj[0], tcp_xyz[1] - obj[1]);
     const double d_z = std::abs(tcp_xyz[2] - obj[2]);
     const double dist = std::hypot(d_xy, d_z);
@@ -918,6 +972,12 @@ inline double compute_backup_distance_m(
   double workspace_max_r,
   double max_backup_m = 0.25) noexcept
 {
+  if (!std::isfinite(comp_target_arm_xyz[0]) || !std::isfinite(comp_target_arm_xyz[1]) ||
+    !std::isfinite(workspace_min_r) || !std::isfinite(workspace_max_r) ||
+    !std::isfinite(max_backup_m))
+  {
+    return 0.0;
+  }
   const double r = std::hypot(comp_target_arm_xyz[0], comp_target_arm_xyz[1]);
   const double safe_min_r = workspace_min_r + 0.015;
   if (r >= safe_min_r && comp_target_arm_xyz[0] >= workspace_min_r * 0.85) {
@@ -936,6 +996,12 @@ inline double compute_base_reposition_m(
   double workspace_max_r,
   double max_shift_m = 0.45) noexcept
 {
+  if (!std::isfinite(comp_target_arm_xyz[0]) || !std::isfinite(comp_target_arm_xyz[1]) ||
+    !std::isfinite(workspace_min_r) || !std::isfinite(workspace_max_r) ||
+    !std::isfinite(max_shift_m))
+  {
+    return 0.0;
+  }
   const double r = std::hypot(comp_target_arm_xyz[0], comp_target_arm_xyz[1]);
   const double safe_min_r = workspace_min_r + 0.015;
   const double safe_max_r = workspace_max_r - 0.015;
@@ -968,6 +1034,15 @@ inline BaseAlignmentManeuver compute_base_alignment_maneuver(
   double max_drive_m = 0.50) noexcept
 {
   BaseAlignmentManeuver m{};
+  if (!std::isfinite(target_arm_xyz[0]) || !std::isfinite(target_arm_xyz[1]) ||
+    !std::isfinite(workspace_min_r) || !std::isfinite(workspace_max_r) ||
+    !std::isfinite(arm_mount_x) || !std::isfinite(arm_mount_y) ||
+    !std::isfinite(xy_tol_m) || !std::isfinite(max_turn_rad) || !std::isfinite(max_drive_m))
+  {
+    return m;
+  }
+  const double safe_max_turn = std::max(0.0, max_turn_rad);
+  const double safe_max_drive = std::max(0.0, max_drive_m);
   const double ideal_x = 0.5 * (workspace_min_r + workspace_max_r);
   const double r_arm = std::hypot(target_arm_xyz[0], target_arm_xyz[1]);
   const bool in_sweet_spot =
@@ -993,14 +1068,14 @@ inline BaseAlignmentManeuver compute_base_alignment_maneuver(
   // Only turn if lateral offset is meaningful so tiny noise doesn't cause unnecessary spin.
   bool turn_clamped = false;
   if (std::abs(target_arm_xyz[1]) > 0.030 || std::abs(heading_to_target) > 0.08) {
-    m.turn_rad = std::clamp(heading_to_target, -max_turn_rad, max_turn_rad);
-    turn_clamped = (std::abs(heading_to_target) > max_turn_rad + 1e-6);
+    m.turn_rad = std::clamp(heading_to_target, -safe_max_turn, safe_max_turn);
+    turn_clamped = (std::abs(heading_to_target) > safe_max_turn + 1e-6);
   }
   // If heading exceeded max_turn_rad, turn first before driving so we do not advance off-axis.
   if (!turn_clamped) {
     const double raw_drive = dist_from_center - ideal_center_dist;
     if (std::abs(raw_drive) > 0.020) {
-      m.drive_m = std::clamp(raw_drive, -max_drive_m, max_drive_m);
+      m.drive_m = std::clamp(raw_drive, -safe_max_drive, safe_max_drive);
     }
   }
   m.needed = (std::abs(m.turn_rad) > 0.03 || std::abs(m.drive_m) > 0.020);
@@ -1024,9 +1099,13 @@ inline BaseAlignmentManeuver compute_oriented_base_alignment(
   auto m = compute_base_alignment_maneuver(
       target_arm_xyz, workspace_min_r, workspace_max_r,
       arm_mount_x, arm_mount_y, xy_tol_m, max_turn_rad, max_drive_m);
-  if (std::abs(grasp_yaw_rad) < 1e-4) {
+  if (!std::isfinite(grasp_yaw_rad) || std::abs(grasp_yaw_rad) < 1e-4 ||
+    !std::isfinite(target_arm_xyz[0]) || !std::isfinite(target_arm_xyz[1]) ||
+    !std::isfinite(max_turn_rad))
+  {
     return m;
   }
+  const double safe_max_turn = std::max(0.0, max_turn_rad);
   // Parallel jaws open along the tangential direction (radial + pi/2).
   // Desired radial approach yaw is perpendicular to grasp_yaw_rad; pick the +/-pi/2 branch
   // closest to the current target heading so the rover makes a minimal re-heading turn.
@@ -1039,7 +1118,7 @@ inline BaseAlignmentManeuver compute_oriented_base_alignment(
   const double err_b = wrap_angle_pi(cand_b - cur_heading);
   const double yaw_err = (std::abs(err_a) <= std::abs(err_b)) ? err_a : err_b;
   if (std::abs(yaw_err) > 0.18 && std::abs(yaw_err) <= 0.75 && !m.needed) {
-    m.turn_rad = std::clamp(0.5 * yaw_err, -max_turn_rad, max_turn_rad);
+    m.turn_rad = std::clamp(0.5 * yaw_err, -safe_max_turn, safe_max_turn);
     m.needed = (std::abs(m.turn_rad) > 0.06);
   }
   return m;
