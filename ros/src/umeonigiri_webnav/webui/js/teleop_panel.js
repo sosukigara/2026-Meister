@@ -78,6 +78,7 @@ export function createTeleopPanel({
   let suspTimer = null;
   let suspDirty = false;
   let suspInFlight = false;
+  let suspSeq = 0;
   let suspUserEdited = false;
   let suspSynced = false;
   let pollBusy = false;
@@ -86,6 +87,7 @@ export function createTeleopPanel({
   let gamepadConnected = false;
   let gamepadInitialized = false;
   let gamepadTogglePending = false;
+  let gamepadSeq = 0;
   let gamepadHeartbeatAt = 0;
   let gamepadLimitsKey = '';
 
@@ -153,8 +155,8 @@ export function createTeleopPanel({
   }
 
   async function stopDrive({ sendRequest = true } = {}) {
+    // Cancel local drive state and heartbeat timer synchronously before any network await.
     driveSeq += 1;
-    if (gamepadArmed) await disableGamepad();
     const wasInFlight = driveInFlight;
     const wasActive = lastDriveActive;
     const hadDriveActivity =
@@ -171,6 +173,11 @@ export function createTeleopPanel({
     }
     padEl?.querySelectorAll('.pad-btn.is-pressed').forEach((b) => b.classList.remove('is-pressed'));
     setDriveBadge(false, 0, 0);
+
+    const disablePromise = gamepadArmed ? disableGamepad({ sendRequest }) : null;
+    if (disablePromise) {
+      await disablePromise;
+    }
     if (!sendRequest || !hadDriveActivity) return;
     try {
       await postJson('/api/teleop/stop', {}, 1500);
@@ -209,7 +216,10 @@ export function createTeleopPanel({
         padEl.querySelectorAll('.pad-btn.is-pressed').forEach((b) => b.classList.remove('is-pressed'));
         activePadKey = dir;
         btn.classList.add('is-pressed');
-        btn.setPointerCapture?.(event.pointerId);
+        try {
+          btn.setPointerCapture?.(event.pointerId);
+        } catch {
+        }
         ensureDriveLoop();
       };
       const end = () => {
@@ -307,7 +317,7 @@ export function createTeleopPanel({
   window.addEventListener('pagehide', () => {
     const wasGamepadArmed = gamepadArmed;
     if (!activePadKey && pressedKeys.size === 0 && !lastDriveActive && !wasGamepadArmed) return;
-    stopDrive({ sendRequest: false });
+    stopDrive({ sendRequest: false }).catch(() => {});
     try {
       if (typeof navigator.sendBeacon === 'function') {
         navigator.sendBeacon('/api/teleop/stop', new Blob(['{}'], { type: 'application/json' }));
@@ -321,7 +331,15 @@ export function createTeleopPanel({
           headers: { 'Content-Type': 'application/json' },
           body: '{}',
           keepalive: true,
-        });
+        }).catch(() => {});
+        if (wasGamepadArmed) {
+          fetch('/api/teleop/gamepad/enable', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{"enabled":false}',
+            keepalive: true,
+          }).catch(() => {});
+        }
       }
     } catch {
     }
@@ -345,6 +363,7 @@ export function createTeleopPanel({
 
   async function flushSuspension() {
     if (suspInFlight || !suspDirty) return;
+    const seq = suspSeq;
     suspInFlight = true;
     suspDirty = false;
     try {
@@ -360,10 +379,12 @@ export function createTeleopPanel({
         2000,
       );
     } catch (error) {
-      onNotice?.(`ロッカー・ボギー角度送信エラー: ${error.message}`, 'error');
+      if (seq === suspSeq) {
+        onNotice?.(`ロッカー・ボギー角度送信エラー: ${error.message}`, 'error');
+      }
     } finally {
       suspInFlight = false;
-      if (suspDirty) flushSuspension();
+      if (suspDirty && seq === suspSeq) flushSuspension();
     }
   }
 
@@ -444,6 +465,7 @@ export function createTeleopPanel({
   });
 
   resetSuspBtn?.addEventListener('click', async () => {
+    suspSeq += 1;
     if (suspTimer) {
       clearTimeout(suspTimer);
       suspTimer = null;
@@ -492,11 +514,12 @@ export function createTeleopPanel({
     }
   }
 
-  async function disableGamepad({ announce = false } = {}) {
+  async function disableGamepad({ announce = false, sendRequest = true } = {}) {
+    gamepadSeq += 1;
     const wasArmed = gamepadArmed;
     gamepadArmed = false;
     if (gamepadToggleEl) gamepadToggleEl.checked = false;
-    if (!wasArmed) return;
+    if (!wasArmed || !sendRequest) return;
     try {
       await postJson('/api/teleop/gamepad/enable', { enabled: false }, 1500);
     } catch {
@@ -505,12 +528,14 @@ export function createTeleopPanel({
   }
 
   async function pollGamepad() {
+    const seq = gamepadSeq;
     let status;
     try {
       status = await getJson('/api/teleop/gamepad', 2000);
     } catch {
       return;
     }
+    if (seq !== gamepadSeq) return;
     const available = Boolean(status?.available);
     gamepadConnected = Boolean(status?.connected);
     if (!gamepadInitialized) {
@@ -564,6 +589,7 @@ export function createTeleopPanel({
   }
 
   gamepadToggleEl?.addEventListener('change', async () => {
+    gamepadSeq += 1;
     const want = Boolean(gamepadToggleEl.checked);
     gamepadTogglePending = true;
     gamepadToggleEl.disabled = true;
