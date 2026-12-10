@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <inttypes.h>
 #include <stddef.h>
 
 #include "imu_config.h"
@@ -83,7 +84,9 @@ void TxTask(void*) {
     const uint32_t now = millis();
     const uint32_t elapsed = now - g_window_start_ms;
     if (elapsed >= 1000) {
-      g_tx_hz.store(g_frames_in_window * 1000 / elapsed, std::memory_order_relaxed);
+      const uint32_t hz = static_cast<uint32_t>(
+          (static_cast<uint64_t>(g_frames_in_window) * 1000u) / elapsed);
+      g_tx_hz.store(hz, std::memory_order_relaxed);
       g_window_start_ms = now;
       g_frames_in_window = 0;
     }
@@ -104,11 +107,11 @@ void setup() {
   g_tx_sample.status = meister_imu::protocol::kImuMissing;
 
   Serial.printf(
-      "M5Stack_IMU ready: imu=%s frame=%u bytes interval=%u ms display=%dx%d "
-      "yaw_cal=%u ms\n",
+      "M5Stack_IMU ready: imu=%s frame=%zu bytes interval=%" PRIu32 " ms display=%" PRId32 "x%" PRId32 " "
+      "yaw_cal=%" PRIu32 " ms\n",
       ImuTypeName(M5.Imu.getType()), meister_imu::protocol::kFrameSize,
-      meister_imu::config::kTxIntervalMs, M5.Display.width(),
-      M5.Display.height(), meister_imu::config::kYawCalibrationMs);
+      meister_imu::config::kTxIntervalMs, static_cast<int32_t>(M5.Display.width()),
+      static_cast<int32_t>(M5.Display.height()), meister_imu::config::kYawCalibrationMs);
   g_view.Begin();
 
   if (xTaskCreatePinnedToCore(TxTask, "imu_tx", 4096, nullptr, 2, nullptr, 0) != pdPASS) {
@@ -179,6 +182,9 @@ void loop() {
     g_prev_fresh = is_fresh;
     meister_imu::RawImu raw = g_latest;
     raw.present = is_fresh;
+    if (!is_fresh) {
+      raw.timestamp_ms = now;
+    }
 
     meister_imu::protocol::Sample sample;
     meister_imu::ConvertSample(raw, &sample);

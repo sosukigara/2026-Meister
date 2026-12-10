@@ -57,7 +57,7 @@ void emergencyStopAll(const char* reason) { drive0.emergencyStop(reason); }
 
 SlGuard guard(sl_cfg::kSharedEnablePin);
 
-char rx_buf[64];
+char rx_buf[64] = {};
 size_t rx_len = 0;
 bool rx_overflow = false;
 bool telem_on = true;

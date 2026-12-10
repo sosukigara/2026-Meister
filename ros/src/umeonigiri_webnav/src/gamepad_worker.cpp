@@ -11,6 +11,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 double ClampLimit(double value, double upper) {
+  if (!std::isfinite(value)) return 0.0;
   return std::clamp(value, 0.0, upper);
 }
 
@@ -67,8 +68,11 @@ nlohmann::json GamepadWorker::Status() const {
         {"max_vx", options_.mapping.max_vx},
         {"max_wz", options_.mapping.max_wz}}},
       {"heartbeat_ms",
-       std::chrono::duration_cast<std::chrono::milliseconds>(now - last_heartbeat_)
-           .count()},
+       last_heartbeat_ == Clock::time_point{}
+           ? -1
+           : std::max<std::int64_t>(
+                 0, std::chrono::duration_cast<std::chrono::milliseconds>(now - last_heartbeat_)
+                        .count())},
   };
 }
 

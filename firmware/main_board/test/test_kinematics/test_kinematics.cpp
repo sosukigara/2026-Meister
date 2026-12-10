@@ -399,6 +399,31 @@ void test_inverse_degenerate_when_all_wheels_collinear_at_origin() {
   TEST_ASSERT_EQUAL_INT16(0, out.vx);
 }
 
+void test_huge_finite_geometry_does_not_overflow_to_ub() {
+  RobotGeometry geo = SyntheticGeometry();
+  geo.wheels[0].x = 1.0e35f;
+  geo.wheels[0].y = 1.0e35f;
+  const char* names[1] = {"straight"};
+  const int16_t front[1] = {0};
+  const int16_t rear[1] = {0};
+  RockerPosition* table = MakeTable(front, rear, names, 1);
+
+  TwistCommand t;
+  t.vx = 0;
+  t.wz = 1000;
+  DriveSetpoint out;
+  const SolveStatus st = SolveWithGeometry(t, geo, table, 1, &out, true);
+  TEST_ASSERT_TRUE(st == SolveStatus::kNoSolution || st == SolveStatus::kOk);
+  if (st == SolveStatus::kOk) {
+    for (uint8_t i = 0; i < kWheels; ++i) {
+      TEST_ASSERT_TRUE(out.wheel_velocity[i] >= meister::config::kMinVelocity &&
+                       out.wheel_velocity[i] <= meister::config::kMaxVelocity);
+      TEST_ASSERT_TRUE(out.wheel_steering[i] >= meister::config::kMinSteering &&
+                       out.wheel_steering[i] <= meister::config::kMaxSteering);
+    }
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_straight_gives_equal_speeds_and_zero_steer);
@@ -420,5 +445,6 @@ int main() {
   RUN_TEST(test_full_stop_uses_first_row_and_zero_speed);
   RUN_TEST(test_empty_table_returns_no_solution);
   RUN_TEST(test_inverse_degenerate_when_all_wheels_collinear_at_origin);
+  RUN_TEST(test_huge_finite_geometry_does_not_overflow_to_ub);
   return UNITY_END();
 }

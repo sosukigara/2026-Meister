@@ -13,9 +13,18 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super();
     const opts = (options && options.processorOptions) || {};
-    this.targetRate = opts.targetSampleRate || 16000;
-    this.chunkSize = opts.chunkSamples || 2048;
-    this.gain = typeof opts.gain === 'number' ? opts.gain : 1.5;
+    this.targetRate =
+      Number.isFinite(opts.targetSampleRate) && opts.targetSampleRate > 0
+        ? opts.targetSampleRate
+        : 16000;
+    this.chunkSize =
+      Number.isInteger(opts.chunkSamples) && opts.chunkSamples > 0
+        ? opts.chunkSamples
+        : 2048;
+    this.gain =
+      typeof opts.gain === 'number' && Number.isFinite(opts.gain) && opts.gain >= 0
+        ? opts.gain
+        : 1.5;
     this.active = true;
 
     this.outBuffer = new Float32Array(this.chunkSize);
@@ -26,7 +35,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     this.port.onmessage = (event) => {
       const msg = event.data;
       if (!msg) return;
-      if (msg.type === 'gain' && typeof msg.value === 'number') {
+      if (msg.type === 'gain' && typeof msg.value === 'number' && Number.isFinite(msg.value) && msg.value >= 0) {
         this.gain = msg.value;
       } else if (msg.type === 'stop') {
         this.active = false;

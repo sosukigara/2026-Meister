@@ -222,5 +222,18 @@ TEST(RosbagWorker, ResolveDefaultBagRootFindsRenamedLaunchScript) {
   std::filesystem::remove_all(tmp_root, ec);
 }
 
+TEST(RosbagWorker, StatusReportsIdleWithoutHoldingLockForDirectoryScan) {
+  const auto tmp_root =
+      std::filesystem::temp_directory_path() / "meister_rosbag_status_idle_test";
+  std::error_code ec;
+  std::filesystem::remove_all(tmp_root, ec);
+  RosbagWorker worker(tmp_root);
+  const json st = worker.Status();
+  EXPECT_TRUE(st.at("available").get<bool>());
+  EXPECT_FALSE(st.at("recording").get<bool>());
+  EXPECT_DOUBLE_EQ(st.at("elapsed_sec").get<double>(), 0.0);
+  EXPECT_EQ(st.at("size_bytes").get<std::uint64_t>(), 0u);
+}
+
 }  // namespace
 }  // namespace umeonigiri_webnav

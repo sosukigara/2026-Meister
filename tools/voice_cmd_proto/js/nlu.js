@@ -284,6 +284,7 @@ function roundMetric(value) {
 }
 
 function clampMetric(value, maxVal) {
+  if (!Number.isFinite(value)) return { value: 0, clamped: true };
   if (value > maxVal) return { value: maxVal, clamped: true };
   if (value < 0) return { value: 0, clamped: true };
   return { value, clamped: false };
@@ -710,6 +711,23 @@ function parseCommandUncached(rawText) {
   };
 }
 
+function cloneParseResult(parsed, timestamp) {
+  let command = null;
+  if (parsed.command) {
+    command = { ...parsed.command };
+    if (Array.isArray(parsed.command.steps)) {
+      command.steps = parsed.command.steps.map((step) => (step ? { ...step } : step));
+    }
+  }
+  const cloned = { ...parsed, command, timestamp };
+  if (Array.isArray(parsed.commands)) {
+    cloned.commands = command && Array.isArray(command.steps)
+      ? command.steps
+      : parsed.commands.map((step) => (step ? { ...step } : step));
+  }
+  return cloned;
+}
+
 export function parseCommand(rawText, now = new Date()) {
   const timestamp = now instanceof Date ? now.toISOString() : new Date().toISOString();
   const key = typeof rawText === 'string' ? rawText : '';
@@ -719,7 +737,7 @@ export function parseCommand(rawText, now = new Date()) {
     // Refresh LRU order.
     parseCache.delete(key);
     parseCache.set(key, cached);
-    return { ...cached, timestamp };
+    return cloneParseResult(cached, timestamp);
   }
 
   const parsed = parseCommandUncached(rawText);
@@ -728,7 +746,7 @@ export function parseCommand(rawText, now = new Date()) {
     parseCache.delete(oldestKey);
   }
   parseCache.set(key, parsed);
-  return { ...parsed, timestamp };
+  return cloneParseResult(parsed, timestamp);
 }
 
 export function buildCommandForResolvedIntent(

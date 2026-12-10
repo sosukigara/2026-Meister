@@ -21,8 +21,8 @@ object YoloPostprocess {
     fun letterboxMath(width: Int, height: Int, side: Int): LetterboxMath {
         require(width > 0 && height > 0 && side > 0)
         val ratio = min(side.toDouble() / height, side.toDouble() / width)
-        val newH = Math.rint(height * ratio).toInt()
-        val newW = Math.rint(width * ratio).toInt()
+        val newH = Math.rint(height * ratio).toInt().coerceIn(1, side)
+        val newW = Math.rint(width * ratio).toInt().coerceIn(1, side)
         return LetterboxMath(ratio, (side - newW) / 2, (side - newH) / 2, newW, newH)
     }
 
@@ -36,13 +36,19 @@ object YoloPostprocess {
         confThreshold: Float,
         iouThreshold: Float,
     ): List<Detection> {
-        require(output.size == CHANNELS)
-        require(output.all { it.size == gridCells })
+        require(gridCells >= 0) { "gridCells must be >= 0" }
+        require(output.size == CHANNELS) { "expected $CHANNELS channels, got ${output.size}" }
+        require(output.all { it.size == gridCells }) { "output rows must all have length $gridCells" }
         require(COCO_CLASSES.size == NUM_CLASSES)
-        require(lb.ratio > 0.0)
+        require(lb.ratio.isFinite() && lb.ratio > 0.0) { "letterbox ratio must be finite and > 0" }
+        require(imageWidth > 0 && imageHeight > 0) { "image dimensions must be > 0" }
+        require(confThreshold.isFinite() && iouThreshold.isFinite()) { "thresholds must be finite" }
+        if (gridCells == 0) return emptyList()
 
-        data class Candidate(val det: Detection, val ix1: Float, val iy1: Float, val ix2: Float, val iy2: Float)
-        val candidates = mutableListOf<Candidate>()
+        val candidates = mutableListOf<Detection>()
+        val invRatio = 1.0 / lb.ratio
+        val maxW = imageWidth.toFloat()
+        val maxH = imageHeight.toFloat()
         for (cell in 0 until gridCells) {
             var bestClass = 0
             var bestScore = Float.NEGATIVE_INFINITY
@@ -60,33 +66,33 @@ object YoloPostprocess {
             val w = output[2][cell]
             val h = output[3][cell]
             if (!cx.isFinite() || !cy.isFinite() || !w.isFinite() || !h.isFinite()) continue
-            val x1 = ((cx - w / 2 - lb.padW) / lb.ratio).toFloat().coerceIn(0f, imageWidth.toFloat())
-            val y1 = ((cy - h / 2 - lb.padH) / lb.ratio).toFloat().coerceIn(0f, imageHeight.toFloat())
-            val x2 = ((cx + w / 2 - lb.padW) / lb.ratio).toFloat().coerceIn(0f, imageWidth.toFloat())
-            val y2 = ((cy + h / 2 - lb.padH) / lb.ratio).toFloat().coerceIn(0f, imageHeight.toFloat())
+            if (w <= 0f || h <= 0f) continue
+            val halfW = w * 0.5f
+            val halfH = h * 0.5f
+            val x1 = ((cx - halfW - lb.padW) * invRatio).toFloat().coerceIn(0f, maxW)
+            val y1 = ((cy - halfH - lb.padH) * invRatio).toFloat().coerceIn(0f, maxH)
+            val x2 = ((cx + halfW - lb.padW) * invRatio).toFloat().coerceIn(0f, maxW)
+            val y2 = ((cy + halfH - lb.padH) * invRatio).toFloat().coerceIn(0f, maxH)
             if (x2 <= x1 || y2 <= y1) continue
-            candidates.add(
-                Candidate(
-                    Detection(bestClass, COCO_CLASSES[bestClass], bestScore, x1, y1, x2, y2),
-                    x1, y1, x2, y2,
-                ),
-            )
+            candidates.add(Detection(bestClass, COCO_CLASSES[bestClass], bestScore, x1, y1, x2, y2))
         }
+        if (candidates.isEmpty()) return emptyList()
+
         // Sort descending by score before NMS (matches C++ output order).
-        val order = candidates.indices.sortedByDescending { candidates[it].det.score }
+        val order = candidates.indices.sortedByDescending { candidates[it].score }
         val kept = mutableListOf<Detection>()
         val suppressed = BooleanArray(candidates.size)
         for (ii in order.indices) {
             val i = order[ii]
             if (suppressed[i]) continue
-            kept.add(candidates[i].det)
             val a = candidates[i]
+            kept.add(a)
             for (jj in (ii + 1) until order.size) {
                 val j = order[jj]
                 if (suppressed[j]) continue
                 val b = candidates[j]
-                if (a.det.classId != b.det.classId) continue
-                if (iou(a.ix1, a.iy1, a.ix2, a.iy2, b.ix1, b.iy1, b.ix2, b.iy2) > iouThreshold) {
+                if (a.classId != b.classId) continue
+                if (iou(a.x1, a.y1, a.x2, a.y2, b.x1, b.y1, b.x2, b.y2) > iouThreshold) {
                     suppressed[j] = true
                 }
             }

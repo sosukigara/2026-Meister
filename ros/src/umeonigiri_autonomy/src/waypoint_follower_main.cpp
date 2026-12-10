@@ -4,7 +4,6 @@
 #include <cstdio>
 #include <memory>
 #include <string>
-#include <thread>
 
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
@@ -36,7 +35,7 @@ int main(int argc, char** argv) {
   }
 
   const auto& waypoints = umeonigiri_autonomy::TourWaypoints();
-  for (std::size_t i = 0; i < waypoints.size(); ++i) {
+  for (std::size_t i = 0; i < waypoints.size() && rclcpp::ok(); ++i) {
     const auto& waypoint = waypoints[i];
     std::printf("\n[%zu/%zu] Navigating to %s (%.1f, %.1f)...\n", i + 1, waypoints.size(),
                 waypoint.label, waypoint.x, waypoint.y);
@@ -59,8 +58,13 @@ int main(int argc, char** argv) {
 
     // Must spin executor while waiting for goal future so action responses are delivered.
     auto goal_future = client->async_send_goal(goal, send_options);
-    if (rclcpp::spin_until_future_complete(node, goal_future, kGoalResponseTimeout) !=
-        rclcpp::FutureReturnCode::SUCCESS) {
+    const auto goal_rc = rclcpp::spin_until_future_complete(node, goal_future, kGoalResponseTimeout);
+    if (goal_rc != rclcpp::FutureReturnCode::SUCCESS) {
+      if (!rclcpp::ok() || goal_rc == rclcpp::FutureReturnCode::INTERRUPTED) {
+        std::printf("\nWaypoint tour interrupted.\n");
+        rclcpp::shutdown();
+        return 1;
+      }
       std::fprintf(stderr, "  goal request timed out, skipping...\n");
       continue;
     }

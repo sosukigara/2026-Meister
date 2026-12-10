@@ -94,10 +94,18 @@ class FocBridgeNode final : public rclcpp::Node {
     if (!std::isfinite(params.arm_settle_s) || params.arm_settle_s < 0.0) {
       throw std::invalid_argument("arm_settle_s must be non-negative");
     }
+    if (!std::isfinite(params.sync_slowdown_min_scale) ||
+        params.sync_slowdown_min_scale <= 0.0 || params.sync_slowdown_min_scale > 1.0) {
+      throw std::invalid_argument("sync_slowdown_min_scale must be in (0, 1]");
+    }
+    if (!std::isfinite(params.sync_lag_threshold_ratio) ||
+        params.sync_lag_threshold_ratio <= 0.0 || params.sync_lag_threshold_ratio > 1.0) {
+      throw std::invalid_argument("sync_lag_threshold_ratio must be in (0, 1]");
+    }
     if (!std::isfinite(raw_control_hz) || raw_control_hz <= 0.0) {
       throw std::invalid_argument("control_hz must be positive");
     }
-    const double control_hz = std::max(5.0, raw_control_hz);
+    const double control_hz = std::clamp(raw_control_hz, 5.0, 200.0);
 
     core_ = std::make_unique<FocBridgeCore>(
         params,
@@ -123,6 +131,9 @@ class FocBridgeNode final : public rclcpp::Node {
         });
 
     wheel_pub_ = create_publisher<sensor_msgs::msg::JointState>("/foc/wheel_states", 10);
+    wheel_state_msg_.name = {"fl_wheel", "fr_wheel", "ml_wheel",
+                             "mr_wheel", "rl_wheel", "rr_wheel"};
+    wheel_state_msg_.velocity.assign(6, 0.0);
 
     arm_srv_ = create_service<std_srvs::srv::Trigger>(
         "/foc/arm",
@@ -176,11 +187,9 @@ class FocBridgeNode final : public rclcpp::Node {
  private:
   void PublishWheelStates() {
     const auto rad_s = core_->measured_wheel_rad_s();
-    sensor_msgs::msg::JointState msg;
-    msg.header.stamp = now();
-    msg.name = {"fl_wheel", "fr_wheel", "ml_wheel", "mr_wheel", "rl_wheel", "rr_wheel"};
-    msg.velocity.assign(rad_s.begin(), rad_s.end());
-    wheel_pub_->publish(msg);
+    wheel_state_msg_.header.stamp = now();
+    std::copy(rad_s.begin(), rad_s.end(), wheel_state_msg_.velocity.begin());
+    wheel_pub_->publish(wheel_state_msg_);
   }
 
   void RxLoop(std::size_t idx) {
@@ -204,6 +213,7 @@ class FocBridgeNode final : public rclcpp::Node {
   std::array<std::thread, kFocBoardCount> rx_threads_;
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_sub_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr wheel_pub_;
+  sensor_msgs::msg::JointState wheel_state_msg_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr arm_srv_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr stop_srv_;
   rclcpp::TimerBase::SharedPtr ctrl_timer_;

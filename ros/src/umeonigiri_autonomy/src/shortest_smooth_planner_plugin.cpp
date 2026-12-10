@@ -71,15 +71,7 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
       node->get_parameter(name_ + ".max_expansions", cfg_.max_expansions);
       node->get_parameter(name_ + ".smooth_weight", cfg_.smooth_weight);
       node->get_parameter(name_ + ".data_weight", cfg_.data_weight);
-      cfg_.cost_weight = std::isfinite(cfg_.cost_weight) ? std::max(0.0, cfg_.cost_weight) : 0.35;
-      cfg_.goal_tolerance_m =
-          std::isfinite(cfg_.goal_tolerance_m) ? std::clamp(cfg_.goal_tolerance_m, 0.0, 5.0) : 0.25;
-      cfg_.sample_spacing_m =
-          std::isfinite(cfg_.sample_spacing_m) ? std::clamp(cfg_.sample_spacing_m, 0.005, 1.0) : 0.05;
-      cfg_.min_turning_radius_m =
-          std::isfinite(cfg_.min_turning_radius_m) ? std::clamp(cfg_.min_turning_radius_m, 0.0, 10.0) : 0.0;
-      cfg_.smooth_iterations = std::max(0, cfg_.smooth_iterations);
-      cfg_.max_expansions = std::max(1000, cfg_.max_expansions);
+      cfg_ = SanitizePlannerConfig(cfg_);
     }
 
     param_cb_handle_ = node->add_on_set_parameters_callback(
@@ -96,7 +88,7 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
                 updated_cfg = true;
               } else if (pname == name_ + ".cost_weight") {
                 const double v = p.as_double();
-                cfg_.cost_weight = std::isfinite(v) ? std::max(0.0, v) : cfg_.cost_weight;
+                if (std::isfinite(v)) cfg_.cost_weight = v;
                 updated_cfg = true;
               } else if (pname == name_ + ".obstacle_cost") {
                 cfg_.obstacle_cost = static_cast<uint8_t>(std::clamp<int64_t>(p.as_int(), 2, 254));
@@ -106,26 +98,27 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
                 updated_cfg = true;
               } else if (pname == name_ + ".goal_tolerance_m") {
                 const double v = p.as_double();
-                cfg_.goal_tolerance_m = std::isfinite(v) ? std::max(0.0, v) : cfg_.goal_tolerance_m;
+                if (std::isfinite(v)) cfg_.goal_tolerance_m = v;
                 updated_cfg = true;
               } else if (pname == name_ + ".sample_spacing_m") {
                 const double v = p.as_double();
-                cfg_.sample_spacing_m = std::isfinite(v) ? std::max(0.005, v) : cfg_.sample_spacing_m;
+                if (std::isfinite(v)) cfg_.sample_spacing_m = v;
                 updated_cfg = true;
               } else if (pname == name_ + ".min_turning_radius_m") {
                 const double v = p.as_double();
-                cfg_.min_turning_radius_m = std::isfinite(v) ? std::max(0.0, v) : cfg_.min_turning_radius_m;
+                if (std::isfinite(v)) cfg_.min_turning_radius_m = v;
                 updated_cfg = true;
               } else if (pname == name_ + ".smooth_iterations") {
-                cfg_.smooth_iterations = static_cast<int>(std::max<int64_t>(0, p.as_int()));
+                cfg_.smooth_iterations =
+                    static_cast<int>(std::clamp<int64_t>(p.as_int(), 0, 10000));
                 updated_cfg = true;
               } else if (pname == name_ + ".max_expansions") {
-                cfg_.max_expansions = static_cast<int>(std::max<int64_t>(1000, p.as_int()));
+                cfg_.max_expansions =
+                    static_cast<int>(std::clamp<int64_t>(p.as_int(), 1000, 10000000));
                 updated_cfg = true;
               }
             }
-            cfg_.safety_cost = std::min<uint8_t>(
-                cfg_.safety_cost, static_cast<uint8_t>(std::max<int>(1, static_cast<int>(cfg_.obstacle_cost) - 1)));
+            cfg_ = SanitizePlannerConfig(cfg_);
           }
           if (updated_cfg) {
             std::lock_guard<std::mutex> cache_lock(cached_plans_mutex_);
@@ -170,6 +163,10 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
 
     const Point2D start_pt{start.pose.position.x, start.pose.position.y};
     const Point2D goal_pt{goal.pose.position.x, goal.pose.position.y};
+    if (!std::isfinite(start_pt.x) || !std::isfinite(start_pt.y) ||
+        !std::isfinite(goal_pt.x) || !std::isfinite(goal_pt.y)) {
+      throw nav2_core::PlannerException("Non-finite start or goal pose in ShortestSmoothPlanner");
+    }
 
     // Snapshot cached leg under lock so lifecycle transitions cannot race with createPlan().
     std::vector<Pose2D> prev_poses;

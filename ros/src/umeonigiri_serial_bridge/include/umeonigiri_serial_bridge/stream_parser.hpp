@@ -11,6 +11,9 @@ namespace umeonigiri_serial_bridge {
 /// Incremental UART frame parser with O(1) read cursor and periodic compaction.
 class StreamFrameParser {
  public:
+  /// Upper bound on internal working buffer to prevent unbounded growth on malformed streams.
+  static constexpr std::size_t kMaxBufferedBytes = 4096;
+
   StreamFrameParser() { buf_.reserve(512); }
 
   void Feed(const uint8_t* data, std::size_t len, std::vector<meister::proto::Frame>* out);

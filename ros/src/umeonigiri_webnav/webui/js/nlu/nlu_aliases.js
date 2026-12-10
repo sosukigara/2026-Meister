@@ -29,10 +29,12 @@ export function loadAliases() {
   }
 }
 
+const FORBIDDEN_ALIAS_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+
 export function saveAlias(phrase, canonicalCommandText) {
   const key = normalizeAliasKey(phrase);
   const value = typeof canonicalCommandText === 'string' ? canonicalCommandText.trim() : '';
-  if (!key || !value || normalizeAliasKey(value) === key) return false;
+  if (!key || FORBIDDEN_ALIAS_KEYS.has(key) || !value || normalizeAliasKey(value) === key) return false;
   const storage = getStorage();
   if (!storage) return false;
   try {
@@ -52,8 +54,9 @@ export function saveAlias(phrase, canonicalCommandText) {
 
 export function lookupAlias(phrase, externalAliases = null) {
   const key = normalizeAliasKey(phrase);
-  if (!key) return null;
+  if (!key || FORBIDDEN_ALIAS_KEYS.has(key)) return null;
   const map = externalAliases && typeof externalAliases === 'object' ? externalAliases : loadAliases();
+  if (!Object.prototype.hasOwnProperty.call(map, key)) return null;
   const target = map[key];
   return typeof target === 'string' && target.trim() ? target.trim() : null;
 }

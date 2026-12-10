@@ -57,6 +57,10 @@ void EnsureChannelsInitialized() {
 }  // namespace
 
 bool attach(uint8_t pin, uint32_t freq, uint8_t resolutionBits) {
+  if (freq == 0 || resolutionBits == 0 || resolutionBits > 20) {
+    ++gFailed;
+    return false;
+  }
   const uint8_t clampedBits = ClampResolution(resolutionBits);
   const uint8_t shift = static_cast<uint8_t>(resolutionBits - clampedBits);
 #if ESP_ARDUINO_VERSION_MAJOR >= 3

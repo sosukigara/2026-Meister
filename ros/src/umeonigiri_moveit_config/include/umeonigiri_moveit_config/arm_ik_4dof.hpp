@@ -98,17 +98,23 @@ inline std::optional<Joint4> solve_ik_4dof_fixed_pitch(
   const double tx = target_xyz[0];
   const double ty = target_xyz[1];
   if (!std::isfinite(tx) || !std::isfinite(ty) || !std::isfinite(target_xyz[2]) ||
-    !std::isfinite(pitch_rad))
+    !std::isfinite(pitch_rad) || !std::isfinite(geom.z0) || !std::isfinite(geom.l1) ||
+    !std::isfinite(geom.l2) || !std::isfinite(geom.l3) || geom.l1 <= 0.0 || geom.l2 <= 0.0 ||
+    geom.l3 < 0.0)
   {
     return std::nullopt;
   }
   const double denom = 2.0 * geom.l1 * geom.l2;
-  if (denom <= 1e-12) {
+  if (!std::isfinite(denom) || denom <= 1e-12) {
     return std::nullopt;
   }
 
+  const bool has_valid_ref = ref_joints.has_value() &&
+    std::isfinite((*ref_joints)[0]) && std::isfinite((*ref_joints)[1]) &&
+    std::isfinite((*ref_joints)[2]) && std::isfinite((*ref_joints)[3]);
+
   const double r_raw = std::sqrt(tx * tx + ty * ty);
-  const double j1_fwd = (r_raw < 1e-9) ? (ref_joints.has_value() ? (*ref_joints)[0] : 0.0) :
+  const double j1_fwd = (r_raw < 1e-9) ? (has_valid_ref ? (*ref_joints)[0] : 0.0) :
     std::atan2(ty, tx);
 
   // Evaluate both forward yaw (j1, +r, +pitch) and rear-folded yaw (j1+pi, -r, -pitch)
@@ -185,7 +191,7 @@ inline std::optional<Joint4> solve_ik_4dof_fixed_pitch(
       };
 
       double cost = 0.0;
-      if (ref_joints.has_value()) {
+      if (has_valid_ref) {
         for (int i = 0; i < 4; ++i) {
           const double d = clamped[i] - (*ref_joints)[i];
           cost += d * d;
@@ -273,7 +279,10 @@ inline std::optional<Joint4> solve_ik_4dof(
       }
     }
     double score = hi;
-    if (ref_joints.has_value()) {
+    if (ref_joints.has_value() &&
+      std::isfinite((*ref_joints)[0]) && std::isfinite((*ref_joints)[1]) &&
+      std::isfinite((*ref_joints)[2]) && std::isfinite((*ref_joints)[3]))
+    {
       double dq_sq = 0.0;
       for (int i = 0; i < 4; ++i) {
         const double diff = (*hi_sol)[i] - (*ref_joints)[i];
@@ -329,18 +338,26 @@ inline std::vector<TrajectoryPoint4> build_quintic_joint_trajectory(
   double min_duration_sec = 0.28,
   int num_steps = 32)
 {
-  vel_scale = std::clamp(vel_scale, 0.05, 1.0);
-  acc_scale = std::clamp(acc_scale, 0.05, 1.0);
+  for (int i = 0; i < 4; ++i) {
+    if (!std::isfinite(start_q[i]) || !std::isfinite(goal_q[i])) {
+      return {};
+    }
+  }
+  vel_scale = std::isfinite(vel_scale) ? std::clamp(vel_scale, 0.05, 1.0) : 0.80;
+  acc_scale = std::isfinite(acc_scale) ? std::clamp(acc_scale, 0.05, 1.0) : 0.75;
+  const double safe_min_dur = std::isfinite(min_duration_sec) ? min_duration_sec : 0.28;
 
   // Peak velocity of quintic is 1.875 * |dq| / T; peak acc is 5.7735 * |dq| / T^2.
-  double duration = std::max(1e-3, min_duration_sec);
+  double duration = std::max(1e-3, safe_min_dur);
   for (int i = 0; i < 4; ++i) {
     const double dq = std::abs(goal_q[i] - start_q[i]);
     if (dq < 1e-9) {
       continue;
     }
-    const double lim_v = std::max(1e-3, geom.max_vel[i] * vel_scale);
-    const double lim_a = std::max(1e-3, geom.max_acc[i] * acc_scale);
+    const double raw_v = std::isfinite(geom.max_vel[i]) ? geom.max_vel[i] : 1.0;
+    const double raw_a = std::isfinite(geom.max_acc[i]) ? geom.max_acc[i] : 2.0;
+    const double lim_v = std::max(1e-3, raw_v * vel_scale);
+    const double lim_a = std::max(1e-3, raw_a * acc_scale);
     const double t_vel = 1.875 * dq / lim_v;
     const double t_acc = std::sqrt(5.77350269 * dq / lim_a);
     duration = std::max({duration, t_vel, t_acc});
@@ -393,6 +410,16 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
   bool strict_vertical_pitch = false,
   double pitch_search_deg = 85.0)
 {
+  for (int i = 0; i < 4; ++i) {
+    if (!std::isfinite(start_q[i])) {
+      return std::nullopt;
+    }
+  }
+  if (!std::isfinite(goal_xyz[0]) || !std::isfinite(goal_xyz[1]) || !std::isfinite(goal_xyz[2]) ||
+    !std::isfinite(target_pitch_rad))
+  {
+    return std::nullopt;
+  }
   const FKResult start_fk = forward_kinematics_4dof(start_q, geom);
   const Vec3 start_xyz{start_fk.x, start_fk.y, start_fk.z};
 
@@ -444,10 +471,12 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
     prev_q = *sol;
   }
 
-  vel_scale = std::clamp(vel_scale, 0.05, 1.0);
-  acc_scale = std::clamp(acc_scale, 0.05, 1.0);
-  double duration = std::max({1e-3, min_duration_sec,
-        1.875 * cart_dist / std::max(0.02, max_cart_vel_mps)});
+  vel_scale = std::isfinite(vel_scale) ? std::clamp(vel_scale, 0.05, 1.0) : 0.65;
+  acc_scale = std::isfinite(acc_scale) ? std::clamp(acc_scale, 0.05, 1.0) : 0.55;
+  const double safe_min_dur = std::isfinite(min_duration_sec) ? min_duration_sec : 0.35;
+  const double safe_cart_vel = std::isfinite(max_cart_vel_mps) ? max_cart_vel_mps : 0.14;
+  double duration = std::max({1e-3, safe_min_dur,
+        1.875 * cart_dist / std::max(0.02, safe_cart_vel)});
 
   // Enforce both per-segment velocity and 2nd-order acceleration limits across all joints.
   double max_d2q[4] = {0.0, 0.0, 0.0, 0.0};
@@ -460,8 +489,10 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
     }
   }
   for (int i = 0; i < 4; ++i) {
-    const double lim_v = std::max(1e-3, geom.max_vel[i] * vel_scale);
-    const double lim_a = std::max(1e-3, geom.max_acc[i] * acc_scale);
+    const double raw_v = std::isfinite(geom.max_vel[i]) ? geom.max_vel[i] : 1.0;
+    const double raw_a = std::isfinite(geom.max_acc[i]) ? geom.max_acc[i] : 2.0;
+    const double lim_v = std::max(1e-3, raw_v * vel_scale);
+    const double lim_a = std::max(1e-3, raw_a * acc_scale);
     if (max_joint_step[i] > 1e-9) {
       duration = std::max(duration, max_joint_step[i] * static_cast<double>(steps) / lim_v);
     }

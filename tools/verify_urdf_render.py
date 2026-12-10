@@ -9,9 +9,9 @@ Outputs to docs/images/:
 from __future__ import annotations
 
 import math
-import os
 import struct
 import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import matplotlib
@@ -28,11 +28,20 @@ _stl_cache: dict[str, np.ndarray] = {}
 
 def load_stl(filename: str) -> np.ndarray:
     if filename not in _stl_cache:
-        with open(MESH_DIR / filename, "rb") as f:
-            f.read(80)
-            count = struct.unpack("<I", f.read(4))[0]
+        path = MESH_DIR / filename
+        with open(path, "rb") as f:
+            header = f.read(84)
+            if len(header) < 84:
+                raise ValueError(f"STL header truncated ({len(header)} bytes): {path}")
+            count = struct.unpack("<I", header[80:84])[0]
+            expected_bytes = count * 50
+            payload = f.read(expected_bytes)
+            if len(payload) != expected_bytes:
+                raise ValueError(
+                    f"STL payload truncated ({len(payload)} != {expected_bytes} bytes): {path}"
+                )
             data = np.frombuffer(
-                f.read(count * 50),
+                payload,
                 dtype=[("normal", "<f4", (3,)), ("v", "<f4", (3, 3)), ("attr", "<u2")],
             )
             _stl_cache[filename] = data["v"].astype(np.float32).copy()
@@ -71,7 +80,10 @@ def make_cylinder(r: float, h: float, segs: int = 24) -> np.ndarray:
     return np.array(tris, dtype=np.float32)
 
 
-def tf_matrix(xyz=(0.0, 0.0, 0.0), rpy=(0.0, 0.0, 0.0)) -> np.ndarray:
+def tf_matrix(
+    xyz: Sequence[float] = (0.0, 0.0, 0.0),
+    rpy: Sequence[float] = (0.0, 0.0, 0.0),
+) -> np.ndarray:
     r, p, y = rpy
     cr, sr = math.cos(r), math.sin(r)
     cp, sp = math.cos(p), math.sin(p)
@@ -85,9 +97,12 @@ def tf_matrix(xyz=(0.0, 0.0, 0.0), rpy=(0.0, 0.0, 0.0)) -> np.ndarray:
     return T
 
 
-def rot_axis(axis, angle: float) -> np.ndarray:
+def rot_axis(axis: Sequence[float], angle: float) -> np.ndarray:
     ax = np.array(axis, dtype=np.float64)
-    ax /= np.linalg.norm(ax)
+    norm = float(np.linalg.norm(ax))
+    if norm <= 1e-12:
+        raise ValueError(f"rotation axis must be non-zero, got {axis!r}")
+    ax /= norm
     c, s = math.cos(angle), math.sin(angle)
     x, y, z = ax
     K = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
@@ -96,7 +111,7 @@ def rot_axis(axis, angle: float) -> np.ndarray:
     return T
 
 
-def trans_axis(axis, dist: float) -> np.ndarray:
+def trans_axis(axis: Sequence[float], dist: float) -> np.ndarray:
     T = np.eye(4)
     T[:3, 3] = np.array(axis, dtype=np.float64) * dist
     return T
@@ -213,45 +228,71 @@ def build_robot_scene(
 
 
 def render_scene(
-    meshes,
-    cam_pos,
-    target,
-    up=(0, 0, 1),
+    meshes: Sequence[tuple[np.ndarray, tuple[float, float, float], str]],
+    cam_pos: Sequence[float] | np.ndarray,
+    target: Sequence[float] | np.ndarray,
+    up: Sequence[float] = (0, 0, 1),
     width: int = 900,
     height: int = 700,
     ortho: bool = True,
     ortho_scale: float = 1.32,
     fov_deg: float = 35.0,
-    bg_color=(0.96, 0.97, 0.985),
+    bg_color: tuple[float, float, float] = (0.96, 0.97, 0.985),
     draw_ground: bool = True,
     ground_z: float = -0.001,
     cull_backfaces: bool = True,
-):
-    cam_pos = np.array(cam_pos, dtype=np.float64)
-    target = np.array(target, dtype=np.float64)
-    up = np.array(up, dtype=np.float64)
+) -> tuple[np.ndarray, Callable[[Sequence[float] | np.ndarray], tuple[float, float]]]:
+    if width <= 0 or height <= 0:
+        raise ValueError(f"invalid render dimensions: {width}x{height}")
+    cam_pos_arr = np.array(cam_pos, dtype=np.float64)
+    target_arr = np.array(target, dtype=np.float64)
+    up_arr = np.array(up, dtype=np.float64)
 
-    fwd = target - cam_pos
-    fwd /= np.linalg.norm(fwd)
-    right = np.cross(fwd, up)
+    fwd = target_arr - cam_pos_arr
+    fwd_norm = float(np.linalg.norm(fwd))
+    if fwd_norm <= 1e-12:
+        raise ValueError("cam_pos and target must not coincide")
+    fwd /= fwd_norm
+    right = np.cross(fwd, up_arr)
     if np.linalg.norm(right) < 1e-6:
-        right = np.cross(fwd, np.array([0, 1, 0]))
+        right = np.cross(fwd, np.array([0.0, 1.0, 0.0]))
+    if np.linalg.norm(right) < 1e-6:
+        right = np.cross(fwd, np.array([1.0, 0.0, 0.0]))
     right /= np.linalg.norm(right)
     cam_up = np.cross(right, fwd)
 
     R_cam = np.vstack([right, cam_up, fwd]).astype(np.float32)
-    t_cam = -R_cam @ cam_pos.astype(np.float32)
+    t_cam = -R_cam @ cam_pos_arr.astype(np.float32)
 
-    all_tris = []
-    all_cols = []
+    aspect = width / float(height)
+
+    def project_pt(pt: Sequence[float] | np.ndarray) -> tuple[float, float]:
+        p = R_cam @ np.array(pt, dtype=np.float32) + t_cam
+        if ortho:
+            half_h = ortho_scale / 2.0
+            half_w = half_h * aspect
+            return float((p[0] / half_w * 0.5 + 0.5) * width), float((0.5 - p[1] / half_h * 0.5) * height)
+        f = 1.0 / math.tan(math.radians(fov_deg) / 2.0)
+        pz = max(float(p[2]), 1e-4)
+        return float((p[0] / pz * (f / aspect) * 0.5 + 0.5) * width), float((0.5 - p[1] / pz * f * 0.5) * height)
+
+    all_tris: list[np.ndarray] = []
+    all_cols: list[np.ndarray] = []
     if draw_ground:
         s = 0.65
         all_tris.append(np.array([[[-s, -s, ground_z], [s, -s, ground_z], [s, s, ground_z]], [[-s, -s, ground_z], [s, s, ground_z], [-s, s, ground_z]]], dtype=np.float32))
         all_cols.append(np.array([(0.90, 0.92, 0.94)] * 2, dtype=np.float32))
 
-    for tris, rgb, _ in meshes:
-        all_tris.append(tris)
-        all_cols.append(np.broadcast_to(np.array(rgb, dtype=np.float32), (len(tris), 3)))
+    for tris_item, rgb, _ in meshes:
+        if len(tris_item) == 0:
+            continue
+        all_tris.append(tris_item)
+        all_cols.append(np.broadcast_to(np.array(rgb, dtype=np.float32), (len(tris_item), 3)))
+
+    if not all_tris:
+        fb_empty = np.empty((height, width, 3), dtype=np.float32)
+        fb_empty[:, :] = bg_color
+        return (np.clip(fb_empty, 0, 1) * 255).astype(np.uint8), project_pt
 
     tris = np.concatenate(all_tris, axis=0)
     base_cols = np.concatenate(all_cols, axis=0)
@@ -276,7 +317,6 @@ def render_scene(
     v_cam = tris @ R_cam.T + t_cam
     cx, cy, cz = v_cam[:, :, 0], v_cam[:, :, 1], v_cam[:, :, 2]
 
-    aspect = width / float(height)
     if ortho:
         half_h = ortho_scale / 2.0
         half_w = half_h * aspect
@@ -365,16 +405,6 @@ def render_scene(
         if np.any(upd):
             sub_z[upd] = w0[upd] * z0[i] + w1[upd] * z1[i] + w2[upd] * z2[i]
             sub_fb[upd] = cols[i]
-
-    def project_pt(pt):
-        p = R_cam @ np.array(pt, dtype=np.float32) + t_cam
-        if ortho:
-            half_h = ortho_scale / 2.0
-            half_w = half_h * aspect
-            return (p[0] / half_w * 0.5 + 0.5) * width, (0.5 - p[1] / half_h * 0.5) * height
-        f = 1.0 / math.tan(math.radians(fov_deg) / 2.0)
-        pz = max(float(p[2]), 1e-4)
-        return (p[0] / pz * (f / aspect) * 0.5 + 0.5) * width, (0.5 - p[1] / pz * f * 0.5) * height
 
     return (np.clip(fb, 0, 1) * 255).astype(np.uint8), project_pt
 

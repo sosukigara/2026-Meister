@@ -18,6 +18,9 @@ inline void ExitOnBadNumber(const char* name, const char* text) {
 }
 
 inline int ParseIntArgument(const char* text, const char* name) {
+  if (text == nullptr) {
+    ExitOnBadNumber(name, "<null>");
+  }
   std::size_t consumed = 0;
   int value = 0;
   try {
@@ -32,6 +35,9 @@ inline int ParseIntArgument(const char* text, const char* name) {
 }
 
 inline double ParseDoubleArgument(const char* text, const char* name) {
+  if (text == nullptr) {
+    ExitOnBadNumber(name, "<null>");
+  }
   std::size_t consumed = 0;
   double value = 0.0;
   try {

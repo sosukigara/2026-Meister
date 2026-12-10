@@ -43,7 +43,9 @@ std::optional<std::string> OpaqueTag(std::string candidate) {
 
 void SendJson(httplib::Response& res, const nlohmann::json& payload, int status) {
   res.status = status;
-  res.set_content(payload.dump(), "application/json");
+  // Replace invalid UTF-8 sequences instead of throwing json::type_error on OS/ROS strings.
+  res.set_content(payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                  "application/json");
 }
 
 bool ExtractFiniteDouble(const nlohmann::json& obj, const char* key, double* out) {
@@ -65,6 +67,7 @@ std::string MimeTypeOf(const std::filesystem::path& path) {
       {".ico", "image/x-icon"},
       {".js", "text/javascript; charset=utf-8"},
       {".json", "application/json"},
+      {".mjs", "text/javascript; charset=utf-8"},
       {".png", "image/png"},
       {".svg", "image/svg+xml"},
       {".txt", "text/plain; charset=utf-8"},
@@ -82,6 +85,9 @@ bool IsInside(const std::filesystem::path& root, const std::filesystem::path& ta
   }
   const std::string root_str = root.string();
   const std::string target_str = target.string();
+  if (root_str == "/") {
+    return target_str.size() > 1 && target_str.front() == '/';
+  }
   return target_str.size() > root_str.size() &&
          target_str.compare(0, root_str.size(), root_str) == 0 &&
          target_str[root_str.size()] == '/';
@@ -203,6 +209,9 @@ std::optional<StaticFiles::Entry> StaticFiles::Load(const std::filesystem::path&
                          std::to_string(size));
   entry.body = std::make_shared<const std::string>(std::istreambuf_iterator<char>(file),
                                                    std::istreambuf_iterator<char>());
+  if (file.bad()) {
+    return std::nullopt;
+  }
   {
     std::lock_guard<std::mutex> lock(lock_);
     if (entries_.size() >= kMaxCachedFiles) {

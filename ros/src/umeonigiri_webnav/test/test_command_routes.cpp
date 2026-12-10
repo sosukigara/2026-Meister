@@ -322,5 +322,51 @@ TEST(CommandWorkerTest, IdleCancelDoesNotClobberStateOrSleep) {
   }
 }
 
+TEST(CommandParserTest, RejectsExcessiveSequenceLength) {
+  json steps_arr = json::array();
+  for (int i = 0; i < 65; ++i) {
+    steps_arr.push_back(json{{"action", "wait"}, {"duration_s", 1.0}});
+  }
+  std::vector<MotionStep> steps;
+  bool is_stop = false;
+  EXPECT_FALSE(
+      ParseCommandPayload(json{{"intent", "sequence"}, {"commands", steps_arr}}, &steps, &is_stop)
+          .empty());
+}
+
+TEST(CommandWorkerTest, StopCommandUpdatesStateAtomicallyAndCancelsNav) {
+  class CountingNavSink : public NavSink {
+   public:
+    json Status() const override { return json{{"state", "idle"}}; }
+    void Submit(const std::vector<Waypoint>&) override {}
+    void Cancel() override { ++cancel_calls; }
+    int cancel_calls = 0;
+  };
+
+  const bool did_init = !rclcpp::ok();
+  if (did_init) {
+    rclcpp::init(0, nullptr);
+  }
+  {
+    auto node = std::make_shared<rclcpp::Node>("test_command_worker_stop_atomic");
+    CountingNavSink nav_sink;
+    CommandWorker worker(&nav_sink, nullptr, node);
+    const std::string err = worker.Execute(json{
+        {"intent", "stop"},
+        {"raw_text", "止まれ"},
+        {"confidence", 1.0},
+        {"command", {{"action", "emergency_stop"}}},
+    });
+    EXPECT_EQ(err, "");
+    EXPECT_EQ(nav_sink.cancel_calls, 1);
+    const json st = worker.Status();
+    EXPECT_EQ(st.at("state"), "stopped");
+    EXPECT_EQ(st.at("intent"), "stop");
+  }
+  if (did_init && rclcpp::ok()) {
+    rclcpp::shutdown();
+  }
+}
+
 }  // namespace
 }  // namespace umeonigiri_webnav

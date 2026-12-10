@@ -100,7 +100,13 @@ double stamp_to_sec(const builtin_interfaces::msg::Time & st) noexcept
 builtin_interfaces::msg::Duration sec_to_duration(double sec) noexcept
 {
   builtin_interfaces::msg::Duration d;
-  const double clamped = std::max(0.0, sec);
+  if (!std::isfinite(sec) || sec <= 0.0) {
+    d.sec = 0;
+    d.nanosec = 0;
+    return d;
+  }
+  const double clamped = std::min(sec,
+      static_cast<double>(std::numeric_limits<int32_t>::max() - 1));
   d.sec = static_cast<int32_t>(std::floor(clamped));
   d.nanosec = static_cast<uint32_t>(std::llround((clamped - static_cast<double>(d.sec)) * 1e9));
   if (d.nanosec >= 1000000000U) {
@@ -108,6 +114,25 @@ builtin_interfaces::msg::Duration sec_to_duration(double sec) noexcept
     d.nanosec -= 1000000000U;
   }
   return d;
+}
+
+std::string json_escape(const std::string & s)
+{
+  std::string out;
+  out.reserve(s.size() + 8);
+  for (char c : s) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (static_cast<unsigned char>(c) >= 0x20U) {out.push_back(c);}
+        break;
+    }
+  }
+  return out;
 }
 
 bool json_attached_true(const std::string & json_str)
@@ -487,6 +512,7 @@ private:
     bool has_grip = false;
     double grip = 0.0;
     for (size_t i = 0; i < msg.name.size() && i < msg.position.size(); ++i) {
+      if (!std::isfinite(msg.position[i])) {continue;}
       for (size_t j = 0; j < 4; ++j) {
         if (msg.name[i] == kJointNames[j]) {
           q[j] = msg.position[i];
@@ -525,11 +551,22 @@ private:
 
   void on_odom(const nav_msgs::msg::Odometry & msg)
   {
-    const double yaw = quat_to_yaw(msg.pose.pose.orientation);
+    const auto & p = msg.pose.pose.position;
+    const auto & q = msg.pose.pose.orientation;
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) ||
+      !std::isfinite(q.x) || !std::isfinite(q.y) ||
+      !std::isfinite(q.z) || !std::isfinite(q.w))
+    {
+      return;
+    }
+    const double yaw = quat_to_yaw(q);
+    if (!std::isfinite(yaw)) {return;}
+    const double vx = std::isfinite(msg.twist.twist.linear.x) ? msg.twist.twist.linear.x : 0.0;
+    const double wz = std::isfinite(msg.twist.twist.angular.z) ? msg.twist.twist.angular.z : 0.0;
     std::lock_guard<std::mutex> lk(mtx_);
-    odom_pose_ = BasePose2D{msg.pose.pose.position.x, msg.pose.pose.position.y, yaw};
-    odom_vx_ = msg.twist.twist.linear.x;
-    odom_wz_ = msg.twist.twist.angular.z;
+    odom_pose_ = BasePose2D{p.x, p.y, yaw};
+    odom_vx_ = vx;
+    odom_wz_ = wz;
     has_odom_ = true;
   }
 
@@ -593,15 +630,25 @@ private:
     for (const auto & det : msg.detections) {
       if (det.results.empty()) {continue;}
       const auto & hyp = det.results[0].hypothesis;
+      const double cx = det.bbox.center.position.x;
+      const double cy = det.bbox.center.position.y;
+      const double sx = det.bbox.size_x;
+      const double sy = det.bbox.size_y;
+      if (!std::isfinite(hyp.score) || !std::isfinite(cx) || !std::isfinite(cy) ||
+        !std::isfinite(sx) || !std::isfinite(sy) || sx <= 0.0 || sy <= 0.0)
+      {
+        continue;
+      }
+      const double theta = std::isfinite(det.bbox.center.theta) ? det.bbox.center.theta : 0.0;
       items.push_back(DetectionItem{
           det.id.empty() ? hyp.class_id : det.id,
           hyp.class_id,
           hyp.score,
-          det.bbox.center.position.x,
-          det.bbox.center.position.y,
-          det.bbox.size_x,
-          det.bbox.size_y,
-          det.bbox.center.theta,
+          cx,
+          cy,
+          sx,
+          sy,
+          theta,
       });
     }
 
@@ -1598,7 +1645,7 @@ private:
         RCLCPP_INFO(
             this->get_logger(),
             "Stage-2 fine IBVS iter %d (h=%.0fmm): px_err=%.2f px, xy_err=%.3f mm -> (%.4f, %.4f)",
-            fine_iter + 1, grasp_cfg_.fine_inspect_height_m * 1000.0,
+            fine_iter + 1, safe_fine_h * 1000.0,
             fibvs.pixel_err, fibvs.metric_err_m * 1000.0, refined[0], refined[1]);
         if (res.converged) {break;}
       }
@@ -2215,6 +2262,7 @@ cleanup:
     std::optional<Vec3> target_xyz;
     double gripper_m = 0.04;
     bool busy = false;
+    bool stop_detect_copy = true;
     bool stationary = false;
     std::string grasp_summary;
 
@@ -2223,6 +2271,7 @@ cleanup:
       joints = current_joints_;
       gripper_m = gripper_pos_m_;
       busy = busy_;
+      stop_detect_copy = stop_on_detect_;
       stationary = joint_interp_.is_stationary(0.05, 0.005);
       if (want_tcp_path) {
         trail_pts.assign(tcp_trail_.begin(), tcp_trail_.end());
@@ -2364,56 +2413,49 @@ cleanup:
 
     // Publish telemetry JSON only when subscribed (rate-gated before mutex lock above)
     if (emit_telemetry) {
-      if (true) {
-        bool stop_detect_copy = true;
-        {
-          std::lock_guard<std::mutex> lk(mtx_);
-          stop_detect_copy = stop_on_detect_;
-        }
-        std::ostringstream oss;
-        oss << std::fixed << std::setprecision(1)
-            << "{\"state\":\"" << state << "\""
-            << ",\"target\":\"" << label << "\""
-            << ",\"busy\":" << (busy ? "true" : "false")
-            << ",\"stop_on_detect\":" << (stop_detect_copy ? "true" : "false")
-            << ",\"stationary\":" << (stationary ? "true" : "false")
-            << ",\"picked_count\":" << picked.size()
-            << ",\"mission_total\":" << grasp_cfg_.mission_target_count
-            << ",\"picked\":[";
-        for (size_t i = 0; i < picked.size(); ++i) {
-          if (i > 0) {oss << ",";}
-          oss << "\"" << picked[i] << "\"";
-        }
-        oss << "],\"tcp_mm\":[" << fk.x * 1000.0 << "," << fk.y * 1000.0 << "," << fk.z * 1000.0
-            << "],\"wrist_pitch_err_deg\":" << std::setprecision(3) << pitch_err_deg
-            << ",\"target_xyz_mm\":";
-        if (target_xyz.has_value()) {
-          oss << std::setprecision(1)
-              << "[" << (*target_xyz)[0] * 1000.0 << "," << (*target_xyz)[1] * 1000.0 << ","
-              << (*target_xyz)[2] * 1000.0 << "]";
-        } else {
-          oss << "null";
-        }
-        oss << ",\"align_err_mm\":";
-        if (align_mm.has_value()) {
-          oss << std::setprecision(2) << *align_mm;
-        } else {
-          oss << "null";
-        }
-        oss << ",\"ibvs_px_err\":";
-        if (ibvs_px.has_value()) {
-          oss << std::setprecision(2) << *ibvs_px;
-        } else {
-          oss << "null";
-        }
-        oss << ",\"joints_rad\":[" << std::setprecision(4)
-            << joints[0] << "," << joints[1] << "," << joints[2] << "," << joints[3]
-            << "],\"gripper_m\":" << gripper_m
-            << ",\"last_grasp\":\"" << grasp_summary << "\"}";
-        std_msgs::msg::String tmsg;
-        tmsg.data = oss.str();
-        telemetry_pub_->publish(tmsg);
+      std::ostringstream oss;
+      oss << std::fixed << std::setprecision(1)
+          << "{\"state\":\"" << json_escape(state) << "\""
+          << ",\"target\":\"" << json_escape(label) << "\""
+          << ",\"busy\":" << (busy ? "true" : "false")
+          << ",\"stop_on_detect\":" << (stop_detect_copy ? "true" : "false")
+          << ",\"stationary\":" << (stationary ? "true" : "false")
+          << ",\"picked_count\":" << picked.size()
+          << ",\"mission_total\":" << grasp_cfg_.mission_target_count
+          << ",\"picked\":[";
+      for (size_t i = 0; i < picked.size(); ++i) {
+        if (i > 0) {oss << ",";}
+        oss << "\"" << json_escape(picked[i]) << "\"";
       }
+      oss << "],\"tcp_mm\":[" << fk.x * 1000.0 << "," << fk.y * 1000.0 << "," << fk.z * 1000.0
+          << "],\"wrist_pitch_err_deg\":" << std::setprecision(3) << pitch_err_deg
+          << ",\"target_xyz_mm\":";
+      if (target_xyz.has_value()) {
+        oss << std::setprecision(1)
+            << "[" << (*target_xyz)[0] * 1000.0 << "," << (*target_xyz)[1] * 1000.0 << ","
+            << (*target_xyz)[2] * 1000.0 << "]";
+      } else {
+        oss << "null";
+      }
+      oss << ",\"align_err_mm\":";
+      if (align_mm.has_value() && std::isfinite(*align_mm)) {
+        oss << std::setprecision(2) << *align_mm;
+      } else {
+        oss << "null";
+      }
+      oss << ",\"ibvs_px_err\":";
+      if (ibvs_px.has_value() && std::isfinite(*ibvs_px)) {
+        oss << std::setprecision(2) << *ibvs_px;
+      } else {
+        oss << "null";
+      }
+      oss << ",\"joints_rad\":[" << std::setprecision(4)
+          << joints[0] << "," << joints[1] << "," << joints[2] << "," << joints[3]
+          << "],\"gripper_m\":" << gripper_m
+          << ",\"last_grasp\":\"" << json_escape(grasp_summary) << "\"}";
+      std_msgs::msg::String tmsg;
+      tmsg.data = oss.str();
+      telemetry_pub_->publish(tmsg);
     }
   }
 

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Standalone vision launcher (shares pc_vision.launch.py with launch, no Nav2/Gazebo).
 # Env overrides: DEVICE, RATE, CAM_FPS, THREADS, CONF, RVIZ=1, AFFINITY, MODEL.
 set -eo pipefail
@@ -20,7 +20,8 @@ if [ -z "${AFFINITY+x}" ]; then
 fi
 MODEL="${MODEL:-}"
 
-SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+_SELF="$(readlink -f "$0")"
+SCRIPT_DIR="${_SELF%/*}"
 cd "$SCRIPT_DIR"
 
 if [ ! -f "ros/install/setup.bash" ]; then
@@ -57,8 +58,8 @@ kill_vision() {
   local cur="$$"
   local ppid
   while [ "$cur" -gt 1 ] 2>/dev/null; do
-    ppid=$(awk -F')' '{print $NF}' "/proc/$cur/stat" 2>/dev/null | awk '{print $2}')
-    [ -z "${ppid:-}" ] || [ "$ppid" = "$cur" ] && break
+    ppid=$(awk -F')' '{print $NF}' "/proc/$cur/stat" 2>/dev/null | awk '{print $2}' || true)
+    if [ -z "${ppid:-}" ] || [ "$ppid" = "$cur" ]; then break; fi
     skip_pids="${skip_pids}${ppid} "
     cur="$ppid"
   done
@@ -80,8 +81,18 @@ echo "=== 既存の画像認識プロセスを終了します ==="
 kill_vision
 sleep 1
 
+_pid_alive() {
+    local pid="${1:-}" stat
+    [ -n "$pid" ] || return 1
+    stat=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ' || true)
+    [ -n "$stat" ] && [[ "$stat" != Z* ]]
+}
+
+_CLEANED=0
 cleanup() {
     local rc=$?
+    (( _CLEANED )) && exit "$rc"
+    _CLEANED=1
     trap - SIGINT SIGTERM EXIT
     echo ""
     echo "画像認識を終了しています..."
@@ -134,18 +145,19 @@ fi
 
 # detection_node pauses inference when /detection_image has 0 subscribers; verify viewer attached.
 for _ in $(seq 1 15); do
-  if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
+  if ! _pid_alive "$LAUNCH_PID"; then
     echo "ERROR: ros2 launch exited unexpectedly" >&2
-    wait "$LAUNCH_PID" || exit $?
+    wait "$LAUNCH_PID"
+ || exit $?
     exit 1
   fi
-  if ros2 topic info /detection_image 2>/dev/null \
+  if timeout 3 ros2 topic info /detection_image 2>/dev/null \
        | grep -q "Subscription count: [1-9]"; then
     break
   fi
   sleep 1
 done
-if ! ros2 topic info /detection_image 2>/dev/null \
+if ! timeout 3 ros2 topic info /detection_image 2>/dev/null \
      | grep -q "Subscription count: [1-9]"; then
   echo "ERROR: rqt_image_view が /detection_image を購読していません。" >&2
   echo "       映像窓が開いていないか、rqt_image_view が入っていない可能性があります。" >&2

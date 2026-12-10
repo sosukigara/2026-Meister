@@ -226,7 +226,7 @@ inline int32_t JumpCardinal(const CostGridView& g, int x, int y, int dx, int dy,
   const uint8_t* data = g.data;
   float pen = 0.0f;
   if (dx != 0) {
-    const int row_base = y * w;
+    const std::ptrdiff_t row_base = static_cast<std::ptrdiff_t>(y) * w;
     const bool has_up = (y + 1 < h);
     const bool has_dn = (y > 0);
     const uint8_t* row = data + row_base;
@@ -275,21 +275,21 @@ inline int32_t JumpCardinal(const CostGridView& g, int x, int y, int dx, int dy,
       }
       if (goal_on_row && x == gx) {
         pen_out = pen;
-        return row_base + x;
+        return static_cast<int32_t>(row_base + x);
       }
       const bool cur_up_pass = has_up && IsTraversable(row_up[x], obs, allow_unk);
       const bool cur_dn_pass = has_dn && IsTraversable(row_dn[x], obs, allow_unk);
       if ((prev_up_obs && cur_up_pass) || (prev_dn_obs && cur_dn_pass)) {
         pen_out = pen;
-        return row_base + x;
+        return static_cast<int32_t>(row_base + x);
       }
       prev_up_obs = has_up && !cur_up_pass;
       prev_dn_obs = has_dn && !cur_dn_pass;
     }
   } else {
     const bool goal_on_col = (x == gx);
-    const int stride = dy * w;
-    int idx = y * w + x;
+    const std::ptrdiff_t stride = static_cast<std::ptrdiff_t>(dy) * w;
+    std::ptrdiff_t idx = static_cast<std::ptrdiff_t>(y) * w + x;
     if (x > 0 && x + 1 < w) {
       bool prev_rt_obs = !IsTraversable(data[idx + 1], obs, allow_unk);
       bool prev_lt_obs = !IsTraversable(data[idx - 1], obs, allow_unk);
@@ -312,13 +312,13 @@ inline int32_t JumpCardinal(const CostGridView& g, int x, int y, int dx, int dy,
         }
         if (goal_on_col && y == gy) {
           pen_out = pen;
-          return idx;
+          return static_cast<int32_t>(idx);
         }
         const bool cur_rt_pass = IsTraversable(data[idx + 1], obs, allow_unk);
         const bool cur_lt_pass = IsTraversable(data[idx - 1], obs, allow_unk);
         if ((prev_rt_obs && cur_rt_pass) || (prev_lt_obs && cur_lt_pass)) {
           pen_out = pen;
-          return idx;
+          return static_cast<int32_t>(idx);
         }
         prev_rt_obs = !cur_rt_pass;
         prev_lt_obs = !cur_lt_pass;
@@ -343,13 +343,13 @@ inline int32_t JumpCardinal(const CostGridView& g, int x, int y, int dx, int dy,
       }
       if (goal_on_col && y == gy) {
         pen_out = pen;
-        return idx;
+        return static_cast<int32_t>(idx);
       }
       const bool cur_rt_pass = has_rt && IsTraversable(data[idx + 1], obs, allow_unk);
       const bool cur_lt_pass = has_lt && IsTraversable(data[idx - 1], obs, allow_unk);
       if ((prev_rt_obs && cur_rt_pass) || (prev_lt_obs && cur_lt_pass)) {
         pen_out = pen;
-        return idx;
+        return static_cast<int32_t>(idx);
       }
       prev_rt_obs = has_rt && !cur_rt_pass;
       prev_lt_obs = has_lt && !cur_lt_pass;
@@ -366,7 +366,7 @@ inline bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy,
   if (dx != 0) {
     const bool has_up = (y + 1 < h);
     const bool has_dn = (y > 0);
-    const uint8_t* row = data + y * w;
+    const uint8_t* row = data + static_cast<std::ptrdiff_t>(y) * w;
     const uint8_t* row_up = has_up ? (row + w) : nullptr;
     const uint8_t* row_dn = has_dn ? (row - w) : nullptr;
     const bool goal_on_row = (y == gy);
@@ -420,15 +420,15 @@ inline bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy,
       prev_dn_obs = has_dn && !cur_dn_pass;
     }
   } else {
-    const int stride = dy * w;
-    int idx = y * w + x;
+    const std::ptrdiff_t stride = static_cast<std::ptrdiff_t>(dy) * w;
+    std::ptrdiff_t idx = static_cast<std::ptrdiff_t>(y) * w + x;
     const bool goal_on_col = (x == gx);
     if (x > 0 && x + 1 < w) {
       bool prev_rt_obs = !IsTraversable(data[idx + 1], obs, allow_unk);
       bool prev_lt_obs = !IsTraversable(data[idx - 1], obs, allow_unk);
-      const int stride2 = stride * 2;
-      const int stride3 = stride * 3;
-      const int stride4 = stride * 4;
+      const std::ptrdiff_t stride2 = stride * 2;
+      const std::ptrdiff_t stride3 = stride * 3;
+      const std::ptrdiff_t stride4 = stride * 4;
       while (true) {
         if (!prev_rt_obs && !prev_lt_obs) {
           if (dy > 0) {
@@ -711,12 +711,14 @@ PlannerConfig SanitizePlannerConfig(PlannerConfig cfg) {
   cfg.obstacle_cost = static_cast<uint8_t>(std::clamp<int>(cfg.obstacle_cost, 2, 254));
   cfg.safety_cost = static_cast<uint8_t>(
       std::clamp<int>(cfg.safety_cost, 1, static_cast<int>(cfg.obstacle_cost) - 1));
-  cfg.cost_weight = std::max(0.0, finite_or(cfg.cost_weight, 0.35));
+  cfg.cost_weight = std::clamp(finite_or(cfg.cost_weight, 0.35), 0.0, 1e4);
   cfg.goal_tolerance_m = std::clamp(finite_or(cfg.goal_tolerance_m, 0.25), 0.0, 5.0);
   cfg.sample_spacing_m = std::clamp(finite_or(cfg.sample_spacing_m, 0.05), 0.005, 1.0);
   cfg.min_turning_radius_m = std::clamp(finite_or(cfg.min_turning_radius_m, 0.0), 0.0, 10.0);
-  cfg.smooth_iterations = std::max(0, cfg.smooth_iterations);
-  cfg.max_expansions = std::max(1000, cfg.max_expansions);
+  cfg.smooth_iterations = std::clamp(cfg.smooth_iterations, 0, 10000);
+  cfg.smooth_weight = std::clamp(finite_or(cfg.smooth_weight, 0.45), 0.0, 10.0);
+  cfg.data_weight = std::clamp(finite_or(cfg.data_weight, 0.015), 0.0, 10.0);
+  cfg.max_expansions = std::clamp(cfg.max_expansions, 1000, 10000000);
   return cfg;
 }
 
@@ -902,11 +904,16 @@ PlanResult PlanShortestSmoothPath(
       return result;
     }
 
-    for (int32_t cur = goal_idx; cur != -1; cur = parent[cur]) {
+    std::size_t walk_steps = 0;
+    int32_t cur = goal_idx;
+    for (; cur != -1 && walk_steps < total_cells; cur = parent[cur], ++walk_steps) {
       grid_path.emplace_back(cur % w, cur / w);
       if (cur == start_idx) {
         break;
       }
+    }
+    if (cur != start_idx) {
+      return result;
     }
     std::reverse(grid_path.begin(), grid_path.end());
 
@@ -1349,9 +1356,12 @@ PlanResult PlanWithPathHysteresis(
       bool tail_clear = true;
       std::size_t first_blocked = prev_poses.size();
       double rem_len = 0.0;
+      int prev_mx = 0;
+      int prev_my = 0;
       for (std::size_t i = best_idx; i < prev_poses.size(); ++i) {
         int mx = 0, my = 0;
-        if (!WorldToMap(grid, prev_poses[i].x, prev_poses[i].y, mx, my)) {
+        if (!std::isfinite(prev_poses[i].yaw) ||
+            !WorldToMap(grid, prev_poses[i].x, prev_poses[i].y, mx, my)) {
           tail_clear = false;
           first_blocked = i;
           break;
@@ -1363,10 +1373,18 @@ PlanResult PlanWithPathHysteresis(
           break;
         }
         if (i > best_idx) {
+          if ((std::abs(mx - prev_mx) > 1 || std::abs(my - prev_my) > 1) &&
+              !LineOfSightClear(grid, prev_mx, prev_my, mx, my, cfg.obstacle_cost, cfg.allow_unknown)) {
+            tail_clear = false;
+            first_blocked = i;
+            break;
+          }
           const double sdx = prev_poses[i].x - prev_poses[i - 1].x;
           const double sdy = prev_poses[i].y - prev_poses[i - 1].y;
           rem_len += std::sqrt(sdx * sdx + sdy * sdy);
         }
+        prev_mx = mx;
+        prev_my = my;
       }
 
       if (tail_clear && rem_len > 0.02) {
@@ -1390,12 +1408,14 @@ PlanResult PlanWithPathHysteresis(
         }
         PlanResult kept;
         kept.success = true;
-        // Keep 1 pose behind best_idx only when that pose is also verified obstacle-free.
+        // Keep 1 pose behind best_idx only when that pose and connecting segment are verified obstacle-free.
         std::size_t start_idx = best_idx;
-        if (best_idx > 0) {
-          int pmx = 0, pmy = 0;
+        if (best_idx > 0 && std::isfinite(prev_poses[best_idx - 1].yaw)) {
+          int pmx = 0, pmy = 0, bmx = 0, bmy = 0;
           if (WorldToMap(grid, prev_poses[best_idx - 1].x, prev_poses[best_idx - 1].y, pmx, pmy) &&
-              IsTraversable(CellCost(grid, pmx, pmy), cfg.obstacle_cost, cfg.allow_unknown)) {
+              WorldToMap(grid, prev_poses[best_idx].x, prev_poses[best_idx].y, bmx, bmy) &&
+              IsTraversable(CellCost(grid, pmx, pmy), cfg.obstacle_cost, cfg.allow_unknown) &&
+              LineOfSightClear(grid, pmx, pmy, bmx, bmy, cfg.obstacle_cost, cfg.allow_unknown)) {
             start_idx = best_idx - 1;
           }
         }
@@ -1417,7 +1437,8 @@ PlanResult PlanWithPathHysteresis(
         std::size_t rejoin_idx = prev_poses.size();
         for (std::size_t i = first_blocked + 1; i < prev_poses.size(); ++i) {
           int mx = 0, my = 0;
-          if (!WorldToMap(grid, prev_poses[i].x, prev_poses[i].y, mx, my)) {
+          if (!std::isfinite(prev_poses[i].yaw) ||
+              !WorldToMap(grid, prev_poses[i].x, prev_poses[i].y, mx, my)) {
             clear_dist_m = 0.0;
             continue;
           }
@@ -1439,13 +1460,24 @@ PlanResult PlanWithPathHysteresis(
         if (rejoin_idx + 10 < prev_poses.size()) {
           // Verify the remaining tail after rejoin_idx is completely obstacle-free.
           bool suffix_clear = true;
+          int smx_prev = 0;
+          int smy_prev = 0;
           for (std::size_t i = rejoin_idx; i < prev_poses.size(); ++i) {
             int mx = 0, my = 0;
-            if (!WorldToMap(grid, prev_poses[i].x, prev_poses[i].y, mx, my) ||
+            if (!std::isfinite(prev_poses[i].yaw) ||
+                !WorldToMap(grid, prev_poses[i].x, prev_poses[i].y, mx, my) ||
                 !IsTraversable(CellCost(grid, mx, my), cfg.obstacle_cost, cfg.allow_unknown)) {
               suffix_clear = false;
               break;
             }
+            if (i > rejoin_idx &&
+                (std::abs(mx - smx_prev) > 1 || std::abs(my - smy_prev) > 1) &&
+                !LineOfSightClear(grid, smx_prev, smy_prev, mx, my, cfg.obstacle_cost, cfg.allow_unknown)) {
+              suffix_clear = false;
+              break;
+            }
+            smx_prev = mx;
+            smy_prev = my;
           }
           if (suffix_clear) {
             const Point2D rejoin_pt{prev_poses[rejoin_idx].x, prev_poses[rejoin_idx].y};

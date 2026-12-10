@@ -51,6 +51,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_scan_processor test/test_scan_processor.cpp)
   target_include_directories(test_scan_processor PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  ament_add_gtest(test_d500_protocol test/test_d500_protocol.cpp)
+  target_include_directories(test_d500_protocol PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
 endif()
 
 ament_package()

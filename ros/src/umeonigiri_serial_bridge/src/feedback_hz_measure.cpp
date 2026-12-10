@@ -102,7 +102,9 @@ Measurement MeasureFeedbackHz(const std::string& port, int baud, double duration
   m.mean_ms = gaps.empty() ? 0.0
                            : std::accumulate(gaps.begin(), gaps.end(), 0.0) /
                                  static_cast<double>(gaps.size());
-  m.p95_ms = gaps.empty() ? 0.0 : gaps[static_cast<std::size_t>(gaps.size() * 0.95)];
+  m.p95_ms = gaps.empty()
+                 ? 0.0
+                 : gaps[std::min(gaps.size() - 1, static_cast<std::size_t>(gaps.size() * 0.95))];
   m.max_ms = gaps.empty() ? 0.0 : gaps.back();
   m.protocol_errors = protocol_errors;
   m.commands_sent = ncmd;

@@ -28,8 +28,9 @@ function estimateNoiseFloor20th(rmsList, numFrames) {
   histScratch.fill(0);
   const scale = (HIST_BINS - 1) / maxRms;
   for (let f = 0; f < numFrames; f += 1) {
-    const bin = (rmsList[f] * scale) | 0;
-    histScratch[bin < HIST_BINS ? bin : HIST_BINS - 1] += 1;
+    const rawBin = (rmsList[f] * scale) | 0;
+    const bin = rawBin < 0 ? 0 : rawBin >= HIST_BINS ? HIST_BINS - 1 : rawBin;
+    histScratch[bin] += 1;
   }
 
   const targetCount = Math.floor(numFrames * 0.2);
@@ -44,23 +45,30 @@ function estimateNoiseFloor20th(rmsList, numFrames) {
 }
 
 export function removeDcAndHighPass(samples, sampleRate = 16000, cutoffHz = 80) {
+  if (!samples || samples.length === 0) return new Float32Array(0);
+  const safeRate = Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 16000;
+  const safeCutoff = Number.isFinite(cutoffHz) && cutoffHz > 0 ? cutoffHz : 80;
   const n = samples.length;
-  if (n === 0) return new Float32Array(0);
 
   let mean = 0;
-  for (let i = 0; i < n; i += 1) mean += samples[i];
+  for (let i = 0; i < n; i += 1) {
+    const s = samples[i];
+    mean += Number.isFinite(s) ? s : 0;
+  }
   mean /= n;
 
-  const dt = 1 / sampleRate;
-  const rc = 1 / (2 * Math.PI * cutoffHz);
+  const dt = 1 / safeRate;
+  const rc = 1 / (2 * Math.PI * safeCutoff);
   const alpha = rc / (rc + dt);
 
   const out = new Float32Array(n);
-  let prevX = samples[0] - mean;
+  const s0 = Number.isFinite(samples[0]) ? samples[0] : 0;
+  let prevX = s0 - mean;
   let prevY = 0;
   out[0] = 0;
   for (let i = 1; i < n; i += 1) {
-    const x = samples[i] - mean;
+    const raw = samples[i];
+    const x = (Number.isFinite(raw) ? raw : 0) - mean;
     const y = alpha * (prevY + x - prevX);
     out[i] = y;
     prevX = x;
@@ -160,12 +168,14 @@ export function preprocessAudioForAsr(rawSamples, options = {}) {
     return { samples: new Float32Array(0), hasSpeech: false, trimmedRatio: 1, noiseFloor: 0 };
   }
   const n = rawSamples.length;
-  const sampleRate = options.sampleRate || 16000;
-  const frameMs = options.frameMs || 20;
+  const sampleRate =
+    Number.isFinite(options.sampleRate) && options.sampleRate > 0 ? options.sampleRate : 16000;
+  const frameMs = Number.isFinite(options.frameMs) && options.frameMs > 0 ? options.frameMs : 20;
   const minSpeechRms = options.minSpeechRms ?? 0.008;
   const prePadMs = options.prePadMs ?? 160;
   const postPadMs = options.postPadMs ?? 220;
-  const cutoffHz = options.highPassHz ?? 80;
+  const cutoffHz =
+    Number.isFinite(options.highPassHz) && options.highPassHz > 0 ? options.highPassHz : 80;
   const targetPeak = options.targetPeak ?? 0.9;
   const maxGain = options.maxGain ?? 6.0;
 
@@ -178,7 +188,10 @@ export function preprocessAudioForAsr(rawSamples, options = {}) {
   ensureScratch(n, numFrames);
 
   let mean = 0;
-  for (let i = 0; i < n; i += 1) mean += rawSamples[i];
+  for (let i = 0; i < n; i += 1) {
+    const s = rawSamples[i];
+    mean += Number.isFinite(s) ? s : 0;
+  }
   mean /= n;
 
   const dt = 1 / sampleRate;
@@ -186,7 +199,8 @@ export function preprocessAudioForAsr(rawSamples, options = {}) {
   const alpha = rc / (rc + dt);
   const invFrameLen = 1 / frameLen;
 
-  let prevX = rawSamples[0] - mean;
+  const s0 = Number.isFinite(rawSamples[0]) ? rawSamples[0] : 0;
+  let prevX = s0 - mean;
   let prevY = 0;
   workScratch[0] = 0;
 
@@ -199,7 +213,8 @@ export function preprocessAudioForAsr(rawSamples, options = {}) {
     for (let k = 0; k < frameLen; k += 1, idx += 1) {
       let y = 0;
       if (idx > 0) {
-        const x = rawSamples[idx] - mean;
+        const raw = rawSamples[idx];
+        const x = (Number.isFinite(raw) ? raw : 0) - mean;
         y = alpha * (prevY + x - prevX);
         prevX = x;
         prevY = y;
@@ -213,7 +228,8 @@ export function preprocessAudioForAsr(rawSamples, options = {}) {
     zcrScratch[f] = crossings * invFrameLen;
   }
   for (; idx < n; idx += 1) {
-    const x = rawSamples[idx] - mean;
+    const raw = rawSamples[idx];
+    const x = (Number.isFinite(raw) ? raw : 0) - mean;
     const y = alpha * (prevY + x - prevX);
     prevX = x;
     prevY = y;

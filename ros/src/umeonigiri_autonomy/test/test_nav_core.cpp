@@ -867,6 +867,92 @@ TEST(ShortestSmoothPlannerCore, SanitizesDegenerateConfigAndNonFiniteHysteresisP
   };
   const auto res3 = PlanWithPathHysteresis(grid, {0.5, 0.5}, {2.0, 2.0}, bad_prev, {2.0, 2.0});
   EXPECT_TRUE(res3.success);
+
+  // Huge finite cost_weight must be capped to prevent float overflow inside JPS.
+  PlannerConfig huge_cw;
+  huge_cw.cost_weight = 1e38;
+  const PlannerConfig sanitized = SanitizePlannerConfig(huge_cw);
+  EXPECT_LE(sanitized.cost_weight, 1e4);
+  for (int y = 0; y < 40; ++y) data[y * w + 30] = 254;
+  for (int y = 40; y < 55; ++y) data[y * w + 30] = 100;
+  const auto res4 = PlanShortestSmoothPath(grid, {0.5, 0.5}, {2.5, 0.5}, huge_cw);
+  EXPECT_TRUE(res4.success);
+}
+
+TEST(ShortestSmoothPlannerCore, HysteresisDetectsThinObstacleBetweenSparseCachedPosesAndBadYaw) {
+  const int w = 80, h = 80;
+  std::vector<uint8_t> data(w * h, 0);
+  // 1-cell vertical lethal wall at x = 40 (world x = 2.0..2.05) from y = 0..55.
+  for (int y = 0; y <= 55; ++y) {
+    data[y * w + 40] = 254;
+  }
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+
+  // Sparse cached path jumps straight over x = 2.025 (from x=1.5 to x=2.5); segment LOS must catch it.
+  std::vector<Pose2D> sparse_prev = {
+      {0.5, 1.0, 0.0},
+      {1.5, 1.0, 0.0},
+      {2.5, 1.0, 0.0},
+      {3.5, 1.0, 0.0},
+  };
+  const auto res = PlanWithPathHysteresis(grid, {0.5, 1.0}, {3.5, 1.0}, sparse_prev, {3.5, 1.0});
+  ASSERT_TRUE(res.success);
+  // Must have replanned around the wall (y > 2.75 m), not kept the sparse straight line.
+  double max_y = 0.0;
+  for (const auto& p : res.poses) {
+    EXPECT_TRUE(std::isfinite(p.yaw));
+    max_y = std::max(max_y, p.y);
+  }
+  EXPECT_GT(max_y, 2.5);
+
+  // Cached path with non-finite yaw must be invalidated and replanned cleanly.
+  std::fill(data.begin(), data.end(), 0);
+  std::vector<Pose2D> bad_yaw_prev = {
+      {0.5, 1.0, 0.0},
+      {1.5, 1.0, std::numeric_limits<double>::quiet_NaN()},
+      {2.5, 1.0, 0.0},
+  };
+  const auto res_yaw = PlanWithPathHysteresis(grid, {0.5, 1.0}, {2.5, 1.0}, bad_yaw_prev, {2.5, 1.0});
+  ASSERT_TRUE(res_yaw.success);
+  for (const auto& p : res_yaw.poses) {
+    EXPECT_TRUE(std::isfinite(p.yaw));
+  }
+}
+
+TEST(ExactPathTrackerCore, HandlesTrailingNaNAndResetsHistoryOnInvalidInputs) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  TrackerConfig cfg;
+  cfg.goal_xy_tolerance = 0.05;
+  cfg.goal_yaw_tolerance = 0.05;
+  ExactPathTrackerCore tracker(cfg);
+
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 20; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  tracker.SetPath(path, 1.57);
+  // Enter rotating_to_goal at the end of the path.
+  const auto c_rot = tracker.ComputeVelocity({1.0, 0.0, 0.0}, 0.04, 0.0, 0.0);
+  EXPECT_TRUE(c_rot.rotating_to_goal);
+
+  // Replan for the same goal with trailing NaN points must still recognize same_goal.
+  auto path_with_nan = path;
+  path_with_nan.push_back({nan, nan});
+  tracker.SetPath(path_with_nan, 1.57);
+  const auto c_rot2 = tracker.ComputeVelocity({1.0, 0.0, 0.0}, 0.04, 0.0, 0.0);
+  EXPECT_TRUE(c_rot2.rotating_to_goal);
+  EXPECT_TRUE(std::isfinite(c_rot2.wz));
+
+  // Non-finite pose resets velocity/history cleanly without throwing or emitting NaN.
+  const auto c_bad = tracker.ComputeVelocity({nan, 0.0, 0.0}, 0.04);
+  EXPECT_DOUBLE_EQ(c_bad.vx, 0.0);
+  EXPECT_DOUBLE_EQ(c_bad.wz, 0.0);
+
+  // Degenerate path clears state cleanly.
+  tracker.SetPath({{0.0, 0.0}});
+  const auto c_empty = tracker.ComputeVelocity({0.0, 0.0, 0.0}, 0.04);
+  EXPECT_DOUBLE_EQ(c_empty.vx, 0.0);
+  EXPECT_DOUBLE_EQ(c_empty.wz, 0.0);
 }
 
 }  // namespace

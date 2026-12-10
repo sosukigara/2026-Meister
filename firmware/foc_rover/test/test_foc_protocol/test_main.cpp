@@ -1,5 +1,6 @@
 #include <unity.h>
 
+#include <cmath>
 #include <cstring>
 #include <string>
 
@@ -116,6 +117,20 @@ void test_csv_header_field_count_matches_row() {
   TEST_ASSERT_EQUAL_size_t(0, foc::csvFieldCount(nullptr, 0));
 }
 
+void test_csv_row_sanitizes_non_finite_and_null_buffer() {
+  char row[foc::kCsvRowCap];
+  const size_t n = foc::formatCsvRow(row, sizeof(row), NAN, 0, INFINITY, -INFINITY,
+                                     -0.0f, 1, NAN, INFINITY, -0.0001f);
+  TEST_ASSERT_TRUE(n > 0);
+  TEST_ASSERT_EQUAL_size_t(kExpectedCsvFields, foc::csvFieldCount(row, n));
+  TEST_ASSERT_NULL(std::strstr(row, "nan"));
+  TEST_ASSERT_NULL(std::strstr(row, "inf"));
+  TEST_ASSERT_EQUAL_STRING("0.000,0,0.0000,0.0000,0.000,1,0.000,0.000,0.000", row);
+  // nullptr with zero capacity must still report required length without crashing.
+  TEST_ASSERT_EQUAL_size_t(n, foc::formatCsvRow(nullptr, 0, NAN, 0, INFINITY, -INFINITY,
+                                                -0.0f, 1, NAN, INFINITY, -0.0001f));
+}
+
 }  // namespace
 
 int main() {
@@ -127,5 +142,6 @@ int main() {
   RUN_TEST(test_csv_row_shape);
   RUN_TEST(test_csv_row_truncates_without_overflow);
   RUN_TEST(test_csv_header_field_count_matches_row);
+  RUN_TEST(test_csv_row_sanitizes_non_finite_and_null_buffer);
   return UNITY_END();
 }

@@ -6,7 +6,7 @@
 
 namespace {
 
-FocGuard* g_guard = nullptr;
+FocGuard* volatile g_guard = nullptr;
 
 }  // namespace
 
@@ -34,7 +34,10 @@ void FocGuard::begin() {
   }
   g_guard = this;
   timer_ = timerBegin(0, 80, true);  // 80 MHz / 80 = 1 MHz (1 us/tick)
-  if (timer_ == nullptr) return;
+  if (timer_ == nullptr) {
+    Serial.println(F("#ERR FocGuard timerBegin failed"));
+    return;
+  }
   timerAttachInterrupt(timer_, &FocGuard::onTimer, true);
   timerAlarmWrite(timer_, 10000, true);  // 10 ms
   timerAlarmEnable(timer_);

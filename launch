@@ -97,7 +97,7 @@ else
         before="$(mktemp)"
         trap "rm -f \"\$before\"" EXIT
         env -0 > "$before"
-        for f in "$@"; do [[ -f "$f" ]] && source "$f"; done
+        for f in "$@"; do if [[ -f "$f" ]]; then source "$f"; fi; done
         declare -A old=()
         while IFS= read -r -d "" kv; do old["${kv%%=*}"]="${kv#*=}"; done < "$before"
         while IFS= read -r -d "" kv; do
@@ -221,7 +221,12 @@ def _fast_args(self, conditional_inclusion=False):
 LaunchDescription.get_launch_arguments_with_include_launch_description_actions = _fast_args
 
 pkg, fname, extra = sys.argv[1], sys.argv[2], sys.argv[3:]
-parsed = OrderedDict(a.split(":=", maxsplit=1) for a in extra)
+parsed = OrderedDict()
+for a in extra:
+    if ":=" not in a:
+        raise SystemExit(f"invalid launch argument (expected k:=v): {a!r}")
+    k, v = a.split(":=", maxsplit=1)
+    parsed[k] = v
 svc = launch.LaunchService(argv=extra)
 svc.include_launch_description(LaunchDescription([
     IncludeLaunchDescription(
@@ -246,7 +251,7 @@ _ensure_fast_container() {
     fi
     command -v g++ >/dev/null 2>&1 || return 1
     local inc_flags=(-I"$ROS_PREFIX/include") d
-    for d in "$ROS_PREFIX"/include/*; do [[ -d "$d" ]] && inc_flags+=(-I"$d"); done
+    for d in "$ROS_PREFIX"/include/*; do if [[ -d "$d" ]]; then inc_flags+=(-I"$d"); fi; done
     local cxx=(g++) ld_flags=() tmp
     command -v ccache >/dev/null 2>&1 && cxx=(ccache g++)
     command -v mold >/dev/null 2>&1 && ld_flags=(-fuse-ld=mold)
@@ -430,16 +435,20 @@ cleanup() {
     echo ""
     echo "システムを終了しています..."
     local pid _i _alive
-    for pid in "${ALL_PIDS[@]}"; do kill -INT -- -"$pid" 2>/dev/null || true; done
+    for pid in "${ALL_PIDS[@]}"; do
+        kill -INT -- -"$pid" 2>/dev/null || kill -INT "$pid" 2>/dev/null || true
+    done
     for (( _i = 0; _i < 50; ++_i )); do
         _alive=0
         for pid in "${ALL_PIDS[@]}"; do
-            if kill -0 -- -"$pid" 2>/dev/null; then _alive=1; break; fi
+            if kill -0 -- -"$pid" 2>/dev/null || kill -0 "$pid" 2>/dev/null; then _alive=1; break; fi
         done
         (( _alive )) || break
         sleep 0.01
     done
-    for pid in "${ALL_PIDS[@]}"; do kill -KILL -- -"$pid" 2>/dev/null || true; done
+    for pid in "${ALL_PIDS[@]}"; do
+        kill -KILL -- -"$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+    done
     if [[ -x "$_FAST_CLEANER" ]]; then
         "$_FAST_CLEANER" --clean-stale "$ROS_DOMAIN_ID" --quiet || true
     else

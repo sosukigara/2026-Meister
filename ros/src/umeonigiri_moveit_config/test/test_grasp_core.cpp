@@ -813,6 +813,193 @@ bool test_audit_bugfix_regressions()
   return true;
 }
 
+bool test_safety_and_nonfinite_guards()
+{
+  const double kNaN = std::numeric_limits<double>::quiet_NaN();
+  const double kInf = std::numeric_limits<double>::infinity();
+  const ArmGeometry geom;
+  auto fail = [](int line) -> bool {
+      std::fprintf(stderr, "test_safety_and_nonfinite_guards failed at line %d\n", line);
+      return false;
+    };
+
+  // 1. IK & trajectory guards: NaN ref_joints must not reject a reachable target,
+  //    while invalid geometry or non-finite targets/joints must cleanly fail.
+  {
+    const Vec3 valid_tgt{0.25, 0.05, 0.05};
+    const Joint4 nan_ref{kNaN, kNaN, kNaN, kNaN};
+    auto q_ok = solve_ik_4dof(valid_tgt, geom, true, nan_ref);
+    if (!q_ok.has_value()) {return fail(__LINE__);}
+
+    ArmGeometry bad_geom = geom;
+    bad_geom.l1 = 0.0;
+    if (solve_ik_4dof(valid_tgt, bad_geom, true).has_value()) {return fail(__LINE__);}
+    bad_geom = geom;
+    bad_geom.l2 = kNaN;
+    if (solve_ik_4dof(valid_tgt, bad_geom, true).has_value()) {return fail(__LINE__);}
+    if (solve_ik_4dof(Vec3{kNaN, 0.0, 0.1}, geom, true).has_value()) {return fail(__LINE__);}
+
+    auto q_nan_traj = build_quintic_joint_trajectory(
+      Joint4{kNaN, 0.0, 0.0, 0.0}, Joint4{0.0, 0.0, 0.0, 0.0}, geom);
+    if (!q_nan_traj.empty()) {return fail(__LINE__);}
+    auto q_neg_scale = build_quintic_joint_trajectory(
+      Joint4{0.0, 0.2, 0.2, 0.2}, Joint4{0.1, 0.3, 0.3, 0.3}, geom, -1.0, kNaN, -0.5, 4);
+    if (q_neg_scale.empty() || !std::isfinite(q_neg_scale.back().time_sec)) {
+      return fail(__LINE__);
+    }
+
+    auto c_nan_traj = build_cartesian_linear_trajectory(
+      *q_ok, Vec3{kNaN, 0.0, 0.05}, geom, 0.10);
+    if (c_nan_traj.has_value()) {return fail(__LINE__);}
+  }
+
+  // 2. Eye-in-hand kinematics & quality helpers with NaN / zero dims / reversed bounds.
+  {
+    CameraIntrinsics nan_intr{0, -5, kNaN};
+    if (!std::isfinite(nan_intr.fx()) || nan_intr.fx() <= 0.0) {return fail(__LINE__);}
+    if (nan_intr.cx() < 0.0 || nan_intr.cy() < 0.0) {return fail(__LINE__);}
+
+    const CameraIntrinsics intr{640, 360, 1.4338};
+    const EyeInHandMount mount{};
+    const auto [cam_pos, r_cam] = eye_in_hand_camera_pose(Joint4{0.0, 0.8, 0.4, 1.9}, geom, mount);
+    if (pixel_to_base_3d(kNaN, 180.0, -0.2, cam_pos, r_cam, intr).has_value()) {
+      return fail(__LINE__);
+    }
+    if (pixel_to_base_3d(320.0, 180.0, kNaN, cam_pos, r_cam, intr).has_value()) {
+      return fail(__LINE__);
+    }
+    if (pixel_to_base_3d(320.0, 180.0, -0.2, cam_pos, r_cam, intr, 0.9, 0.2).has_value()) {
+      return fail(__LINE__);
+    }
+
+    const Vec3 nan_hover = compute_camera_centered_hover_xyz(
+      Vec3{kNaN, 0.0, 0.0}, 0.2, geom, mount);
+    if (!std::isnan(nan_hover[0])) {return fail(__LINE__);}
+    const auto ibvs_nan = compute_overhead_ibvs_step(
+      kNaN, 180.0, -0.2, cam_pos, r_cam, intr, kNaN, -0.5);
+    if (ibvs_nan.valid) {return fail(__LINE__);}
+
+    if (estimate_height_from_oblique_ray(
+          kNaN, 180.0, cam_pos, r_cam, Vec3{0.25, 0.0, 0.0}, intr).has_value())
+    {
+      return fail(__LINE__);
+    }
+    const double safe_z = compute_safe_grasp_z_from_top(0.05, 0.02, 0.10, -0.10);
+    if (!std::isfinite(safe_z) || safe_z < -0.10 || safe_z > 0.10) {return fail(__LINE__);}
+    const double safe_z_nan = compute_safe_grasp_z_from_top(kNaN, 0.02, -0.10, 0.10);
+    if (!std::isfinite(safe_z_nan) || safe_z_nan < -0.10 || safe_z_nan > 0.10) {
+      return fail(__LINE__);
+    }
+
+    // Zero image dimensions or NaN coords must return the finite floor weight (0.02).
+    if (is_detection_clean(100.0, 100.0, 20.0, 20.0, 0, 0)) {return fail(__LINE__);}
+    if (detection_quality_weight(100.0, 100.0, 20.0, 20.0, 0.9, 0, 0) != 0.02) {
+      return fail(__LINE__);
+    }
+    if (detection_quality_weight(kNaN, 100.0, 20.0, 20.0, 0.9, 640, 360) != 0.02) {
+      return fail(__LINE__);
+    }
+  }
+
+  // 3. Trajectory interpolation NaN query_t must not read out of bounds.
+  {
+    const std::vector<double> ts{0.0, 0.5, 1.0};
+    const std::vector<Joint4> qs{
+      Joint4{0.0, 0.0, 0.0, 0.0},
+      Joint4{0.2, 0.2, 0.2, 0.2},
+      Joint4{0.4, 0.4, 0.4, 0.4},
+    };
+    const std::vector<Joint4> vs{
+      Joint4{0.0, 0.0, 0.0, 0.0},
+      Joint4{0.4, 0.4, 0.4, 0.4},
+      Joint4{0.0, 0.0, 0.0, 0.0},
+    };
+    const auto q_lin = interpolate_trajectory(ts, qs, kNaN);
+    const auto q_her = interpolate_trajectory_hermite(ts, qs, vs, kNaN);
+    if (q_lin[0] != 0.0 || q_her[0] != 0.0) {return fail(__LINE__);}
+  }
+
+  // 4. JointStateInterpolator(0), TargetPoseEstimator, SpatialTargetTracker, base maneuvers.
+  {
+    JointStateInterpolator interp(0);
+    const Joint4 fb{0.9, 0.8, 0.7, 0.6};
+    interp.push(kNaN, Joint4{0.0, 0.0, 0.0, 0.0});
+    interp.push(1.0, Joint4{kNaN, 0.0, 0.0, 0.0});
+    // Non-finite samples must be dropped so lookup returns fallback.
+    if (interp.lookup(1.0, fb)[0] != fb[0]) {return fail(__LINE__);}
+    interp.push(1.0, Joint4{0.1, 0.2, 0.3, 0.4});
+    if (interp.lookup(1.0, fb)[0] != 0.1) {return fail(__LINE__);}
+    if (interp.lookup(kNaN, fb)[0] != fb[0]) {return fail(__LINE__);}
+    if (interp.is_stationary(kNaN, 0.01)) {return fail(__LINE__);}
+
+    TargetPoseEstimator est(3, kNaN, kNaN);
+    est.add_observation("obj", Vec3{kNaN, 0.0, 0.0}, 1.0);
+    if (est.estimate("obj").has_value()) {return fail(__LINE__);}
+    est.add_observation("obj", Vec3{0.2, 0.1, -0.1}, 1.0);
+    const auto fused = est.estimate("obj");
+    if (!fused.has_value() || !std::isfinite((*fused)[0])) {return fail(__LINE__);}
+
+    SpatialTargetTracker tracker(kNaN);
+    const auto tr_nan = tracker.update_observation("obj", Vec3{kNaN, 0.0, 0.0}, 1.0);
+    if (!tr_nan.first.empty()) {return fail(__LINE__);}
+
+    if (build_grasp_plan(Vec3{kNaN, 0.0, 0.0}, GraspConfig(), geom).has_value()) {
+      return fail(__LINE__);
+    }
+
+    if (compute_backup_distance_m(Vec3{kNaN, 0.0, 0.0}, 0.20, 0.50) != 0.0) {
+      return fail(__LINE__);
+    }
+    if (compute_base_reposition_m(Vec3{kNaN, 0.0, 0.0}, 0.20, 0.50) != 0.0) {
+      return fail(__LINE__);
+    }
+    const auto align_nan = compute_base_alignment_maneuver(
+      Vec3{kNaN, 0.0, 0.0}, 0.2, 0.5, 0.04, 0.0, 0.04, -1.0, -1.0);
+    if (align_nan.needed) {return fail(__LINE__);}
+    const auto orient_nan = compute_oriented_base_alignment(
+      Vec3{0.4, 0.1, -0.2}, kInf, 0.2, 0.5, 0.04, 0.0, 0.04, -1.0, -1.0);
+    if (orient_nan.needed) {return fail(__LINE__);}
+
+    std::unordered_map<std::string, Vec3> models{{"bad", Vec3{kNaN, 0.0, 0.0}}};
+    const auto cap = evaluate_grasp_capture(Vec3{0.2, 0.0, 0.0}, models, {"bad"}, 0.05, 0.05);
+    if (cap.attached) {return fail(__LINE__);}
+    const auto cap_nan = evaluate_grasp_capture(Vec3{kNaN, 0.0, 0.0}, models, {"bad"}, 0.05, 0.05);
+    if (cap_nan.attached) {return fail(__LINE__);}
+  }
+
+  // 5. Map safety must fail-safe on non-finite map / pose / command values.
+  {
+    OccupancyGrid2D bad_grid;
+    bad_grid.width = 10;
+    bad_grid.height = 10;
+    bad_grid.resolution = kNaN;
+    bad_grid.data.assign(100, 0);
+    if (bad_grid.valid()) {return fail(__LINE__);}
+
+    OccupancyGrid2D grid;
+    grid.width = 40;
+    grid.height = 40;
+    grid.resolution = 0.05;
+    grid.origin_x = -1.0;
+    grid.origin_y = -1.0;
+    grid.data.assign(1600, 0);
+    if (!grid.valid()) {return fail(__LINE__);}
+
+    const MapSafetyConfig mcfg{};
+    const BasePose2D nan_pose{kNaN, 0.0, 0.0};
+    const BasePose2D zero_pose{0.0, 0.0, 0.0};
+    if (footprint_wall_clearance_m(grid, nan_pose, mcfg) >= 0.0) {return fail(__LINE__);}
+    const auto rot = compute_safe_rotation(grid, zero_pose, kNaN, mcfg);
+    if (!rot.clamped || rot.value != 0.0) {return fail(__LINE__);}
+    const auto sh = compute_safe_shift(grid, zero_pose, kNaN, mcfg);
+    if (!sh.clamped || sh.value != 0.0) {return fail(__LINE__);}
+    if (is_live_motion_safe(grid, zero_pose, kNaN, 0.0, mcfg)) {return fail(__LINE__);}
+    if (is_live_motion_safe(grid, nan_pose, 0.1, 0.0, mcfg)) {return fail(__LINE__);}
+  }
+
+  return true;
+}
+
 #ifdef STANDALONE_TEST
 int main()
 {
@@ -851,6 +1038,7 @@ int main()
   run("test_online_floor_model_and_oriented_4ws_alignment",
     test_online_floor_model_and_oriented_4ws_alignment);
   run("test_audit_bugfix_regressions", test_audit_bugfix_regressions);
+  run("test_safety_and_nonfinite_guards", test_safety_and_nonfinite_guards);
 
   const ArmGeometry geom;
   const GraspConfig cfg;
@@ -937,5 +1125,8 @@ TEST(GraspCoreCpp, OnlineFloorModelAndOriented4wsAlignment) {
 }
 TEST(GraspCoreCpp, AuditBugfixRegressions) {
   EXPECT_TRUE(test_audit_bugfix_regressions());
+}
+TEST(GraspCoreCpp, SafetyAndNonFiniteGuards) {
+  EXPECT_TRUE(test_safety_and_nonfinite_guards());
 }
 #endif

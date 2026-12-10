@@ -31,11 +31,10 @@ class FocConsole {
   FocDrive& drive1_;
   FocBoard& board_;
   uint8_t selected_ = 0;
-  uint32_t next_telemetry_ms_ = 0;
+  uint32_t last_telemetry_ms_ = 0;
   uint8_t next_telemetry_ch_ = 0;
-  uint32_t next_iol_ms_ = 0;
-  bool total_over_ = false;
-  uint32_t total_over_since_ms_ = 0;
+  uint32_t last_iol_ms_ = 0;
+  foc::LeakyDebounce total_oc_db_;
   char rx_buf_[kRxBufCap] = {};
   size_t rx_len_ = 0;
   bool rx_overflow_ = false;

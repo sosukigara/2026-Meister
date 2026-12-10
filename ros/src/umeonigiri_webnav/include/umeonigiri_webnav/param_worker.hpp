@@ -37,6 +37,11 @@ class ParamWorker : public ParamSource {
   std::string Set(const std::string& node, const std::string& name,
                   const nlohmann::json& value, nlohmann::json* actual) override;
 
+  // Validates and normalizes to a fully-qualified ROS node name.
+  static bool NormalizeNode(const std::string& node, std::string* out);
+  static bool FromJson(const nlohmann::json& value, uint8_t type,
+                       rcl_interfaces::msg::ParameterValue* out, std::string* error);
+
  private:
   using ListParameters = rcl_interfaces::srv::ListParameters;
   using GetParameters = rcl_interfaces::srv::GetParameters;
@@ -50,9 +55,6 @@ class ParamWorker : public ParamSource {
     rclcpp::Client<SetParameters>::SharedPtr set;
   };
 
-  // Validates and normalizes to a fully-qualified ROS node name.
-  static bool NormalizeNode(const std::string& node, std::string* out);
-
   // Caches per-node service clients to avoid repeated discovery latency.
   std::shared_ptr<Clients> ClientsFor(const std::string& node);
 
@@ -61,8 +63,6 @@ class ParamWorker : public ParamSource {
 
   static std::string TypeName(uint8_t type);
   static nlohmann::json ToJson(const ParameterValue& value);
-  static bool FromJson(const nlohmann::json& value, uint8_t type,
-                       ParameterValue* out, std::string* error);
 
   rclcpp::Node::SharedPtr node_;
   bool owns_executor_ = true;

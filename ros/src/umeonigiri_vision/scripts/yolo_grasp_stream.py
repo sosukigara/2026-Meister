@@ -30,14 +30,20 @@ def load_labels(path: str) -> List[str]:
 
 
 def sigmoid(x: np.ndarray) -> np.ndarray:
-    return 1.0 / (1.0 + np.exp(-x))
+    clipped = np.clip(x, -80.0, 80.0)
+    return 1.0 / (1.0 + np.exp(-clipped))
 
 
 def anchor_decode(reg: np.ndarray, cls: np.ndarray, thres: float,
                   raw_logits: bool = False):
     """Filter anchors before DFL exp/softmax decoding."""
+    if (reg is None or cls is None or reg.ndim != 4 or cls.ndim != 4
+            or reg.shape[0] < 1 or cls.shape[0] < 1
+            or reg.shape[1] != 64 or cls.shape[1] <= 0
+            or reg.shape[2:] != cls.shape[2:]):
+        return None
     score_map = cls[0].max(axis=0)                 # (h, w)
-    ys, xs = np.nonzero(score_map >= thres)
+    ys, xs = np.nonzero(np.isfinite(score_map) & (score_map >= thres))
     if len(ys) == 0:
         return None
     grid_h, grid_w = score_map.shape
@@ -61,17 +67,20 @@ def anchor_decode(reg: np.ndarray, cls: np.ndarray, thres: float,
 
     probs = cls[0][:, ys, xs].T.astype(np.float32)  # (N, 80)
     if raw_logits:
-        probs = 1.0 / (1.0 + np.exp(-np.clip(probs, -80.0, 80.0)))
+        probs = sigmoid(probs)
     class_ids = probs.argmax(axis=1)
     scores = probs[np.arange(len(class_ids)), class_ids]
-    return boxes, class_ids, scores
+    finite_mask = np.isfinite(boxes).all(axis=1) & np.isfinite(scores)
+    if not finite_mask.any():
+        return None
+    return boxes[finite_mask], class_ids[finite_mask], scores[finite_mask]
 
 
 def post_process(outputs: Optional[List[np.ndarray]], obj_thres: float,
                  raw_logits: bool = False):
     empty = (np.zeros((0, 4), np.float32), np.zeros((0,), np.int32),
              np.zeros((0,), np.float32))
-    if not outputs or len(outputs) < 6:
+    if not outputs or len(outputs) < 6 or len(outputs) % 3 != 0:
         return empty
     raw_thres = float(obj_thres)
     if not math.isfinite(raw_thres):
@@ -119,7 +128,12 @@ class GraspTarget:
 
     def compute(self, image_bgr: np.ndarray,
                 box: Tuple[int, int, int, int]) -> Optional[dict]:
-        x0, y0, x1, y1 = box
+        if (image_bgr is None or image_bgr.size == 0
+                or image_bgr.ndim != 3 or image_bgr.shape[2] != 3):
+            return None
+        if len(box) != 4 or not all(math.isfinite(float(v)) for v in box):
+            return None
+        x0, y0, x1, y1 = (int(box[0]), int(box[1]), int(box[2]), int(box[3]))
         x0, y0 = max(0, x0), max(0, y0)
         x1 = min(image_bgr.shape[1], x1)
         y1 = min(image_bgr.shape[0], y1)
@@ -207,9 +221,9 @@ class GraspNode(Node):
             raise RuntimeError(f"カメラを開けません: {device}")
 
         self._lock = threading.Lock()
+        self._frame_cond = threading.Condition(self._lock)
         self._has_frame = False
         self._latest = None
-        self._mask: Optional[np.ndarray] = None
         self._detections: List[dict] = []
         self._infer_ms = 0.0
         self._frames = 0
@@ -219,16 +233,23 @@ class GraspNode(Node):
         self._capture_h = capture_h
         self._stop = False
         self._closed = False
+        # Reuse RGB letterbox canvas to eliminate per-frame 640x640x3 allocations.
+        self._canvas_rgb = np.full((IMG_SIZE[1], IMG_SIZE[0], 3), 114, np.uint8)
+        self._last_pad_shape = (0, 0)
         self.get_logger().info(f"入力 {IMG_SIZE} / ラベル {len(labels)} 件 / {device}")
 
     def stop(self) -> None:
-        self._stop = True
+        with self._frame_cond:
+            self._stop = True
+            self._frame_cond.notify_all()
 
     def close(self, release_rknn: bool = True) -> None:
         if self._closed:
             return
         self._closed = True
-        self._stop = True
+        with self._frame_cond:
+            self._stop = True
+            self._frame_cond.notify_all()
         if self._cap is not None:
             self._cap.release()
             self._cap = None
@@ -247,7 +268,7 @@ class GraspNode(Node):
         try:
             self._capture_loop()
         finally:
-            self._stop = True
+            self.stop()
             infer.join(timeout=2.0)
             self.close(release_rknn=not infer.is_alive())
 
@@ -266,17 +287,25 @@ class GraspNode(Node):
                 time.sleep(0.005)
                 continue
             self._read_failures = 0
-            with self._lock:
+            with self._frame_cond:
                 self._latest = frame
                 self._has_frame = True
+                self._frame_cond.notify()
             now = time.monotonic()
             if now - self._last_publish < self._display_period:
                 continue  # Rate-limit publishing while draining camera frames.
             self._last_publish = now
-            canvas = self._compose(frame)
             stamp = self.get_clock().now().to_msg()
-            self._publish(canvas, stamp)
-            self._publish_annotated(canvas, stamp)
+            has_grasp_sub = self._pub.get_subscription_count() > 0
+            has_annot_sub = self._pub_image.get_subscription_count() > 0
+            if has_grasp_sub or has_annot_sub:
+                canvas = self._compose(frame)
+                # Serialize the annotated frame once and reuse across both image topics.
+                img_msg = self._to_msg(canvas, stamp)
+                if has_grasp_sub:
+                    self._pub.publish(img_msg)
+                if has_annot_sub:
+                    self._pub_image.publish(img_msg)
             with self._lock:
                 detections = list(self._detections)
                 infer_ms = self._infer_ms
@@ -289,15 +318,13 @@ class GraspNode(Node):
 
     def _infer_loop(self) -> None:
         while rclpy.ok() and not self._stop:
-            with self._lock:
-                if not self._has_frame:
-                    frame = None
-                else:
-                    frame = self._latest
-                    self._has_frame = False
-            if frame is None:
-                time.sleep(0.002)
-                continue
+            with self._frame_cond:
+                if not self._has_frame and not self._stop:
+                    self._frame_cond.wait(timeout=0.05)
+                if not self._has_frame or self._stop:
+                    continue
+                frame = self._latest
+                self._has_frame = False
             try:
                 t0 = time.perf_counter()
                 detections = self._detect(frame)
@@ -316,11 +343,15 @@ class GraspNode(Node):
         if h <= 0 or w <= 0:
             return []
         scale = min(IMG_SIZE[0] / w, IMG_SIZE[1] / h)
-        nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
-        canvas = np.full((IMG_SIZE[1], IMG_SIZE[0], 3), 114, np.uint8)
+        nw = min(IMG_SIZE[0], max(1, int(round(w * scale))))
+        nh = min(IMG_SIZE[1], max(1, int(round(h * scale))))
         dx, dy = (IMG_SIZE[0] - nw) // 2, (IMG_SIZE[1] - nh) // 2
-        canvas[dy:dy + nh, dx:dx + nw] = cv2.resize(frame, (nw, nh))
-        rgb = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)[None, ...]
+        if self._last_pad_shape != (w, h):
+            self._canvas_rgb.fill(114)
+            self._last_pad_shape = (w, h)
+        resized = cv2.resize(frame, (nw, nh))
+        cv2.cvtColor(resized, cv2.COLOR_BGR2RGB, dst=self._canvas_rgb[dy:dy + nh, dx:dx + nw])
+        rgb = self._canvas_rgb[None, ...]
 
         with self._rknn_lock:
             if self._rknn is None or self._stop:
@@ -332,6 +363,8 @@ class GraspNode(Node):
 
         results = []
         for box, cid, score in zip(boxes, class_ids, scores):
+            if not np.isfinite(box).all() or not math.isfinite(float(score)):
+                continue
             x0 = int((box[0] - dx) / scale)
             y0 = int((box[1] - dy) / scale)
             x1 = int((box[2] - dx) / scale)
@@ -340,10 +373,16 @@ class GraspNode(Node):
             x1, y1 = min(w - 1, x1), min(h - 1, y1)
             if x1 - x0 < 8 or y1 - y0 < 8:
                 continue
+            cid_int = int(cid)
+            label = (
+                self._labels[cid_int]
+                if 0 <= cid_int < len(self._labels)
+                else str(cid_int)
+            )
             grasp = self._grasp.compute(frame, (x0, y0, x1, y1))
             results.append({
-                "class_id": int(cid),
-                "label": self._labels[int(cid)] if int(cid) < len(self._labels) else str(cid),
+                "class_id": cid_int,
+                "label": label,
                 "score": float(score),
                 "box": (x0, y0, x1, y1),
                 "grasp": grasp,

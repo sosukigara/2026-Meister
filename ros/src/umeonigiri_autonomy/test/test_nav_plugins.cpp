@@ -13,6 +13,7 @@
 #include "nav2_core/controller.hpp"
 #include "nav2_core/controller_exceptions.hpp"
 #include "nav2_core/global_planner.hpp"
+#include "nav2_core/planner_exceptions.hpp"
 #include "nav2_costmap_2d/cost_values.hpp"
 #include "nav2_costmap_2d/costmap_2d_ros.hpp"
 #include "nav_msgs/msg/path.hpp"
@@ -241,6 +242,95 @@ TEST_F(NavPluginsFixture, ExactPathTrackerGuardsNullTfAndResetsOnTfError) {
     geometry_msgs::msg::Twist vel;
     EXPECT_THROW(controller->computeVelocityCommands(odom_pose, vel, nullptr),
                  nav2_core::ControllerTFError);
+
+    controller->deactivate();
+    controller->cleanup();
+    controller.reset();
+  }
+}
+
+TEST_F(NavPluginsFixture, PlannerRejectsNonFiniteGoalsAndClampsExtremeDynamicParams) {
+  pluginlib::ClassLoader<nav2_core::GlobalPlanner> loader("nav2_core", "nav2_core::GlobalPlanner");
+  {
+    auto node = std::make_shared<rclcpp_lifecycle::LifecycleNode>("test_planner_extreme_params");
+    auto tf_buf = std::make_shared<tf2_ros::Buffer>(node->get_clock());
+    auto planner = loader.createSharedInstance("umeonigiri_autonomy::ShortestSmoothPlanner");
+
+    planner->configure(node, "GridBased", tf_buf, *global_costmap_);
+    planner->activate();
+
+    // Extreme dynamic parameter values must be clamped without int overflow or float Inf.
+    const auto res = node->set_parameters({
+        rclcpp::Parameter("GridBased.cost_weight", 1e38),
+        rclcpp::Parameter("GridBased.goal_tolerance_m", 1e6),
+        rclcpp::Parameter("GridBased.sample_spacing_m", 1e4),
+        rclcpp::Parameter("GridBased.smooth_iterations", static_cast<int64_t>(100000000000LL)),
+        rclcpp::Parameter("GridBased.max_expansions", static_cast<int64_t>(100000000000LL)),
+    });
+    for (const auto& r : res) {
+      EXPECT_TRUE(r.successful);
+    }
+
+    geometry_msgs::msg::PoseStamped bad_start;
+    bad_start.header.frame_id = "map";
+    bad_start.pose.position.x = std::numeric_limits<double>::quiet_NaN();
+    bad_start.pose.orientation.w = 1.0;
+
+    geometry_msgs::msg::PoseStamped goal;
+    goal.header.frame_id = "map";
+    goal.pose.position.x = 4.0;
+    goal.pose.position.y = 2.5;
+    goal.pose.orientation.w = 1.0;
+
+    EXPECT_THROW(planner->createPlan(bad_start, goal, [] { return false; }),
+                 nav2_core::PlannerException);
+
+    geometry_msgs::msg::PoseStamped start = goal;
+    start.pose.position.x = 1.0;
+    const auto plan = planner->createPlan(start, goal, [] { return false; });
+    EXPECT_FALSE(plan.poses.empty());
+
+    planner->deactivate();
+    planner->cleanup();
+    planner.reset();
+  }
+}
+
+TEST_F(NavPluginsFixture, ExactPathTrackerIgnoresNonFiniteSpeedLimit) {
+  pluginlib::ClassLoader<nav2_core::Controller> loader("nav2_core", "nav2_core::Controller");
+  {
+    auto node = std::make_shared<rclcpp_lifecycle::LifecycleNode>("test_controller_speed_limit");
+    auto tf_buf = std::make_shared<tf2_ros::Buffer>(node->get_clock());
+    auto controller = loader.createSharedInstance("umeonigiri_autonomy::ExactPathTracker");
+
+    controller->configure(node, "FollowPath", tf_buf, *local_costmap_);
+    controller->activate();
+
+    nav_msgs::msg::Path path;
+    path.header.frame_id = "odom";
+    for (int i = 0; i <= 30; ++i) {
+      geometry_msgs::msg::PoseStamped ps;
+      ps.header.frame_id = "odom";
+      ps.pose.position.x = 0.05 * i;
+      ps.pose.position.y = 0.5;
+      ps.pose.orientation.w = 1.0;
+      path.poses.push_back(ps);
+    }
+    controller->setPlan(path);
+
+    // Non-finite speed limit must fall back to base config without producing NaN velocities.
+    controller->setSpeedLimit(std::numeric_limits<double>::quiet_NaN(), false);
+    controller->setSpeedLimit(std::numeric_limits<double>::infinity(), true);
+
+    geometry_msgs::msg::PoseStamped pose;
+    pose.header.frame_id = "odom";
+    pose.pose.position.x = 0.0;
+    pose.pose.position.y = 0.5;
+    pose.pose.orientation.w = 1.0;
+    geometry_msgs::msg::Twist vel;
+    const auto cmd = controller->computeVelocityCommands(pose, vel, nullptr);
+    EXPECT_TRUE(std::isfinite(cmd.twist.linear.x));
+    EXPECT_TRUE(std::isfinite(cmd.twist.angular.z));
 
     controller->deactivate();
     controller->cleanup();

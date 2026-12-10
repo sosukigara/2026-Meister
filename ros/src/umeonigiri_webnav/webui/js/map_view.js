@@ -279,15 +279,24 @@ export function createMapView({
     if (pxPerMeter < 8) return;
     const step = pxPerMeter < 20 ? 5 : pxPerMeter < 42 ? 2 : 1;
 
-    const topLeft = mapPixelsToWorld(toMapPixels(0, 0).x, toMapPixels(0, 0).y);
-    const botRight = mapPixelsToWorld(
-      toMapPixels(size.width, size.height).x,
-      toMapPixels(size.width, size.height).y,
-    );
+    const tlPx = toMapPixels(0, 0);
+    const brPx = toMapPixels(size.width, size.height);
+    const topLeft = mapPixelsToWorld(tlPx.x, tlPx.y);
+    const botRight = mapPixelsToWorld(brPx.x, brPx.y);
     const minX = Math.floor(Math.min(topLeft.x, botRight.x) / step) * step;
     const maxX = Math.ceil(Math.max(topLeft.x, botRight.x) / step) * step;
     const minY = Math.floor(Math.min(topLeft.y, botRight.y) / step) * step;
     const maxY = Math.ceil(Math.max(topLeft.y, botRight.y) / step) * step;
+    if (
+      !Number.isFinite(minX) ||
+      !Number.isFinite(maxX) ||
+      !Number.isFinite(minY) ||
+      !Number.isFinite(maxY) ||
+      (maxX - minX) / step > 400 ||
+      (maxY - minY) / step > 400
+    ) {
+      return;
+    }
 
     ctx.save();
     ctx.strokeStyle = palette.ink;
@@ -351,24 +360,28 @@ export function createMapView({
     ctx.lineWidth = 5.0;
     ctx.stroke();
 
+    ctx.strokeStyle = palette.cyan;
     ctx.lineWidth = 2.75;
-    for (let i = 1; i < n; i += 1) {
-      const a = mapToScreen(trail[i - 1].x, trail[i - 1].y);
-      const b = mapToScreen(trail[i].x, trail[i].y);
+    const kBuckets = 8;
+    const step = Math.max(1, Math.ceil((n - 1) / kBuckets));
+    let prevPt = p0;
+    for (let start = 1; start < n; start += step) {
+      const end = Math.min(n - 1, start + step - 1);
       ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.strokeStyle = palette.cyan;
-      ctx.globalAlpha = 0.60 + 0.40 * (i / n);
+      ctx.moveTo(prevPt.x, prevPt.y);
+      for (let i = start; i <= end; i += 1) {
+        const pt = mapToScreen(trail[i].x, trail[i].y);
+        ctx.lineTo(pt.x, pt.y);
+        prevPt = pt;
+      }
+      ctx.globalAlpha = 0.60 + 0.40 * (end / n);
       ctx.stroke();
     }
     if (hasTip) {
-      const last = mapToScreen(trail[n - 1].x, trail[n - 1].y);
       const cur = mapToScreen(pose.x, pose.y);
       ctx.beginPath();
-      ctx.moveTo(last.x, last.y);
+      ctx.moveTo(prevPt.x, prevPt.y);
       ctx.lineTo(cur.x, cur.y);
-      ctx.strokeStyle = palette.cyan;
       ctx.globalAlpha = 1.0;
       ctx.stroke();
     }
@@ -449,8 +462,23 @@ export function createMapView({
   }
 
   function drawWaypoints() {
-    waypoints.forEach((point, index) => {
+    if (waypoints.length === 0) return;
+    const cullMargin = 48;
+    ctx.save();
+    ctx.font = labelFont(10);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let index = 0; index < waypoints.length; index += 1) {
+      const point = waypoints[index];
       const p = mapToScreen(point.x, point.y);
+      if (
+        p.x < -cullMargin ||
+        p.x > size.width + cullMargin ||
+        p.y < -cullMargin ||
+        p.y > size.height + cullMargin
+      ) {
+        continue;
+      }
       const isPass = point.stop === false;
       const length = isPass ? 15 : 22;
       const highlighted = hovered === index;
@@ -470,7 +498,6 @@ export function createMapView({
         color,
         highlighted || current ? 2 : 1.5,
       );
-      ctx.save();
       if (current) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, MARKER_RADIUS + 5, 0, Math.PI * 2);
@@ -499,12 +526,9 @@ export function createMapView({
       ctx.stroke();
       ctx.globalAlpha = 1;
       ctx.fillStyle = highlighted || current ? palette.bg : palette.ink;
-      ctx.font = labelFont(10);
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
       ctx.fillText(String(index + 1), p.x, p.y + 0.5);
-      ctx.restore();
-    });
+    }
+    ctx.restore();
   }
 
   function drawPreview() {
@@ -632,7 +656,10 @@ export function createMapView({
   canvas.addEventListener('pointerdown', (event) => {
     if (panMode || event.button === 1 || event.button === 2 || event.altKey) {
       drag = { mode: 'pan', clientX: event.clientX, clientY: event.clientY, x: view.x, y: view.y };
-      canvas.setPointerCapture(event.pointerId);
+      try {
+        canvas.setPointerCapture(event.pointerId);
+      } catch {
+      }
       canvas.classList.add('is-panning');
       return;
     }
@@ -647,7 +674,10 @@ export function createMapView({
       currentX: point.x,
       currentY: point.y,
     };
-    canvas.setPointerCapture(event.pointerId);
+    try {
+      canvas.setPointerCapture(event.pointerId);
+    } catch {
+    }
   });
 
   canvas.addEventListener('pointermove', (event) => {
@@ -798,6 +828,20 @@ export function createMapView({
     fit,
     zoomBy: (factor) => zoomAt(factor),
     setMapMeta(next) {
+      if (
+        !next ||
+        !Number.isFinite(next.width) ||
+        !Number.isFinite(next.height) ||
+        !Number.isFinite(next.resolution) ||
+        next.width <= 0 ||
+        next.height <= 0 ||
+        next.resolution <= 0 ||
+        !next.origin ||
+        !Number.isFinite(next.origin.x) ||
+        !Number.isFinite(next.origin.y)
+      ) {
+        return;
+      }
       const prev = meta;
       meta = next;
       fitScale = Math.min(size.width / meta.width, size.height / meta.height) * 0.92;

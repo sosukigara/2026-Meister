@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
@@ -10,12 +11,10 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -24,26 +23,12 @@
 #include <utility>
 #include <vector>
 
+#include "umeonigiri_lidar/d500_protocol.hpp"
 #include "umeonigiri_lidar/scan_processor.hpp"
 
 namespace
 {
 
-constexpr std::array<uint8_t, 256> BuildCrc8Table() noexcept
-{
-  std::array<uint8_t, 256> table{};
-  for (int i = 0; i < 256; ++i) {
-    uint8_t crc = static_cast<uint8_t>(i);
-    for (int bit = 0; bit < 8; ++bit) {
-      crc = (crc & 0x80) ? static_cast<uint8_t>((crc << 1) ^ 0x4D)
-                         : static_cast<uint8_t>(crc << 1);
-    }
-    table[static_cast<size_t>(i)] = crc;
-  }
-  return table;
-}
-
-inline constexpr std::array<uint8_t, 256> kCrc8Table = BuildCrc8Table();
 constexpr double kDegToRad = M_PI / 180.0;
 constexpr double kRadToDeg = 180.0 / M_PI;
 
@@ -87,6 +72,7 @@ public:
       this->declare_parameter<bool>("tilt_compensation_enabled", false);
     filter_cfg_.max_tilt_rad =
       this->declare_parameter<double>("max_tilt_rad", 0.25);
+    filter_cfg_ = umeonigiri_lidar::SanitizeScanFilterConfig(filter_cfg_);
 
     if (bins_ < 90 || bins_ > 7200) {
       RCLCPP_WARN(this->get_logger(), "Invalid bins=%d; falling back to 360", bins_);
@@ -95,6 +81,8 @@ public:
     if (!std::isfinite(scan_frequency_) || scan_frequency_ <= 0.0) {
       RCLCPP_WARN(this->get_logger(), "Invalid scan_frequency=%.3f; falling back to 10.0 Hz", scan_frequency_);
       scan_frequency_ = 10.0;
+    } else {
+      scan_frequency_ = std::clamp(scan_frequency_, 0.5, 100.0);
     }
     if (!std::isfinite(range_min_) || range_min_ < 0.0) {
       range_min_ = 0.12;
@@ -106,7 +94,6 @@ public:
       angle_offset_deg_ = 0.0;
     }
 
-    bins_per_deg_ = static_cast<double>(bins_) / 360.0;
     angle_increment_ = (2.0 * M_PI) / static_cast<double>(bins_);
 
     ranges_.assign(bins_, std::numeric_limits<float>::infinity());
@@ -186,54 +173,23 @@ public:
     }
 
     // Use a blocking poll() RX thread instead of 500 Hz timer polling; also handles reconnects.
-    rx_stop_.store(false, std::memory_order_relaxed);
+    rx_stop_.store(false, std::memory_order_release);
     rx_thread_ = std::thread([this] { pollLoop(); });
   }
 
   ~D500Node()
   {
-    rx_stop_.store(true, std::memory_order_relaxed);
+    rx_stop_.store(true, std::memory_order_release);
     if (rx_thread_.joinable()) {
       rx_thread_.join();
     }
     if (serial_fd_ >= 0) {
       close(serial_fd_);
+      serial_fd_ = -1;
     }
   }
 
 private:
-  static constexpr uint8_t HEADER = 0x54;
-  static constexpr uint8_t VER_LEN = 0x2C;
-  static constexpr int POINTS_PER_PACKET = 12;
-  static constexpr size_t PACKET_SIZE = 47;
-
-  static uint16_t readU16LE(const uint8_t* data, size_t index) noexcept
-  {
-    return static_cast<uint16_t>(data[index]) |
-           static_cast<uint16_t>(static_cast<uint16_t>(data[index + 1]) << 8);
-  }
-
-  static uint8_t crc8(const uint8_t* data, size_t length) noexcept
-  {
-    uint8_t crc = 0x00;
-    for (size_t i = 0; i < length; ++i) {
-      crc = kCrc8Table[crc ^ data[i]];
-    }
-    return crc;
-  }
-
-  double currentScanTimeSec(uint16_t speed) const noexcept
-  {
-    double scan_time_s = 1.0 / scan_frequency_;
-    if (speed > 0) {
-      const double measured_s = 360.0 / static_cast<double>(speed);
-      if (measured_s >= 0.02 && measured_s <= 2.0) {
-        scan_time_s = measured_s;
-      }
-    }
-    return scan_time_s;
-  }
-
   std::pair<double, double> activeOdomVelocity() const
   {
     if (!filter_cfg_.deskew_enabled) {
@@ -307,7 +263,11 @@ private:
 
   bool openSerial()
   {
-    serial_fd_ = open(port_.c_str(), O_RDONLY | O_NOCTTY | O_NONBLOCK);
+    if (serial_fd_ >= 0) {
+      close(serial_fd_);
+      serial_fd_ = -1;
+    }
+    serial_fd_ = open(port_.c_str(), O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
 
     if (serial_fd_ < 0) {
       return false;
@@ -333,8 +293,11 @@ private:
       );
     }
 
-    cfsetispeed(&tty, speed);
-    cfsetospeed(&tty, speed);
+    if (cfsetispeed(&tty, speed) != 0 || cfsetospeed(&tty, speed) != 0) {
+      close(serial_fd_);
+      serial_fd_ = -1;
+      return false;
+    }
 
     tty.c_cflag |= CLOCAL | CREAD;
     tty.c_cflag &= ~PARENB;
@@ -357,28 +320,26 @@ private:
     return true;
   }
 
-  void compactRxBufferIfNeeded() noexcept
+  void interruptibleSleepMs(int total_ms) const
   {
-    if (rx_head_ == rx_buffer_.size()) {
-      rx_buffer_.clear();
-      rx_head_ = 0;
-    } else if (rx_head_ >= 512 && rx_head_ * 2 >= rx_buffer_.size()) {
-      const size_t rem = rx_buffer_.size() - rx_head_;
-      std::memmove(rx_buffer_.data(), rx_buffer_.data() + rx_head_, rem);
-      rx_buffer_.resize(rem);
-      rx_head_ = 0;
+    constexpr int kSliceMs = 20;
+    for (int elapsed = 0; elapsed < total_ms; elapsed += kSliceMs) {
+      if (rx_stop_.load(std::memory_order_acquire) || !rclcpp::ok()) {
+        return;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(std::min(kSliceMs, total_ms - elapsed)));
     }
   }
 
   void pollLoop()
   {
-    while (!rx_stop_.load(std::memory_order_relaxed) && rclcpp::ok()) {
+    while (!rx_stop_.load(std::memory_order_acquire) && rclcpp::ok()) {
       if (serial_fd_ < 0) {
         if (!openSerial()) {
           RCLCPP_WARN_THROTTLE(
             this->get_logger(), *this->get_clock(), 5000,
             "Waiting for LiDAR serial port %s...", port_.c_str());
-          std::this_thread::sleep_for(std::chrono::milliseconds(500));
+          interruptibleSleepMs(500);
           continue;
         }
         RCLCPP_INFO(this->get_logger(), "Reconnected LiDAR on %s", port_.c_str());
@@ -396,7 +357,7 @@ private:
           this->get_logger(), *this->get_clock(), 5000,
           "LiDAR poll() error (errno=%d); closing port", errno);
         closeSerial();
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        interruptibleSleepMs(500);
         continue;
       }
       if (ret == 0) {
@@ -408,7 +369,7 @@ private:
           "LiDAR serial hangup/error (revents=0x%x); reconnecting",
           static_cast<unsigned>(pfd.revents));
         closeSerial();
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        interruptibleSleepMs(500);
         continue;
       }
       if ((pfd.revents & POLLIN) != 0) {
@@ -417,7 +378,7 @@ private:
             this->get_logger(), *this->get_clock(), 5000,
             "LiDAR serial read error/EOF; reconnecting");
           closeSerial();
-          std::this_thread::sleep_for(std::chrono::milliseconds(500));
+          interruptibleSleepMs(500);
         }
       }
     }
@@ -434,6 +395,7 @@ private:
     for (;;) {
       const ssize_t n = read(serial_fd_, buffer, sizeof(buffer));
       if (n > 0) {
+        umeonigiri_lidar::CompactRxBufferIfNeeded(rx_buffer_, rx_head_);
         constexpr size_t kMaxRxBufferBytes = 65536;
         if (rx_buffer_.size() - rx_head_ + static_cast<size_t>(n) > kMaxRxBufferBytes) {
           rx_buffer_.clear();
@@ -458,69 +420,17 @@ private:
     }
 
     if (received) {
-      parsePackets();
+      umeonigiri_lidar::ExtractD500Packets(
+        rx_buffer_, rx_head_,
+        [this](const umeonigiri_lidar::D500Frame & frame) { handleFrame(frame); });
     }
     return true;
   }
 
-  void parsePackets()
+  void handleFrame(const umeonigiri_lidar::D500Frame & frame)
   {
-    while (rx_buffer_.size() - rx_head_ >= PACKET_SIZE) {
-      const uint8_t* ptr = rx_buffer_.data() + rx_head_;
-      const size_t avail = rx_buffer_.size() - rx_head_;
-
-      size_t offset = 0;
-      while (offset + 1 < avail && !(ptr[offset] == HEADER && ptr[offset + 1] == VER_LEN)) {
-        ++offset;
-      }
-      rx_head_ += offset;
-
-      if (rx_buffer_.size() - rx_head_ < PACKET_SIZE) {
-        break;
-      }
-
-      const uint8_t* packet = rx_buffer_.data() + rx_head_;
-      if (packet[0] != HEADER || packet[1] != VER_LEN) {
-        ++rx_head_;
-        continue;
-      }
-
-      const uint8_t calculated_crc = crc8(packet, PACKET_SIZE - 1);
-      if (calculated_crc != packet[PACKET_SIZE - 1]) {
-        ++rx_head_;
-        continue;
-      }
-
-      parseFrame(packet);
-      rx_head_ += PACKET_SIZE;
-    }
-
-    compactRxBufferIfNeeded();
-  }
-
-  void parseFrame(const uint8_t* packet)
-  {
-    const uint16_t speed = readU16LE(packet, 2);
-    const uint16_t start_angle_raw = readU16LE(packet, 4);
-    const uint16_t end_angle_raw = readU16LE(packet, 42);
-    if (start_angle_raw >= 36000 || end_angle_raw >= 36000) {
-      return;
-    }
-
-    const double start_angle_deg = static_cast<double>(start_angle_raw) * 0.01;
-    const double end_angle_deg = static_cast<double>(end_angle_raw) * 0.01;
-
-    double diff = end_angle_deg - start_angle_deg;
-    if (diff < 0.0) {
-      diff += 360.0;
-    }
-    // Reject implausible angle spans from rare CRC8 false positives.
-    if (diff > 30.0) {
-      return;
-    }
-
-    const double step = diff / static_cast<double>(POINTS_PER_PACKET - 1);
-    const double scan_time_s = currentScanTimeSec(speed);
+    const double scan_time_s =
+      umeonigiri_lidar::ComputeScanTimeSec(frame.speed_dps, scan_frequency_);
     const auto [vx, wz] = activeOdomVelocity();
     // Precompute tilt trig once per 12-point packet instead of per point.
     umeonigiri_lidar::TiltTransform tilt{};
@@ -530,24 +440,15 @@ private:
         roll, pitch, filter_cfg_.max_tilt_rad);
     }
 
-    for (int i = 0; i < POINTS_PER_PACKET; ++i) {
-      const size_t offset = 6 + static_cast<size_t>(i) * 3;
-      const uint16_t distance_mm = readU16LE(packet, offset);
-      const uint8_t intensity = packet[offset + 2];
-
-      double angle_deg = start_angle_deg + step * static_cast<double>(i);
-      if (angle_deg >= 360.0) {
-        angle_deg -= 360.0;
-      }
-
-      if (has_last_angle_ && last_point_angle_deg_ > 270.0 && angle_deg < 90.0) {
-        publishScan(speed);
+    for (const auto & pt : frame.points) {
+      if (has_last_angle_ && umeonigiri_lidar::IsScanWrap(last_point_angle_deg_, pt.angle_deg)) {
+        publishScan(frame.speed_dps);
         resetScan();
       }
 
-      const double frac = angle_deg * (1.0 / 360.0);
-      addPoint(angle_deg, frac, scan_time_s, vx, wz, tilt, distance_mm, intensity);
-      last_point_angle_deg_ = angle_deg;
+      const double frac = pt.angle_deg * (1.0 / 360.0);
+      addPoint(pt.angle_deg, frac, scan_time_s, vx, wz, tilt, pt.distance_mm, pt.intensity);
+      last_point_angle_deg_ = pt.angle_deg;
       has_last_angle_ = true;
     }
   }
@@ -599,17 +500,8 @@ private:
       return;
     }
 
-    double shifted_deg = std::fmod(final_deg + 180.0, 360.0);
-    if (shifted_deg < 0.0) {
-      shifted_deg += 360.0;
-    }
-
-    long rounded = std::lround(shifted_deg * bins_per_deg_);
-    int index = static_cast<int>(rounded % static_cast<long>(bins_));
+    const int index = umeonigiri_lidar::ComputeScanBinIndex(final_deg, bins_);
     if (index < 0) {
-      index += bins_;
-    }
-    if (index < 0 || index >= bins_) {
       return;
     }
 
@@ -634,13 +526,18 @@ private:
     const rclcpp::Time scan_end_stamp = this->now();
     auto scan = std::make_unique<sensor_msgs::msg::LaserScan>();
 
-    const double scan_time_s = currentScanTimeSec(speed);
+    const double scan_time_s = umeonigiri_lidar::ComputeScanTimeSec(speed, scan_frequency_);
+    const int64_t scan_time_ns = static_cast<int64_t>(scan_time_s * 1e9);
     // When deskew is enabled, all rays are aligned to scan_end_stamp (time_increment = 0).
     // When deskew is disabled, stamp at scan start so rays are never projected into the future;
-    // for clockwise scans (reversed + 180 deg shifted), keep time_increment=0 to avoid inverted ray times.
-    scan->header.stamp = filter_cfg_.deskew_enabled
-      ? scan_end_stamp
-      : (scan_end_stamp - rclcpp::Duration::from_seconds(scan_time_s));
+    // clamp at epoch 0 to avoid negative rclcpp::Time underflow on early simulation clocks.
+    if (filter_cfg_.deskew_enabled) {
+      scan->header.stamp = scan_end_stamp;
+    } else if (scan_end_stamp.nanoseconds() > scan_time_ns) {
+      scan->header.stamp = scan_end_stamp - rclcpp::Duration::from_nanoseconds(scan_time_ns);
+    } else {
+      scan->header.stamp = rclcpp::Time(0, 0, scan_end_stamp.get_clock_type());
+    }
     scan->header.frame_id = frame_id_;
 
     scan->angle_min = static_cast<float>(-M_PI);
@@ -688,7 +585,6 @@ private:
   int baudrate_;
   int serial_fd_{-1};
   int bins_;
-  double bins_per_deg_{2.0};
   double angle_increment_{0.0};
 
   double range_min_;
@@ -712,7 +608,7 @@ private:
 
   bool has_last_angle_{false};
   double last_point_angle_deg_{0.0};
-  int publish_counter_{0};
+  uint64_t publish_counter_{0};
 
   size_t rx_head_{0};
   std::vector<uint8_t> rx_buffer_;

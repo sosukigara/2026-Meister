@@ -201,7 +201,9 @@ void DrawCompass(const ViewLayout& l, float yaw_raw, float roll, float pitch,
     }
   }
   M5.Display.fillRect(l.compass_x + 16, l.compass_y + l.compass_h - 26, l.compass_w - 32, 20, kCard);
-  snprintf(text, sizeof(text), "ROLL %+.1f   PITCH %+.1f", roll, pitch);
+  const float safe_roll = std::isfinite(roll) ? roll : 0.0f;
+  const float safe_pitch = std::isfinite(pitch) ? pitch : 0.0f;
+  snprintf(text, sizeof(text), "ROLL %+.1f   PITCH %+.1f", safe_roll, safe_pitch);
   M5.Display.setTextDatum(TL_DATUM);
   M5.Display.setTextColor(kMuted, kCard);
   M5.Display.drawString(text, l.compass_x + 16, l.compass_y + l.compass_h - 24);

@@ -571,6 +571,10 @@ async function pollPose() {
   try {
     const pose = await getJson('/api/pose');
     if (!pose.has_pose) {
+      if (velFrame !== 0) {
+        cancelAnimationFrame(velFrame);
+        velFrame = 0;
+      }
       signals.setPose({ value: '—', note: '未受信', tone: 'idle' });
       signals.setVelocity({ value: '—', note: '—', tone: 'idle' });
       targetVel = null;
@@ -952,8 +956,12 @@ refreshAll(true);
 (function scheduleMapPoll() {
   const delay = !mapView.hasMap() ? 250 : mode.currentMode() === 'mapping' ? 1000 : 2000;
   setTimeout(async () => {
-    await loadMap(false);
-    scheduleMapPoll();
+    try {
+      await loadMap(false);
+    } catch {
+    } finally {
+      scheduleMapPoll();
+    }
   }, delay);
 })();
 // 20 Hz pose/velocity polling paired with 60 fps interpolation keeps icon and HUD smooth.
@@ -965,8 +973,12 @@ setInterval(() => {
 (function scheduleNavPoll() {
   const delay = !navReady ? 200 : busy ? 250 : 750;
   setTimeout(async () => {
-    if (!document.hidden) await nav.poll();
-    scheduleNavPoll();
+    try {
+      if (!document.hidden) await nav.poll();
+    } catch {
+    } finally {
+      scheduleNavPoll();
+    }
   }, delay);
 })();
 setInterval(() => {
@@ -978,8 +990,12 @@ setInterval(() => {
 (function scheduleCmdPoll() {
   const delay = cmdBusy ? 250 : 1000;
   setTimeout(async () => {
-    if (!document.hidden) await cmdPanel.poll();
-    scheduleCmdPoll();
+    try {
+      if (!document.hidden) await cmdPanel.poll();
+    } catch {
+    } finally {
+      scheduleCmdPoll();
+    }
   }, delay);
 })();
 setInterval(() => {
@@ -990,7 +1006,13 @@ setInterval(() => {
 }, 2500);
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
+  if (document.hidden) {
+    if (velFrame !== 0) {
+      cancelAnimationFrame(velFrame);
+      velFrame = 0;
+    }
+    return;
+  }
   refreshAll(true);
 });
 

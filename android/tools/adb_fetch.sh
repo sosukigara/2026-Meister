@@ -3,6 +3,11 @@
 # Usage: ./tools/adb_fetch.sh [output_dir]
 set -euo pipefail
 
+if ! command -v adb >/dev/null 2>&1; then
+    echo "ERROR: adb が見つかりません。android-tools-adb をインストールしてください。" >&2
+    exit 1
+fi
+
 OUT="${1:-/tmp/meister-adb-$(date +%Y%m%d-%H%M%S)}"
 mkdir -p "$OUT"
 

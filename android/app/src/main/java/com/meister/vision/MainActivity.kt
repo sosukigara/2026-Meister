@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.meister.vision.databinding.ActivityMainBinding
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
@@ -52,6 +53,7 @@ class MainActivity : AppCompatActivity() {
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (destroyed || isDestroyed || isFinishing) return@registerForActivityResult
             if (granted) {
                 startCamera()
             } else {
@@ -89,7 +91,7 @@ class MainActivity : AppCompatActivity() {
         binding.thresholdBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
                 threshold = value / 100f
-                binding.thresholdLabel.text = "thr %.2f".format(threshold)
+                binding.thresholdLabel.text = String.format(Locale.US, "thr %.2f", threshold)
             }
             override fun onStartTrackingTouch(bar: SeekBar?) = Unit
             override fun onStopTrackingTouch(bar: SeekBar?) = Unit
@@ -170,7 +172,7 @@ class MainActivity : AppCompatActivity() {
         }
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
-            if (isDestroyed || isFinishing) return@addListener
+            if (destroyed || isDestroyed || isFinishing) return@addListener
             try {
                 val provider = providerFuture.get()
                 cameraProvider = provider
@@ -233,31 +235,36 @@ class MainActivity : AppCompatActivity() {
                     lastCpu = cpu.sample()
                     val top = results.firstOrNull()
                     val topStr = if (top != null) {
-                        " top=${top.className} ${"%.2f".format(top.score)}" +
+                        " top=${top.className} ${String.format(Locale.US, "%.2f", top.score)}" +
                             " [${top.x1.toInt()},${top.y1.toInt()},${top.x2.toInt()},${top.y2.toInt()}]"
                     } else {
                         " top=none"
                     }
+                    val cpuLog = if (lastCpu.isNaN()) "--" else String.format(Locale.US, "%.1f", lastCpu)
                     Log.i(
                         LOG_TAG,
-                        "det=$detectorStatus fps=${"%.1f".format(counter.fps())}" +
+                        "det=$detectorStatus fps=${String.format(Locale.US, "%.1f", counter.fps())}" +
                             " ms=${counter.lastInferenceMs()}" +
                             " jpeg=$tJpeg pre=$tPre infer=$tInfer" +
                             " lat=$lastLatMs" +
-                            " cpu=${if (lastCpu.isNaN()) "--" else "%.1f".format(lastCpu)}" +
+                            " cpu=$cpuLog" +
                             " objs=${results.size}$topStr thr=$threshold",
                     )
                 }
                 val bmpW = bitmap.width
                 val bmpH = bitmap.height
+                val fpsSnapshot = counter.fps()
+                val inferMsSnapshot = counter.lastInferenceMs()
+                val cpuSnapshot = lastCpu
+                val latSnapshot = lastLatMs
                 runOnUiThread {
-                    if (isDestroyed || isFinishing) return@runOnUiThread
+                    if (destroyed || isDestroyed || isFinishing) return@runOnUiThread
                     binding.overlay.setDetections(results, bmpW, bmpH)
-                    binding.hudFps.text = "%.1f fps".format(counter.fps())
-                    binding.hudMs.text = "%d ms".format(counter.lastInferenceMs())
-                    binding.hudCount.text = "%d objs".format(results.size)
-                    binding.hudCpu.text = if (lastCpu.isNaN()) "-- cpu" else "%.1f%% cpu".format(lastCpu)
-                    binding.hudLat.text = "%d ms lat".format(lastLatMs)
+                    binding.hudFps.text = String.format(Locale.US, "%.1f fps", fpsSnapshot)
+                    binding.hudMs.text = String.format(Locale.US, "%d ms", inferMsSnapshot)
+                    binding.hudCount.text = String.format(Locale.US, "%d objs", results.size)
+                    binding.hudCpu.text = if (cpuSnapshot.isNaN()) "-- cpu" else String.format(Locale.US, "%.1f%% cpu", cpuSnapshot)
+                    binding.hudLat.text = String.format(Locale.US, "%d ms lat", latSnapshot)
                 }
             } finally {
                 // Recycle per-frame bitmaps explicitly to prevent OOM during long runs.
@@ -282,11 +289,13 @@ class MainActivity : AppCompatActivity() {
         cameraProvider = null
         // Queue native close on the single-threaded executor so it runs strictly after
         // any in-flight initDetector()/analyze() without blocking the UI thread.
-        analysisExecutor.execute {
-            detector?.close()
-            detector = null
+        if (!analysisExecutor.isShutdown) {
+            analysisExecutor.execute {
+                detector?.close()
+                detector = null
+            }
+            analysisExecutor.shutdown()
         }
-        analysisExecutor.shutdown()
         super.onDestroy()
     }
 }

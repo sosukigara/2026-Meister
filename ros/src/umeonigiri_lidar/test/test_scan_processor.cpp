@@ -81,5 +81,42 @@ TEST(ScanProcessorTest, SpeckleFilterIgnoresNaNThresholdAndWrapsBoundary) {
   EXPECT_FLOAT_EQ(ranges[4], 2.0f);
 }
 
+TEST(ScanProcessorTest, SanitizesInvalidConfigAndGuardsDeskewAndTiltOverflow) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+
+  ScanFilterConfig bad{};
+  bad.speckle_max_neighbor_diff_m = -1.0f;
+  bad.deskew_min_wz_rad_s = nan;
+  bad.deskew_min_vx_mps = -0.5;
+  bad.deskew_sign = 0.0;
+  bad.min_intensity = 999;
+  bad.max_tilt_rad = inf;
+  const ScanFilterConfig clean = SanitizeScanFilterConfig(bad);
+  EXPECT_GT(clean.speckle_max_neighbor_diff_m, 0.0f);
+  EXPECT_GE(clean.deskew_min_wz_rad_s, 0.0);
+  EXPECT_GE(clean.deskew_min_vx_mps, 0.0);
+  EXPECT_DOUBLE_EQ(clean.deskew_sign, 1.0);
+  EXPECT_EQ(clean.min_intensity, 255);
+  EXPECT_LE(clean.max_tilt_rad, 1.5);
+
+  // Huge finite roll/pitch must not overflow squared comparison and pass as valid.
+  EXPECT_FALSE(TiltTransform::FromRollPitch(1e200, 1e200, 0.25).valid);
+
+  // Direct DeskewPointSE2CosSin rejects non-positive/NaN range safely.
+  const DeskewedPoint bad_r = DeskewPointSE2CosSin(0.0, 1.0, 0.0, 0.1, 0.5, 0.0);
+  EXPECT_FALSE(std::isfinite(bad_r.range_m));
+  const DeskewedPoint bad_v = DeskewPointSE2CosSin(2.0, 1.0, 0.0, 0.1, nan, 0.0);
+  EXPECT_DOUBLE_EQ(bad_v.range_m, 2.0);
+  EXPECT_NEAR(bad_v.angle_rad, 0.0, 1e-9);
+
+  // Non-positive range or NaN thresholds in DeskewPointSE2 do not corrupt output.
+  const DeskewedPoint zero_r = DeskewPointSE2(0.0, 0.5, 0.0, 0.1, 1.0, 0.5);
+  EXPECT_DOUBLE_EQ(zero_r.range_m, 0.0);
+  EXPECT_DOUBLE_EQ(zero_r.angle_rad, 0.5);
+  const DeskewedPoint nan_thresh = DeskewPointSE2(2.0, 0.0, 0.0, 0.1, 1.0, 0.0, nan, nan, 1.0);
+  EXPECT_NEAR(nan_thresh.range_m, 1.9, 1e-6);
+}
+
 }  // namespace
 }  // namespace umeonigiri_lidar

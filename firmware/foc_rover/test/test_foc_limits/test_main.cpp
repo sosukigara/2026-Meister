@@ -129,6 +129,38 @@ void test_leaky_debounce() {
   TEST_ASSERT_FALSE(db.update(200, false, 10));
 }
 
+void test_leaky_debounce_rollover_and_backwards_and_extremes() {
+  foc::LeakyDebounce db;
+  // Rollover across uint32_t wraparound.
+  TEST_ASSERT_FALSE(db.update(0xFFFFFFFCu, true, 10));
+  TEST_ASSERT_FALSE(db.update(0x00000001u, true, 10));  // +5 ms
+  // Backwards timestamp jump must NOT inject +100 ms false trip.
+  TEST_ASSERT_FALSE(db.update(0xFFFFFF00u, true, 10));
+  TEST_ASSERT_EQUAL_UINT32(5u, db.accum_ms);
+  // Resuming forward completes the remaining 5 ms cleanly.
+  TEST_ASSERT_TRUE(db.update(0xFFFFFF05u, true, 10));
+
+  // trip_ms == 0 trips immediately when active.
+  db.reset();
+  TEST_ASSERT_TRUE(db.update(100, true, 0));
+  db.reset();
+  TEST_ASSERT_FALSE(db.update(100, false, 0));
+
+  // Near-UINT32_MAX trip_ms must not overflow uint32_t.
+  db.reset();
+  TEST_ASSERT_FALSE(db.update(0, true, 0xFFFFFFFFu));
+  TEST_ASSERT_FALSE(db.update(50, true, 0xFFFFFFFFu));
+  TEST_ASSERT_EQUAL_UINT32(50u, db.accum_ms);
+}
+
+void test_speed_clamp_invalid_limit_and_clarke_overflow() {
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, foc::clampSpeedRps(5.0f, -1.0f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, foc::clampSpeedRps(5.0f, 0.0f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, foc::clampSpeedRps(5.0f, NAN));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, foc::clampSpeedRps(5.0f, INFINITY));
+  TEST_ASSERT_FALSE(std::isfinite(foc::clarkePhaseCurrentAmps(1.0e25f, 1.0e25f)));
+}
+
 }  // namespace
 
 int main() {
@@ -145,5 +177,7 @@ int main() {
   RUN_TEST(test_timeout_wraps_at_49_days);
   RUN_TEST(test_clarke_phase_current_amps);
   RUN_TEST(test_leaky_debounce);
+  RUN_TEST(test_leaky_debounce_rollover_and_backwards_and_extremes);
+  RUN_TEST(test_speed_clamp_invalid_limit_and_clarke_overflow);
   return UNITY_END();
 }

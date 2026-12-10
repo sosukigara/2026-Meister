@@ -78,7 +78,6 @@ class SlDrive {
   void recomputeObserverFluxLinkage();
   void resetObserver();
   void clearRuntimeOutputs();
-  float estimateBemfVolts(float motor_rad_s) const;
   float measuredLoopFocHz() const;
   float readPhaseCurrentMax(PhaseCurrent_s& out_raw);
   bool checkOverCurrent(uint32_t now_ms, float peak_a);
@@ -96,6 +95,7 @@ class SlDrive {
   sl_ctrl::DriveStateMachine sm_;
   sl_ctrl::ActivePowerDamper if_damper_;
   uint32_t last_damper_us_ = 0;
+  bool has_damper_ts_ = false;
 
   bool cs_aligned_ = false;
   bool outer_loop_enabled_ = false;
@@ -121,10 +121,8 @@ class SlDrive {
   uint32_t last_outer_ms_ = 0;
   uint32_t last_telem_ms_ = 0;
 
-  bool oc_active_ = false;
-  uint32_t oc_since_ms_ = 0;
-  bool hard_oc_active_ = false;
-  uint32_t hard_oc_since_ms_ = 0;
+  sl_ctrl::LeakyDebounce oc_db_;
+  sl_ctrl::LeakyDebounce hard_oc_db_;
   bool vin_low_ = false;
   uint32_t vin_low_since_ms_ = 0;
   bool vin_high_ = false;

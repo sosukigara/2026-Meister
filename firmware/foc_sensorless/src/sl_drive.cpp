@@ -40,6 +40,7 @@ void SlDrive::resetObserver() {
 void SlDrive::clearRuntimeOutputs() {
   if_damper_.reset();
   last_damper_us_ = 0;
+  has_damper_ts_ = false;
   motor_.target = 0.0f;
   motor_.current_sp = 0.0f;
   motor_.current = {0.0f, 0.0f};
@@ -52,8 +53,8 @@ void SlDrive::clearRuntimeOutputs() {
   motor_.Ubeta = 0.0f;
   last_peak_a_ = 0.0f;
   last_bus_current_est_ = 0.0f;
-  oc_active_ = false;
-  hard_oc_active_ = false;
+  oc_db_.reset();
+  hard_oc_db_.reset();
   vin_low_ = false;
   vin_high_ = false;
   ipd_ran_for_start_ = false;
@@ -64,13 +65,6 @@ void SlDrive::recomputeObserverFluxLinkage() {
 #if USE_SENSORLESS_OBSERVER
   observer_.syncParamsFromMotor();
 #endif
-}
-
-float SlDrive::estimateBemfVolts(float motor_rad_s) const {
-  if (motor_.KV_rating <= 0.0f) return 0.0f;
-  // Matches BLDCMotor::estimateBEMF(): phase-to-neutral peak Uq = rpm / (KV * sqrt(3)).
-  const float rpm = motor_rad_s * (60.0f / _2PI);
-  return rpm / (motor_.KV_rating * _SQRT3);
 }
 
 float SlDrive::measuredLoopFocHz() const {
@@ -318,36 +312,20 @@ bool SlDrive::ensureCurrentSenseAligned(bool peer_active) {
 
 float SlDrive::readPhaseCurrentMax(PhaseCurrent_s& out_raw) {
   out_raw = cs_.getPhaseCurrents();
-  const float ia = fabsf(out_raw.a);
-  const float ib = fabsf(out_raw.b);
-  const float ic = fabsf(out_raw.a + out_raw.b);
-  float m = ia > ib ? ia : ib;
-  return ic > m ? ic : m;
+  return sl_ctrl::computePeakPhaseCurrent(out_raw.a, out_raw.b);
 }
 
 bool SlDrive::checkOverCurrent(uint32_t now_ms, float peak_a) {
-  if (!std::isfinite(peak_a) || peak_a >= sl_cfg::kHardOcTripAmps) {
-    if (!hard_oc_active_) {
-      hard_oc_active_ = true;
-      hard_oc_since_ms_ = now_ms;
-    } else if (static_cast<uint32_t>(now_ms - hard_oc_since_ms_) >= sl_cfg::kHardOcTripMs) {
-      emergencyStop("OC_HARD (>3.15A, near +/-3.3A INA240 clip)");
-      return false;
-    }
-  } else {
-    hard_oc_active_ = false;
+  const bool hard_active = !std::isfinite(peak_a) || peak_a >= sl_cfg::kHardOcTripAmps;
+  if (hard_oc_db_.update(now_ms, hard_active, sl_cfg::kHardOcTripMs)) {
+    emergencyStop("OC_HARD (>3.15A, near +/-3.3A INA240 clip)");
+    return false;
   }
 
-  if (!std::isfinite(peak_a) || peak_a >= sl_cfg::kOcTripAmps) {
-    if (!oc_active_) {
-      oc_active_ = true;
-      oc_since_ms_ = now_ms;
-    } else if (static_cast<uint32_t>(now_ms - oc_since_ms_) >= sl_cfg::kOcTripMs) {
-      emergencyStop("OC_TRIP (>2.95A / 50ms)");
-      return false;
-    }
-  } else {
-    oc_active_ = false;
+  const bool soft_active = !std::isfinite(peak_a) || peak_a >= sl_cfg::kOcTripAmps;
+  if (oc_db_.update(now_ms, soft_active, sl_cfg::kOcTripMs)) {
+    emergencyStop("OC_TRIP (>2.95A / 50ms)");
+    return false;
   }
   return true;
 }
@@ -420,12 +398,23 @@ bool SlDrive::runStep1CurrentSenseCheck() {
     driver_.setPwm(ph == 0 ? sl_cfg::kProbeVoltageV : 0.0f,
                    ph == 1 ? sl_cfg::kProbeVoltageV : 0.0f,
                    ph == 2 ? sl_cfg::kProbeVoltageV : 0.0f);
-    delay(150);
+    // Poll OC continuously during the 150 ms settle window instead of a blind delay(150).
+    for (int s = 0; s < 75; ++s) {
+      PhaseCurrent_s settle_raw{};
+      const float settle_peak = readPhaseCurrentMax(settle_raw);
+      if (!std::isfinite(settle_peak) || settle_peak >= sl_cfg::kHardOcTripAmps) {
+        driver_.setPwm(0.0f, 0.0f, 0.0f);
+        setSharedEnableForBenchOp(false);
+        emergencyStop("STEP1_OC (>3.15A)");
+        return false;
+      }
+      delay(2);
+    }
     float ia = 0.0f, ib = 0.0f;
     for (int i = 0; i < 50; ++i) {
       PhaseCurrent_s raw{};
       const float peak = readPhaseCurrentMax(raw);
-      if (peak >= sl_cfg::kHardOcTripAmps) {
+      if (!std::isfinite(peak) || peak >= sl_cfg::kHardOcTripAmps) {
         driver_.setPwm(0.0f, 0.0f, 0.0f);
         setSharedEnableForBenchOp(false);
         emergencyStop("STEP1_OC (>3.15A)");
@@ -461,6 +450,10 @@ bool SlDrive::runStep1CurrentSenseCheck() {
 }
 
 bool SlDrive::runStep2CharacteriseMotor(float voltage_v) {
+  if (!std::isfinite(voltage_v)) {
+    Serial.println(F("#ERR STEP2 invalid voltage"));
+    return false;
+  }
   if (faulted()) {
     Serial.println(F("#ERR fault latched; send S to clear"));
     return false;
@@ -515,6 +508,14 @@ bool SlDrive::runStep2CharacteriseMotor(float voltage_v) {
   motor_.phase_resistance = r_ph;
   if (std::isfinite(motor_.axis_inductance.q) && motor_.axis_inductance.q > 0.0f) {
     motor_.phase_inductance = motor_.axis_inductance.q;
+  } else {
+    motor_.axis_inductance.q = prev_axis_l.q;
+    if (!std::isfinite(motor_.phase_inductance) || motor_.phase_inductance <= 0.0f) {
+      motor_.phase_inductance = prev_l_ph;
+    }
+  }
+  if (!std::isfinite(motor_.axis_inductance.d) || motor_.axis_inductance.d <= 0.0f) {
+    motor_.axis_inductance.d = prev_axis_l.d;
   }
   const float l_ph = motor_.phase_inductance;
   recomputeObserverFluxLinkage();
@@ -675,13 +676,13 @@ void SlDrive::emergencyStop(const char* reason) {
   last_out_ = sl_ctrl::StateOutput{};
   last_out_.state = sl_ctrl::DriveState::FAULT;
   Serial.print(F("#FAULT "));
-  Serial.println(reason);
+  Serial.println(reason != nullptr ? reason : "UNKNOWN");
 }
 
 void SlDrive::clearFault() {
   sm_.clearFault();
-  oc_active_ = false;
-  hard_oc_active_ = false;
+  oc_db_.reset();
+  hard_oc_db_.reset();
   vin_low_ = false;
   vin_high_ = false;
   Serial.println(F("#FAULT_CLEARED"));
@@ -764,7 +765,9 @@ void SlDrive::poll(bool peer_active) {
       const float v_mag = hypotf(motor_.voltage.q, motor_.voltage.d);
       const float i_mag = hypotf(motor_.current.q, motor_.current.d);
       last_bus_current_est_ =
-          vin_v > 1.0f ? (v_mag * i_mag * sl_cfg::kBusPowerMarginFactor / vin_v) : 0.0f;
+          (std::isfinite(vin_v) && vin_v > 1.0f && std::isfinite(v_mag) && std::isfinite(i_mag))
+              ? (v_mag * i_mag * sl_cfg::kBusPowerMarginFactor / vin_v)
+              : 0.0f;
 
       const float prev_active_cur = active_current_limit_;
       const float requested_cur = out.closed_loop ? user_current_limit_ : out.openloop_current_a;
@@ -775,8 +778,8 @@ void SlDrive::poll(bool peer_active) {
       // closed-loop and open-loop I/f (where forced open-loop Iq is always positive regardless of sign).
       const float p_elec =
           motor_.voltage.q * motor_.current.q + motor_.voltage.d * motor_.current.d;
-      const bool regenerating = p_elec < 0.0f;
-      if (regenerating && vin_v > sl_cfg::kVinOvpFoldbackStartV) {
+      const bool regenerating = !std::isfinite(p_elec) || p_elec < 0.0f;
+      if (regenerating && (!std::isfinite(vin_v) || vin_v > sl_cfg::kVinOvpFoldbackStartV)) {
         active_current_limit_ *= sl_ctrl::computeOvpRegenScale(vin_v);
       }
 
@@ -804,6 +807,7 @@ void SlDrive::poll(bool peer_active) {
           handoff_phase_err_rad_ = 0.0f;
           if_damper_.reset();
           last_damper_us_ = 0;
+          has_damper_ts_ = false;
           motor_.feed_forward_current = {0.0f, 0.0f};
           applyOpenLoopLimits(out.motor_target_rad_s);
           if (was_enabled) {
@@ -829,6 +833,9 @@ void SlDrive::poll(bool peer_active) {
       } else {
         // Apply live 12 V 6 A constant-power cap, VIN foldback, decoupling FF, and adaptive I/f every 100 Hz tick.
         if (out.closed_loop) {
+          if (!std::isfinite(handoff_iq_ff_)) {
+            handoff_iq_ff_ = 0.0f;
+          }
           if (handoff_iq_ff_ != 0.0f) {
             const float cos_scale = sl_ctrl::computeCosineSwitchingScale(handoff_phase_err_rad_);
             const float decay_step =
@@ -861,11 +868,15 @@ void SlDrive::poll(bool peer_active) {
   float move_target = last_out_.motor_target_rad_s;
   if (!last_out_.closed_loop && fabsf(move_target) > 0.5f) {
     const uint32_t now_us = micros();
-    const float dt_s = (last_damper_us_ != 0)
-                           ? sl_ctrl::clampValue(static_cast<float>(now_us - last_damper_us_) * 1e-6f,
-                                                 1e-5f, 0.05f)
-                           : 0.001f;
+    float dt_s = 0.001f;
+    if (has_damper_ts_) {
+      const uint32_t dt_us = static_cast<uint32_t>(now_us - last_damper_us_);
+      if (dt_us > 0u && dt_us <= 0x80000000u) {
+        dt_s = sl_ctrl::clampValue(static_cast<float>(dt_us) * 1e-6f, 1e-5f, 0.05f);
+      }
+    }
     last_damper_us_ = now_us;
+    has_damper_ts_ = true;
     const float r_eff = motor_.phase_resistance + sl_cfg::kExtraResistanceOhms;
     const float damp_delta =
         if_damper_.update(motor_.voltage.q, motor_.voltage.d, motor_.current.q, motor_.current.d,
@@ -876,21 +887,19 @@ void SlDrive::poll(bool peer_active) {
   } else if (!last_out_.closed_loop) {
     if_damper_.reset();
     last_damper_us_ = 0;
+    has_damper_ts_ = false;
   }
   motor_.move(move_target);
   cs_.setCachingEnabled(false);
 
   // Check both DQ magnitude and cached raw phase currents on EVERY tick (0 extra ADC reads)
   // so raw phase OC spikes never have their debounce timer cleared on intermediate ticks.
-  float peak_a = hypotf(motor_.current.q, motor_.current.d);
+  const float dq_peak = hypotf(motor_.current.q, motor_.current.d);
   last_phase_c_ = cs_.lastPhaseCurrents();
-  const float ia = fabsf(last_phase_c_.a);
-  const float ib = fabsf(last_phase_c_.b);
-  const float ic = fabsf(last_phase_c_.a + last_phase_c_.b);
-  float raw_peak = ia > ib ? ia : ib;
-  if (ic > raw_peak) raw_peak = ic;
-  if (raw_peak > peak_a) peak_a = raw_peak;
-  last_peak_a_ = peak_a;
+  const float raw_peak = sl_ctrl::computePeakPhaseCurrent(last_phase_c_.a, last_phase_c_.b);
+  last_peak_a_ = (!std::isfinite(dq_peak) || !std::isfinite(raw_peak))
+                     ? INFINITY
+                     : (raw_peak > dq_peak ? raw_peak : dq_peak);
   if (!checkOverCurrent(now_ms, last_peak_a_)) return;
 
 #if USE_SENSORLESS_OBSERVER
@@ -1079,11 +1088,7 @@ bool SlDrive::runPulseIpd(bool verbose) {
     motor_.setPhaseVoltage(0.0f, sl_cfg::kIpdPulseVoltageV, theta);
     delayMicroseconds(sl_cfg::kIpdPulseUs);
     const PhaseCurrent_s c = cs_.getPhaseCurrents();
-    const float ia = fabsf(c.a);
-    const float ib = fabsf(c.b);
-    const float ic = fabsf(c.a + c.b);
-    float raw_peak = ia > ib ? ia : ib;
-    if (ic > raw_peak) raw_peak = ic;
+    const float raw_peak = sl_ctrl::computePeakPhaseCurrent(c.a, c.b);
     if (!std::isfinite(raw_peak) || raw_peak >= sl_cfg::kHardOcTripAmps) {
       driver_.setPwm(0.0f, 0.0f, 0.0f);
       setSharedEnableForBenchOp(false);

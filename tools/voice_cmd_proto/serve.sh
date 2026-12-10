@@ -5,6 +5,10 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PORT="${1:-8000}"
+if ! [[ "$PORT" =~ ^[0-9]+$ ]] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+  echo "usage: $0 [port (1-65535)]" >&2
+  exit 1
+fi
 
 if [ ! -s "$HERE/assets/transformers.min.js" ]; then
   echo "warning: オフラインアセットが未配置です。先に ./tools/voice_cmd_proto/fetch_assets.sh を実行してください。" >&2

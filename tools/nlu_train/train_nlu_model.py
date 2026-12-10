@@ -6,8 +6,10 @@ in <0.3 ms per utterance in smartphone JS with zero runtime dependencies.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import math
+import os
 import pathlib
 import re
 import numpy as np
@@ -207,7 +209,35 @@ CORPUS: dict[str, list[str]] = {
 }
 
 
-def train() -> None:
+def validate_corpus() -> None:
+    expected = set(CLASSES)
+    actual = set(CORPUS.keys())
+    if actual != expected:
+        missing = sorted(expected - actual)
+        extra = sorted(actual - expected)
+        raise ValueError(f"CORPUS keys mismatch CLASSES: missing={missing}, extra={extra}")
+    for cls_name in CLASSES:
+        phrases = CORPUS[cls_name]
+        if not phrases or any(not p.strip() for p in phrases):
+            raise ValueError(f"CORPUS[{cls_name!r}] must contain non-empty phrases")
+
+
+def _atomic_write_text(path: pathlib.Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def train(out_file: pathlib.Path | None = None, dry_run: bool = False) -> tuple[float, float]:
+    validate_corpus()
     samples: list[tuple[dict[str, float], int]] = []
     vocab_freq: dict[str, int] = {}
     for cls_idx, cls_name in enumerate(CLASSES):
@@ -275,11 +305,11 @@ def train() -> None:
     preds = (X @ W + b).argmax(axis=1)
     acc = float((preds == y).mean())
 
-    sparse_weights: dict[str, list[float]] = {}
+    sparse_weights: dict[str, list[int | float]] = {}
     nnz = 0
     for f_idx, feat in enumerate(vocab):
         row = W[f_idx]
-        entries: list[float] = []
+        entries: list[int | float] = []
         for c_idx in range(n_classes):
             val = float(row[c_idx])
             if abs(val) >= 0.08:
@@ -293,11 +323,11 @@ def train() -> None:
     for feat, entries in sparse_weights.items():
         f_idx = feat_to_idx[feat]
         for i in range(0, len(entries), 2):
-            W_pruned[f_idx, int(entries[i])] = entries[i + 1]
+            W_pruned[f_idx, int(entries[i])] = float(entries[i + 1])
     b_rounded = np.array([round(float(x), 4) for x in b], dtype=np.float64)
     pruned_acc = float(((X @ W_pruned + b_rounded).argmax(axis=1) == y).mean())
 
-    out_file = (
+    target = out_file or (
         pathlib.Path(__file__).resolve().parents[2]
         / "ros/src/umeonigiri_webnav/webui/js/nlu/nlu_linear_model.js"
     )
@@ -310,14 +340,24 @@ def train() -> None:
     sub = "// Compact L2-regularized sparse linear classifier for <0.3 ms mobile NLU."
     body = f"export const LINEAR_MODEL = Object.freeze({json.dumps(model_obj, ensure_ascii=False, separators=(',', ':'))});"
     js = chr(10).join([header, sub, body, ""])
-    out_file.parent.mkdir(parents=True, exist_ok=True)
-    out_file.write_text(js, encoding="utf-8")
+    if not dry_run:
+        _atomic_write_text(target, js)
     print(
         f"Trained on {n_samples} samples, {n_feats} features, {n_classes} classes | "
         f"full_acc={acc:.4f}, pruned_acc={pruned_acc:.4f}, nnz={nnz}, "
         f"size={len(js.encode('utf-8'))/1024:.1f} KB"
     )
+    return acc, pruned_acc
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=pathlib.Path, default=None, help="Output ES module path")
+    parser.add_argument("--dry-run", action="store_true", help="Train and report metrics without writing")
+    args = parser.parse_args()
+    train(out_file=args.output, dry_run=args.dry_run)
+    return 0
 
 
 if __name__ == "__main__":
-    train()
+    raise SystemExit(main())

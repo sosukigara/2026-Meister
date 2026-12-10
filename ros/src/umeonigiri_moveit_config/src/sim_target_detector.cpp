@@ -8,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -216,6 +217,7 @@ private:
     umeonigiri_grasp::Joint4 q{};
     uint8_t found_mask = 0;
     for (size_t i = 0; i < msg.name.size() && i < msg.position.size(); ++i) {
+      if (!std::isfinite(msg.position[i])) {continue;}
       for (size_t j = 0; j < 4; ++j) {
         if (msg.name[i] == kArmJointNames[j]) {
           q[j] = msg.position[i];
@@ -231,16 +233,19 @@ private:
 
   void on_odom(const nav_msgs::msg::Odometry & msg)
   {
+    const auto & p = msg.pose.pose.position;
+    const auto & q = msg.pose.pose.orientation;
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+      !std::isfinite(q.x) || !std::isfinite(q.y) ||
+      !std::isfinite(q.z) || !std::isfinite(q.w))
+    {
+      return;
+    }
+    const double yaw = quat_to_yaw(q);
+    if (!std::isfinite(yaw)) {return;}
     std::lock_guard<std::mutex> lk(mtx_);
-    odom_pose_ = umeonigiri_grasp::BasePose2D{
-      msg.pose.pose.position.x,
-      msg.pose.pose.position.y,
-      quat_to_yaw(msg.pose.pose.orientation),
-    };
-    odom_pose_3d_ = BasePose3D{
-      {msg.pose.pose.position.x, msg.pose.pose.position.y, msg.pose.pose.position.z},
-      quat_to_mat3(msg.pose.pose.orientation),
-    };
+    odom_pose_ = umeonigiri_grasp::BasePose2D{p.x, p.y, yaw};
+    odom_pose_3d_ = BasePose3D{{p.x, p.y, p.z}, quat_to_mat3(q)};
     has_odom_ = true;
   }
 
@@ -345,15 +350,20 @@ private:
 
   static bool decode_to_bgr(const sensor_msgs::msg::Image & msg, cv::Mat & bgr_out)
   {
-    if (msg.height == 0 || msg.width == 0 || msg.data.empty()) {
+    constexpr uint32_t kMaxDim = static_cast<uint32_t>(std::numeric_limits<int>::max());
+    if (msg.height == 0 || msg.width == 0 || msg.height > kMaxDim || msg.width > kMaxDim ||
+      msg.data.empty())
+    {
       return false;
     }
     const int h = static_cast<int>(msg.height);
     const int w = static_cast<int>(msg.width);
-    auto has_valid_buffer = [&](size_t channels) -> bool {
-        const size_t min_step = static_cast<size_t>(w) * channels;
-        const size_t step = static_cast<size_t>(msg.step);
-        return step >= min_step && msg.data.size() >= static_cast<size_t>(h) * step;
+    auto has_valid_buffer = [&](uint64_t channels) -> bool {
+        const uint64_t min_step = static_cast<uint64_t>(msg.width) * channels;
+        const uint64_t step = static_cast<uint64_t>(msg.step);
+        if (step < min_step) {return false;}
+        const uint64_t required = static_cast<uint64_t>(msg.height) * step;
+        return static_cast<uint64_t>(msg.data.size()) >= required;
       };
     if (msg.encoding == "bgr8") {
       if (!has_valid_buffer(3)) {return false;}
@@ -784,25 +794,31 @@ private:
     }
 
     if (want_raw_hud || want_compressed_hud) {
-      cv::Mat hud_bgr = (msg.encoding == "bgr8") ? bgr.clone() : bgr;
+      if (msg.encoding == "bgr8") {
+        bgr.copyTo(hud_bgr_buf_);
+      } else {
+        hud_bgr_buf_ = bgr;
+      }
       detector_.draw_hud(
-          hud_bgr, landmarks, active_mode_tag, state_copy, target_copy,
+          hud_bgr_buf_, landmarks, active_mode_tag, state_copy, target_copy,
           fps_ema_, self_mask_bottom_ratio_);
       if (want_raw_hud) {
         sensor_msgs::msg::Image hud_msg;
         hud_msg.header = msg.header;
-        hud_msg.height = static_cast<uint32_t>(hud_bgr.rows);
-        hud_msg.width = static_cast<uint32_t>(hud_bgr.cols);
+        hud_msg.height = static_cast<uint32_t>(hud_bgr_buf_.rows);
+        hud_msg.width = static_cast<uint32_t>(hud_bgr_buf_.cols);
         hud_msg.encoding = "bgr8";
         hud_msg.is_bigendian = 0;
-        hud_msg.step = static_cast<uint32_t>(hud_bgr.cols * 3);
-        const size_t nbytes = static_cast<size_t>(hud_bgr.rows) * hud_msg.step;
+        hud_msg.step = static_cast<uint32_t>(hud_bgr_buf_.cols * 3);
+        const size_t nbytes = static_cast<size_t>(hud_bgr_buf_.rows) * hud_msg.step;
         hud_msg.data.resize(nbytes);
-        if (hud_bgr.isContinuous()) {
-          std::memcpy(hud_msg.data.data(), hud_bgr.data, nbytes);
+        if (hud_bgr_buf_.isContinuous()) {
+          std::memcpy(hud_msg.data.data(), hud_bgr_buf_.data, nbytes);
         } else {
-          for (int r = 0; r < hud_bgr.rows; ++r) {
-            std::memcpy(hud_msg.data.data() + r * hud_msg.step, hud_bgr.ptr(r), hud_msg.step);
+          for (int r = 0; r < hud_bgr_buf_.rows; ++r) {
+            std::memcpy(
+                hud_msg.data.data() + static_cast<size_t>(r) * hud_msg.step,
+                hud_bgr_buf_.ptr(r), hud_msg.step);
           }
         }
         hud_pub_->publish(hud_msg);
@@ -810,22 +826,21 @@ private:
         has_raw_hud_ = true;
       }
       if (want_compressed_hud) {
-        cv::Mat hud_small;
-        const cv::Mat * encode_src = &hud_bgr;
-        if (hud_bgr.cols > 640) {
+        const cv::Mat * encode_src = &hud_bgr_buf_;
+        if (hud_bgr_buf_.cols > 640) {
           const int sh = std::max(1,
-              static_cast<int>(std::lround(hud_bgr.rows * (640.0 / hud_bgr.cols))));
-          cv::resize(hud_bgr, hud_small, cv::Size(640, sh), 0.0, 0.0, cv::INTER_AREA);
-          encode_src = &hud_small;
+              static_cast<int>(std::lround(hud_bgr_buf_.rows * (640.0 / hud_bgr_buf_.cols))));
+          cv::resize(hud_bgr_buf_, hud_small_buf_, cv::Size(640, sh), 0.0, 0.0, cv::INTER_AREA);
+          encode_src = &hud_small_buf_;
         }
-        std::vector<uchar> jpeg_buf;
-        const std::vector<int> encode_params = {
-          cv::IMWRITE_JPEG_QUALITY, std::clamp(compressed_hud_jpeg_quality_, 10, 95)};
-        if (cv::imencode(".jpg", *encode_src, jpeg_buf, encode_params)) {
-          sensor_msgs::msg::CompressedImage cmsg;
-          cmsg.header = msg.header;
-          cmsg.format = "jpeg";
-          cmsg.data.assign(jpeg_buf.begin(), jpeg_buf.end());
+        sensor_msgs::msg::CompressedImage cmsg;
+        cmsg.header = msg.header;
+        cmsg.format = "jpeg";
+        if (jpeg_encode_params_.empty()) {
+          jpeg_encode_params_ = {
+            cv::IMWRITE_JPEG_QUALITY, std::clamp(compressed_hud_jpeg_quality_, 10, 95)};
+        }
+        if (cv::imencode(".jpg", *encode_src, cmsg.data, jpeg_encode_params_)) {
           compressed_hud_pub_->publish(cmsg);
           last_compressed_hud_tp_ = now_tp;
           has_compressed_hud_ = true;
@@ -899,6 +914,9 @@ private:
   umeonigiri_grasp::Joint4 last_idle_joints_{};
   std::chrono::steady_clock::time_point last_idle_proc_tp_{};
   double fps_ema_ = 30.0;
+  cv::Mat hud_bgr_buf_;
+  cv::Mat hud_small_buf_;
+  std::vector<int> jpeg_encode_params_;
 
   rclcpp::Publisher<vision_msgs::msg::Detection2DArray>::SharedPtr det_pub_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr hud_pub_;

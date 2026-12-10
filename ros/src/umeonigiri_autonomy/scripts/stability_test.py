@@ -33,6 +33,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not (math.isfinite(args.timeout) and args.timeout > 0.0):
         parser.error("--timeout must be a positive finite number")
+    if not (math.isfinite(args.post_delay) and args.post_delay >= 0.0):
+        parser.error("--post-delay must be a non-negative finite number")
     base = args.base.rstrip("/")
     # Normalize 2-tuple (x, y) and 3-tuple (x, y, yaw) goals.
     goals = [(goal[0], goal[1], 0.0) for goal in GOALS]
@@ -45,10 +47,13 @@ def main(argv=None):
         for idx, goal in enumerate(loaded):
             if not isinstance(goal, (list, tuple)) or len(goal) not in (2, 3):
                 parser.error(f"--goals entry #{idx} must have length 2 or 3")
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+                   for v in goal):
+                parser.error(f"--goals entry #{idx} must contain finite numeric values")
             if len(goal) == 2:
-                goals.append((goal[0], goal[1], 0.0))
+                goals.append((float(goal[0]), float(goal[1]), 0.0))
             else:
-                goals.append((goal[0], goal[1], goal[2]))
+                goals.append((float(goal[0]), float(goal[1]), float(goal[2])))
 
     def get(path):
         with urllib.request.urlopen(base + path, timeout=5) as response:

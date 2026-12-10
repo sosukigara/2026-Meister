@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "umeonigiri_webnav/arm_worker.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <future>
 
@@ -66,18 +67,33 @@ ArmWorker::ArmWorker(NavSink* nav_sink, rclcpp::Node::SharedPtr shared_node)
       "/auto_grasp/telemetry", 10,
       [this](const std_msgs::msg::String::SharedPtr msg) {
         auto parsed = nlohmann::json::parse(msg->data, nullptr, false);
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (!parsed.is_discarded() && parsed.is_object()) {
-          telemetry_ = std::move(parsed);
-          if (telemetry_.contains("state") && telemetry_["state"].is_string()) {
-            state_ = telemetry_["state"].get<std::string>();
-            has_state_ = true;
+        bool should_cancel_nav = false;
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+          if (!parsed.is_discarded() && parsed.is_object()) {
+            telemetry_ = std::move(parsed);
+            if (telemetry_.contains("stop_on_detect") &&
+                telemetry_["stop_on_detect"].is_boolean()) {
+              stop_on_detect_ = telemetry_["stop_on_detect"].get<bool>();
+            }
+            if (telemetry_.contains("state") && telemetry_["state"].is_string()) {
+              state_ = telemetry_["state"].get<std::string>();
+              const std::string base = BaseStateOf(state_);
+              const bool now_halting = (base == "STOPPING" || base == "PRE_GRASP");
+              const bool was_halting =
+                  (last_base_state_ == "STOPPING" || last_base_state_ == "PRE_GRASP");
+              if (stop_on_detect_ && now_halting && !was_halting) {
+                should_cancel_nav = true;
+              }
+              last_base_state_ = base;
+              has_state_ = true;
+            }
           }
-          if (telemetry_.contains("stop_on_detect") && telemetry_["stop_on_detect"].is_boolean()) {
-            stop_on_detect_ = telemetry_["stop_on_detect"].get<bool>();
-          }
+          last_update_ = std::chrono::steady_clock::now();
         }
-        last_update_ = std::chrono::steady_clock::now();
+        if (should_cancel_nav && nav_sink_ != nullptr) {
+          nav_sink_->Cancel();
+        }
       });
 
   grasp_result_sub_ = node_->create_subscription<std_msgs::msg::String>(
@@ -127,9 +143,9 @@ nlohmann::json ArmWorker::Status() const {
   std::lock_guard<std::mutex> lock(mutex_);
   double age_s = -1.0;
   if (has_state_) {
-    age_s = std::chrono::duration<double>(
-                std::chrono::steady_clock::now() - last_update_)
-                .count();
+    age_s = std::max(0.0, std::chrono::duration<double>(
+                              std::chrono::steady_clock::now() - last_update_)
+                              .count());
   }
   return nlohmann::json{
       {"available", has_state_},
@@ -155,8 +171,8 @@ std::string ArmWorker::SetStopOnDetect(bool enabled) {
     return "アーム設定の切り替えがタイムアウトしました";
   }
   const auto res = future.get();
-  if (!res->success) {
-    return res->message.empty() ? "アーム設定の切り替えに失敗しました" : res->message;
+  if (!res || !res->success) {
+    return (!res || res->message.empty()) ? "アーム設定の切り替えに失敗しました" : res->message;
   }
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -178,8 +194,8 @@ std::string ArmWorker::CallTriggerService(
     return std::string("アームサービス ") + name + " がタイムアウトしました";
   }
   const auto res = future.get();
-  if (!res->success) {
-    return res->message.empty() ? "アーム操作に失敗しました" : res->message;
+  if (!res || !res->success) {
+    return (!res || res->message.empty()) ? "アーム操作に失敗しました" : res->message;
   }
   return "";
 }

@@ -31,44 +31,56 @@ class LibSerialIo final : public SerialIo {
       throw std::invalid_argument("unsupported baud rate: " + std::to_string(baud));
     }
     port_.Open(path);
-    port_.SetBaudRate(br);
-    // Deassert DTR/RTS on open; caller manages ESP32 reset.
-    if (control_modem_lines) {
-      port_.SetDTR(false);
-      port_.SetRTS(false);
+    try {
+      port_.SetBaudRate(br);
+      // Deassert DTR/RTS on open; caller manages ESP32 reset.
+      if (control_modem_lines) {
+        port_.SetDTR(false);
+        port_.SetRTS(false);
+      }
+    } catch (...) {
+      // Ensure FD is closed cleanly on configuration failure before unwinding.
+      try {
+        port_.Close();
+      } catch (...) {
+      }
+      throw;
     }
+    rx_buf_.reserve(256);
+    rx_rest_.reserve(256);
+    tx_buf_.reserve(128);
   }
 
   std::size_t Read(uint8_t* buf, std::size_t max, int timeout_ms) override {
     if (buf == nullptr || max == 0) {
       return 0;
     }
-    LibSerial::DataBuffer dbuf;
+    rx_buf_.clear();
     if (timeout_ms > 0) {
       // Wait for first byte; timeout means no data yet.
       try {
-        port_.Read(dbuf, 1, static_cast<std::size_t>(timeout_ms));
+        port_.Read(rx_buf_, 1, static_cast<std::size_t>(timeout_ms));
       } catch (const LibSerial::ReadTimeout&) {
         return 0;
       }
     }
     // Drain remaining buffered bytes without blocking.
     const int available = port_.GetNumberOfBytesAvailable();
-    const std::size_t room = max - dbuf.size();
+    const std::size_t room = max - rx_buf_.size();
     const std::size_t want =
         std::min(room, static_cast<std::size_t>(std::max(available, 0)));
     if (want > 0) {
       // LibSerial::Read clears the passed DataBuffer, so read into a separate buffer.
-      LibSerial::DataBuffer rest;
+      rx_rest_.clear();
       try {
         // Use 1 ms timeout instead of 0 (which blocks until all requested bytes arrive).
-        port_.Read(rest, want, 1);
+        port_.Read(rx_rest_, want, 1);
       } catch (const LibSerial::ReadTimeout&) {
       }
-      dbuf.insert(dbuf.end(), rest.begin(), rest.end());
+      rx_buf_.insert(rx_buf_.end(), rx_rest_.begin(), rx_rest_.end());
     }
-    const std::size_t n = std::min(max, dbuf.size());
-    std::copy_n(dbuf.begin(), n, buf);
+    const std::size_t n = std::min(max, rx_buf_.size());
+    std::copy_n(rx_buf_.begin(), n, buf);
     return n;
   }
 
@@ -76,7 +88,8 @@ class LibSerialIo final : public SerialIo {
     if (data == nullptr || len == 0) {
       return;
     }
-    port_.Write(LibSerial::DataBuffer(data, data + len));
+    tx_buf_.assign(data, data + len);
+    port_.Write(tx_buf_);
   }
 
   void Flush() override { port_.DrainWriteBuffer(); }
@@ -89,6 +102,9 @@ class LibSerialIo final : public SerialIo {
 
  private:
   LibSerial::SerialPort port_;
+  LibSerial::DataBuffer rx_buf_;
+  LibSerial::DataBuffer rx_rest_;
+  LibSerial::DataBuffer tx_buf_;
 };
 
 }  // namespace

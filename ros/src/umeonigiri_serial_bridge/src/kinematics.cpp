@@ -14,9 +14,13 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegToRad = kPi / 180.0;
 constexpr double kRadToTenthsDeg = 1800.0 / kPi;
 
-/// Round half-to-even to match Python round().
-inline int RoundHalfToEven(double v) noexcept {
-  return static_cast<int>(std::nearbyint(v));
+/// Clamp before rounding to avoid float-to-int overflow UB on extreme values; round half-to-even.
+inline int RoundClamped(double v, int lo, int hi) noexcept {
+  if (!std::isfinite(v)) {
+    return 0;
+  }
+  const double clamped = std::clamp(v, static_cast<double>(lo), static_cast<double>(hi));
+  return std::clamp(static_cast<int>(std::nearbyint(clamped)), lo, hi);
 }
 
 struct WheelGeom {
@@ -28,6 +32,9 @@ struct WheelGeom {
 }  // namespace
 
 ActuatorCommand TwistToActuators(double vx, double wz, const TwistKinematics& kin) {
+  if (!std::isfinite(kin.wheelbase_m) || kin.wheelbase_m <= 0.0) {
+    throw std::invalid_argument("wheelbase_m must be positive");
+  }
   if (!std::isfinite(kin.max_linear_vel_mps) || kin.max_linear_vel_mps <= 0.0) {
     throw std::invalid_argument("max_linear_vel must be positive");
   }
@@ -38,26 +45,26 @@ ActuatorCommand TwistToActuators(double vx, double wz, const TwistKinematics& ki
     return ActuatorCommand{};
   }
 
-  const int max_steer_tenths = RoundHalfToEven(kin.max_steering_deg * 10.0);
+  const int max_steer_tenths =
+      RoundClamped(kin.max_steering_deg * 10.0, 0, meister::proto::kMaxSteering);
   const double inv_max_vel_permille = 1000.0 / kin.max_linear_vel_mps;
 
-  int vel_permille = RoundHalfToEven(vx * inv_max_vel_permille);
-  vel_permille = std::clamp<int>(vel_permille, meister::proto::kMinVelocity,
-                                 meister::proto::kMaxVelocity);
+  int vel_permille = RoundClamped(
+      vx * inv_max_vel_permille, meister::proto::kMinVelocity, meister::proto::kMaxVelocity);
   if (kin.drive_invert) {
     vel_permille = -vel_permille;
   }
 
   int steer_tenths = 0;
   if (std::fabs(vx) >= kEpsilonVx) {
-    steer_tenths = RoundHalfToEven(
-        std::atan((kin.wheelbase_m * wz) / vx) * kRadToTenthsDeg);
+    steer_tenths = RoundClamped(
+        std::atan((kin.wheelbase_m * wz) / vx) * kRadToTenthsDeg,
+        -max_steer_tenths, max_steer_tenths);
   } else if (wz > 0.0) {
     steer_tenths = max_steer_tenths;
   } else if (wz < 0.0) {
     steer_tenths = -max_steer_tenths;
   }
-  steer_tenths = std::clamp(steer_tenths, -max_steer_tenths, max_steer_tenths);
   if (kin.steer_invert) {
     steer_tenths = -steer_tenths;
   }
@@ -69,6 +76,12 @@ ActuatorCommand TwistToActuators(double vx, double wz, const TwistKinematics& ki
 }
 
 SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinematics& kin) {
+  if (!std::isfinite(kin.wheelbase_m) || kin.wheelbase_m <= 0.0) {
+    throw std::invalid_argument("wheelbase_m must be positive");
+  }
+  if (!std::isfinite(kin.track_width_m) || kin.track_width_m < 0.0) {
+    throw std::invalid_argument("track_width_m must be non-negative");
+  }
   if (!std::isfinite(kin.max_linear_vel_mps) || kin.max_linear_vel_mps <= 0.0) {
     throw std::invalid_argument("max_linear_vel must be positive");
   }
@@ -80,7 +93,8 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
   }
 
   SixWheelCommand out{};
-  const int max_steer_tenths = RoundHalfToEven(kin.max_steering_deg * 10.0);
+  const int max_steer_tenths =
+      RoundClamped(kin.max_steering_deg * 10.0, 0, meister::proto::kMaxSteering);
   const double inv_max_vel_permille = 1000.0 / kin.max_linear_vel_mps;
   const double half_l = 0.5 * std::max(kin.wheelbase_m, 1e-3);
   const double half_w = 0.5 * std::max(kin.track_width_m, 0.0);
@@ -118,8 +132,8 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
           const double clamped_rad = std::clamp(ideal_rad, -max_rad, max_rad);
           // Project ideal tangent velocity onto clamped wheel heading to minimize scrubbing.
           v_i *= std::cos(ideal_rad - clamped_rad);
-          int tenths = RoundHalfToEven(clamped_rad * kRadToTenthsDeg);
-          tenths = std::clamp(tenths, -max_steer_tenths, max_steer_tenths);
+          int tenths = RoundClamped(
+              clamped_rad * kRadToTenthsDeg, -max_steer_tenths, max_steer_tenths);
           if (kin.steer_invert) {
             tenths = -tenths;
           }
@@ -137,9 +151,9 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
                                : 1.0;
       const double scale_permille = scale * inv_max_vel_permille;
       for (std::size_t i = 0; i < 6 && i < kDriveChannels; ++i) {
-        int permille = RoundHalfToEven(wheel_v[i] * scale_permille);
-        permille = std::clamp<int>(permille, meister::proto::kMinVelocity,
-                                   meister::proto::kMaxVelocity);
+        int permille = RoundClamped(
+            wheel_v[i] * scale_permille, meister::proto::kMinVelocity,
+            meister::proto::kMaxVelocity);
         if (kin.drive_invert) {
           permille = -permille;
         }
@@ -151,8 +165,8 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
 
   // Straight motion
   if (std::fabs(wz) < 1e-6) {
-    int vel = RoundHalfToEven(vx * inv_max_vel_permille);
-    vel = std::clamp<int>(vel, meister::proto::kMinVelocity, meister::proto::kMaxVelocity);
+    int vel = RoundClamped(
+        vx * inv_max_vel_permille, meister::proto::kMinVelocity, meister::proto::kMaxVelocity);
     if (kin.drive_invert) {
       vel = -vel;
     }
@@ -181,8 +195,8 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
     // Front (dx > 0) and rear (dx < 0) naturally steer counter-phase with Ackermann geometry
     if (wheels[i].steerable && i < kSteerChannels) {
       const double delta_rad = std::atan(dx / dy);
-      int tenths = RoundHalfToEven(delta_rad * kRadToTenthsDeg);
-      tenths = std::clamp(tenths, -max_steer_tenths, max_steer_tenths);
+      int tenths = RoundClamped(
+          delta_rad * kRadToTenthsDeg, -max_steer_tenths, max_steer_tenths);
       if (kin.steer_invert) {
         tenths = -tenths;
       }
@@ -202,8 +216,8 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
   const double scale_permille = scale * inv_max_vel_permille;
 
   for (std::size_t i = 0; i < 6 && i < kDriveChannels; ++i) {
-    int permille = RoundHalfToEven(wheel_v[i] * scale_permille);
-    permille = std::clamp<int>(permille, meister::proto::kMinVelocity, meister::proto::kMaxVelocity);
+    int permille = RoundClamped(
+        wheel_v[i] * scale_permille, meister::proto::kMinVelocity, meister::proto::kMaxVelocity);
     if (kin.drive_invert) {
       permille = -permille;
     }

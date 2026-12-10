@@ -166,7 +166,9 @@ export function createCommandPanel({
       waypoints: getWaypoints?.() || [],
       lastCommand: lastExecuted,
     });
-    const intentLabel = INTENT_LABELS[parsed.intent] || parsed.intent;
+    const intentLabel = Object.hasOwn(INTENT_LABELS, parsed.intent)
+      ? INTENT_LABELS[parsed.intent]
+      : parsed.intent;
     const confPct = Math.round((parsed.confidence || 0) * 100);
     previewIntentEl.textContent = parsed.intent === 'unknown'
       ? (parsed.needs_confirmation ? '要確認' : '不明')
@@ -175,7 +177,9 @@ export function createCommandPanel({
       parsed.intent === 'stop' ? 'bad'
         : parsed.intent === 'unknown' ? 'warn'
           : 'ok';
-    previewTierEl.textContent = TIER_LABELS[parsed.nlu_tier] || parsed.nlu_tier || 'Rule';
+    previewTierEl.textContent = Object.hasOwn(TIER_LABELS, parsed.nlu_tier)
+      ? TIER_LABELS[parsed.nlu_tier]
+      : (parsed.nlu_tier || 'Rule');
     previewSummaryEl.textContent = parsed.needs_confirmation
       ? '候補からタップして実行（次回から自動記憶）'
       : summarizeParsed(parsed);
@@ -193,7 +197,7 @@ export function createCommandPanel({
       time: `${hh}:${mm}:${ss}`,
       text,
       summary: summarizeParsed(parsed),
-      tier: TIER_LABELS[parsed.nlu_tier] || parsed.nlu_tier || 'Rule',
+      tier: Object.hasOwn(TIER_LABELS, parsed.nlu_tier) ? TIER_LABELS[parsed.nlu_tier] : (parsed.nlu_tier || 'Rule'),
       statusText,
       tone,
     });
@@ -203,7 +207,7 @@ export function createCommandPanel({
 
   function renderHistory() {
     if (!historyEl) return;
-    historyEl.innerHTML = '';
+    historyEl.replaceChildren();
     if (history.length === 0) {
       const li = document.createElement('li');
       li.className = 'cmd-history-empty';
@@ -215,7 +219,6 @@ export function createCommandPanel({
       const li = document.createElement('li');
       li.className = 'cmd-history-item';
       li.dataset.tone = item.tone;
-      li.innerHTML = '';
       const meta = document.createElement('div');
       meta.className = 'cmd-history-meta';
       const t = document.createElement('time');
@@ -296,7 +299,7 @@ export function createCommandPanel({
   function applyStatus(st) {
     if (!st || typeof st !== 'object') return;
     const state = st.state || 'idle';
-    const meta = STATE_META[state] || STATE_META.idle;
+    const meta = Object.hasOwn(STATE_META, state) ? STATE_META[state] : STATE_META.idle;
     running = state === 'running';
 
     if (badgeEl) {
@@ -406,6 +409,10 @@ export function createCommandPanel({
 
       recognition.onerror = (event) => {
         voiceStarting = false;
+        listening = false;
+        voiceBtn?.classList.remove('is-listening');
+        voiceBtn?.setAttribute('aria-pressed', 'false');
+        if (voiceBtn) voiceBtn.textContent = '音声入力';
         const msg = event.error === 'not-allowed'
           ? 'マイク権限が拒否されました'
           : event.error === 'no-speech'

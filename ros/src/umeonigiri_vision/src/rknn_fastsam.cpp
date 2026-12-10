@@ -151,24 +151,27 @@ bool RknnFastSam::QueryShapes()
 bool RknnFastSam::SegmentBestMask(
   const cv::Mat & image_bgr, const cv::Rect & roi, cv::Mat & mask_out, float conf_thres)
 {
-  if (!ok_ || image_bgr.empty() || image_bgr.type() != CV_8UC3) {
+  if (!ok_ || image_bgr.empty() || image_bgr.type() != CV_8UC3 ||
+      input_size_ <= 0 || proto_idx_ < 0 || proto_idx_ >= n_output_ ||
+      proto_c_ <= 0 || proto_h_ <= 0 || proto_w_ <= 0) {
     return false;
   }
 
   const double scale = std::min(
     static_cast<double>(input_size_) / static_cast<double>(image_bgr.cols),
     static_cast<double>(input_size_) / static_cast<double>(image_bgr.rows));
-  const int new_w = std::max(1, static_cast<int>(std::nearbyint(image_bgr.cols * scale)));
-  const int new_h = std::max(1, static_cast<int>(std::nearbyint(image_bgr.rows * scale)));
+  const int new_w = std::clamp(
+    static_cast<int>(std::nearbyint(image_bgr.cols * scale)), 1, input_size_);
+  const int new_h = std::clamp(
+    static_cast<int>(std::nearbyint(image_bgr.rows * scale)), 1, input_size_);
   const int pad_x = (input_size_ - new_w) / 2;
   const int pad_y = (input_size_ - new_h) / 2;
 
   cv::Mat rgb_canvas(
     input_size_, input_size_, CV_8UC3, reinterpret_cast<uint8_t *>(input_buffer_.data()));
   rgb_canvas.setTo(cv::Scalar::all(kPadValue));
-  cv::Mat resized;
-  cv::resize(image_bgr, resized, cv::Size(new_w, new_h), 0, 0, cv::INTER_LINEAR);
-  cv::cvtColor(resized, rgb_canvas(cv::Rect(pad_x, pad_y, new_w, new_h)), cv::COLOR_BGR2RGB);
+  cv::resize(image_bgr, resized_buf_, cv::Size(new_w, new_h), 0, 0, cv::INTER_LINEAR);
+  cv::cvtColor(resized_buf_, rgb_canvas(cv::Rect(pad_x, pad_y, new_w, new_h)), cv::COLOR_BGR2RGB);
 
   auto * ctx = static_cast<rknn_context *>(ctx_);
   rknn_input input{};
@@ -178,7 +181,8 @@ bool RknnFastSam::SegmentBestMask(
   input.fmt = RKNN_TENSOR_NHWC;
   input.buf = input_buffer_.data();
 
-  std::vector<rknn_output> outputs(static_cast<size_t>(n_output_));
+  thread_local std::vector<rknn_output> outputs;
+  outputs.assign(static_cast<size_t>(n_output_), rknn_output{});
   for (int i = 0; i < n_output_; ++i) {
     outputs[static_cast<size_t>(i)].index = static_cast<uint32_t>(i);
     outputs[static_cast<size_t>(i)].want_float = 0;
@@ -192,12 +196,14 @@ bool RknnFastSam::SegmentBestMask(
   }
 
   // Synthesize foreground mask weighted by prototype activations at ROI center.
-  const auto * proto = static_cast<const int8_t *>(outputs[static_cast<size_t>(proto_idx_)].buf);
-  if (proto == nullptr) {
+  const size_t plane = static_cast<size_t>(proto_h_) * static_cast<size_t>(proto_w_);
+  const size_t required_proto_bytes = static_cast<size_t>(proto_c_) * plane;
+  const auto & proto_out = outputs[static_cast<size_t>(proto_idx_)];
+  const auto * proto = static_cast<const int8_t *>(proto_out.buf);
+  if (proto == nullptr || proto_out.size < required_proto_bytes) {
     rknn_outputs_release(*ctx, static_cast<uint32_t>(n_output_), outputs.data());
     return false;
   }
-  const size_t plane = static_cast<size_t>(proto_h_) * static_cast<size_t>(proto_w_);
 
   const cv::Rect target = roi.empty()
     ? cv::Rect(image_bgr.cols / 4, image_bgr.rows / 4, image_bgr.cols / 2, image_bgr.rows / 2)
@@ -230,7 +236,7 @@ bool RknnFastSam::SegmentBestMask(
   const int cy0 = std::max(ry0, pcy - core_ry);
   const int cy1 = std::min(ry1, pcy + core_ry);
 
-  std::vector<float> weights(static_cast<size_t>(proto_c_), 0.0F);
+  weights_buf_.assign(static_cast<size_t>(proto_c_), 0.0F);
   const int core_cnt = (cx1 - cx0 + 1) * (cy1 - cy0 + 1);
   const bool has_border = (rx1 - rx0 >= 3 && ry1 - ry0 >= 3);
   for (int c = 0; c < proto_c_; ++c) {
@@ -262,7 +268,7 @@ bool RknnFastSam::SegmentBestMask(
       }
       bg_mean = bg_sum / static_cast<float>(std::max(1, bg_cnt));
     }
-    weights[static_cast<size_t>(c)] = fg_mean - 0.5F * bg_mean;
+    weights_buf_[static_cast<size_t>(c)] = fg_mean - 0.5F * bg_mean;
   }
 
   // Fold proto_scale_ and proto_zp_ outside the pixel loop and avoid 25,600 expf() calls.
@@ -270,17 +276,18 @@ bool RknnFastSam::SegmentBestMask(
     ? std::clamp(conf_thres, 0.01F, 0.99F) : 0.55F;
   const float logit_thresh = std::log(prob_thres / (1.0F - prob_thres));
   float zp_bias = 0.0F;
-  std::vector<float> scaled_w(static_cast<size_t>(proto_c_), 0.0F);
+  scaled_w_buf_.resize(static_cast<size_t>(proto_c_));
   for (int c = 0; c < proto_c_; ++c) {
-    scaled_w[static_cast<size_t>(c)] = weights[static_cast<size_t>(c)] * proto_scale_;
-    zp_bias -= scaled_w[static_cast<size_t>(c)] * static_cast<float>(proto_zp_);
+    scaled_w_buf_[static_cast<size_t>(c)] = weights_buf_[static_cast<size_t>(c)] * proto_scale_;
+    zp_bias -= scaled_w_buf_[static_cast<size_t>(c)] * static_cast<float>(proto_zp_);
   }
 
-  cv::Mat proto_logits(proto_h_, proto_w_, CV_32FC1, cv::Scalar(zp_bias));
+  proto_logits_buf_.create(proto_h_, proto_w_, CV_32FC1);
+  proto_logits_buf_.setTo(cv::Scalar(zp_bias));
   for (int c = 0; c < proto_c_; ++c) {
-    const float w_c = scaled_w[static_cast<size_t>(c)];
+    const float w_c = scaled_w_buf_[static_cast<size_t>(c)];
     const int8_t * p_plane = proto + static_cast<size_t>(c) * plane;
-    float * dst = proto_logits.ptr<float>(0);
+    float * dst = proto_logits_buf_.ptr<float>(0);
     for (size_t idx = 0; idx < plane; ++idx) {
       dst[idx] += w_c * static_cast<float>(p_plane[idx]);
     }
@@ -294,7 +301,7 @@ bool RknnFastSam::SegmentBestMask(
   const int roi_py0 = std::clamp(ry0 - 1, 0, proto_h_ - 1);
   const int roi_px1 = std::clamp(rx1 + 1, roi_px0, proto_w_ - 1);
   const int roi_py1 = std::clamp(ry1 + 1, roi_py0, proto_h_ - 1);
-  const cv::Mat proto_sub = proto_logits(
+  const cv::Mat proto_sub = proto_logits_buf_(
     cv::Rect(roi_px0, roi_py0, roi_px1 - roi_px0 + 1, roi_py1 - roi_py0 + 1));
 
   // Map cropped prototype rect back to source image pixels so ROI aligns accurately.
@@ -311,14 +318,13 @@ bool RknnFastSam::SegmentBestMask(
     static_cast<int>(std::ceil(((roi_py1 + 1) * inv_to_proto_y - pad_y) / scale)),
     sy0 + 1, image_bgr.rows);
 
-  cv::Mat sub_logits;
-  cv::resize(proto_sub, sub_logits, cv::Size(sx1 - sx0, sy1 - sy0), 0, 0, cv::INTER_LINEAR);
-  cv::Mat sub_mask;
-  cv::compare(sub_logits, logit_thresh, sub_mask, cv::CMP_GE);
+  cv::resize(proto_sub, sub_logits_buf_, cv::Size(sx1 - sx0, sy1 - sy0), 0, 0, cv::INTER_LINEAR);
+  cv::compare(sub_logits_buf_, logit_thresh, sub_mask_buf_, cv::CMP_GE);
 
-  mask_out = cv::Mat::zeros(image_bgr.size(), CV_8UC1);
-  sub_mask.copyTo(mask_out(cv::Rect(sx0, sy0, sx1 - sx0, sy1 - sy0)));
-  return cv::countNonZero(sub_mask) > 0;
+  mask_out.create(image_bgr.size(), CV_8UC1);
+  mask_out.setTo(0);
+  sub_mask_buf_.copyTo(mask_out(cv::Rect(sx0, sy0, sx1 - sx0, sy1 - sy0)));
+  return cv::countNonZero(sub_mask_buf_) > 0;
 }
 
 }  // namespace umeonigiri_vision

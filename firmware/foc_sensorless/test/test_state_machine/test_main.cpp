@@ -619,6 +619,167 @@ void test_active_flux_ortega_stable_at_high_gain_and_large_dt() {
   }
 }
 
+void test_ovp_regen_foldback_non_finite_fails_safe() {
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, sl_ctrl::computeOvpRegenScale(NAN));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, sl_ctrl::computeOvpRegenScale(INFINITY));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, sl_ctrl::computeOvpRegenScale(-INFINITY));
+}
+
+void test_peak_phase_current_normal_and_non_finite_fails_safe() {
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 2.5f, sl_ctrl::computePeakPhaseCurrent(1.0f, 1.5f));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 3.0f, sl_ctrl::computePeakPhaseCurrent(-3.0f, 1.0f));
+  TEST_ASSERT_FALSE(std::isfinite(sl_ctrl::computePeakPhaseCurrent(NAN, 0.5f)));
+  TEST_ASSERT_FALSE(std::isfinite(sl_ctrl::computePeakPhaseCurrent(0.5f, INFINITY)));
+  TEST_ASSERT_FALSE(std::isfinite(sl_ctrl::computePeakPhaseCurrent(3.0e38f, 3.0e38f)));
+}
+
+void test_sl_leaky_debounce_rollover_backwards_and_extremes() {
+  sl_ctrl::LeakyDebounce db;
+  // Brief ripple dip must not wipe out accumulated overcurrent time.
+  TEST_ASSERT_FALSE(db.update(1000u, true, 50u));
+  TEST_ASSERT_FALSE(db.update(1030u, true, 50u));
+  TEST_ASSERT_FALSE(db.update(1040u, false, 50u));  // decays 30 -> 20 ms
+  TEST_ASSERT_TRUE(db.update(1070u, true, 50u));    // 20 + 30 = 50 ms -> trips
+
+  // uint32_t rollover across 0xFFFFFFFF -> 0x00000000.
+  db.reset();
+  TEST_ASSERT_FALSE(db.update(0xFFFFFFF0u, true, 30u));
+  TEST_ASSERT_FALSE(db.update(0x00000000u, true, 30u));  // +16 ms
+  TEST_ASSERT_TRUE(db.update(0x00000010u, true, 30u));   // +16 ms -> 32 >= 30 ms
+
+  // Backwards timestamp jump must contribute 0 ms instead of tripping.
+  db.reset();
+  TEST_ASSERT_FALSE(db.update(500u, true, 30u));
+  TEST_ASSERT_FALSE(db.update(450u, true, 30u));
+  TEST_ASSERT_EQUAL_UINT32(0u, db.accum_ms);
+
+  // Zero trip_ms trips immediately when active.
+  db.reset();
+  TEST_ASSERT_TRUE(db.update(10u, true, 0u));
+
+  // Huge trip_ms must not overflow uint32_t accumulator.
+  db.reset();
+  TEST_ASSERT_FALSE(db.update(0u, true, 0xFFFFFFFFu));
+  TEST_ASSERT_FALSE(db.update(50u, true, 0xFFFFFFFFu));
+  TEST_ASSERT_EQUAL_UINT32(50u, db.accum_ms);
+}
+
+void test_active_power_damper_and_alpha_beta_resist_non_finite_and_overflow() {
+  sl_ctrl::ActivePowerDamper bad_damper(NAN, -5.0f, INFINITY);
+  TEST_ASSERT_TRUE(std::isfinite(bad_damper.update(3.0f, 0.0f, 1.0f, 0.0f, 0.1f, 0.005f)));
+
+  sl_ctrl::ActivePowerDamper damper(0.35f, 3.0f, 8.0f);
+  TEST_ASSERT_TRUE(std::isfinite(damper.update(3.0f, 0.0f, 1.0f, 0.0f, 0.1f, 0.005f)));
+  // Huge overflow input must not poison internal LPF state.
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, damper.update(1e30f, 0.0f, 1e30f, 0.0f, 0.1f, 0.005f));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, damper.update(NAN, 0.0f, 1.0f, 0.0f, 0.1f, 0.005f));
+  TEST_ASSERT_TRUE(std::isfinite(damper.update(3.0f, 0.0f, 1.0f, 0.0f, 0.1f, 0.005f)));
+  TEST_ASSERT_TRUE(std::isfinite(damper.activePowerW()));
+
+  sl_ctrl::AlphaBetaFilter bad_filt(NAN, 5.0f);
+  bad_filt.update(1.0f, 0.01f);
+  bad_filt.update(NAN, 0.01f);
+  bad_filt.update(1e38f, 1e-6f);
+  TEST_ASSERT_TRUE(std::isfinite(bad_filt.positionRad()));
+  TEST_ASSERT_TRUE(std::isfinite(bad_filt.velocityRadS()));
+}
+
+void test_adaptive_if_current_handles_nan_and_negative_idle() {
+  const float psi = sl_ctrl::ActiveFluxOrtegaCore::fluxLinkageFromKv(90.0f, 20);
+  // NaN wheel or cmd measurement with active outer loop must fail safe to max current rather than NaN.
+  const float nan_wheel = sl_ctrl::computeAdaptiveIfCurrent(
+      20.0f, NAN, true, true, 0.5f, psi, 20, sl_cfg::kOpenLoopCurrentIdleA, 1.8f);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.8f, nan_wheel);
+
+  const float nan_cmd = sl_ctrl::computeAdaptiveIfCurrent(
+      NAN, 1.0f, true, true, 0.0f, psi, 20, sl_cfg::kOpenLoopCurrentIdleA, 1.8f);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.8f, nan_cmd);
+
+  // Negative idle_a clamps cleanly to >= 0 when wheel tracks command with zero load power.
+  const float neg_idle = sl_ctrl::computeAdaptiveIfCurrent(
+      20.0f, 1.0f, true, true, 0.0f, psi, 20, -0.5f, 1.8f);
+  TEST_ASSERT_TRUE(std::isfinite(neg_idle));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, neg_idle);
+}
+
+void test_observer_sanitizes_bad_params_and_resists_huge_currents() {
+  sl_ctrl::ObserverParams bad;
+  bad.pole_pairs = 0;
+  bad.r_ph_ohms = -1.0f;
+  bad.r_extra_ohms = NAN;
+  bad.ld_h = NAN;
+  bad.lq_h = -0.1f;
+  bad.flux_linkage_wb = 0.0f;
+  bad.ortega_gain_rad_s = -100.0f;
+  bad.pll_bw_rad_s = -10.0f;
+  bad.pll_damping = 0.0f;
+  sl_ctrl::ActiveFluxOrtegaCore obs(bad);
+  obs.step(1.0f, 0.5f, 1.0f, 0.5f, 0.0002f, 100.0f, true);
+  obs.step(1.0f, 0.5f, 1e25f, -1e25f, 0.0002f, 100.0f, true);
+  TEST_ASSERT_TRUE(std::isfinite(obs.electricalAngleRad()));
+  TEST_ASSERT_TRUE(std::isfinite(obs.omegaElecRadS()));
+  TEST_ASSERT_TRUE(std::isfinite(obs.omegaMechRadS()));
+  TEST_ASSERT_TRUE(std::isfinite(obs.fluxNormWb()));
+}
+
+void test_state_machine_nan_wheel_and_v_dq_and_backwards_dt() {
+  // NaN v_dq_mag_v must fall back conservatively to kVoltageLimitMaxV rather than skipping bus cap.
+  const float lim_nan_v = sl_ctrl::computeEffectiveCurrentLimit(
+      2.5f, NAN, 12.0f, sl_cfg::kMaxBusCurrentSixWheelA);
+  TEST_ASSERT_TRUE(std::isfinite(lim_nan_v));
+  TEST_ASSERT_TRUE(lim_nan_v < 1.0f);
+
+  // NaN wheel speed during closed-loop run must trigger soft fallback instead of being ignored.
+  DriveStateMachine sm;
+  StateInput in;
+  in.use_observer = true;
+  in.outer_loop_enabled = true;
+  in.as5600_ok = true;
+  in.cmd_motor_rad_s = 30.0f;
+  in.observer_rad_s = 28.0f;
+  in.wheel_meas_rad_s = 1.4f;
+  in.phase_err_rad = 1.20f;
+  StateOutput out = driveToClosedLoop(sm, in);
+  TEST_ASSERT_EQUAL(DriveState::CLOSEDLOOP_OBSERVER, out.state);
+  in.now_ms += sl_cfg::kHandoffGraceMs + 20;
+  sm.step(in);
+
+  in.wheel_meas_rad_s = NAN;
+  in.now_ms += 20;
+  sm.step(in);
+  in.now_ms += sl_cfg::kFallbackHoldMs;
+  out = sm.step(in);
+  TEST_ASSERT_EQUAL(DriveState::OPENLOOP_RAMP, out.state);
+  TEST_ASSERT_TRUE(out.soft_fallback_triggered);
+
+  // NaN wheel speed in open-loop guided mode must trigger stall resync after kStallDetectMs.
+  DriveStateMachine sm_stall;
+  StateInput in_stall;
+  in_stall.use_observer = false;
+  in_stall.outer_loop_enabled = true;
+  in_stall.as5600_ok = true;
+  in_stall.cmd_motor_rad_s = 20.0f;
+  in_stall.wheel_meas_rad_s = NAN;
+  in_stall.now_ms = 0;
+  sm_stall.step(in_stall);
+  in_stall.now_ms += 20;
+  sm_stall.step(in_stall);
+  in_stall.now_ms += sl_cfg::kStallDetectMs;
+  out = sm_stall.step(in_stall);
+  TEST_ASSERT_TRUE(out.resync_triggered);
+
+  // Backwards now_ms jump must use 1 ms step instead of huge 200 ms ramp jump.
+  DriveStateMachine sm_back;
+  StateInput in_back;
+  in_back.use_observer = false;
+  in_back.cmd_motor_rad_s = 30.0f;
+  in_back.now_ms = 1000u;
+  const StateOutput before_back = sm_back.step(in_back);
+  in_back.now_ms = 900u;
+  const StateOutput after_back = sm_back.step(in_back);
+  TEST_ASSERT_TRUE((after_back.motor_target_rad_s - before_back.motor_target_rad_s) < 0.2f);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_plan_a_startup_handoff_to_closed_loop);
@@ -645,5 +806,12 @@ int main() {
   RUN_TEST(test_resync_count_resets_after_clean_run);
   RUN_TEST(test_active_power_damper_reverse_sign_convention);
   RUN_TEST(test_active_flux_ortega_stable_at_high_gain_and_large_dt);
+  RUN_TEST(test_ovp_regen_foldback_non_finite_fails_safe);
+  RUN_TEST(test_peak_phase_current_normal_and_non_finite_fails_safe);
+  RUN_TEST(test_sl_leaky_debounce_rollover_backwards_and_extremes);
+  RUN_TEST(test_active_power_damper_and_alpha_beta_resist_non_finite_and_overflow);
+  RUN_TEST(test_adaptive_if_current_handles_nan_and_negative_idle);
+  RUN_TEST(test_observer_sanitizes_bad_params_and_resists_huge_currents);
+  RUN_TEST(test_state_machine_nan_wheel_and_v_dq_and_backwards_dt);
   return UNITY_END();
 }

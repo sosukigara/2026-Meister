@@ -17,8 +17,13 @@ export class RuriHybridNlu {
   }
 
   async init(modelId = CONFIG.ruriModelId) {
+    const myLoadSeq = ++this.loadSeq;
     const cfgUrl = new URL(`./assets/models/${modelId}/config.json`, window.location.href).href;
     const resp = await fetch(cfgUrl, { method: 'HEAD' }).catch(() => null);
+    // Abort before creating a Worker if dispose() or a newer init() ran while fetching.
+    if (myLoadSeq !== this.loadSeq) {
+      return false;
+    }
     if (!resp || !resp.ok) {
       this.isReady = false;
       this.device = 'none';
@@ -42,7 +47,6 @@ export class RuriHybridNlu {
       };
     }
 
-    const myLoadSeq = ++this.loadSeq;
     return new Promise((resolve) => {
       if (this._loadResolve) {
         this._loadResolve(false);
@@ -143,6 +147,7 @@ export class RuriHybridNlu {
   }
 
   dispose() {
+    this.loadSeq += 1;
     if (this.worker) {
       this.worker.terminate();
       this.worker = null;

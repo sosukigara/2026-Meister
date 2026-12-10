@@ -18,6 +18,7 @@ else
   _SELF="$(readlink -f "$0")"
   WORKSPACE_ROOT="${_SELF%/*}"
 fi
+WORKSPACE_ROOT="${WORKSPACE_ROOT:-/}"
 WS="$WORKSPACE_ROOT/ros"
 SRC_ROOT="$WS/src"
 
@@ -104,7 +105,7 @@ _source_cached_env() {
       before="$(mktemp)"
       trap "rm -f \"\$before\"" EXIT
       env -0 > "$before"
-      for f in "$@"; do [[ -f "$f" ]] && source "$f"; done
+      for f in "$@"; do if [[ -f "$f" ]]; then source "$f"; fi; done
       declare -A old=()
       while IFS= read -r -d "" kv; do old["${kv%%=*}"]="${kv#*=}"; done < "$before"
       while IFS= read -r -d "" kv; do
@@ -126,7 +127,7 @@ _source_cached_env() {
   else
     for f in "$@"; do
       # shellcheck disable=SC1090,SC1091
-      [[ -f "$f" ]] && source "$f"
+      if [[ -f "$f" ]]; then source "$f"; fi
     done
   fi
   _ensure_local_bin
@@ -260,7 +261,7 @@ else
   fi
 fi
 
-WORKERS=$(nproc)
+WORKERS="${WORKERS:-$(nproc 2>/dev/null || echo 4)}"
 
 COLCON_EXTRA=()
 _has_cmake_args=0

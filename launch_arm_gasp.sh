@@ -3,7 +3,8 @@
 # Usage: ./launch_arm_gasp.sh [--world grasp] [--detector vision|yolo|yolo_strict|auto] [--no-gz-gui] [--no-rviz] [--bag|--no-bag] [--bag-dir <dir>] [-- <extra ros2 args>]
 set -eo pipefail
 
-SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+_SELF="$(readlink -f "$0")"
+SCRIPT_DIR="${_SELF%/*}"
 WORLD=grasp
 DETECTOR=vision
 GZ_GUI=true
@@ -132,17 +133,26 @@ if [ "$RECORD_BAG" = "true" ]; then
     mkdir -p "$(dirname "$BAG_DIR")"
 fi
 
+_pid_alive() {
+    local pid="${1:-}" stat
+    [ -n "$pid" ] || return 1
+    stat=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ' || true)
+    [ -n "$stat" ] && [[ "$stat" != Z* ]]
+}
+
 stop_pid() {
     local pid="${1:-}"
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    if _pid_alive "$pid"; then
         kill -TERM "$pid" 2>/dev/null || true
         for _ in $(seq 1 50); do
-            kill -0 "$pid" 2>/dev/null || break
+            _pid_alive "$pid" || break
             sleep 0.1
         done
-        if kill -0 "$pid" 2>/dev/null; then
+        if _pid_alive "$pid"; then
             kill -KILL "$pid" 2>/dev/null || true
         fi
+    fi
+    if [ -n "$pid" ]; then
         wait "$pid" 2>/dev/null || true
     fi
 }
@@ -153,8 +163,8 @@ kill_stale_nodes() {
     local cur="$$"
     local ppid
     while [ "$cur" -gt 1 ] 2>/dev/null; do
-        ppid=$(awk -F')' '{print $NF}' "/proc/$cur/stat" 2>/dev/null | awk '{print $2}')
-        [ -z "${ppid:-}" ] || [ "$ppid" = "$cur" ] && break
+        ppid=$(awk -F')' '{print $NF}' "/proc/$cur/stat" 2>/dev/null | awk '{print $2}' || true)
+        if [ -z "${ppid:-}" ] || [ "$ppid" = "$cur" ]; then break; fi
         skip_pids="${skip_pids}${ppid} "
         cur="$ppid"
     done
@@ -192,8 +202,11 @@ extra_launch_args: ${EXTRA[*]:-}
 EOF
 }
 
+_CLEANED=0
 cleanup() {
     local rc=$?
+    (( _CLEANED )) && exit "$rc"
+    _CLEANED=1
     trap - INT TERM EXIT
     echo ""
     if [ "$RECORD_BAG" = "true" ]; then
@@ -226,7 +239,7 @@ if [ "$RECORD_BAG" = "true" ]; then
         --exclude-regex "$BAG_EXCLUDE_REGEX" &
     BAG_PID=$!
     sleep 2
-    if ! kill -0 "$BAG_PID" 2>/dev/null; then
+    if ! _pid_alive "$BAG_PID"; then
         echo "ERROR: ros2 bag record failed to start" >&2
         exit 1
     fi

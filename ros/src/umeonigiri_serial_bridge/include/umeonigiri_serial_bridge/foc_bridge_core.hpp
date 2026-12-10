@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 
 #include "umeonigiri_serial_bridge/kinematics.hpp"
 #include "umeonigiri_serial_bridge/serial_io.hpp"
@@ -128,7 +129,7 @@ class FocBridgeCore {
   std::shared_ptr<SerialIo> EnsureLink(std::size_t board_idx, std::string* error = nullptr,
                                        bool force_open = false);
   void DropLink(std::size_t board_idx);
-  bool WriteBoard(std::size_t board_idx, const std::string& text, std::string* error = nullptr,
+  bool WriteBoard(std::size_t board_idx, std::string_view text, std::string* error = nullptr,
                   bool force_open = false);
   void EmergencyStopAllLocked();
 

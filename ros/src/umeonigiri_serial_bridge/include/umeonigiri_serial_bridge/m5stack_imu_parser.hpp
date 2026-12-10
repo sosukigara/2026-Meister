@@ -10,6 +10,10 @@ namespace umeonigiri_serial_bridge {
 /// Incremental framing parser for M5Stack Tab5 BMI270 22-byte binary frames (0xA5 0x84).
 class M5ImuStreamParser {
  public:
+  static constexpr std::size_t kMaxBufferedBytes = 4096;
+
+  M5ImuStreamParser() { buf_.reserve(256); }
+
   void Feed(const uint8_t* data, std::size_t len,
             std::vector<meister_imu::protocol::Sample>* out);
 

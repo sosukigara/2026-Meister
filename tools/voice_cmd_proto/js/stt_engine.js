@@ -9,6 +9,9 @@ function fastTanh(x) {
 }
 
 function resampleToTarget(input, srcRate, dstRate, gain) {
+  if (!input || input.length === 0 || srcRate <= 0 || dstRate <= 0) {
+    return { samples: new Float32Array(0), rms: 0 };
+  }
   if (Math.abs(srcRate - dstRate) < 1) {
     const out = new Float32Array(input.length);
     let sumSq = 0;
@@ -70,6 +73,7 @@ export class OfflineSttEngine {
     this.workerBusy = false;
     this.pendingFinalAudio = null;
     this.partialTimerId = null;
+    this._flushTimerId = null;
     this.lastPartialSampleCount = 0;
     this.lastPartialElapsedMs = 0;
     this.speechSinceLastPartial = false;
@@ -365,6 +369,13 @@ export class OfflineSttEngine {
     }
   }
 
+  _clearFlushTimer() {
+    if (this._flushTimerId !== null) {
+      window.clearTimeout(this._flushTimerId);
+      this._flushTimerId = null;
+    }
+  }
+
   async startListening() {
     if (!this.isReady || !this.worker) {
       throw new Error('Whisperモデルがまだ準備完了していません。');
@@ -467,10 +478,11 @@ export class OfflineSttEngine {
       const finishOnce = () => {
         if (done) return;
         done = true;
-        window.clearTimeout(timer);
+        this._clearFlushTimer();
         finalize();
       };
-      const timer = window.setTimeout(finishOnce, 60);
+      this._clearFlushTimer();
+      this._flushTimerId = window.setTimeout(finishOnce, 60);
       this.captureNode.port.onmessage = (event) => {
         const msg = event.data;
         if (msg && msg.type === 'chunk') {
@@ -544,6 +556,7 @@ export class OfflineSttEngine {
   }
 
   _disconnectAudioNodes() {
+    this._clearFlushTimer();
     if (this.captureNode) {
       if (this.captureNode.port) {
         this.captureNode.port.postMessage({ type: 'stop' });
@@ -567,9 +580,23 @@ export class OfflineSttEngine {
   dispose() {
     this.isListening = false;
     this.sessionSeq += 1;
+    this.initSeq += 1;
     this._clearPartialTimer();
+    this._clearFlushTimer();
     this.onLevel(0);
     this._disconnectAudioNodes();
+    if (this._loadReject) {
+      const reject = this._loadReject;
+      this._loadResolve = null;
+      this._loadReject = null;
+      reject(new Error('STTエンジンが破棄されました。'));
+    } else {
+      this._loadResolve = null;
+    }
+    this.workerBusy = false;
+    this.pendingFinalAudio = null;
+    this.pendingFinalSamples = 0;
+    this.activeFinalRequestId = 0;
     if (this.mediaStream) {
       for (const track of this.mediaStream.getTracks()) {
         track.stop();

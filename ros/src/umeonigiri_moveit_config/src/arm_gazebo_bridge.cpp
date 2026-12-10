@@ -50,6 +50,30 @@ constexpr std::array<const char *, 6> kAllJoints = {
   "virtual_gripper_joint",
   "virtual_gripper_right_joint"};
 
+std::string json_escape(const std::string & s)
+{
+  std::string out;
+  out.reserve(s.size() + 8);
+  for (char c : s) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (static_cast<unsigned char>(c) >= 0x20U) {out.push_back(c);}
+        break;
+    }
+  }
+  return out;
+}
+
+double finite_or(double v, double fallback = 0.0) noexcept
+{
+  return std::isfinite(v) ? v : fallback;
+}
+
 class ArmGazeboBridgeNode : public rclcpp::Node {
 public:
   ArmGazeboBridgeNode()
@@ -125,9 +149,12 @@ public:
           "/gz/model/" + model + "/pose",
           10,
         [this, model](const geometry_msgs::msg::PoseStamped::SharedPtr msg) {
+          const auto & p = msg->pose.position;
+          if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+            return;
+          }
           std::lock_guard<std::mutex> lk(mtx_);
-          model_poses_[model] = umeonigiri_grasp::Vec3{
-            msg->pose.position.x, msg->pose.position.y, msg->pose.position.z};
+          model_poses_[model] = umeonigiri_grasp::Vec3{p.x, p.y, p.z};
           },
           sub_opts);
       model_pose_subs_.push_back(sub);
@@ -149,13 +176,21 @@ public:
         [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
           const auto & p = msg->pose.pose.position;
           const auto & q = msg->pose.pose.orientation;
+          if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+          !std::isfinite(q.x) || !std::isfinite(q.y) ||
+          !std::isfinite(q.z) || !std::isfinite(q.w))
+          {
+            return;
+          }
           const double siny = 2.0 * (q.w * q.z + q.x * q.y);
           const double cosy = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+          const double yaw = std::atan2(siny, cosy);
+          if (!std::isfinite(yaw)) {return;}
           std::lock_guard<std::mutex> lk(mtx_);
           base_x_ = p.x;
           base_y_ = p.y;
           base_z_ = p.z;
-          base_yaw_ = std::atan2(siny, cosy);
+          base_yaw_ = yaw;
           },
           sub_opts);
     }
@@ -252,16 +287,20 @@ private:
   void on_gz_joint_states(const sensor_msgs::msg::JointState & msg)
   {
     std::lock_guard<std::mutex> lk(mtx_);
+    bool any_valid = false;
     for (size_t i = 0; i < msg.name.size(); ++i) {
       auto it = gz_pos_.find(msg.name[i]);
-      if (it != gz_pos_.end() && i < msg.position.size()) {
+      if (it != gz_pos_.end() && i < msg.position.size() && std::isfinite(msg.position[i])) {
         it->second = msg.position[i];
-        if (i < msg.velocity.size()) {
+        any_valid = true;
+        if (i < msg.velocity.size() && std::isfinite(msg.velocity[i])) {
           gz_vel_[msg.name[i]] = msg.velocity[i];
         }
       }
     }
-    gz_received_ = true;
+    if (any_valid) {
+      gz_received_ = true;
+    }
   }
 
   void on_world_poses(const tf2_msgs::msg::TFMessage & msg)
@@ -269,11 +308,9 @@ private:
     std::lock_guard<std::mutex> lk(mtx_);
     for (const auto & tf : msg.transforms) {
       auto model = umeonigiri_grasp::resolve_gz_pose_model(tf.child_frame_id, graspable_models_);
-      if (model.has_value()) {
-        model_poses_[*model] = umeonigiri_grasp::Vec3{
-          tf.transform.translation.x,
-          tf.transform.translation.y,
-          tf.transform.translation.z};
+      const auto & t = tf.transform.translation;
+      if (model.has_value() && std::isfinite(t.x) && std::isfinite(t.y) && std::isfinite(t.z)) {
+        model_poses_[*model] = umeonigiri_grasp::Vec3{t.x, t.y, t.z};
       }
     }
   }
@@ -328,6 +365,8 @@ private:
     // Publish /joint_states at up to 25 Hz during arm motion, or 2 Hz keepalive when stationary.
     const int js_div = std::max(1, static_cast<int>(std::llround(rate_hz_ / 25.0)));
     if ((++js_pub_tick_ % js_div) == 0) {
+      // Protect keepalive state because publish_loop runs in a Reentrant callback group.
+      std::lock_guard<std::mutex> jlk(js_pub_mtx_);
       const auto now_wall = std::chrono::steady_clock::now();
       bool changed = !js_pub_init_;
       if (!changed) {
@@ -760,15 +799,16 @@ private:
       std::ostringstream oss;
       oss << std::fixed << std::setprecision(4)
           << "{\"attached\":" << (cap.attached ? "true" : "false")
-          << ",\"model\":\"" << cap.model << "\""
-          << ",\"reason\":\"" << cap.reason << "\""
-          << ",\"nearest_model\":\"" << cap.nearest_model << "\""
-          << ",\"error_mm\":" << std::setprecision(2) << cap.error_mm
-          << ",\"d_xy_mm\":" << cap.d_xy_mm
-          << ",\"d_z_mm\":" << cap.d_z_mm
-          << ",\"wrist_pitch_err_deg\":" << std::setprecision(3) << pitch_err_deg
+          << ",\"model\":\"" << json_escape(cap.model) << "\""
+          << ",\"reason\":\"" << json_escape(cap.reason) << "\""
+          << ",\"nearest_model\":\"" << json_escape(cap.nearest_model) << "\""
+          << ",\"error_mm\":" << std::setprecision(2) << finite_or(cap.error_mm, -1.0)
+          << ",\"d_xy_mm\":" << finite_or(cap.d_xy_mm, -1.0)
+          << ",\"d_z_mm\":" << finite_or(cap.d_z_mm, -1.0)
+          << ",\"wrist_pitch_err_deg\":" << std::setprecision(3) << finite_or(pitch_err_deg, 0.0)
           << ",\"tcp_xyz\":[" << std::setprecision(4)
-          << cap.tcp_xyz[0] << "," << cap.tcp_xyz[1] << "," << cap.tcp_xyz[2] << "]}";
+          << finite_or(cap.tcp_xyz[0]) << "," << finite_or(cap.tcp_xyz[1]) << ","
+          << finite_or(cap.tcp_xyz[2]) << "]}";
       std_msgs::msg::String res_msg;
       res_msg.data = oss.str();
       grasp_res_pub_->publish(res_msg);
@@ -801,6 +841,7 @@ private:
   rclcpp::CallbackGroup::SharedPtr cb_group_;
   std::mutex mtx_;
   std::mutex cmd_pub_mtx_;
+  std::mutex js_pub_mtx_;
   std::atomic<uint64_t> traj_gen_{0};
   std::atomic<uint64_t> grip_gen_{0};
 

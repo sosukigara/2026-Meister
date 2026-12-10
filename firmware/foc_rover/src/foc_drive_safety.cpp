@@ -92,6 +92,8 @@ bool FocDrive::checkCurrentSenseFeedback(uint32_t now) {
   const float vel_rps = speed / _2PI;
   const float vq = fabsf(motor_.voltage.q);
   const float iq = fabsf(motor_.current.q);
+  const bool non_finite_suspect =
+      !std::isfinite(speed) || !std::isfinite(vq) || !std::isfinite(iq);
   const float back_emf = vel_rps * foc_cfg::kBackEmfVPerRps;
   const float vq_resistive = vq > back_emf ? (vq - back_emf) : 0.0f;
   float expected = vq_resistive / foc_cfg::kPhaseResistanceOhms;
@@ -102,7 +104,7 @@ bool FocDrive::checkCurrentSenseFeedback(uint32_t now) {
       iq < expected * foc_cfg::kCsCheckMinRatio;
   const bool saturated_suspect = vq_resistive > foc_cfg::kCsLossResistiveVolts &&
                                  iq < foc_cfg::kCsLossCurrentAmps;
-  if (!low_speed_suspect && !saturated_suspect) {
+  if (!non_finite_suspect && !low_speed_suspect && !saturated_suspect) {
     cs_suspect_ = false;
     return true;
   }
@@ -127,7 +129,7 @@ bool FocDrive::checkCurrentSenseFeedback(uint32_t now) {
 bool FocDrive::checkDesync(uint32_t now) {
   if (!ready_) return true;
   const float id = fabsf(motor_.current.d);
-  if (id > foc_cfg::kDesyncIdAmps) {
+  if (!std::isfinite(id) || id > foc_cfg::kDesyncIdAmps) {
     if (!desync_suspect_) {
       desync_suspect_ = true;
       desync_since_ms_ = now;
@@ -174,7 +176,7 @@ bool FocDrive::checkHealth(uint32_t now) {
   last_health_ms_ = now;
 
   const float vin = board_.vinVolts();
-  if (vin < foc_cfg::kRuntimeUndervoltageVolts) {
+  if (!std::isfinite(vin) || vin < foc_cfg::kRuntimeUndervoltageVolts) {
     if (!vin_low_) {
       vin_low_ = true;
       vin_low_since_ms_ = now;
