@@ -76,7 +76,7 @@ Attitude EstimateAttitude(const RawImu& raw) {
   const float az = raw.accel[2];
   attitude.roll_deg = std::atan2(ay, az) * config::kRadToDeg;
   attitude.pitch_deg =
-      std::atan2(-ax, std::sqrt(ay * ay + az * az)) * config::kRadToDeg;
+      std::atan2(-ax, std::hypot(ay, az)) * config::kRadToDeg;
   return attitude;
 }
 

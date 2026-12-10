@@ -33,13 +33,20 @@ void YawTracker::Reset() {
   has_last_ = false;
   filtered_ready_ = false;
   tilt_initialized_ = false;
+  last_roll_ = 0.0f;
+  last_pitch_ = 0.0f;
   bias_samples_ = 0;
   for (size_t i = 0; i < 3; ++i) {
     bias_sum_[i] = 0.0;
+    filtered_accel_[i] = 0.0f;
+    filtered_gyro_[i] = 0.0f;
   }
 }
 
 void YawTracker::SetBias(const float gyro[3]) {
+  if (gyro == nullptr) {
+    return;
+  }
   for (size_t i = 0; i < 3; ++i) {
     if (!std::isfinite(gyro[i])) {
       return;
@@ -51,7 +58,7 @@ void YawTracker::SetBias(const float gyro[3]) {
 }
 
 void YawTracker::BiasSample(const float gyro[3]) {
-  if (bias_samples_ >= kMaxBiasSamples) {
+  if (gyro == nullptr || bias_samples_ >= kMaxBiasSamples) {
     return;
   }
   for (size_t i = 0; i < 3; ++i) {
@@ -80,6 +87,12 @@ void YawTracker::Update(const RawImu& raw) {
   if (!raw.present) {
     return;
   }
+  for (size_t i = 0; i < 3; ++i) {
+    if (!std::isfinite(raw.accel[i]) || !std::isfinite(raw.gyro[i])) {
+      has_prev_rate_ = false;
+      return;
+    }
+  }
   const uint32_t now_us = raw.timestamp_us;
   if (!has_last_) {
     last_us_ = now_us;
@@ -99,12 +112,7 @@ void YawTracker::Update(const RawImu& raw) {
   float dt = static_cast<float>(elapsed_us) / 1000000.0f;
   if (dt > config::kYawMaxDtS) {
     dt = config::kYawMaxDtS;
-  }
-
-  for (size_t i = 0; i < 3; ++i) {
-    if (!std::isfinite(raw.accel[i]) || !std::isfinite(raw.gyro[i])) {
-      return;
-    }
+    has_prev_rate_ = false;
   }
 
   for (size_t i = 0; i < 3; ++i) {
@@ -128,7 +136,7 @@ void YawTracker::Update(const RawImu& raw) {
   const float gz = filtered_gyro_[2] - bias_[2];
 
   // Compare bias-corrected gyro against ZUPT threshold so thermal drift >2 deg/s doesn't inhibit ZUPT.
-  const float magnitude = std::sqrt(ax * ax + ay * ay + az * az);
+  const float magnitude = std::hypot(ax, std::hypot(ay, az));
   const bool still =
       std::fabs(magnitude - 1.0f) < 0.05f &&
       std::fabs(gx) < config::kYawStillGyroThreshold &&
@@ -145,7 +153,7 @@ void YawTracker::Update(const RawImu& raw) {
     // Keep roll/pitch initialized and converged while stationary (cleanest gravity observation).
     if (accel_valid) {
       const float acc_roll = std::atan2(ay, az);
-      const float acc_pitch = ClampPitch(std::atan2(-ax, std::sqrt(ay * ay + az * az)));
+      const float acc_pitch = ClampPitch(std::atan2(-ax, std::hypot(ay, az)));
       if (!tilt_initialized_) {
         last_roll_ = acc_roll;
         last_pitch_ = acc_pitch;
@@ -166,7 +174,7 @@ void YawTracker::Update(const RawImu& raw) {
   if (!tilt_initialized_) {
     if (accel_valid) {
       last_roll_ = std::atan2(ay, az);
-      last_pitch_ = ClampPitch(std::atan2(-ax, std::sqrt(ay * ay + az * az)));
+      last_pitch_ = ClampPitch(std::atan2(-ax, std::hypot(ay, az)));
       tilt_initialized_ = true;
     }
   } else {
@@ -183,7 +191,7 @@ void YawTracker::Update(const RawImu& raw) {
     float pred_pitch = ClampPitch(last_pitch_ + (gy_r * cr_prev - gz_r * sr_prev) * dt);
     if (accel_valid) {
       const float acc_roll = std::atan2(ay, az);
-      const float acc_pitch = ClampPitch(std::atan2(-ax, std::sqrt(ay * ay + az * az)));
+      const float acc_pitch = ClampPitch(std::atan2(-ax, std::hypot(ay, az)));
       const float a = config::kTiltComplementaryAlpha;
       const float roll_err = std::remainder(acc_roll - pred_roll, kTwoPi);
       pred_roll = std::remainder(pred_roll + (1.0f - a) * roll_err, kTwoPi);
@@ -198,17 +206,34 @@ void YawTracker::Update(const RawImu& raw) {
     cos_pitch = config::kYawMinCosPitch;
   }
 
-  yaw_rate_ = (gy * std::sin(last_roll_) + gz * std::cos(last_roll_)) / cos_pitch;
+  const float next_yaw_rate =
+      (gy * std::sin(last_roll_) + gz * std::cos(last_roll_)) / cos_pitch;
+  if (!std::isfinite(next_yaw_rate)) {
+    yaw_rate_ = 0.0f;
+    has_prev_rate_ = false;
+    return;
+  }
+  yaw_rate_ = next_yaw_rate;
 
   const float avg_rate =
       has_prev_rate_ ? (0.5f * (prev_yaw_rate_ + yaw_rate_)) : yaw_rate_;
+  if (!std::isfinite(avg_rate)) {
+    has_prev_rate_ = false;
+    return;
+  }
   prev_yaw_rate_ = yaw_rate_;
   has_prev_rate_ = true;
 
-  yaw_deg_ += static_cast<double>(avg_rate) * static_cast<double>(dt);
-  yaw_deg_ = std::fmod(yaw_deg_, 360.0);
+  const double next_yaw = yaw_deg_ + static_cast<double>(avg_rate) * static_cast<double>(dt);
+  if (!std::isfinite(next_yaw)) {
+    return;
+  }
+  yaw_deg_ = std::fmod(next_yaw, 360.0);
   if (yaw_deg_ < 0.0) {
     yaw_deg_ += 360.0;
+  }
+  if (yaw_deg_ == 0.0) {
+    yaw_deg_ = 0.0;
   }
 }
 
