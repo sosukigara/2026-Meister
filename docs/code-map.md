@@ -74,7 +74,7 @@ Migrated from `ament_python` to `ament_cmake` on 2026-10-17, adding the vision m
 | `include/.../ports.hpp` | ROS-independent interfaces (`MapSource` / `VisionSource` / `NavSink` / `ModeSink` / `ParamSource` / `TeleopSink` / `GamepadSink`) | gtest stubs reuse the real `MapCache`/`VisionCache` |
 | `include/.../gamepad_mapping.hpp` / `src/gamepad_mapping.cpp` | Gamepad sticks/✕ → `(vx, wz)` with deadzone and sign inversion | Pure function; DualShock 4 defaults from SDL (`lefty:a1`, `rightx:a3`, `a:b0`) |
 | `include/.../linux_joystick.hpp` / `src/linux_joystick.cpp` | Non-blocking `/dev/input/js*` joydev reader | `JSIOCGNAME/AXES/BUTTONS` at open; ENODEV closes the fd so the worker can reconnect |
-| `include/.../gamepad_worker.hpp` / `src/gamepad_worker.cpp` | Streams stick input to `TeleopSink` only while the Web UI arms it | 2.5 s UI heartbeat timeout auto-disarms; `✕` holds zero; 20→25 ms poll |
+| `include/.../gamepad_worker.hpp` / `src/gamepad_worker.cpp` | Streams stick input to `TeleopSink` only while the Web UI arms it | 2.5 s UI heartbeat timeout auto-disarms; `✕` holds zero; 100 Hz (10 ms) poll |
 | `include/.../gamepad_routes.hpp` / `src/gamepad_routes.cpp` | `/api/teleop/gamepad` status and `enable` / `heartbeat` / `limits` | Arming returns 409 when the pad is disconnected; limits clamp to `kTeleopMax*` |
 | `include/.../map_listener.hpp` / `src/map_listener.cpp` | `rclcpp` node subscribing to `/map` and `/tf`, implementing `MapSource` | `MetadataOf` resides solely in `map_cache.cpp` |
 | `include/.../vision_listener.hpp` / `src/vision_listener.cpp` | `rclcpp` node subscribing to `/detection_image` and `/detections`, implementing `VisionSource` | Subscriptions are created/destroyed only on a 200 ms timer (executor thread) |

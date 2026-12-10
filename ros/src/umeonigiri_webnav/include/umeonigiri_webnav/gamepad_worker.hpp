@@ -23,7 +23,9 @@ struct GamepadWorkerOptions {
   // The browser polls at 400 ms; five missed polls mean the UI is gone.
   std::chrono::milliseconds heartbeat_timeout{2500};
   std::chrono::milliseconds reconnect_interval{1000};
-  std::chrono::milliseconds poll_period{25};
+  // 100 Hz matches the ESP32 command cadence; slower polling aliases the pad's
+  // own 100 Hz reports and adds visible lag on direction changes.
+  std::chrono::milliseconds poll_period{10};
 };
 
 class GamepadWorker : public GamepadSink {

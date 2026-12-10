@@ -274,6 +274,7 @@ cd .. && ./kill.sh                     # Clean up (same domain only)
 A gamepad plugged into the PC drives the same `/cmd_vel` path as the on-screen pad. Arm it with the **PAD** toggle in the 手動 tab; the browser sends a heartbeat on every poll and the server disarms 2.5 s after the UI stops polling (tab hidden, page closed, network loss).
 
 - Default mapping (DualShock 4, verified against the SDL mapping): left stick Y = forward/back, right stick X = turn, `✕` = stop, deadzone 0.12. Axis indices come from `gamepad_mapping.hpp`.
+- Stick input is sampled and forwarded to `TeleopSink` at 100 Hz (10 ms), matching the ESP32 command cadence.
 - The controller is armed only while the 手動 tab is open. Switching tabs, pressing 停止, or the emergency cancel disarms it.
 - Device override (for a second pad or a different `/dev/input/js*`): `MEISTER_GAMEPAD_DEVICE=/dev/input/js1 ros2 run umeonigiri_webnav umeonigiri_webnav_server`.
 - Inspect from a shell: `curl -s http://localhost:8088/api/teleop/gamepad` shows connection, axes, button state, and the applied limits.
