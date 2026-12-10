@@ -59,13 +59,14 @@ std::vector<Feedback> CollectFeedback(SerialIo& link, StreamFrameParser& parser,
 
 bool WaitProtocolError(SerialIo& link, StreamFrameParser& parser, double deadline) {
   uint8_t buf[256];
+  std::vector<meister::proto::Frame> frames;
   while (NowSeconds() < deadline) {
     const std::size_t n = link.Read(buf, sizeof(buf), 2);
     if (n == 0) {
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
       continue;
     }
-    std::vector<meister::proto::Frame> frames;
+    frames.clear();
     parser.Feed(buf, n, &frames);
     for (const auto& f : frames) {
       if (f.type != meister::proto::kFbState) continue;

@@ -141,6 +141,19 @@ TEST(StreamParser, ResyncsAfterGarbageBeforeHeader) {
   EXPECT_EQ(ReadChannels(out[0], 6), (std::vector<int16_t>{7, 8, 9, 10, 11, 12}));
 }
 
+TEST(StreamParser, BoundsBufferOnLargeMalformedBurstAndRecovers) {
+  msb::StreamFrameParser parser;
+  std::vector<uint8_t> stream(20000, 0x55);
+  const auto good = VelocityFrame({11, 22, 33, 44, 55, 66});
+  stream.insert(stream.end(), good.begin(), good.end());
+
+  std::vector<proto::Frame> out;
+  parser.Feed(stream.data(), stream.size(), &out);
+  EXPECT_EQ(parser.buffered(), 0u);
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(ReadChannels(out[0], 6), (std::vector<int16_t>{11, 22, 33, 44, 55, 66}));
+}
+
 TEST(Feedback, DecodesStateAndFlags) {
   uint8_t buf[proto::kMaxFrameSize];
   int16_t encoders[proto::kNumDriveMotors] = {1, 2, 3, 4, 5, 6};

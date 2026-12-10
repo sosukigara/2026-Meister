@@ -1,8 +1,10 @@
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -35,6 +37,9 @@ class ImuBridgeNode final : public rclcpp::Node {
   ImuBridgeNode() : Node(kNodeName) {
     port_ = declare_parameter<std::string>("serial_port", "/dev/ttyACM0");
     baud_ = declare_parameter<int>("baud", 115200);
+    if (baud_ <= 0) {
+      throw std::invalid_argument("baud must be positive");
+    }
     frame_id_ = declare_parameter<std::string>("frame_id", "imu_link");
     topic_ = declare_parameter<std::string>("imu_topic", "/imu/data");
 
@@ -54,11 +59,24 @@ class ImuBridgeNode final : public rclcpp::Node {
   }
 
  private:
+  void SleepInterruptibleMs(int total_ms) const {
+    for (int elapsed = 0; elapsed < total_ms && !rx_stop_ && rclcpp::ok(); elapsed += 50) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(std::min(50, total_ms - elapsed)));
+    }
+  }
+
   void RxLoop() {
     std::shared_ptr<SerialIo> link;
     M5ImuStreamParser parser;
     std::vector<meister_imu::protocol::Sample> samples;
     uint8_t buf[256];
+
+    sensor_msgs::msg::Imu msg;
+    msg.header.frame_id = frame_id_;
+    // Yaw-only quaternion (roll/pitch unmeasured -> huge variance so tilt compensation/EKF ignore them).
+    msg.orientation_covariance = {1e6, 0.0, 0.0, 0.0, 1e6, 0.0, 0.0, 0.0, 0.002};
+    msg.angular_velocity_covariance = {0.001, 0.0, 0.0, 0.0, 0.001, 0.0, 0.0, 0.0, 0.001};
+    msg.linear_acceleration_covariance = {0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01};
 
     while (!rx_stop_ && rclcpp::ok()) {
       if (!link) {
@@ -68,7 +86,7 @@ class ImuBridgeNode final : public rclcpp::Node {
         } catch (const std::exception& e) {
           RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
                                "M5Stack IMU open failed (%s): %s", port_.c_str(), e.what());
-          std::this_thread::sleep_for(std::chrono::seconds(2));
+          SleepInterruptibleMs(2000);
           continue;
         }
       }
@@ -81,7 +99,7 @@ class ImuBridgeNode final : public rclcpp::Node {
                              "M5Stack IMU read error: %s", e.what());
         QuarantineImuLink(std::move(link));
         parser.Clear();
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        SleepInterruptibleMs(500);
         continue;
       }
 
@@ -94,22 +112,16 @@ class ImuBridgeNode final : public rclcpp::Node {
         if ((s.status & meister_imu::protocol::kImuMissing) != 0) {
           continue;
         }
-        sensor_msgs::msg::Imu msg;
         msg.header.stamp = now();
-        msg.header.frame_id = frame_id_;
         const ImuYawQuat q = CentiDegYawToQuat(s.yaw_centideg);
         msg.orientation.z = q.z;
         msg.orientation.w = q.w;
-        // Yaw-only quaternion (roll/pitch unmeasured -> huge variance so tilt compensation/EKF ignore them).
-        msg.orientation_covariance = {1e6, 0.0, 0.0, 0.0, 1e6, 0.0, 0.0, 0.0, 0.002};
         msg.angular_velocity.x = CentiDegPerSecToRadPerSec(s.gyro[0]);
         msg.angular_velocity.y = CentiDegPerSecToRadPerSec(s.gyro[1]);
         msg.angular_velocity.z = CentiDegPerSecToRadPerSec(s.gyro[2]);
-        msg.angular_velocity_covariance = {0.001, 0.0, 0.0, 0.0, 0.001, 0.0, 0.0, 0.0, 0.001};
         msg.linear_acceleration.x = MilliGToMps2(s.accel[0]);
         msg.linear_acceleration.y = MilliGToMps2(s.accel[1]);
         msg.linear_acceleration.z = MilliGToMps2(s.accel[2]);
-        msg.linear_acceleration_covariance = {0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01};
         imu_pub_->publish(msg);
       }
     }
@@ -129,7 +141,14 @@ class ImuBridgeNode final : public rclcpp::Node {
 
 int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
-  auto node = std::make_shared<umeonigiri_serial_bridge::ImuBridgeNode>();
+  std::shared_ptr<umeonigiri_serial_bridge::ImuBridgeNode> node;
+  try {
+    node = std::make_shared<umeonigiri_serial_bridge::ImuBridgeNode>();
+  } catch (const std::exception& e) {
+    RCLCPP_FATAL(rclcpp::get_logger(umeonigiri_serial_bridge::kNodeName), "%s", e.what());
+    rclcpp::shutdown();
+    return 1;
+  }
   rclcpp::spin(node);
   node.reset();
   rclcpp::shutdown();

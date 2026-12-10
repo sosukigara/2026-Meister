@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -406,4 +408,59 @@ TEST(BridgeCore, WatchdogRetriesStopAfterLinkBecomesAvailable) {
   // Once link reconnects, watchdog sends stop frame.
   EXPECT_TRUE(core.OnWatchdog(clock.now()).send_stop);
   EXPECT_FALSE(esp.written().empty());
+}
+
+TEST(BridgeCore, DropLinkIfActiveIgnoresStaleLinkAfterReconnect) {
+  int opens = 0;
+  msb::test::FakeEsp32Options opts;
+  opts.dtr_asserted_at_open = false;
+  msb::test::FakeEsp32 esp1(opts);
+  msb::test::FakeEsp32 esp2(opts);
+  FakeClock clock;
+
+  msb::BridgeParams params;
+  params.serial_port = "fake";
+  params.baud = msb::kDefaultBaud;
+  msb::BridgeCore core(
+      params,
+      [&](const std::string&, int) -> std::shared_ptr<msb::SerialIo> {
+        return (++opens == 1) ? msb::test::NonOwning(&esp1) : msb::test::NonOwning(&esp2);
+      },
+      [&] { return clock.now(); });
+
+  const auto link1 = core.CurrentLink();
+  ASSERT_NE(link1, nullptr);
+  core.DropLink();
+  clock.Advance(2.1);
+  const auto link2 = core.CurrentLink();
+  ASSERT_NE(link2, nullptr);
+  ASSERT_NE(link1, link2);
+
+  // Stale thread attempting to drop link1 must not disturb the newly reconnected link2.
+  core.DropLinkIfActive(link1);
+  EXPECT_EQ(core.CurrentLink(), link2);
+  EXPECT_EQ(opens, 2);
+}
+
+TEST(BridgeCore, RxOnceHandlesNullOutputPointersSafely) {
+  Harness h;
+  int16_t encoders[proto::kNumDriveMotors] = {1, 2, 3, 4, 5, 6};
+  uint8_t buf[proto::kMaxFrameSize];
+  const auto n1 = proto::EncodeState(buf, sizeof(buf), encoders, 0x01, 0);
+  h.esp.InjectRx(buf, n1);
+  const auto n2 = proto::EncodeError(buf, sizeof(buf), 0x05);
+  h.esp.InjectRx(buf, n2);
+  const auto n3 = proto::EncodeImu(buf, sizeof(buf), 900, 0xFF);
+  h.esp.InjectRx(buf, n3);
+
+  EXPECT_TRUE(h.core->RxOnce(nullptr, nullptr, 0, nullptr));
+}
+
+TEST(BridgeCore, WatchdogFailsSafeOnNonFiniteTimestamp) {
+  Harness h;
+  h.core->OnCmdVel(0.5, 0.0);
+  const auto before = h.esp.written().size();
+  const auto verdict = h.core->OnWatchdog(std::numeric_limits<double>::quiet_NaN());
+  EXPECT_TRUE(verdict.send_stop);
+  EXPECT_GT(h.esp.written().size(), before);
 }

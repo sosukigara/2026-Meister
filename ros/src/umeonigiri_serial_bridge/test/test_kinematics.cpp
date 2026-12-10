@@ -262,3 +262,35 @@ TEST(TwistToActuators, NonFiniteInputReturnsZeroCommand) {
     for (int16_t v : sw.velocity_permille) EXPECT_EQ(v, 0);
   }
 }
+
+TEST(TwistToActuators, ClampsExtremeInputsAndLargeSteeringLimitWithoutOverflow) {
+  auto k = Default();
+  k.max_steering_deg = 5000.0;
+  const auto cmd = msb::TwistToActuators(1e100, 0.0, k);
+  EXPECT_EQ(cmd.velocity_permille, meister::proto::kMaxVelocity);
+  EXPECT_EQ(cmd.steering_tenths, 0);
+
+  const auto steer_cmd = msb::TwistToActuators(0.1, 1e100, k);
+  EXPECT_EQ(steer_cmd.steering_tenths, meister::proto::kMaxSteering);
+
+  const auto sw = msb::TwistToSixWheelActuators(1e100, 0.0, k);
+  for (int16_t v : sw.velocity_permille) {
+    EXPECT_EQ(v, meister::proto::kMaxVelocity);
+  }
+}
+
+TEST(TwistToActuators, RejectsNonFiniteOrNonPositiveGeometry) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  auto k = Default();
+  k.wheelbase_m = nan;
+  EXPECT_THROW(msb::TwistToActuators(0.1, 0.0, k), std::invalid_argument);
+  EXPECT_THROW(msb::TwistToSixWheelActuators(0.1, 0.0, k), std::invalid_argument);
+
+  k = Default();
+  k.track_width_m = nan;
+  EXPECT_THROW(msb::TwistToSixWheelActuators(0.1, 0.0, k), std::invalid_argument);
+
+  k = Default();
+  k.track_width_m = -0.1;
+  EXPECT_THROW(msb::TwistToSixWheelActuators(0.1, 0.0, k), std::invalid_argument);
+}
