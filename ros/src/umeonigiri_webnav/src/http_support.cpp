@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -43,6 +44,18 @@ std::optional<std::string> OpaqueTag(std::string candidate) {
 void SendJson(httplib::Response& res, const nlohmann::json& payload, int status) {
   res.status = status;
   res.set_content(payload.dump(), "application/json");
+}
+
+bool ExtractFiniteDouble(const nlohmann::json& obj, const char* key, double* out) {
+  if (!obj.contains(key) || !obj[key].is_number()) {
+    return false;
+  }
+  const double value = obj[key].get<double>();
+  if (!std::isfinite(value)) {
+    return false;
+  }
+  *out = value;
+  return true;
 }
 
 std::string MimeTypeOf(const std::filesystem::path& path) {

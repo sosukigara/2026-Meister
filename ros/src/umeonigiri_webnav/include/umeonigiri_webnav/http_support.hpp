@@ -17,6 +17,9 @@ namespace umeonigiri_webnav {
 
 void SendJson(httplib::Response& res, const nlohmann::json& payload, int status = 200);
 
+// Returns true only for a finite JSON number; leaves *out untouched otherwise.
+bool ExtractFiniteDouble(const nlohmann::json& obj, const char* key, double* out);
+
 std::string MimeTypeOf(const std::filesystem::path& path);
 
 // Returns false when target == root.

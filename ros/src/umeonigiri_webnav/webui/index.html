@@ -227,6 +227,11 @@
           <span class="status-text" id="teleop-badge" data-tone="idle">待機</span>
           <span class="teleop-readout" id="teleop-cmd-readout">vx +0.00 / wz +0.00</span>
           <div class="sub-tools">
+            <label class="cmd-auto-label" id="teleop-pad-label"
+                   title="PC に接続したコントローラで手動走行（左スティック前後 / 右スティック旋回 / ✕ 停止）">
+              <input id="teleop-gamepad-enable" type="checkbox" disabled>
+              <span>PAD</span>
+            </label>
             <label class="cmd-auto-label" title="WASD / 矢印キーで直接操縦（Space で停止）">
               <input id="teleop-kb-enable" type="checkbox">
               <span>WASD</span>
@@ -234,6 +239,28 @@
           </div>
         </div>
         <div class="teleop-scroll">
+          <section class="teleop-section" aria-label="コントローラ入力">
+            <div class="teleop-sec-head">
+              <span class="teleop-sec-title">コントローラ</span>
+              <span class="status-text" id="gamepad-badge" data-tone="idle">未接続</span>
+            </div>
+            <div class="gamepad-head">
+              <span class="gamepad-name" id="gamepad-name">—</span>
+              <span class="gamepad-hint">左スティック 前後 · 右スティック 旋回 · ✕ 停止</span>
+            </div>
+            <div class="gamepad-axes" id="gamepad-axes" aria-hidden="true">
+              <div class="gamepad-axis">
+                <span class="gamepad-axis-key">LY</span>
+                <span class="gamepad-axis-track"><i id="gamepad-axis-ly"></i></span>
+                <b id="gamepad-axis-ly-val">+0.00</b>
+              </div>
+              <div class="gamepad-axis">
+                <span class="gamepad-axis-key">RX</span>
+                <span class="gamepad-axis-track"><i id="gamepad-axis-rx"></i></span>
+                <b id="gamepad-axis-rx-val">+0.00</b>
+              </div>
+            </div>
+          </section>
           <section class="teleop-section" aria-label="手動走行パッド">
             <div class="teleop-pad" id="teleop-pad" role="group" aria-label="方向操作">
               <button type="button" class="pad-btn" data-dir="fl" title="左前進">↖</button>

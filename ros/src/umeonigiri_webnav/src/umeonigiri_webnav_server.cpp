@@ -17,6 +17,7 @@
 
 #include "umeonigiri_webnav/arm_worker.hpp"
 #include "umeonigiri_webnav/command_worker.hpp"
+#include "umeonigiri_webnav/gamepad_worker.hpp"
 #include "umeonigiri_webnav/http_app.hpp"
 #include "umeonigiri_webnav/map_listener.hpp"
 #include "umeonigiri_webnav/mode_worker.hpp"
@@ -76,6 +77,15 @@ int main(int argc, char** argv) {
   command_worker.Start();
   umeonigiri_webnav::TeleopWorker teleop_worker(&nav_worker, &command_worker, shared_worker_node);
   teleop_worker.Start();
+
+  umeonigiri_webnav::GamepadWorkerOptions gamepad_options;
+  if (const char* device = std::getenv("MEISTER_GAMEPAD_DEVICE");
+      device != nullptr && device[0] != '\0') {
+    gamepad_options.device = device;
+  }
+  umeonigiri_webnav::GamepadWorker gamepad_worker(&teleop_worker, gamepad_options);
+  gamepad_worker.Start();
+
   umeonigiri_webnav::ModeWorker mode_worker("", shared_worker_node);
   umeonigiri_webnav::ParamWorker param_worker(shared_worker_node);
 
@@ -98,7 +108,8 @@ int main(int argc, char** argv) {
   });
   umeonigiri_webnav::RegisterRoutes(server, *webui_dir, *map_listener, nav_worker,
                                     *vision_listener, mode_worker, param_worker, &arm_worker,
-                                    &rosbag_worker, &command_worker, &teleop_worker);
+                                    &rosbag_worker, &command_worker, &teleop_worker,
+                                    &gamepad_worker);
 
   // Wake MJPEG stream handlers before stopping httplib so listen_after_bind() returns on SIGINT.
   rclcpp::on_shutdown([vision_listener, &server] {
@@ -123,6 +134,7 @@ int main(int argc, char** argv) {
     command_worker.Cancel();
     ros_executor.cancel();
     ros_thread.join();
+    gamepad_worker.Stop();
     teleop_worker.Stop();
     command_worker.Stop();
     mode_worker.Stop();
@@ -142,6 +154,7 @@ int main(int argc, char** argv) {
   command_worker.Cancel();
   ros_executor.cancel();
   ros_thread.join();
+  gamepad_worker.Stop();
   teleop_worker.Stop();
   command_worker.Stop();
   rosbag_worker.Stop();

@@ -149,6 +149,17 @@ struct TeleopSink {
   virtual void ResetSuspension() = 0;
 };
 
+struct GamepadSink {
+  virtual ~GamepadSink() = default;
+
+  virtual nlohmann::json Status() const = 0;
+  // Arms/disarms controller driving. Returns false when arming is impossible (no device).
+  virtual bool SetEnabled(bool enabled) = 0;
+  // UI liveness: an armed controller auto-disarms when the browser stops polling.
+  virtual void Heartbeat() = 0;
+  virtual void SetSpeedLimits(double max_vx, double max_wz) = 0;
+};
+
 }  // namespace umeonigiri_webnav
 
 #endif  // UMEONIGIRI_WEBNAV_PORTS_HPP_

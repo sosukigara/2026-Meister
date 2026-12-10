@@ -904,6 +904,13 @@ const teleopPanel = createTeleopPanel({
   },
   presetsEl: el('susp-presets'),
   resetSuspBtn: el('btn-susp-reset'),
+  gamepadToggleEl: el('teleop-gamepad-enable'),
+  gamepadBadgeEl: el('gamepad-badge'),
+  gamepadNameEl: el('gamepad-name'),
+  gamepadAxisLyEl: el('gamepad-axis-ly'),
+  gamepadAxisRxEl: el('gamepad-axis-rx'),
+  gamepadAxisLyValEl: el('gamepad-axis-ly-val'),
+  gamepadAxisRxValEl: el('gamepad-axis-rx-val'),
   isActiveTab: () => dock.currentTab() === 'teleop',
   onNotice: (message, kind) => {
     if (kind === 'error') log.error(message);

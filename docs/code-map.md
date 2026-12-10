@@ -71,7 +71,11 @@ Migrated from `ament_python` to `ament_cmake` on 2026-10-17, adding the vision m
 |---|---|---|
 | `include/.../map_cache.hpp` / `src/map_cache.cpp` | Map cropping, PNG encoding, ETag versioning | OpenCV `imencode` to PNG; crops to known cells with 5% padding (minimum 2) |
 | `include/.../vision_cache.hpp` / `src/vision_cache.cpp` | Vision image JPEG encoding, detection list, fps/staleness tracking | Validates `msg.step` and encoding before wrapping in `cv::Mat` (no `cv_bridge`) |
-| `include/.../ports.hpp` | ROS-independent interfaces (`MapSource` / `VisionSource` / `NavSink` / `ModeSink` / `ParamSource`) | gtest stubs reuse the real `MapCache`/`VisionCache` |
+| `include/.../ports.hpp` | ROS-independent interfaces (`MapSource` / `VisionSource` / `NavSink` / `ModeSink` / `ParamSource` / `TeleopSink` / `GamepadSink`) | gtest stubs reuse the real `MapCache`/`VisionCache` |
+| `include/.../gamepad_mapping.hpp` / `src/gamepad_mapping.cpp` | Gamepad sticks/✕ → `(vx, wz)` with deadzone and sign inversion | Pure function; DualShock 4 defaults from SDL (`lefty:a1`, `rightx:a3`, `a:b0`) |
+| `include/.../linux_joystick.hpp` / `src/linux_joystick.cpp` | Non-blocking `/dev/input/js*` joydev reader | `JSIOCGNAME/AXES/BUTTONS` at open; ENODEV closes the fd so the worker can reconnect |
+| `include/.../gamepad_worker.hpp` / `src/gamepad_worker.cpp` | Streams stick input to `TeleopSink` only while the Web UI arms it | 2.5 s UI heartbeat timeout auto-disarms; `✕` holds zero; 20→25 ms poll |
+| `include/.../gamepad_routes.hpp` / `src/gamepad_routes.cpp` | `/api/teleop/gamepad` status and `enable` / `heartbeat` / `limits` | Arming returns 409 when the pad is disconnected; limits clamp to `kTeleopMax*` |
 | `include/.../map_listener.hpp` / `src/map_listener.cpp` | `rclcpp` node subscribing to `/map` and `/tf`, implementing `MapSource` | `MetadataOf` resides solely in `map_cache.cpp` |
 | `include/.../vision_listener.hpp` / `src/vision_listener.cpp` | `rclcpp` node subscribing to `/detection_image` and `/detections`, implementing `VisionSource` | Subscriptions are created/destroyed only on a 200 ms timer (executor thread) |
 | `include/.../nav_worker.hpp` / `src/nav_worker.cpp` | Worker wrapping the Nav2 action client | Calls `nav2_msgs::action::NavigateToPose` directly in C++ |
@@ -82,7 +86,7 @@ Migrated from `ament_python` to `ament_cmake` on 2026-10-17, adding the vision m
 | `include/.../http_support.hpp` / `src/http_support.cpp` | JSON/ETag, MIME, static serving, path-traversal protection | Static files cached in memory keyed by `(mtime, size)`; `..` collapsed lexically |
 | `src/umeonigiri_webnav_server.cpp` | Entry point wiring `MapListener` / `VisionListener` / `NavWorker` / `ModeWorker` / `ParamWorker` | Binds `0.0.0.0:8088` (configurable via `MEISTER_WEBUI_BIND`; default exposes all interfaces for LAN access); listen socket is `FD_CLOEXEC` so `rosbag` children cannot keep 8088 bound; retries the bind for 10 s because the previous stack may still be releasing the port; logs `[umeonigiri_webnav] Web UI ready at http://localhost:8088 (bind ...)` |
 | `include/.../webui_bind.hpp` / `src/webui_bind.cpp` | Web UI port constant and the bounded bind-retry loop | Pure retry/timeout logic (no sockets), so it is covered by `test/test_webui_bind.cpp` |
-| `test/test_map_cache.cpp` `test/test_http_app.cpp` `test/test_map_listener.cpp` `test/test_vision_cache.cpp` `test/test_vision_routes.cpp` `test/test_param_routes.cpp` | gtest | ROS-independent; pins `MapCache`/ETag/metadata/vision/parameter API contracts (shares `test/stub_param_source.hpp`) |
+| `test/test_map_cache.cpp` `test/test_http_app.cpp` `test/test_map_listener.cpp` `test/test_vision_cache.cpp` `test/test_vision_routes.cpp` `test/test_param_routes.cpp` `test/test_gamepad_mapping.cpp` `test/test_gamepad_routes.cpp` | gtest | ROS-independent; pins `MapCache`/ETag/metadata/vision/parameter/gamepad API contracts (shares `test/stub_param_source.hpp`) |
 | `launch/umeonigiri_webnav.launch.py` | Launch file | Kept in Python |
 | `webui/index.html` `webui/style.css` `webui/app.js` `webui/js/*.js` | Dashboard UI and ES modules | Buildless vanilla JS; MJPEG attached after `load`; `js/param_panel.js` handles parameter editing (fetches list only when opened) |
 
