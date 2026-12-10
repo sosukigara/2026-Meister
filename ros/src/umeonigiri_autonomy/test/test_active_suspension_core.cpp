@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+#include <cmath>
+#include <limits>
+
 #include <gtest/gtest.h>
 
 #include "umeonigiri_autonomy/active_suspension_core.hpp"
@@ -96,4 +99,46 @@ TEST(ActiveSuspensionCoreTest, YieldsToManualAndResumesOnNeutralReset) {
 
   core.NotifyManualOverride(true);
   EXPECT_EQ(core.phase(), SuspensionPhase::kIdle);
+}
+
+TEST(ActiveSuspensionCoreTest, SanitizesInvalidConfigAndGuardsNonFiniteInputs) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+
+  ActiveSuspensionConfig bad;
+  bad.max_rocker_rad = -0.5;
+  bad.max_bogie_rad = nan;
+  bad.speed_filter_alpha = nan;
+  bad.stall_trigger_sec = -1.0;
+  bad.front_lift_sec = 0.0;
+  bad.front_lift_rocker_rad = nan;
+
+  ActiveSuspensionCore core(bad);
+
+  // Non-finite dt or cmd must not trigger stall or emit NaN targets.
+  ActiveSuspensionInput bad_in;
+  bad_in.dt_sec = inf;
+  bad_in.cmd_vx_mps = inf;
+  bad_in.cmd_wz_rads = 0.0;
+  bad_in.meas_vx_mps = 0.0;
+  bad_in.has_odom = true;
+  const auto out1 = core.Step(bad_in);
+  EXPECT_EQ(out1.phase, SuspensionPhase::kIdle);
+  for (double rad : out1.target_rad) {
+    EXPECT_TRUE(std::isfinite(rad));
+  }
+
+  // After bad config is sanitized, finite forward stall still cycles cleanly with finite targets.
+  ActiveSuspensionInput stall_in;
+  stall_in.dt_sec = 0.02;
+  stall_in.cmd_vx_mps = 0.25;
+  stall_in.meas_vx_mps = 0.0;
+  stall_in.has_odom = true;
+  for (int i = 0; i < 30; ++i) {
+    const auto out = core.Step(stall_in);
+    for (double rad : out.target_rad) {
+      EXPECT_TRUE(std::isfinite(rad));
+    }
+  }
+  EXPECT_EQ(core.climb_cycles(), 1);
 }

@@ -88,10 +88,47 @@ class NavModeManager : public rclcpp::Node {
         RCLCPP_ERROR(get_logger(), "起動時のモードを確立できません");
       }
     });
-    RCLCPP_INFO(get_logger(), "nav_mode_manager ready (mode=%s)", initial_mode_.c_str());
+    RCLCPP_INFO(get_logger(), "nav_mode_manager ready (mode=%s)",
+                mode_ == NavMode::kMapping ? "mapping" : "localization");
   }
 
  private:
+  static constexpr auto kWaitSlice = std::chrono::milliseconds(250);
+
+  template <typename ClientPtr>
+  static bool WaitForServiceInterruptible(const ClientPtr& client, std::chrono::milliseconds timeout) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (rclcpp::ok()) {
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= deadline) {
+        return false;
+      }
+      const auto slice = std::min(
+          kWaitSlice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now));
+      if (client->wait_for_service(slice)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  template <typename FutureT>
+  static bool WaitForFutureInterruptible(FutureT& future, std::chrono::milliseconds timeout) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (rclcpp::ok()) {
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= deadline) {
+        return false;
+      }
+      const auto slice = std::min(
+          kWaitSlice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now));
+      if (future.wait_for(slice) == std::future_status::ready) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   LifecycleTarget MakeTarget(const std::string& node) {
     return LifecycleTarget{
         create_client<ChangeState>(node + "/change_state",
@@ -102,12 +139,12 @@ class NavModeManager : public rclcpp::Node {
   }
 
   std::optional<uint8_t> QueryState(const LifecycleTarget& target) {
-    if (!target.get_state->wait_for_service(kGetStateWait)) {
+    if (!WaitForServiceInterruptible(target.get_state, kGetStateWait)) {
       return std::nullopt;
     }
     auto request = std::make_shared<GetState::Request>();
     auto future = target.get_state->async_send_request(request);
-    if (future.wait_for(kGetStateWait) != std::future_status::ready) {
+    if (!WaitForFutureInterruptible(future, kGetStateWait)) {
       target.get_state->remove_pending_request(future);
       return std::nullopt;
     }
@@ -117,22 +154,27 @@ class NavModeManager : public rclcpp::Node {
   bool ApplyTransition(const LifecycleTarget& target, uint8_t transition,
                        uint8_t expected_state) {
     // Do not call spin_some() here; MultiThreadedExecutor already spins this node.
-    if (!target.change_state->wait_for_service(kServiceWait)) {
-      RCLCPP_ERROR(get_logger(), "%s が見つかりません",
-                   target.change_state->get_service_name());
+    if (!WaitForServiceInterruptible(target.change_state, kServiceWait)) {
+      if (rclcpp::ok()) {
+        RCLCPP_ERROR(get_logger(), "%s が見つかりません",
+                     target.change_state->get_service_name());
+      }
       return false;
     }
     // Wait for /get_state too so FastDDS service discovery has settled before sending.
-    target.get_state->wait_for_service(kGetStateWait);
+    WaitForServiceInterruptible(target.get_state, kGetStateWait);
 
-    for (int attempt = 1; attempt <= kMaxTransitionAttempts; ++attempt) {
+    for (int attempt = 1; attempt <= kMaxTransitionAttempts && rclcpp::ok(); ++attempt) {
       if (const auto state = QueryState(target); state && *state == expected_state) {
         return true;
+      }
+      if (!rclcpp::ok()) {
+        return false;
       }
       auto request = std::make_shared<ChangeState::Request>();
       request->transition.id = transition;
       auto future = target.change_state->async_send_request(request);
-      if (future.wait_for(kAttemptResponseWait) == std::future_status::ready) {
+      if (WaitForFutureInterruptible(future, kAttemptResponseWait)) {
         if (future.get()->success) {
           return true;
         }
@@ -144,6 +186,9 @@ class NavModeManager : public rclcpp::Node {
         return false;
       }
       target.change_state->remove_pending_request(future);
+      if (!rclcpp::ok()) {
+        return false;
+      }
       // FastDDS can drop the reply even when the server completed the transition.
       if (const auto state = QueryState(target); state && *state == expected_state) {
         RCLCPP_INFO(get_logger(),
@@ -154,8 +199,10 @@ class NavModeManager : public rclcpp::Node {
       RCLCPP_WARN(get_logger(), "%s が応答しません (試行 %d/%d)",
                   target.change_state->get_service_name(), attempt, kMaxTransitionAttempts);
     }
-    RCLCPP_ERROR(get_logger(), "%s が応答しません",
-                 target.change_state->get_service_name());
+    if (rclcpp::ok()) {
+      RCLCPP_ERROR(get_logger(), "%s が応答しません",
+                   target.change_state->get_service_name());
+    }
     return false;
   }
 

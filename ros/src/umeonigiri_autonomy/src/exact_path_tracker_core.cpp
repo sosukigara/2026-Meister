@@ -143,20 +143,17 @@ Pose2D ExactPathTrackerCore::PredictPoseWithLag(
 
 void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal_yaw) {
   // Preserve rotation states when Nav2 periodically replans for the same goal.
+  const bool had_prev = !samples_.empty();
+  const Point2D prev_end = had_prev ? Point2D{samples_.back().x, samples_.back().y} : Point2D{};
   const double prev_goal_yaw = goal_yaw_;
-  const bool same_goal =
-      !samples_.empty() && path.size() >= 2 &&
-      std::hypot(path.back().x - samples_.back().x, path.back().y - samples_.back().y) < 0.08;
   samples_.clear();
   last_seg_idx_ = 0;
-  if (!same_goal) {
-    rotating_to_start_ = false;
-    rotating_to_goal_ = false;
-    lat_integral_ = 0.0;
-  }
+
   if (path.size() < 2) {
     rotating_to_start_ = false;
     rotating_to_goal_ = false;
+    lat_integral_ = 0.0;
+    OnControlAborted();
     return;
   }
 
@@ -190,7 +187,18 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal
     samples_.clear();
     rotating_to_start_ = false;
     rotating_to_goal_ = false;
+    lat_integral_ = 0.0;
+    OnControlAborted();
     return;
+  }
+
+  const bool same_goal =
+      had_prev &&
+      std::hypot(samples_.back().x - prev_end.x, samples_.back().y - prev_end.y) < 0.08;
+  if (!same_goal) {
+    rotating_to_start_ = false;
+    rotating_to_goal_ = false;
+    lat_integral_ = 0.0;
   }
 
   for (std::size_t i = 0; i < n; ++i) {
@@ -226,17 +234,17 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal
   }
   // Zero-phase [0.25, 0.5, 0.25] binomial smoothing removes polyline quantization noise in dk/ds.
   if (n >= 5) {
-    std::vector<double> tmp(n);
+    curvature_scratch_.resize(n);
     for (int pass = 0; pass < 2; ++pass) {
-      tmp[0] = samples_[0].curvature;
-      tmp[n - 1] = samples_[n - 1].curvature;
+      curvature_scratch_[0] = samples_[0].curvature;
+      curvature_scratch_[n - 1] = samples_[n - 1].curvature;
       for (std::size_t i = 1; i + 1 < n; ++i) {
-        tmp[i] = 0.25 * samples_[i - 1].curvature +
-                 0.50 * samples_[i].curvature +
-                 0.25 * samples_[i + 1].curvature;
+        curvature_scratch_[i] = 0.25 * samples_[i - 1].curvature +
+                                0.50 * samples_[i].curvature +
+                                0.25 * samples_[i + 1].curvature;
       }
       for (std::size_t i = 1; i + 1 < n; ++i) {
-        samples_[i].curvature = tmp[i];
+        samples_[i].curvature = curvature_scratch_[i];
       }
     }
   }
@@ -344,8 +352,7 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
   const std::size_t n = samples_.size();
   if (n < 2 || !std::isfinite(robot_pose.x) || !std::isfinite(robot_pose.y) ||
       !std::isfinite(robot_pose.yaw) || !std::isfinite(dt_s)) {
-    prev_vx_ = 0.0;
-    prev_wz_ = 0.0;
+    OnControlAborted();
     return cmd;
   }
   const double dt = std::clamp(dt_s, 0.005, 0.2);
@@ -377,8 +384,9 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
       }
     };
     const std::size_t max_seg = n - 1;
-    const std::size_t win_lo = (hint > 2) ? (hint - 2) : 0;
-    const std::size_t win_hi = std::min(max_seg, hint + 6);
+    const std::size_t safe_hint = std::min(hint, max_seg - 1);
+    const std::size_t win_lo = (safe_hint > 2) ? (safe_hint - 2) : 0;
+    const std::size_t win_hi = std::min(max_seg, safe_hint + 6);
     search_range(win_lo, win_hi);
     if (best_d2 > 0.04 || (best_seg + 1 == win_hi && win_hi < max_seg)) {
       search_range(0, max_seg);

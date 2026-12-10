@@ -89,17 +89,31 @@ void DrawCylinder(Grid& grid, const MapSpec& spec, double cx, double cy, double 
   }
 }
 
+bool ValidateMapDimensions(const MapSpec& spec, int& width_out, int& height_out) {
+  if (!std::isfinite(spec.resolution) || spec.resolution <= 0.0 ||
+      !std::isfinite(spec.width_m) || spec.width_m <= 0.0 ||
+      !std::isfinite(spec.height_m) || spec.height_m <= 0.0 ||
+      !std::isfinite(spec.origin_x) || !std::isfinite(spec.origin_y)) {
+    return false;
+  }
+  constexpr double kMaxDimPx = 65536.0;
+  const double raw_w = spec.width_m / spec.resolution;
+  const double raw_h = spec.height_m / spec.resolution;
+  if (!std::isfinite(raw_w) || !std::isfinite(raw_h) ||
+      raw_w < 1.0 || raw_h < 1.0 || raw_w > kMaxDimPx || raw_h > kMaxDimPx) {
+    return false;
+  }
+  width_out = static_cast<int>(raw_w);
+  height_out = static_cast<int>(raw_h);
+  return width_out > 0 && height_out > 0;
+}
+
 }  // namespace
 
 std::vector<uint8_t> BuildNavWorldGrid(const MapSpec& spec) {
-  if (!std::isfinite(spec.resolution) || spec.resolution <= 0.0 ||
-      !std::isfinite(spec.width_m) || !std::isfinite(spec.height_m) ||
-      !std::isfinite(spec.origin_x) || !std::isfinite(spec.origin_y)) {
-    return {};
-  }
-  const int w = spec.width();
-  const int h = spec.height();
-  if (w <= 0 || h <= 0) {
+  int w = 0;
+  int h = 0;
+  if (!ValidateMapDimensions(spec, w, h)) {
     return {};
   }
   Grid grid(w, h);
@@ -137,12 +151,10 @@ std::vector<uint8_t> BuildNavWorldGrid(const MapSpec& spec) {
 
 bool WritePgm(const std::string& path, const MapSpec& spec,
               const std::vector<uint8_t>& grid) {
-  if (!std::isfinite(spec.resolution) || spec.resolution <= 0.0) {
-    return false;
-  }
-  const int w = spec.width();
-  const int h = spec.height();
-  if (w <= 0 || h <= 0 || grid.size() < static_cast<std::size_t>(w) * static_cast<std::size_t>(h)) {
+  int w = 0;
+  int h = 0;
+  if (!ValidateMapDimensions(spec, w, h) ||
+      grid.size() < static_cast<std::size_t>(w) * static_cast<std::size_t>(h)) {
     return false;
   }
   std::ofstream out(path, std::ios::binary);
@@ -173,6 +185,11 @@ std::string FormatDouble(double value) {
 
 bool WriteMapYaml(const std::string& path, const MapSpec& spec,
                   const std::string& image_name) {
+  if (image_name.empty() ||
+      !std::isfinite(spec.resolution) || spec.resolution <= 0.0 ||
+      !std::isfinite(spec.origin_x) || !std::isfinite(spec.origin_y)) {
+    return false;
+  }
   std::ofstream out(path);
   if (!out) {
     return false;

@@ -55,6 +55,9 @@ struct PlanResult {
   double max_curvature_inv_m{0.0};
 };
 
+// Clamp and sanitize planner configuration against NaN/Inf and out-of-range values.
+PlannerConfig SanitizePlannerConfig(PlannerConfig cfg);
+
 // Pure C++17 shortest-and-smooth path planner (ROS-independent):
 // 1) Cost-accumulating SWAR Jump Point Search
 // 2) Supercover line-of-sight string pulling + endpoint hook pruning
