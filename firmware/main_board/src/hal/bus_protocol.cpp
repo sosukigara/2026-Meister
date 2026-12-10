@@ -1,5 +1,6 @@
 #include "hal/bus_protocol.h"
 
+#include <stdint.h>
 #include <string.h>
 
 #include "hal/feetech_sts_registers.h"
@@ -37,6 +38,12 @@ constexpr size_t kLengthFieldOverhead = 2;
 
 constexpr uint8_t kSyncWriteDataLen = 2;
 constexpr size_t kSyncWriteEntrySize = 3;  // id + low + high
+
+void IncrementDropped(uint32_t& dropped) {
+  if (dropped < UINT32_MAX) {
+    ++dropped;
+  }
+}
 
 }  // namespace
 
@@ -237,7 +244,7 @@ void StatusParser::feed(const uint8_t* data, size_t len) {
   compact();
   if (len >= kCapacity) {
     if (buffer_length_ > 0 || len > kCapacity) {
-      ++dropped_;
+      IncrementDropped(dropped_);
     }
     memcpy(buffer_, data + (len - kCapacity), kCapacity);
     buffer_length_ = kCapacity;
@@ -247,20 +254,20 @@ void StatusParser::feed(const uint8_t* data, size_t len) {
     const size_t drop = buffer_length_ + len - kCapacity;
     memmove(buffer_, buffer_ + drop, buffer_length_ - drop);
     buffer_length_ -= drop;
-    ++dropped_;
+    IncrementDropped(dropped_);
   }
   memcpy(buffer_ + buffer_length_, data, len);
   buffer_length_ += len;
 }
 
 size_t StatusParser::drain(Status* out, size_t max_items) {
-  if (out == nullptr) {
+  if (out == nullptr || max_items == 0) {
     return 0;
   }
   compact();
   size_t count = 0;
   size_t pos = 0;
-  while (count < max_items) {
+  while (count < max_items && pos < buffer_length_) {
     size_t head = pos;
     while (head + 1 < buffer_length_ &&
            !(buffer_[head] == feetech::kHeader0 &&
@@ -268,9 +275,8 @@ size_t StatusParser::drain(Status* out, size_t max_items) {
       ++head;
     }
     if (head + 1 >= buffer_length_) {
-      // Keep a trailing 0xFF in case it begins the next frame.
-      if (buffer_length_ > 0 &&
-          buffer_[buffer_length_ - 1] == feetech::kHeader0) {
+      // Keep a trailing 0xFF only from unconsumed bytes so a valid packet ending in 0xFF is never re-parsed.
+      if (buffer_[buffer_length_ - 1] == feetech::kHeader0) {
         pos = buffer_length_ - 1;
       } else {
         pos = buffer_length_;
@@ -283,13 +289,13 @@ size_t StatusParser::drain(Status* out, size_t max_items) {
       break;
     }
     if (!IsValidId(buffer_[pos + feetech::kOffsetId])) {
-      ++dropped_;
+      IncrementDropped(dropped_);
       ++pos;
       continue;
     }
     const size_t size = PacketSize(&buffer_[pos]);
     if (size == 0) {
-      ++dropped_;
+      IncrementDropped(dropped_);
       ++pos;
       continue;
     }
@@ -298,7 +304,7 @@ size_t StatusParser::drain(Status* out, size_t max_items) {
     }
     Status status;
     if (!ParseStatus(&buffer_[pos], size, &status)) {
-      ++dropped_;
+      IncrementDropped(dropped_);
       ++pos;
       continue;
     }

@@ -49,7 +49,7 @@ inline float clampOpenLoopVoltage(float volts) {
 }
 
 inline float clampSpeedRps(float rps, float limit) {
-  if (!std::isfinite(rps)) return 0.0f;
+  if (!std::isfinite(rps) || !std::isfinite(limit) || limit <= 0.0f) return 0.0f;
   if (rps > limit) return limit;
   if (rps < -limit) return -limit;
   return rps;
@@ -114,13 +114,20 @@ struct LeakyDebounce {
     if (!initialized) {
       last_ms = now_ms;
       initialized = true;
+      if (trip_ms == 0u && active) return true;
       return false;
     }
-    const uint32_t dt = now_ms - last_ms;
+    const uint32_t dt = static_cast<uint32_t>(now_ms - last_ms);
     last_ms = now_ms;
-    const uint32_t step = dt > 100u ? 100u : dt;
+    // Ignore backwards timestamp jumps rather than injecting a 100 ms false pulse.
+    const uint32_t step = (dt > 0x80000000u) ? 0u : (dt > 100u ? 100u : dt);
     if (active) {
-      accum_ms = (accum_ms + step > trip_ms) ? trip_ms : (accum_ms + step);
+      if (trip_ms == 0u) return true;
+      if (accum_ms >= trip_ms || step >= (trip_ms - accum_ms)) {
+        accum_ms = trip_ms;
+      } else {
+        accum_ms += step;
+      }
       return accum_ms >= trip_ms;
     }
     accum_ms = (accum_ms > step) ? (accum_ms - step) : 0u;

@@ -26,6 +26,9 @@ void FocConsole::begin() {
   Serial.println(F("#SAFE C is required for closed loop; S clears a fault."));
   Serial.println(F("#SF lines are SimpleFOC diagnostics; all other '#' lines are one-shot."));
   Serial.println(foc::kCsvHeader);
+  const uint32_t now = millis();
+  last_telemetry_ms_ = now;
+  last_iol_ms_ = now;
   guard_.begin();
 }
 
@@ -78,7 +81,7 @@ void FocConsole::poll() {
 void FocConsole::stopBoth(bool clear_fault) {
   // Disarm before blocking calibration/initFOC so the guard doesn't drop ENABLE mid-align.
   guard_.disarm();
-  total_over_ = false;
+  total_oc_db_.reset();
   if (clear_fault) {
     drive0_.clearFault();
     drive1_.clearFault();
@@ -256,26 +259,20 @@ void FocConsole::serviceTelemetry() {
 
   const uint32_t now = millis();
 
-  // Combined 2-channel board thermal/current guard.
+  // Combined 2-channel board thermal/current guard (leaky debounce resists 6th-harmonic ripple dips).
   if (drive0_.enabled() && drive1_.enabled()) {
     const float total_i = drive0_.phaseCurrentMax() + drive1_.phaseCurrentMax();
-    if (!std::isfinite(total_i) || total_i >= foc_cfg::kTotalBoardOcTripAmps) {
-      if (!total_over_) {
-        total_over_ = true;
-        total_over_since_ms_ = now;
-      } else if (foc::timeoutElapsed(now, total_over_since_ms_,
-                                     foc_cfg::kTotalBoardOcTripMs)) {
-        drive0_.emergencyStop();
-        drive1_.emergencyStop();
-        Serial.print(F("#OC_TOTAL board current trip, I_tot="));
-        Serial.print(total_i, 2);
-        Serial.println(F(" A"));
-      }
-    } else {
-      total_over_ = false;
+    const bool over = !std::isfinite(total_i) || total_i >= foc_cfg::kTotalBoardOcTripAmps;
+    if (total_oc_db_.update(now, over, foc_cfg::kTotalBoardOcTripMs)) {
+      drive0_.emergencyStop();
+      drive1_.emergencyStop();
+      total_oc_db_.reset();
+      Serial.print(F("#OC_TOTAL board current trip, I_tot="));
+      Serial.print(total_i, 2);
+      Serial.println(F(" A"));
     }
   } else {
-    total_over_ = false;
+    total_oc_db_.reset();
   }
 
   if (drive0_.faulted() || drive1_.faulted()) {
@@ -291,8 +288,8 @@ void FocConsole::serviceTelemetry() {
   }
 
   // 2 Hz phase current monitor during open-loop runs (no active current limit).
-  if (static_cast<int32_t>(now - next_iol_ms_) >= 0) {
-    next_iol_ms_ = now + 500;
+  if (static_cast<uint32_t>(now - last_iol_ms_) >= 500u) {
+    last_iol_ms_ = now;
     if (drive0_.openLoopActive() && drive0_.enabled() && Serial.availableForWrite() >= 24) {
       Serial.print(F("#IOL0 "));
       Serial.print(drive0_.phaseCurrentMax(), 2);
@@ -305,8 +302,8 @@ void FocConsole::serviceTelemetry() {
     }
   }
 
-  if (static_cast<int32_t>(now - next_telemetry_ms_) < 0) return;
-  next_telemetry_ms_ = now + foc_cfg::kTelemetrySlotMs;
+  if (static_cast<uint32_t>(now - last_telemetry_ms_) < foc_cfg::kTelemetrySlotMs) return;
+  last_telemetry_ms_ = now;
 
   // Interleave M0 and M1 (10 ms apart = 50 Hz per channel) so each ~65 B row fits in the
   // 128 B ESP32 UART TX FIFO without ever blocking loopFOC().

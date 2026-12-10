@@ -120,6 +120,18 @@ void test_attitude_level_and_tilted(void) {
   TEST_ASSERT_FLOAT_WITHIN(0.01f, -90.0f, sideways.pitch_deg);
 }
 
+void test_attitude_huge_finite_accel_no_overflow(void) {
+  RawImu huge = LevelSample();
+  huge.accel[0] = -1.0e25f;
+  huge.accel[1] = 1.0e25f;
+  huge.accel[2] = 0.0f;
+  const Attitude att = EstimateAttitude(huge);
+  TEST_ASSERT_TRUE(std::isfinite(att.roll_deg));
+  TEST_ASSERT_TRUE(std::isfinite(att.pitch_deg));
+  TEST_ASSERT_FLOAT_WITHIN(0.1f, 90.0f, att.roll_deg);
+  TEST_ASSERT_FLOAT_WITHIN(0.1f, 45.0f, att.pitch_deg);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_convert_nominal_values);
@@ -128,5 +140,6 @@ int main(void) {
   RUN_TEST(test_convert_missing_imu_zeroes_values);
   RUN_TEST(test_convert_non_finite_is_clamped_to_zero);
   RUN_TEST(test_attitude_level_and_tilted);
+  RUN_TEST(test_attitude_huge_finite_accel_no_overflow);
   return UNITY_END();
 }

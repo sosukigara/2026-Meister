@@ -63,10 +63,10 @@ class ActiveFluxOrtegaSensor : public Sensor {
   float ortegaGain() const { return ortega_gain_rad_s_; }
 
   void setEncoderGuidance(float wheel_vel_rad_s, bool valid) {
+    const int pp = motor_.pole_pairs > 0 ? motor_.pole_pairs : sl_cfg::kDefaultPolePairs;
     enc_valid_ = valid && std::isfinite(wheel_vel_rad_s);
-    enc_elec_rad_s_ = enc_valid_ ? (wheel_vel_rad_s * sl_cfg::kGearRatio *
-                                    static_cast<float>(motor_.pole_pairs))
-                                 : 0.0f;
+    enc_elec_rad_s_ =
+        enc_valid_ ? (wheel_vel_rad_s * sl_cfg::kGearRatio * static_cast<float>(pp)) : 0.0f;
   }
 
   void resetState(float initial_elec_angle_rad = 0.0f, float initial_elec_omega_rad_s = 0.0f) {
@@ -90,9 +90,11 @@ class ActiveFluxOrtegaSensor : public Sensor {
     if (!motor_.current_sense) return;
     const long now_us = _micros();
     const uint32_t dt_us = static_cast<uint32_t>(now_us) - static_cast<uint32_t>(angle_prev_ts);
-    float dt = static_cast<float>(dt_us) * 1e-6f;
-    if (dt <= 0.0f || dt > 0.5f) dt = 1e-3f;
+    if (dt_us == 0u) return;
     angle_prev_ts = now_us;
+    if (dt_us > 0x80000000u) return;
+    float dt = static_cast<float>(dt_us) * 1e-6f;
+    if (dt > 0.5f) dt = 1e-3f;
 
     const PhaseCurrent_s current = motor_.current_sense->getPhaseCurrents();
     const ABCurrent_s ab = motor_.current_sense->getABCurrents(current);
@@ -101,20 +103,25 @@ class ActiveFluxOrtegaSensor : public Sensor {
     electrical_angle = core_.electricalAngleRad();
 
     float d_elec = electrical_angle - electrical_angle_prev;
-    if (fabsf(d_elec) > _2PI * 0.5f) {
+    if (!std::isfinite(d_elec)) {
+      d_elec = 0.0f;
+    } else if (fabsf(d_elec) > _2PI * 0.5f) {
       d_elec += (d_elec > 0.0f) ? -_2PI : _2PI;
     }
     angle_track_ += d_elec;
 
     const int pp = motor_.pole_pairs > 0 ? motor_.pole_pairs : sl_cfg::kDefaultPolePairs;
     const float full_rot_elec = _2PI * static_cast<float>(pp);
-    while (angle_track_ >= full_rot_elec) {
-      full_rotations += 1;
-      angle_track_ -= full_rot_elec;
-    }
-    while (angle_track_ < 0.0f) {
-      full_rotations -= 1;
-      angle_track_ += full_rot_elec;
+    if (!std::isfinite(angle_track_)) {
+      angle_track_ = electrical_angle;
+    } else if (angle_track_ >= full_rot_elec || angle_track_ < 0.0f) {
+      const float turns = std::floor(angle_track_ / full_rot_elec);
+      if (std::isfinite(turns)) {
+        full_rotations += static_cast<int32_t>(turns);
+        angle_track_ -= turns * full_rot_elec;
+      } else {
+        angle_track_ = electrical_angle;
+      }
     }
     angle_prev = angle_track_ / static_cast<float>(pp);
     electrical_angle_prev = electrical_angle;

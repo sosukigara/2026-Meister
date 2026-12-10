@@ -396,6 +396,41 @@ void test_degrees_steps_roundtrip(void) {
   TEST_ASSERT_EQUAL_UINT16(0, feetech::DegreesToSteps(INFINITY));
 }
 
+void test_status_parser_checksum_0xff_not_reinterpreted_as_header(void) {
+  // Construct a valid status packet whose checksum byte is 0xFF (same as kHeader0).
+  // id=0x01, len=0x03, err=0x00, data=0xFC -> sum = 0x100 -> ~sum & 0xFF = 0xFF.
+  const uint8_t pkt_ff[7] = {0xFF, 0xFF, 0x01, 0x03, 0x00, 0xFC, 0xFF};
+  TEST_ASSERT_EQUAL_UINT8(0xFF, bus::ComputeChecksum(pkt_ff + 2, 4));
+
+  StatusParser parser;
+  parser.feed(pkt_ff, sizeof(pkt_ff));
+  Status out[2];
+  TEST_ASSERT_EQUAL_UINT(1, parser.drain(out, 2));
+  TEST_ASSERT_EQUAL_UINT8(0x01, out[0].id);
+  TEST_ASSERT_EQUAL_UINT8(0xFC, out[0].data[0]);
+  // Consumed packet's 0xFF checksum must NOT be left pending as a phantom header byte.
+  TEST_ASSERT_EQUAL_UINT(0, parser.pending());
+  TEST_ASSERT_EQUAL_UINT(0, parser.dropped());
+
+  // Feeding the next valid packet immediately must parse cleanly with zero drops.
+  parser.feed(kStatusB, sizeof(kStatusB));
+  TEST_ASSERT_EQUAL_UINT(1, parser.drain(out, 2));
+  TEST_ASSERT_EQUAL_UINT8(0x06, out[0].id);
+  TEST_ASSERT_EQUAL_UINT(0, parser.pending());
+  TEST_ASSERT_EQUAL_UINT(0, parser.dropped());
+}
+
+void test_status_parser_zero_max_items_preserves_data(void) {
+  StatusParser parser;
+  parser.feed(kStatusA, sizeof(kStatusA));
+  Status first[1];
+  TEST_ASSERT_EQUAL_UINT(1, parser.drain(first, 1));
+  TEST_ASSERT_EQUAL_UINT8(0x5A, first[0].data[0]);
+  // drain with max_items == 0 must be a no-op without compacting.
+  TEST_ASSERT_EQUAL_UINT(0, parser.drain(first, 0));
+  TEST_ASSERT_EQUAL_UINT8(0x5A, first[0].data[0]);
+}
+
 int main(void) {
   UNITY_BEGIN();
 
@@ -427,6 +462,8 @@ int main(void) {
   RUN_TEST(test_build_rejects_bad_id_and_small_buffer);
   RUN_TEST(test_split_join_word_roundtrip);
   RUN_TEST(test_degrees_steps_roundtrip);
+  RUN_TEST(test_status_parser_checksum_0xff_not_reinterpreted_as_header);
+  RUN_TEST(test_status_parser_zero_max_items_preserves_data);
 
   return UNITY_END();
 }

@@ -17,7 +17,7 @@ class ScopedMutex {
   ~ScopedMutex() {
     if (m_ && locked_) xSemaphoreGive(m_);
   }
-  bool locked() const { return !m_ || locked_; }
+  bool locked() const { return m_ != nullptr && locked_; }
 
  private:
   SemaphoreHandle_t m_;
@@ -39,6 +39,9 @@ SlBoard::SlBoard(int i2c_bus, int sda_pin, int scl_pin, bool poll_vin)
 void SlBoard::begin() {
   if (!i2c_mutex_) {
     i2c_mutex_ = xSemaphoreCreateMutex();
+    if (!i2c_mutex_) {
+      Serial.println(F("#ERR SlBoard failed to create I2C mutex"));
+    }
   }
   i2c_.begin(sda_pin_, scl_pin_, sl_cfg::kI2cClockHz);
   i2c_.setTimeOut(5);  // Keep I2C NACK/bus-glitch stalls short
@@ -77,8 +80,11 @@ void SlBoard::bgTaskEntry(void* arg) {
 void SlBoard::startBackgroundTask(uint32_t period_ms) {
   if (bg_task_ != nullptr) return;
   bg_period_ms_ = period_ms > 0 ? period_ms : sl_cfg::kOuterLoopPeriodMs;
-  xTaskCreatePinnedToCore(&SlBoard::bgTaskEntry, "sl_io", sl_cfg::kIoTaskStackBytes, this,
-                          sl_cfg::kIoTaskPriority, &bg_task_, sl_cfg::kIoTaskCore);
+  if (xTaskCreatePinnedToCore(&SlBoard::bgTaskEntry, "sl_io", sl_cfg::kIoTaskStackBytes, this,
+                              sl_cfg::kIoTaskPriority, &bg_task_, sl_cfg::kIoTaskCore) != pdPASS) {
+    bg_task_ = nullptr;
+    Serial.println(F("#ERR SlBoard failed to start background task"));
+  }
 }
 
 bool SlBoard::setAs5600FastMode() {
@@ -186,7 +192,9 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
   }
 
   const uint32_t dt_ms = static_cast<uint32_t>(now_ms - prev_ms_);
-  if (dt_ms > 0) {
+  if (dt_ms > 0x80000000u) {
+    prev_ms_ = now_ms;
+  } else if (dt_ms > 0u) {
     const float dt_s = static_cast<float>(dt_ms) * 1e-3f;
     vel_filter_.update(angle, dt_s);
     wheel_vel_rad_s_.store(vel_filter_.velocityRadS(), std::memory_order_relaxed);

@@ -187,6 +187,56 @@ void test_negative_yaw_wraps_and_rejects_non_finite_bias(void) {
   TEST_ASSERT_FLOAT_WITHIN(0.2f, 350.0f, yaw.yaw_deg());
 }
 
+void test_nullptr_bias_and_overflow_inputs_remain_finite(void) {
+  YawTracker yaw;
+  yaw.Reset();
+  yaw.SetBias(nullptr);
+  yaw.BiasSample(nullptr);
+  yaw.FinishBias();
+
+  yaw.Update(LevelRaw(10.0f), 0);
+  yaw.Update(LevelRaw(10.0f), 1000);
+  const float baseline = yaw.yaw_deg();
+  TEST_ASSERT_FLOAT_WITHIN(0.2f, 10.0f, baseline);
+
+  // Extreme finite gyro/accel values must not poison yaw_deg_ to NaN via float overflow.
+  RawImu extreme = LevelRaw(3.4e38f);
+  extreme.accel[1] = 1.0e25f;
+  extreme.accel[2] = 1.0e25f;
+  yaw.Update(extreme, 2000);
+  TEST_ASSERT_TRUE(std::isfinite(yaw.yaw_deg()));
+  TEST_ASSERT_TRUE(std::isfinite(yaw.yaw_rate_deg()));
+  TEST_ASSERT_TRUE(yaw.yaw_deg() >= 0.0f && yaw.yaw_deg() < 360.0f);
+}
+
+void test_micros_rollover_integrates_cleanly(void) {
+  YawTracker yaw;
+  yaw.Reset();
+  RawImu a = LevelRaw(90.0f);
+  a.timestamp_us = 0xFFFF0000u;
+  yaw.Update(a);
+
+  RawImu b = LevelRaw(90.0f);
+  // 1,000,000 us across 32-bit wraparound
+  b.timestamp_us = a.timestamp_us + 1000000u;
+  yaw.Update(b);
+  TEST_ASSERT_FLOAT_WITHIN(0.2f, 90.0f, yaw.yaw_deg());
+}
+
+void test_nan_sample_does_not_corrupt_subsequent_dt(void) {
+  YawTracker yaw;
+  yaw.Reset();
+  yaw.Update(LevelRaw(20.0f), 1000);
+
+  RawImu bad = LevelRaw(20.0f);
+  bad.accel[0] = NAN;
+  yaw.Update(bad, 1500);
+
+  // Next valid sample at 2000 ms integrates the full 1 s since 1000 ms cleanly.
+  yaw.Update(LevelRaw(20.0f), 2000);
+  TEST_ASSERT_FLOAT_WITHIN(0.2f, 20.0f, yaw.yaw_deg());
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_integrates_constant_yaw_rate);
@@ -202,5 +252,8 @@ int main(void) {
   RUN_TEST(test_stationary_initializes_and_tracks_tilt);
   RUN_TEST(test_backwards_timestamp_does_not_integrate);
   RUN_TEST(test_negative_yaw_wraps_and_rejects_non_finite_bias);
+  RUN_TEST(test_nullptr_bias_and_overflow_inputs_remain_finite);
+  RUN_TEST(test_micros_rollover_integrates_cleanly);
+  RUN_TEST(test_nan_sample_does_not_corrupt_subsequent_dt);
   return UNITY_END();
 }

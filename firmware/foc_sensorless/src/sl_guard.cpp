@@ -6,7 +6,7 @@
 
 namespace {
 
-SlGuard* g_guard = nullptr;
+SlGuard* volatile g_guard = nullptr;
 
 }  // namespace
 
@@ -39,12 +39,18 @@ void SlGuard::begin() {
   g_guard = this;
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
   timer_ = timerBegin(1000000);  // 1 MHz (1 us/tick)
-  if (timer_ == nullptr) return;
+  if (timer_ == nullptr) {
+    Serial.println(F("#ERR SlGuard timerBegin failed"));
+    return;
+  }
   timerAttachInterrupt(timer_, &SlGuard::onTimer);
   timerAlarm(timer_, 10000, true, 0);  // 10 ms periodic
 #else
   timer_ = timerBegin(0, 80, true);
-  if (timer_ == nullptr) return;
+  if (timer_ == nullptr) {
+    Serial.println(F("#ERR SlGuard timerBegin failed"));
+    return;
+  }
   timerAttachInterrupt(timer_, &SlGuard::onTimer, true);
   timerAlarmWrite(timer_, 10000, true);
   timerAlarmEnable(timer_);

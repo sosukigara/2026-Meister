@@ -155,7 +155,7 @@ bool FocDrive::diagnose() {
     const PhaseCurrent_s c = cs_.getPhaseCurrents();
     const float peak = foc::clarkePhaseCurrentAmps(c.a, c.b);
     // Blocking loop bypasses poll(), so check OC per sample.
-    if (peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kHardOcTripAmps) {
+    if (!std::isfinite(peak) || peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kHardOcTripAmps) {
       emergencyStop();
       printPrefix();
       Serial.print(F("DIAG OC aborted, I="));
@@ -229,7 +229,7 @@ bool FocDrive::probeCurrents() {
     for (int w = 0; w < 100; ++w) {
       const PhaseCurrent_s cw = cs_.getPhaseCurrents();
       const float peak = foc::clarkePhaseCurrentAmps(cw.a, cw.b);
-      if (peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kHardOcTripAmps) {
+      if (!std::isfinite(peak) || peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kHardOcTripAmps) {
         driver_.setPwm(0, 0, 0);
         emergencyStop();
         printPrefix();
@@ -241,10 +241,21 @@ bool FocDrive::probeCurrents() {
       delay(2);
     }
     PhaseCurrent_s c = cs_.getPhaseCurrents();
+    const float init_peak = foc::clarkePhaseCurrentAmps(c.a, c.b);
+    if (!std::isfinite(init_peak) || init_peak >= foc_cfg::kOpenLoopOcTripAmps ||
+        init_peak >= foc_cfg::kHardOcTripAmps) {
+      driver_.setPwm(0, 0, 0);
+      emergencyStop();
+      printPrefix();
+      Serial.print(F("PROBE OC aborted, I="));
+      Serial.print(init_peak, 2);
+      Serial.println(F(" A"));
+      return false;
+    }
     for (int i = 0; i < 100; ++i) {
       const PhaseCurrent_s c1 = cs_.getPhaseCurrents();
       const float peak = foc::clarkePhaseCurrentAmps(c1.a, c1.b);
-      if (peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kHardOcTripAmps) {
+      if (!std::isfinite(peak) || peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kHardOcTripAmps) {
         driver_.setPwm(0, 0, 0);
         emergencyStop();
         printPrefix();
@@ -267,7 +278,7 @@ bool FocDrive::probeCurrents() {
     Serial.print(F(" ib "));
     Serial.print(c.b, 3);
     Serial.print(F(" ratio "));
-    Serial.println(c.b != 0.0f ? fabsf(c.a / c.b) : 0.0f, 3);
+    Serial.println(fabsf(c.b) > 1e-4f ? fabsf(c.a / c.b) : 0.0f, 3);
   }
   motor_.disable();
   openloop_cool_active_ = true;

@@ -120,6 +120,8 @@ inline void appendUint64(char* out, size_t cap, size_t& pos, uint64_t v) {
 
 inline void appendFixed(char* out, size_t cap, size_t& pos, float val,
                         uint32_t scale, uint8_t decimals) {
+  constexpr uint8_t kMaxDecimals = 8;
+  if (scale == 0u || decimals > kMaxDecimals) return;
   if (!std::isfinite(val)) val = 0.0f;
   const bool neg = val < 0.0f;
   const double mag = static_cast<double>(neg ? -val : val);

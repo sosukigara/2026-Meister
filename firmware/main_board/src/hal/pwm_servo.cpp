@@ -55,13 +55,22 @@ bool PwmServoChannel::setAngleTenths(int16_t tenths) {
       static_cast<int32_t>(rangeMaxTenths_) - static_cast<int32_t>(rangeMinTenths_));
   const uint64_t delta = static_cast<uint64_t>(
       static_cast<int32_t>(tenths) - static_cast<int32_t>(rangeMinTenths_));
-  const uint64_t scale = (1ULL << resolutionBits_) * static_cast<uint64_t>(freqHz_);
-  const uint64_t num =
-      (static_cast<uint64_t>(minUs_) * span +
-       delta * static_cast<uint64_t>(maxUs_ - minUs_)) *
-      scale;
-  const uint64_t den = span * 1000000ULL;
-  const uint32_t duty = static_cast<uint32_t>((num + den / 2ULL) / den);
+  const double pulseUs = static_cast<double>(minUs_) +
+                         (static_cast<double>(delta) *
+                          static_cast<double>(maxUs_ - minUs_)) /
+                             static_cast<double>(span);
+  const double maxTicks = static_cast<double>(1ULL << resolutionBits_);
+  const double rawDuty = (pulseUs * static_cast<double>(freqHz_) * maxTicks) / 1000000.0;
+  const uint32_t maxDuty = static_cast<uint32_t>((1ULL << resolutionBits_) - 1ULL);
+  uint32_t duty = 0;
+  if (rawDuty >= static_cast<double>(maxDuty)) {
+    duty = maxDuty;
+  } else if (rawDuty > 0.0) {
+    duty = static_cast<uint32_t>(rawDuty + 0.5);
+    if (duty > maxDuty) {
+      duty = maxDuty;
+    }
+  }
   ledc::write(static_cast<uint8_t>(pin_), duty);
   return true;
 }

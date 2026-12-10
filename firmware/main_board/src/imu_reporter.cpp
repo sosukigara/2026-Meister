@@ -27,8 +27,9 @@ void ImuReporter::begin() {
   lastRetryMs_ = now;
   hal::imu_bno055::startInit(config::kImuSdaPin, config::kImuSclPin,
                              config::kImuAddr, now);
-  initializing_ = (hal::imu_bno055::pollInit(now) ==
-                   hal::imu_bno055::InitStatus::kInProgress);
+  const auto status = hal::imu_bno055::pollInit(now);
+  initializing_ = (status == hal::imu_bno055::InitStatus::kInProgress);
+  ok_ = (status == hal::imu_bno055::InitStatus::kReady);
 }
 
 void ImuReporter::tick() {

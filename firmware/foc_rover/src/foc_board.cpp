@@ -55,7 +55,10 @@ float FocBoard::vinVolts() const {
   return analogReadMilliVolts(foc_cfg::kVinSensePin) * foc_cfg::kVinDividerRatio / 1000.0f;
 }
 
-bool FocBoard::undervoltage() const { return vinVolts() < foc_cfg::kUndervoltageVolts; }
+bool FocBoard::undervoltage() const {
+  const float v = vinVolts();
+  return !std::isfinite(v) || v < foc_cfg::kUndervoltageVolts;
+}
 
 bool FocBoard::overvoltage() const {
   const float v = vinVolts();
