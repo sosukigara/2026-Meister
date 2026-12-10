@@ -18,6 +18,7 @@ import argparse
 import math
 import sys
 import time
+from typing import Protocol
 
 import serial
 
@@ -26,7 +27,28 @@ MAX_CLOSED_LOOP_RPS = 12.0
 MAX_CURRENT_LIMIT_A = 2.5
 
 
-def drain(ser: serial.Serial, duration_s: float) -> list[str]:
+class SerialPortLike(Protocol):
+    def readline(self) -> bytes: ...
+    def write(self, data: bytes) -> int | None: ...
+    def flush(self) -> None: ...
+
+
+def parse_ramp(raw: str) -> list[float]:
+    tokens = [tok.strip() for tok in raw.split(",") if tok.strip()]
+    if not tokens:
+        raise ValueError("ramp must not be empty")
+    values: list[float] = []
+    for tok in tokens:
+        val = float(tok)
+        if not math.isfinite(val) or abs(val) > MAX_CLOSED_LOOP_RPS:
+            raise ValueError(
+                f"ramp setpoint {val!r} out of finite bounds (+-{MAX_CLOSED_LOOP_RPS:.0f} rps)"
+            )
+        values.append(val)
+    return values
+
+
+def drain(ser: SerialPortLike, duration_s: float) -> list[str]:
     lines: list[str] = []
     end = time.monotonic() + duration_s
     while time.monotonic() < end:
@@ -40,7 +62,7 @@ def drain(ser: serial.Serial, duration_s: float) -> list[str]:
     return lines
 
 
-def expect(ser: serial.Serial, token: str, timeout_s: float) -> bool:
+def expect(ser: SerialPortLike, token: str, timeout_s: float) -> bool:
     end = time.monotonic() + timeout_s
     while time.monotonic() < end:
         raw = ser.readline()
@@ -54,14 +76,18 @@ def expect(ser: serial.Serial, token: str, timeout_s: float) -> bool:
     return False
 
 
-def send(ser: serial.Serial, cmd: str, quiet: bool = False) -> None:
+def send(ser: SerialPortLike, cmd: str, quiet: bool = False) -> None:
     if not quiet:
         print(f"> {cmd}", flush=True)
     ser.write((cmd + "\n").encode("ascii"))
 
 
+def _has_fault(line: str) -> bool:
+    return "#FAULT" in line or "ERR" in line
+
+
 def run(
-    ser: serial.Serial,
+    ser: SerialPortLike,
     channel: int,
     hold_s: float,
     current_limit: float,
@@ -79,9 +105,14 @@ def run(
         return 1
 
     send(ser, "O 1")
-    drain(ser, hold_s)
+    open_loop_lines = drain(ser, hold_s)
     send(ser, "S")
-    expect(ser, "#STOP", 2.0)
+    if not expect(ser, "#STOP", 2.0):
+        print("ERR: board did not acknowledge #STOP after open-loop spin", file=sys.stderr)
+        return 1
+    if any(_has_fault(line) for line in open_loop_lines):
+        print("ERR: board reported fault/error during open-loop spin", file=sys.stderr)
+        return 1
     time.sleep(11.0)  # open-loop 10 s cooldown before next motion
 
     if not skip_probe:
@@ -115,12 +146,14 @@ def run(
                 line = raw.decode("ascii", "replace").strip()
                 if line:
                     print(f"< {line}", flush=True)
-                    if "#FAULT" in line or "ERR" in line:
+                    if _has_fault(line):
                         print(f"ERR: board faulted during W {rps}", file=sys.stderr)
                         send(ser, "S")
                         return 1
         send(ser, "S")
-        expect(ser, "#STOP", 2.0)
+        if not expect(ser, "#STOP", 2.0):
+            print(f"ERR: board did not acknowledge #STOP after W {rps}", file=sys.stderr)
+            return 1
         time.sleep(1.0)
 
     print("OK: sequence complete, check #IOL / CSV telemetry above", flush=True)
@@ -138,21 +171,36 @@ def main() -> int:
     ap.add_argument("--skip-probe", action="store_true", help="skip the I 3-phase current probe")
     args = ap.parse_args()
 
+    if args.baud <= 0:
+        print("ERR: baud must be a positive integer", file=sys.stderr)
+        return 1
     if not (math.isfinite(args.hold) and args.hold > 0):
         print("ERR: hold must be a positive finite number", file=sys.stderr)
         return 1
-    ramp = [float(x) for x in args.ramp.split(",") if x.strip()]
-    if not ramp or any(not math.isfinite(x) or abs(x) > MAX_CLOSED_LOOP_RPS for x in ramp):
-        print(f"ERR: ramp must be finite and within +-{MAX_CLOSED_LOOP_RPS:.0f} rps (firmware clamp)", file=sys.stderr)
+    try:
+        ramp = parse_ramp(args.ramp)
+    except ValueError as exc:
+        print(f"ERR: {exc}", file=sys.stderr)
         return 1
     if not (math.isfinite(args.current_limit) and 0.1 <= args.current_limit <= MAX_CURRENT_LIMIT_A):
         print(f"ERR: current-limit must be 0.1-{MAX_CURRENT_LIMIT_A:.1f} A", file=sys.stderr)
         return 1
 
-    ser = serial.Serial(args.port, args.baud, timeout=0.05)
-    ser.reset_input_buffer()
     try:
+        ser = serial.Serial(args.port, args.baud, timeout=0.05)
+    except serial.SerialException as exc:
+        print(f"ERR: failed to open {args.port}: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        ser.reset_input_buffer()
         return run(ser, args.channel, args.hold, args.current_limit, ramp, args.skip_probe)
+    except KeyboardInterrupt:
+        print("\nInterrupted; sending emergency stop.", file=sys.stderr)
+        return 130
+    except serial.SerialException as exc:
+        print(f"ERR: serial I/O failure: {exc}", file=sys.stderr)
+        return 1
     finally:
         # Always issue an emergency stop before closing, especially on Ctrl-C during open-loop spin.
         try:

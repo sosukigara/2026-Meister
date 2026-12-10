@@ -16,6 +16,14 @@ if [ ! -e "$DEV" ]; then
   echo "Camera device not found: $DEV" >&2
   exit 1
 fi
+if ! [[ "$EXPOSURE" =~ ^[1-9][0-9]*$ ]]; then
+  echo "Invalid exposure_absolute (expected positive integer): $EXPOSURE" >&2
+  exit 1
+fi
+if ! [[ "$WB_TEMP" =~ ^[1-9][0-9]*$ ]]; then
+  echo "Invalid wb_temp (expected positive integer): $WB_TEMP" >&2
+  exit 1
+fi
 
 echo "Locking AE/AWB on $DEV (exposure=$EXPOSURE, wb_temp=$WB_TEMP)..."
 # 1 = Manual Mode on standard UVC cameras (EMEET C960)
