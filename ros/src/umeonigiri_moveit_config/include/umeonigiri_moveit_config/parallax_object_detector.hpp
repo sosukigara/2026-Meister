@@ -73,8 +73,14 @@ inline std::optional<cv::Mat> compute_ground_plane_homography(
   double plane_z,
   const CameraIntrinsics & intr) noexcept
 {
+  if (!std::isfinite(cam_prev[0]) || !std::isfinite(cam_prev[1]) || !std::isfinite(cam_prev[2]) ||
+    !std::isfinite(cam_curr[0]) || !std::isfinite(cam_curr[1]) || !std::isfinite(cam_curr[2]) ||
+    !std::isfinite(plane_z))
+  {
+    return std::nullopt;
+  }
   const double d = cam_prev[2] - plane_z;
-  if (d <= 0.05 || (cam_curr[2] - plane_z) <= 0.05) {
+  if (!std::isfinite(d) || d <= 0.05 || (cam_curr[2] - plane_z) <= 0.05) {
     return std::nullopt;
   }
 
@@ -138,18 +144,29 @@ inline ParallaxEvidence compute_parallax_evidence(
   double diff_thresh = 24.0)
 {
   ParallaxEvidence out;
-  out.baseline_m = baseline_m;
+  out.baseline_m = std::isfinite(baseline_m) ? baseline_m : 0.0;
   if (prev_bgr.empty() || curr_bgr.empty() || prev_bgr.size() != curr_bgr.size() ||
-    h_prev_to_curr.empty())
+    prev_bgr.type() != CV_8UC3 || curr_bgr.type() != CV_8UC3 ||
+    h_prev_to_curr.rows != 3 || h_prev_to_curr.cols != 3 ||
+    (h_prev_to_curr.type() != CV_64F && h_prev_to_curr.type() != CV_32F))
   {
     return out;
+  }
+  bottom_exclude_ratio = std::isfinite(bottom_exclude_ratio) ? bottom_exclude_ratio : 0.0;
+  diff_thresh = (std::isfinite(diff_thresh) && diff_thresh > 0.0) ? diff_thresh : 24.0;
+
+  cv::Mat h_64f;
+  if (h_prev_to_curr.type() == CV_64F) {
+    h_64f = h_prev_to_curr;
+  } else {
+    h_prev_to_curr.convertTo(h_64f, CV_64F);
   }
 
   // Run homography warp + Lab residual at <=160px width (~16x fewer pixels vs 640px).
   constexpr int kMaxParallaxWidth = 160;
   cv::Mat prev_work = prev_bgr;
   cv::Mat curr_work = curr_bgr;
-  cv::Mat h_work = h_prev_to_curr;
+  cv::Mat h_work = h_64f;
   double sx = 1.0;
   double sy = 1.0;
   if (curr_bgr.cols > kMaxParallaxWidth) {
@@ -169,7 +186,7 @@ inline ParallaxEvidence compute_parallax_evidence(
       1.0 / sx, 0.0, 0.0,
       0.0, 1.0 / sy, 0.0,
       0.0, 0.0, 1.0);
-    h_work = s_mat * h_prev_to_curr * s_inv;
+    h_work = s_mat * h_64f * s_inv;
   }
 
   cv::Mat warped;
@@ -245,11 +262,16 @@ inline ParallaxEvidence compute_parallax_evidence(
 inline double parallax_box_overlap_ratio(
   const ParallaxEvidence & ev, double cx, double cy, double w, double h) noexcept
 {
-  if (!ev.active || ev.mask.empty() || ev.valid_region.empty()) {
+  if (!ev.active || ev.mask.empty() || ev.valid_region.empty() ||
+    ev.mask.type() != CV_8UC1 || ev.valid_region.type() != CV_8UC1 ||
+    ev.mask.size() != ev.valid_region.size() ||
+    !std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(w) || !std::isfinite(h) ||
+    w < 0.0 || h < 0.0)
+  {
     return -1.0;
   }
-  const double sx = (ev.scale_x > 0.0) ? ev.scale_x : 1.0;
-  const double sy = (ev.scale_y > 0.0) ? ev.scale_y : 1.0;
+  const double sx = (std::isfinite(ev.scale_x) && ev.scale_x > 0.0) ? ev.scale_x : 1.0;
+  const double sy = (std::isfinite(ev.scale_y) && ev.scale_y > 0.0) ? ev.scale_y : 1.0;
   const double scx = cx * sx;
   const double scy = cy * sy;
   const double sw = w * sx;
@@ -282,6 +304,13 @@ inline std::optional<TriangulatedPoint> triangulate_two_view_3d(
   const CameraIntrinsics & intr,
   double max_ray_gap_m = 0.035) noexcept
 {
+  if (!std::isfinite(u1) || !std::isfinite(v1) || !std::isfinite(u2) || !std::isfinite(v2) ||
+    !std::isfinite(cam1[0]) || !std::isfinite(cam1[1]) || !std::isfinite(cam1[2]) ||
+    !std::isfinite(cam2[0]) || !std::isfinite(cam2[1]) || !std::isfinite(cam2[2]) ||
+    !std::isfinite(floor_z) || !std::isfinite(max_ray_gap_m) || max_ray_gap_m < 0.0)
+  {
+    return std::nullopt;
+  }
   const double inv_f = 1.0 / intr.fx();
   auto make_unit_ray = [&](double u, double v, const Mat3 & r_opt) -> Vec3 {
       const Vec3 ro{(u - intr.cx()) * inv_f, (v - intr.cy()) * inv_f, 1.0};
@@ -298,13 +327,15 @@ inline std::optional<TriangulatedPoint> triangulate_two_view_3d(
   const double d = d1[0] * w0[0] + d1[1] * w0[1] + d1[2] * w0[2];
   const double e = d2[0] * w0[0] + d2[1] * w0[1] + d2[2] * w0[2];
   const double denom = 1.0 - b * b;
-  if (denom < 1e-5) {
+  if (!std::isfinite(denom) || denom < 1e-5) {
     return std::nullopt;  // Nearly parallel rays
   }
 
   const double t1 = (b * e - d) / denom;
   const double t2 = (e - b * d) / denom;
-  if (t1 <= 0.03 || t2 <= 0.03 || t1 > 3.5 || t2 > 3.5) {
+  if (!std::isfinite(t1) || !std::isfinite(t2) || t1 <= 0.03 || t2 <= 0.03 || t1 > 3.5 ||
+    t2 > 3.5)
+  {
     return std::nullopt;
   }
 
@@ -314,7 +345,7 @@ inline std::optional<TriangulatedPoint> triangulate_two_view_3d(
     (p1[0] - p2[0]) * (p1[0] - p2[0]) +
     (p1[1] - p2[1]) * (p1[1] - p2[1]) +
     (p1[2] - p2[2]) * (p1[2] - p2[2]));
-  if (gap > max_ray_gap_m) {
+  if (!std::isfinite(gap) || gap > max_ray_gap_m) {
     return std::nullopt;
   }
 
@@ -337,9 +368,14 @@ inline GraspGeometry extract_class_agnostic_grasp_geometry(
   double max_grasp_width_m = 0.075)
 {
   GraspGeometry out;
-  out.cx = box_cx;
-  out.cy = box_cy;
-  if (bgr.empty() || box_w < 8.0 || box_h < 8.0) {
+  out.cx = std::isfinite(box_cx) ? box_cx : 0.0;
+  out.cy = std::isfinite(box_cy) ? box_cy : 0.0;
+  if (bgr.empty() || bgr.type() != CV_8UC3 ||
+    !std::isfinite(box_cx) || !std::isfinite(box_cy) ||
+    !std::isfinite(box_w) || !std::isfinite(box_h) ||
+    !std::isfinite(plane_z) || !std::isfinite(max_grasp_width_m) ||
+    box_w < 8.0 || box_h < 8.0)
+  {
     return out;
   }
 
@@ -362,35 +398,43 @@ inline GraspGeometry extract_class_agnostic_grasp_geometry(
   cv::cvtColor(bgr(cv::Rect(x0, y0, rw, rh)), roi_lab, cv::COLOR_BGR2Lab);
   cv::GaussianBlur(roi_lab, roi_lab, cv::Size(3, 3), 0.0);
 
-  // Robust median of the 1-px ROI border resists adjacent objects and cast shadows.
-  const size_t border_cap = static_cast<size_t>(2 * (rw + rh));
-  std::vector<uint8_t> bl, ba, bb;
-  bl.reserve(border_cap);
-  ba.reserve(border_cap);
-  bb.reserve(border_cap);
-  auto accum = [&](int y, int x) {
-      const cv::Vec3b & p = roi_lab.at<cv::Vec3b>(y, x);
-      bl.push_back(p[0]);
-      ba.push_back(p[1]);
-      bb.push_back(p[2]);
+  // Zero-heap 256-bin histogram median of the 1-px ROI border resists shadows and adjacent objects.
+  std::array<std::array<int, 256>, 3> bhist{};
+  int bcount = 0;
+  auto accum_px = [&](const cv::Vec3b & p) {
+      ++bhist[0][p[0]];
+      ++bhist[1][p[1]];
+      ++bhist[2][p[2]];
+      ++bcount;
     };
+  const cv::Vec3b * top_row = roi_lab.ptr<cv::Vec3b>(0);
   for (int x = 0; x < rw; ++x) {
-    accum(0, x);
-    if (rh > 1) {accum(rh - 1, x);}
+    accum_px(top_row[x]);
+  }
+  if (rh > 1) {
+    const cv::Vec3b * bot_row = roi_lab.ptr<cv::Vec3b>(rh - 1);
+    for (int x = 0; x < rw; ++x) {
+      accum_px(bot_row[x]);
+    }
   }
   for (int y = 1; y + 1 < rh; ++y) {
-    accum(y, 0);
-    if (rw > 1) {accum(y, rw - 1);}
+    const cv::Vec3b * rp = roi_lab.ptr<cv::Vec3b>(y);
+    accum_px(rp[0]);
+    if (rw > 1) {accum_px(rp[rw - 1]);}
   }
-  auto median_u8 = [](std::vector<uint8_t> & v) -> double {
-      if (v.empty()) {return 128.0;}
-      const size_t mid = v.size() / 2;
-      std::nth_element(v.begin(), v.begin() + static_cast<ptrdiff_t>(mid), v.end());
-      return static_cast<double>(v[mid]);
+  auto hist_median = [&](int ch) -> double {
+      if (bcount == 0) {return 128.0;}
+      const int half = bcount / 2;
+      int acc = 0;
+      for (int v = 0; v < 256; ++v) {
+        acc += bhist[static_cast<size_t>(ch)][static_cast<size_t>(v)];
+        if (acc > half) {return static_cast<double>(v);}
+      }
+      return 128.0;
     };
-  const double bg_l = median_u8(bl);
-  const double bg_a = median_u8(ba);
-  const double bg_b = median_u8(bb);
+  const double bg_l = hist_median(0);
+  const double bg_a = hist_median(1);
+  const double bg_b = hist_median(2);
 
   cv::Mat dist_u8(rh, rw, CV_8UC1);
   for (int y = 0; y < rh; ++y) {
@@ -490,7 +534,9 @@ inline bool is_point_near_map_wall(
   double wall_margin_m = 0.12,
   int8_t occupied_threshold = 50) noexcept
 {
-  if (!grid.valid() || wall_margin_m < 0.0) {
+  if (!grid.valid() || !std::isfinite(map_x) || !std::isfinite(map_y) ||
+    !std::isfinite(wall_margin_m) || wall_margin_m < 0.0)
+  {
     return false;
   }
   const double dx = map_x - grid.origin_x;
@@ -533,7 +579,9 @@ public:
     double bottom_exclude_ratio = 0.0,
     double alpha = 0.12)
   {
-    if (bgr.empty()) {return;}
+    if (bgr.empty() || bgr.type() != CV_8UC3) {return;}
+    bottom_exclude_ratio = std::isfinite(bottom_exclude_ratio) ? bottom_exclude_ratio : 0.0;
+    alpha = std::isfinite(alpha) ? alpha : 0.12;
     // Downscale to <=160px before BGR->Lab (~16x faster than 640x360) and use histogram median+MAD
     // so large objects or shadows in frame cannot bias the learned floor distribution.
     constexpr int kMaxFloorWidth = 160;
@@ -554,7 +602,9 @@ public:
 
     cv::Mat valid_small, mask_small;
     const bool use_parallax =
-      parallax_ev.active && !parallax_ev.valid_region.empty() && !parallax_ev.mask.empty();
+      parallax_ev.active &&
+      !parallax_ev.valid_region.empty() && parallax_ev.valid_region.type() == CV_8UC1 &&
+      !parallax_ev.mask.empty() && parallax_ev.mask.type() == CV_8UC1;
     if (use_parallax) {
       valid_small = parallax_ev.valid_region;
       mask_small = parallax_ev.mask;
@@ -638,7 +688,12 @@ public:
   double box_floor_deviation(
     const cv::Mat & bgr, double cx, double cy, double w, double h) const
   {
-    if (!ready() || bgr.empty()) {return 0.0;}
+    if (!ready() || bgr.empty() || bgr.type() != CV_8UC3 ||
+      !std::isfinite(cx) || !std::isfinite(cy) ||
+      !std::isfinite(w) || !std::isfinite(h) || w < 0.0 || h < 0.0)
+    {
+      return 0.0;
+    }
     const int x0 = std::clamp(static_cast<int>(std::floor(cx - 0.35 * w)), 0, bgr.cols - 1);
     const int y0 = std::clamp(static_cast<int>(std::floor(cy - 0.35 * h)), 0, bgr.rows - 1);
     const int x1 = std::clamp(static_cast<int>(std::ceil(cx + 0.35 * w)), x0 + 1, bgr.cols);

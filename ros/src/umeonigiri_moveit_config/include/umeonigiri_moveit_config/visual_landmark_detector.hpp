@@ -55,14 +55,19 @@ public:
     VisualLandmark out;
     out.label = label.empty() ? "object" : label;
     out.class_id = class_id.empty() ? out.label : class_id;
-    out.score = score;
-    out.cx = box_cx;
-    out.cy = box_cy;
-    out.width = box_w;
-    out.height = box_h;
-    out.area = std::max(1.0, box_w * box_h);
+    out.score = std::isfinite(score) ? score : 0.0;
+    out.cx = std::isfinite(box_cx) ? box_cx : 0.0;
+    out.cy = std::isfinite(box_cy) ? box_cy : 0.0;
+    out.width = (std::isfinite(box_w) && box_w > 0.0) ? box_w : 0.0;
+    out.height = (std::isfinite(box_h) && box_h > 0.0) ? box_h : 0.0;
+    out.area = std::max(1.0, out.width * out.height);
 
-    if (bgr.empty() || box_w < 10.0 || box_h < 10.0) {
+    if (bgr.empty() || bgr.depth() != CV_8U ||
+      (bgr.channels() != 1 && bgr.channels() != 3 && bgr.channels() != 4) ||
+      !std::isfinite(box_cx) || !std::isfinite(box_cy) ||
+      !std::isfinite(box_w) || !std::isfinite(box_h) ||
+      box_w < 10.0 || box_h < 10.0)
+    {
       return out;
     }
 
@@ -79,8 +84,10 @@ public:
     }
 
     cv::Mat gray;
-    if (bgr.channels() >= 3) {
+    if (bgr.channels() == 3) {
       cv::cvtColor(bgr(cv::Rect(x0, y0, rw, rh)), gray, cv::COLOR_BGR2GRAY);
+    } else if (bgr.channels() == 4) {
+      cv::cvtColor(bgr(cv::Rect(x0, y0, rw, rh)), gray, cv::COLOR_BGRA2GRAY);
     } else {
       gray = bgr(cv::Rect(x0, y0, rw, rh)).clone();
     }
@@ -128,7 +135,11 @@ public:
   // Compute valid top-of-frame height after excluding the bottom self-arm/gripper band.
   static int valid_height_for_bottom_mask(int img_h, double bottom_exclude_ratio) noexcept
   {
-    const double clamped = std::clamp(bottom_exclude_ratio, 0.0, 0.45);
+    if (img_h <= 0) {
+      return 0;
+    }
+    const double finite_ratio = std::isfinite(bottom_exclude_ratio) ? bottom_exclude_ratio : 0.0;
+    const double clamped = std::clamp(finite_ratio, 0.0, 0.45);
     return std::max(1, static_cast<int>(std::floor(static_cast<double>(img_h) * (1.0 - clamped))));
   }
 
@@ -136,7 +147,9 @@ public:
   static bool is_in_bottom_exclusion(
     double cy, int img_h, double bottom_exclude_ratio) noexcept
   {
-    if (img_h <= 0 || bottom_exclude_ratio <= 0.0) {
+    if (img_h <= 0 || !std::isfinite(cy) || !std::isfinite(bottom_exclude_ratio) ||
+      bottom_exclude_ratio <= 0.0)
+    {
       return false;
     }
     return cy >= static_cast<double>(valid_height_for_bottom_mask(img_h, bottom_exclude_ratio));
@@ -156,12 +169,26 @@ public:
     double bottom_exclude_ratio = 0.0) const
   {
     std::vector<VisualLandmark> results;
-    if (bgr.empty()) {
+    if (bgr.empty() || bgr.depth() != CV_8U ||
+      (bgr.channels() != 1 && bgr.channels() != 3 && bgr.channels() != 4))
+    {
       return results;
+    }
+    min_area_px = (std::isfinite(min_area_px) && min_area_px > 0.0) ? min_area_px : 180.0;
+    max_area_ratio = (std::isfinite(max_area_ratio) && max_area_ratio > 0.0) ?
+      std::clamp(max_area_ratio, 0.001, 1.0) : 0.25;
+    bottom_exclude_ratio = std::isfinite(bottom_exclude_ratio) ? bottom_exclude_ratio : 0.0;
+
+    // Normalize 4-channel BGRA once so downstream BGR2Lab/BGR2GRAY conversions never throw.
+    cv::Mat bgr_norm;
+    if (bgr.channels() == 4) {
+      cv::cvtColor(bgr, bgr_norm, cv::COLOR_BGRA2BGR);
+    } else {
+      bgr_norm = bgr;
     }
 
     // Crop bottom self-arm/gripper band on native view before single-pass downscaling.
-    cv::Mat native_roi = bgr;
+    cv::Mat native_roi = bgr_norm;
     if (bottom_exclude_ratio > 0.0) {
       const int valid_h = valid_height_for_bottom_mask(native_roi.rows, bottom_exclude_ratio);
       if (valid_h < native_roi.rows) {
@@ -264,6 +291,10 @@ public:
     cv::findContours(combined, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
 
     results.reserve(contours.size());
+    std::vector<cv::Point> hull;
+    cv::Mat roi_g;
+    cv::Mat roi_lab;
+    std::array<cv::Mat, 3> rch;
     for (const auto & cnt : contours) {
       const double area = cv::contourArea(cnt);
       if (area < eff_min_area || area > max_area) {
@@ -276,7 +307,7 @@ public:
       if (aspect > 4.2) {
         continue;
       }
-      std::vector<cv::Point> hull;
+      hull.clear();
       cv::convexHull(cnt, hull);
       const double hull_area = cv::contourArea(hull);
       const double solidity = (hull_area > 1e-6) ? (area / hull_area) : 0.0;
@@ -306,7 +337,6 @@ public:
         const int ry1 = std::clamp(static_cast<int>(std::ceil((box.y + box.height) * inv_scale)) +
             pad, ry0 + 1, native_roi.rows);
         const cv::Mat roi_patch = native_roi(cv::Rect(rx0, ry0, rx1 - rx0, ry1 - ry0));
-        cv::Mat roi_g;
         if (roi_patch.channels() >= 3) {
           cv::cvtColor(roi_patch, roi_g, cv::COLOR_BGR2GRAY);
         } else {
@@ -339,9 +369,7 @@ public:
           cy = dsy / dsw;
         } else if (roi_patch.channels() >= 3) {
           // Equal-luminance colored objects: refine centroid via Lab chroma deviation from ROI border.
-          cv::Mat roi_lab;
           cv::cvtColor(roi_patch, roi_lab, cv::COLOR_BGR2Lab);
-          std::array<cv::Mat, 3> rch;
           cv::split(roi_lab, rch.data());
           const double bg_a = border_median_luma(rch[1]);
           const double bg_b = border_median_luma(rch[2]);
@@ -405,16 +433,28 @@ public:
     double max_area_ratio = 0.25,
     double bottom_exclude_ratio = 0.0) const
   {
-    if (bgr.empty()) {
+    if (bgr.empty() || bgr.depth() != CV_8U ||
+      (bgr.channels() != 1 && bgr.channels() != 3 && bgr.channels() != 4))
+    {
       return std::nullopt;
     }
+    search_radius_px = (std::isfinite(search_radius_px) && search_radius_px > 0.0) ?
+      search_radius_px : 180.0;
+    min_area_px = (std::isfinite(min_area_px) && min_area_px > 0.0) ? min_area_px : 180.0;
+    max_area_ratio = (std::isfinite(max_area_ratio) && max_area_ratio > 0.0) ?
+      std::clamp(max_area_ratio, 0.001, 1.0) : 0.25;
+    bottom_exclude_ratio = std::isfinite(bottom_exclude_ratio) ? bottom_exclude_ratio : 0.0;
+
     const double img_cx = (static_cast<double>(bgr.cols) - 1.0) * 0.5;
     const double img_cy = (static_cast<double>(bgr.rows) - 1.0) * 0.5;
     const int valid_h = (bottom_exclude_ratio > 0.0) ?
       valid_height_for_bottom_mask(bgr.rows, bottom_exclude_ratio) : bgr.rows;
 
     // Crop to a padded central ROI so boxFilter/Canny/morphology run on ~1/3 the pixels.
-    const int pad_rad = std::max(48, static_cast<int>(std::round(search_radius_px)) + 32);
+    const int max_rad = std::max(bgr.cols, bgr.rows);
+    const int pad_rad = std::clamp(
+      static_cast<int>(std::round(std::min(search_radius_px, static_cast<double>(max_rad)))) + 32,
+      48, max_rad + 32);
     const int x0 = std::max(0, static_cast<int>(std::floor(img_cx)) - pad_rad);
     const int y0 = std::max(0, static_cast<int>(std::floor(img_cy)) - pad_rad);
     const int x1 = std::min(bgr.cols, static_cast<int>(std::ceil(img_cx)) + pad_rad);
@@ -447,8 +487,10 @@ public:
 
     // Pass 2: fallback for dark objects on bright backgrounds via closed Canny edges inside ROI.
     cv::Mat gray;
-    if (roi.channels() >= 3) {
+    if (roi.channels() == 3) {
       cv::cvtColor(roi, gray, cv::COLOR_BGR2GRAY);
+    } else if (roi.channels() == 4) {
+      cv::cvtColor(roi, gray, cv::COLOR_BGRA2GRAY);
     } else {
       gray = roi.clone();
     }
@@ -564,6 +606,7 @@ public:
 
     cv::rectangle(frame, cv::Point(0, 0), cv::Point(w, 28), cv::Scalar(18, 22, 28), cv::FILLED);
     char banner[192];
+    const double safe_fps = std::isfinite(fps) ? fps : 0.0;
     std::snprintf(
         banner,
         sizeof(banner),
@@ -571,7 +614,7 @@ public:
         mode_label.c_str(),
         state_label.c_str(),
         active_target.empty() ? "-" : active_target.c_str(),
-        fps);
+        safe_fps);
     cv::putText(
         frame,
         banner,
@@ -583,20 +626,28 @@ public:
         cv::LINE_AA);
 
     for (const auto & d : dets) {
+      if (!std::isfinite(d.cx) || !std::isfinite(d.cy) ||
+        !std::isfinite(d.width) || !std::isfinite(d.height))
+      {
+        continue;
+      }
       const cv::Scalar col = d.refined_subpixel ?
         cv::Scalar(40, 235, 160) : cv::Scalar(255, 200, 40);
-      const int x1 = std::max(0, static_cast<int>(std::round(d.cx - 0.5 * d.width)));
-      const int y1 = std::max(0, static_cast<int>(std::round(d.cy - 0.5 * d.height)));
-      const int x2 = std::min(w - 1, static_cast<int>(std::round(d.cx + 0.5 * d.width)));
-      const int y2 = std::min(h - 1, static_cast<int>(std::round(d.cy + 0.5 * d.height)));
-      const int px = static_cast<int>(std::round(d.cx));
-      const int py = static_cast<int>(std::round(d.cy));
+      const double half_w = std::max(0.0, 0.5 * d.width);
+      const double half_h = std::max(0.0, 0.5 * d.height);
+      const int x1 = std::clamp(static_cast<int>(std::round(d.cx - half_w)), 0, w - 1);
+      const int y1 = std::clamp(static_cast<int>(std::round(d.cy - half_h)), 0, h - 1);
+      const int x2 = std::clamp(static_cast<int>(std::round(d.cx + half_w)), x1, w - 1);
+      const int y2 = std::clamp(static_cast<int>(std::round(d.cy + half_h)), y1, h - 1);
+      const int px = std::clamp(static_cast<int>(std::round(d.cx)), 0, w - 1);
+      const int py = std::clamp(static_cast<int>(std::round(d.cy)), 0, h - 1);
       cv::rectangle(frame, cv::Point(x1, y1), cv::Point(x2, y2), col, 2);
       cv::drawMarker(frame, cv::Point(px, py), col, cv::MARKER_CROSS, 12, 2);
       char tag[96];
+      const double safe_score = std::isfinite(d.score) ? d.score : 0.0;
       std::snprintf(
           tag, sizeof(tag), "%s %.2f%s",
-          d.label.c_str(), d.score, d.refined_subpixel ? " [SP]" : "");
+          d.label.c_str(), safe_score, d.refined_subpixel ? " [SP]" : "");
       cv::putText(
           frame,
           tag,
@@ -633,24 +684,49 @@ private:
     return 128;
   }
 
-  static double border_median_luma(const cv::Mat & gray)
+  // Zero-heap O(perimeter + 256) exact border median for 8-bit single-channel ROIs.
+  static double border_median_luma(const cv::Mat & gray) noexcept
   {
-    std::vector<uchar> border;
-    border.reserve(static_cast<size_t>(2 * (gray.cols + gray.rows)));
-    for (int x = 0; x < gray.cols; ++x) {
-      border.push_back(gray.at<uchar>(0, x));
-      border.push_back(gray.at<uchar>(gray.rows - 1, x));
-    }
-    for (int y = 1; y + 1 < gray.rows; ++y) {
-      border.push_back(gray.at<uchar>(y, 0));
-      border.push_back(gray.at<uchar>(y, gray.cols - 1));
-    }
-    if (border.empty()) {
+    if (gray.empty() || gray.type() != CV_8UC1) {
       return 128.0;
     }
-    const size_t mid = border.size() / 2;
-    std::nth_element(border.begin(), border.begin() + static_cast<ptrdiff_t>(mid), border.end());
-    return static_cast<double>(border[mid]);
+    std::array<int, 256> hist{};
+    int count = 0;
+    const int cols = gray.cols;
+    const int rows = gray.rows;
+    const uint8_t * top = gray.ptr<uint8_t>(0);
+    for (int x = 0; x < cols; ++x) {
+      ++hist[top[x]];
+    }
+    count += cols;
+    if (rows > 1) {
+      const uint8_t * bot = gray.ptr<uint8_t>(rows - 1);
+      for (int x = 0; x < cols; ++x) {
+        ++hist[bot[x]];
+      }
+      count += cols;
+    }
+    for (int y = 1; y + 1 < rows; ++y) {
+      const uint8_t * rp = gray.ptr<uint8_t>(y);
+      ++hist[rp[0]];
+      ++count;
+      if (cols > 1) {
+        ++hist[rp[cols - 1]];
+        ++count;
+      }
+    }
+    if (count == 0) {
+      return 128.0;
+    }
+    const int half = count / 2;
+    int acc = 0;
+    for (int v = 0; v < 256; ++v) {
+      acc += hist[static_cast<size_t>(v)];
+      if (acc > half) {
+        return static_cast<double>(v);
+      }
+    }
+    return 128.0;
   }
 
   static bool extract_best_subpixel_contour(
@@ -665,6 +741,8 @@ private:
     std::vector<std::vector<cv::Point>> contours;
     cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
     const std::vector<cv::Point> * best = nullptr;
+    cv::Moments best_m{};
+    double best_area = 0.0;
     double best_score = -1.0;
     const double roi_cx = 0.5 * static_cast<double>(rw);
     const double roi_cy = 0.5 * static_cast<double>(rh);
@@ -688,18 +766,16 @@ private:
       if (rank > best_score) {
         best_score = rank;
         best = &cnt;
+        best_m = m;
+        best_area = area;
       }
     }
-    if (best == nullptr) {
+    if (best == nullptr || best_m.m00 <= 1e-6) {
       return false;
     }
 
-    const cv::Moments m = cv::moments(*best);
-    if (m.m00 <= 1e-6) {
-      return false;
-    }
-    const double refined_cx = static_cast<double>(x0) + (m.m10 / m.m00);
-    const double refined_cy = static_cast<double>(y0) + (m.m01 / m.m00);
+    const double refined_cx = static_cast<double>(x0) + (best_m.m10 / best_m.m00);
+    const double refined_cy = static_cast<double>(y0) + (best_m.m01 / best_m.m00);
     // Reject pathological shift (>30% of YOLO box dimensions) to stay locked to the detected item.
     if (std::abs(refined_cx - out.cx) > 0.30 * out.width ||
       std::abs(refined_cy - out.cy) > 0.30 * out.height)
@@ -709,7 +785,7 @@ private:
     const cv::RotatedRect rrect = cv::minAreaRect(*best);
     out.cx = refined_cx;
     out.cy = refined_cy;
-    out.area = cv::contourArea(*best);
+    out.area = best_area;
     out.angle_deg = static_cast<double>(rrect.angle);
     out.refined_subpixel = true;
     return true;

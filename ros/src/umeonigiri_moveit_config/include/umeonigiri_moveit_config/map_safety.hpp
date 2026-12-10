@@ -26,7 +26,9 @@ struct OccupancyGrid2D
 
   bool valid() const noexcept
   {
-    return width > 0 && height > 0 && resolution > 1e-6 &&
+    return width > 0 && height > 0 &&
+           std::isfinite(resolution) && resolution > 1e-6 &&
+           std::isfinite(origin_x) && std::isfinite(origin_y) && std::isfinite(origin_yaw) &&
            data.size() >= static_cast<size_t>(width) * static_cast<size_t>(height);
   }
 };
@@ -91,10 +93,16 @@ inline double footprint_wall_clearance_m(
   if (!grid.valid()) {
     return std::numeric_limits<double>::infinity();
   }
+  if (!std::isfinite(pose.x) || !std::isfinite(pose.y) || !std::isfinite(pose.yaw)) {
+    return -1.0;
+  }
 
-  const double hx0 = std::max(0.01, cfg.footprint_half_x_m);
-  const double hy0 = std::max(0.01, cfg.footprint_half_y_m);
-  const double pad = std::max(search_pad_m, cfg.safety_margin_m + grid.resolution);
+  const double hx0 = std::max(0.01,
+      std::isfinite(cfg.footprint_half_x_m) ? cfg.footprint_half_x_m : 0.394);
+  const double hy0 = std::max(0.01,
+      std::isfinite(cfg.footprint_half_y_m) ? cfg.footprint_half_y_m : 0.224);
+  const double safe_pad = std::isfinite(search_pad_m) ? search_pad_m : 0.25;
+  const double pad = std::max(safe_pad, cfg.safety_margin_m + grid.resolution);
   const double hx_search = hx0 + pad;
   const double hy_search = hy0 + pad;
 
@@ -229,6 +237,11 @@ inline SafeMotionClamp compute_safe_rotation(
   double requested_turn_rad,
   const MapSafetyConfig & cfg) noexcept
 {
+  if (!std::isfinite(requested_turn_rad) ||
+    !std::isfinite(start_pose.x) || !std::isfinite(start_pose.y) || !std::isfinite(start_pose.yaw))
+  {
+    return SafeMotionClamp{0.0, true};
+  }
   const double abs_turn = std::abs(requested_turn_rad);
   if (!grid.valid() || abs_turn <= 1e-6) {
     return SafeMotionClamp{requested_turn_rad, false};
@@ -236,8 +249,8 @@ inline SafeMotionClamp compute_safe_rotation(
 
   const double search_pad = cfg.safety_margin_m + 0.15;
   double prev_c = footprint_wall_clearance_m(grid, start_pose, cfg, search_pad);
-  const double step = std::max(0.01, cfg.check_step_rad);
-  const int n_steps = std::max(1, static_cast<int>(std::ceil(abs_turn / step)));
+  const double step = std::max(0.01, std::isfinite(cfg.check_step_rad) ? cfg.check_step_rad : 0.05);
+  const int n_steps = std::clamp(static_cast<int>(std::ceil(abs_turn / step)), 1, 10000);
   const double sign = (requested_turn_rad >= 0.0) ? 1.0 : -1.0;
 
   double safe_turn = 0.0;
@@ -263,6 +276,11 @@ inline SafeMotionClamp compute_safe_shift(
   double requested_drive_m,
   const MapSafetyConfig & cfg) noexcept
 {
+  if (!std::isfinite(requested_drive_m) ||
+    !std::isfinite(start_pose.x) || !std::isfinite(start_pose.y) || !std::isfinite(start_pose.yaw))
+  {
+    return SafeMotionClamp{0.0, true};
+  }
   const double abs_dist = std::abs(requested_drive_m);
   if (!grid.valid() || abs_dist <= 1e-6) {
     return SafeMotionClamp{requested_drive_m, false};
@@ -270,8 +288,8 @@ inline SafeMotionClamp compute_safe_shift(
 
   const double search_pad = cfg.safety_margin_m + 0.15;
   double prev_c = footprint_wall_clearance_m(grid, start_pose, cfg, search_pad);
-  const double step = std::max(0.01, cfg.check_step_m);
-  const int n_steps = std::max(1, static_cast<int>(std::ceil(abs_dist / step)));
+  const double step = std::max(0.01, std::isfinite(cfg.check_step_m) ? cfg.check_step_m : 0.03);
+  const int n_steps = std::clamp(static_cast<int>(std::ceil(abs_dist / step)), 1, 10000);
   const double dir = (requested_drive_m >= 0.0) ? 1.0 : -1.0;
   const double c_yaw = std::cos(start_pose.yaw);
   const double s_yaw = std::sin(start_pose.yaw);
@@ -328,6 +346,12 @@ inline bool is_live_motion_safe(
   double wz_radps,
   const MapSafetyConfig & cfg) noexcept
 {
+  if (!std::isfinite(vx_mps) || !std::isfinite(wz_radps) ||
+    !std::isfinite(current_pose.x) || !std::isfinite(current_pose.y) ||
+    !std::isfinite(current_pose.yaw))
+  {
+    return false;
+  }
   if (!grid.valid()) {
     return true;
   }

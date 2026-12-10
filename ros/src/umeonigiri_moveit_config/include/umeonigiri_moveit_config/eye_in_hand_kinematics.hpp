@@ -25,13 +25,14 @@ struct CameraIntrinsics
   double fx() const noexcept
   {
     const double safe_w = static_cast<double>(std::max(1, width));
-    const double safe_fov = std::clamp(hfov_rad, 0.1, kPi - 0.1);
+    const double finite_fov = std::isfinite(hfov_rad) ? hfov_rad : 1.4338;
+    const double safe_fov = std::clamp(finite_fov, 0.1, kPi - 0.1);
     return safe_w / (2.0 * std::tan(safe_fov * 0.5));
   }
   double fy() const noexcept {return fx();}
   // Matches pinhole optical center in both Gazebo OGRE2 and standard OpenCV calibration.
-  double cx() const noexcept {return (static_cast<double>(width) - 1.0) * 0.5;}
-  double cy() const noexcept {return (static_cast<double>(height) - 1.0) * 0.5;}
+  double cx() const noexcept {return (static_cast<double>(std::max(1, width)) - 1.0) * 0.5;}
+  double cy() const noexcept {return (static_cast<double>(std::max(1, height)) - 1.0) * 0.5;}
 };
 
 struct EyeInHandMount
@@ -133,20 +134,28 @@ inline std::optional<Vec3> pixel_to_base_3d(
   double min_r = 0.05,
   double max_r = 0.55) noexcept
 {
+  if (!std::isfinite(u) || !std::isfinite(v) || !std::isfinite(plane_z) ||
+    !std::isfinite(cam_pos[0]) || !std::isfinite(cam_pos[1]) || !std::isfinite(cam_pos[2]) ||
+    !std::isfinite(min_r) || !std::isfinite(max_r) || min_r < 0.0 || max_r < min_r)
+  {
+    return std::nullopt;
+  }
   const double inv_f = 1.0 / intr.fx();
   const Vec3 ray_opt{(u - intr.cx()) * inv_f, (v - intr.cy()) * inv_f, 1.0};
   const Vec3 ray_base = mat3_vec(r_base_opt, ray_opt);
-  if (ray_base[2] >= -1e-4) {
+  if (!std::isfinite(ray_base[0]) || !std::isfinite(ray_base[1]) || !std::isfinite(ray_base[2]) ||
+    ray_base[2] >= -1e-4)
+  {
     return std::nullopt;
   }
   const double t = (plane_z - cam_pos[2]) / ray_base[2];
-  if (t <= 0.02 || t > 3.0) {
+  if (!std::isfinite(t) || t <= 0.02 || t > 3.0) {
     return std::nullopt;
   }
   const double x = cam_pos[0] + t * ray_base[0];
   const double y = cam_pos[1] + t * ray_base[1];
   const double r_sq = x * x + y * y;
-  if (r_sq < min_r * min_r || r_sq > max_r * max_r) {
+  if (!std::isfinite(r_sq) || r_sq < min_r * min_r || r_sq > max_r * max_r) {
     return std::nullopt;
   }
   return Vec3{x, y, plane_z};
@@ -164,6 +173,11 @@ inline Vec3 compute_camera_centered_hover_xyz(
   bool strict_vertical_pitch = false,
   double pitch_search_deg = 85.0) noexcept
 {
+  if (!std::isfinite(target_xyz[0]) || !std::isfinite(target_xyz[1]) ||
+    !std::isfinite(target_xyz[2]) || !std::isfinite(hover_height_m))
+  {
+    return target_xyz;
+  }
   const double r_tgt = std::sqrt(target_xyz[0] * target_xyz[0] + target_xyz[1] * target_xyz[1]);
   const double inv_r = (r_tgt > 1e-9) ? (1.0 / r_tgt) : 0.0;
   const double ux = (r_tgt > 1e-9) ? (target_xyz[0] * inv_r) : 1.0;
@@ -265,6 +279,11 @@ inline OverheadIbvsResult compute_overhead_ibvs_step(
   double max_step_m = 0.06) noexcept
 {
   OverheadIbvsResult out;
+  if (!std::isfinite(u) || !std::isfinite(v) || !std::isfinite(est_plane_z) ||
+    !std::isfinite(cam_pos[2]) || !std::isfinite(r_base_opt[2][2]))
+  {
+    return out;
+  }
   const double du = u - intr.cx();
   const double dv = v - intr.cy();
   out.pixel_err = std::hypot(du, dv);
@@ -286,12 +305,13 @@ inline OverheadIbvsResult compute_overhead_ibvs_step(
   out.metric_err_m = full_err;
   out.raw_target_xy_est = Vec3{(*hit)[0], (*hit)[1], est_plane_z};
 
-  const double damped_gain = std::clamp(gain, 0.1, 1.0);
+  const double damped_gain = std::isfinite(gain) ? std::clamp(gain, 0.1, 1.0) : 0.85;
+  const double safe_max_step = (std::isfinite(max_step_m) && max_step_m > 0.0) ? max_step_m : 0.06;
   double dx = raw_dx * damped_gain;
   double dy = raw_dy * damped_gain;
   const double step = std::hypot(dx, dy);
-  if (step > max_step_m && step > 1e-9) {
-    const double s = max_step_m / step;
+  if (step > safe_max_step && step > 1e-9) {
+    const double s = safe_max_step / step;
     dx *= s;
     dy *= s;
   }
@@ -310,22 +330,32 @@ inline std::optional<double> estimate_height_from_oblique_ray(
   double min_z = 0.024,
   double max_z = 0.120) noexcept
 {
+  if (!std::isfinite(u_oblique) || !std::isfinite(v_oblique) ||
+    !std::isfinite(cam_pos_oblique[0]) || !std::isfinite(cam_pos_oblique[1]) ||
+    !std::isfinite(cam_pos_oblique[2]) || !std::isfinite(locked_xy[0]) ||
+    !std::isfinite(locked_xy[1]) || !std::isfinite(min_z) || !std::isfinite(max_z) ||
+    min_z > max_z)
+  {
+    return std::nullopt;
+  }
   const double inv_f = 1.0 / intr.fx();
   const Vec3 ray_opt{(u_oblique - intr.cx()) * inv_f, (v_oblique - intr.cy()) * inv_f, 1.0};
   const Vec3 ray_base = mat3_vec(r_base_opt_oblique, ray_opt);
   const double horiz_sq = ray_base[0] * ray_base[0] + ray_base[1] * ray_base[1];
-  if (horiz_sq < 0.04 || ray_base[2] >= -1e-4) {
+  if (!std::isfinite(horiz_sq) || !std::isfinite(ray_base[2]) ||
+    horiz_sq < 0.04 || ray_base[2] >= -1e-4)
+  {
     return std::nullopt;
   }
   const double dx = locked_xy[0] - cam_pos_oblique[0];
   const double dy = locked_xy[1] - cam_pos_oblique[1];
   const double t = (dx * ray_base[0] + dy * ray_base[1]) / horiz_sq;
-  if (t <= 0.05 || t > 2.0) {
+  if (!std::isfinite(t) || t <= 0.05 || t > 2.0) {
     return std::nullopt;
   }
   const double miss_x = cam_pos_oblique[0] + t * ray_base[0] - locked_xy[0];
   const double miss_y = cam_pos_oblique[1] + t * ray_base[1] - locked_xy[1];
-  if (std::hypot(miss_x, miss_y) > 0.025) {
+  if (!std::isfinite(miss_x) || !std::isfinite(miss_y) || std::hypot(miss_x, miss_y) > 0.025) {
     return std::nullopt;
   }
   const double z_est = cam_pos_oblique[2] + t * ray_base[2];
@@ -342,11 +372,18 @@ inline double compute_safe_grasp_z_from_top(
   double max_grasp_z = 0.068,
   double floor_z_m = 0.0) noexcept
 {
+  const double lo = (std::isfinite(min_grasp_z) && std::isfinite(max_grasp_z)) ?
+    std::min(min_grasp_z, max_grasp_z) : 0.026;
+  const double hi = (std::isfinite(min_grasp_z) && std::isfinite(max_grasp_z)) ?
+    std::max(min_grasp_z, max_grasp_z) : 0.068;
+  if (!std::isfinite(z_top_m) || !std::isfinite(wrist_clearance_m) || !std::isfinite(floor_z_m)) {
+    return lo;
+  }
   // Compute midpoint relative to floor_z_m so elevated mobile arm bases (floor_z_m < 0)
   // compute the true physical object center instead of halving a negative coordinate.
   const double midpoint_z = floor_z_m + 0.5 * (z_top_m - floor_z_m);
   const double desired = std::max(midpoint_z, z_top_m - wrist_clearance_m);
-  return std::clamp(desired, min_grasp_z, max_grasp_z);
+  return std::clamp(desired, lo, hi);
 }
 
 inline bool is_detection_clean(
@@ -358,6 +395,12 @@ inline bool is_detection_clean(
   int img_h = 480,
   double border_px = 6.0) noexcept
 {
+  if (img_w <= 0 || img_h <= 0 || !std::isfinite(cx) || !std::isfinite(cy) ||
+    !std::isfinite(w) || !std::isfinite(h) || !std::isfinite(border_px) ||
+    w < 0.0 || h < 0.0)
+  {
+    return false;
+  }
   const double x1 = cx - 0.5 * w;
   const double x2 = cx + 0.5 * w;
   const double y1 = cy - 0.5 * h;
@@ -377,8 +420,15 @@ inline double detection_quality_weight(
   int img_h = 480,
   double border_px = 6.0) noexcept
 {
-  const double nx = (cx - 0.5 * static_cast<double>(img_w)) / (0.5 * static_cast<double>(img_w));
-  const double ny = (cy - 0.5 * static_cast<double>(img_h)) / (0.5 * static_cast<double>(img_h));
+  if (img_w <= 0 || img_h <= 0 || !std::isfinite(cx) || !std::isfinite(cy) ||
+    !std::isfinite(w) || !std::isfinite(h) || !std::isfinite(score))
+  {
+    return 0.02;
+  }
+  const double half_w = 0.5 * static_cast<double>(img_w);
+  const double half_h = 0.5 * static_cast<double>(img_h);
+  const double nx = (cx - half_w) / half_w;
+  const double ny = (cy - half_h) / half_h;
   const double radial_factor = 1.0 / (1.0 + 1.5 * (nx * nx + ny * ny));
   const bool clean = is_detection_clean(cx, cy, w, h, img_w, img_h, border_px);
   const double border_factor = clean ? 1.0 : 0.12;
