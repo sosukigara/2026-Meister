@@ -210,6 +210,11 @@ TEST(TeleopWorkerTest, RepeatedHeartbeatsCancelAutonomyOnlyOnRisingEdge) {
     EXPECT_EQ(worker.SetVelocity(0.2, 0.0), "");
     EXPECT_EQ(nav_sink.cancel_calls, 2);
     EXPECT_EQ(cmd_sink.cancel_calls, 2);
+
+    // Calling Stop() followed by SetVelocity/StopDrive must remain safe with reset publishers.
+    worker.Stop();
+    EXPECT_EQ(worker.SetVelocity(0.1, 0.0), "");
+    worker.StopDrive();
   }
   if (did_init && rclcpp::ok()) {
     rclcpp::shutdown();

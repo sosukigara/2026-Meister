@@ -6,6 +6,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
@@ -80,9 +81,11 @@ bool RosbagWorker::IsSimModeFromEnv() {
       run_mode != nullptr && run_mode[0] != '\0') {
     return std::strcmp(run_mode, "sim") == 0 || std::strcmp(run_mode, "gazebo") == 0;
   }
-  if (const char* use_sim = std::getenv("MEISTAR_USE_SIM_TIME");
-      use_sim != nullptr && use_sim[0] != '\0') {
-    return std::strcmp(use_sim, "true") == 0 || std::strcmp(use_sim, "1") == 0;
+  for (const char* env_name : {"MEISTAR_USE_SIM_TIME", "MEISTER_USE_SIM_TIME"}) {
+    if (const char* use_sim = std::getenv(env_name);
+        use_sim != nullptr && use_sim[0] != '\0') {
+      return std::strcmp(use_sim, "true") == 0 || std::strcmp(use_sim, "1") == 0;
+    }
   }
   return false;
 }
@@ -174,16 +177,30 @@ void RosbagWorker::ReapIfExitedLocked() const {
 }
 
 nlohmann::json RosbagWorker::Status() const {
-  std::lock_guard<std::mutex> lock(mutex_);
-  ReapIfExitedLocked();
-  const bool recording = pid_ > 0;
+  bool recording = false;
   double elapsed_sec = 0.0;
-  std::uint64_t size_bytes = last_size_bytes_;
-  if (recording) {
-    elapsed_sec = std::chrono::duration<double>(
-                      std::chrono::steady_clock::now() - started_at_)
-                      .count();
-    size_bytes = DirectorySizeBytes(active_path_);
+  std::uint64_t size_bytes = 0;
+  std::string active_bag;
+  std::filesystem::path active_path;
+  std::string last_bag;
+  std::string last_error;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ReapIfExitedLocked();
+    recording = pid_ > 0;
+    size_bytes = last_size_bytes_;
+    active_bag = active_bag_;
+    active_path = active_path_;
+    last_bag = last_bag_;
+    last_error = last_error_;
+    if (recording) {
+      elapsed_sec = std::max(0.0, std::chrono::duration<double>(
+                                      std::chrono::steady_clock::now() - started_at_)
+                                      .count());
+    }
+  }
+  if (recording && !active_path.empty()) {
+    size_bytes = DirectorySizeBytes(active_path);
   }
   const bool sim_mode = IsSimModeFromEnv();
   return nlohmann::json{
@@ -191,11 +208,11 @@ nlohmann::json RosbagWorker::Status() const {
       {"recording", recording},
       {"mode", sim_mode ? "sim" : "real"},
       {"bag_dir", bag_root_.string()},
-      {"active_bag", active_bag_},
+      {"active_bag", active_bag},
       {"elapsed_sec", elapsed_sec},
       {"size_bytes", size_bytes},
-      {"last_bag", last_bag_},
-      {"last_error", last_error_},
+      {"last_bag", last_bag},
+      {"last_error", last_error},
   };
 }
 
@@ -223,6 +240,10 @@ std::string RosbagWorker::Start(const std::string& label) {
   for (int suffix = 1; std::filesystem::exists(bag_path, ec) && suffix < 1000; ++suffix) {
     bag_name = base_name + "_" + std::to_string(suffix);
     bag_path = bag_root_ / bag_name;
+  }
+  if (std::filesystem::exists(bag_path, ec)) {
+    last_error_ = "failed to allocate unique rosbag directory name";
+    return last_error_;
   }
   const std::vector<std::string> record_args = BuildRecordArgs(bag_path, sim_mode);
   std::vector<char*> argv;

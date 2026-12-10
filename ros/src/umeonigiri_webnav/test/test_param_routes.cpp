@@ -11,8 +11,11 @@
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
+
 #include "stub_param_source.hpp"
 #include "umeonigiri_webnav/http_app.hpp"
+#include "umeonigiri_webnav/param_worker.hpp"
 #include "umeonigiri_webnav/ports.hpp"
 
 namespace umeonigiri_webnav {
@@ -194,6 +197,28 @@ TEST(ParamRoutesSet, MissingFieldsAre400) {
   EXPECT_EQ(server.Post("/api/params", json{{"name", "x"}, {"value", 1}}.dump()).status,
             400);
   EXPECT_EQ(server.Post("/api/params", "not json").status, 400);
+}
+
+TEST(ParamWorkerUnit, FromJsonByteArrayRejectsUnsignedOverflowAndNegativeValues) {
+  using rcl_interfaces::msg::ParameterType;
+  using rcl_interfaces::msg::ParameterValue;
+
+  ParameterValue out;
+  std::string error;
+  const json huge_uint = json::array({std::uint64_t{1} << 63});
+  EXPECT_FALSE(ParamWorker::FromJson(huge_uint, ParameterType::PARAMETER_BYTE_ARRAY, &out, &error));
+  EXPECT_FALSE(error.empty());
+
+  error.clear();
+  EXPECT_FALSE(
+      ParamWorker::FromJson(json::array({-1}), ParameterType::PARAMETER_BYTE_ARRAY, &out, &error));
+  EXPECT_FALSE(error.empty());
+
+  error.clear();
+  out = ParameterValue{};
+  EXPECT_TRUE(ParamWorker::FromJson(json::array({0, 128, 255}),
+                                    ParameterType::PARAMETER_BYTE_ARRAY, &out, &error));
+  EXPECT_EQ(out.byte_array_value, (std::vector<std::uint8_t>{0, 128, 255}));
 }
 
 }  // namespace

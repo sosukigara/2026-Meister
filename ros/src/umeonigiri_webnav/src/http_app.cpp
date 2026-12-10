@@ -28,6 +28,9 @@ namespace {
 
 using nlohmann::json;
 
+constexpr std::size_t kMaxWaypoints = 5000;
+constexpr double kMaxPoseCoordM = 1000.0;
+
 // Accepts finite numbers and numeric strings (rejects NaN/Inf/partial parses).
 double ToDouble(const json& value, const char* key) {
   const std::string not_a_number = std::string(key) + " must be a number";
@@ -69,7 +72,19 @@ std::string ParseWaypoints(const std::string& body, std::vector<Waypoint>& waypo
     if (!points.is_array() || points.empty()) {
       return "waypoints must be a non-empty list";
     }
+    if (points.size() > kMaxWaypoints) {
+      return "too many waypoints";
+    }
+    waypoints.reserve(points.size());
     for (const json& point : points) {
+      if (!point.is_object()) {
+        throw std::invalid_argument("each waypoint must be an object");
+      }
+      const double x = ToDouble(point.at("x"), "x");
+      const double y = ToDouble(point.at("y"), "y");
+      if (std::abs(x) > kMaxPoseCoordM || std::abs(y) > kMaxPoseCoordM) {
+        throw std::invalid_argument("waypoint coordinates out of range");
+      }
       const double yaw =
           point.contains("yaw") ? ToDouble(point.at("yaw"), "yaw") : 0.0;
       bool stop = true;
@@ -79,8 +94,7 @@ std::string ParseWaypoints(const std::string& body, std::vector<Waypoint>& waypo
         }
         stop = point.at("stop").get<bool>();
       }
-      waypoints.push_back(
-          Waypoint{ToDouble(point.at("x"), "x"), ToDouble(point.at("y"), "y"), yaw, stop});
+      waypoints.push_back(Waypoint{x, y, yaw, stop});
     }
   } catch (const std::exception& exc) {
     waypoints.clear();
@@ -256,6 +270,10 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                   yaw = body.contains("yaw") ? ToDouble(body.at("yaw"), "yaw") : 0.0;
                 } catch (const std::exception& exc) {
                   SendJson(res, json{{"error", exc.what()}}, 400);
+                  return;
+                }
+                if (std::abs(x) > kMaxPoseCoordM || std::abs(y) > kMaxPoseCoordM) {
+                  SendJson(res, json{{"error", "initial pose coordinates out of range"}}, 400);
                   return;
                 }
                 mode_sink.SetInitialPose(x, y, yaw);

@@ -743,5 +743,33 @@ TEST(HttpAppStaticFiles, RejectsDirectoryPath) {
   EXPECT_EQ(res.status, 404);
 }
 
+TEST(HttpAppValidation, RejectsOutOfRangeWaypointsNonObjectItemsAndExcessiveCount) {
+  HttpServer server;
+  EXPECT_EQ(server.Post("/api/nav", R"({"waypoints":[123]})").status, 400);
+  EXPECT_EQ(server.Post("/api/nav", R"({"waypoints":[{"x":5000,"y":0}]})").status, 400);
+  EXPECT_EQ(server.Post("/api/initialpose", R"({"x":2000,"y":0})").status, 400);
+
+  json huge = json::array();
+  for (int i = 0; i < 5001; ++i) {
+    huge.push_back(json{{"x", 1.0}, {"y", 2.0}});
+  }
+  EXPECT_EQ(server.Post("/api/nav", json{{"waypoints", huge}}.dump()).status, 400);
+  EXPECT_TRUE(server.sink().submitted.empty());
+}
+
+TEST(HttpSupportUnit, SendJsonReplacesInvalidUtf8AndSupportsMjsAndRootIsInside) {
+  httplib::Response res;
+  const std::string invalid_utf8 = std::string("bad-ÿþ-name");
+  EXPECT_NO_THROW(SendJson(res, json{{"name", invalid_utf8}}, 200));
+  EXPECT_EQ(res.status, 200);
+  const json parsed = json::parse(res.body, nullptr, false);
+  ASSERT_FALSE(parsed.is_discarded());
+  EXPECT_TRUE(parsed.contains("name"));
+
+  EXPECT_EQ(MimeTypeOf("module.mjs"), "text/javascript; charset=utf-8");
+  EXPECT_TRUE(IsInside("/", "/index.html"));
+  EXPECT_FALSE(IsInside("/", "/"));
+}
+
 }  // namespace
 }  // namespace umeonigiri_webnav

@@ -15,6 +15,7 @@ namespace umeonigiri_webnav {
 namespace {
 
 constexpr double kFpsWindowSeconds = 2.0;
+constexpr std::size_t kMaxArrivalSamples = 256;
 constexpr std::size_t kMaxDetections = 12;
 constexpr int kJpegQuality = 80;
 
@@ -72,14 +73,17 @@ bool ToBgrForEncode(const sensor_msgs::msg::Image& msg, cv::Mat& bgr) {
 }
 
 double Round(double value, int digits) {
-  const double scale = std::pow(10.0, digits);
+  static constexpr double kPow10[] = {1.0, 10.0, 100.0, 1000.0, 10000.0};
+  const double scale =
+      (digits >= 0 && digits < 5) ? kPow10[digits] : std::pow(10.0, digits);
   return std::round(value * scale) / scale;
 }
 
 int AgeMs(const std::chrono::steady_clock::time_point& now,
           const std::chrono::steady_clock::time_point& then) {
-  return static_cast<int>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(now - then).count());
+  const auto elapsed =
+      std::chrono::duration_cast<std::chrono::milliseconds>(now - then).count();
+  return elapsed > 0 ? static_cast<int>(elapsed) : 0;
 }
 
 }  // namespace
@@ -104,7 +108,8 @@ bool VisionCache::SetFrame(sensor_msgs::msg::Image::ConstSharedPtr msg) {
   const Clock::time_point cutoff =
       now - std::chrono::duration_cast<Clock::duration>(
                 std::chrono::duration<double>(kFpsWindowSeconds));
-  while (arrivals_.size() > 1 && arrivals_.front() < cutoff) {
+  while (arrivals_.size() > 1 &&
+         (arrivals_.front() < cutoff || arrivals_.size() > kMaxArrivalSamples)) {
     arrivals_.pop_front();
   }
   frame_cv_.notify_all();
@@ -138,12 +143,14 @@ void VisionCache::SetDetections(const vision_msgs::msg::Detection2DArray& msg) {
     parsed.push_back(std::move(entry));
   }
   const std::size_t raw_count = parsed.size();
-  std::sort(parsed.begin(), parsed.end(),
-            [](const VisionDetection& a, const VisionDetection& b) {
-              return a.score > b.score;
-            });
-  if (parsed.size() > kMaxDetections) {
-    parsed.resize(kMaxDetections);
+  const std::size_t keep = std::min(parsed.size(), kMaxDetections);
+  std::partial_sort(parsed.begin(), parsed.begin() + static_cast<std::ptrdiff_t>(keep),
+                    parsed.end(),
+                    [](const VisionDetection& a, const VisionDetection& b) {
+                      return a.score > b.score;
+                    });
+  if (parsed.size() > keep) {
+    parsed.resize(keep);
   }
 
   std::lock_guard<std::mutex> lock(mutex_);
@@ -154,8 +161,8 @@ void VisionCache::SetDetections(const vision_msgs::msg::Detection2DArray& msg) {
 }
 
 nlohmann::json VisionCache::Status() const {
-  const Clock::time_point now = Clock::now();
   std::lock_guard<std::mutex> lock(mutex_);
+  const Clock::time_point now = Clock::now();
 
   double fps = 0.0;
   if (arrivals_.size() >= 2) {
@@ -197,14 +204,25 @@ std::optional<VisionFrame> VisionCache::Latest(long after_seq, double timeout_s)
   const auto ready = [this, after_seq] {
     return shutting_down_ || (has_frame_ && seq_ > after_seq);
   };
-  sensor_msgs::msg::Image::ConstSharedPtr msg_to_encode;
-  long target_seq = 0;
-
   {
     std::unique_lock<std::mutex> lock(mutex_);
     if (!ready() && timeout_s > 0.0) {
       frame_cv_.wait_for(lock, std::chrono::duration<double>(timeout_s), ready);
     }
+    if (shutting_down_ || !(has_frame_ && seq_ > after_seq)) {
+      return std::nullopt;
+    }
+    if (jpeg_seq_ == seq_) {
+      return VisionFrame{seq_, jpeg_};
+    }
+  }
+
+  // Serialize JPEG encoding across concurrent stream clients while keeping SetFrame() lock-free of encoding.
+  std::lock_guard<std::mutex> encode_lock(encode_mutex_);
+  sensor_msgs::msg::Image::ConstSharedPtr msg_to_encode;
+  long target_seq = 0;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (shutting_down_ || !(has_frame_ && seq_ > after_seq)) {
       return std::nullopt;
     }

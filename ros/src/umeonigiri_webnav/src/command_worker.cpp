@@ -18,6 +18,7 @@ constexpr double kMaxTurnDeg = 360.0;
 constexpr double kMaxWaitSec = 30.0;
 constexpr double kMinWaitSec = 0.1;
 constexpr double kMaxWaypointCoordM = 1000.0;
+constexpr std::size_t kMaxSequenceSteps = 64;
 constexpr double kNavTimeoutSec = 180.0;
 constexpr double kLinearTolM = 0.02;
 constexpr double kAngleTolRad = 2.0 * kDegToRad;
@@ -243,6 +244,9 @@ std::string ParseCommandPayload(const nlohmann::json& payload, std::vector<Motio
     if (list == nullptr || list->empty()) {
       return "sequence command requires non-empty steps";
     }
+    if (list->size() > kMaxSequenceSteps) {
+      return "sequence command has too many steps";
+    }
     for (const auto& item : *list) {
       bool step_stop = false;
       const std::string err = ParseSingleCommandObject(item, steps, &step_stop);
@@ -403,25 +407,35 @@ std::string CommandWorker::Execute(const nlohmann::json& payload) {
       (payload.contains("nlu_tier") && payload["nlu_tier"].is_string())
           ? payload["nlu_tier"].get<std::string>()
           : "";
-  const double confidence =
+  const double raw_confidence =
       (payload.contains("confidence") && payload["confidence"].is_number())
           ? payload["confidence"].get<double>()
           : 0.0;
+  const double confidence =
+      std::isfinite(raw_confidence) ? std::clamp(raw_confidence, 0.0, 1.0) : 0.0;
 
   if (is_stop) {
-    Cancel();
+    {
+      std::lock_guard<std::mutex> lock(lock_);
+      const std::uint64_t id = job_seq_.fetch_add(1) + 1;
+      canceled_up_to_.store(id);
+      queue_.clear();
+      status_.update({
+          {"state", "stopped"},
+          {"message", "緊急停止しました"},
+          {"raw_text", raw_text},
+          {"intent", "stop"},
+          {"nlu_tier", nlu_tier},
+          {"step_index", 0},
+          {"step_count", 0},
+          {"current_action", "緊急停止"},
+          {"progress", 0.0},
+      });
+    }
+    if (nav_sink_ != nullptr) {
+      nav_sink_->Cancel();
+    }
     PublishZeroBurst();
-    SetStatus({
-        {"state", "stopped"},
-        {"message", "緊急停止しました"},
-        {"raw_text", raw_text},
-        {"intent", "stop"},
-        {"nlu_tier", nlu_tier},
-        {"step_index", 0},
-        {"step_count", 0},
-        {"current_action", "緊急停止"},
-        {"progress", 0.0},
-    });
     return "";
   }
 
@@ -607,7 +621,8 @@ std::string CommandWorker::ExecuteLinearStep(const MotionStep& step, std::uint64
   const double nominal_v = std::abs(ComputeLinearSpeed(target_dist, step.speed, backward));
   const double timeout_s = std::max(kMinTimeoutSec, (target_dist / std::max(0.08, nominal_v)) * 2.5 + 3.0);
   const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(timeout_s * 1000.0));
+      std::chrono::steady_clock::now() +
+      std::chrono::milliseconds(static_cast<std::int64_t>(timeout_s * 1000.0));
 
   while (rclcpp::ok() && !IsCanceled(job_id)) {
     const auto cur = LatestOdom(kOdomMaxAge);
@@ -656,7 +671,8 @@ std::string CommandWorker::ExecuteTurnStep(const MotionStep& step, std::uint64_t
   const double nominal_w = std::abs(ComputeAngularSpeed(target_rad, step.speed));
   const double timeout_s = std::max(kMinTimeoutSec, (target_abs / std::max(0.2, nominal_w)) * 2.5 + 3.0);
   const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(timeout_s * 1000.0));
+      std::chrono::steady_clock::now() +
+      std::chrono::milliseconds(static_cast<std::int64_t>(timeout_s * 1000.0));
 
   double prev_yaw = start_pose->yaw;
   double accum_yaw = 0.0;
