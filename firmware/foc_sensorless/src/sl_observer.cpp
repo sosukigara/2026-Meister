@@ -26,13 +26,50 @@ float ActiveFluxOrtegaCore::fluxLinkageFromKv(float kv_rating, int pole_pairs) {
   return 60.0f / (kSqrt3 * kPi * kv_rating * static_cast<float>(pole_pairs) * 2.0f);
 }
 
+namespace {
+
+ObserverParams sanitizeParams(ObserverParams p) {
+  const ObserverParams def;
+  if (p.pole_pairs < 1) p.pole_pairs = def.pole_pairs;
+  if (!std::isfinite(p.r_ph_ohms) || p.r_ph_ohms <= 0.0f) p.r_ph_ohms = def.r_ph_ohms;
+  if (!std::isfinite(p.r_extra_ohms) || p.r_extra_ohms < 0.0f) p.r_extra_ohms = 0.0f;
+  if (!std::isfinite(p.ld_h) || p.ld_h < 0.0f) p.ld_h = def.ld_h;
+  if (!std::isfinite(p.lq_h) || p.lq_h < 0.0f) p.lq_h = def.lq_h;
+  if (!std::isfinite(p.flux_linkage_wb) || p.flux_linkage_wb <= 1e-5f) {
+    p.flux_linkage_wb = def.flux_linkage_wb;
+  }
+  if (!std::isfinite(p.v_deadtime_v) || p.v_deadtime_v < 0.0f) p.v_deadtime_v = 0.0f;
+  if (!std::isfinite(p.i_deadtime_thresh_a) || p.i_deadtime_thresh_a <= 1e-3f) {
+    p.i_deadtime_thresh_a = def.i_deadtime_thresh_a;
+  }
+  if (!std::isfinite(p.ortega_gain_rad_s) || p.ortega_gain_rad_s < 0.0f) {
+    p.ortega_gain_rad_s = def.ortega_gain_rad_s;
+  }
+  if (!std::isfinite(p.pll_bw_rad_s) || p.pll_bw_rad_s < 0.0f) p.pll_bw_rad_s = def.pll_bw_rad_s;
+  if (!std::isfinite(p.pll_damping) || p.pll_damping < 0.0f) p.pll_damping = def.pll_damping;
+  if (!std::isfinite(p.pll_enc_guide_gain_rad_s) || p.pll_enc_guide_gain_rad_s < 0.0f) {
+    p.pll_enc_guide_gain_rad_s = 0.0f;
+  }
+  if (!std::isfinite(p.leso_gain_rad_s) || p.leso_gain_rad_s < 0.0f) p.leso_gain_rad_s = 0.0f;
+  if (!std::isfinite(p.leso_limit_v) || p.leso_limit_v < 0.0f) p.leso_limit_v = 0.0f;
+  if (!std::isfinite(p.max_elec_rad_s) || p.max_elec_rad_s <= 0.0f) {
+    p.max_elec_rad_s = def.max_elec_rad_s;
+  }
+  return p;
+}
+
+}  // namespace
+
 ActiveFluxOrtegaCore::ActiveFluxOrtegaCore() { reset(0.0f, 0.0f); }
 
-ActiveFluxOrtegaCore::ActiveFluxOrtegaCore(const ObserverParams& params) : p_(params) {
+ActiveFluxOrtegaCore::ActiveFluxOrtegaCore(const ObserverParams& params)
+    : p_(sanitizeParams(params)) {
   reset(0.0f, 0.0f);
 }
 
-void ActiveFluxOrtegaCore::setParams(const ObserverParams& params) { p_ = params; }
+void ActiveFluxOrtegaCore::setParams(const ObserverParams& params) {
+  p_ = sanitizeParams(params);
+}
 
 void ActiveFluxOrtegaCore::reset(float initial_elec_angle_rad, float initial_elec_omega_rad_s) {
   const float theta0 = normalizeAngle2Pi(initial_elec_angle_rad);
@@ -75,12 +112,13 @@ void ActiveFluxOrtegaCore::step(float u_alpha_v, float u_beta_v, float i_alpha_a
   // whose active flux vector aligns directly with the rotor d-axis.
   const float eta_a = x_alpha_ - p_.lq_h * i_alpha_a;
   const float eta_b = x_beta_ - p_.lq_h * i_beta_a;
-  const float eta_sq = eta_a * eta_a + eta_b * eta_b;
-  const float psi_sq = psi_m * psi_m;
+  const float eta_norm = std::hypot(eta_a, eta_b);
+  const float eta_ratio = eta_norm / psi_m;
 
   // Normalized Ortega nonlinear correction pulls ||eta|| back to psi_m without pure-integrator drift.
   // Clamp dimensionless Euler step to +/-0.5 so high ortega_gain or slow loopFOC ticks never oscillate.
-  const float norm_err = clampValue((psi_sq - eta_sq) / psi_sq, -2.0f, 2.0f);
+  const float norm_err =
+      (!std::isfinite(eta_ratio) || eta_ratio >= 2.0f) ? -2.0f : clampValue(1.0f - eta_ratio * eta_ratio, -2.0f, 2.0f);
   const float ortega_step = clampValue(p_.ortega_gain_rad_s * norm_err * dt, -0.5f, 0.5f);
 
   x_alpha_ += (u_a_eff - r_eff * i_alpha_a) * dt + ortega_step * eta_a;

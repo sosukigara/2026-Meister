@@ -54,8 +54,10 @@ float computeEffectiveCurrentLimit(float requested_limit_a, float v_dq_mag_v, fl
                                    float max_bus_current_a) {
   const float req = clampValue(requested_limit_a, 0.0f, sl_cfg::kCurrentLimitMaxA);
   const float v_bus = clampValue(vin_v, sl_cfg::kUndervoltageRunVolts, 16.0f);
-  const float v_eff =
-      std::fabs(v_dq_mag_v) > sl_cfg::kBusVoltageFloorV ? std::fabs(v_dq_mag_v) : sl_cfg::kBusVoltageFloorV;
+  const float v_eff = !std::isfinite(v_dq_mag_v)
+                          ? sl_cfg::kVoltageLimitMaxV
+                          : (std::fabs(v_dq_mag_v) > sl_cfg::kBusVoltageFloorV ? std::fabs(v_dq_mag_v)
+                                                                              : sl_cfg::kBusVoltageFloorV);
   const float bus_cap = clampValue(max_bus_current_a, sl_cfg::kMaxBusCurrentMinA, sl_cfg::kMaxBusCurrentMaxA);
 
   // Constant-power phase current ceiling: keeps DC bus draw below bus_cap at high speed while allowing full torque at low speed.
@@ -68,7 +70,7 @@ float computeEffectiveCurrentLimit(float requested_limit_a, float v_dq_mag_v, fl
     vin_scale = sl_cfg::kVinFoldbackMinScale;
   } else if (vin_v < sl_cfg::kVinFoldbackStartV) {
     const float span = sl_cfg::kVinFoldbackStartV - sl_cfg::kVinFoldbackFullV;
-    const float frac = clampValue((vin_v - sl_cfg::kVinFoldbackFullV) / span, 0.0f, 1.0f);
+    const float frac = span > 1e-6f ? clampValue((vin_v - sl_cfg::kVinFoldbackFullV) / span, 0.0f, 1.0f) : 0.0f;
     vin_scale = sl_cfg::kVinFoldbackMinScale + (1.0f - sl_cfg::kVinFoldbackMinScale) * frac;
   }
   limited *= vin_scale;
@@ -177,7 +179,8 @@ void DriveStateMachine::enterState(DriveState next, uint32_t now_ms, StateOutput
 }
 
 float DriveStateMachine::computeOuterTrim(const StateInput& in, float dt_s) {
-  if (!in.outer_loop_enabled || !in.as5600_ok) {
+  if (!in.outer_loop_enabled || !in.as5600_ok || !std::isfinite(in.cmd_motor_rad_s) ||
+      !std::isfinite(in.wheel_meas_rad_s)) {
     outer_integrator_ = 0.0f;
     return 0.0f;
   }
@@ -235,10 +238,11 @@ bool DriveStateMachine::checkStall(const StateInput& in) {
     stall_active_ = false;
     return false;
   }
-  const float err = std::fabs(cmd_wheel - in.wheel_meas_rad_s);
-  const bool wrong_dir =
-      std::fabs(in.wheel_meas_rad_s) > 0.10f && !sameSign(cmd_wheel, in.wheel_meas_rad_s);
-  if (err > sl_cfg::kStallErrWheelRadS || wrong_dir) {
+  const bool non_finite_wheel = !std::isfinite(in.wheel_meas_rad_s);
+  const float err = non_finite_wheel ? 0.0f : std::fabs(cmd_wheel - in.wheel_meas_rad_s);
+  const bool wrong_dir = !non_finite_wheel && std::fabs(in.wheel_meas_rad_s) > 0.10f &&
+                         !sameSign(cmd_wheel, in.wheel_meas_rad_s);
+  if (non_finite_wheel || err > sl_cfg::kStallErrWheelRadS || wrong_dir) {
     if (!stall_active_) {
       stall_active_ = true;
       stall_since_ms_ = in.now_ms;
@@ -257,7 +261,8 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
   float dt_s = 0.02f;
   if (has_last_step_) {
     const uint32_t dt_ms = static_cast<uint32_t>(in.now_ms - last_step_ms_);
-    dt_s = clampValue(static_cast<float>(dt_ms) * 1e-3f, 0.001f, 0.2f);
+    dt_s = (dt_ms > 0x80000000u) ? 0.001f
+                                 : clampValue(static_cast<float>(dt_ms) * 1e-3f, 0.001f, 0.2f);
   }
   last_step_ms_ = in.now_ms;
   has_last_step_ = true;
@@ -502,7 +507,8 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
 
   // Hysteresis soft fallback when heavy load pulls wheel speed below the reliable observer floor.
   if (grace_expired && in.outer_loop_enabled && in.as5600_ok &&
-      std::fabs(in.wheel_meas_rad_s) < sl_cfg::kFallbackWheelMinRadS) {
+      (!std::isfinite(in.wheel_meas_rad_s) ||
+       std::fabs(in.wheel_meas_rad_s) < sl_cfg::kFallbackWheelMinRadS)) {
     if (!fallback_low_active_) {
       fallback_low_active_ = true;
       fallback_low_since_ms_ = in.now_ms;

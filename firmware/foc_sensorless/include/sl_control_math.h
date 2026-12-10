@@ -1,6 +1,8 @@
 #ifndef SL_CONTROL_MATH_H
 #define SL_CONTROL_MATH_H
 
+#include <cstdint>
+
 namespace sl_ctrl {
 
 struct DqFeedForward {
@@ -76,6 +78,46 @@ struct IpdResult {
 // Estimates initial rotor electrical angle [0, 2pi) from 6 space-vector pulse current peaks
 // spaced every 60 deg (0, 60, 120, 180, 240, 300 deg) using 2nd-harmonic saliency + 1st-harmonic polarity.
 IpdResult computeIpdElectricalAngle(const float peak_currents_6[6]);
+
+// Returns peak 3-phase current magnitude max(|ia|, |ib|, |ia + ib|), or INFINITY on non-finite input
+// so overcurrent guards always fail safe instead of dropping NaN in comparisons.
+float computePeakPhaseCurrent(float ia, float ib);
+
+// Leaky integrator debounce: prevents 6th-harmonic ripple dips from resetting OC timers.
+// Handles uint32_t rollover safely and rejects backwards timestamp jumps.
+struct LeakyDebounce {
+  uint32_t accum_ms = 0;
+  uint32_t last_ms = 0;
+  bool initialized = false;
+
+  void reset() {
+    accum_ms = 0;
+    initialized = false;
+  }
+
+  bool update(uint32_t now_ms, bool active, uint32_t trip_ms) {
+    if (!initialized) {
+      last_ms = now_ms;
+      initialized = true;
+      if (trip_ms == 0u && active) return true;
+      return false;
+    }
+    const uint32_t dt = static_cast<uint32_t>(now_ms - last_ms);
+    last_ms = now_ms;
+    const uint32_t step = (dt > 0x80000000u) ? 0u : (dt > 100u ? 100u : dt);
+    if (active) {
+      if (trip_ms == 0u) return true;
+      if (accum_ms >= trip_ms || step >= (trip_ms - accum_ms)) {
+        accum_ms = trip_ms;
+      } else {
+        accum_ms += step;
+      }
+      return accum_ms >= trip_ms;
+    }
+    accum_ms = (accum_ms > step) ? (accum_ms - step) : 0u;
+    return false;
+  }
+};
 
 }  // namespace sl_ctrl
 
