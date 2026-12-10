@@ -143,5 +143,32 @@ TEST(AckermannImuOdometryTest, ClampsPivotAngularRateToPhysicalWheelSpeedLimit) 
   EXPECT_NEAR(st.wz, expected_max_wz, 1e-6);
 }
 
+TEST(AckermannImuOdometryTest, NonFiniteConfigFieldsDoNotPoisonState) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  OdometryConfig cfg{};
+  cfg.wheelbase_m = nan;
+  cfg.track_width_m = nan;
+  cfg.use_encoder_feedback = true;
+  cfg.encoder_units_to_mps = nan;
+  cfg.imu_use_differential_yaw = true;
+  cfg.imu_wz_fusion_gain = nan;
+  cfg.imu_yaw_fusion_gain = nan;
+
+  AckermannImuOdometry odom(cfg);
+  odom.Step(0.0);
+  Feedback fb{};
+  fb.encoders.fill(200);
+  odom.UpdateWheelFeedback(fb, 0.0);
+  odom.UpdateTwistCommand(0.2, 0.3, 0.0);
+  odom.UpdateImuReport(ImuReport{0, 0x33}, 0.0);
+  odom.UpdateImuReport(ImuReport{50, 0x33}, 0.1);
+  const auto& st = odom.Step(0.1);
+  EXPECT_TRUE(std::isfinite(st.x));
+  EXPECT_TRUE(std::isfinite(st.y));
+  EXPECT_TRUE(std::isfinite(st.yaw));
+  EXPECT_TRUE(std::isfinite(st.vx));
+  EXPECT_TRUE(std::isfinite(st.wz));
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge

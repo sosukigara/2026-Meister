@@ -430,5 +430,129 @@ TEST(FocBridgeCoreTest, ArmSettleWindowGatesStepControlAndClampsCurrentLimit) {
   }
 }
 
+TEST(FocBridgeCoreTest, DropLinkResetsMeasuredWheelVelocityAndResyncFlag) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  double now = 5.0;
+  FocBridgeCore core(
+      DefaultParams(),
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [&] { return now; });
+
+  ASSERT_TRUE(core.ArmAll());
+  boards[0]->rx_queue = "5.000,0,0.0,10.0,0.5,RESYNC\n5.000,1,0.0,8.0,0.5,VEL\n";
+  ASSERT_TRUE(core.PollRx(0, 0));
+  EXPECT_GT(core.measured_wheel_rad_s()[0], 1.0);
+  EXPECT_GT(core.measured_wheel_rad_s()[1], 1.0);
+
+  boards[0]->throw_on_read = true;
+  EXPECT_FALSE(core.PollRx(0, 0));
+  EXPECT_DOUBLE_EQ(core.measured_wheel_rad_s()[0], 0.0);
+  EXPECT_DOUBLE_EQ(core.measured_wheel_rad_s()[1], 0.0);
+}
+
+TEST(FocBridgeCoreTest, StepControlFailsSafeToZeroOnNonFiniteClock) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  double now = 10.0;
+  FocBridgeCore core(
+      DefaultParams(),
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [&] { return now; });
+
+  ASSERT_TRUE(core.ArmAll());
+  core.OnCmdVel(0.20, 0.0);
+  for (auto& b : boards) b->tx_log.clear();
+
+  core.StepControl(std::numeric_limits<double>::quiet_NaN());
+  for (const auto& b : boards) {
+    EXPECT_EQ(b->tx_log, "M 0\nW 0.000\nM 1\nW 0.000\n");
+  }
+}
+
+TEST(FocBridgeCoreTest, LinearMpsAndMotorRpsGuardNonFiniteParameters) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(LinearMpsToMotorRps(0.1, nan, 20.0, 14.0), std::invalid_argument);
+  EXPECT_THROW(LinearMpsToMotorRps(0.1, 0.18, nan, 14.0), std::invalid_argument);
+  EXPECT_THROW(LinearMpsToMotorRps(0.1, 0.18, 20.0, nan), std::invalid_argument);
+  EXPECT_DOUBLE_EQ(MotorRpsToWheelRadPerSec(nan, 20.0), 0.0);
+  EXPECT_DOUBLE_EQ(MotorRpsToWheelRadPerSec(5.0, nan), 0.0);
+}
+
+TEST(FocBridgeCoreTest, CooperativeSyncGuardsNonFiniteConfigParameters) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  auto params = DefaultParams();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  params.sync_slowdown_min_scale = nan;
+  params.sync_lag_threshold_ratio = nan;
+  params.sync_stale_timeout_s = nan;
+  double now = 5.0;
+  FocBridgeCore core(
+      params,
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [&] { return now; });
+
+  ASSERT_TRUE(core.ArmAll());
+  core.OnCmdVel(0.20, 0.0);
+  boards[0]->rx_queue = "5.000,0,1.0,1.000,1.00,VEL\n";
+  ASSERT_TRUE(core.PollRx(0, 0));
+  core.StepControl(now);
+  EXPECT_TRUE(std::isfinite(core.last_sync_scale()));
+  EXPECT_GE(core.last_sync_scale(), 0.1);
+  EXPECT_LE(core.last_sync_scale(), 1.0);
+}
+
+TEST(FocBridgeCoreTest, PollRxBoundsBufferOnMalformedStreamAndHandlesFaultWriteThrow) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  FocBridgeCore core(
+      DefaultParams(),
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [] { return 1.0; });
+
+  ASSERT_TRUE(core.ArmAll());
+  // Fill rx buffer to exact 8192-byte cap without newline; next read overflows & resets cleanly.
+  boards[0]->rx_queue = std::string(8192, 'X');
+  while (!boards[0]->rx_queue.empty()) {
+    ASSERT_TRUE(core.PollRx(0, 0));
+  }
+  boards[0]->throw_on_write = true;
+  boards[0]->rx_queue = "#FAULT OVERCURRENT\n";
+  std::string fault_msg;
+  ASSERT_TRUE(core.PollRx(0, 0, &fault_msg));
+  EXPECT_FALSE(core.is_armed());
+  EXPECT_TRUE(core.is_faulted());
+  EXPECT_NE(fault_msg.find("OVERCURRENT"), std::string::npos);
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge

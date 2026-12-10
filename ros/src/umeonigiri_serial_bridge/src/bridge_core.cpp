@@ -1,5 +1,8 @@
 #include "umeonigiri_serial_bridge/bridge_core.hpp"
 
+#include <cmath>
+#include <stdexcept>
+
 #include "umeonigiri_serial_bridge/frames.hpp"
 
 namespace umeonigiri_serial_bridge {
@@ -9,6 +12,12 @@ namespace proto = meister::proto;
 namespace {
 constexpr std::size_t kRxBufBytes = 256;
 constexpr double kReopenIntervalS = 2.0;  // [s]
+
+/// Marks an I/O exception whose failing link was already quarantined with identity verification.
+class HandledSerialIoError final : public std::runtime_error {
+ public:
+  explicit HandledSerialIoError(const char* what) : std::runtime_error(what) {}
+};
 
 /// Keep broken libserial ports alive until exit; ~SerialPort() throws in noexcept destructor on hangup.
 std::vector<std::shared_ptr<SerialIo>>& QuarantinedLinks() {
@@ -28,7 +37,9 @@ BridgeCore::BridgeCore(BridgeParams params, LinkFactory factory, Clock clock)
       factory_(std::move(factory)),
       clock_(std::move(clock)),
       last_cmd_time_s_(clock_()),
-      last_arm_time_s_(clock_()) {}
+      last_arm_time_s_(clock_()) {
+  rx_frames_scratch_.reserve(16);
+}
 
 std::shared_ptr<SerialIo> BridgeCore::CurrentLink(std::string* error) {
   std::lock_guard<std::mutex> lock(link_mutex_);
@@ -71,22 +82,39 @@ void BridgeCore::DropLink() {
   QuarantinedLinks().push_back(std::move(broken));
 }
 
-bool BridgeCore::WriteJoined(const std::vector<uint8_t>& bytes) {
+void BridgeCore::DropLinkIfActive(const std::shared_ptr<SerialIo>& expected) {
+  if (!expected) {
+    return;
+  }
+  std::shared_ptr<SerialIo> broken;
+  {
+    std::lock_guard<std::mutex> lock(link_mutex_);
+    if (link_ != expected) {
+      return;
+    }
+    broken = std::move(link_);
+  }
+  {
+    std::lock_guard<std::mutex> lock(rx_mutex_);
+    parser_.Clear();
+  }
+  std::lock_guard<std::mutex> lock(QuarantineMutex());
+  QuarantinedLinks().push_back(std::move(broken));
+}
+
+bool BridgeCore::WriteBytesLocked(const uint8_t* data, std::size_t len) {
   const std::shared_ptr<SerialIo> link = CurrentLink();
   if (!link) {
     return false;
   }
-  link->Write(bytes.data(), bytes.size());
-  link->Flush();
-  return true;
-}
-
-bool BridgeCore::WriteFramesLocked(const std::vector<std::vector<uint8_t>>& frames) {
-  std::vector<uint8_t> joined;
-  for (const auto& f : frames) {
-    joined.insert(joined.end(), f.begin(), f.end());
+  try {
+    link->Write(data, len);
+    link->Flush();
+  } catch (const std::exception& e) {
+    DropLinkIfActive(link);
+    throw HandledSerialIoError(e.what());
   }
-  return WriteJoined(joined);
+  return true;
 }
 
 void BridgeCore::OnCmdVel(double vx, double wz) {
@@ -102,14 +130,11 @@ void BridgeCore::OnCmdVel(double vx, double wz) {
     vel_arr = Uniform<VelocityArray>(cmd.velocity_permille);
   }
 
-  uint8_t buf[proto::kMaxFrameSize];
-  std::vector<std::vector<uint8_t>> frames;
-  const auto steer = EncodeSteering(buf, sizeof(buf), steer_arr);
-  frames.emplace_back(buf, buf + steer);
-  const auto vel = EncodeVelocity(buf, sizeof(buf), vel_arr);
-  frames.emplace_back(buf, buf + vel);
+  uint8_t joined[proto::kMaxFrameSize * 2];
+  const std::size_t steer = EncodeSteering(joined, proto::kMaxFrameSize, steer_arr);
+  const std::size_t vel = EncodeVelocity(joined + steer, sizeof(joined) - steer, vel_arr);
   std::lock_guard<std::mutex> lock(tx_mutex_);
-  WriteFramesLocked(frames);
+  WriteBytesLocked(joined, steer + vel);
   last_cmd_time_s_ = clock_();
   zero_sent_ = false;
 }
@@ -126,7 +151,7 @@ bool BridgeCore::OnArmJoint(const std::vector<int16_t>& angles) {
   uint8_t buf[proto::kMaxFrameSize];
   const auto n = EncodeArm(buf, sizeof(buf), arr);
   std::lock_guard<std::mutex> lock(tx_mutex_);
-  WriteFramesLocked({std::vector<uint8_t>(buf, buf + n)});
+  WriteBytesLocked(buf, n);
   last_arm_time_s_ = clock_();
   arm_idle_logged_ = false;
   return true;
@@ -136,17 +161,17 @@ void BridgeCore::OnGripper(uint8_t cmd) {
   uint8_t buf[proto::kMaxFrameSize];
   const auto n = EncodeGripper(buf, sizeof(buf), cmd);
   std::lock_guard<std::mutex> lock(tx_mutex_);
-  WriteFramesLocked({std::vector<uint8_t>(buf, buf + n)});
+  WriteBytesLocked(buf, n);
 }
 
 void BridgeCore::SendStop() {
-  uint8_t buf[proto::kMaxFrameSize];
-  std::vector<uint8_t> joined;
-  auto add = [&](std::size_t n) { joined.insert(joined.end(), buf, buf + n); };
-  add(EncodeSteering(buf, sizeof(buf), Uniform<SteeringArray>(0)));
-  add(EncodeVelocity(buf, sizeof(buf), Uniform<VelocityArray>(0)));
+  uint8_t joined[proto::kMaxFrameSize * 2];
+  const std::size_t steer =
+      EncodeSteering(joined, proto::kMaxFrameSize, Uniform<SteeringArray>(0));
+  const std::size_t vel =
+      EncodeVelocity(joined + steer, sizeof(joined) - steer, Uniform<VelocityArray>(0));
   std::lock_guard<std::mutex> lock(tx_mutex_);
-  if (WriteJoined(joined)) {
+  if (WriteBytesLocked(joined, steer + vel)) {
     zero_sent_ = true;
   }
 }
@@ -154,20 +179,22 @@ void BridgeCore::SendStop() {
 WatchdogVerdict BridgeCore::OnWatchdog(double now_s) {
   WatchdogVerdict verdict;
   std::lock_guard<std::mutex> lock(tx_mutex_);
+  const bool valid_timing =
+      std::isfinite(now_s) && std::isfinite(params_.cmd_timeout_s) && params_.cmd_timeout_s > 0.0;
   // Hold last arm target on timeout; CMD_ARM_ANGLE is absolute, so sending 0 would move the arm.
-  if (!arm_idle_logged_ && now_s >= last_arm_time_s_ + params_.cmd_timeout_s) {
+  if (!arm_idle_logged_ && (!valid_timing || now_s >= last_arm_time_s_ + params_.cmd_timeout_s)) {
     arm_idle_logged_ = true;
     verdict.arm_idle_started = true;
   }
-  if (zero_sent_ || now_s < last_cmd_time_s_ + params_.cmd_timeout_s) {
+  if (zero_sent_ || (valid_timing && now_s < last_cmd_time_s_ + params_.cmd_timeout_s)) {
     return verdict;
   }
-  uint8_t buf[proto::kMaxFrameSize];
-  std::vector<uint8_t> joined;
-  auto add = [&](std::size_t n) { joined.insert(joined.end(), buf, buf + n); };
-  add(EncodeSteering(buf, sizeof(buf), Uniform<SteeringArray>(0)));
-  add(EncodeVelocity(buf, sizeof(buf), Uniform<VelocityArray>(0)));
-  if (WriteJoined(joined)) {
+  uint8_t joined[proto::kMaxFrameSize * 2];
+  const std::size_t steer =
+      EncodeSteering(joined, proto::kMaxFrameSize, Uniform<SteeringArray>(0));
+  const std::size_t vel =
+      EncodeVelocity(joined + steer, sizeof(joined) - steer, Uniform<VelocityArray>(0));
+  if (WriteBytesLocked(joined, steer + vel)) {
     zero_sent_ = true;
     verdict.send_stop = true;
   }
@@ -181,20 +208,35 @@ bool BridgeCore::RxOnce(std::vector<Feedback>* states, std::vector<uint8_t>* fb_
     return false;
   }
   uint8_t buf[kRxBufBytes];
-  const std::size_t n = link->Read(buf, sizeof(buf), timeout_ms);
+  std::size_t n = 0;
+  try {
+    n = link->Read(buf, sizeof(buf), timeout_ms);
+  } catch (const std::exception& e) {
+    DropLinkIfActive(link);
+    throw HandledSerialIoError(e.what());
+  }
   if (n == 0) {
     return true;
   }
-  std::vector<proto::Frame> frames;
+  // Discard bytes read from a link that was already dropped/replaced while Read() blocked.
   {
-    std::lock_guard<std::mutex> lock(rx_mutex_);
-    parser_.Feed(buf, n, &frames);
+    std::lock_guard<std::mutex> link_lock(link_mutex_);
+    if (link_ != link) {
+      return false;
+    }
   }
-  for (const auto& frame : frames) {
+  std::lock_guard<std::mutex> lock(rx_mutex_);
+  rx_frames_scratch_.clear();
+  parser_.Feed(buf, n, &rx_frames_scratch_);
+  for (const auto& frame : rx_frames_scratch_) {
     if (frame.type == proto::kFbState) {
-      states->push_back(DecodeStateFrame(frame));
+      if (states) {
+        states->push_back(DecodeStateFrame(frame));
+      }
     } else if (frame.type == proto::kFbError) {
-      fb_errors->push_back(frame.payload[0]);
+      if (fb_errors) {
+        fb_errors->push_back(frame.payload[0]);
+      }
     } else if (frame.type == proto::kFbImu) {
       if (imus) {
         imus->push_back(DecodeImuFrame(frame));
@@ -208,6 +250,8 @@ std::string RunSerialOp(BridgeCore& core, const std::function<void()>& op) {
   try {
     op();
     return {};
+  } catch (const HandledSerialIoError& e) {
+    return e.what();
   } catch (const std::exception& e) {
     core.DropLink();
     return e.what();

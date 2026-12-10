@@ -85,5 +85,34 @@ TEST(M5ImuParserTest, ClearDiscardsPartialFrame) {
   EXPECT_EQ(parser.dropped_bytes(), 0u);
 }
 
+TEST(M5ImuParserTest, BoundsBufferOnLargeMalformedBurstAndRecovers) {
+  meister_imu::protocol::Sample in{};
+  in.timestamp_ms = 999;
+  in.yaw_centideg = 4500;
+  uint8_t frame[meister_imu::protocol::kFrameSize];
+  ASSERT_EQ(meister_imu::protocol::EncodeFrame(frame, sizeof(frame), in),
+            meister_imu::protocol::kFrameSize);
+
+  std::vector<uint8_t> stream(20000, 0x33);
+  stream.insert(stream.end(), frame, frame + sizeof(frame));
+
+  M5ImuStreamParser parser;
+  std::vector<meister_imu::protocol::Sample> out;
+  parser.Feed(stream.data(), stream.size(), &out);
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(out[0].timestamp_ms, 999u);
+  EXPECT_EQ(out[0].yaw_centideg, 4500u);
+  EXPECT_EQ(parser.dropped_bytes(), 20000u);
+}
+
+TEST(M5ImuParserTest, DropsLeadingNonHeaderBytesImmediately) {
+  const uint8_t noise[5] = {0x01, 0x02, 0x03, 0x04, 0x05};
+  M5ImuStreamParser parser;
+  std::vector<meister_imu::protocol::Sample> out;
+  parser.Feed(noise, sizeof(noise), &out);
+  EXPECT_TRUE(out.empty());
+  EXPECT_EQ(parser.dropped_bytes(), 5u);
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge

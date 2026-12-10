@@ -100,7 +100,14 @@ class AckermannImuOdometry {
       }
       mean_raw = sum / static_cast<double>(n);
     }
-    enc_vx_ = mean_raw * cfg_.encoder_units_to_mps;
+    if (!std::isfinite(cfg_.encoder_units_to_mps)) {
+      return;
+    }
+    const double enc_vx = mean_raw * cfg_.encoder_units_to_mps;
+    if (!std::isfinite(enc_vx)) {
+      return;
+    }
+    enc_vx_ = enc_vx;
     has_enc_ = true;
     last_enc_time_s_ = now_s;
   }
@@ -216,14 +223,19 @@ class AckermannImuOdometry {
 
     if (imu_fresh) {
       if (cfg_.imu_use_differential_yaw) {
-        if (std::fabs(imu_wz_corr - wz) <= cfg_.imu_max_innovation_rad_per_s) {
-          const double alpha = std::clamp(cfg_.imu_wz_fusion_gain, 0.0, 1.0);
+        if (std::isfinite(cfg_.imu_max_innovation_rad_per_s) &&
+            std::fabs(imu_wz_corr - wz) <= cfg_.imu_max_innovation_rad_per_s) {
+          const double raw_alpha =
+              std::isfinite(cfg_.imu_wz_fusion_gain) ? cfg_.imu_wz_fusion_gain : 0.0;
+          const double alpha = std::clamp(raw_alpha, 0.0, 1.0);
           wz = (1.0 - alpha) * wz + alpha * imu_wz_corr;
           wz_int = use_trap ? (0.5 * (prev_wz_ + wz)) : wz;
           next_yaw = WrapAngle(state_.yaw + wz_int * dt);
         }
       } else {
-        const double gain = std::clamp(cfg_.imu_yaw_fusion_gain, 0.0, 1.0);
+        const double raw_gain =
+            std::isfinite(cfg_.imu_yaw_fusion_gain) ? cfg_.imu_yaw_fusion_gain : 0.0;
+        const double gain = std::clamp(raw_gain, 0.0, 1.0);
         const double innovation = WrapAngle(last_imu_yaw_ - pred_yaw);
         next_yaw = WrapAngle(pred_yaw + gain * innovation);
         wz = 0.3 * wz + 0.7 * imu_wz_corr;
@@ -271,24 +283,29 @@ class AckermannImuOdometry {
     if (tan_max <= 1e-6) {
       return 0.0;
     }
+    if (!std::isfinite(cfg.wheelbase_m)) {
+      return 0.0;
+    }
     const double L = std::max(cfg.wheelbase_m, 1e-3);
     if (!cfg.four_wheel_steering) {
       return tan_max / L;
     }
     // Counter-phase 4WS ICR limit matching TwistToSixWheelActuators in kinematics.cpp.
     const double half_l = 0.5 * L;
-    const double half_w = 0.5 * std::max(cfg.track_width_m, 0.0);
+    const double track_w = std::isfinite(cfg.track_width_m) ? cfg.track_width_m : 0.0;
+    const double half_w = 0.5 * std::max(track_w, 0.0);
     const double min_r = std::max(half_w + 0.05, half_w + half_l / tan_max);
     return 1.0 / std::max(min_r, 1e-3);
   }
 
   static double ComputeMaxPivotWz(const OdometryConfig& cfg) noexcept {
     if (!cfg.four_wheel_steering || !std::isfinite(cfg.max_linear_vel_mps) ||
-        cfg.max_linear_vel_mps <= 0.0) {
+        cfg.max_linear_vel_mps <= 0.0 || !std::isfinite(cfg.wheelbase_m)) {
       return 0.0;
     }
     const double half_l = 0.5 * std::max(cfg.wheelbase_m, 1e-3);
-    const double half_w = 0.5 * std::max(cfg.track_width_m, 0.0);
+    const double track_w = std::isfinite(cfg.track_width_m) ? cfg.track_width_m : 0.0;
+    const double half_w = 0.5 * std::max(track_w, 0.0);
     const double corner_r = std::hypot(half_l, half_w);
     return (corner_r > 1e-6) ? (cfg.max_linear_vel_mps / corner_r) : 0.0;
   }

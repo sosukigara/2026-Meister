@@ -25,38 +25,11 @@ std::mutex& FocQuarantineMutex() {
   return *mutex;
 }
 
-}  // namespace
-
-double LinearMpsToMotorRps(double v_mps, double wheel_diameter_m, double gear_ratio,
-                           double max_motor_rps) {
-  if (wheel_diameter_m <= 0.0 || gear_ratio <= 0.0 || max_motor_rps <= 0.0) {
-    throw std::invalid_argument("wheel_diameter_m, gear_ratio, max_motor_rps must be positive");
-  }
-  if (!std::isfinite(v_mps)) {
-    return 0.0;
-  }
-  const double wheel_circumference = kPi * wheel_diameter_m;
-  const double motor_rps = (v_mps / wheel_circumference) * gear_ratio;
-  return std::clamp(motor_rps, -max_motor_rps, max_motor_rps);
-}
-
-double MotorRpsToWheelRadPerSec(double motor_rps, double gear_ratio) noexcept {
-  if (gear_ratio <= 0.0) {
-    return 0.0;
-  }
-  return (motor_rps / gear_ratio) * (2.0 * kPi);
-}
-
-std::string FormatWheelVelocityCommands(double rps_m0, double rps_m1) {
-  const double safe_m0 = std::isfinite(rps_m0) ? rps_m0 : 0.0;
-  const double safe_m1 = std::isfinite(rps_m1) ? rps_m1 : 0.0;
-  char buf[96];
-  std::snprintf(buf, sizeof(buf), "M 0\nW %.3f\nM 1\nW %.3f\n", safe_m0, safe_m1);
-  return std::string(buf);
-}
-
-FocParsedLine ParseFocLine(const std::string& line) {
+FocParsedLine ParseFocLineView(std::string_view line) {
   FocParsedLine out;
+  while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) {
+    line.remove_suffix(1);
+  }
   if (line.empty()) {
     return out;
   }
@@ -64,15 +37,15 @@ FocParsedLine ParseFocLine(const std::string& line) {
       line == "#GUARD" || line.rfind("#GUARD ", 0) == 0 ||
       line == "#OC_TOTAL" || line.rfind("#OC_TOTAL ", 0) == 0) {
     out.is_fault = true;
-    out.fault_text = line;
+    out.fault_text.assign(line.data(), line.size());
     return out;
   }
   if (line.rfind("#ROLE ", 0) == 0) {
-    out.role_name = line.substr(6);
-    while (!out.role_name.empty() &&
-           (out.role_name.back() == '\r' || out.role_name.back() == ' ')) {
-      out.role_name.pop_back();
+    std::string_view role = line.substr(6);
+    while (!role.empty() && (role.back() == '\r' || role.back() == ' ')) {
+      role.remove_suffix(1);
     }
+    out.role_name.assign(role.data(), role.size());
     return out;
   }
   if (line[0] == '#') {
@@ -80,20 +53,16 @@ FocParsedLine ParseFocLine(const std::string& line) {
   }
 
   // Telemetry CSV: t_s,ch,mech_rad,vel_rps,iq_a,mode[,id_a,vq_v,vd_v]
-  std::string_view sv(line);
-  while (!sv.empty() && (sv.back() == '\r' || sv.back() == '\n')) {
-    sv.remove_suffix(1);
-  }
   std::string_view cols[6];
   std::size_t col_idx = 0;
   std::size_t start = 0;
-  while (col_idx < 6 && start <= sv.size()) {
-    const std::size_t comma = sv.find(',', start);
+  while (col_idx < 6 && start <= line.size()) {
+    const std::size_t comma = line.find(',', start);
     if (comma == std::string_view::npos) {
-      cols[col_idx++] = sv.substr(start);
+      cols[col_idx++] = line.substr(start);
       break;
     }
-    cols[col_idx++] = sv.substr(start, comma - start);
+    cols[col_idx++] = line.substr(start, comma - start);
     start = comma + 1;
   }
   if (col_idx < 6) {
@@ -116,6 +85,43 @@ FocParsedLine ParseFocLine(const std::string& line) {
     out.has_telemetry = true;
   }
   return out;
+}
+
+}  // namespace
+
+double LinearMpsToMotorRps(double v_mps, double wheel_diameter_m, double gear_ratio,
+                           double max_motor_rps) {
+  if (!std::isfinite(wheel_diameter_m) || wheel_diameter_m <= 0.0 ||
+      !std::isfinite(gear_ratio) || gear_ratio <= 0.0 ||
+      !std::isfinite(max_motor_rps) || max_motor_rps <= 0.0) {
+    throw std::invalid_argument("wheel_diameter_m, gear_ratio, max_motor_rps must be positive");
+  }
+  if (!std::isfinite(v_mps)) {
+    return 0.0;
+  }
+  const double wheel_circumference = kPi * wheel_diameter_m;
+  const double motor_rps = (v_mps / wheel_circumference) * gear_ratio;
+  return std::clamp(motor_rps, -max_motor_rps, max_motor_rps);
+}
+
+double MotorRpsToWheelRadPerSec(double motor_rps, double gear_ratio) noexcept {
+  if (!std::isfinite(motor_rps) || !std::isfinite(gear_ratio) || gear_ratio <= 0.0) {
+    return 0.0;
+  }
+  return (motor_rps / gear_ratio) * (2.0 * kPi);
+}
+
+std::string FormatWheelVelocityCommands(double rps_m0, double rps_m1) {
+  const double safe_m0 = std::isfinite(rps_m0) ? rps_m0 : 0.0;
+  const double safe_m1 = std::isfinite(rps_m1) ? rps_m1 : 0.0;
+  char buf[96];
+  const int n = std::snprintf(buf, sizeof(buf), "M 0\nW %.3f\nM 1\nW %.3f\n", safe_m0, safe_m1);
+  return (n > 0) ? std::string(buf, static_cast<std::size_t>(std::min<int>(n, sizeof(buf) - 1)))
+                 : std::string();
+}
+
+FocParsedLine ParseFocLine(const std::string& line) {
+  return ParseFocLineView(line);
 }
 
 FocBridgeCore::FocBridgeCore(FocBridgeParams params, LinkFactory factory, Clock clock)
@@ -165,6 +171,13 @@ void FocBridgeCore::DropLink(std::size_t board_idx) {
     return;
   }
   rx_buffers_[board_idx].clear();
+  // Clear stale wheel telemetry so disconnected boards do not report frozen speeds or resync flags.
+  for (std::size_t ch = 0; ch < 2; ++ch) {
+    const std::size_t wheel_idx = board_idx * 2 + ch;
+    measured_motor_rps_[wheel_idx] = 0.0;
+    has_rx_sample_[wheel_idx] = false;
+    wheel_resyncing_[wheel_idx] = false;
+  }
   if (!links_[board_idx]) {
     return;
   }
@@ -173,7 +186,7 @@ void FocBridgeCore::DropLink(std::size_t board_idx) {
   QuarantinedFocLinks().push_back(std::move(broken));
 }
 
-bool FocBridgeCore::WriteBoard(std::size_t board_idx, const std::string& text,
+bool FocBridgeCore::WriteBoard(std::size_t board_idx, std::string_view text,
                                std::string* error, bool force_open) {
   auto link = EnsureLink(board_idx, error, force_open);
   if (!link) {
@@ -250,8 +263,10 @@ bool FocBridgeCore::ArmAll(std::string* error) {
   char cmd[96];
   const double safe_limit = std::isfinite(params_.current_limit_a) ? params_.current_limit_a : 1.0;
   const double limit = std::clamp(safe_limit, 0.5, 2.5);
-  std::snprintf(cmd, sizeof(cmd), "S\nM 0\nL %.2f\nC\nM 1\nL %.2f\nC\n", limit, limit);
-  const std::string arm_seq(cmd);
+  const int arm_len =
+      std::snprintf(cmd, sizeof(cmd), "S\nM 0\nL %.2f\nC\nM 1\nL %.2f\nC\n", limit, limit);
+  const std::string_view arm_seq(
+      cmd, (arm_len > 0) ? static_cast<std::size_t>(std::min<int>(arm_len, sizeof(cmd) - 1)) : 0);
 
   for (std::size_t i = 0; i < kFocBoardCount; ++i) {
     std::string err;
@@ -277,16 +292,29 @@ void FocBridgeCore::StopAll() {
 
 double FocBridgeCore::ComputeCooperativeSyncScaleLocked(
     double now_s, const std::array<double, 6>& cmd_rps) const {
-  if (!params_.enable_wheel_sync) {
+  if (!params_.enable_wheel_sync || !std::isfinite(now_s)) {
     return 1.0;
   }
-  const double min_scale = std::clamp(params_.sync_slowdown_min_scale, 0.1, 1.0);
+  const double raw_min_scale =
+      std::isfinite(params_.sync_slowdown_min_scale) ? params_.sync_slowdown_min_scale : 0.40;
+  const double min_scale = std::clamp(raw_min_scale, 0.1, 1.0);
+  const double lag_threshold = std::isfinite(params_.sync_lag_threshold_ratio)
+                                   ? std::clamp(params_.sync_lag_threshold_ratio, 0.0, 1.0)
+                                   : 0.65;
+  const double stale_timeout =
+      (std::isfinite(params_.sync_stale_timeout_s) && params_.sync_stale_timeout_s > 0.0)
+          ? params_.sync_stale_timeout_s
+          : 0.5;
   const double min_target_rps = std::isfinite(params_.sync_min_target_rps)
                                     ? std::max(params_.sync_min_target_rps, 1e-3)
                                     : 1.0;
   double scale = 1.0;
   for (std::size_t i = 0; i < 6; ++i) {
-    if (!has_rx_sample_[i] || (now_s - last_rx_time_s_[i]) > params_.sync_stale_timeout_s) {
+    if (!has_rx_sample_[i]) {
+      continue;
+    }
+    const double age = now_s - last_rx_time_s_[i];
+    if (!std::isfinite(age) || age < 0.0 || age > stale_timeout) {
       continue;
     }
     const double abs_cmd = std::abs(cmd_rps[i]);
@@ -305,7 +333,7 @@ double FocBridgeCore::ComputeCooperativeSyncScaleLocked(
     const bool same_dir = (cmd_rps[i] > 0.0 && meas_board_rps > 0.0) ||
                           (cmd_rps[i] < 0.0 && meas_board_rps < 0.0);
     const double ratio = same_dir ? (std::abs(meas_board_rps) / abs_cmd) : 0.0;
-    if (ratio < params_.sync_lag_threshold_ratio) {
+    if (ratio < lag_threshold) {
       scale = std::min(scale, std::clamp(ratio, min_scale, 1.0));
     }
   }
@@ -317,11 +345,16 @@ void FocBridgeCore::StepControl(double now_s) {
   if (!armed_) {
     return;
   }
-  if (std::isfinite(params_.arm_settle_s) && params_.arm_settle_s > 0.0 &&
+  const bool valid_now = std::isfinite(now_s);
+  if (valid_now && std::isfinite(params_.arm_settle_s) && params_.arm_settle_s > 0.0 &&
       now_s < armed_at_s_ + params_.arm_settle_s) {
     return;
   }
-  const bool timed_out = (now_s >= last_cmd_time_s_ + params_.cmd_timeout_s);
+  const bool valid_timeout =
+      std::isfinite(params_.cmd_timeout_s) && params_.cmd_timeout_s > 0.0;
+  // Fail-safe to zero velocity if clock or timeout parameter is invalid.
+  const bool timed_out =
+      !valid_now || !valid_timeout || (now_s >= last_cmd_time_s_ + params_.cmd_timeout_s);
   std::array<double, 6> send_rps =
       timed_out ? std::array<double, 6>{0, 0, 0, 0, 0, 0} : target_motor_rps_;
   last_sync_scale_ = timed_out ? 1.0 : ComputeCooperativeSyncScaleLocked(now_s, send_rps);
@@ -331,9 +364,16 @@ void FocBridgeCore::StepControl(double now_s) {
     }
   }
 
+  char cmd[96];
   for (std::size_t i = 0; i < kFocBoardCount; ++i) {
-    const std::string cmd = FormatWheelVelocityCommands(send_rps[i * 2], send_rps[i * 2 + 1]);
-    if (!WriteBoard(i, cmd)) {
+    const double r0 = send_rps[i * 2];
+    const double r1 = send_rps[i * 2 + 1];
+    const double safe_m0 = std::isfinite(r0) ? r0 : 0.0;
+    const double safe_m1 = std::isfinite(r1) ? r1 : 0.0;
+    const int n = std::snprintf(cmd, sizeof(cmd), "M 0\nW %.3f\nM 1\nW %.3f\n", safe_m0, safe_m1);
+    const std::string_view cmd_view(
+        cmd, (n > 0) ? static_cast<std::size_t>(std::min<int>(n, sizeof(cmd) - 1)) : 0);
+    if (!WriteBoard(i, cmd_view)) {
       faulted_ = true;
       EmergencyStopAllLocked();
       return;
@@ -378,20 +418,22 @@ bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* f
   }
 
   std::lock_guard<std::mutex> lock(mtx_);
+  // Discard bytes read from a link that was dropped or replaced while Read() blocked.
+  if (links_[board_idx] != link) {
+    return false;
+  }
   std::string& rx = rx_buffers_[board_idx];
   constexpr std::size_t kMaxRxBufferBytes = 8192;
   if (rx.size() + n > kMaxRxBufferBytes) {
     rx.clear();
   }
   rx.append(reinterpret_cast<const char*>(buf), n);
+  std::size_t line_start = 0;
   std::size_t pos = 0;
-  while ((pos = rx.find('\n')) != std::string::npos) {
-    std::string line = rx.substr(0, pos);
-    rx.erase(0, pos + 1);
-    if (!line.empty() && line.back() == '\r') {
-      line.pop_back();
-    }
-    const FocParsedLine parsed = ParseFocLine(line);
+  while ((pos = rx.find('\n', line_start)) != std::string::npos) {
+    const std::string_view line(rx.data() + line_start, pos - line_start);
+    line_start = pos + 1;
+    const FocParsedLine parsed = ParseFocLineView(line);
     if (parsed.is_fault) {
       faulted_ = true;
       EmergencyStopAllLocked();
@@ -399,6 +441,7 @@ bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* f
         *fault_msg = std::string(FocRoleName(static_cast<FocBoardRole>(board_idx))) +
                      " fault: " + parsed.fault_text;
       }
+      break;
     } else if (parsed.has_telemetry && (parsed.telemetry.ch == 0 || parsed.telemetry.ch == 1)) {
       const std::size_t wheel_idx = board_idx * 2 + static_cast<std::size_t>(parsed.telemetry.ch);
       const bool inv = (parsed.telemetry.ch == 0) ? params_.boards[board_idx].invert_m0
@@ -409,6 +452,10 @@ bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* f
       has_rx_sample_[wheel_idx] = true;
       wheel_resyncing_[wheel_idx] = (parsed.telemetry.mode == "RESYNC");
     }
+  }
+  // EmergencyStopAllLocked() may have dropped this board and cleared rx.
+  if (line_start > 0 && !rx.empty()) {
+    rx.erase(0, std::min(line_start, rx.size()));
   }
   return true;
 }

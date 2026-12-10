@@ -208,10 +208,9 @@ class SerialBridgeNode final : public rclcpp::Node {
  private:
   void OnArmJoint(const std_msgs::msg::Int16MultiArray& msg) {
     // Ignore mismatched channel counts instead of throwing inside callback.
-    const std::vector<int16_t> angles(msg.data.begin(), msg.data.end());
     bool accepted = false;
     const std::string error =
-        RunSerialOp(*core_, [&] { accepted = core_->OnArmJoint(angles); });
+        RunSerialOp(*core_, [&] { accepted = core_->OnArmJoint(msg.data); });
     if (!error.empty()) {
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
                             "serial bridge I/O error: %s", error.c_str());
@@ -220,7 +219,7 @@ class SerialBridgeNode final : public rclcpp::Node {
     if (!accepted) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
                            "cmd_arm_joint: expected %zu values, got %zu; ignored",
-                           kArmChannels, angles.size());
+                           kArmChannels, msg.data.size());
     }
   }
 

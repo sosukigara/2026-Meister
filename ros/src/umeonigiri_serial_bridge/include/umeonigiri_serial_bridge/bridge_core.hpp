@@ -56,12 +56,12 @@ class BridgeCore {
   /// Quarantine failed link until reopen (avoids ~SerialPort() throwing in noexcept destructor).
   void DropLink();
 
+  /// Quarantine only if expected is still the active link (prevents stale threads dropping a reconnected link).
+  void DropLinkIfActive(const std::shared_ptr<SerialIo>& expected);
+
  private:
   /// Caller must hold tx_mutex_. Returns true when bytes were written to an active link.
-  bool WriteJoined(const std::vector<uint8_t>& bytes);
-
-  /// Caller must hold tx_mutex_.
-  bool WriteFramesLocked(const std::vector<std::vector<uint8_t>>& frames);
+  bool WriteBytesLocked(const uint8_t* data, std::size_t len);
 
   BridgeParams params_;
   LinkFactory factory_;
@@ -72,6 +72,7 @@ class BridgeCore {
   std::shared_ptr<SerialIo> link_;
   double next_open_attempt_s_ = 0.0;
   StreamFrameParser parser_;
+  std::vector<meister::proto::Frame> rx_frames_scratch_;
   double last_cmd_time_s_ = 0.0;
   double last_arm_time_s_ = 0.0;
   bool zero_sent_ = false;
