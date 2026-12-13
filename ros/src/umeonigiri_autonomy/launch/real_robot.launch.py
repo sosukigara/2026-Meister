@@ -62,8 +62,8 @@ def generate_launch_description():
         description='前後ステア間ホイールベース [m]（実測後に上書き）')
 
     max_linear_vel_arg = DeclareLaunchArgument(
-        'max_linear_vel', default_value='0.22',
-        description='駆動上限速度 [m/s]（foc_rover 閉ループ上限 14 rps / 20:1 / φ100mm -> 0.220）')
+        'max_linear_vel', default_value='0.396',
+        description='駆動上限速度 [m/s]（foc_rover 閉ループ上限 14 rps / 20:1 / φ180mm -> 0.396）')
 
     enable_foc_bridge_arg = DeclareLaunchArgument(
         'enable_foc_bridge', default_value='false',

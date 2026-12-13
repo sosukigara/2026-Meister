@@ -24,7 +24,7 @@ robot:
       wheels: 4
       positions: [front_left, front_right, rear_left, rear_right]
       actuator:
-        model: STS3225
+        model: STS3235
         variant: 12V
         bus: true          # シリアルバス（PWM ではない）
     # ロッカー軸ボギー軸（4 軸、DS サーボ 150kg）は BOM 由来の既存記述。
@@ -41,10 +41,10 @@ robot:
     #   14 motor rps 上限時: 14 / 20 * pi * 0.180 = 0.396 m/s。負荷と電圧降下でこれより落ちる。
     wheel_diameter_mm: 180
   power:
-    # 依頼者による宣言 2026-11-22（STS3225 の 12V 版に合わせる）。
-    # ★要確認★ どの系が 12 V か（サーボバス / モータ母線 / 両方）は図面待ち。
-    nominal_v: 12
-    scope: ★要確認★
+    # 依頼者による宣言 2026-12-13: 3S LiPo 直結（DC-DC なし、公称 11.1 V / 満充電 12.6 V）。
+    # Waveshare 25514 (秋月 131227, 9-12.6 V) / STS3235 12V / MKS ESP32 FOC V2.0 (12 V 設定) に整合。
+    nominal_v: 11.1
+    scope: 3S LiPo direct (no DC-DC on actuator rail)
 
 protocol:
   # FB_STATE の送信周期 [Hz]。1000 の約数のみ（firmware の static_assert で強制）
@@ -64,7 +64,7 @@ protocol:
     # 移行時は pins.arm_pwm_provisional も同時に見直す。
     arm: 4
     shoulder_pitch: 1  # アーム肩（DS サーボ 150kg、PWM）
-    gripper: 1        # 開閉①②を 1 軸（STS3215 バス 2 台）
+    gripper: 1        # 開閉を 1 軸（STS3235 12V バス; 台数 1 vs 2 は実機要確認）
     rocker: 4          # ロッカー軸ボギー軸（DS サーボ 150kg）の本数
 
   # 値域（0.1 度単位 / 千分率）
@@ -110,8 +110,7 @@ pwm:
   servo_min_us: 1000
   servo_max_us: 2000
 
-# ★要確認★ STS3215 シリアルバス。
-# 実物が無く、データシートも未取得（web search 遮断、Feetech SDK は protocol 層のみ）。
+# ★要確認★ STS3235 12V シリアルバス（Waveshare 25514 / 秋月 131227 経由）。
 # enabled: false の間は UART を触らない。
 bus:
   enabled: false
@@ -119,7 +118,7 @@ bus:
   read_chunk: 2          # 1 回の応答で何台読むか。半二重の turnaround で全台同時は 25-40ms
   resp_timeout_us: 3000  # ★未取得★ 実運用の最大は 9 台 SYNC_WRITE の 26B ≒ 260us
   inter_frame_gap_us: 200  # ★未取得★
-  endianness: little      # ★未取得★ STS3215 がどちら側かは未照合
+  endianness: little      # STS3235 データシート照合済み
   servo_ids:
     steering: [1, 2, 3, 4]
     arm: [5, 6, 7, 8]
