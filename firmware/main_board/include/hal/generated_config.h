@@ -32,16 +32,16 @@ constexpr int16_t kMinSteering = -900;
 constexpr int16_t kMaxSteering = 900;
 constexpr int16_t kMinArmAngle = 0;
 constexpr int16_t kMaxArmAngle = 1800;
-constexpr int16_t kMinRocker   = 0;
-constexpr int16_t kMaxRocker   = 1800;
+constexpr int16_t kMinRocker   = -600;
+constexpr int16_t kMaxRocker   = 600;
 constexpr int16_t kMinShoulder = 0;
 constexpr int16_t kMaxShoulder = 1800;
 constexpr int16_t kMinGripper = 0;
 constexpr int16_t kMaxGripper = 1800;
 constexpr int16_t kMinJoint   = 0;
 constexpr int16_t kMaxJoint   = 1800;
-constexpr int16_t kMinRockerAngle = 0;
-constexpr int16_t kMaxRockerAngle = 1800;
+constexpr int16_t kMinRockerAngle = -600;
+constexpr int16_t kMaxRockerAngle = 600;
 
 // ---- UART ----
 constexpr uint32_t kProtoBaud = 115200;
@@ -50,15 +50,13 @@ constexpr uint8_t  kProtoTxPin = 17;
 
 // ---- ピン ----
 // DC モータの PWM 駆動は廃止（foc drive 基板）。駆動ピン定数は作らない。
-
-// 既存コードが使う別名。値が重複定義されないよう using で公開する。
-constexpr uint8_t kNumSteerPwm = 6;  // ★Phase 2 で 0 になる
+// -1 は未接続 / シリアルバス移行済みチャネル。
+constexpr uint8_t kNumSteerPwm = 6;
 constexpr uint8_t kNumArmPwm = 4;
-// kNumArmPwm は PWM ピン列の長さであり、バス軸数 (kNumJoints) とは別。
-// Phase 2 でバス化したら PWM 列を再割当する。
-constexpr uint8_t kSteerPins[] = {4, 5, 15, 18, 19, 21};
-constexpr uint8_t kArmPins[kNumArmPwm] = {22, 23, 32, 33};
-constexpr uint8_t kGripperPin = 12;
+constexpr int8_t  kSteerPins[kNumSteerPwm] = {-1, -1, -1, -1, -1, -1};
+constexpr int8_t  kRockerPins[kNumRockerAxes] = {4, 5, 18, 19};
+constexpr int8_t  kArmPins[kNumArmPwm] = {22, 23, -1, -1};
+constexpr int8_t  kGripperPin = -1;
 constexpr uint8_t kBusTxPin = 27;
 constexpr uint8_t kBusRxPin = 13;
 constexpr int8_t  kBusDirPin = -1;
@@ -72,10 +70,11 @@ constexpr uint32_t kServoMaxPulseUs = 2000;
 // ---- LEDC ----
 constexpr uint8_t kMaxLedcChannels = 16;  // ESP32-WROOM-32
 // 実際に PWM を割り当てる本数（-1 = 未接続は数えない）。
-constexpr uint8_t kUsedLedcChannels =
-    kNumSteerPwm + kNumArmPwm + 1;  // +1 = グリッパー（DC モータ PWM 廃止）
+constexpr uint8_t kUsedLedcChannels = 6;
 static_assert(sizeof(kSteerPins) / sizeof(kSteerPins[0]) == kNumSteerPwm,
               "pins.steer_pwm の本数と kNumSteerPwm が不一致");
+static_assert(sizeof(kRockerPins) / sizeof(kRockerPins[0]) == kNumRockerAxes,
+              "pins.rocker_pwm の本数と kNumRockerAxes が不一致");
 static_assert(sizeof(kArmPins) / sizeof(kArmPins[0]) == kNumArmPwm,
               "pins.arm_pwm の本数と kNumArmPwm が不一致");
 static_assert(kUsedLedcChannels <= kMaxLedcChannels,
@@ -86,8 +85,8 @@ constexpr bool kKinematicsGeometryFilled = true;
 constexpr float kWheelRadius = 0.09;
 constexpr float kMaxLinearMmPerSec = 396;
 
-// ---- バス（★要確認★ 実物無し・データシート未取得）----
-constexpr bool     kBusEnabled    = false;
+// ---- バス（FEETECH STS3235 12V / Waveshare 25514）----
+constexpr bool     kBusEnabled    = true;
 constexpr uint32_t kBusBaud       = 1000000;
 constexpr uint8_t  kBusReadChunk  = 2;
 constexpr uint32_t kBusRespTimeoutUs = 3000;
@@ -95,6 +94,7 @@ constexpr uint32_t kBusInterFrameGapUs = 200;
 constexpr uint8_t  kBusSteeringCount = 4;
 constexpr uint8_t  kBusSteeringIds[kBusSteeringCount] = {1, 2, 3, 4};
 constexpr uint8_t  kBusArmIds[4] = {5, 6, 7, 8};
+constexpr uint8_t  kBusGripperId = 7;
 
 // ---- バイト順。判定は feetech::Endianness を使う ----
 constexpr bool kBusLittleEndian = true;

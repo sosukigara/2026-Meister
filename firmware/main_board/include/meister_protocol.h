@@ -16,6 +16,7 @@ enum TypeId : uint8_t {
   kCmdSteeringAngle  = 0x02,
   kCmdArmAngle       = 0x03,
   kCmdGripper        = 0x04,
+  kCmdRockerAngle    = 0x05,
   kFbState           = 0x81,
   kFbError           = 0x82,
   kFbImu             = 0x83,
@@ -25,6 +26,7 @@ using config::kNumDriveMotors;
 using config::kNumSteeringServos;
 using config::kNumArmServos;
 using config::kNumGripperServos;
+using config::kNumRockerAxes;
 using config::kMinVelocity;
 using config::kMaxVelocity;
 using config::kMinSteering;
@@ -54,6 +56,7 @@ constexpr size_t kPayloadMotorVelocity = kNumDriveMotors * sizeof(int16_t);   //
 constexpr size_t kPayloadSteeringAngle = kNumSteeringServos * sizeof(int16_t); // 12
 constexpr size_t kPayloadArmAngle      = kNumArmServos * sizeof(int16_t);      // 8
 constexpr size_t kPayloadGripper       = 1;
+constexpr size_t kPayloadRockerAngle   = kNumRockerAxes * sizeof(int16_t);     // 8
 constexpr size_t kPayloadState         = kNumDriveMotors * sizeof(int16_t) + 2; // 14
 constexpr size_t kPayloadError         = 1;
 constexpr size_t kPayloadImu           = sizeof(int16_t) + 1;  // yaw(2) + calib(1)
@@ -67,6 +70,7 @@ inline constexpr size_t PayloadSize(TypeId type) {
     case kCmdSteeringAngle: return kPayloadSteeringAngle;
     case kCmdArmAngle:      return kPayloadArmAngle;
     case kCmdGripper:       return kPayloadGripper;
+    case kCmdRockerAngle:   return kPayloadRockerAngle;
     case kFbState:          return kPayloadState;
     case kFbError:          return kPayloadError;
     case kFbImu:            return kPayloadImu;
@@ -113,6 +117,7 @@ size_t EncodeMotorVelocity(uint8_t* buf, size_t cap, const int16_t (&vel)[kNumDr
 size_t EncodeSteeringAngle(uint8_t* buf, size_t cap, const int16_t (&angle)[kNumSteeringServos]);
 size_t EncodeArmAngle(uint8_t* buf, size_t cap, const int16_t (&angle)[kNumArmServos]);
 size_t EncodeGripper(uint8_t* buf, size_t cap, GripperCommand cmd);
+size_t EncodeRockerAngle(uint8_t* buf, size_t cap, const int16_t (&angle)[kNumRockerAxes]);
 size_t EncodeState(uint8_t* buf, size_t cap, const int16_t (&encoder)[kNumDriveMotors],
                    uint8_t state, uint8_t errorFlags);
 size_t EncodeError(uint8_t* buf, size_t cap, uint8_t errorCode);

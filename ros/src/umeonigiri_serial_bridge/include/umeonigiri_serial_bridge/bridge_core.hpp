@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "umeonigiri_serial_bridge/frames.hpp"
 #include "umeonigiri_serial_bridge/kinematics.hpp"
 #include "umeonigiri_serial_bridge/serial_io.hpp"
 #include "umeonigiri_serial_bridge/stream_parser.hpp"
@@ -41,6 +42,9 @@ class BridgeCore {
   bool OnArmJoint(const std::vector<int16_t>& angles);
 
   void OnGripper(uint8_t cmd);
+
+  /// Rocker-bogie 4-axis angles [0.1 deg]: [rocker_left, rocker_right, bogie_left, bogie_right].
+  void OnRocker(const RockerArray& angles);
 
   void SendStop();
 

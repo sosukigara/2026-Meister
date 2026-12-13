@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -7,11 +8,13 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
 
 #include <geometry_msgs/msg/twist.hpp>
+#include <sensor_msgs/msg/joint_state.hpp>
 #include <std_msgs/msg/int16_multi_array.hpp>
 #include <std_msgs/msg/u_int8.hpp>
 
@@ -167,6 +170,9 @@ class SerialBridgeNode final : public rclcpp::Node {
                                   "serial bridge I/O error: %s", error.c_str());
           }
         });
+    susp_sub_ = create_subscription<sensor_msgs::msg::JointState>(
+        "/chassis/suspension_cmd", 10,
+        [this](const sensor_msgs::msg::JointState& msg) { OnSuspensionCmd(msg); });
 
     watchdog_ = create_wall_timer(std::chrono::milliseconds(100), [this] { OnWatchdog(); });
 
@@ -206,6 +212,42 @@ class SerialBridgeNode final : public rclcpp::Node {
   }
 
  private:
+  void OnSuspensionCmd(const sensor_msgs::msg::JointState& msg) {
+    static constexpr std::array<std::pair<const char*, const char*>, kRockerChannels> kJointNames = {{
+        {"rocker_left_joint", "rocker_left"},
+        {"rocker_right_joint", "rocker_right"},
+        {"bogie_left_joint", "bogie_left"},
+        {"bogie_right_joint", "bogie_right"},
+    }};
+    const std::size_t n = std::min(msg.name.size(), msg.position.size());
+    bool updated = false;
+    for (std::size_t k = 0; k < n; ++k) {
+      const double pos_rad = msg.position[k];
+      if (!std::isfinite(pos_rad)) {
+        continue;
+      }
+      for (std::size_t i = 0; i < kJointNames.size(); ++i) {
+        if (msg.name[k] == kJointNames[i].first || msg.name[k] == kJointNames[i].second) {
+          const long tenths = std::lround(pos_rad * (1800.0 / M_PI));
+          const long clamped = std::clamp<long>(
+              tenths, meister::proto::kMinRocker, meister::proto::kMaxRocker);
+          target_rocker_tenths_[i] = static_cast<int16_t>(clamped);
+          updated = true;
+          break;
+        }
+      }
+    }
+    if (!updated) {
+      return;
+    }
+    const std::string error =
+        RunSerialOp(*core_, [&] { core_->OnRocker(target_rocker_tenths_); });
+    if (!error.empty()) {
+      RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
+                            "serial bridge I/O error: %s", error.c_str());
+    }
+  }
+
   void OnArmJoint(const std_msgs::msg::Int16MultiArray& msg) {
     // Ignore mismatched channel counts instead of throwing inside callback.
     bool accepted = false;
@@ -303,6 +345,8 @@ class SerialBridgeNode final : public rclcpp::Node {
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_sub_;
   rclcpp::Subscription<std_msgs::msg::Int16MultiArray>::SharedPtr arm_sub_;
   rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr gripper_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr susp_sub_;
+  RockerArray target_rocker_tenths_{};
   rclcpp::TimerBase::SharedPtr watchdog_;
   rclcpp::TimerBase::SharedPtr odom_timer_;
 };

@@ -2,9 +2,11 @@
 
 #include <stdint.h>
 
+#include "hal/bus_servo.h"
 #include "hal/console_servo.h"
 #include "hal/pwm_servo.h"
 #include "hal/servo.h"
+#include "meister_config.h"
 #include "meister_protocol.h"
 
 namespace meister {
@@ -19,7 +21,7 @@ using GripperServoImpl = hal::PwmServoChannel;
 
 class Gripper {
  public:
-  static constexpr int16_t kOpenTenths = 100;  // 10.0 deg; TODO: tune on hardware
+  static constexpr int16_t kOpenTenths = 600;  // 60.0 deg; tune on hardware
   static constexpr int16_t kCloseTenths = 0;   // 0.0 deg
 
   explicit Gripper(hal::IServoChannel& servo) : servo_(servo) {}
@@ -39,9 +41,17 @@ class Arm {
   void setGripperCommand(proto::GripperCommand cmd);
 
  private:
+#if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
+  // J1 (yaw) & J2 (shoulder pitch) use DS 150 kg PWM; J3 (elbow), J4 (wrist) & gripper use STS3235 bus.
+  hal::PwmServoChannel armPwmServos_[2];
+  hal::BusServoChannel armBusServos_[2];
+  hal::BusServoChannel gripperBusChannel_;
+  hal::IServoChannel* armChannels_[proto::kNumArmServos];
+#else
   ArmServoImpl armServos_[proto::kNumArmServos];
   // Declared before gripper_ so the channel outlives and initializes before gripper_.
   GripperServoImpl gripperServoChannel_;
+#endif
   Gripper gripper_;
 };
 

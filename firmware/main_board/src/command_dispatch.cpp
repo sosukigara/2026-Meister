@@ -72,6 +72,15 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
       arm_.setGripperCommand(static_cast<GripperCommand>(FrameGetU8(frame, 0)));
       break;
 
+    case kCmdRockerAngle: {
+      int16_t angles[kNumRockerAxes];
+      for (size_t i = 0; i < kNumRockerAxes; ++i) {
+        angles[i] = FrameGetInt16(frame, i * 2);
+      }
+      chassis_.setRocker(angles);
+      break;
+    }
+
     case kCmdMotorVelocity:
       // Drive velocity is handled by the FOC boards; accept and drop here for protocol compatibility.
       break;
