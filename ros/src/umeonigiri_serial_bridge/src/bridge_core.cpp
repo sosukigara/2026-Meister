@@ -164,6 +164,13 @@ void BridgeCore::OnGripper(uint8_t cmd) {
   WriteBytesLocked(buf, n);
 }
 
+void BridgeCore::OnRocker(const RockerArray& angles) {
+  uint8_t buf[proto::kMaxFrameSize];
+  const auto n = EncodeRocker(buf, sizeof(buf), angles);
+  std::lock_guard<std::mutex> lock(tx_mutex_);
+  WriteBytesLocked(buf, n);
+}
+
 void BridgeCore::SendStop() {
   uint8_t joined[proto::kMaxFrameSize * 2];
   const std::size_t steer =

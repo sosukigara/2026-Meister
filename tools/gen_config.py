@@ -79,6 +79,7 @@ def gen_header(cfg: object) -> str:
 
     steer_axes = int(axes['steering'])  # type: ignore[arg-type]
     arm_axes = int(axes['arm'])  # type: ignore[arg-type]
+    rocker_axes = int(axes['rocker'])  # type: ignore[arg-type]
 
     steer_pwm = _require_int_seq(pins, 'steer_pwm', [])
     if not steer_pwm:
@@ -87,12 +88,26 @@ def gen_header(cfg: object) -> str:
         raise ValueError(
             f'pins.steer_pwm length ({len(steer_pwm)}) != protocol.axes.steering ({steer_axes})'
         )
+    rocker_pwm = _require_int_seq(pins, 'rocker_pwm', [])
+    if len(rocker_pwm) != rocker_axes:
+        raise ValueError(
+            f'pins.rocker_pwm length ({len(rocker_pwm)}) != protocol.axes.rocker ({rocker_axes})'
+        )
     arm_pwm = _require_int_seq(pins, 'arm_pwm_provisional', [])
     if not arm_pwm:
         raise ValueError('pins.arm_pwm_provisional must not be empty')
+    gripper_pwm = int(pins.get('gripper_pwm', -1))  # type: ignore[arg-type]
+
+    used_ledc = (
+        sum(1 for p in steer_pwm if p >= 0)
+        + sum(1 for p in rocker_pwm if p >= 0)
+        + sum(1 for p in arm_pwm if p >= 0)
+        + (1 if gripper_pwm >= 0 else 0)
+    )
 
     bus_steer_ids = _require_int_seq(ids, 'steering')
     bus_arm_ids = _require_int_seq(ids, 'arm')
+    bus_gripper_id = int(ids.get('gripper', 7))  # type: ignore[arg-type]
     if not bus_steer_ids:
         raise ValueError('bus.servo_ids.steering must not be empty')
     if len(bus_steer_ids) > steer_axes:
@@ -188,17 +203,16 @@ def gen_header(cfg: object) -> str:
         '',
         '// ---- ピン ----',
         '// DC モータの PWM 駆動は廃止（foc drive 基板）。駆動ピン定数は作らない。',
-        '',
-        '// 既存コードが使う別名。値が重複定義されないよう using で公開する。',
-        f'constexpr uint8_t kNumSteerPwm = {steer_axes};  // ★Phase 2 で 0 になる',
+        '// -1 は未接続 / シリアルバス移行済みチャネル。',
+        f'constexpr uint8_t kNumSteerPwm = {steer_axes};',
         f'constexpr uint8_t kNumArmPwm = {len(arm_pwm)};',
-        '// kNumArmPwm は PWM ピン列の長さであり、バス軸数 (kNumJoints) とは別。',
-        '// Phase 2 でバス化したら PWM 列を再割当する。',
-        f'constexpr uint8_t kSteerPins[] = '
+        f'constexpr int8_t  kSteerPins[kNumSteerPwm] = '
         f'{_array(steer_pwm)};',
-        f'constexpr uint8_t kArmPins[kNumArmPwm] = '
+        f'constexpr int8_t  kRockerPins[kNumRockerAxes] = '
+        f'{_array(rocker_pwm)};',
+        f'constexpr int8_t  kArmPins[kNumArmPwm] = '
         f'{_array(arm_pwm)};',
-        f'constexpr uint8_t kGripperPin = {pins.get("gripper_pwm", 0)};',
+        f'constexpr int8_t  kGripperPin = {gripper_pwm};',
         f'constexpr uint8_t kBusTxPin = {pins["bus_tx"]};',
         f'constexpr uint8_t kBusRxPin = {pins["bus_rx"]};',
         f'constexpr int8_t  kBusDirPin = {pins["bus_dir"]};',
@@ -212,10 +226,11 @@ def gen_header(cfg: object) -> str:
         '// ---- LEDC ----',
         'constexpr uint8_t kMaxLedcChannels = 16;  // ESP32-WROOM-32',
         '// 実際に PWM を割り当てる本数（-1 = 未接続は数えない）。',
-        'constexpr uint8_t kUsedLedcChannels =',
-        '    kNumSteerPwm + kNumArmPwm + 1;  // +1 = グリッパー（DC モータ PWM 廃止）',
+        f'constexpr uint8_t kUsedLedcChannels = {used_ledc};',
         'static_assert(sizeof(kSteerPins) / sizeof(kSteerPins[0]) == kNumSteerPwm,',
         '              "pins.steer_pwm の本数と kNumSteerPwm が不一致");',
+        'static_assert(sizeof(kRockerPins) / sizeof(kRockerPins[0]) == kNumRockerAxes,',
+        '              "pins.rocker_pwm の本数と kNumRockerAxes が不一致");',
         'static_assert(sizeof(kArmPins) / sizeof(kArmPins[0]) == kNumArmPwm,',
         '              "pins.arm_pwm の本数と kNumArmPwm が不一致");',
         'static_assert(kUsedLedcChannels <= kMaxLedcChannels,',
@@ -228,7 +243,7 @@ def gen_header(cfg: object) -> str:
         f'constexpr float kMaxLinearMmPerSec = '
         f'{kin["max_linear_mm_per_sec"]};',
         '',
-        '// ---- バス（★要確認★ 実物無し・データシート未取得）----',
+        '// ---- バス（FEETECH STS3235 12V / Waveshare 25514）----',
         f'constexpr bool     kBusEnabled    = {"true" if bus["enabled"] else "false"};',
         f'constexpr uint32_t kBusBaud       = {bus["baud"]};',
         f'constexpr uint8_t  kBusReadChunk  = {bus["read_chunk"]};',
@@ -237,6 +252,7 @@ def gen_header(cfg: object) -> str:
         f'constexpr uint8_t  kBusSteeringCount = {len(bus_steer_ids)};',
         f'constexpr uint8_t  kBusSteeringIds[kBusSteeringCount] = {_array(bus_steer_ids)};',
         f'constexpr uint8_t  kBusArmIds[{arm_axes}] = {_array(bus_arm_ids[:arm_axes])};',
+        f'constexpr uint8_t  kBusGripperId = {bus_gripper_id};',
         '',
         '// ---- バイト順。判定は feetech::Endianness を使う ----',
         f'constexpr bool kBusLittleEndian = {"true" if endianness == "little" else "false"};',

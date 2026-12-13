@@ -61,9 +61,9 @@ static_assert(1000 % MSTE_FEEDBACK_HZ == 0,
 static_assert(1000 % MSTE_IMU_HZ == 0,
               "MSTE_IMU_HZ must divide 1000");
 
-// TODO: enable only after bus servo hardware & register map are verified.
+// FEETECH STS3235 12V serial bus (Waveshare 25514 / Akizuki 131227, Serial1).
 #ifndef MSTE_ENABLE_BUS_SERVO
-#define MSTE_ENABLE_BUS_SERVO 0
+#define MSTE_ENABLE_BUS_SERVO 1
 #endif
 
 #ifndef MSTE_BUS_BAUD
@@ -152,39 +152,50 @@ constexpr uint8_t ArmId(uint8_t index) {
 #error "Bus UART1 pins conflict with IMU I2C pins. Reassign MSTE_BUS_* or MSTE_IMU_*."
 #endif
 
-// DS 150 kg PWM servos (4 rocker + 1 shoulder) at 50 Hz.
-#ifndef MSTE_PWM_SERVO_PIN0
-#define MSTE_PWM_SERVO_PIN0 4
-#define MSTE_PWM_SERVO_PIN1 5
-#define MSTE_PWM_SERVO_PIN2 23
-#define MSTE_PWM_SERVO_PIN3 32
-#define MSTE_PWM_SERVO_PIN4 33
+// Rocker-bogie 4-axis DS 150 kg PWM servos: [rocker_left, rocker_right, bogie_left, bogie_right].
+#ifndef MSTE_ROCKER_PIN0
+#define MSTE_ROCKER_PIN0 4
+#define MSTE_ROCKER_PIN1 5
+#define MSTE_ROCKER_PIN2 18
+#define MSTE_ROCKER_PIN3 19
 #endif
 
-// TODO: trim to the 4 wired steering channels once harness pinout is confirmed.
+// Steering PWM fallback (unused when MSTE_ENABLE_BUS_SERVO=1).
 #ifndef MSTE_STEER_PIN0
-#define MSTE_STEER_PIN0 4
-#define MSTE_STEER_PIN1 5
-#define MSTE_STEER_PIN2 15
-#define MSTE_STEER_PIN3 18
-#define MSTE_STEER_PIN4 19
-#define MSTE_STEER_PIN5 21
+#define MSTE_STEER_PIN0 -1
+#define MSTE_STEER_PIN1 -1
+#define MSTE_STEER_PIN2 -1
+#define MSTE_STEER_PIN3 -1
+#define MSTE_STEER_PIN4 -1
+#define MSTE_STEER_PIN5 -1
 #endif
 
+// Arm PWM pins: J1 (yaw) = GPIO22, J2 (shoulder pitch) = GPIO23.
+// J3 (elbow) and J4 (wrist) run on STS3235 bus (ID 5, 6) when MSTE_ENABLE_BUS_SERVO=1.
 #ifndef MSTE_ARM_PIN0
 #define MSTE_ARM_PIN0 22
 #define MSTE_ARM_PIN1 23
-#define MSTE_ARM_PIN2 32
+#define MSTE_ARM_PIN2 -1
 #endif
 #ifndef MSTE_ARM_PIN3
-#define MSTE_ARM_PIN3 33
+#define MSTE_ARM_PIN3 -1
 #endif
 
-// GPIO12 is a strapping pin; reassign on production hardware.
+// Gripper runs on STS3235 bus (ID 7) when MSTE_ENABLE_BUS_SERVO=1.
 #ifndef MSTE_GRIPPER_PIN
-#define MSTE_GRIPPER_PIN 12
+#define MSTE_GRIPPER_PIN -1
 #endif
 
+constexpr bool kBusServoEnabledActive = (MSTE_ENABLE_BUS_SERVO != 0);
+constexpr uint32_t kBusBaudActive = MSTE_BUS_BAUD;
+constexpr int8_t kBusTxPinActive = MSTE_BUS_TX_PIN;
+constexpr int8_t kBusRxPinActive = MSTE_BUS_RX_PIN;
+constexpr int8_t kBusDirPinActive = MSTE_BUS_DIR_PIN;
+constexpr uint32_t kBusInterFrameGapUsActive = MSTE_BUS_INTER_FRAME_GAP_US;
+
+constexpr int8_t kRockerPinsActive[kNumRockerAxes] = {
+    MSTE_ROCKER_PIN0, MSTE_ROCKER_PIN1, MSTE_ROCKER_PIN2, MSTE_ROCKER_PIN3,
+};
 constexpr int8_t kSteerPinsActive[kNumSteeringServos] = {
     MSTE_STEER_PIN0, MSTE_STEER_PIN1, MSTE_STEER_PIN2,
     MSTE_STEER_PIN3, MSTE_STEER_PIN4, MSTE_STEER_PIN5,

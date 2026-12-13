@@ -17,6 +17,44 @@ BaseChassis::BaseChassis()
           SteerServoImpl(config::kSteerPinsActive[3], proto::kMinSteering, proto::kMaxSteering),
           SteerServoImpl(config::kSteerPinsActive[4], proto::kMinSteering, proto::kMaxSteering),
           SteerServoImpl(config::kSteerPinsActive[5], proto::kMinSteering, proto::kMaxSteering),
+      },
+      rockerServos_{
+          RockerServoImpl(config::kRockerPinsActive[0], proto::kMinRocker, proto::kMaxRocker),
+          RockerServoImpl(config::kRockerPinsActive[1], proto::kMinRocker, proto::kMaxRocker),
+          RockerServoImpl(config::kRockerPinsActive[2], proto::kMinRocker, proto::kMaxRocker),
+          RockerServoImpl(config::kRockerPinsActive[3], proto::kMinRocker, proto::kMaxRocker),
+      } {}
+#elif MSTE_ENABLE_BUS_SERVO
+constexpr uint8_t BaseChassis::kSteerBusFrameIndex[config::kBusSteeringCount];
+
+BaseChassis::BaseChassis()
+    : steerBusServos_{
+          hal::BusServoChannel(hal::defaultStsBus(), config::kBusSteeringIds[0],
+                               proto::kMinSteering, proto::kMaxSteering),
+          hal::BusServoChannel(hal::defaultStsBus(), config::kBusSteeringIds[1],
+                               proto::kMinSteering, proto::kMaxSteering),
+          hal::BusServoChannel(hal::defaultStsBus(), config::kBusSteeringIds[2],
+                               proto::kMinSteering, proto::kMaxSteering),
+          hal::BusServoChannel(hal::defaultStsBus(), config::kBusSteeringIds[3],
+                               proto::kMinSteering, proto::kMaxSteering),
+      },
+      rockerServos_{
+          RockerServoImpl(config::kRockerPinsActive[0], proto::kMinRocker, proto::kMaxRocker,
+                          static_cast<uint16_t>(config::kServoMinPulseUs),
+                          static_cast<uint16_t>(config::kServoMaxPulseUs),
+                          config::kServoFreqHz, static_cast<uint8_t>(config::kServoResolution)),
+          RockerServoImpl(config::kRockerPinsActive[1], proto::kMinRocker, proto::kMaxRocker,
+                          static_cast<uint16_t>(config::kServoMinPulseUs),
+                          static_cast<uint16_t>(config::kServoMaxPulseUs),
+                          config::kServoFreqHz, static_cast<uint8_t>(config::kServoResolution)),
+          RockerServoImpl(config::kRockerPinsActive[2], proto::kMinRocker, proto::kMaxRocker,
+                          static_cast<uint16_t>(config::kServoMinPulseUs),
+                          static_cast<uint16_t>(config::kServoMaxPulseUs),
+                          config::kServoFreqHz, static_cast<uint8_t>(config::kServoResolution)),
+          RockerServoImpl(config::kRockerPinsActive[3], proto::kMinRocker, proto::kMaxRocker,
+                          static_cast<uint16_t>(config::kServoMinPulseUs),
+                          static_cast<uint16_t>(config::kServoMaxPulseUs),
+                          config::kServoFreqHz, static_cast<uint8_t>(config::kServoResolution)),
       } {}
 #else
 BaseChassis::BaseChassis()
@@ -45,13 +83,49 @@ BaseChassis::BaseChassis()
                          static_cast<uint16_t>(config::kServoMinPulseUs),
                          static_cast<uint16_t>(config::kServoMaxPulseUs),
                          config::kServoFreqHz, static_cast<uint8_t>(config::kServoResolution)),
+      },
+      rockerServos_{
+          RockerServoImpl(config::kRockerPinsActive[0], proto::kMinRocker, proto::kMaxRocker,
+                          static_cast<uint16_t>(config::kServoMinPulseUs),
+                          static_cast<uint16_t>(config::kServoMaxPulseUs),
+                          config::kServoFreqHz, static_cast<uint8_t>(config::kServoResolution)),
+          RockerServoImpl(config::kRockerPinsActive[1], proto::kMinRocker, proto::kMaxRocker,
+                          static_cast<uint16_t>(config::kServoMinPulseUs),
+                          static_cast<uint16_t>(config::kServoMaxPulseUs),
+                          config::kServoFreqHz, static_cast<uint8_t>(config::kServoResolution)),
+          RockerServoImpl(config::kRockerPinsActive[2], proto::kMinRocker, proto::kMaxRocker,
+                          static_cast<uint16_t>(config::kServoMinPulseUs),
+                          static_cast<uint16_t>(config::kServoMaxPulseUs),
+                          config::kServoFreqHz, static_cast<uint8_t>(config::kServoResolution)),
+          RockerServoImpl(config::kRockerPinsActive[3], proto::kMinRocker, proto::kMaxRocker,
+                          static_cast<uint16_t>(config::kServoMinPulseUs),
+                          static_cast<uint16_t>(config::kServoMaxPulseUs),
+                          config::kServoFreqHz, static_cast<uint8_t>(config::kServoResolution)),
       } {}
 #endif
 
 bool BaseChassis::begin() {
   bool ok = true;
+#if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
+  if (!hal::defaultStsBus().begin(config::kBusBaudActive, config::kBusRxPinActive,
+                                  config::kBusTxPinActive, config::kBusDirPinActive,
+                                  config::kBusInterFrameGapUsActive)) {
+    ok = false;
+  }
+  for (auto& s : steerBusServos_) {
+    if (!s.begin()) {
+      ok = false;
+    }
+  }
+#else
   for (auto& s : steerServos_) {
     if (!s.begin()) {
+      ok = false;
+    }
+  }
+#endif
+  for (auto& r : rockerServos_) {
+    if (!r.begin()) {
       ok = false;
     }
   }
@@ -59,15 +133,42 @@ bool BaseChassis::begin() {
 }
 
 void BaseChassis::setSteering(const int16_t (&angles)[proto::kNumSteeringServos]) {
+#if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
+  uint8_t ids[config::kBusSteeringCount];
+  uint16_t steps[config::kBusSteeringCount];
+  for (size_t i = 0; i < config::kBusSteeringCount; ++i) {
+    ids[i] = steerBusServos_[i].id();
+    steps[i] = steerBusServos_[i].angleToSteps(angles[kSteerBusFrameIndex[i]]);
+  }
+  hal::defaultStsBus().syncWriteGoalPos(ids, steps, config::kBusSteeringCount);
+#else
   for (size_t i = 0; i < proto::kNumSteeringServos; ++i) {
     steerServos_[i].setAngleTenths(angles[i]);
+  }
+#endif
+}
+
+void BaseChassis::setRocker(const int16_t (&angles)[proto::kNumRockerAxes]) {
+  for (size_t i = 0; i < proto::kNumRockerAxes; ++i) {
+    rockerServos_[i].setAngleTenths(angles[i]);
   }
 }
 
 void BaseChassis::neutral() {
+  // Center steering on failsafe timeout, but hold rocker-bogie posture to avoid tipping on stairs.
+#if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
+  uint8_t ids[config::kBusSteeringCount];
+  uint16_t steps[config::kBusSteeringCount];
+  for (size_t i = 0; i < config::kBusSteeringCount; ++i) {
+    ids[i] = steerBusServos_[i].id();
+    steps[i] = steerBusServos_[i].neutralSteps();
+  }
+  hal::defaultStsBus().syncWriteGoalPos(ids, steps, config::kBusSteeringCount);
+#else
   for (auto& s : steerServos_) {
     s.neutral();
   }
+#endif
 }
 
 }  // namespace meister

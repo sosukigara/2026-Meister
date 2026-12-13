@@ -87,6 +87,15 @@ size_t EncodeGripper(uint8_t* buf, size_t cap, GripperCommand cmd) {
   return BuildFrame(buf, cap, kCmdGripper, payload, sizeof(payload));
 }
 
+size_t EncodeRockerAngle(uint8_t* buf, size_t cap,
+                         const int16_t (&angle)[kNumRockerAxes]) {
+  uint8_t payload[kPayloadRockerAngle];
+  for (size_t i = 0; i < kNumRockerAxes; ++i) {
+    PutI16(&payload[i * 2], angle[i]);
+  }
+  return BuildFrame(buf, cap, kCmdRockerAngle, payload, sizeof(payload));
+}
+
 size_t EncodeState(uint8_t* buf, size_t cap,
                    const int16_t (&encoder)[kNumDriveMotors],
                    uint8_t state, uint8_t errorFlags) {

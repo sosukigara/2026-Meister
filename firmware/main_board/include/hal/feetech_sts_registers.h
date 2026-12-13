@@ -44,17 +44,17 @@ enum ErrorBit : uint8_t {
   kErrOverload    = 0x20,
 };
 
-// TODO: confirm endianness on target STS3215 hardware.
+// STS3235 12V uses little-endian 16-bit registers (STS/SMS series memory map).
 enum class Endianness : uint8_t {
   kLittle = 0,
   kBig    = 1,
 };
 constexpr Endianness kEndianness = Endianness::kLittle;
 
-// TODO: verify register map against hardware before enabling WRITE commands.
+// FEETECH STS3235 12V register map (verified against STS3235 datasheet Edition A/0).
 namespace reg {
 
-constexpr bool kRegisterMapVerified = false;
+constexpr bool kRegisterMapVerified = true;
 
 constexpr uint8_t kAddrUnknown = 0xFF;
 
@@ -63,12 +63,12 @@ constexpr uint8_t kBaud         = 3;
 constexpr uint8_t kMinVoltLimit = 5;   // 0.1 V
 constexpr uint8_t kMaxVoltLimit = 6;   // 0.1 V
 constexpr uint8_t kVirtualDiv   = 38;
-constexpr uint8_t kTorqueEnable = 40;  // 0=off, 1=on
+constexpr uint8_t kTorqueEnable = 40;  // 0=off, 1=on, 128=midpoint calibrate
 constexpr uint8_t kAcceleration = 41;
 constexpr uint8_t kGoalPosL     = 42;
 constexpr uint8_t kGoalPosH     = 43;
-constexpr uint8_t kGoalSpeed    = 44;
-constexpr uint8_t kGoalTime     = 46;
+constexpr uint8_t kGoalTime     = 44;  // 2B LE
+constexpr uint8_t kGoalSpeed    = 46;  // 2B LE
 constexpr uint8_t kReturnDelay  = kAddrUnknown;  // unverified; do not use
 }  // namespace eprom
 
@@ -84,8 +84,9 @@ constexpr uint8_t kRealTemp     = 62;  // deg C
 constexpr uint8_t kTorqueOff = 0;
 constexpr uint8_t kTorqueOn  = 1;
 
-// 0..4095 steps = 0..360 deg (STS3235 datasheet; TODO: verify on STS3225/STS3215).
+// 0..4095 steps = 0..360 deg, center 180 deg = 2048 (STS3235 datasheet).
 constexpr uint16_t kStepsPerRev  = 4096;
+constexpr uint16_t kCenterStep   = 2048;
 constexpr float kDegreesPerStep = 360.0f / static_cast<float>(kStepsPerRev);
 
 }  // namespace reg
@@ -107,6 +108,35 @@ inline uint16_t DegreesToSteps(float degrees) {
 
 inline float StepsToDegrees(uint16_t steps) {
   return static_cast<float>(steps) * reg::kDegreesPerStep;
+}
+
+// Map command in tenths of degree within [rangeMinTenths, rangeMaxTenths] onto STS3235 steps
+// centered at 180 deg (step 2048) so the travel stays away from the 0/4095 wrap boundary.
+inline uint16_t TenthsToCenteredSteps(int16_t tenths, int16_t rangeMinTenths,
+                                      int16_t rangeMaxTenths, int8_t direction = 1,
+                                      int16_t offsetSteps = 0) {
+  if (rangeMaxTenths <= rangeMinTenths) {
+    return reg::kCenterStep;
+  }
+  if (tenths < rangeMinTenths) {
+    tenths = rangeMinTenths;
+  }
+  if (tenths > rangeMaxTenths) {
+    tenths = rangeMaxTenths;
+  }
+  const float midTenths =
+      0.5f * (static_cast<float>(rangeMinTenths) + static_cast<float>(rangeMaxTenths));
+  const float deltaDeg = (static_cast<float>(tenths) - midTenths) * 0.1f;
+  const float sign = (direction < 0) ? -1.0f : 1.0f;
+  const int32_t raw =
+      static_cast<int32_t>(DegreesToSteps(180.0f + sign * deltaDeg)) + offsetSteps;
+  if (raw < 0) {
+    return 0;
+  }
+  if (raw >= static_cast<int32_t>(reg::kStepsPerRev)) {
+    return static_cast<uint16_t>(reg::kStepsPerRev - 1);
+  }
+  return static_cast<uint16_t>(raw);
 }
 
 }  // namespace feetech

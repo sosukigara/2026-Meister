@@ -63,14 +63,14 @@ flowchart TB
 
 | Subsystem | Axis / Role | Qty | Actuator Model | Driver / Control | Supply | Status / Notes |
 | :--- | :--- | :---: | :--- | :--- | :---: | :--- |
-| Wheel Drive (6WD) | FL, FR, ML, MR, RL, RR | 6 | Eaglepower **LA8308 90KV** (1:20 gear) | 3x MKS ESP32 FOC V2.0 (M0/M1) + 6x AS5600 | 3S LiPo direct | Confirmed; active firmware choice (`foc_rover` vs `foc_sensorless`) TBD |
-| Steering (4WS) | FL, FR, RL, RR (ML/MR fixed) | 4 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), half-duplex TTL bus | 3S LiPo direct | Confirmed model; bus IDs & `bus.enabled` TBD |
-| Suspension | Rocker / Bogie axes | 4 | **DS 150 kg** servo (e.g. RDS51150) | ESP32 50 Hz LEDC PWM | 3S LiPo direct | 4 axes confirmed; L/R rocker & bogie mapping and pins TBD |
-| Arm J1 | Base Yaw (Azimuth) | 1 | **150 kg** servo (tentative) | ESP32 50 Hz LEDC PWM (tentative) | 3S LiPo direct | User-reported likely 150 kg servo; verify against CAD belt-drive base |
-| Arm J2 | Shoulder Pitch | 1 | **RDS51150** (150 kg) or **RDS5160** (60 kg) | ESP32 50 Hz LEDC PWM | 3S LiPo direct | Discrepancy: YAML/docs say DS 150 kg; CAD/URDF lists `P1022_RDS5160` |
-| Arm J3 | Elbow Pitch | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | All serial bus servos unified on STS3235 12V |
-| Arm J4 | Wrist Pitch | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Unified on STS3235 12V |
-| Gripper | Finger Open / Close | 1 or 2 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Discrepancy: YAML/BOM lists 2 servos; CAD/URDF models 1 geared servo |
+| Wheel Drive (6WD) | FL, FR, ML, MR, RL, RR | 6 | Eaglepower **LA8308 90KV** (1:20 gear) | 3x MKS ESP32 FOC V2.0 (M0/M1) + 6x AS5600 | 3S LiPo direct | Confirmed; `foc_sensorless` (Plan B) bench-verified |
+| Steering (4WS) | FL, FR, RL, RR (ML/MR fixed) | 4 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), ESP32 UART1 (`TX27/RX13`, 1 Mbps) | 3S LiPo direct | Active (`MSTE_ENABLE_BUS_SERVO=1`); **IDs 1 (FL), 2 (FR), 3 (RL), 4 (RR)** |
+| Suspension | Rocker L/R, Bogie L/R | 4 | **DS 150 kg** servo (e.g. RDS51150) | ESP32 50 Hz LEDC PWM (`GPIO 4, 5, 18, 19`) | 3S LiPo direct | Active via `kCmdRockerAngle (0x05)` & `/chassis/suspension_cmd` (`±60°`) |
+| Arm J1 | Base Yaw (Azimuth) | 1 | **150 kg** servo (tentative) | ESP32 50 Hz LEDC PWM (`GPIO 22`) | 3S LiPo direct | Active; verify physical model against CAD belt-drive base |
+| Arm J2 | Shoulder Pitch | 1 | **RDS51150** (150 kg) or **RDS5160** (60 kg) | ESP32 50 Hz LEDC PWM (`GPIO 23`) | 3S LiPo direct | Active; verify physical model (`RDS51150` vs `RDS5160`) |
+| Arm J3 | Elbow Pitch | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Active; **STS3235 ID 5** |
+| Arm J4 | Wrist Pitch | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Active; **STS3235 ID 6** |
+| Gripper | Finger Open / Close | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Active; **STS3235 ID 7** (GPIO12 strapping pin removed) |
 
 ## 3. Actuator Key Specifications
 
@@ -156,10 +156,9 @@ The following items currently conflict across repository files or remain **TBD**
 
 | Area | Current State in Repo | Action Needed |
 | :--- | :--- | :--- |
-| Serial bus servo model | `meister_robot.yaml` updated to `STS3235 12V`; CAD guide still lists `STS3215` | Align remaining CAD/URDF comments to **FEETECH STS3235 12V** |
-| Arm J1 / J2 servos | J1 reported likely 150 kg; J2 listed as DS 150 kg in YAML vs `RDS5160` in CAD/URDF | Verify physical J1 & J2 servo models and 3S (12.6 V) voltage compatibility |
-| Gripper servo count | YAML/BOM specifies 2 servos; CAD/URDF models 1 geared servo | Confirm physical gripper count (1 vs 2) and protocol channel mapping |
-| Rocker-bogie axes | 4× DS 150 kg assumed; `base_chassis.cpp` currently drives 6 steering PWM pins only | Confirm 4-axis assignment, pinout (avoiding GPIO12 strap / pin overlaps), and protocol |
-| Bus driver connection & IDs | `bus.enabled: false`; `meister_config.h` assumes ESP32 UART1 (`TX27/RX13`), IDs `1..4` steer / `5..7` arm | Confirm ESP32 UART vs Orange Pi USB host wiring and assign actual STS3235 IDs |
+| Serial bus servo model | `meister_robot.yaml` & `main_board` firmware unified on `STS3235 12V` (`MSTE_ENABLE_BUS_SERVO=1`) | Verify physical servo IDs (`1..4` steer, `5` J3, `6` J4, `7` gripper) and midpoint calibration (`addr 40 = 128`) |
+| Arm J1 / J2 servos | J1 (`GPIO 22`) & J2 (`GPIO 23`) configured for 50 Hz PWM (`1000–2000 µs`) | Verify physical J1 & J2 servo models and 3S (12.6 V) voltage compatibility |
+| Gripper servo count | Driven via STS3235 `ID 7` (`kOpenTenths = 600`, `kCloseTenths = 0`) | Tune `Gripper::kOpenTenths` / `kCloseTenths` on physical fingers |
+| Rocker-bogie axes | 4× DS 150 kg on `GPIO 4, 5, 18, 19` (`[rocker_l, rocker_r, bogie_l, bogie_r]`, `±60°`) via `0x05` | Verify L/R sign and mechanical zero (`1500 µs`) on hardware |
 | Power details | 3S LiPo direct (no DC-DC) confirmed; battery capacity/C-rating & Orange Pi 5 V supply unrecorded | Record battery specs, SBC 5 V source, and fuse / E-stop wiring |
-| Active FOC firmware | Both `firmware/foc_rover/` and `firmware/foc_sensorless/` exist | Designate primary production firmware and verify `kInvertM0`/`kInvertM1` per axle |
+| Active FOC firmware | `foc_sensorless` (Plan B) bench-verified; `foc_rover` also present | Verify `kInvertM0`/`kInvertM1` per axle on physical chassis |

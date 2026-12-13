@@ -431,6 +431,24 @@ void test_status_parser_zero_max_items_preserves_data(void) {
   TEST_ASSERT_EQUAL_UINT8(0x5A, first[0].data[0]);
 }
 
+void test_tenths_to_centered_steps(void) {
+  // Signed steering range [-900, 900] -> center 0 deg maps to step 2048 (180 deg).
+  TEST_ASSERT_EQUAL_UINT16(2048, feetech::TenthsToCenteredSteps(0, -900, 900));
+  TEST_ASSERT_EQUAL_UINT16(3072, feetech::TenthsToCenteredSteps(900, -900, 900));
+  TEST_ASSERT_EQUAL_UINT16(1024, feetech::TenthsToCenteredSteps(-900, -900, 900));
+  // Out-of-range inputs clamp to [rangeMin, rangeMax].
+  TEST_ASSERT_EQUAL_UINT16(3072, feetech::TenthsToCenteredSteps(1500, -900, 900));
+  TEST_ASSERT_EQUAL_UINT16(1024, feetech::TenthsToCenteredSteps(-1500, -900, 900));
+  // Direction inversion and offset.
+  TEST_ASSERT_EQUAL_UINT16(1024, feetech::TenthsToCenteredSteps(900, -900, 900, -1, 0));
+  TEST_ASSERT_EQUAL_UINT16(2058, feetech::TenthsToCenteredSteps(0, -900, 900, 1, 10));
+  // Unsigned arm range [0, 1800] -> midpoint 900 maps to step 2048.
+  TEST_ASSERT_EQUAL_UINT16(2048, feetech::TenthsToCenteredSteps(900, 0, 1800));
+  TEST_ASSERT_EQUAL_UINT16(1024, feetech::TenthsToCenteredSteps(0, 0, 1800));
+  TEST_ASSERT_EQUAL_UINT16(3072, feetech::TenthsToCenteredSteps(1800, 0, 1800));
+  TEST_ASSERT_TRUE(feetech::reg::kRegisterMapVerified);
+}
+
 int main(void) {
   UNITY_BEGIN();
 
@@ -464,6 +482,7 @@ int main(void) {
   RUN_TEST(test_degrees_steps_roundtrip);
   RUN_TEST(test_status_parser_checksum_0xff_not_reinterpreted_as_header);
   RUN_TEST(test_status_parser_zero_max_items_preserves_data);
+  RUN_TEST(test_tenths_to_centered_steps);
 
   return UNITY_END();
 }

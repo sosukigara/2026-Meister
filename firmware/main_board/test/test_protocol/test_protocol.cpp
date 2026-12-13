@@ -198,6 +198,7 @@ void test_frame_sizes_fixed(void) {
   TEST_ASSERT_EQUAL_UINT(15, proto::FrameSize(proto::kCmdSteeringAngle));
   TEST_ASSERT_EQUAL_UINT(11, proto::FrameSize(proto::kCmdArmAngle));
   TEST_ASSERT_EQUAL_UINT(4, proto::FrameSize(proto::kCmdGripper));
+  TEST_ASSERT_EQUAL_UINT(11, proto::FrameSize(proto::kCmdRockerAngle));
   TEST_ASSERT_EQUAL_UINT(17, proto::FrameSize(proto::kFbState));
   TEST_ASSERT_EQUAL_UINT(4, proto::FrameSize(proto::kFbError));
   TEST_ASSERT_EQUAL_UINT(6, proto::FrameSize(proto::kFbImu));
@@ -268,6 +269,22 @@ void test_stream_decoder_resyncs_embedded_frame_and_counts_unknown_type(void) {
   TEST_ASSERT_EQUAL_UINT8(proto::kGripperOpen, proto::FrameGetU8(out, 0));
 }
 
+void test_roundtrip_rocker_angle(void) {
+  const int16_t ang[proto::kNumRockerAxes] = {-600, -150, 150, 600};
+  uint8_t buf[proto::kMaxFrameSize];
+
+  const size_t n = proto::EncodeRockerAngle(buf, sizeof(buf), ang);
+
+  TEST_ASSERT_EQUAL_UINT(proto::FrameSize(proto::kCmdRockerAngle), n);
+
+  proto::Frame f;
+  TEST_ASSERT_EQUAL(proto::ParseResult::kOk, proto::ParseFrame(buf, n, &f));
+  TEST_ASSERT_EQUAL(proto::kCmdRockerAngle, f.type);
+  for (size_t i = 0; i < proto::kNumRockerAxes; ++i) {
+    TEST_ASSERT_EQUAL_INT16(ang[i], proto::FrameGetInt16(f, i * 2));
+  }
+}
+
 int main(void) {
   UNITY_BEGIN();
 
@@ -275,6 +292,7 @@ int main(void) {
   RUN_TEST(test_roundtrip_steering_angle);
   RUN_TEST(test_roundtrip_arm_angle);
   RUN_TEST(test_roundtrip_gripper);
+  RUN_TEST(test_roundtrip_rocker_angle);
   RUN_TEST(test_roundtrip_state_feedback);
   RUN_TEST(test_roundtrip_error_feedback);
   RUN_TEST(test_roundtrip_imu_feedback);

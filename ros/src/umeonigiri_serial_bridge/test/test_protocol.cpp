@@ -95,6 +95,19 @@ TEST(Frames, ArmClampsToJointRange) {
   EXPECT_EQ(ReadChannels(out[0], 4), (std::vector<int16_t>{0, 600, 1200, 1800}));
 }
 
+TEST(Frames, RockerLayoutAndClamping) {
+  msb::RockerArray rocker{-900, -300, 350, 900};
+  uint8_t buf[proto::kMaxFrameSize];
+  const auto n = msb::EncodeRocker(buf, sizeof(buf), rocker);
+  EXPECT_EQ(n, 11u);
+  EXPECT_EQ(buf[1], static_cast<uint8_t>(proto::kCmdRockerAngle));
+  msb::StreamFrameParser parser;
+  std::vector<proto::Frame> out;
+  parser.Feed(buf, n, &out);
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(ReadChannels(out[0], 4), (std::vector<int16_t>{-600, -300, 350, 600}));
+}
+
 TEST(StreamParser, RestoresFramesSplitByteByByte) {
   msb::StreamFrameParser parser;
   const auto f1 = VelocityFrame({100, -200, 300, -400, 500, -600});

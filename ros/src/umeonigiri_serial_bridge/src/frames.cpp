@@ -49,4 +49,12 @@ size_t EncodeGripper(uint8_t* buf, std::size_t cap, uint8_t cmd) {
   return meister::proto::EncodeGripper(buf, cap, value);
 }
 
+size_t EncodeRocker(uint8_t* buf, std::size_t cap, const RockerArray& tenths) {
+  RockerArray clamped = tenths;
+  ClampAll(&clamped, meister::proto::kMinRocker, meister::proto::kMaxRocker);
+  int16_t channels[kRockerChannels];
+  CopyChannels(clamped, channels);
+  return meister::proto::EncodeRockerAngle(buf, cap, channels);
+}
+
 }  // namespace umeonigiri_serial_bridge
