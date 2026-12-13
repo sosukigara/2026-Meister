@@ -66,11 +66,11 @@ flowchart TB
 | Wheel Drive (6WD) | FL, FR, ML, MR, RL, RR | 6 | Eaglepower **LA8308 90KV** (1:20 gear) | 3x MKS ESP32 FOC V2.0 (M0/M1) + 6x AS5600 | 3S LiPo direct | Confirmed; `foc_sensorless` (Plan B) bench-verified |
 | Steering (4WS) | FL, FR, RL, RR (ML/MR fixed) | 4 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), ESP32 UART1 (`TX27/RX13`, 1 Mbps) | 3S LiPo direct | Active (`MSTE_ENABLE_BUS_SERVO=1`); **IDs 1 (FL), 2 (FR), 3 (RL), 4 (RR)** |
 | Suspension | Rocker L/R, Bogie L/R | 4 | **DS 150 kg** servo (e.g. RDS51150) | ESP32 50 Hz LEDC PWM (`GPIO 4, 5, 18, 19`) | 3S LiPo direct | Active via `kCmdRockerAngle (0x05)` & `/chassis/suspension_cmd` (`±60°`) |
-| Arm J1 | Base Yaw (Azimuth) | 1 | **150 kg** servo (tentative) | ESP32 50 Hz LEDC PWM (`GPIO 22`) | 3S LiPo direct | Active; verify physical model against CAD belt-drive base |
+| Arm J1 | Base Yaw (Azimuth) | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Active; **STS3235 ID 5** |
 | Arm J2 | Shoulder Pitch | 1 | **RDS51150** (150 kg) or **RDS5160** (60 kg) | ESP32 50 Hz LEDC PWM (`GPIO 23`) | 3S LiPo direct | Active; verify physical model (`RDS51150` vs `RDS5160`) |
-| Arm J3 | Elbow Pitch | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Active; **STS3235 ID 5** |
-| Arm J4 | Wrist Pitch | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Active; **STS3235 ID 6** |
-| Gripper | Finger Open / Close | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Active; **STS3235 ID 7** (GPIO12 strapping pin removed) |
+| Arm J3 | Elbow Pitch | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Active; **STS3235 ID 6** |
+| Arm J4 | Wrist Pitch | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Active; **STS3235 ID 7** |
+| Gripper | Finger Open / Close | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Active; **STS3235 ID 8** (GPIO12 strapping pin removed) |
 
 ## 3. Actuator Key Specifications
 
@@ -156,9 +156,9 @@ The following items currently conflict across repository files or remain **TBD**
 
 | Area | Current State in Repo | Action Needed |
 | :--- | :--- | :--- |
-| Serial bus servo model | `meister_robot.yaml` & `main_board` firmware unified on `STS3235 12V` (`MSTE_ENABLE_BUS_SERVO=1`) | Verify physical servo IDs (`1..4` steer, `5` J3, `6` J4, `7` gripper) and midpoint calibration (`addr 40 = 128`) |
-| Arm J1 / J2 servos | J1 (`GPIO 22`) & J2 (`GPIO 23`) configured for 50 Hz PWM (`1000–2000 µs`) | Verify physical J1 & J2 servo models and 3S (12.6 V) voltage compatibility |
-| Gripper servo count | Driven via STS3235 `ID 7` (`kOpenTenths = 600`, `kCloseTenths = 0`) | Tune `Gripper::kOpenTenths` / `kCloseTenths` on physical fingers |
+| Serial bus servo model | `meister_robot.yaml` & `main_board` firmware unified on `STS3235 12V` (`MSTE_ENABLE_BUS_SERVO=1`) | Verify physical servo IDs (`1..4` steer, `5` J1, `6` J3, `7` J4, `8` gripper) and midpoint calibration (`addr 40 = 128`) |
+| Arm J2 servo | J2 (`GPIO 23`) configured for 50 Hz PWM (`1000–2000 µs`); J1 moved to STS3235 `ID 5` | Verify physical J2 servo model (`RDS51150` vs `RDS5160`) and 3S (12.6 V) voltage compatibility |
+| Gripper servo count | Driven via STS3235 `ID 8` (`kOpenTenths = 600`, `kCloseTenths = 0`) | Tune `Gripper::kOpenTenths` / `kCloseTenths` on physical fingers |
 | Rocker-bogie axes | 4× DS 150 kg on `GPIO 4, 5, 18, 19` (`[rocker_l, rocker_r, bogie_l, bogie_r]`, `±60°`) via `0x05` | Verify L/R sign and mechanical zero (`1500 µs`) on hardware |
 | Power details | 3S LiPo direct (no DC-DC) confirmed; battery capacity/C-rating & Orange Pi 5 V supply unrecorded | Record battery specs, SBC 5 V source, and fuse / E-stop wiring |
 | Active FOC firmware | `foc_sensorless` (Plan B) bench-verified; `foc_rover` also present | Verify `kInvertM0`/`kInvertM1` per axle on physical chassis |

@@ -170,10 +170,10 @@ constexpr uint8_t ArmId(uint8_t index) {
 #define MSTE_STEER_PIN5 -1
 #endif
 
-// Arm PWM pins: J1 (yaw) = GPIO22, J2 (shoulder pitch) = GPIO23.
-// J3 (elbow) and J4 (wrist) run on STS3235 bus (ID 5, 6) when MSTE_ENABLE_BUS_SERVO=1.
+// Arm PWM pins: J2 (shoulder pitch) = GPIO23 only.
+// J1 (yaw), J3 (elbow), J4 (wrist) run on STS3235 bus (ID 5, 6, 7) when MSTE_ENABLE_BUS_SERVO=1.
 #ifndef MSTE_ARM_PIN0
-#define MSTE_ARM_PIN0 22
+#define MSTE_ARM_PIN0 -1
 #define MSTE_ARM_PIN1 23
 #define MSTE_ARM_PIN2 -1
 #endif
@@ -181,7 +181,7 @@ constexpr uint8_t ArmId(uint8_t index) {
 #define MSTE_ARM_PIN3 -1
 #endif
 
-// Gripper runs on STS3235 bus (ID 7) when MSTE_ENABLE_BUS_SERVO=1.
+// Gripper runs on STS3235 bus (ID 8) when MSTE_ENABLE_BUS_SERVO=1.
 #ifndef MSTE_GRIPPER_PIN
 #define MSTE_GRIPPER_PIN -1
 #endif
