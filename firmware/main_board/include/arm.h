@@ -42,9 +42,9 @@ class Arm {
 
  private:
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
-  // J1 (yaw) & J2 (shoulder pitch) use DS 150 kg PWM; J3 (elbow), J4 (wrist) & gripper use STS3235 bus.
-  hal::PwmServoChannel armPwmServos_[2];
-  hal::BusServoChannel armBusServos_[2];
+  // J2 (shoulder pitch) uses DS 150 kg PWM; J1 (yaw), J3 (elbow), J4 (wrist) & gripper use STS3235 bus.
+  hal::PwmServoChannel shoulderPwmServo_;
+  hal::BusServoChannel armBusServos_[3];
   hal::BusServoChannel gripperBusChannel_;
   hal::IServoChannel* armChannels_[proto::kNumArmServos];
 #else

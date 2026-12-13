@@ -55,7 +55,7 @@ constexpr uint8_t kNumSteerPwm = 6;
 constexpr uint8_t kNumArmPwm = 4;
 constexpr int8_t  kSteerPins[kNumSteerPwm] = {-1, -1, -1, -1, -1, -1};
 constexpr int8_t  kRockerPins[kNumRockerAxes] = {4, 5, 18, 19};
-constexpr int8_t  kArmPins[kNumArmPwm] = {22, 23, -1, -1};
+constexpr int8_t  kArmPins[kNumArmPwm] = {-1, 23, -1, -1};
 constexpr int8_t  kGripperPin = -1;
 constexpr uint8_t kBusTxPin = 27;
 constexpr uint8_t kBusRxPin = 13;
@@ -70,7 +70,7 @@ constexpr uint32_t kServoMaxPulseUs = 2000;
 // ---- LEDC ----
 constexpr uint8_t kMaxLedcChannels = 16;  // ESP32-WROOM-32
 // 実際に PWM を割り当てる本数（-1 = 未接続は数えない）。
-constexpr uint8_t kUsedLedcChannels = 6;
+constexpr uint8_t kUsedLedcChannels = 5;
 static_assert(sizeof(kSteerPins) / sizeof(kSteerPins[0]) == kNumSteerPwm,
               "pins.steer_pwm の本数と kNumSteerPwm が不一致");
 static_assert(sizeof(kRockerPins) / sizeof(kRockerPins[0]) == kNumRockerAxes,
@@ -94,7 +94,7 @@ constexpr uint32_t kBusInterFrameGapUs = 200;
 constexpr uint8_t  kBusSteeringCount = 4;
 constexpr uint8_t  kBusSteeringIds[kBusSteeringCount] = {1, 2, 3, 4};
 constexpr uint8_t  kBusArmIds[4] = {5, 6, 7, 8};
-constexpr uint8_t  kBusGripperId = 7;
+constexpr uint8_t  kBusGripperId = 8;
 
 // ---- バイト順。判定は feetech::Endianness を使う ----
 constexpr bool kBusLittleEndian = true;

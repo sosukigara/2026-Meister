@@ -32,27 +32,22 @@ Arm::Arm()
       gripper_(gripperServoChannel_) {}
 #elif MSTE_ENABLE_BUS_SERVO
 Arm::Arm()
-    : armPwmServos_{
-          hal::PwmServoChannel(config::kArmPinsActive[0], proto::kMinArmAngle, proto::kMaxArmAngle,
-                               static_cast<uint16_t>(config::kServoMinPulseUs),
-                               static_cast<uint16_t>(config::kServoMaxPulseUs),
-                               config::kServoFreqHz,
-                               static_cast<uint8_t>(config::kServoResolution)),
-          hal::PwmServoChannel(config::kArmPinsActive[1], proto::kMinArmAngle, proto::kMaxArmAngle,
-                               static_cast<uint16_t>(config::kServoMinPulseUs),
-                               static_cast<uint16_t>(config::kServoMaxPulseUs),
-                               config::kServoFreqHz,
-                               static_cast<uint8_t>(config::kServoResolution)),
-      },
+    : shoulderPwmServo_(config::kArmPinsActive[1], proto::kMinArmAngle, proto::kMaxArmAngle,
+                        static_cast<uint16_t>(config::kServoMinPulseUs),
+                        static_cast<uint16_t>(config::kServoMaxPulseUs),
+                        config::kServoFreqHz,
+                        static_cast<uint8_t>(config::kServoResolution)),
       armBusServos_{
           hal::BusServoChannel(hal::defaultStsBus(), config::kBusArmIds[0],
                                proto::kMinArmAngle, proto::kMaxArmAngle),
           hal::BusServoChannel(hal::defaultStsBus(), config::kBusArmIds[1],
                                proto::kMinArmAngle, proto::kMaxArmAngle),
+          hal::BusServoChannel(hal::defaultStsBus(), config::kBusArmIds[2],
+                               proto::kMinArmAngle, proto::kMaxArmAngle),
       },
       gripperBusChannel_(hal::defaultStsBus(), config::kBusGripperId,
                          Gripper::kCloseTenths, Gripper::kOpenTenths),
-      armChannels_{&armPwmServos_[0], &armPwmServos_[1], &armBusServos_[0], &armBusServos_[1]},
+      armChannels_{&armBusServos_[0], &shoulderPwmServo_, &armBusServos_[1], &armBusServos_[2]},
       gripper_(gripperBusChannel_) {}
 #else
 Arm::Arm()

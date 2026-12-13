@@ -90,11 +90,11 @@ pins:
   steer_pwm: [-1, -1, -1, -1, -1, -1]
   # ロッカーボギー 4 軸（DS 150 kg PWM）: [rocker_left, rocker_right, bogie_left, bogie_right]
   rocker_pwm: [4, 5, 18, 19]
-  # アーム PWM 軸: J1 (旋回, 暫定 150 kg) = GPIO22, J2 (肩ピッチ, DS 150 kg) = GPIO23
-  # J3 (肘) = STS3235 ID 5, J4 (手首) = STS3235 ID 6
-  arm_pwm: [22, 23]
-  arm_pwm_provisional: [22, 23, -1, -1]
-  # グリッパーは STS3235 ID 7 へ移行済み（ストラップピン GPIO12 の使用を廃止）。
+  # アーム PWM 軸: J2 (肩ピッチ, DS 150 kg) = GPIO23 のみ
+  # J1 (旋回) = STS3235 ID 5, J3 (肘) = STS3235 ID 6, J4 (手首) = STS3235 ID 7
+  arm_pwm: [23]
+  arm_pwm_provisional: [-1, 23, -1, -1]
+  # グリッパーは STS3235 ID 8 へ移行済み（ストラップピン GPIO12 の使用を廃止）。
   gripper_pwm: -1
   bus_tx: 27
   bus_rx: 13
@@ -115,8 +115,8 @@ bus:
   endianness: little      # STS3235 データシート照合済み
   servo_ids:
     steering: [1, 2, 3, 4]   # FL=1, FR=2, RL=3, RR=4
-    arm: [5, 6, 7, 8]        # J3 elbow=5, J4 wrist=6, gripper=7, spare=8
-    gripper: 7
+    arm: [5, 6, 7, 8]        # J1 yaw=5, J3 elbow=6, J4 wrist=7, gripper=8
+    gripper: 8
 
 # ★未実装★ Phase 2 でプロトコルを再設計したときの差分。
 # BOM からはこの台数が要求されるが、
