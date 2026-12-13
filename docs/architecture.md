@@ -34,7 +34,7 @@ flowchart TB
 ```
 
 - Simulation (Gazebo) and the physical robot are **different stages of the same robot**, with simulation serving as the pre-stage for hardware development.
-- The `robot:` section of `ros/config/meister_robot.yaml` is the single source of truth for the physical hardware configuration (6 wheels, 4-wheel front/rear steering = STS3225 12V bus servos, LA8308 1:20 drive motors, 100 mm tire diameter, 12 V power rail). Primary component specs and value sources are in `docs/datasheets/`.
+- The `robot:` section of `ros/config/meister_robot.yaml` is the single source of truth for the physical hardware configuration (6 wheels, 4-wheel front/rear steering = STS3235 12V bus servos, LA8308 1:20 drive motors, 180 mm tire diameter, 3S LiPo direct power). See [docs/hardware-configuration.md](hardware-configuration.md) for the consolidated hardware/actuator overview and `docs/datasheets/` for primary specs.
 - `firmware/foc_rover/` is the unified PlatformIO project for **MKS ESP32 FOC V2.0** boards driving **LA8308 90KV** motors on the **12 V** rail (3 axle roles × M0/M1 simultaneous dual-channel, independent of `firmware/main_board/`). `foc_winch/` was removed on 2026-11-09 and `foc_test/` was merged into `foc_rover/` on 2026-12-02.
 - `firmware/foc_sensorless/` is a separate PlatformIO project for sensorless FOC operation (open-loop I/f startup + `MXLEMMINGObserverSensor` + 1:20 wheel-side AS5600 outer-loop monitoring).
 - Recent runtime architecture optimizations: Nav2 servers run composed in `component_container_mt`, `umeonigiri_webnav` shares a single ROS node / `MultiThreadedExecutor` across lightweight workers, and `umeonigiri_lidar` (`d500_node`) supports full 3D azimuth + range tilt compensation from IMU.
@@ -110,15 +110,15 @@ hal/bus_protocol ← Arduino-independent (testable with pio test -e native)
 - **Gating unverified values**: Do not drive the bus while `MSTE_ENABLE_BUS_SERVO=0`. Use unreachable sentinel values (`0xFF`) for unretrieved items, and gate `WRITE` operations while `kRegisterMapVerified=false` (R4).
 - **Fail-closed on unverified geometry**: As with `kGeometryNotFilled` in `kinematics.cpp`, `Solve()` must fail and emit no commands until geometry is populated (extension of R4).
 
-## 7. Actuator Configuration (From BOM Image — Planned, Not Finalized)
+## 7. Actuator Configuration (Summary — see [docs/hardware-configuration.md](hardware-configuration.md))
 
 | Section | Type | Count | Control Method |
 |---|---|---|---|
-| Wheel drive | DC geared + magnetic encoder | 6 | PWM duty cycle |
+| Wheel drive | Eaglepower LA8308 90KV (1:20) + AS5600 | 6 | 3x MKS ESP32 FOC V2.0 (USB) |
 | Rocker / bogie axes | DS servo 150kg | 4 | PWM (user-confirmed) |
-| Steering | STS3215 12V | 4 | Bus |
-| Arm shoulder | DS servo 150kg (`rds51150`) | 1 | PWM (user-confirmed) |
-| Arm azimuth / wrist / gripper 1 & 2 | STS3215 12V | 1 + 1 + 2 | Bus |
+| Steering | FEETECH STS3235 12V | 4 | Bus (Waveshare 25514 / Akizuki 131227) |
+| Arm J1 / J2 | 150kg servo (J1 tentative) / DS 150kg or RDS5160 (J2 TBD) | 2 | PWM |
+| Arm J3 / J4 / Gripper | FEETECH STS3235 12V | 1 + 1 + (1 or 2 TBD) | Bus (Waveshare 25514 / Akizuki 131227) |
 
 > The current protocol uses `steering 6ch` / `arm 4ch` / `gripper 1ch`, which mismatches the BOM. Axis counts are derived from constants in `meister_config.h` (R7).
 
