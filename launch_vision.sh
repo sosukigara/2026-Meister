@@ -10,6 +10,7 @@ CAM_FPS="${CAM_FPS:-30.0}"
 THREADS="${THREADS:-4}"
 CONF="${CONF:-0.25}"
 RVIZ="${RVIZ:-0}"
+BACKEND="${BACKEND:-}"
 # Pin inference to RK3588 big cores (4-7 A76; 0-3 A55 is ~4x slower) when >= 8 cores exist. Empty disables taskset.
 if [ -z "${AFFINITY+x}" ]; then
     if [ "$(nproc 2>/dev/null || echo 1)" -ge 8 ]; then
@@ -114,53 +115,81 @@ trap 'exit 130' SIGINT
 trap 'exit 143' SIGTERM
 
 echo "=== 画像認識を起動します ==="
-echo "--- カメラ: $DEVICE ($CAM_FPS Hz) / 処理レート: $RATE Hz / 推論スレッド: $THREADS ---"
+if [ -z "$BACKEND" ]; then
+    if [ "$(uname -m)" = "aarch64" ] && { [ -f /usr/lib/librknnrt.so ] || [ -f /usr/local/lib/librknnrt.so ]; }; then
+        BACKEND="npu"
+    else
+        BACKEND="onnx"
+    fi
+fi
+if [ -z "$MODEL" ] && [ "$BACKEND" = "npu" ]; then
+    for _cand in \
+        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8n.rknn" \
+        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8n-zoo.rknn"; do
+        if [ -f "$_cand" ]; then
+            MODEL="$_cand"
+            break
+        fi
+    done
+fi
+echo "--- バックエンド: $BACKEND / カメラ: $DEVICE ($CAM_FPS Hz) / 処理レート: $RATE Hz / 推論スレッド: $THREADS ---"
 TASKSET_CMD=()
 if [ -n "$AFFINITY" ]; then
     echo "--- CPU affinity: $AFFINITY (big コア固定) ---"
     TASKSET_CMD=(taskset -c "$AFFINITY")
 fi
+LAUNCH_ARGS=(
+    backend:="$BACKEND"
+    use_pc_camera:=true
+    device:="$DEVICE"
+    camera_fps:="$CAM_FPS"
+    image_topic:=/camera/image_raw
+    rate:="$RATE"
+    inference_threads:="$THREADS"
+    conf_threshold:="$CONF"
+)
 if [ -n "$MODEL" ]; then
     echo "--- モデル: $MODEL ---"
     export MEISTER_VISION_MODEL="$MODEL"
+    LAUNCH_ARGS+=(model_path:="$MODEL")
 fi
-"${TASKSET_CMD[@]}" ros2 launch umeonigiri_vision pc_vision.launch.py \
-    backend:=onnx \
-    use_pc_camera:=true \
-    device:="$DEVICE" \
-    camera_fps:="$CAM_FPS" \
-    image_topic:=/camera/image_raw \
-    rate:="$RATE" \
-    inference_threads:="$THREADS" \
-    conf_threshold:="$CONF" &
+"${TASKSET_CMD[@]}" ros2 launch umeonigiri_vision pc_vision.launch.py "${LAUNCH_ARGS[@]}" &
 LAUNCH_PID=$!
 
-ros2 run rqt_image_view rqt_image_view /detection_image &
-VIEWER_PID=$!
+HAS_DISPLAY=0
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    HAS_DISPLAY=1
+    ros2 run rqt_image_view rqt_image_view /detection_image &
+    VIEWER_PID=$!
 
-if [ "$RVIZ" = "1" ]; then
-    RVIZ_CFG="$(ros2 pkg prefix umeonigiri_vision)/share/umeonigiri_vision/rviz/detection.rviz"
-    rviz2 -d "$RVIZ_CFG" &
-    RVIZ_PID=$!
+    if [ "$RVIZ" = "1" ]; then
+        RVIZ_CFG="$(ros2 pkg prefix umeonigiri_vision)/share/umeonigiri_vision/rviz/detection.rviz"
+        rviz2 -d "$RVIZ_CFG" &
+        RVIZ_PID=$!
+    fi
+else
+    echo "--- ヘッドレス環境のため rqt_image_view / RViz は起動しません ---"
 fi
 
-# detection_node pauses inference when /detection_image has 0 subscribers; verify viewer attached.
-for _ in $(seq 1 15); do
-  if ! _pid_alive "$LAUNCH_PID"; then
-    echo "ERROR: ros2 launch exited unexpectedly" >&2
-    wait "$LAUNCH_PID" || exit $?
-    exit 1
-  fi
-  if timeout 3 ros2 topic info /detection_image 2>/dev/null \
-       | grep -q "Subscription count: [1-9]"; then
-    break
-  fi
-  sleep 1
-done
-if ! timeout 3 ros2 topic info /detection_image 2>/dev/null \
-     | grep -q "Subscription count: [1-9]"; then
-  echo "ERROR: rqt_image_view が /detection_image を購読していません。" >&2
-  echo "       映像窓が開いていないか、rqt_image_view が入っていない可能性があります。" >&2
+if [ "$HAS_DISPLAY" = "1" ]; then
+    # detection_node pauses inference when /detection_image has 0 subscribers; verify viewer attached.
+    for _ in $(seq 1 15); do
+      if ! _pid_alive "$LAUNCH_PID"; then
+        echo "ERROR: ros2 launch exited unexpectedly" >&2
+        wait "$LAUNCH_PID" || exit $?
+        exit 1
+      fi
+      if timeout 3 ros2 topic info /detection_image 2>/dev/null \
+           | grep -q "Subscription count: [1-9]"; then
+        break
+      fi
+      sleep 1
+    done
+    if ! timeout 3 ros2 topic info /detection_image 2>/dev/null \
+         | grep -q "Subscription count: [1-9]"; then
+      echo "ERROR: rqt_image_view が /detection_image を購読していません。" >&2
+      echo "       映像窓が開いていないか、rqt_image_view が入っていない可能性があります。" >&2
+    fi
 fi
 
 echo "------------------------------------------"

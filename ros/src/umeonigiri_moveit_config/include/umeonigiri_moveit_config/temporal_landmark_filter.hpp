@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "umeonigiri_moveit_config/visual_landmark_detector.hpp"
@@ -55,9 +56,10 @@ public:
     bool require_confirmation)
   {
     const size_t n_det = detections.size();
+    constexpr size_t kNoTrack = std::numeric_limits<size_t>::max();
     det_matched_.assign(n_det, 0);
     track_matched_.assign(tracks_.size(), 0);
-    det_to_track_.assign(n_det, tracks_.size());
+    det_to_track_.assign(n_det, kNoTrack);
 
     // Global distance-sorted matching against velocity-predicted tracks prevents ID swaps on crossing.
     const double max_r2 = cfg_.match_radius_px * cfg_.match_radius_px;
@@ -142,7 +144,7 @@ public:
     out.reserve(n_det);
     for (size_t di = 0; di < n_det; ++di) {
       const size_t ti = det_to_track_[di];
-      if (ti >= tracks_.size()) {
+      if (ti == kNoTrack || ti >= tracks_.size()) {
         continue;
       }
       const auto & tr = tracks_[ti];

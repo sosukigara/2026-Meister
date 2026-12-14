@@ -328,13 +328,24 @@ TEST(VisionHybridTest, GuardsNon8uImagesBgraAndNonFiniteInputs)
   offscreen_lm.height = 40.0;
   EXPECT_NO_THROW(det.draw_hud(hud_img, {bad_lm, offscreen_lm}, "TEST", "IDLE", "", 30.0, 0.1));
 
-  // TemporalLandmarkFilter must sanitize NaN config and reject NaN detections.
+  // TemporalLandmarkFilter must sanitize NaN config and reject NaN detections without aliasing
+  // newly spawned tracks in the same frame.
   TemporalFilterConfig bad_cfg;
   bad_cfg.match_radius_px = kNaN;
   bad_cfg.ema_alpha = kNaN;
   bad_cfg.jitter_radius_px = kNaN;
   TemporalLandmarkFilter filter(bad_cfg);
   EXPECT_TRUE(filter.update({bad_lm}, false).empty());
+  VisualLandmark good_lm;
+  good_lm.cx = 200.0;
+  good_lm.cy = 150.0;
+  good_lm.width = 40.0;
+  good_lm.height = 40.0;
+  good_lm.score = 0.9;
+  const auto mixed_out = filter.update({bad_lm, good_lm}, false);
+  ASSERT_EQ(mixed_out.size(), 1u);
+  EXPECT_NEAR(mixed_out[0].cx, 200.0, 1e-6);
+  EXPECT_NEAR(mixed_out[0].cy, 150.0, 1e-6);
 
   // Parallax & OnlineFloorModel must guard wrong Mat types and non-finite inputs.
   const cv::Mat gray(120, 160, CV_8UC1, cv::Scalar(120));

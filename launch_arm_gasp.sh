@@ -169,15 +169,36 @@ kill_stale_nodes() {
         cur="$ppid"
     done
     local pid
-    for pid in $(pgrep -f 'arm_gazebo_bridge|auto_grasp_node|sim_target_detector|arm_serial_bridge' 2>/dev/null || true); do
+    local targets=()
+    for pid in $(pgrep -f 'arm_gazebo_bridge|auto_grasp_node|sim_target_detector|arm_serial_bridge|move_group|rviz2|gz sim|ruby.*gz' 2>/dev/null || true); do
         case "$skip_pids" in
             *" $pid "*) continue ;;
         esac
         [ -r "/proc/$pid/environ" ] || continue
         if grep -qzxF "ROS_DOMAIN_ID=${ROS_DOMAIN_ID}" "/proc/$pid/environ" 2>/dev/null; then
             kill -TERM "$pid" 2>/dev/null || true
+            targets+=("$pid")
         fi
     done
+    if [ "${#targets[@]}" -gt 0 ]; then
+        local i alive
+        for i in 1 2 3 4 5 6 7 8 9 10; do
+            alive=0
+            for pid in "${targets[@]}"; do
+                if kill -0 "$pid" 2>/dev/null; then
+                    alive=1
+                    break
+                fi
+            done
+            [ "$alive" -eq 0 ] && break
+            sleep 0.2
+        done
+        for pid in "${targets[@]}"; do
+            if kill -0 "$pid" 2>/dev/null; then
+                kill -KILL "$pid" 2>/dev/null || true
+            fi
+        done
+    fi
 }
 
 write_run_meta() {
