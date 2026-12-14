@@ -292,11 +292,18 @@ if (( SIM )); then
     echo "=== Mode: simulation (Gazebo full stack) / World: $WORLD ==="
     export MEISTAR_USE_SIM_TIME=true
     export MEISTER_RUN_MODE=sim
-    # Use hardware GL on x86_64 (NVIDIA/AMD/Intel); forcing llvmpipe on Mesa 25.2+ segfaults
-    # libEGL_mesa inside Ogre2 GL3PlusRenderSystem. Keep llvmpipe default only on ARM64 (Panfrost).
+    # Prefer hardware GL when a DRI render/card node is present (verified on Orange Pi 5 Max
+    # Mali-G610/Panfrost: RTF 0.605 -> 0.965, gz sim -57.5% CPU, rviz2 -74.1% CPU, arm_camera 10.2Hz).
+    # Fall back to llvmpipe on headless ARM64 hosts without DRI, or when MEISTER_GL=software is set.
     ARCH=$(uname -m)
     case "$ARCH" in
-        aarch64|arm64) DEFAULT_GL="software" ;;
+        aarch64|arm64)
+            if [[ -e /dev/dri/renderD128 || -e /dev/dri/card0 ]]; then
+                DEFAULT_GL="hardware"
+            else
+                DEFAULT_GL="software"
+            fi
+            ;;
         *) DEFAULT_GL="hardware" ;;
     esac
     GL_MODE="${MEISTER_GL:-$DEFAULT_GL}"

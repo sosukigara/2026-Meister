@@ -2,17 +2,17 @@
    Meister Design System v3 — Foxglove-Inspired Dark Robotics Workbench */
 
 :root {
-  --bg: #0d0e12;
-  --chrome: #121318;
-  --surface: #181a20;
-  --surface-2: #1f222a;
-  --surface-3: #262a34;
-  --line: #2a2e39;
-  --line-strong: #383e4d;
+  --bg: #1a1a19;
+  --chrome: #20201e;
+  --surface: #252523;
+  --surface-2: #2d2d2a;
+  --surface-3: #363632;
+  --line: #3c3c37;
+  --line-strong: #4d4d47;
 
-  --ink: #e4e7ee;
-  --ink-2: #9ca3b2;
-  --ink-3: #687082;
+  --ink: #e8e8e3;
+  --ink-2: #a9a9a1;
+  --ink-3: #7c7c74;
 
   --accent: #3b82f6;
   --accent-strong: #60a5fa;
@@ -21,7 +21,7 @@
   --accent-dim: rgba(59, 130, 246, 0.35);
 
   --cyan: #38bdf8;
-  --green: #34d399;
+  --green: #4ea86d;
   --amber: #f59e0b;
   --red: #ef4444;
 
@@ -34,7 +34,7 @@
   --status-h: 26px;
   --dock-w: 360px;
 
-  --font-sans: "Inter", "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans",
+  --font-sans: "IBM Plex Sans", "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans",
     "Yu Gothic UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace,
     SFMono-Regular, Menlo, monospace;
@@ -204,7 +204,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   border: 1px solid var(--line-strong);
   border-radius: var(--r-xs);
   color: var(--ink);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
 }
 .field-inline::placeholder { color: var(--ink-3); font-family: var(--font-sans); }
@@ -284,7 +284,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   border-color: var(--line-strong);
   background: var(--surface);
   color: var(--ink-2);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
 }
 .btn-rec:hover:not(:disabled) { border-color: var(--red); color: var(--ink); }
@@ -406,7 +406,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   color: var(--ink-2);
   white-space: nowrap;
@@ -414,7 +414,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
 .meta-sub { color: var(--ink-3); }
 
 .live-stamp {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   color: var(--cyan);
   white-space: nowrap;
@@ -513,8 +513,8 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   pointer-events: none;
   z-index: 2;
 }
-.ov-key { font-family: var(--font-mono); font-size: 9.5px; color: var(--ink-3); letter-spacing: 0.04em; }
-.ov-val { font-family: var(--font-mono); font-size: 11px; color: var(--ink); }
+.ov-key { font-variant-numeric: tabular-nums; font-size: 9.5px; color: var(--ink-3); letter-spacing: 0.04em; }
+.ov-val { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--ink); }
 .ov-val.is-active { color: var(--cyan); }
 .ov-zoom { color: var(--ink-2); }
 
@@ -601,7 +601,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   grid-template-columns: repeat(4, minmax(0, 1fr));
   padding: 4px 8px;
   gap: 4px;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   color: var(--ink-2);
   background: var(--chrome);
@@ -627,7 +627,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   align-items: center;
   gap: 5px;
   padding: 1px 6px;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   color: var(--ink);
   background: var(--surface-2);
@@ -692,7 +692,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
   color: var(--ink-2);
   background: var(--surface-2);
@@ -732,7 +732,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
 }
 
 .route-dist {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--ink-2);
 }
@@ -779,7 +779,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--ink-2);
   border: 1px solid var(--line-strong);
@@ -794,9 +794,8 @@ h1, h2 { font-size: inherit; font-weight: 500; }
 }
 
 .waypoint.is-active {
-  background: rgba(56, 189, 248, 0.08);
-  border-left: 2px solid var(--cyan);
-  padding-left: 6px;
+  background: rgba(56, 189, 248, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.42);
 }
 .waypoint.is-active .waypoint-order {
   border-color: var(--cyan);
@@ -806,9 +805,8 @@ h1, h2 { font-size: inherit; font-weight: 500; }
 }
 
 .waypoint.is-next {
-  background: rgba(245, 158, 11, 0.08);
-  border-left: 2px solid var(--amber);
-  padding-left: 6px;
+  background: rgba(245, 158, 11, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.45);
 }
 .waypoint.is-next .waypoint-order {
   border-color: var(--amber);
@@ -841,7 +839,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   cursor: pointer;
 }
 .waypoint-body:disabled { cursor: default; }
-.waypoint-coords { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink); }
+.waypoint-coords { font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--ink); }
 .waypoint-heading { font-size: 10.5px; color: var(--ink-3); }
 
 .waypoint-mode {
@@ -933,7 +931,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
 .arm-kv dt { font-size: 11.5px; color: var(--ink-3); }
 .arm-kv dd {
   margin: 0;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
   color: var(--ink);
   overflow: hidden;
@@ -954,7 +952,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
 /* Voice & Text Command Pane */
 
 .cmd-voice-status {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   color: var(--tone, var(--ink-3));
   overflow: hidden;
@@ -1033,7 +1031,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   border-radius: var(--r-xs);
   background: var(--surface);
   color: var(--ink-2);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   cursor: pointer;
 }
@@ -1056,13 +1054,13 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   gap: 6px;
 }
 .cmd-intent-tag {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   font-weight: 600;
   color: var(--tone, var(--ink-3));
 }
 .cmd-tier-tag {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
   color: var(--ink-3);
   padding: 0 5px;
@@ -1092,7 +1090,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   border-radius: var(--r-xs);
   background: rgba(56, 189, 248, 0.12);
   color: var(--cyan);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   cursor: pointer;
 }
@@ -1114,7 +1112,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   border: 1px solid var(--line);
   border-radius: var(--r-xs);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 13px;
   color: var(--ink-2);
 }
 
@@ -1146,7 +1144,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   display: flex;
   align-items: center;
   gap: 6px;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
   color: var(--ink-3);
 }
@@ -1269,17 +1267,17 @@ h1, h2 { font-size: inherit; font-weight: 500; }
 .sb-btn:hover { background: var(--surface-2); }
 
 .sb-k {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 9.5px;
   color: var(--ink-3);
   letter-spacing: 0.04em;
 }
-.sb-v { font-family: var(--font-mono); font-size: 11px; color: var(--ink); }
-.sb-n { font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-3); }
+.sb-v { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--ink); }
+.sb-n { font-variant-numeric: tabular-nums; font-size: 10.5px; color: var(--ink-3); }
 .sb-sep { width: 1px; height: 11px; background: var(--line); flex: none; }
 .sb-hint {
   margin-left: auto;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
   color: var(--ink-3);
   white-space: nowrap;
@@ -1313,7 +1311,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
 }
 .dialog-head h2 { font-size: 13.5px; font-weight: 500; }
 .dialog-note { font-size: 11.5px; color: var(--ink-3); }
-.dialog-note code { font-family: var(--font-mono); font-size: 11px; color: var(--cyan); }
+.dialog-note code { font-family: var(--font-mono); font-size: 13px; color: var(--cyan); }
 
 .dialog-grid {
   display: grid;
@@ -1334,7 +1332,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   border: 1px solid var(--line-strong);
   border-radius: var(--r-xs);
   color: var(--ink);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
 .form-error { font-size: 11.5px; color: #fca5a5; }
@@ -1386,8 +1384,8 @@ h1, h2 { font-size: inherit; font-weight: 500; }
   gap: 2px;
   min-width: 0;
 }
-.maps-name, .param-name { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink); word-break: break-all; }
-.maps-meta, .param-type { font-family: var(--font-mono); font-size: 10px; color: var(--ink-3); }
+.maps-name, .param-name { font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--ink); word-break: break-all; }
+.maps-meta, .param-type { font-variant-numeric: tabular-nums; font-size: 10px; color: var(--ink-3); }
 .maps-delete { height: 22px; padding: 0 8px; min-width: 0; font-size: 11px; }
 .maps-empty, .param-empty {
   padding: 20px 12px;
@@ -1431,7 +1429,7 @@ h1, h2 { font-size: inherit; font-weight: 500; }
 kbd {
   display: inline-block;
   padding: 1px 5px;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   background: var(--bg);
   border: 1px solid var(--line-strong);
@@ -1458,14 +1456,13 @@ kbd {
   gap: 10px;
   padding: 7px 10px;
   background: var(--surface-2);
-  border: 1px solid var(--line-strong);
-  border-left: 3px solid var(--accent);
+  border: 1px solid rgba(59, 130, 246, 0.55);
   border-radius: var(--r-xs);
   font-size: 11.5px;
   color: var(--ink);
 }
-.toast-warn { border-left-color: var(--amber); }
-.toast-error { border-left-color: var(--red); }
+.toast-warn { border-color: rgba(245, 158, 11, 0.65); }
+.toast-error { border-color: rgba(239, 68, 68, 0.65); }
 .toast-action {
   padding: 2px 7px;
   border: 1px solid rgba(245, 158, 11, 0.55);
@@ -1515,7 +1512,7 @@ kbd {
   scrollbar-color: var(--line-strong) transparent;
 }
 .teleop-readout {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
@@ -1548,7 +1545,7 @@ kbd {
   min-width: 0;
 }
 .gamepad-name {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   color: var(--ink-2);
   white-space: nowrap;
@@ -1569,7 +1566,7 @@ kbd {
   grid-template-columns: 20px minmax(0, 1fr) 42px;
   align-items: center;
   gap: 6px;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
   color: var(--ink-3);
 }
@@ -1682,12 +1679,12 @@ kbd {
   gap: 6px;
 }
 .teleop-slider-head b {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--ink);
   font-size: 11.5px;
 }
 .susp-actual {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   color: var(--cyan);
   margin-left: 4px;

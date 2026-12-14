@@ -109,26 +109,68 @@ bool ComputeGrasp(const cv::Mat & image_bgr, const YoloBox & box, GraspTarget & 
   if (x1 - x0 < 12 || y1 - y0 < 12) {
     return false;
   }
-  const cv::Mat roi = image_bgr(cv::Rect(x0, y0, x1 - x0, y1 - y0));
-  cv::Mat gray;
-  cv::cvtColor(roi, gray, cv::COLOR_BGR2GRAY);
+  const int roi_w = x1 - x0;
+  const int roi_h = y1 - y0;
+  const cv::Mat roi = image_bgr(cv::Rect(x0, y0, roi_w, roi_h));
+
+  // Cap grasp-contour analysis ROI to 160px on its longest side (4x fewer pixels on 320x240)
+  // while preserving orientation accuracy and reusing thread_local scratch buffers.
+  constexpr int kMaxGraspRoiDim = 160;
+  const int max_dim = std::max(roi_w, roi_h);
+  const float roi_scale = (max_dim > kMaxGraspRoiDim)
+    ? (static_cast<float>(kMaxGraspRoiDim) / static_cast<float>(max_dim))
+    : 1.0F;
+  thread_local cv::Mat work_bgr;
+  thread_local cv::Mat gray;
+  thread_local cv::Mat binary;
+  thread_local cv::Mat edges;
+
+  const cv::Mat * src = &roi;
+  if (roi_scale < 1.0F) {
+    const int sw = std::max(12, static_cast<int>(std::lround(roi_w * roi_scale)));
+    const int sh = std::max(12, static_cast<int>(std::lround(roi_h * roi_scale)));
+    cv::resize(roi, work_bgr, cv::Size(sw, sh), 0.0, 0.0, cv::INTER_AREA);
+    src = &work_bgr;
+  }
+
+  cv::cvtColor(*src, gray, cv::COLOR_BGR2GRAY);
   cv::GaussianBlur(gray, gray, cv::Size(3, 3), 0);
-  const float roi_area = static_cast<float>(roi.rows * roi.cols);
+  const float work_area = static_cast<float>(gray.rows * gray.cols);
+
+  auto rescale_out = [&](GraspTarget & t) {
+    if (roi_scale < 1.0F) {
+      const float inv = 1.0F / roi_scale;
+      t.center.x = static_cast<float>(x0) + t.center.x * inv;
+      t.center.y = static_cast<float>(y0) + t.center.y * inv;
+      t.size.width *= inv;
+      t.size.height *= inv;
+      t.rect.center = t.center;
+      t.rect.size.width *= inv;
+      t.rect.size.height *= inv;
+    } else {
+      t.center.x += static_cast<float>(x0);
+      t.center.y += static_cast<float>(y0);
+      t.rect.center = t.center;
+    }
+  };
 
   // Stage 1: Otsu thresholding
-  cv::Mat binary;
   cv::threshold(gray, binary, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
-  if (ExtractBestGraspFromMask(binary, x0, y0, roi_area, out)) {
+  if (ExtractBestGraspFromMask(binary, 0, 0, work_area, out)) {
+    rescale_out(out);
     return true;
   }
 
   // Stage 2: Canny + dilation fallback for low-contrast targets
   static const cv::Mat kDilateKernel =
     cv::getStructuringElement(cv::MORPH_RECT, cv::Size(5, 5));
-  cv::Mat edges;
   cv::Canny(gray, edges, 40.0, 120.0);
   cv::dilate(edges, edges, kDilateKernel);
-  return ExtractBestGraspFromMask(edges, x0, y0, roi_area, out);
+  if (ExtractBestGraspFromMask(edges, 0, 0, work_area, out)) {
+    rescale_out(out);
+    return true;
+  }
+  return false;
 }
 
 }  // namespace
@@ -437,6 +479,7 @@ private:
     capture_.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
     capture_.set(cv::CAP_PROP_FRAME_WIDTH, kCaptureWidth);
     capture_.set(cv::CAP_PROP_FRAME_HEIGHT, kCaptureHeight);
+    capture_.set(cv::CAP_PROP_FPS, 30);
     capture_.set(cv::CAP_PROP_BUFFERSIZE, 2);
     return true;
   }
@@ -586,17 +629,22 @@ private:
           boxes = ApplyTrackingLocked(raw_boxes);
         }
 
-        // Class-agnostic fallback (FastSAM-x on RK3588 NPU preferred, Otsu/Canny contour fallback)
-        // runs even without HUD subscribers so autonomous trash grasping gets unknown-object masks & angles.
+        // Skip per-frame contour/Otsu/Canny grasp analysis when no ROS consumer is listening.
+        // OnGraspOnce service still computes grasp geometry on demand.
+        const bool need_grasp = compute_grasp_in_node_ && (
+          pub_detections_->get_subscription_count() > 0 ||
+          pub_target_->get_subscription_count() > 0 ||
+          pub_annotated_->get_subscription_count() > 0 ||
+          pub_grasp_->get_subscription_count() > 0);
         std::vector<GraspTarget> grasps(boxes.size());
         std::vector<char> valid(boxes.size(), 0);
         if (!boxes.empty()) {
-          if (compute_grasp_in_node_) {
+          if (need_grasp) {
             for (size_t i = 0; i < boxes.size(); ++i) {
               valid[i] = ComputeGrasp(frame, boxes[i], grasps[i]) ? 1 : 0;
             }
           }
-        } else if (compute_grasp_in_node_ && class_agnostic_grasp_fallback_ && frame.cols >= 4 && frame.rows >= 4) {
+        } else if (need_grasp && class_agnostic_grasp_fallback_ && frame.cols >= 4 && frame.rows >= 4) {
           const cv::Rect center_rect(
             frame.cols / 4, frame.rows / 4, frame.cols / 2, frame.rows / 2);
           if (center_rect.empty()) {

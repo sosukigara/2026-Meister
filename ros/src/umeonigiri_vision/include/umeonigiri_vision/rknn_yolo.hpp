@@ -72,6 +72,7 @@ private:
   int last_pad_src_w_ = -1;
   int last_pad_src_h_ = -1;
   std::vector<OutputTensor> outputs_;
+  std::vector<std::vector<int8_t>> output_buffers_;
   std::vector<int8_t> input_buffer_;
   std::atomic<double> last_infer_ms_{0.0};
 };

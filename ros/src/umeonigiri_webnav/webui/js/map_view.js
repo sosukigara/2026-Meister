@@ -41,12 +41,12 @@ export function createMapView({
     accent: token('--accent') || '#3b82f6',
     accentStrong: token('--accent-strong') || '#60a5fa',
     cyan: token('--cyan') || '#38bdf8',
-    green: token('--green') || '#34d399',
+    green: token('--green') || '#4ea86d',
     amber: token('--amber') || '#f59e0b',
     red: token('--red') || '#ef4444',
-    ink: token('--ink') || '#e4e7ee',
-    surface: token('--surface') || '#181a20',
-    bg: token('--bg') || '#0d0e12',
+    ink: token('--ink') || '#e8e8e3',
+    surface: token('--surface') || '#252523',
+    bg: token('--bg') || '#1a1a19',
   };
 
   // Precomputed 256-entry packed ABGR LUT (little-endian) for zero-float map retheming.
