@@ -368,5 +368,53 @@ TEST(CommandWorkerTest, StopCommandUpdatesStateAtomicallyAndCancelsNav) {
   }
 }
 
+TEST(CommandRoutes, PostCommandDisarmsGamepadAndStopsTeleop) {
+  class StubTeleop : public TeleopSink {
+   public:
+    json Status() const override { return json{{"available", true}, {"active", false}}; }
+    std::string SetVelocity(double, double) override { return ""; }
+    void StopDrive() override { ++stop_calls; }
+    std::string SetSuspension(double, double, double, double, const std::string&) override {
+      return "";
+    }
+    void ResetSuspension() override {}
+    int stop_calls = 0;
+  };
+  class StubGamepad : public GamepadSink {
+   public:
+    json Status() const override { return json{{"available", true}, {"enabled", enabled}}; }
+    bool SetEnabled(bool e) override {
+      enabled = e;
+      if (!e) ++disarm_calls;
+      return true;
+    }
+    void Heartbeat() override {}
+    void SetSpeedLimits(double, double) override {}
+    bool enabled = true;
+    int disarm_calls = 0;
+  };
+
+  StubCommandSink cmd;
+  StubTeleop teleop;
+  StubGamepad gamepad;
+  httplib::Server server;
+  RegisterCommandRoutes(server, &cmd, &teleop, &gamepad);
+  const int port = server.bind_to_any_port("127.0.0.1");
+  ASSERT_GT(port, 0);
+  std::thread th([&] { server.listen_after_bind(); });
+
+  httplib::Client cli("127.0.0.1", port);
+  auto res = cli.Post("/api/command", R"({"intent":"stop","command":{"action":"emergency_stop"}})",
+                      "application/json");
+  server.stop();
+  th.join();
+
+  ASSERT_TRUE(res != nullptr);
+  EXPECT_EQ(res->status, 200);
+  EXPECT_FALSE(gamepad.enabled);
+  EXPECT_EQ(gamepad.disarm_calls, 1);
+  EXPECT_EQ(teleop.stop_calls, 1);
+}
+
 }  // namespace
 }  // namespace umeonigiri_webnav

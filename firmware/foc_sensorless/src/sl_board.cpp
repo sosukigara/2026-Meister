@@ -55,8 +55,8 @@ void SlBoard::begin() {
     if (lock.locked() && readRawAngleLocked(raw)) {
       prev_raw_ = raw;
       last_raw_.store(raw, std::memory_order_relaxed);
-      raw_total_rad_ = static_cast<float>(raw) * kCountsToRad;
-      zero_offset_rad_ = raw_total_rad_;
+      raw_total_counts_ = static_cast<int64_t>(raw);
+      zero_offset_counts_ = raw_total_counts_;
       wheel_angle_rad_.store(0.0f, std::memory_order_relaxed);
       wheel_vel_rad_s_.store(0.0f, std::memory_order_relaxed);
       vel_filter_.reset(0.0f, 0.0f);
@@ -159,8 +159,8 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
     prev_raw_ = raw;
     last_raw_.store(raw, std::memory_order_relaxed);
     full_turns_ = 0;
-    raw_total_rad_ = static_cast<float>(raw) * kCountsToRad;
-    zero_offset_rad_ = raw_total_rad_;
+    raw_total_counts_ = static_cast<int64_t>(raw);
+    zero_offset_counts_ = raw_total_counts_;
     wheel_angle_rad_.store(0.0f, std::memory_order_relaxed);
     vel_filter_.reset(0.0f, 0.0f);
     wheel_vel_rad_s_.store(0.0f, std::memory_order_relaxed);
@@ -177,9 +177,11 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
   }
   prev_raw_ = raw;
   last_raw_.store(raw, std::memory_order_relaxed);
-  raw_total_rad_ =
-      (static_cast<float>(full_turns_) * 4096.0f + static_cast<float>(raw)) * kCountsToRad;
-  const float signed_rad = raw_total_rad_ - zero_offset_rad_;
+  raw_total_counts_ =
+      static_cast<int64_t>(full_turns_) * 4096LL + static_cast<int64_t>(raw);
+  const float signed_rad = static_cast<float>(
+      static_cast<double>(raw_total_counts_ - zero_offset_counts_) *
+      static_cast<double>(kCountsToRad));
   const float angle = invert_wheel_.load(std::memory_order_relaxed) ? -signed_rad : signed_rad;
   wheel_angle_rad_.store(angle, std::memory_order_relaxed);
 
@@ -206,7 +208,7 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
 void SlBoard::resetOdometry() {
   ScopedMutex lock(i2c_mutex_);
   if (!lock.locked()) return;
-  zero_offset_rad_ = raw_total_rad_;
+  zero_offset_counts_ = raw_total_counts_;
   wheel_angle_rad_.store(0.0f, std::memory_order_relaxed);
   vel_filter_.reset(0.0f, 0.0f);
   wheel_vel_rad_s_.store(0.0f, std::memory_order_relaxed);

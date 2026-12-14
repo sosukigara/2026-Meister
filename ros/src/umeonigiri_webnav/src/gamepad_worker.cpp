@@ -17,8 +17,13 @@ double ClampLimit(double value, double upper) {
 
 }  // namespace
 
-GamepadWorker::GamepadWorker(TeleopSink* teleop, GamepadWorkerOptions options)
-    : teleop_(teleop), options_(std::move(options)), device_(options_.device) {}
+GamepadWorker::GamepadWorker(TeleopSink* teleop, GamepadWorkerOptions options,
+                             NavSink* nav, CommandSink* command)
+    : teleop_(teleop),
+      nav_(nav),
+      command_(command),
+      options_(std::move(options)),
+      device_(options_.device) {}
 
 GamepadWorker::~GamepadWorker() { Stop(); }
 
@@ -125,6 +130,7 @@ void GamepadWorker::MarkDisconnected(const std::string& error, bool stop_drive) 
 void GamepadWorker::Loop() {
   LinuxJoystick joystick(options_.device);
   bool drive_sent = false;
+  bool prev_stop_held = false;
   auto last_reconnect = Clock::time_point{};
 
   while (running_.load()) {
@@ -156,6 +162,7 @@ void GamepadWorker::Loop() {
     if (!joystick.Poll()) {
       MarkDisconnected(joystick.error(), drive_sent);
       drive_sent = false;
+      prev_stop_held = false;
       std::this_thread::sleep_for(options_.poll_period);
       continue;
     }
@@ -163,6 +170,7 @@ void GamepadWorker::Loop() {
     GamepadCommand command;
     bool armed = false;
     bool was_armed = false;
+    bool stop_pressed = false;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       state_ = joystick.state();
@@ -174,26 +182,40 @@ void GamepadWorker::Loop() {
         cmd_vx_ = 0.0;
         cmd_wz_ = 0.0;
       }
+      // Always inspect the physical STOP button whenever connected, even if disarmed,
+      // so hardware E-Stop cancels Nav2, CommandWorker, and TeleopWorker immediately.
+      const GamepadCommand raw_cmd = MapGamepad(state_, options_.mapping);
+      stop_pressed = raw_cmd.stop;
+      stop_held_ = stop_pressed;
+      if (stop_pressed) {
+        enabled_ = false;
+        cmd_vx_ = 0.0;
+        cmd_wz_ = 0.0;
+      }
       armed = enabled_;
       if (armed) {
-        command = MapGamepad(state_, options_.mapping);
-        stop_held_ = command.stop;
+        command = raw_cmd;
         cmd_vx_ = command.vx;
         cmd_wz_ = command.wz;
       } else {
-        stop_held_ = false;
         cmd_vx_ = 0.0;
         cmd_wz_ = 0.0;
       }
     }
 
-    if (was_armed && !armed) {
+    if (stop_pressed && (!prev_stop_held || was_armed || drive_sent)) {
+      if (nav_ != nullptr) nav_->Cancel();
+      if (command_ != nullptr) command_->Cancel();
+      if (teleop_ != nullptr) teleop_->StopDrive();
+      drive_sent = false;
+    } else if (was_armed && !armed) {
       if (teleop_ != nullptr) teleop_->StopDrive();
       drive_sent = false;
     }
+    prev_stop_held = stop_pressed;
 
     const bool moving = std::abs(command.vx) > 1e-4 || std::abs(command.wz) > 1e-4;
-    if (armed && !command.stop && moving) {
+    if (armed && !stop_pressed && moving) {
       if (teleop_ != nullptr) teleop_->SetVelocity(command.vx, command.wz);
       drive_sent = true;
     } else if (drive_sent) {

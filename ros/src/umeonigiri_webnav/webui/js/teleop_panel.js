@@ -89,6 +89,15 @@ export function createTeleopPanel({
   let gamepadTogglePending = false;
   let gamepadSeq = 0;
   let gamepadHeartbeatAt = 0;
+  let lastEmittedActive = false;
+
+  function emitTeleopState() {
+    const active = lastDriveActive || gamepadArmed;
+    if (active !== lastEmittedActive) {
+      lastEmittedActive = active;
+      onState?.({ active });
+    }
+  }
   let gamepadLimitsKey = '';
 
   function updateSpeedLabels() {
@@ -123,7 +132,7 @@ export function createTeleopPanel({
     }
     if (active !== lastDriveActive) {
       lastDriveActive = active;
-      onState?.({ active });
+      emitTeleopState();
     }
   }
 
@@ -273,7 +282,7 @@ export function createTeleopPanel({
     const key = event.key.toLowerCase();
 
     if (key === ' ') {
-      const hasDrive = activePadKey !== null || pressedKeys.size > 0 || lastDriveActive;
+      const hasDrive = activePadKey !== null || pressedKeys.size > 0 || lastDriveActive || gamepadArmed;
       if (hasDrive || (isKeyboardDriveActive() && !isTextInput)) {
         event.preventDefault();
         stopDrive();
@@ -303,13 +312,13 @@ export function createTeleopPanel({
   });
 
   window.addEventListener('blur', () => {
-    if (activePadKey || pressedKeys.size > 0) {
+    if (activePadKey || pressedKeys.size > 0 || gamepadArmed) {
       stopDrive();
     }
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && (activePadKey || pressedKeys.size > 0)) {
+    if (document.hidden && (activePadKey || pressedKeys.size > 0 || gamepadArmed)) {
       stopDrive();
     }
   });
@@ -518,6 +527,7 @@ export function createTeleopPanel({
     gamepadSeq += 1;
     const wasArmed = gamepadArmed;
     gamepadArmed = false;
+    emitTeleopState();
     if (gamepadToggleEl) gamepadToggleEl.checked = false;
     if (!wasArmed || !sendRequest) return;
     try {
@@ -547,6 +557,7 @@ export function createTeleopPanel({
     }
     if (gamepadArmed && (!available || !gamepadConnected || !status?.enabled)) {
       gamepadArmed = false;
+      emitTeleopState();
       onNotice?.('コントローラ入力を自動停止しました（接続または通信が途切れました）', 'warn');
     }
     if (gamepadToggleEl) {
@@ -596,6 +607,7 @@ export function createTeleopPanel({
     try {
       await postJson('/api/teleop/gamepad/enable', { enabled: want }, 2000);
       gamepadArmed = want;
+      emitTeleopState();
       gamepadHeartbeatAt = Date.now();
       gamepadLimitsKey = '';
       onNotice?.(want ? 'コントローラ入力を有効化しました' : 'コントローラ入力を無効化しました',
@@ -603,6 +615,7 @@ export function createTeleopPanel({
     } catch (error) {
       gamepadToggleEl.checked = !want;
       gamepadArmed = false;
+      emitTeleopState();
       onNotice?.(`コントローラ切替エラー: ${error.message}`, 'error');
     } finally {
       gamepadTogglePending = false;

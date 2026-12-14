@@ -18,11 +18,9 @@ void Feedback::tick(uint8_t errorFlags) {
   }
   lastSendMs_ = now;
 
-  // TODO: replace placeholder encoder values with real encoder readings.
-  int16_t encoders[proto::kNumDriveMotors];
-  for (size_t i = 0; i < proto::kNumDriveMotors; ++i) {
-    encoders[i] = static_cast<int16_t>(((now / 100) * 3 + i * 137) % 2000 - 1000);
-  }
+  // Drive odometry is owned by the FOC motor boards; report zeroed encoders rather than
+  // synthetic sawtooth values until real encoder feedback is wired to main_board.
+  int16_t encoders[proto::kNumDriveMotors] = {0};
 
   uint8_t buf[proto::kMaxFrameSize];
   const size_t n = proto::EncodeState(buf, sizeof(buf), encoders, 0, errorFlags);

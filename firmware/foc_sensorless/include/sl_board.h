@@ -76,8 +76,8 @@ class SlBoard {
   bool has_prev_ = false;
   uint16_t prev_raw_ = 0;
   int32_t full_turns_ = 0;
-  float raw_total_rad_ = 0.0f;
-  float zero_offset_rad_ = 0.0f;
+  int64_t raw_total_counts_ = 0;
+  int64_t zero_offset_counts_ = 0;
   sl_ctrl::AlphaBetaFilter vel_filter_;
   uint32_t prev_ms_ = 0;
   uint8_t fail_streak_ = 0;

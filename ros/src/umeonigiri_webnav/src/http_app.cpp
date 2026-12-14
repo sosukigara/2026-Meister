@@ -284,7 +284,7 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
   RegisterParamRoutes(server, param_source);
   RegisterArmRoutes(server, arm_sink);
   RegisterRosbagRoutes(server, rosbag_sink);
-  RegisterCommandRoutes(server, command_sink);
+  RegisterCommandRoutes(server, command_sink, teleop_sink, gamepad_sink);
   RegisterTeleopRoutes(server, teleop_sink);
   RegisterGamepadRoutes(server, gamepad_sink);
 
@@ -294,8 +294,8 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
   });
 
   server.Post("/api/nav",
-              [&nav_sink, command_sink, teleop_sink](const httplib::Request& req,
-                                                     httplib::Response& res) {
+              [&nav_sink, command_sink, teleop_sink, gamepad_sink](const httplib::Request& req,
+                                                                   httplib::Response& res) {
                 std::vector<Waypoint> waypoints;
                 const std::string error = ParseWaypoints(req.body, waypoints);
                 if (!error.empty()) {
@@ -304,6 +304,9 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                 }
                 if (command_sink != nullptr) {
                   command_sink->Cancel();
+                }
+                if (gamepad_sink != nullptr) {
+                  gamepad_sink->SetEnabled(false);
                 }
                 if (teleop_sink != nullptr) {
                   teleop_sink->StopDrive();
@@ -314,11 +317,14 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
               });
 
   server.Post("/api/cancel",
-              [&nav_sink, command_sink, teleop_sink](const httplib::Request&,
-                                                     httplib::Response& res) {
+              [&nav_sink, command_sink, teleop_sink, gamepad_sink](const httplib::Request&,
+                                                                   httplib::Response& res) {
                 nav_sink.Cancel();
                 if (command_sink != nullptr) {
                   command_sink->Cancel();
+                }
+                if (gamepad_sink != nullptr) {
+                  gamepad_sink->SetEnabled(false);
                 }
                 if (teleop_sink != nullptr) {
                   teleop_sink->StopDrive();
@@ -327,8 +333,8 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
               });
 
   server.Post("/api/coverage",
-              [&map_source, &nav_sink, command_sink, teleop_sink](const httplib::Request& req,
-                                                                  httplib::Response& res) {
+              [&map_source, &nav_sink, command_sink, teleop_sink, gamepad_sink](
+                  const httplib::Request& req, httplib::Response& res) {
                 double spacing_m = 0.48;
                 double clearance_m = 0.30;
                 bool submit = false;
@@ -369,6 +375,9 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                 if (submit) {
                   if (command_sink != nullptr) {
                     command_sink->Cancel();
+                  }
+                  if (gamepad_sink != nullptr) {
+                    gamepad_sink->SetEnabled(false);
                   }
                   if (teleop_sink != nullptr) {
                     teleop_sink->StopDrive();
