@@ -324,7 +324,7 @@ private:
       const double elapsed_wall =
         std::chrono::duration<double>(now_wall - last_pub_wall_[idx]).count();
       const bool changed = std::abs(value - last_pub_cmd_[idx]) > 1e-6;
-      if ((changed && elapsed_wall >= min_period) || elapsed_wall >= cmd_keepalive_sec_) {
+      if ((changed && elapsed_wall >= min_period * 0.85) || elapsed_wall >= cmd_keepalive_sec_) {
         should_pub = true;
       }
     }
@@ -377,9 +377,14 @@ private:
           }
         }
       }
+      if (changed) {
+        // Emit 3 extra post-settle frames at 25 Hz so JointStateInterpolator::is_stationary()
+        // observes stillness immediately instead of waiting for the 2 Hz keepalive interval.
+        js_post_settle_frames_ = 3;
+      }
       const double elapsed =
         js_pub_init_ ? std::chrono::duration<double>(now_wall - last_js_pub_wall_).count() : 1.0;
-      if (changed || elapsed >= cmd_keepalive_sec_) {
+      if (changed || js_post_settle_frames_ > 0 || elapsed >= cmd_keepalive_sec_) {
         sensor_msgs::msg::JointState js;
         js.header.stamp = this->get_clock()->now();
         js.name.assign(kAllJoints.begin(), kAllJoints.end());
@@ -389,6 +394,9 @@ private:
         last_pub_js_pos_ = positions;
         last_js_pub_wall_ = now_wall;
         js_pub_init_ = true;
+        if (!changed && js_post_settle_frames_ > 0) {
+          --js_post_settle_frames_;
+        }
       }
     }
   }
@@ -855,6 +863,7 @@ private:
   std::array<double, kAllJoints.size()> last_pub_js_pos_{};
   std::chrono::steady_clock::time_point last_js_pub_wall_{};
   bool js_pub_init_ = false;
+  int js_post_settle_frames_ = 0;
   std::vector<std::string> graspable_models_;
   double gripper_close_threshold_ = 0.015;
   double settle_timeout_sec_ = 1.5;

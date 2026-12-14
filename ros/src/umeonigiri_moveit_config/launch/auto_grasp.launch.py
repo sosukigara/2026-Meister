@@ -67,12 +67,36 @@ def _resolve_rknn_model(vision_share: str) -> str:
     return ''
 
 
+def _detector_geometry_params(grasp_params: dict, bridge_params: dict) -> dict:
+    """Build sim_target_detector camera/arm geometry overrides matching the active profile YAML."""
+    geom = {}
+    for key in (
+        'horizontal_fov_rad',
+        'camera_wrist_xyz',
+        'camera_wrist_rpy',
+        'arm_z0_m',
+        'arm_l1_m',
+        'arm_l2_m',
+        'arm_l3_m',
+        'self_mask_bottom_ratio',
+    ):
+        if key in grasp_params:
+            geom[key] = grasp_params[key]
+    if 'arm_mount_xyz' in bridge_params:
+        geom['arm_mount_xyz'] = bridge_params['arm_mount_xyz']
+    if 'grasp_plane_z' in grasp_params:
+        geom['floor_z_in_arm_base'] = float(grasp_params['grasp_plane_z']) - 0.042
+    return geom
+
+
 def _build_vision_actions(
     mode: str,
     detector: str,
     backend: str,
     camera_device: str,
     use_sim_time: bool,
+    grasp_params: dict,
+    bridge_params: dict,
 ):
     """Create color-agnostic vision nodes: YOLO + sub-pixel landmark refinement (no HSV color)."""
     if mode == 'real':
@@ -85,10 +109,15 @@ def _build_vision_actions(
                 launch_arguments={
                     'backend': backend,
                     'device': camera_device,
+                    'camera_width': str(grasp_params.get('image_width', 640)),
+                    'camera_height': str(grasp_params.get('image_height', 360)),
+                    'camera_fps': str(float(grasp_params.get('camera_rate_hz', 30))),
                     'use_pc_camera': 'true',
                 }.items(),
             )
         ]
+
+    det_geom = _detector_geometry_params(grasp_params, bridge_params)
 
     if detector == 'vision':
         return [
@@ -99,6 +128,7 @@ def _build_vision_actions(
                 output='screen',
                 parameters=[
                     {
+                        **det_geom,
                         'detector_mode': 'vision',
                         'image_topic': '/arm_camera/image_raw',
                         'use_sim_time': use_sim_time,
@@ -214,6 +244,7 @@ def _build_vision_actions(
             output='screen',
             parameters=[
                 {
+                    **det_geom,
                     'detector_mode': refiner_mode,
                     'image_topic': '/arm_camera/image_raw',
                     'yolo_topic': '/yolo/detections',
@@ -429,7 +460,15 @@ def launch_setup(context, *args, **kwargs):
     vision_backend = LaunchConfiguration('vision_backend').perform(context).lower()
     camera_device = LaunchConfiguration('camera_device').perform(context)
     actions.extend(
-        _build_vision_actions(mode, detector, vision_backend, camera_device, use_sim_time)
+        _build_vision_actions(
+            mode,
+            detector,
+            vision_backend,
+            camera_device,
+            use_sim_time,
+            grasp_params,
+            bridge_params,
+        )
     )
 
     if not with_gazebo:

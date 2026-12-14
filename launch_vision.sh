@@ -51,7 +51,7 @@ source ros/install/setup.bash
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 
-VISION_PROCS=(detection_node pc_camera rqt_image_view)
+VISION_PROCS=(detection_node yolo_grasp_node pc_camera rqt_image_view)
 
 kill_vision() {
   local skip_pids=" $$ "
@@ -125,6 +125,7 @@ if [ -n "$MODEL" ]; then
     export MEISTER_VISION_MODEL="$MODEL"
 fi
 "${TASKSET_CMD[@]}" ros2 launch umeonigiri_vision pc_vision.launch.py \
+    backend:=onnx \
     use_pc_camera:=true \
     device:="$DEVICE" \
     camera_fps:="$CAM_FPS" \
@@ -147,8 +148,7 @@ fi
 for _ in $(seq 1 15); do
   if ! _pid_alive "$LAUNCH_PID"; then
     echo "ERROR: ros2 launch exited unexpectedly" >&2
-    wait "$LAUNCH_PID"
- || exit $?
+    wait "$LAUNCH_PID" || exit $?
     exit 1
   fi
   if timeout 3 ros2 topic info /detection_image 2>/dev/null \

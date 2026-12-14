@@ -179,8 +179,13 @@ bool readYaw(int16_t* yawTenths, uint8_t* calib) {
     gPhase = InitPhase::kFailed;
     return false;
   }
-  // BNO055 heading LSB = 1/16 deg; convert to 0.1 deg (10/16 = 5/8) with rounding.
-  *yawTenths = static_cast<int16_t>((static_cast<uint32_t>(heading) * 5u + 4u) / 8u);
+  // BNO055 Euler heading increases clockwise (0..360 deg); ROS/REP-103 yaw is CCW (+left).
+  // Convert LSB (1/16 deg) to 0.1 deg (10/16 = 5/8) with rounding, then negate modulo 3600.
+  const uint16_t cwTenths =
+      static_cast<uint16_t>((static_cast<uint32_t>(heading) * 5u + 4u) / 8u);
+  *yawTenths = (cwTenths == 0u || cwTenths >= 3600u)
+                   ? 0
+                   : static_cast<int16_t>(3600u - cwTenths);
   *calib = calibByte;
   return true;
 }

@@ -35,7 +35,9 @@ FocParsedLine ParseFocLineView(std::string_view line) {
   }
   if (line == "#FAULT" || line.rfind("#FAULT ", 0) == 0 ||
       line == "#GUARD" || line.rfind("#GUARD ", 0) == 0 ||
-      line == "#OC_TOTAL" || line.rfind("#OC_TOTAL ", 0) == 0) {
+      line == "#OC_TOTAL" || line.rfind("#OC_TOTAL ", 0) == 0 ||
+      line == "#CAL_FAIL" || line.rfind("#CAL_FAIL ", 0) == 0 ||
+      line == "#ALIGN_FAIL" || line.rfind("#ALIGN_FAIL ", 0) == 0) {
     out.is_fault = true;
     out.fault_text.assign(line.data(), line.size());
     return out;

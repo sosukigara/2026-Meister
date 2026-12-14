@@ -170,5 +170,22 @@ TEST(AckermannImuOdometryTest, NonFiniteConfigFieldsDoNotPoisonState) {
   EXPECT_TRUE(std::isfinite(st.wz));
 }
 
+TEST(AckermannImuOdometryTest, ClampsLinearVelocityToMaxLinearVel) {
+  OdometryConfig cfg{};
+  cfg.max_linear_vel_mps = 0.396;
+  AckermannImuOdometry odom(cfg);
+
+  odom.Step(0.0);
+  odom.UpdateTwistCommand(2.5, 0.0, 0.0);
+  const auto& st_fwd = odom.Step(0.5);
+  EXPECT_NEAR(st_fwd.vx, 0.396, 1e-6);
+  EXPECT_NEAR(st_fwd.x, 0.198, 1e-5);
+
+  odom.UpdateTwistCommand(-2.5, 0.0, 0.5);
+  const auto& st_rev = odom.Step(1.0);
+  EXPECT_NEAR(st_rev.vx, -0.396, 1e-6);
+  EXPECT_NEAR(st_rev.x, 0.0, 1e-5);
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge

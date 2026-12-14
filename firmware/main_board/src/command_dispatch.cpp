@@ -19,8 +19,12 @@ bool CommandDispatch::begin() {
   const bool armOk = arm_.begin();
   servoInitOk_ = chassisOk && armOk;
   decoder_.reset();
-  hasValidCommand_ = false;
-  timedOut_ = false;
+  hasChassisCommand_ = false;
+  chassisTimedOut_ = false;
+  lastChassisCmdMs_ = 0;
+  hasArmCommand_ = false;
+  armTimedOut_ = false;
+  lastArmCmdMs_ = 0;
   protocolErrorActive_ = false;
   lastProtocolErrorMs_ = 0;
   hasLoggedRxError_ = false;
@@ -56,6 +60,9 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
         angles[i] = FrameGetInt16(frame, i * 2);
       }
       chassis_.setSteering(angles);
+      hasChassisCommand_ = true;
+      chassisTimedOut_ = false;
+      lastChassisCmdMs_ = nowMs;
       break;
     }
 
@@ -65,11 +72,17 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
         angles[i] = FrameGetInt16(frame, i * 2);
       }
       arm_.setAngles(angles);
+      hasArmCommand_ = true;
+      armTimedOut_ = false;
+      lastArmCmdMs_ = nowMs;
       break;
     }
 
     case kCmdGripper:
       arm_.setGripperCommand(static_cast<GripperCommand>(FrameGetU8(frame, 0)));
+      hasArmCommand_ = true;
+      armTimedOut_ = false;
+      lastArmCmdMs_ = nowMs;
       break;
 
     case kCmdRockerAngle: {
@@ -82,17 +95,16 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
     }
 
     case kCmdMotorVelocity:
-      // Drive velocity is handled by the FOC boards; accept and drop here for protocol compatibility.
+      // Drive velocity is handled by the FOC boards; accept for protocol compatibility & chassis keepalive.
+      hasChassisCommand_ = true;
+      chassisTimedOut_ = false;
+      lastChassisCmdMs_ = nowMs;
       break;
 
     default:
-      // Ignore non-command frames (e.g. echoed kFb*) without refreshing the failsafe watchdog.
+      // Ignore non-command frames (e.g. echoed kFb*) without refreshing failsafe watchdogs.
       return;
   }
-
-  hasValidCommand_ = true;
-  timedOut_ = false;
-  lastCommandMs_ = nowMs;
 }
 
 void CommandDispatch::tick(uint32_t nowMs) {
@@ -100,14 +112,18 @@ void CommandDispatch::tick(uint32_t nowMs) {
       nowMs - lastProtocolErrorMs_ >= kProtocolErrorHoldMs) {
     protocolErrorActive_ = false;
   }
-  if (!hasValidCommand_ || timedOut_) {
-    return;
-  }
-  if (nowMs - lastCommandMs_ >= config::kCommandTimeoutMs) {
-    timedOut_ = true;
+  if (hasChassisCommand_ && !chassisTimedOut_ &&
+      nowMs - lastChassisCmdMs_ >= config::kCommandTimeoutMs) {
+    chassisTimedOut_ = true;
     chassis_.neutral();
+    MSTE_LOG("[failsafe] chassis command timeout (%lu ms); steering neutral\n",
+             static_cast<unsigned long>(config::kCommandTimeoutMs));
+  }
+  if (hasArmCommand_ && !armTimedOut_ &&
+      nowMs - lastArmCmdMs_ >= config::kCommandTimeoutMs) {
+    armTimedOut_ = true;
     arm_.setGripperCommand(proto::kGripperStop);
-    MSTE_LOG("[failsafe] command timeout (%lu ms); steering neutral\n",
+    MSTE_LOG("[failsafe] arm command timeout (%lu ms); gripper stop\n",
              static_cast<unsigned long>(config::kCommandTimeoutMs));
   }
 }

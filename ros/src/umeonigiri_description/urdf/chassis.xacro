@@ -199,6 +199,14 @@
     <origin xyz="0 0 0" rpy="0 0 0"/>
   </joint>
 
+  <!-- Onboard IMU frame referenced by umeonigiri_imu_bridge / umeonigiri_serial_bridge (/imu/data) -->
+  <link name="imu_link"/>
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
   <!-- Left & Right articulated rocker-bogie + 4WS + 6WD assemblies -->
   <xacro:rocker_bogie_side side="left"  side_short="l" y_sign="1"/>
   <xacro:rocker_bogie_side side="right" side_short="r" y_sign="-1"/>

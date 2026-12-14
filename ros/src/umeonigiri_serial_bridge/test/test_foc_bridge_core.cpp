@@ -554,5 +554,15 @@ TEST(FocBridgeCoreTest, PollRxBoundsBufferOnMalformedStreamAndHandlesFaultWriteT
   EXPECT_NE(fault_msg.find("OVERCURRENT"), std::string::npos);
 }
 
+TEST(FocBridgeCoreTest, TreatsCalibrationAndAlignFailureAsFault) {
+  const auto cal_fail = ParseFocLine("#CAL_FAIL");
+  EXPECT_TRUE(cal_fail.is_fault);
+  EXPECT_FALSE(cal_fail.has_telemetry);
+
+  const auto align_fail = ParseFocLine("#ALIGN_FAIL CH0");
+  EXPECT_TRUE(align_fail.is_fault);
+  EXPECT_FALSE(align_fail.has_telemetry);
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge

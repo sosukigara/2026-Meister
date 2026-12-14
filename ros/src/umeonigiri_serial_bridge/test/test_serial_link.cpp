@@ -3,7 +3,9 @@
 #include <array>
 #include <cstring>
 #include <fcntl.h>
+#include <atomic>
 #include <string>
+#include <thread>
 #include <unistd.h>
 
 #include "umeonigiri_serial_bridge/serial_io.hpp"
@@ -137,4 +139,40 @@ TEST(SerialLink, WriteAndFlushDeliversAllBytesWithoutDiscarding) {
   }
   EXPECT_EQ(got, tx.size());
   EXPECT_EQ(std::memcmp(rx.data(), tx.data(), tx.size()), 0);
+}
+
+TEST(SerialLink, ConcurrentReadAndWriteAreThreadSafe) {
+  PtyPair pty;
+  ASSERT_TRUE(pty.Open());
+  auto io = msb::OpenSerialPort(pty.slave(), msb::kDefaultBaud, /*control_modem_lines=*/false);
+  ASSERT_TRUE(io != nullptr);
+
+  std::atomic<bool> stop{false};
+  std::atomic<std::size_t> rx_total{0};
+  std::thread rx_thread([&] {
+    std::array<uint8_t, 64> buf{};
+    while (!stop.load()) {
+      rx_total.fetch_add(io->Read(buf.data(), buf.size(), 10));
+    }
+  });
+
+  // Simultaneously write from host -> PTY slave while sending master -> slave bytes.
+  const std::array<uint8_t, 16> tx{{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}};
+  std::size_t master_rx = 0;
+  for (int i = 0; i < 20; ++i) {
+    io->Write(tx.data(), tx.size());
+    ASSERT_EQ(::write(pty.master(), tx.data(), tx.size()), static_cast<ssize_t>(tx.size()));
+    std::array<uint8_t, 64> drain{};
+    ssize_t n = ::read(pty.master(), drain.data(), drain.size());
+    if (n > 0) {
+      master_rx += static_cast<std::size_t>(n);
+    }
+  }
+  io->Flush();
+  WaitForUart();
+  stop.store(true);
+  rx_thread.join();
+
+  EXPECT_EQ(rx_total.load(), tx.size() * 20u);
+  EXPECT_GE(master_rx, tx.size());
 }

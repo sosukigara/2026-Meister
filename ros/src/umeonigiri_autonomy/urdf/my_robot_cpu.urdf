@@ -83,6 +83,13 @@
     <child link="trash_bin_link"/>
     <origin rpy="0 0 0" xyz="0 0 0"/>
   </joint>
+  <!-- Onboard IMU frame referenced by umeonigiri_imu_bridge / umeonigiri_serial_bridge (/imu/data) -->
+  <link name="imu_link"/>
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin rpy="0 0 0" xyz="0 0 0"/>
+  </joint>
   <!-- Rocker arm pivoting on main rocker shaft (P0048) -->
   <link name="rocker_left_link">
     <visual name="rocker_left_mesh">

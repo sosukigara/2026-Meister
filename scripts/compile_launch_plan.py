@@ -234,9 +234,22 @@ def _try_inline_yaml_params(
     fqn = f"{ns_clean}/{name}" if name else ns_clean
     fqn_no_lead = fqn.lstrip("/")
 
+    def _has_nested_ros_params(obj: object) -> bool:
+        if not isinstance(obj, dict):
+            return False
+        if "ros__parameters" in obj:
+            return True
+        return any(_has_nested_ros_params(v) for v in obj.values())
+
     matched: list[tuple[int, int, dict[object, object]]] = []
     for idx, (sec_key, sec_val) in enumerate(doc.items()):
-        if not isinstance(sec_val, dict) or "ros__parameters" not in sec_val:
+        if not isinstance(sec_val, dict):
+            continue
+        if "ros__parameters" not in sec_val:
+            # Double-nested namespaces (e.g. local_costmap: { local_costmap: { ros__parameters: ... } })
+            # configure child nodes spawned inside a component; keep the YAML file intact.
+            if _has_nested_ros_params(sec_val):
+                return False
             continue
         rp = sec_val["ros__parameters"]
         if rp is None:
@@ -309,14 +322,33 @@ def _extract_composable_node(context: LaunchContext, desc: ComposableNode) -> Co
     param_files: list[str] = []
     params: OrderedDict[str, ParamValue] = OrderedDict()
     if desc.parameters:
-        for entry in evaluate_parameters(context, desc.parameters):
+        evaluated = list(evaluate_parameters(context, desc.parameters))
+        inlined: OrderedDict[str, ParamValue] = OrderedDict()
+        all_inlined = True
+        for entry in evaluated:
             if isinstance(entry, dict):
                 for k, v in _flatten_params(entry):
-                    params[k] = list(v) if isinstance(v, tuple) else v  # type: ignore[assignment]
+                    if not _is_supported_param_value(v):
+                        all_inlined = False
+                        break
+                    inlined[k] = list(v) if isinstance(v, tuple) else v  # type: ignore[assignment]
+                if not all_inlined:
+                    break
             elif str(entry):
-                pfile = str(entry)
-                if not _try_inline_yaml_params(pfile, ns, name, params):
-                    param_files.append(pfile)
+                if not _try_inline_yaml_params(str(entry), ns, name, inlined):
+                    all_inlined = False
+                    break
+        if all_inlined:
+            params = inlined
+        else:
+            # Preserve exact ROS 2 overlay order: keep all YAML files in param_files so an earlier
+            # file inlined into append_parameter_override() cannot shadow a later --params-file.
+            for entry in evaluated:
+                if isinstance(entry, dict):
+                    for k, v in _flatten_params(entry):
+                        params[k] = list(v) if isinstance(v, tuple) else v  # type: ignore[assignment]
+                elif str(entry):
+                    param_files.append(str(entry))
 
     remappings = [
         (_eval_sub(context, src), _eval_sub(context, dst))
@@ -543,6 +575,7 @@ def _write_procs_script(
     processes: Sequence[ProcessSpec],
     container_delay: float,
     container_prefix: Sequence[str],
+    container_ros_args: Sequence[str] = (),
 ) -> None:
     if not math.isfinite(container_delay) or container_delay < 0.0:
         raise RuntimeError(f"invalid container delay: {container_delay!r}")
@@ -554,6 +587,9 @@ def _write_procs_script(
     lines.append(f"CONTAINER_DELAY={shlex.quote(str(container_delay))}")
     lines.append(
         "CONTAINER_PREFIX=(" + " ".join(shlex.quote(x) for x in container_prefix) + ")"
+    )
+    lines.append(
+        "CONTAINER_ROS_ARGS=(" + " ".join(shlex.quote(x) for x in container_ros_args) + ")"
     )
     lines.append("EXTRA_PIDS=()")
     for spec in processes:
@@ -602,6 +638,8 @@ def main() -> None:
     env_vars: OrderedDict[str, str] = OrderedDict()
     container_delay = 0.0
     container_prefix: list[str] = []
+    container_param_files: list[str] = []
+    container_inline_params: OrderedDict[str, ParamValue] = OrderedDict()
 
     def walk(entity: LaunchDescriptionEntity | None, delay_s: float = 0.0) -> None:
         nonlocal container_delay, container_prefix
@@ -628,6 +666,22 @@ def main() -> None:
                 pfx = _extract_prefix(context, entity)
                 if pfx:
                     container_prefix = pfx
+                raw_cparams = getattr(
+                    entity,
+                    "parameters",
+                    getattr(entity, "_Node__parameters", None),
+                )
+                if raw_cparams:
+                    for entry in evaluate_parameters(context, raw_cparams):
+                        if isinstance(entry, dict):
+                            for k, v in _flatten_params(entry):
+                                container_inline_params[k] = (
+                                    list(v) if isinstance(v, tuple) else v  # type: ignore[assignment]
+                                )
+                        elif str(entry):
+                            pf = str(entry)
+                            if pf not in container_param_files:
+                                container_param_files.append(pf)
             cls_name = type(entity).__name__
             descs = getattr(
                 entity,
@@ -666,8 +720,32 @@ def main() -> None:
     if not composable_nodes:
         raise RuntimeError("no composable nodes discovered in launch tree")
 
+    container_ros_args: list[str] = []
+    if container_param_files or container_inline_params:
+        container_ros_args.append("--ros-args")
+        for pf in container_param_files:
+            container_ros_args.extend(["--params-file", pf])
+        for k, v in container_inline_params.items():
+            if isinstance(v, bool):
+                v_str = "true" if v else "false"
+            elif isinstance(v, (list, tuple)):
+                v_str = "[" + ",".join(
+                    ("true" if x else "false") if isinstance(x, bool) else str(x)
+                    for x in v
+                ) + "]"
+            else:
+                v_str = str(v)
+            container_ros_args.extend(["-p", f"{k}:={v_str}"])
+
     _write_manifest(manifest_out, composable_nodes)
-    _write_procs_script(procs_out, env_vars, processes, container_delay, container_prefix)
+    _write_procs_script(
+        procs_out,
+        env_vars,
+        processes,
+        container_delay,
+        container_prefix,
+        container_ros_args,
+    )
 
 
 if __name__ == "__main__":

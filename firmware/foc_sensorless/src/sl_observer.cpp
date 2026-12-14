@@ -97,10 +97,20 @@ void ActiveFluxOrtegaCore::step(float u_alpha_v, float u_beta_v, float i_alpha_a
   const float r_eff = p_.r_ph_ohms + p_.r_extra_ohms;
   const float i_th = p_.i_deadtime_thresh_a > 1e-3f ? p_.i_deadtime_thresh_a : 0.15f;
 
-  // Observer-side dead-time voltage compensation (MDPI 2021): keeps PWM loop untouched while
-  // removing EG2133's ~0.2 V distortion from the low-R voltage model.
-  float u_a_eff = u_alpha_v - p_.v_deadtime_v * std::tanh(i_alpha_a / i_th);
-  float u_b_eff = u_beta_v - p_.v_deadtime_v * std::tanh(i_beta_a / i_th);
+  // Observer-side dead-time voltage compensation in 3-phase abc coordinates projected via Clarke
+  // transform: avoids 6th-harmonic distortion from applying tanh directly to alpha/beta axes.
+  constexpr float kSqrt3Over2 = 0.8660254037844386f;
+  constexpr float kInvSqrt3 = 0.5773502691896257f;
+  const float i_a = i_alpha_a;
+  const float i_b = -0.5f * i_alpha_a + kSqrt3Over2 * i_beta_a;
+  const float i_c = -0.5f * i_alpha_a - kSqrt3Over2 * i_beta_a;
+  const float s_a = std::tanh(i_a / i_th);
+  const float s_b = std::tanh(i_b / i_th);
+  const float s_c = std::tanh(i_c / i_th);
+  const float v_dt_alpha = (2.0f / 3.0f) * p_.v_deadtime_v * (s_a - 0.5f * (s_b + s_c));
+  const float v_dt_beta = kInvSqrt3 * p_.v_deadtime_v * (s_b - s_c);
+  float u_a_eff = u_alpha_v - v_dt_alpha;
+  float u_b_eff = u_beta_v - v_dt_beta;
 
   // Subtract bounded d-axis disturbance residual estimated by the lightweight LESO.
   const float cos_t = std::cos(theta_hat_);
@@ -163,8 +173,7 @@ void ActiveFluxOrtegaCore::step(float u_alpha_v, float u_beta_v, float i_alpha_a
     const float u_d_cmd = u_alpha_v * cos_t + u_beta_v * sin_t;
     const float i_d = i_alpha_a * cos_t + i_beta_a * sin_t;
     const float i_q = -i_alpha_a * sin_t + i_beta_a * cos_t;
-    const float u_d_dt =
-        p_.v_deadtime_v * (std::tanh(i_alpha_a / i_th) * cos_t + std::tanh(i_beta_a / i_th) * sin_t);
+    const float u_d_dt = v_dt_alpha * cos_t + v_dt_beta * sin_t;
     const float d_residual = (u_d_cmd - u_d_dt) - r_eff * i_d + omega_hat_ * p_.lq_h * i_q;
     const float alpha_leso = clampValue(p_.leso_gain_rad_s * dt, 0.0f, 0.5f);
     dist_d_v_ = clampValue(dist_d_v_ + alpha_leso * (d_residual - dist_d_v_), -p_.leso_limit_v,

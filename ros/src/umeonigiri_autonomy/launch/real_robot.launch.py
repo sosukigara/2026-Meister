@@ -293,6 +293,10 @@ def generate_launch_description():
             'wheelbase': LaunchConfiguration('wheelbase'),
             'max_linear_vel': LaunchConfiguration('max_linear_vel'),
             'use_encoder_feedback': LaunchConfiguration('use_encoder_feedback'),
+            'imu_topic': PythonExpression([
+                "'/esp32/imu/data' if '", LaunchConfiguration('enable_m5_imu'),
+                "'.lower() == 'true' else '/imu/data'"
+            ]),
             'imu_use_differential_yaw': True,
             'publish_odom': True,
             'publish_odom_tf': True,
@@ -330,6 +334,9 @@ def generate_launch_description():
                 name='velocity_smoother', parameters=[nav2_params_file],
                 remappings=smoother_remaps, extra_arguments=intra),
             ComposableNode(
+                package='nav2_map_server', plugin='nav2_map_server::MapSaver',
+                name='map_saver', parameters=[nav2_params_file], extra_arguments=intra),
+            ComposableNode(
                 package='nav2_lifecycle_manager', plugin='nav2_lifecycle_manager::LifecycleManager',
                 name='lifecycle_manager', parameters=[nav2_params_file], extra_arguments=intra),
         ],
@@ -361,6 +368,9 @@ def generate_launch_description():
                 package='nav2_velocity_smoother', plugin='nav2_velocity_smoother::VelocitySmoother',
                 name='velocity_smoother', parameters=[nav2_params_file],
                 remappings=smoother_remaps, extra_arguments=intra),
+            ComposableNode(
+                package='nav2_map_server', plugin='nav2_map_server::MapSaver',
+                name='map_saver', parameters=[nav2_params_file], extra_arguments=intra),
             ComposableNode(
                 package='nav2_lifecycle_manager', plugin='nav2_lifecycle_manager::LifecycleManager',
                 name='lifecycle_manager', parameters=[nav2_params_file], extra_arguments=intra),

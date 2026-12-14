@@ -24,6 +24,7 @@ class YawTracker {
   float yaw_rate_deg() const { return yaw_rate_; }
   float roll_rad() const { return last_roll_; }
   float pitch_rad() const { return last_pitch_; }
+  float bias(int axis) const { return (axis >= 0 && axis < 3) ? bias_[axis] : 0.0f; }
 
  private:
   float bias_[3] = {0.0f, 0.0f, 0.0f};

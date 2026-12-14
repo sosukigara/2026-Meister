@@ -1,4 +1,5 @@
 import os
+import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, LogInfo, OpaqueFunction
@@ -66,6 +67,32 @@ def _arm_or_vision_nodes(context):
     stop_on_detect = (world_key == 'grasp_arena')
     pkg_moveit = get_package_share_directory('umeonigiri_moveit_config')
     profile_yaml = os.path.join(pkg_moveit, 'config', 'auto_grasp_mobile_sim.yaml')
+    with open(profile_yaml, 'r', encoding='utf-8') as f:
+        profile_cfg = yaml.safe_load(f) or {}
+    grasp_cfg = (profile_cfg.get('auto_grasp_node') or {}).get('ros__parameters') or {}
+    bridge_cfg = (profile_cfg.get('arm_gazebo_bridge') or {}).get('ros__parameters') or {}
+    det_params = {
+        'detector_mode': 'yolo_or_vision' if with_yolo else 'vision',
+        'image_topic': '/arm_camera/image_raw',
+        'self_mask_bottom_ratio': float(grasp_cfg.get('self_mask_bottom_ratio', 0.30)),
+        'use_sim_time': True,
+    }
+    for key in (
+        'horizontal_fov_rad',
+        'camera_wrist_xyz',
+        'camera_wrist_rpy',
+        'arm_z0_m',
+        'arm_l1_m',
+        'arm_l2_m',
+        'arm_l3_m',
+    ):
+        if key in grasp_cfg:
+            det_params[key] = grasp_cfg[key]
+    if 'arm_mount_xyz' in bridge_cfg:
+        det_params['arm_mount_xyz'] = bridge_cfg['arm_mount_xyz']
+    if 'grasp_plane_z' in grasp_cfg:
+        det_params['floor_z_in_arm_base'] = float(grasp_cfg['grasp_plane_z']) - 0.042
+
     nodes = [
         Node(
             package='umeonigiri_moveit_config',
@@ -79,14 +106,7 @@ def _arm_or_vision_nodes(context):
             executable='sim_target_detector',
             name='sim_target_detector',
             output='screen',
-            parameters=[
-                {
-                    'detector_mode': 'yolo_or_vision' if with_yolo else 'vision',
-                    'image_topic': '/arm_camera/image_raw',
-                    'self_mask_bottom_ratio': 0.30,
-                    'use_sim_time': True,
-                }
-            ],
+            parameters=[det_params],
         ),
         Node(
             package='umeonigiri_moveit_config',
