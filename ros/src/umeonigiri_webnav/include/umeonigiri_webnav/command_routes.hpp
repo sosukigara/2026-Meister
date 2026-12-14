@@ -8,7 +8,9 @@
 
 namespace umeonigiri_webnav {
 
-void RegisterCommandRoutes(httplib::Server& server, CommandSink* command_sink);
+void RegisterCommandRoutes(httplib::Server& server, CommandSink* command_sink,
+                           TeleopSink* teleop_sink = nullptr,
+                           GamepadSink* gamepad_sink = nullptr);
 
 }  // namespace umeonigiri_webnav
 

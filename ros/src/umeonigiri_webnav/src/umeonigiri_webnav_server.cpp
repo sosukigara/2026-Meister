@@ -83,7 +83,8 @@ int main(int argc, char** argv) {
       device != nullptr && device[0] != '\0') {
     gamepad_options.device = device;
   }
-  umeonigiri_webnav::GamepadWorker gamepad_worker(&teleop_worker, gamepad_options);
+  umeonigiri_webnav::GamepadWorker gamepad_worker(&teleop_worker, gamepad_options,
+                                                  &nav_worker, &command_worker);
   gamepad_worker.Start();
 
   umeonigiri_webnav::ModeWorker mode_worker("", shared_worker_node);

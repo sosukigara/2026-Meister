@@ -30,7 +30,8 @@ struct GamepadWorkerOptions {
 
 class GamepadWorker : public GamepadSink {
  public:
-  explicit GamepadWorker(TeleopSink* teleop, GamepadWorkerOptions options = {});
+  explicit GamepadWorker(TeleopSink* teleop, GamepadWorkerOptions options = {},
+                         NavSink* nav = nullptr, CommandSink* command = nullptr);
   ~GamepadWorker() override;
 
   GamepadWorker(const GamepadWorker&) = delete;
@@ -49,6 +50,8 @@ class GamepadWorker : public GamepadSink {
   void MarkDisconnected(const std::string& error, bool stop_drive);
 
   TeleopSink* teleop_ = nullptr;
+  NavSink* nav_ = nullptr;
+  CommandSink* command_ = nullptr;
   GamepadWorkerOptions options_;
 
   std::thread thread_;

@@ -241,6 +241,10 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint, std::uint64_t t
     }
   }
   if (!goal_ready) {
+    if (rclcpp::ok()) {
+      auto cancel_future = nav_client_->async_cancel_all_goals();
+      rclcpp::spin_until_future_complete(node_, cancel_future, std::chrono::milliseconds(500));
+    }
     return IsTourCanceled(tour_id) ? Outcome::kCanceled : Outcome::kFailed;
   }
   goal_handle_ = goal_future.get();
@@ -349,6 +353,10 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
     }
   }
   if (!goal_ready) {
+    if (rclcpp::ok()) {
+      auto cancel_future = through_client_->async_cancel_all_goals();
+      rclcpp::spin_until_future_complete(node_, cancel_future, std::chrono::milliseconds(500));
+    }
     return IsTourCanceled(tour_id) ? Outcome::kCanceled : Outcome::kFailed;
   }
   through_goal_handle_ = goal_future.get();
