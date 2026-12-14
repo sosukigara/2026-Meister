@@ -13,6 +13,7 @@
 //   Single-pass /proc cleaner (~1-2 ms) strictly isolated to ROS_DOMAIN_ID=<domain_id>.
 
 #include <dirent.h>
+#include <regex.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -753,8 +754,28 @@ int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view c
     return false;
   };
 
+  regex_t custom_re{};
+  bool custom_re_ok = false;
+  if (!custom_pat.empty()) {
+    const std::string pat_str(custom_pat);
+    if (::regcomp(&custom_re, pat_str.c_str(), REG_EXTENDED | REG_NOSUB) == 0) {
+      custom_re_ok = true;
+    }
+  }
+  struct RegexGuard {
+    regex_t *re;
+    bool active;
+    ~RegexGuard() {
+      if (active) ::regfree(re);
+    }
+  } custom_re_guard{&custom_re, custom_re_ok};
+
   auto is_target_cmd = [&](std::string_view cmd) {
     if (!custom_pat.empty()) {
+      if (custom_re_ok) {
+        const std::string cmd_str(cmd);
+        return ::regexec(&custom_re, cmd_str.c_str(), 0, nullptr, 0) == 0;
+      }
       return cmd.find(custom_pat) != std::string_view::npos;
     }
     return matches_any(cmd, kTargetPats, std::size(kTargetPats));
@@ -796,7 +817,8 @@ int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view c
           continue;
         }
       }
-      if (matches_any(cmd, kRosAlivePats, std::size(kRosAlivePats))) {
+      if (matches_any(cmd, kRosAlivePats, std::size(kRosAlivePats)) ||
+          matches_any(cmd, kTargetPats, std::size(kTargetPats))) {
         other_ros_alive = true;
       }
     }
@@ -1093,11 +1115,11 @@ int main(int argc, char **argv) {
     }
 
     const int64_t pkg_fw_mt = (pkg.name == "umeonigiri_serial_bridge") ? fw_mtime_ns : 0;
-    if (!ck.stamp.valid || ck.scan.compile_mtime_ns > ck.stamp.compile_mtime_ns ||
-        pkg_fw_mt > ck.stamp.fw_mtime_ns || ck.ninja_mtime_ns > ck.stamp.ninja_mtime_ns) {
+    if (!ck.stamp.valid || ck.scan.compile_mtime_ns != ck.stamp.compile_mtime_ns ||
+        pkg_fw_mt != ck.stamp.fw_mtime_ns || ck.ninja_mtime_ns != ck.stamp.ninja_mtime_ns) {
       ck.dirty = true;
     }
-    if (!ck.stamp.valid || ck.scan.interface_mtime_ns > ck.stamp.interface_mtime_ns) {
+    if (!ck.stamp.valid || ck.scan.interface_mtime_ns != ck.stamp.interface_mtime_ns) {
       ck.iface_dirty = true;
     }
   };
@@ -1144,11 +1166,15 @@ int main(int argc, char **argv) {
           ck.dirty = true;
           ck.iface_dirty = true;
         }
+        if (!checks[dep].is_target && !checks[dep].stamp.valid) {
+          checks[dep].stamp =
+              ReadBuildStamp(ws_dir + "/build/" + pkgs[dep].name + "/.meister_build_stamp_v2");
+        }
         const int64_t dep_imt = checks[dep].is_target ? checks[dep].scan.interface_mtime_ns
                                                       : checks[dep].stamp.interface_mtime_ns;
         dep_iface_max = std::max(dep_iface_max, dep_imt);
       }
-      if (ck.stamp.valid && dep_iface_max > ck.stamp.dep_iface_max_ns) {
+      if (ck.stamp.valid && dep_iface_max != ck.stamp.dep_iface_max_ns) {
         ck.dirty = true;
       }
       if (ck.dirty) any_dirty = true;

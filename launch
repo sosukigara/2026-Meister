@@ -85,6 +85,7 @@ _env_cache_fresh() {
     done
     return 0
 }
+_ORIG_PATH="${PATH:-}"
 if _env_cache_fresh; then
     # shellcheck disable=SC1090
     source "$ENV_CACHE"
@@ -118,6 +119,15 @@ else
     fi
     unset _env_out
 fi
+if [[ -n "$_ORIG_PATH" ]]; then
+    IFS=':' read -r -a _orig_path_parts <<< "$_ORIG_PATH"
+    for _p in "${_orig_path_parts[@]}"; do
+        [[ -n "$_p" && ":$PATH:" != *":$_p:"* ]] && PATH="$PATH:$_p"
+    done
+    export PATH
+    unset _orig_path_parts _p
+fi
+unset _ORIG_PATH
 if [[ "${AMENT_PREFIX_PATH:-}" != *"$WS/install"* ]]; then
     # shellcheck disable=SC1090,SC1091
     source "$ROS_SETUP"
@@ -320,11 +330,12 @@ if (( SIM )); then
         fi
         echo "=== GL: hardware ($ARCH ネイティブGPU。ソフトウェア描画は MEISTER_GL=software) ==="
     fi
+    ECO_LAUNCH_ARGS=()
     if [[ "${MEISTER_ECO:-0}" = "1" ]]; then
         MEISTER_GUI="${MEISTER_GUI:-0}"
         MEISTER_RVIZ="${MEISTER_RVIZ:-0}"
         MEISTER_SIM_PROFILE="${MEISTER_SIM_PROFILE:-lite}"
-        EXTRA_LAUNCH_ARGS+=("arm_camera_rate:=6")
+        ECO_LAUNCH_ARGS+=("arm_camera_rate:=6")
         echo "=== ECO モード有効: ヘッドレス Gazebo + RViz オフ + arm_camera 6Hz (Web UI: http://localhost:8088) ==="
     fi
     SIM_PROFILE="${MEISTER_SIM_PROFILE:-lite}"
@@ -337,6 +348,7 @@ if (( SIM )); then
         "gui:=$GUI_BOOL"
         "sensor_profile:=$SIM_PROFILE"
         "with_arm:=$WITH_ARM"
+        "${ECO_LAUNCH_ARGS[@]}"
         "${EXTRA_LAUNCH_ARGS[@]}"
     )
     PLAN_KEY="sim_${WORLD}_gui${GUI_BOOL}_${SIM_PROFILE}_arm${WITH_ARM}"
@@ -348,20 +360,25 @@ else
     VISION_MODEL=""
     VISION_THREADS="4"
     VISION_BACKEND="onnx"
-    VISION_RKNN="$WS/install/umeonigiri_vision/share/umeonigiri_vision/models/yolov8n-zoo.rknn"
-    # Prefer RKNN NPU model (see tools/rknn/README.md); fall back to ONNX CPU.
-    if [[ -f "$VISION_RKNN" ]]; then
-        VISION_BACKEND="npu"
-        echo "=== Vision: NPU (RKNN yolov8n, 601/80 クラス) ==="
-    fi
+    # Prefer RKNN NPU model matching pc_vision.launch.py priority; fall back to ONNX CPU.
+    _VISION_MODELS_DIR="$WS/install/umeonigiri_vision/share/umeonigiri_vision/models"
+    for _rknn_cand in yolo11m-zoo.rknn yolov8m-zoo.rknn yolo11s-zoo.rknn yolov8s-zoo.rknn yolov8n-zoo.rknn; do
+        if [[ -f "$_VISION_MODELS_DIR/$_rknn_cand" ]]; then
+            VISION_BACKEND="npu"
+            echo "=== Vision: NPU (RKNN $_rknn_cand) ==="
+            break
+        fi
+    done
+    unset _rknn_cand
     if [[ "$VISION_BACKEND" = "onnx" ]] && \
-       [[ -f "$WS/install/umeonigiri_vision/share/umeonigiri_vision/models/yolov8n-320.onnx" ]]; then
-        VISION_MODEL="$WS/install/umeonigiri_vision/share/umeonigiri_vision/models/yolov8n-320.onnx"
+       [[ -f "$_VISION_MODELS_DIR/yolov8n-320.onnx" ]]; then
+        VISION_MODEL="$_VISION_MODELS_DIR/yolov8n-320.onnx"
         VISION_THREADS="2"
         echo "=== Vision: yolov8n-320 + 2 threads (10Hz eco) ==="
     elif [[ "$VISION_BACKEND" = "onnx" ]]; then
         echo "=== Vision: yolov8n-640 既定 (320 が無いため。5Hz 級) ==="
     fi
+    unset _VISION_MODELS_DIR
     LAUNCH_FILE="real_robot.launch.py"
     LAUNCH_ARGS=(
         "serial_port:=$MEISTAR_SERIAL_PORT"
@@ -369,13 +386,14 @@ else
         "imu_port:=$MEISTER_IMU_PORT"
         "vision_threads:=$VISION_THREADS"
         "vision_backend:=$VISION_BACKEND"
-        "${EXTRA_LAUNCH_ARGS[@]}"
     )
     # 空値 "name:=" を渡すと ros2 launch は malformed launch argument で即終了する。
     # vision_model の空文字は「モデル自動解決」の意味なので、値がある時だけ渡す。
+    # EXTRA_LAUNCH_ARGS は末尾に置き、MEISTER_LAUNCH_ARGS による上書きを優先させる。
     if [[ -n "$VISION_MODEL" ]]; then
         LAUNCH_ARGS+=("vision_model:=$VISION_MODEL")
     fi
+    LAUNCH_ARGS+=("${EXTRA_LAUNCH_ARGS[@]}")
     PLAN_KEY="real_${VISION_BACKEND}_${VISION_THREADS}"
 fi
 
@@ -402,7 +420,11 @@ _plan_cache_fresh() {
       "$WS/install/umeonigiri_description/share/umeonigiri_description/urdf"/* \
       "$WS/install/umeonigiri_webnav/share/umeonigiri_webnav/launch"/*.py \
       "$WS/install/umeonigiri_vision/share/umeonigiri_vision/launch"/*.py \
-      "$WS/install/umeonigiri_moveit_config/share/umeonigiri_moveit_config/config"/*.yaml; do
+      "$WS/install/umeonigiri_vision/share/umeonigiri_vision/models"/* \
+      "$WS/install/umeonigiri_moveit_config/share/umeonigiri_moveit_config/launch"/*.py \
+      "$WS/install/umeonigiri_moveit_config/share/umeonigiri_moveit_config/config"/*.yaml \
+      "$WS/install/umeonigiri_lidar/share/umeonigiri_lidar/launch"/*.py \
+      "$WS/install/umeonigiri_lidar/share/umeonigiri_lidar/config"/*.yaml; do
         [[ -e "$f" && ( "$f" -nt "$MANIFEST_CACHE" || "$f" -nt "$PROCS_CACHE" ) ]] && return 1
     done
     # Verify any generated /tmp world SDF referenced by the cached procs script still exists.
@@ -473,14 +495,15 @@ START_MS=$(date +%s%3N)
 if (( USE_FAST_LAUNCH )); then
     CONTAINER_DELAY="0"
     CONTAINER_PREFIX=()
+    CONTAINER_ROS_ARGS=()
     EXTRA_PIDS=()
     # shellcheck disable=SC1090
     source "$PROCS_CACHE"
     ALL_PIDS+=("${EXTRA_PIDS[@]}")
     if [[ "$CONTAINER_DELAY" != "0" && "$CONTAINER_DELAY" != "0.0" && -n "$CONTAINER_DELAY" ]]; then
-        ( sleep "$CONTAINER_DELAY"; exec "${CONTAINER_PREFIX[@]}" "$FAST_CONTAINER" --manifest "$MANIFEST_CACHE" ) &
+        ( sleep "$CONTAINER_DELAY"; exec "${CONTAINER_PREFIX[@]}" "$FAST_CONTAINER" --manifest "$MANIFEST_CACHE" "${CONTAINER_ROS_ARGS[@]}" ) &
     else
-        "${CONTAINER_PREFIX[@]}" "$FAST_CONTAINER" --manifest "$MANIFEST_CACHE" &
+        "${CONTAINER_PREFIX[@]}" "$FAST_CONTAINER" --manifest "$MANIFEST_CACHE" "${CONTAINER_ROS_ARGS[@]}" &
     fi
     LAUNCH_PID=$!
     ALL_PIDS+=("$LAUNCH_PID")
@@ -501,6 +524,8 @@ _launch_alive() {
 # Launch RViz in parallel with Gazebo/Nav2 bringup so window init overlaps node startup.
 if [[ "${MEISTER_RVIZ:-1}" = "0" ]]; then
     echo "=== RViz は MEISTER_RVIZ=0 のため起動しません (Web UI で地図と姿勢は見えます) ==="
+elif [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then
+    echo "=== RViz はディスプレイ未検出 (DISPLAY/WAYLAND_DISPLAY 空) のため起動しません ==="
 else
     echo "=== RViz を並列起動します ==="
     rviz2 -d "$WORKSPACE_ROOT/ros/src/umeonigiri_autonomy/config/nav2_rviz.rviz" \
