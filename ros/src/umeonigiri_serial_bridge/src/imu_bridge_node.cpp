@@ -81,7 +81,7 @@ class ImuBridgeNode final : public rclcpp::Node {
     while (!rx_stop_ && rclcpp::ok()) {
       if (!link) {
         try {
-          link = std::shared_ptr<SerialIo>(OpenSerialPort(port_, baud_));
+          link = std::shared_ptr<SerialIo>(OpenSerialPort(port_, baud_, /*control_modem_lines=*/false));
           RCLCPP_INFO(get_logger(), "Opened M5Stack IMU on %s", port_.c_str());
         } catch (const std::exception& e) {
           RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,

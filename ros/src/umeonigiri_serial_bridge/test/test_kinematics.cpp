@@ -116,6 +116,7 @@ TEST(TwistToActuators, RoundsHalfToEvenLikePythonRound) {
 TEST(AckermannImuOdometry, FusesBicycleMotionWithBno055ImuHeading) {
   msb::OdometryConfig cfg{};
   cfg.wheelbase_m = 0.30;
+  cfg.max_linear_vel_mps = 2.0;
   cfg.max_steering_deg = 30.0;
   cfg.imu_yaw_fusion_gain = 0.85;
   msb::AckermannImuOdometry odom(cfg);
@@ -140,6 +141,7 @@ TEST(AckermannImuOdometry, FusesBicycleMotionWithBno055ImuHeading) {
 TEST(AckermannImuOdometry, ExactArcIntegrationMatchesAnalyticSemicircle) {
   msb::OdometryConfig cfg{};
   cfg.wheelbase_m = 0.30;
+  cfg.max_linear_vel_mps = 2.0;
   cfg.max_steering_deg = 30.0;
   cfg.cmd_timeout_s = 10.0;
   msb::AckermannImuOdometry odom(cfg);

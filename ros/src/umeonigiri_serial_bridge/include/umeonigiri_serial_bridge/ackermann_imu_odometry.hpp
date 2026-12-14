@@ -13,7 +13,7 @@ struct OdometryConfig {
   double wheelbase_m = 0.6075;           // [m] front-to-rear steerable axle distance (meister_robot.yaml)
   double track_width_m = 0.3425;         // [m] track width (meister_robot.yaml; 0 = bicycle 4WS model)
   bool four_wheel_steering = true;       // Counter-phase front/rear 4WS (matches kinematics.cpp)
-  double max_linear_vel_mps = 0.396;     // [m/s] wheel speed cap for 4WS pivot wz clamp
+  double max_linear_vel_mps = 0.396;     // [m/s] wheel speed cap for linear vx and 4WS pivot wz clamp
   double max_steering_deg = 30.0;
   double imu_yaw_fusion_gain = 0.85;     // Legacy absolute-yaw fusion gain
   double imu_wz_fusion_gain = 0.70;      // Differential wz fusion gain
@@ -56,9 +56,11 @@ class AckermannImuOdometry {
     if (!std::isfinite(vx) || !std::isfinite(wz) || !std::isfinite(now_s)) {
       return;
     }
-    cmd_vx_ = vx;
-    if (std::fabs(vx) >= 0.01) {
-      const double max_wz = std::fabs(vx) * max_kappa_;
+    cmd_vx_ = (cfg_.max_linear_vel_mps > 0.0 && std::isfinite(cfg_.max_linear_vel_mps))
+                  ? std::clamp(vx, -cfg_.max_linear_vel_mps, +cfg_.max_linear_vel_mps)
+                  : vx;
+    if (std::fabs(cmd_vx_) >= 0.01) {
+      const double max_wz = std::fabs(cmd_vx_) * max_kappa_;
       cmd_wz_ = std::clamp(wz, -max_wz, +max_wz);
     } else if (cfg_.four_wheel_steering) {
       // 6W 4WS (front 2 + rear 2 steered) executes zero-radius pivot turns at vx == 0.

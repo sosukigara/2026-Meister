@@ -114,6 +114,7 @@ class SlDrive {
   bool phase_valid_ = false;
 
   sl_ctrl::StateOutput last_out_;
+  bool resync_telem_pending_ = false;
   PhaseCurrent_s last_phase_c_{0.0f, 0.0f, 0.0f};
   float last_peak_a_ = 0.0f;
   float last_obs_vel_ = 0.0f;

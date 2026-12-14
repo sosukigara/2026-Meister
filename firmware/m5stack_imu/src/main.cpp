@@ -101,7 +101,7 @@ void setup() {
   cfg.external_imu = false;
   M5.begin(cfg);
 
-  M5.Imu.setCalibration(0, 64, 0);
+  M5.Imu.setCalibration(0, 0, 0);  // YawTracker handles static gyro bias removal without conflicting drift
   Serial.begin(meister_imu::config::kSerialBaud);
   g_last_recovery_ms = millis();
   g_tx_sample.status = meister_imu::protocol::kImuMissing;
@@ -172,7 +172,7 @@ void loop() {
       M5.In_I2C.release();
       M5.In_I2C.begin();
       M5.Imu.begin(&M5.In_I2C);
-      M5.Imu.setCalibration(0, 64, 0);
+      M5.Imu.setCalibration(0, 0, 0);  // YawTracker handles static gyro bias removal without conflicting drift
     }
   }
   const bool freshness_changed = (is_fresh != g_prev_fresh);
@@ -184,6 +184,12 @@ void loop() {
     raw.present = is_fresh;
     if (!is_fresh) {
       raw.timestamp_ms = now;
+    }
+
+    if (is_fresh && g_yaw_calibrated) {
+      for (int i = 0; i < 3; ++i) {
+        raw.gyro[i] -= g_yaw.bias(i);
+      }
     }
 
     meister_imu::protocol::Sample sample;

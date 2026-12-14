@@ -25,9 +25,12 @@ class CommandDispatch {
   proto::StreamDecoder decoder_;
 
   bool servoInitOk_ = true;
-  bool hasValidCommand_ = false;
-  bool timedOut_ = false;
-  uint32_t lastCommandMs_ = 0;
+  bool hasChassisCommand_ = false;
+  bool chassisTimedOut_ = false;
+  uint32_t lastChassisCmdMs_ = 0;
+  bool hasArmCommand_ = false;
+  bool armTimedOut_ = false;
+  uint32_t lastArmCmdMs_ = 0;
   bool protocolErrorActive_ = false;
   uint32_t lastProtocolErrorMs_ = 0;
   bool hasLoggedRxError_ = false;

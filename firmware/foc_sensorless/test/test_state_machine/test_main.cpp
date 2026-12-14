@@ -422,9 +422,17 @@ void test_active_flux_ortega_tracks_salient_ipmsm_with_deadtime() {
     const float u_alpha_true = vd_true * c - vq_true * s;
     const float u_beta_true = vd_true * s + vq_true * c;
 
-    // Inverter commands must overcome EG2133 dead-time drop (+V_dt * tanh(i/i_th)).
-    const float u_alpha_cmd = u_alpha_true + p.v_deadtime_v * std::tanh(i_alpha / p.i_deadtime_thresh_a);
-    const float u_beta_cmd = u_beta_true + p.v_deadtime_v * std::tanh(i_beta / p.i_deadtime_thresh_a);
+    // Inverter commands must overcome 3-phase EG2133 dead-time drop (abc -> Clarke projection).
+    constexpr float kSqrt3Over2 = 0.8660254037844386f;
+    constexpr float kInvSqrt3 = 0.5773502691896257f;
+    const float i_a = i_alpha;
+    const float i_b = -0.5f * i_alpha + kSqrt3Over2 * i_beta;
+    const float i_c = -0.5f * i_alpha - kSqrt3Over2 * i_beta;
+    const float s_a = std::tanh(i_a / p.i_deadtime_thresh_a);
+    const float s_b = std::tanh(i_b / p.i_deadtime_thresh_a);
+    const float s_c = std::tanh(i_c / p.i_deadtime_thresh_a);
+    const float u_alpha_cmd = u_alpha_true + (2.0f / 3.0f) * p.v_deadtime_v * (s_a - 0.5f * (s_b + s_c));
+    const float u_beta_cmd = u_beta_true + kInvSqrt3 * p.v_deadtime_v * (s_b - s_c);
 
     obs.step(u_alpha_cmd, u_beta_cmd, i_alpha, i_beta, dt, omega_e, true);
   }

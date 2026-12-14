@@ -55,6 +55,7 @@ void SlDrive::clearRuntimeOutputs() {
   last_bus_current_est_ = 0.0f;
   oc_db_.reset();
   hard_oc_db_.reset();
+  resync_telem_pending_ = false;
   vin_low_ = false;
   vin_high_ = false;
   ipd_ran_for_start_ = false;
@@ -854,6 +855,9 @@ void SlDrive::poll(bool peer_active) {
         }
       }
     }
+    if (out.resync_triggered) {
+      resync_telem_pending_ = true;
+    }
     last_out_ = out;
   }
 
@@ -1287,8 +1291,10 @@ void SlDrive::printBridgeTelemetryIfDue(uint32_t now_ms) {
   const float motor_equiv_rps =
       board_.as5600Ok() ? (board_.wheelVelocityRadS() * sl_cfg::kGearRatio / _2PI)
                         : (last_out_.motor_target_rad_s / _2PI);
+  const bool report_resync = resync_telem_pending_ || last_out_.resync_triggered;
+  resync_telem_pending_ = false;
   const char* mode_str =
-      last_out_.resync_triggered ? "RESYNC" : sl_ctrl::driveStateName(last_out_.state);
+      report_resync ? "RESYNC" : sl_ctrl::driveStateName(last_out_.state);
 
   Serial.print(static_cast<float>(now_ms) * 1e-3f, 3);
   Serial.print(',');
