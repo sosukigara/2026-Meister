@@ -6,6 +6,7 @@ Orange Pi 5 Max (RK3588) および Gazebo シミュレーション環境での�
 
 | ファイル | 対象・概要 | 主な記録・結論 |
 |---|---|---|
+| [2026-12-14-orangepi5max-bottleneck-audit.md](2026-12-14-orangepi5max-bottleneck-audit.md) | Orange Pi 5 Max 実機ボトルネック徹底計測・最適化監査（2026-12-14） | `score_sum` 95.2% セル破棄バグ修正（小物体検出 4 倍）、`yolo_grasp_node` CPU 57.8%→26.4% (-54.3%)、Panfrost HW GL 既定化で Sim RTF 0.605→0.965 / RViz -74.1%、WebUI AIスロップ 10→0 |
 | [orangepi5max-tuning.md](orangepi5max-tuning.md) | Orange Pi 5 Max (RK3588) 自律走行・アームビジョン調整ガイド | マッピング / ローカライゼーション / 低CPUフォールバック起動モードとチューニング指針 |
 | [accuracy-cpu-25hz.md](accuracy-cpu-25hz.md) | 固定 25Hz・高精度検出・CPU <= 40%（2026-11-26） | `yolov8n-zoo.rknn` + `conf=0.45` で 24.7Hz・検出ノード CPU 32.3–32.6%・GT 7/7 検出 (0 FP) |
 | [real-camera-30fps.md](real-camera-30fps.md) | 実カメラ入力での 30Hz 検出達成（2026-11-26 / RK3588） | USB カメラ実入力上限 25fps の裏付けと、30Hz 固定パブリッシュスケジューラの挙動記録 |

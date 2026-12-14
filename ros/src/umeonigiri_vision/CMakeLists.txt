@@ -9,7 +9,14 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-option(ENABLE_CORTEX_A76_TUNE "Enable -mcpu=cortex-a76 optimization on RK3588" OFF)
+set(_DEFAULT_A76_TUNE OFF)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|ARM64" AND EXISTS "/proc/device-tree/compatible")
+  file(READ "/proc/device-tree/compatible" _DT_COMPAT)
+  if(_DT_COMPAT MATCHES "rk3588")
+    set(_DEFAULT_A76_TUNE ON)
+  endif()
+endif()
+option(ENABLE_CORTEX_A76_TUNE "Enable -mcpu=cortex-a76 optimization on RK3588" ${_DEFAULT_A76_TUNE})
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   add_compile_options(-Wall -Wextra -Wpedantic $<$<NOT:$<CONFIG:Debug>>:-O3>)
   if(ENABLE_CORTEX_A76_TUNE AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|ARM64")
@@ -185,6 +192,10 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_multi_object_tracker test/test_multi_object_tracker.cpp)
   target_include_directories(test_multi_object_tracker PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+  ament_add_gtest(test_rknn_score_sum_guard test/test_rknn_score_sum_guard.cpp)
+  target_include_directories(test_rknn_score_sum_guard PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
 endif()
 

@@ -7,6 +7,7 @@
 <title>Meister</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
+  <style>:focus-visible{outline:2px solid #60a5fa;outline-offset:1px}</style>
 </head>
 <body>
 <noscript><p class="noscript">JavaScript を有効にしてください。</p></noscript>
@@ -246,7 +247,7 @@
             </div>
             <div class="gamepad-head">
               <span class="gamepad-name" id="gamepad-name">—</span>
-              <span class="gamepad-hint">左スティック 前後 · 右スティック 旋回 · ✕ 停止</span>
+              <span class="gamepad-hint">左スティック前後 / 右スティック旋回 / 停止ボタン</span>
             </div>
             <div class="gamepad-axes" id="gamepad-axes" aria-hidden="true">
               <div class="gamepad-axis">
@@ -263,15 +264,15 @@
           </section>
           <section class="teleop-section" aria-label="手動走行パッド">
             <div class="teleop-pad" id="teleop-pad" role="group" aria-label="方向操作">
-              <button type="button" class="pad-btn" data-dir="fl" title="左前進">↖</button>
-              <button type="button" class="pad-btn pad-main" data-dir="f" title="前進 (W / ↑)">▲</button>
-              <button type="button" class="pad-btn" data-dir="fr" title="右前進">↗</button>
-              <button type="button" class="pad-btn pad-main" data-dir="l" title="左旋回 (A / ←)">◀</button>
+              <button type="button" class="pad-btn" data-dir="fl" title="左前進" aria-label="左前進"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M8 3 4.5 6.5M8 3l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-45 8 8)"/></svg></button>
+              <button type="button" class="pad-btn pad-main" data-dir="f" title="前進 (W / Up)" aria-label="前進"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M8 3 4.5 6.5M8 3l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" transform="rotate(0 8 8)"/></svg></button>
+              <button type="button" class="pad-btn" data-dir="fr" title="右前進" aria-label="右前進"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M8 3 4.5 6.5M8 3l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" transform="rotate(45 8 8)"/></svg></button>
+              <button type="button" class="pad-btn pad-main" data-dir="l" title="左旋回 (A / Left)" aria-label="左旋回"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M8 3 4.5 6.5M8 3l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-90 8 8)"/></svg></button>
               <button type="button" class="pad-btn pad-stop" id="btn-teleop-stop" title="停止 (Space)">停止</button>
-              <button type="button" class="pad-btn pad-main" data-dir="r" title="右旋回 (D / →)">▶</button>
-              <button type="button" class="pad-btn" data-dir="bl" title="左後退">↙</button>
-              <button type="button" class="pad-btn pad-main" data-dir="b" title="後退 (S / ↓)">▼</button>
-              <button type="button" class="pad-btn" data-dir="br" title="右後退">↘</button>
+              <button type="button" class="pad-btn pad-main" data-dir="r" title="右旋回 (D / Right)" aria-label="右旋回"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M8 3 4.5 6.5M8 3l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" transform="rotate(90 8 8)"/></svg></button>
+              <button type="button" class="pad-btn" data-dir="bl" title="左後退" aria-label="左後退"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M8 3 4.5 6.5M8 3l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-135 8 8)"/></svg></button>
+              <button type="button" class="pad-btn pad-main" data-dir="b" title="後退 (S / Down)" aria-label="後退"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M8 3 4.5 6.5M8 3l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" transform="rotate(180 8 8)"/></svg></button>
+              <button type="button" class="pad-btn" data-dir="br" title="右後退" aria-label="右後退"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M8 3 4.5 6.5M8 3l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" transform="rotate(135 8 8)"/></svg></button>
             </div>
             <div class="teleop-sliders">
               <label class="teleop-slider-row">
@@ -480,7 +481,7 @@
       <span class="sb-v" data-value>—</span>
       <span class="sb-n" data-note>待機</span>
     </span>
-    <span class="sb-hint">Enter 走行 · Esc 停止 · 1-5 パネル · ? 一覧</span>
+    <span class="sb-hint"><kbd>Enter</kbd> 走行 / <kbd>Esc</kbd> 停止 / <kbd>1-5</kbd> パネル / <kbd>?</kbd> 一覧</span>
   </div>
 </footer>
 

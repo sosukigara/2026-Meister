@@ -1,4 +1,5 @@
 #include "umeonigiri_vision/rknn_yolo.hpp"
+#include "umeonigiri_vision/rknn_score_sum_guard.hpp"
 
 #include <algorithm>
 #include <array>
@@ -182,6 +183,7 @@ bool RknnYolo::QueryShapes()
 #endif
 
   outputs_.resize(static_cast<size_t>(n_output_));
+  output_buffers_.resize(static_cast<size_t>(n_output_));
   for (int i = 0; i < n_output_; ++i) {
     rknn_tensor_attr out{};
     out.index = static_cast<uint32_t>(i);
@@ -208,6 +210,11 @@ bool RknnYolo::QueryShapes()
       tensor.exp_diff_lut[static_cast<size_t>(d)] =
         std::exp(-static_cast<float>(d) * out.scale);
     }
+    const size_t min_bytes =
+      static_cast<size_t>(tensor.channels) * static_cast<size_t>(tensor.height) *
+      static_cast<size_t>(tensor.width);
+    const size_t alloc_bytes = std::max(min_bytes, static_cast<size_t>(out.size));
+    output_buffers_[static_cast<size_t>(i)].resize(alloc_bytes);
   }
   for (int branch = 0; branch < kBranchCount; ++branch) {
     const size_t base_idx = static_cast<size_t>(branch * branch_stride_);
@@ -274,22 +281,17 @@ void RknnYolo::DecodeScale(
     }
   } active_guard{active_flags, active_cells, false};
 
-  // Prune empty cells in O(cells) using 9-output score_sum tensor (1x1xHxW) before scanning classes.
+  // Prune empty cells in O(cells) using 9-output score_sum tensor (1x1xHxW) only when its
+  // quantization ceiling covers logit_thres; otherwise fall back to contiguous cls_data scanning
+  // instead of silently discarding the entire scale.
+  int8_t sum_thres_i8 = -128;
   const bool use_score_sum =
     score_sum != nullptr && score_sum_data != nullptr &&
     score_sum->channels == 1 && score_sum->height == grid_h &&
-    score_sum->width == grid_w && score_sum->scale > 0.0F;
+    score_sum->width == grid_w &&
+    CanPruneWithScoreSum(logit_thres, score_sum->zp, score_sum->scale, sum_thres_i8);
 
   if (use_score_sum) {
-    int8_t sum_thres_i8 = -128;
-    const float sum_raw_f =
-      std::floor(logit_thres / score_sum->scale + static_cast<float>(score_sum->zp));
-    if (sum_raw_f > 127.0F) {
-      return;
-    }
-    if (sum_raw_f > -128.0F) {
-      sum_thres_i8 = static_cast<int8_t>(static_cast<int>(sum_raw_f));
-    }
 
     for (size_t idx = 0; idx < cells; ++idx) {
       if (score_sum_data[idx] < sum_thres_i8) {
@@ -535,9 +537,12 @@ std::vector<YoloBox> RknnYolo::Detect(
 
   std::array<rknn_output, kBranchCount * 3> outputs{};
   for (int i = 0; i < n_output_; ++i) {
-    outputs[static_cast<size_t>(i)].index = static_cast<uint32_t>(i);
-    outputs[static_cast<size_t>(i)].want_float = 0;
-    outputs[static_cast<size_t>(i)].is_prealloc = 0;
+    const size_t idx = static_cast<size_t>(i);
+    outputs[idx].index = static_cast<uint32_t>(i);
+    outputs[idx].want_float = 0;
+    outputs[idx].is_prealloc = 1;
+    outputs[idx].buf = output_buffers_[idx].data();
+    outputs[idx].size = static_cast<uint32_t>(output_buffers_[idx].size());
   }
 
   bool input_ok = false;
@@ -585,7 +590,6 @@ std::vector<YoloBox> RknnYolo::Detect(
     DecodeScale(reg, reg_data, cls, cls_data, sum_tensor, sum_data, safe_conf, result);
   }
 
-  rknn_outputs_release(*ctx, static_cast<uint32_t>(n_output_), outputs.data());
 
   const float inv_scale = static_cast<float>(1.0 / scale);
   const float max_w = static_cast<float>(image_bgr.cols);
