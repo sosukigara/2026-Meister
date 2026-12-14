@@ -47,11 +47,11 @@ auto_grasp_node:
     rviz_publish_rate_hz: 60.0
 
     # Eye-in-hand camera intrinsics: EMEET SmartCam C960 (ASIN: B07M6Y7355).
-    # 1920x1080 @ 30 FPS, 90 deg diagonal FoV -> 82.15 deg (1.4338 rad) horizontal @ 16:9.
+    # 640x360 (16:9) @ 30 FPS preserves 82.15 deg (1.4338 rad) horizontal FoV while matching V4L2 capture.
     # TODO(calibrate): Measure physical wrist mount pose (camera_wrist_xyz / camera_wrist_rpy).
     eye_in_hand: true
-    image_width: 1920
-    image_height: 1080
+    image_width: 640
+    image_height: 360
     camera_rate_hz: 30
     horizontal_fov_rad: 1.4338
     camera_wrist_xyz: [-0.062, 0.0, 0.030]

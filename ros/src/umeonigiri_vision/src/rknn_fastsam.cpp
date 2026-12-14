@@ -304,27 +304,38 @@ bool RknnFastSam::SegmentBestMask(
   const cv::Mat proto_sub = proto_logits_buf_(
     cv::Rect(roi_px0, roi_py0, roi_px1 - roi_px0 + 1, roi_py1 - roi_py0 + 1));
 
-  // Map cropped prototype rect back to source image pixels so ROI aligns accurately.
+  // Map cropped prototype rect back to unclamped source image coordinates first so letterbox
+  // padding outside [0, cols)x[0, rows) is cropped after upsampling instead of shifting border masks.
   const double inv_to_proto_x = static_cast<double>(input_size_) / static_cast<double>(proto_w_);
   const double inv_to_proto_y = static_cast<double>(input_size_) / static_cast<double>(proto_h_);
-  const int sx0 = std::clamp(
-    static_cast<int>(std::floor((roi_px0 * inv_to_proto_x - pad_x) / scale)), 0, image_bgr.cols - 1);
-  const int sy0 = std::clamp(
-    static_cast<int>(std::floor((roi_py0 * inv_to_proto_y - pad_y) / scale)), 0, image_bgr.rows - 1);
-  const int sx1 = std::clamp(
-    static_cast<int>(std::ceil(((roi_px1 + 1) * inv_to_proto_x - pad_x) / scale)),
-    sx0 + 1, image_bgr.cols);
-  const int sy1 = std::clamp(
-    static_cast<int>(std::ceil(((roi_py1 + 1) * inv_to_proto_y - pad_y) / scale)),
-    sy0 + 1, image_bgr.rows);
+  const int raw_sx0 = static_cast<int>(std::floor((roi_px0 * inv_to_proto_x - pad_x) / scale));
+  const int raw_sy0 = static_cast<int>(std::floor((roi_py0 * inv_to_proto_y - pad_y) / scale));
+  const int raw_sx1 = std::max(
+    raw_sx0 + 1,
+    static_cast<int>(std::ceil(((roi_px1 + 1) * inv_to_proto_x - pad_x) / scale)));
+  const int raw_sy1 = std::max(
+    raw_sy0 + 1,
+    static_cast<int>(std::ceil(((roi_py1 + 1) * inv_to_proto_y - pad_y) / scale)));
 
-  cv::resize(proto_sub, sub_logits_buf_, cv::Size(sx1 - sx0, sy1 - sy0), 0, 0, cv::INTER_LINEAR);
+  cv::resize(
+    proto_sub, sub_logits_buf_, cv::Size(raw_sx1 - raw_sx0, raw_sy1 - raw_sy0),
+    0, 0, cv::INTER_LINEAR);
   cv::compare(sub_logits_buf_, logit_thresh, sub_mask_buf_, cv::CMP_GE);
 
   mask_out.create(image_bgr.size(), CV_8UC1);
   mask_out.setTo(0);
-  sub_mask_buf_.copyTo(mask_out(cv::Rect(sx0, sy0, sx1 - sx0, sy1 - sy0)));
-  return cv::countNonZero(sub_mask_buf_) > 0;
+  const int dst_x0 = std::clamp(raw_sx0, 0, image_bgr.cols);
+  const int dst_y0 = std::clamp(raw_sy0, 0, image_bgr.rows);
+  const int dst_x1 = std::clamp(raw_sx1, 0, image_bgr.cols);
+  const int dst_y1 = std::clamp(raw_sy1, 0, image_bgr.rows);
+  if (dst_x1 <= dst_x0 || dst_y1 <= dst_y0) {
+    return false;
+  }
+  const cv::Rect src_crop(dst_x0 - raw_sx0, dst_y0 - raw_sy0, dst_x1 - dst_x0, dst_y1 - dst_y0);
+  const cv::Rect dst_rect(dst_x0, dst_y0, dst_x1 - dst_x0, dst_y1 - dst_y0);
+  const cv::Mat cropped = sub_mask_buf_(src_crop);
+  cropped.copyTo(mask_out(dst_rect));
+  return cv::countNonZero(cropped) > 0;
 }
 
 }  // namespace umeonigiri_vision

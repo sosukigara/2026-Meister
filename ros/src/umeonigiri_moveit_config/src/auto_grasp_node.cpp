@@ -1131,7 +1131,7 @@ private:
   }
 
   // Wait briefly for a fresh stationary detection after braking/reversing to refresh target_xyz.
-  std::optional<std::tuple<Vec3, double, double, Joint4>> reacquire_stationary_target(
+  std::optional<std::tuple<Vec3, double, double, Joint4, double>> reacquire_stationary_target(
     const Vec3 & hint_xyz,
     double wait_sec = 0.35)
   {
@@ -1183,7 +1183,7 @@ private:
         }
         if (best_item != nullptr) {
           const double top_v = std::max(0.0, best_item->cy - 0.42 * best_item->height);
-          return std::make_tuple(best_xyz, best_item->cx, top_v, joints);
+          return std::make_tuple(best_xyz, best_item->cx, top_v, joints, best_item->theta);
         }
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(15));
@@ -1782,6 +1782,10 @@ private:
         if (odom_at_det.has_value() && has_stop_odom) {
           target_xyz = umeonigiri_grasp::compensate_target_for_base_motion(
               target_xyz, *odom_at_det, odom_at_stop, arm_mount_x_, arm_mount_y_);
+          if (std::isfinite(target_theta) && std::abs(target_theta) >= 1e-4) {
+            target_theta = umeonigiri_grasp::wrap_angle_pi(
+                target_theta - (odom_at_stop.yaw - odom_at_det->yaw));
+          }
         }
 
         // 2. Closed-loop whole-body base alignment (up to 2 turn-then-drive passes) so the
@@ -1793,6 +1797,9 @@ private:
             scan_u = std::get<1>(*fresh);
             scan_v = std::get<2>(*fresh);
             scan_joints = std::get<3>(*fresh);
+            if (std::isfinite(std::get<4>(*fresh)) && std::abs(std::get<4>(*fresh)) >= 1e-4) {
+              target_theta = std::get<4>(*fresh);
+            }
           }
 
           const auto maneuver = umeonigiri_grasp::compute_oriented_base_alignment(
@@ -1846,6 +1853,10 @@ private:
             }
             target_xyz = umeonigiri_grasp::compensate_target_for_base_motion(
                 target_xyz, odom_before, odom_after, arm_mount_x_, arm_mount_y_);
+            if (std::isfinite(target_theta) && std::abs(target_theta) >= 1e-4) {
+              target_theta = umeonigiri_grasp::wrap_angle_pi(
+                  target_theta - (odom_after.yaw - odom_before.yaw));
+            }
           }
         }
 
@@ -1856,6 +1867,11 @@ private:
           scan_u = std::get<1>(*final_fresh);
           scan_v = std::get<2>(*final_fresh);
           scan_joints = std::get<3>(*final_fresh);
+          if (std::isfinite(std::get<4>(*final_fresh)) &&
+            std::abs(std::get<4>(*final_fresh)) >= 1e-4)
+          {
+            target_theta = std::get<4>(*final_fresh);
+          }
         }
       }
 

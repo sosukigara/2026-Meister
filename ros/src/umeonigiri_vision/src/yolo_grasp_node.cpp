@@ -117,20 +117,28 @@ bool ComputeGrasp(const cv::Mat & image_bgr, const YoloBox & box, GraspTarget & 
   // while preserving orientation accuracy and reusing thread_local scratch buffers.
   constexpr int kMaxGraspRoiDim = 160;
   const int max_dim = std::max(roi_w, roi_h);
-  const float roi_scale = (max_dim > kMaxGraspRoiDim)
+  const int min_dim = std::min(roi_w, roi_h);
+  const float cand_scale = (max_dim > kMaxGraspRoiDim)
     ? (static_cast<float>(kMaxGraspRoiDim) / static_cast<float>(max_dim))
     : 1.0F;
+  // Skip downscaling narrow strips where clamping the short side to 12 px would distort aspect ratio.
+  const bool do_downscale =
+    cand_scale < 1.0F && (static_cast<float>(min_dim) * cand_scale >= 12.0F);
   thread_local cv::Mat work_bgr;
   thread_local cv::Mat gray;
   thread_local cv::Mat binary;
   thread_local cv::Mat edges;
 
   const cv::Mat * src = &roi;
-  if (roi_scale < 1.0F) {
-    const int sw = std::max(12, static_cast<int>(std::lround(roi_w * roi_scale)));
-    const int sh = std::max(12, static_cast<int>(std::lround(roi_h * roi_scale)));
+  float inv_x = 1.0F;
+  float inv_y = 1.0F;
+  if (do_downscale) {
+    const int sw = std::max(12, static_cast<int>(std::lround(roi_w * cand_scale)));
+    const int sh = std::max(12, static_cast<int>(std::lround(roi_h * cand_scale)));
     cv::resize(roi, work_bgr, cv::Size(sw, sh), 0.0, 0.0, cv::INTER_AREA);
     src = &work_bgr;
+    inv_x = static_cast<float>(roi_w) / static_cast<float>(sw);
+    inv_y = static_cast<float>(roi_h) / static_cast<float>(sh);
   }
 
   cv::cvtColor(*src, gray, cv::COLOR_BGR2GRAY);
@@ -138,15 +146,15 @@ bool ComputeGrasp(const cv::Mat & image_bgr, const YoloBox & box, GraspTarget & 
   const float work_area = static_cast<float>(gray.rows * gray.cols);
 
   auto rescale_out = [&](GraspTarget & t) {
-    if (roi_scale < 1.0F) {
-      const float inv = 1.0F / roi_scale;
-      t.center.x = static_cast<float>(x0) + t.center.x * inv;
-      t.center.y = static_cast<float>(y0) + t.center.y * inv;
-      t.size.width *= inv;
-      t.size.height *= inv;
+    if (do_downscale) {
+      const float inv_avg = 0.5F * (inv_x + inv_y);
+      t.center.x = static_cast<float>(x0) + t.center.x * inv_x;
+      t.center.y = static_cast<float>(y0) + t.center.y * inv_y;
+      t.size.width *= inv_avg;
+      t.size.height *= inv_avg;
       t.rect.center = t.center;
-      t.rect.size.width *= inv;
-      t.rect.size.height *= inv;
+      t.rect.size.width *= inv_avg;
+      t.rect.size.height *= inv_avg;
     } else {
       t.center.x += static_cast<float>(x0);
       t.center.y += static_cast<float>(y0);
@@ -185,11 +193,14 @@ public:
     const std::string & frame_id, double output_fps, int annotated_width,
     int npu_workers, bool tracker_enabled, int tracker_min_hits, int tracker_max_missed,
     bool class_agnostic_grasp_fallback, const std::string & fastsam_model,
-    bool compute_grasp_in_node = true)
+    bool compute_grasp_in_node = true,
+    int capture_width = kCaptureWidth, int capture_height = kCaptureHeight)
   : node_(node), device_(device), conf_(conf), iou_(iou), topic_input_(topic_input),
     frame_id_(frame_id), display_period_(display_fps > 0.0 ? 1.0 / display_fps : 0.0),
     output_period_(output_fps > 0.0 ? 1.0 / output_fps : 0.0),
     annotated_width_(annotated_width),
+    capture_width_(std::clamp(capture_width, 160, 3840)),
+    capture_height_(std::clamp(capture_height, 120, 2160)),
     tracker_enabled_(tracker_enabled),
     class_agnostic_grasp_fallback_(class_agnostic_grasp_fallback),
     compute_grasp_in_node_(compute_grasp_in_node),
@@ -238,7 +249,7 @@ public:
     }
     RCLCPP_INFO(node_->get_logger(),
       "NPU 検出を開始: 入力 %d, NPUワーカー %zu, カメラ %dx%d, 出力 %.1fHz%s, ラベル %zu 件",
-      detector_.input_size(), detector_.worker_count(), kCaptureWidth, kCaptureHeight,
+      detector_.input_size(), detector_.worker_count(), capture_width_, capture_height_,
       output_period_ > 0.0 ? 1.0 / output_period_ : 0.0,
       output_period_ > 0.0 ? " 固定" : " (カメラ同期)", labels_.size());
   }
@@ -477,8 +488,8 @@ private:
       return false;
     }
     capture_.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
-    capture_.set(cv::CAP_PROP_FRAME_WIDTH, kCaptureWidth);
-    capture_.set(cv::CAP_PROP_FRAME_HEIGHT, kCaptureHeight);
+    capture_.set(cv::CAP_PROP_FRAME_WIDTH, capture_width_);
+    capture_.set(cv::CAP_PROP_FRAME_HEIGHT, capture_height_);
     capture_.set(cv::CAP_PROP_FPS, 30);
     capture_.set(cv::CAP_PROP_BUFFERSIZE, 2);
     return true;
@@ -698,6 +709,8 @@ private:
           boxes_ = boxes;
           grasps_ = grasps;
           valid_ = valid;
+          boxes_stamp_ = stamp;
+          has_boxes_stamp_ = true;
         }
         if (topic_input_) {
           const auto now = std::chrono::steady_clock::now();
@@ -821,11 +834,15 @@ private:
     std::vector<YoloBox> boxes;
     std::vector<GraspTarget> grasps;
     std::vector<char> valid;
+    rclcpp::Time det_stamp = stamp;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       boxes = boxes_;
       grasps = grasps_;
       valid = valid_;
+      if (has_boxes_stamp_) {
+        det_stamp = boxes_stamp_;
+      }
     }
     // Throttle annotated image publishing independently of 25 Hz /detections.
     if ((pub_annotated_->get_subscription_count() > 0 ||
@@ -839,7 +856,7 @@ private:
         RCLCPP_ERROR(node_->get_logger(), "描画画像の生成・配信に失敗しました: %s", e.what());
       }
     }
-    PublishDetections(stamp, boxes, grasps, valid);
+    PublishDetections(det_stamp, boxes, grasps, valid);
   }
 
   void PublishTopicResultsLocked(
@@ -951,6 +968,8 @@ private:
   double display_period_;
   double output_period_;
   int annotated_width_;
+  int capture_width_;
+  int capture_height_;
   bool tracker_enabled_;
   bool class_agnostic_grasp_fallback_;
   bool compute_grasp_in_node_;
@@ -984,6 +1003,8 @@ private:
   std::vector<YoloBox> boxes_;
   std::vector<GraspTarget> grasps_;
   std::vector<char> valid_;
+  rclcpp::Time boxes_stamp_{};
+  bool has_boxes_stamp_ = false;
 
   rclcpp::Publisher<vision_msgs::msg::Detection2DArray>::SharedPtr pub_detections_;
   rclcpp::Publisher<vision_msgs::msg::Detection2DArray>::SharedPtr pub_target_;
@@ -1036,6 +1057,10 @@ int main(int argc, char ** argv)
     node->declare_parameter<std::string>("fastsam_model", "");
   const bool compute_grasp_in_node =
     node->declare_parameter<bool>("compute_grasp_in_node", true);
+  const int capture_width = static_cast<int>(
+    node->declare_parameter<int>("capture_width", umeonigiri_vision::kCaptureWidth));
+  const int capture_height = static_cast<int>(
+    node->declare_parameter<int>("capture_height", umeonigiri_vision::kCaptureHeight));
 
   // Cap OpenCV thread pool so it does not starve Nav2/SLAM on RK3588.
   if (opencv_threads > 0) {
@@ -1047,7 +1072,8 @@ int main(int argc, char ** argv)
       node, model, device, static_cast<float>(conf), static_cast<float>(iou), labels, display_fps,
       image_topic, topic_input, detection_fps, frame_id, output_fps, annotated_width,
       npu_workers, tracker_enabled, tracker_min_hits, tracker_max_missed,
-      class_agnostic_grasp_fallback, fastsam_model, compute_grasp_in_node);
+      class_agnostic_grasp_fallback, fastsam_model, compute_grasp_in_node,
+      capture_width, capture_height);
     if (image.empty()) {
       grasp->Run();
     } else {

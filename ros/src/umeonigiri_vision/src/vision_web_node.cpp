@@ -80,8 +80,10 @@ class VisionWebNode final : public rclcpp::Node {
       RCLCPP_WARN(get_logger(), "ラベルを読めません: %s", labels_path.c_str());
     }
 
+    // SensorDataQoS (BEST_EFFORT) connects to both yolo_grasp_node (BEST_EFFORT) and
+    // detection_node (RELIABLE), preventing silent zero-frame drops on NPU.
     sub_image_ = create_subscription<sensor_msgs::msg::Image>(
-        image_topic, rclcpp::QoS(1),
+        image_topic, rclcpp::SensorDataQoS(),
         [this](sensor_msgs::msg::Image::ConstSharedPtr msg) { OnImage(*msg); });
     sub_detections_ = create_subscription<vision_msgs::msg::Detection2DArray>(
         detections_topic, rclcpp::QoS(10),
@@ -242,19 +244,18 @@ class VisionWebNode final : public rclcpp::Node {
     server_.Get("/mjpeg", [this](const httplib::Request&,
                                  httplib::Response& res) {
       res.set_header("Cache-Control", "no-store");
-      auto last_seq = std::make_shared<int64_t>(-1);
+      auto last_seq = std::make_shared<int64_t>(0);
       res.set_chunked_content_provider(
           "multipart/x-mixed-replace; boundary=frame",
           [this, last_seq](std::size_t, httplib::DataSink& sink) {
             std::vector<unsigned char> frame;
             {
               std::unique_lock<std::mutex> lock(mutex_);
-              // Wait for a fresh frame so the client gets the current rate,
-              // not a tight resend loop.
+              // Wait for a non-empty fresh frame so early clients never receive a 0-byte JPEG chunk.
               frame_cv_.wait_for(lock, std::chrono::milliseconds(200), [&]() {
-                return stopping_ || seq_ != *last_seq;
+                return stopping_ || (seq_ != *last_seq && !jpeg_.empty());
               });
-              if (stopping_ || seq_ == *last_seq) {
+              if (stopping_ || seq_ == *last_seq || jpeg_.empty()) {
                 return !stopping_;
               }
               *last_seq = seq_;
