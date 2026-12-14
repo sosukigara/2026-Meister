@@ -302,13 +302,59 @@ if (( SIM )); then
     echo "=== Mode: simulation (Gazebo full stack) / World: $WORLD ==="
     export MEISTAR_USE_SIM_TIME=true
     export MEISTER_RUN_MODE=sim
-    # Prefer hardware GL when a DRI render/card node is present (verified on Orange Pi 5 Max
-    # Mali-G610/Panfrost: RTF 0.605 -> 0.965, gz sim -57.5% CPU, rviz2 -74.1% CPU, arm_camera 10.2Hz).
-    # Fall back to llvmpipe on headless ARM64 hosts without DRI, or when MEISTER_GL=software is set.
+    # Record whether the caller had an interactive display before attaching X11 for Ogre2.
+    _USER_HAD_DISPLAY=1
+    if [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then
+        _USER_HAD_DISPLAY=0
+        # Headless SSH: default GUI/RViz off unless explicitly requested.
+        MEISTER_GUI="${MEISTER_GUI:-0}"
+        MEISTER_RVIZ="${MEISTER_RVIZ:-0}"
+    fi
+    XVFB_PID=""
+    _USING_XVFB=0
+    if [[ -z "${DISPLAY:-}" ]]; then
+        # Gazebo Ogre2 headless EGL PBuffer fails on RK3588 (RKNPU card1 breaks Mesa EGL_EXT_device_drm).
+        # Prefer an accessible local X11 display for GLX, or fall back to a private Xvfb.
+        for _d in :0 :1; do
+            if [[ -S "/tmp/.X11-unix/X${_d#:}" ]] && DISPLAY="$_d" xset q >/dev/null 2>&1; then
+                export DISPLAY="$_d"
+                echo "=== Display: $DISPLAY を自動検出 (Gazebo Ogre2 GLX 描画に使用) ==="
+                break
+            fi
+        done
+        unset _d
+        if [[ -z "${DISPLAY:-}" ]] && command -v Xvfb >/dev/null 2>&1; then
+            for _num in 99 98 97 96; do
+                if [[ ! -S "/tmp/.X11-unix/X${_num}" ]]; then
+                    Xvfb ":${_num}" -screen 0 1280x720x24 -nolisten tcp >/dev/null 2>&1 &
+                    XVFB_PID=$!
+                    for _w in $(seq 1 20); do
+                        [[ -S "/tmp/.X11-unix/X${_num}" ]] && break
+                        sleep 0.1
+                    done
+                    if [[ -S "/tmp/.X11-unix/X${_num}" ]]; then
+                        export DISPLAY=":${_num}"
+                        _USING_XVFB=1
+                        echo "=== Display: 仮想 Xvfb ($DISPLAY) を起動 (ヘッドレス Gazebo 描画用) ==="
+                        break
+                    fi
+                    kill "$XVFB_PID" 2>/dev/null || true
+                    XVFB_PID=""
+                fi
+            done
+            unset _num _w
+        fi
+    fi
+
+    # Prefer hardware GL when a real X11 display + DRI node is present (verified on Orange Pi 5 Max:
+    # RTF 0.605 -> 0.965, gz sim -57.5% CPU, rviz2 -74.1% CPU, arm_camera 10.2Hz).
+    # Fall back to llvmpipe when using Xvfb, without DRI/display, or when MEISTER_GL=software is set.
     ARCH=$(uname -m)
     case "$ARCH" in
         aarch64|arm64)
-            if [[ -e /dev/dri/renderD128 || -e /dev/dri/card0 ]]; then
+            if (( _USING_XVFB )) || [[ -z "${DISPLAY:-}" ]]; then
+                DEFAULT_GL="software"
+            elif [[ -e /dev/dri/renderD128 || -e /dev/dri/card0 ]]; then
                 DEFAULT_GL="hardware"
             else
                 DEFAULT_GL="software"
@@ -455,6 +501,7 @@ fi
 
 set -m
 ALL_PIDS=()
+[[ -n "${XVFB_PID:-}" ]] && ALL_PIDS+=("$XVFB_PID")
 _CLEANED=0
 cleanup() {
     local rc=$?
@@ -497,9 +544,19 @@ if (( USE_FAST_LAUNCH )); then
     CONTAINER_PREFIX=()
     CONTAINER_ROS_ARGS=()
     EXTRA_PIDS=()
+    GZ_PID=""
     # shellcheck disable=SC1090
     source "$PROCS_CACHE"
     ALL_PIDS+=("${EXTRA_PIDS[@]}")
+    if (( SIM )); then
+        for _ep in "${EXTRA_PIDS[@]}"; do
+            if tr '\0' ' ' < "/proc/$_ep/cmdline" 2>/dev/null | grep -Fq "gz sim"; then
+                GZ_PID="$_ep"
+                break
+            fi
+        done
+        unset _ep
+    fi
     if [[ "$CONTAINER_DELAY" != "0" && "$CONTAINER_DELAY" != "0.0" && -n "$CONTAINER_DELAY" ]]; then
         ( sleep "$CONTAINER_DELAY"; exec "${CONTAINER_PREFIX[@]}" "$FAST_CONTAINER" --manifest "$MANIFEST_CACHE" "${CONTAINER_ROS_ARGS[@]}" ) &
     else
@@ -515,10 +572,17 @@ fi
 
 # kill -0 は未 reap のゾンビにも成功するため、即死した子を「生きている」と誤認する。
 # stat が Z でないことを確認して、起動直後の失敗を取りこぼさない。
-_launch_alive() {
-    local stat
-    stat=$(ps -o stat= -p "$LAUNCH_PID" 2>/dev/null | tr -d ' ' || true)
+_pid_alive() {
+    local p="$1" stat
+    [[ -n "$p" ]] || return 1
+    stat=$(ps -o stat= -p "$p" 2>/dev/null | tr -d ' ' || true)
     [[ -n "$stat" && "$stat" != Z* ]]
+}
+_launch_alive() {
+    _pid_alive "$LAUNCH_PID"
+}
+_gz_alive() {
+    [[ -z "${GZ_PID:-}" ]] || _pid_alive "$GZ_PID"
 }
 
 # Launch RViz in parallel with Gazebo/Nav2 bringup so window init overlaps node startup.
@@ -542,6 +606,10 @@ if (( SIM )); then
       if ! _launch_alive; then
         echo "ERROR: launch exited unexpectedly" >&2
         wait "$LAUNCH_PID" || exit $?
+        exit 1
+      fi
+      if ! _gz_alive; then
+        echo "ERROR: Gazebo (gz sim) が予期せず終了しました。GL/DISPLAY 設定 (MEISTER_GL=software 等) と上のログを確認してください。" >&2
         exit 1
       fi
       STATUS_JSON=$(curl -sf --max-time 0.5 http://127.0.0.1:8088/api/status 2>/dev/null || true)
@@ -587,7 +655,11 @@ else
 fi
 
 echo "------------------------------------------"
-echo "起動完了！"
+if (( SIM && READY == 0 )); then
+    echo "警告: 起動未完了 (Nav2 がタイムアウトしました)"
+else
+    echo "起動完了！"
+fi
 echo "- 手動操作: 別ターミナルで teleop を実行。"
 echo "- 自動移動: RVizで '2D Nav Goal' を指定。"
 echo "- Web UI: http://localhost:8088 で地図上に複数地点を指定して移動できます。"
@@ -600,9 +672,27 @@ fi
 echo "終了するには Ctrl+C を押してください。"
 echo "------------------------------------------"
 
-wait "$LAUNCH_PID" || {
-    _rc=$?
-    echo "" >&2
-    echo "ERROR: ROS スタックが終了しました (exit $_rc)。上のログを確認してください。" >&2
-    exit "$_rc"
-}
+if (( SIM )) && [[ -n "${GZ_PID:-}" ]]; then
+    wait -n "$LAUNCH_PID" "$GZ_PID" || {
+        _rc=$?
+        echo "" >&2
+        if ! _gz_alive; then
+            echo "ERROR: Gazebo (gz sim) が終了しました (exit $_rc)。上のログを確認してください。" >&2
+        else
+            echo "ERROR: ROS スタックが終了しました (exit $_rc)。上のログを確認してください。" >&2
+        fi
+        exit "$_rc"
+    }
+    if ! _gz_alive; then
+        echo "" >&2
+        echo "ERROR: Gazebo (gz sim) が終了しました。上のログを確認してください。" >&2
+        exit 1
+    fi
+else
+    wait "$LAUNCH_PID" || {
+        _rc=$?
+        echo "" >&2
+        echo "ERROR: ROS スタックが終了しました (exit $_rc)。上のログを確認してください。" >&2
+        exit "$_rc"
+    }
+fi

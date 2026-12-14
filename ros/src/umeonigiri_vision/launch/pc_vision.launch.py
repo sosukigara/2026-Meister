@@ -5,7 +5,7 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch import conditions
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
-from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch.substitutions import EqualsSubstitution, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
 
@@ -35,8 +35,10 @@ def _validate_backend(context):
 def generate_launch_description():
     share = get_package_share_directory("umeonigiri_vision")
     labels = os.path.join(share, "config", "coco_labels.txt")
-    on_npu = conditions.LaunchConfigurationEquals("backend", "npu")
-    on_onnx = conditions.LaunchConfigurationEquals("backend", "onnx")
+    on_npu = conditions.IfCondition(
+        EqualsSubstitution(LaunchConfiguration("backend"), "npu"))
+    on_onnx = conditions.IfCondition(
+        EqualsSubstitution(LaunchConfiguration("backend"), "onnx"))
     # NPU node opens /dev/video0 directly; only start pc_camera for ONNX to avoid V4L2 contention.
     camera_on = conditions.IfCondition(PythonExpression([
         "'", LaunchConfiguration("use_pc_camera"), "'.lower() == 'true' and '",
