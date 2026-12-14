@@ -159,8 +159,11 @@ std::size_t ExtractD500Packets(
     if (DecodeD500Packet(packet, kD500PacketSize, frame)) {
       on_frame(frame);
       ++decoded_count;
+      rx_head += kD500PacketSize;
+    } else {
+      // CRC8 false-positive with invalid geometry; step 1 byte so a real packet inside is not skipped.
+      ++rx_head;
     }
-    rx_head += kD500PacketSize;
   }
 
   CompactRxBufferIfNeeded(rx_buffer, rx_head);
