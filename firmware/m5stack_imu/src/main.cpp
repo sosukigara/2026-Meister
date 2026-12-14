@@ -181,7 +181,9 @@ void loop() {
   if (imu_updated || freshness_changed || need_draw) {
     g_prev_fresh = is_fresh;
     meister_imu::RawImu raw = g_latest;
-    raw.present = is_fresh;
+    // Gate healthy status until static gyro bias calibration completes so downstream bridges
+    // do not consume uncalibrated gyro bias and frozen zero yaw marked valid.
+    raw.present = is_fresh && g_yaw_calibrated;
     if (!is_fresh) {
       raw.timestamp_ms = now;
     }

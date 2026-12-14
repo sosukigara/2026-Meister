@@ -60,9 +60,10 @@ bool StsBus::writeGoalPos(uint8_t id, uint16_t steps) {
   uint8_t data[2];
   bus::SplitWord(steps, data, feetech::kEndianness);
   uint8_t pkt[16];
+  // data[] is already in wire byte order from SplitWord; pass kLittle so BuildWrite does not swap a second time.
   const size_t n = bus::BuildWrite(pkt, sizeof(pkt), id,
                                    feetech::reg::eprom::kGoalPosL, data, 2,
-                                   feetech::kEndianness);
+                                   bus::Endianness::kLittle);
   return sendPacket(pkt, n);
 }
 
@@ -86,6 +87,9 @@ bool StsBus::ping(uint8_t id, uint32_t timeoutUs) {
   if (!sendPacket(pkt, n)) {
     return false;
   }
+  // On 1-wire half-duplex TTL buses (dirPin_ < 0), every TX byte echoes into Serial1 RX.
+  // Discard the exact n echoed bytes so the PING echo is not misparsed as a Status frame.
+  size_t echoMatched = 0;
   bus::StatusParser parser;
   const uint32_t start = micros();
   while (micros() - start < timeoutUs) {
@@ -95,6 +99,14 @@ bool StsBus::ping(uint8_t id, uint32_t timeoutUs) {
         break;
       }
       const uint8_t byte = static_cast<uint8_t>(b);
+      if (dirPin_ < 0 && echoMatched < n) {
+        if (byte == pkt[echoMatched]) {
+          ++echoMatched;
+          continue;
+        }
+        // Echo did not match; stop discarding and feed this byte to the status parser.
+        echoMatched = n;
+      }
       parser.feed(&byte, 1);
       bus::Status st;
       if (parser.drain(&st, 1) > 0 && st.id == id) {
