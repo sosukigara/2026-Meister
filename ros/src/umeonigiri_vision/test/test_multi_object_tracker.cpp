@@ -77,5 +77,43 @@ TEST(MultiObjectTrackerTest, IgnoresNaNAndDegenerateBoxes)
   EXPECT_TRUE(std::isfinite(out[0].score));
 }
 
+TEST(MultiObjectTrackerTest, PromotesPersistentLowScoreObjectAfterTemporalConsensus)
+{
+  TrackerConfig cfg{};
+  cfg.min_hits = 2;
+  cfg.max_missed = 4;
+  cfg.high_score_thres = 0.35F;
+  cfg.low_spawn_thres = 0.22F;
+  cfg.low_score_min_hits = 4;
+  MultiObjectTracker tracker(cfg);
+
+  // Faint small object (score 0.26) persisting at the same spot for 4 consecutive frames
+  const TrackInputBox faint{100.0F, 100.0F, 120.0F, 120.0F, 0.26F, 39};
+  EXPECT_TRUE(tracker.Update({faint}).empty());  // hit 1
+  EXPECT_TRUE(tracker.Update({faint}).empty());  // hit 2 (still unconfirmed)
+  EXPECT_TRUE(tracker.Update({faint}).empty());  // hit 3 (still unconfirmed)
+  auto out4 = tracker.Update({faint});           // hit 4 -> promoted!
+  ASSERT_EQ(out4.size(), 1U);
+  EXPECT_EQ(out4[0].class_id, 39);
+}
+
+TEST(MultiObjectTrackerTest, RejectsFlickeringLowScoreNoiseImmediatelyOnMiss)
+{
+  TrackerConfig cfg{};
+  cfg.min_hits = 2;
+  cfg.max_missed = 4;
+  cfg.high_score_thres = 0.35F;
+  cfg.low_spawn_thres = 0.22F;
+  cfg.low_score_min_hits = 4;
+  MultiObjectTracker tracker(cfg);
+
+  const TrackInputBox noise{200.0F, 150.0F, 220.0F, 170.0F, 0.25F, 64};
+  EXPECT_TRUE(tracker.Update({noise}).empty());  // hit 1
+  EXPECT_TRUE(tracker.Update({noise}).empty());  // hit 2
+  EXPECT_TRUE(tracker.Update({}).empty());       // missed -> dropped immediately!
+  EXPECT_TRUE(tracker.Update({noise}).empty());  // restarts at hit 1
+  EXPECT_TRUE(tracker.Update({noise}).empty());  // hit 2 -> still not emitted
+}
+
 }  // namespace
 }  // namespace umeonigiri_vision

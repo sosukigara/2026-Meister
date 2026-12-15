@@ -115,6 +115,7 @@ private:
   std::vector<std::unique_ptr<RknnYolo>> workers_;
   std::vector<std::unique_ptr<std::mutex>> worker_mutexes_;
   std::atomic<double> last_infer_ms_{0.0};
+  std::atomic<uint64_t> tile_phase_{0};
 };
 
 }  // namespace umeonigiri_vision

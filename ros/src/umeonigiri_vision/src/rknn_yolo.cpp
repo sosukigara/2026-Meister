@@ -835,20 +835,36 @@ std::vector<YoloBox> RknnYoloPool::DetectDualScale(
 
   std::vector<FusionBox> fused_fb;
   if (workers_.size() >= 3) {
-    // 3-core RK3588 full-FOV multi-scale tiling:
-    //   Core 0: Full frame (global context & large objects)
-    //   Core 1: Left-center zoomed tile  (x = 0 .. tile_w)
-    //   Core 2: Right-center zoomed tile (x = W - tile_w .. W)
-    // Both tiles overlap across the central grasp zone for 3-way WBF agreement.
-    const float tile_w_ratio = std::clamp(safe_zoom, 0.52F, 0.65F);
-    const float tile_h_ratio = std::clamp(safe_zoom + 0.12F, 0.62F, 0.85F);
-    int tile_w = std::clamp(static_cast<int>(std::lround(image_bgr.cols * tile_w_ratio)), 64, image_bgr.cols);
-    int tile_h = std::clamp(static_cast<int>(std::lround(image_bgr.rows * tile_h_ratio)), 64, image_bgr.rows);
-    tile_w &= ~3;
-    tile_h &= ~3;
-    const int tile_y = std::max(0, ((image_bgr.rows - tile_h) / 2) & ~3);
-    const int left_x = 0;
-    const int right_x = std::max(0, (image_bgr.cols - tile_w) & ~3);
+    // 2-Phase Alternating 3-Core RK3588 Multi-Scale Tiling (zero extra latency):
+    //   Core 0 (every frame): Full frame (global context & large objects)
+    //   Phase 0 (even frames): Wide Full-FOV Left/Right tiles (~1.8x zoom, 0..100% horizontal coverage)
+    //   Phase 1 (odd frames):  Super-Zoom Center-Left/Center-Right tiles (~2.4x optical zoom on central grasp & distant zone)
+    // Paired with ByteTrack persistence (max_missed=4), every region gets both wide and super-zoom coverage!
+    const uint64_t phase = tile_phase_.fetch_add(1, std::memory_order_relaxed) & 1ULL;
+    int tile_w = 0;
+    int tile_h = 0;
+    int tile_y = 0;
+    int left_x = 0;
+    int right_x = 0;
+    if (phase == 0ULL) {
+      const float tile_w_ratio = std::clamp(safe_zoom, 0.52F, 0.65F);
+      const float tile_h_ratio = std::clamp(safe_zoom + 0.14F, 0.64F, 0.85F);
+      tile_w = std::clamp(static_cast<int>(std::lround(image_bgr.cols * tile_w_ratio)), 64, image_bgr.cols) & ~3;
+      tile_h = std::clamp(static_cast<int>(std::lround(image_bgr.rows * tile_h_ratio)), 64, image_bgr.rows) & ~3;
+      tile_y = std::max(0, ((image_bgr.rows - tile_h) / 2) & ~3);
+      left_x = 0;
+      right_x = std::max(0, (image_bgr.cols - tile_w) & ~3);
+    } else {
+      // Phase 1: 2.4x optical super-zoom tiles covering x=[14%..86%], y=[22%..78%] with central overlap.
+      const float sz_w_ratio = std::clamp(safe_zoom * 0.76F, 0.38F, 0.48F);
+      const float sz_h_ratio = std::clamp(safe_zoom * 1.02F, 0.50F, 0.65F);
+      tile_w = std::clamp(static_cast<int>(std::lround(image_bgr.cols * sz_w_ratio)), 64, image_bgr.cols) & ~3;
+      tile_h = std::clamp(static_cast<int>(std::lround(image_bgr.rows * sz_h_ratio)), 64, image_bgr.rows) & ~3;
+      tile_y = std::max(0, ((image_bgr.rows - tile_h) / 2) & ~3);
+      const int margin_x = std::max(0, static_cast<int>(std::lround(image_bgr.cols * 0.14F)) & ~3);
+      left_x = std::min(margin_x, std::max(0, image_bgr.cols - tile_w));
+      right_x = std::max(0, (image_bgr.cols - margin_x - tile_w) & ~3);
+    }
 
     cv::Mat left_crop = image_bgr(cv::Rect(left_x, tile_y, tile_w, tile_h)).clone();
     cv::Mat right_crop = image_bgr(cv::Rect(right_x, tile_y, tile_w, tile_h)).clone();

@@ -122,8 +122,8 @@ def generate_launch_description():
             "tracker_min_hits", default_value="2",
             description="トラッカ確定までの連続フレーム数"),
         DeclareLaunchArgument(
-            "tracker_max_missed", default_value="3",
-            description="トラッカ見失い許容フレーム数"),
+            "tracker_max_missed", default_value="4",
+            description="トラッカ見失い許容フレーム数（2相交互ズーム間の維持を含む）"),
         DeclareLaunchArgument(
             "use_topic_input", default_value="false",
             description="npu 時に V4L2 ではなく image_topic から画像を受信するか"),

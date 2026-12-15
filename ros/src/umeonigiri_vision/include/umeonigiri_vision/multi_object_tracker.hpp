@@ -11,11 +11,13 @@ namespace umeonigiri_vision
 struct TrackerConfig
 {
   float iou_threshold = 0.30F;      // Min IoU for same-class association
-  int min_hits = 2;                 // Consecutive hits before emitting a track (suppresses single-frame FP)
-  int max_missed = 3;               // Max missed frames before dropping a track
+  int min_hits = 2;                 // Consecutive hits before emitting a high-score track
+  int max_missed = 4;               // Max missed frames before dropping a track (covers alternating zoom phases)
   float alpha = 0.65F;              // Alpha-beta position/size gain
   float beta = 0.25F;               // Alpha-beta velocity gain
   float high_score_thres = 0.40F;   // Stage-1 high-confidence threshold (ByteTrack)
+  float low_spawn_thres = 0.22F;    // Minimum score for temporal-consensus tentative track spawn
+  int low_score_min_hits = 4;       // Consecutive hits required to promote a low-score tentative track
   float missed_vel_damping = 0.80F; // Velocity decay per missed frame to prevent occlusion runaway
 };
 
@@ -95,9 +97,13 @@ public:
         continue;
       }
       const auto & d = detections[i];
-      // ByteTrack: low-score detections recover existing tracks only; do not spawn noisy new tracks.
-      if (d.score < cfg_.high_score_thres && cfg_.min_hits > 1) {
-        continue;
+      const bool is_low = (d.score < cfg_.high_score_thres);
+      if (is_low && cfg_.min_hits > 1) {
+        // Temporal consensus promotion: allow persistent low-score small/distant objects (>= low_spawn_thres)
+        // to spawn a strict tentative track that only emits after low_score_min_hits consecutive frames.
+        if (d.score < cfg_.low_spawn_thres || cfg_.low_score_min_hits <= 0) {
+          continue;
+        }
       }
       TrackState tr{};
       tr.id = next_id_++;
@@ -110,19 +116,27 @@ public:
       tr.hits = 1;
       tr.missed = 0;
       tr.matched_this_frame = true;
+      tr.spawned_low = is_low && (cfg_.min_hits > 1);
       tracks_.push_back(tr);
     }
 
     tracks_.erase(
       std::remove_if(
         tracks_.begin(), tracks_.end(),
-        [this](const TrackState & tr) {return tr.missed > cfg_.max_missed;}),
+        [this](const TrackState & tr) {
+          // Drop unconfirmed low-score tentative tracks immediately on any missed frame to block noise.
+          if (tr.spawned_low && tr.hits < cfg_.low_score_min_hits && tr.missed > 0) {
+            return true;
+          }
+          return tr.missed > cfg_.max_missed;
+        }),
       tracks_.end());
 
     std::vector<TrackedBox> out;
     out.reserve(tracks_.size());
     for (const auto & tr : tracks_) {
-      if (tr.hits >= cfg_.min_hits) {
+      const int req_hits = tr.spawned_low ? cfg_.low_score_min_hits : cfg_.min_hits;
+      if (tr.hits >= req_hits) {
         TrackedBox b{};
         b.track_id = tr.id;
         b.x0 = tr.x0;
@@ -177,6 +191,7 @@ private:
     int hits = 0;
     int missed = 0;
     bool matched_this_frame = false;
+    bool spawned_low = false;
   };
 
   struct MatchPair
@@ -259,6 +274,9 @@ private:
       tr.hits += 1;
       tr.missed = 0;
       tr.matched_this_frame = true;
+      if (high_only) {
+        tr.spawned_low = false;
+      }
       det_used_[p.det_idx] = 1;
     }
   }
@@ -273,6 +291,9 @@ private:
     cfg.beta = std::isfinite(cfg.beta) ? std::clamp(cfg.beta, 0.0F, 1.0F) : 0.25F;
     cfg.high_score_thres = std::isfinite(cfg.high_score_thres)
       ? std::clamp(cfg.high_score_thres, 0.0F, 1.0F) : 0.40F;
+    cfg.low_spawn_thres = std::isfinite(cfg.low_spawn_thres)
+      ? std::clamp(cfg.low_spawn_thres, 0.0F, cfg.high_score_thres) : 0.22F;
+    cfg.low_score_min_hits = std::max(cfg.min_hits, cfg.low_score_min_hits);
     cfg.missed_vel_damping = std::isfinite(cfg.missed_vel_damping)
       ? std::clamp(cfg.missed_vel_damping, 0.0F, 1.0F) : 0.80F;
     return cfg;

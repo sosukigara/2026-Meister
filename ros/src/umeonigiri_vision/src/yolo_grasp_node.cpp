@@ -1351,7 +1351,7 @@ int main(int argc, char ** argv)
   const int opencv_threads = node->declare_parameter<int>("opencv_threads", 2);
   const bool tracker_enabled = node->declare_parameter<bool>("tracker_enabled", true);
   const int tracker_min_hits = node->declare_parameter<int>("tracker_min_hits", 2);
-  const int tracker_max_missed = node->declare_parameter<int>("tracker_max_missed", 3);
+  const int tracker_max_missed = node->declare_parameter<int>("tracker_max_missed", 4);
   const bool class_agnostic_grasp_fallback =
     node->declare_parameter<bool>("class_agnostic_grasp_fallback", true);
   const std::string fastsam_model =
