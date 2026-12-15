@@ -98,8 +98,8 @@ def generate_launch_description():
         'vision_threads', default_value='4',
         description='ONNX inference threads (backend:=onnx 時のみ使用)')
     vision_output_fps_arg = DeclareLaunchArgument(
-        'vision_output_fps', default_value='20.0',
-        description='NPU 検出の固定配信レート [Hz]')
+        'vision_output_fps', default_value='15.0',
+        description='NPU 検出の固定配信レート [Hz] (display_fps=15.0 と 1:1・30Hz カメラ 2:1 同期)')
     vision_annotated_width_arg = DeclareLaunchArgument(
         'vision_annotated_width', default_value='320',
         description='表示用画像の幅 [px]。0 は元解像度')
