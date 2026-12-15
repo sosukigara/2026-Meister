@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Standalone vision launcher (shares pc_vision.launch.py with launch, no Nav2/Gazebo).
-# Env overrides: DEVICE, RATE, CAM_FPS, THREADS, CONF, RVIZ=1, AFFINITY, MODEL.
+# Env overrides: DEVICE, RATE, CAM_FPS, CAM_WIDTH, CAM_HEIGHT, THREADS, CONF, RVIZ=1, AFFINITY, MODEL.
 set -eo pipefail
+ulimit -n 65536 2>/dev/null || true
 
 DEVICE="${DEVICE:-/dev/video0}"
 RATE="${RATE:-30.0}"
 # Keep camera FPS >= processing rate to avoid phase-drift frame drops.
 CAM_FPS="${CAM_FPS:-30.0}"
+CAM_WIDTH="${CAM_WIDTH:-640}"
+CAM_HEIGHT="${CAM_HEIGHT:-360}"
 THREADS="${THREADS:-4}"
 CONF="${CONF:-0.25}"
 RVIZ="${RVIZ:-0}"
@@ -124,15 +127,20 @@ if [ -z "$BACKEND" ]; then
 fi
 if [ -z "$MODEL" ] && [ "$BACKEND" = "npu" ]; then
     for _cand in \
+        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11s-640x384-zoo.rknn" \
+        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8n-640x384-zoo.rknn" \
+        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11s-zoo.rknn" \
+        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8s-zoo.rknn" \
         "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8n.rknn" \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8n-zoo.rknn"; do
+        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8n-zoo.rknn" \
+        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11m-zoo.rknn"; do
         if [ -f "$_cand" ]; then
             MODEL="$_cand"
             break
         fi
     done
 fi
-echo "--- バックエンド: $BACKEND / カメラ: $DEVICE ($CAM_FPS Hz) / 処理レート: $RATE Hz / 推論スレッド: $THREADS ---"
+echo "--- バックエンド: $BACKEND / カメラ: $DEVICE (${CAM_WIDTH}x${CAM_HEIGHT} @ $CAM_FPS Hz) / 処理レート: $RATE Hz / 推論スレッド: $THREADS ---"
 TASKSET_CMD=()
 if [ -n "$AFFINITY" ]; then
     echo "--- CPU affinity: $AFFINITY (big コア固定) ---"
@@ -142,6 +150,8 @@ LAUNCH_ARGS=(
     backend:="$BACKEND"
     use_pc_camera:=true
     device:="$DEVICE"
+    camera_width:="$CAM_WIDTH"
+    camera_height:="$CAM_HEIGHT"
     camera_fps:="$CAM_FPS"
     image_topic:=/camera/image_raw
     rate:="$RATE"
@@ -151,7 +161,11 @@ LAUNCH_ARGS=(
 if [ -n "$MODEL" ]; then
     echo "--- モデル: $MODEL ---"
     export MEISTER_VISION_MODEL="$MODEL"
-    LAUNCH_ARGS+=(model_path:="$MODEL")
+    if [ "$BACKEND" = "npu" ]; then
+        LAUNCH_ARGS+=(rknn_model:="$MODEL")
+    else
+        LAUNCH_ARGS+=(model_path:="$MODEL")
+    fi
 fi
 "${TASKSET_CMD[@]}" ros2 launch umeonigiri_vision pc_vision.launch.py "${LAUNCH_ARGS[@]}" &
 LAUNCH_PID=$!

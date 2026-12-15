@@ -286,7 +286,9 @@ public:
     class_agnostic_grasp_fallback_(class_agnostic_grasp_fallback),
     compute_grasp_in_node_(compute_grasp_in_node),
     detector_(model, npu_workers), labels_(LoadLabels(labels_csv)),
-    publish_gate_(detection_fps), display_gate_(display_fps),
+    publish_gate_(detection_fps),
+    // Allow 5% jitter margin so 15 Hz display locks cleanly onto a 30 Hz USB camera without skipping to 10 Hz.
+    display_gate_(display_fps > 0.0 ? display_fps * 1.05 : 0.0),
     tracker_(MakeTrackerConfig(tracker_min_hits, tracker_max_missed, conf)),
     fastsam_(fastsam_model.empty() ? nullptr : std::make_unique<RknnFastSam>(fastsam_model))
   {

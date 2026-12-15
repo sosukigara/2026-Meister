@@ -2580,7 +2580,9 @@ int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
   auto node = std::make_shared<AutoGraspNode>();
-  rclcpp::executors::MultiThreadedExecutor exec(rclcpp::ExecutorOptions(), 2);
+  // Long-running grasp/startup/reset sequences run on detached threads, so SingleThreadedExecutor
+  // avoids MultiThreadedExecutor's 2-thread rcl_wait contention without blocking service callbacks.
+  rclcpp::executors::SingleThreadedExecutor exec;
   exec.add_node(node);
   exec.spin();
   rclcpp::shutdown();

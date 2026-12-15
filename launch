@@ -4,6 +4,8 @@
 # Set MEISTER_FAST_LAUNCH=0 to force legacy Python LaunchService; MEISTER_LAUNCH_PROFILE=1 prints timings.
 # No `set -u`: ROS setup.bash reads unset vars (AMENT_TRACE_SETUP_FILES).
 set -eo pipefail
+# Raise soft FD limit (1024 -> 65536) for FastDDS SHM + multi-node + MJPEG streams.
+ulimit -n 65536 2>/dev/null || true
 
 usage() {
     echo "Usage: $0 [--sim|--gazebo [grasp_arena|warehouse|maze|empty|stairs]]"

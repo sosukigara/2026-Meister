@@ -90,7 +90,9 @@ int main(int argc, char** argv) {
   umeonigiri_webnav::ModeWorker mode_worker("", shared_worker_node);
   umeonigiri_webnav::ParamWorker param_worker(shared_worker_node);
 
-  rclcpp::executors::MultiThreadedExecutor ros_executor(rclcpp::ExecutorOptions(), 2);
+  // All callbacks on these nodes are non-blocking (HTTP blocking waits run on httplib threads);
+  // SingleThreadedExecutor avoids MultiThreadedExecutor's 2-thread rcl_wait futex contention on A55 cores.
+  rclcpp::executors::SingleThreadedExecutor ros_executor;
   ros_executor.add_node(map_listener);
   ros_executor.add_node(vision_listener);
   ros_executor.add_node(shared_worker_node);

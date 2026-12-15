@@ -51,4 +51,14 @@ else
   echo "  -> librknnrt 2.x headers already present"
 fi
 
-echo "=== Done! Re-login (or reboot) to activate dialout group membership. ==="
+echo "=== 5. Raise file descriptor (nofile=65536) and inotify watch limits for ROS 2 / FastDDS ==="
+cat > /etc/security/limits.d/99-meister.conf <<EOF
+${TARGET_USER} soft nofile 65536
+${TARGET_USER} hard nofile 1048576
+EOF
+cat > /etc/sysctl.d/99-meister.conf <<EOF
+fs.inotify.max_user_watches = 524288
+EOF
+sysctl --system >/dev/null 2>&1 || sysctl -w fs.inotify.max_user_watches=524288 >/dev/null 2>&1 || true
+
+echo "=== Done! Re-login (or reboot) to activate dialout group and nofile limits. ==="

@@ -95,8 +95,8 @@ def generate_launch_description():
             default_value=default_rknn_model(share),
             description="RKNN モデルのパス（yolo11m/yolov8m/yolo11s/yolov8s/yolov8n の順で探索）"),
         DeclareLaunchArgument(
-            "display_fps", default_value="12.0",
-            description="npu 時の配信レート上限 [Hz]"),
+            "display_fps", default_value="15.0",
+            description="npu 時の配信レート上限 [Hz] (30Hz カメラ 2:1 同期)"),
         DeclareLaunchArgument(
             "output_fps", default_value="25.0",
             description="npu の /detections 固定配信レート [Hz]。0 はカメラ同期"),
