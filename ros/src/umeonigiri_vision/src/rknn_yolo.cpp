@@ -8,8 +8,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <future>
+#include <mutex>
 #include <vector>
 
 #if defined(__aarch64__) || defined(__ARM_NEON)
@@ -62,6 +64,23 @@ bool TryRgaResizeBgrToRgb(const cv::Mat & src_bgr, cv::Mat & dst_rgb_roi)
   if (!src_bgr.isContinuous() || !dst_rgb_roi.isContinuous()) {
     return false;
   }
+  // RK3588 RGA2 hardware only addresses physical RAM < 4 GiB when using wrapbuffer_virtualaddr_t,
+  // which causes RGA_BLIT EINVAL and kernel DMA faults on 8 GiB+ boards (Orange Pi 5 Max) under
+  // multi-threaded 3-core NPU load. Default to thread-safe ARM64 NEON OpenCV resize+cvtColor (<0.8 ms)
+  // unless explicitly opted in via MEISTER_ENABLE_RGA_VADDR=1.
+  static const bool kEnableRgaVaddr = []() {
+    const char * env = std::getenv("MEISTER_ENABLE_RGA_VADDR");
+    return env != nullptr && std::string(env) == "1";
+  }();
+  if (!kEnableRgaVaddr) {
+    return false;
+  }
+  if ((src_bgr.cols & 15) != 0 || (src_bgr.rows & 15) != 0 ||
+      (dst_rgb_roi.cols & 15) != 0 || (dst_rgb_roi.rows & 15) != 0) {
+    return false;
+  }
+  static std::mutex rga_mutex;
+  std::lock_guard<std::mutex> rga_lock(rga_mutex);
   rga_buffer_t src = wrapbuffer_virtualaddr_t(
     const_cast<uint8_t *>(src_bgr.data), src_bgr.cols, src_bgr.rows,
     src_bgr.cols, src_bgr.rows, RK_FORMAT_BGR_888);
