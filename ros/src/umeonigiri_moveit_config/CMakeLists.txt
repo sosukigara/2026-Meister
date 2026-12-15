@@ -13,6 +13,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
+find_package(rclcpp_components REQUIRED)
 find_package(control_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(moveit_msgs REQUIRED)
@@ -65,6 +66,19 @@ ament_target_dependencies(auto_grasp_node
   rclcpp rclcpp_action control_msgs geometry_msgs moveit_msgs nav2_msgs nav_msgs
   sensor_msgs std_msgs std_srvs tf2_msgs tf2_ros trajectory_msgs vision_msgs visualization_msgs)
 
+add_library(auto_grasp_node_component SHARED src/auto_grasp_node.cpp)
+target_compile_definitions(auto_grasp_node_component PRIVATE UMEONIGIRI_COMPONENT_ONLY)
+target_include_directories(auto_grasp_node_component PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+  ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(auto_grasp_node_component ${OpenCV_LIBS})
+ament_target_dependencies(auto_grasp_node_component
+  rclcpp rclcpp_action rclcpp_components control_msgs geometry_msgs moveit_msgs nav2_msgs nav_msgs
+  sensor_msgs std_msgs std_srvs tf2_msgs tf2_ros trajectory_msgs vision_msgs visualization_msgs)
+rclcpp_components_register_nodes(auto_grasp_node_component
+  "umeonigiri_moveit_config::AutoGraspNode")
+
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   find_package(ament_cmake_gtest REQUIRED)
@@ -95,6 +109,12 @@ install(TARGETS
   sim_target_detector
   auto_grasp_node
   DESTINATION lib/${PROJECT_NAME}
+)
+install(TARGETS
+  auto_grasp_node_component
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin
 )
 
 install(DIRECTORY include/

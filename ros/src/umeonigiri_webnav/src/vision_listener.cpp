@@ -18,15 +18,19 @@ constexpr double kColdStartFrameWaitSeconds = 0.8;
 VisionListener::VisionListener(rclcpp::Node::SharedPtr shared_node)
     : node_(shared_node ? std::move(shared_node)
                         : std::make_shared<rclcpp::Node>(kNodeName)) {
-  // Stay suspended until a Web UI client requests vision status/stream.
+  // Stay suspended with timer canceled (0 Hz wakeups) until a Web UI client wakes it.
   ApplyEnabled();
   reconcile_timer_ = node_->create_wall_timer(kReconcilePeriod, [this] { ApplyEnabled(); });
+  reconcile_timer_->cancel();
 }
 
 VisionListener::~VisionListener() { Shutdown(); }
 
 void VisionListener::Shutdown() {
   shutting_down_.store(true, std::memory_order_relaxed);
+  if (reconcile_timer_) {
+    reconcile_timer_->cancel();
+  }
   cache_.Shutdown();
 }
 
@@ -35,6 +39,9 @@ void VisionListener::TouchClientActivity() noexcept {
                           Clock::now().time_since_epoch())
                           .count();
   last_client_access_ns_.store(now_ns, std::memory_order_relaxed);
+  if (reconcile_timer_ && reconcile_timer_->is_canceled()) {
+    reconcile_timer_->reset();
+  }
 }
 
 bool VisionListener::IsClientRecentlyActive() const noexcept {
@@ -53,6 +60,9 @@ bool VisionListener::IsClientRecentlyActive() const noexcept {
 void VisionListener::ApplyEnabled() {
   const bool want = enabled_.load(std::memory_order_relaxed) && IsClientRecentlyActive();
   if (want == subscribed_) {
+    if (!subscribed_ && reconcile_timer_ && !reconcile_timer_->is_canceled()) {
+      reconcile_timer_->cancel();
+    }
     return;
   }
   if (want) {
@@ -70,6 +80,9 @@ void VisionListener::ApplyEnabled() {
   } else {
     image_sub_.reset();
     detections_sub_.reset();
+    if (reconcile_timer_) {
+      reconcile_timer_->cancel();
+    }
   }
   subscribed_ = want;
   subscribed_atomic_.store(want, std::memory_order_release);

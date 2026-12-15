@@ -156,10 +156,16 @@ std::string json_extract_string(const std::string & s, const std::string & key)
   return s.substr(pos, end - pos);
 }
 
-class AutoGraspNode : public rclcpp::Node {
+}  // namespace
+
+namespace umeonigiri_moveit_config
+{
+
+class AutoGraspNode : public rclcpp::Node
+{
 public:
-  AutoGraspNode()
-  : Node("auto_grasp_node")
+  explicit AutoGraspNode(const rclcpp::NodeOptions & options = rclcpp::NodeOptions())
+  : Node("auto_grasp_node", options)
   {
     cb_group_ = this->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
     det_cb_group_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
@@ -2591,12 +2597,16 @@ cleanup:
   rclcpp::TimerBase::SharedPtr startup_timer_;
 };
 
-}  // namespace
+}  // namespace umeonigiri_moveit_config
 
+#ifdef UMEONIGIRI_COMPONENT_ONLY
+#include <rclcpp_components/register_node_macro.hpp>
+RCLCPP_COMPONENTS_REGISTER_NODE(umeonigiri_moveit_config::AutoGraspNode)
+#else
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
-  auto node = std::make_shared<AutoGraspNode>();
+  auto node = std::make_shared<umeonigiri_moveit_config::AutoGraspNode>();
   // Long-running grasp/startup/reset sequences run on detached threads, so SingleThreadedExecutor
   // avoids MultiThreadedExecutor's 2-thread rcl_wait contention without blocking service callbacks.
   rclcpp::executors::SingleThreadedExecutor exec;
@@ -2605,3 +2615,4 @@ int main(int argc, char ** argv)
   rclcpp::shutdown();
   return 0;
 }
+#endif

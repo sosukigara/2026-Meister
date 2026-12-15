@@ -46,7 +46,9 @@ TeleopWorker::TeleopWorker(NavSink* nav_sink, CommandSink* command_sink,
         OnJointStates(*msg);
       });
 
+  // Keep the 20 Hz control timer paused while idle (0 Hz wakeups); reset() resumes it on demand.
   timer_ = node_->create_wall_timer(kControlPeriod, [this] { OnTimer(); });
+  timer_->cancel();
   if (owns_executor_) {
     executor_.add_node(node_);
   }
@@ -148,6 +150,9 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
     last_drive_cmd_ = std::chrono::steady_clock::now();
   }
 
+  if (moving && timer_ && timer_->is_canceled()) {
+    timer_->reset();
+  }
   PublishTwist(moving ? clamped_vx : 0.0, moving ? clamped_wz : 0.0);
   return "";
 }
@@ -181,6 +186,9 @@ std::string TeleopWorker::SetSuspension(double rocker_left, double rocker_right,
     suspension_mode_ = mode;
     suspension_commanded_ = true;
   }
+  if (timer_ && timer_->is_canceled()) {
+    timer_->reset();
+  }
   PublishSuspension(clamped);
   return "";
 }
@@ -191,6 +199,9 @@ void TeleopWorker::ResetSuspension() {
     std::lock_guard<std::mutex> lock(mutex_);
     target_susp_ = zeros;
     suspension_commanded_ = true;
+  }
+  if (timer_ && timer_->is_canceled()) {
+    timer_->reset();
   }
   PublishSuspension(zeros);
 }
@@ -203,6 +214,7 @@ void TeleopWorker::OnTimer() {
   bool publish_susp = false;
   std::array<double, 4> susp_angles{};
 
+  bool idle_now = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     ++tick_count_;
@@ -222,6 +234,7 @@ void TeleopWorker::OnTimer() {
       publish_susp = true;
       susp_angles = target_susp_;
     }
+    idle_now = !drive_active_ && !suspension_commanded_;
   }
 
   if (publish_drive) {
@@ -231,6 +244,9 @@ void TeleopWorker::OnTimer() {
   }
   if (publish_susp) {
     PublishSuspension(susp_angles);
+  }
+  if (idle_now && timer_) {
+    timer_->cancel();
   }
 }
 

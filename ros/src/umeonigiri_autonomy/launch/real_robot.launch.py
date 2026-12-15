@@ -169,39 +169,9 @@ def generate_launch_description():
     omp_env = SetEnvironmentVariable('OMP_NUM_THREADS', '2')
     openblas_env = SetEnvironmentVariable('OPENBLAS_NUM_THREADS', '2')
 
-    # Mode A: SLAM Toolbox (Mapping)
-    slam_toolbox_mapping = LifecycleNode(
-        package='slam_toolbox',
-        executable='async_slam_toolbox_node',
-        name='slam_toolbox',
-        namespace='',
-        prefix=big_core_prefix,
-        output='screen',
-        condition=is_mapping,
-        parameters=[
-            slam_mapping_params,
-            {'use_sim_time': False},
-        ],
-    )
-
-    # Mode B1: SLAM Toolbox (Localization)
-    slam_toolbox_loc = LifecycleNode(
-        package='slam_toolbox',
-        executable='localization_slam_toolbox_node',
-        name='slam_toolbox',
-        namespace='',
-        prefix=big_core_prefix,
-        output='screen',
-        condition=is_slam_loc,
-        parameters=[
-            slam_loc_params,
-            {'use_sim_time': False, 'map_file_name': map_path},
-        ],
-    )
-
-    # Single-owner map->odom switcher, Map Server, AMCL, RobotStatePublisher, D500 LiDAR,
-    # serial/IMU bridges, and active_suspension_controller are composed into nav2_container
-    # below to eliminate 8 standalone processes (~200 MB RSS, ~100 FastDDS threads).
+    # SLAM Toolbox, NavModeManager, Map Server, AMCL, RobotStatePublisher, D500 LiDAR,
+    # serial/IMU bridges, active_suspension_controller, and auto_grasp_node are all composed
+    # into nav2_container below (17 nodes in 1 process) to minimize RSS and FastDDS threads.
 
     lifecycle_manager_slam = Node(
         package='nav2_lifecycle_manager',
@@ -318,6 +288,30 @@ def generate_launch_description():
             package='nav2_amcl', plugin='nav2_amcl::AmclNode',
             name='amcl', parameters=[nav2_params_file],
             extra_arguments=intra, condition=use_nav_mode_manager),
+        ComposableNode(
+            package='slam_toolbox',
+            plugin='slam_toolbox::AsynchronousSlamToolbox',
+            name='slam_toolbox',
+            parameters=[slam_mapping_params, {'use_sim_time': False}],
+            extra_arguments=intra,
+            condition=is_mapping),
+        ComposableNode(
+            package='slam_toolbox',
+            plugin='slam_toolbox::LocalizationSlamToolbox',
+            name='slam_toolbox',
+            parameters=[slam_loc_params, {'use_sim_time': False, 'map_file_name': map_path}],
+            extra_arguments=intra,
+            condition=is_slam_loc),
+        ComposableNode(
+            package='umeonigiri_moveit_config',
+            plugin='umeonigiri_moveit_config::AutoGraspNode',
+            name='auto_grasp_node',
+            parameters=[
+                os.path.join(pkg_moveit, 'config', 'auto_grasp_real.yaml'),
+                {'use_sim_time': False},
+            ],
+            extra_arguments=intra,
+            condition=IfCondition(LaunchConfiguration('with_arm'))),
     ]
     nav2_container_mppi = ComposableNodeContainer(
         name='nav2_container',
@@ -416,19 +410,6 @@ def generate_launch_description():
         }.items()
     )
 
-    auto_grasp_real = Node(
-        package='umeonigiri_moveit_config',
-        executable='auto_grasp_node',
-        name='auto_grasp_node',
-        prefix=little_core_prefix,
-        output='screen',
-        condition=IfCondition(LaunchConfiguration('with_arm')),
-        parameters=[
-            os.path.join(pkg_moveit, 'config', 'auto_grasp_real.yaml'),
-            {'use_sim_time': False},
-        ],
-    )
-
     return LaunchDescription([
         omp_env,
         openblas_env,
@@ -460,8 +441,6 @@ def generate_launch_description():
         LogInfo(msg='=== Starting Real Robot Navigation (Orange Pi 5 Max / RK3588 Optimized) ==='),
         LogInfo(msg='Make sure your hardware (LD-D500 LiDAR, ESP32) is connected!'),
 
-        slam_toolbox_mapping,
-        slam_toolbox_loc,
         lifecycle_manager_slam,
 
         foc_bridge,
@@ -471,5 +450,4 @@ def generate_launch_description():
 
         web_nav,
         vision,
-        auto_grasp_real,
     ])
