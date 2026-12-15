@@ -70,8 +70,7 @@ int main(int argc, char** argv) {
   auto map_listener = std::make_shared<umeonigiri_webnav::MapListener>(shared_worker_node);
   auto vision_listener = std::make_shared<umeonigiri_webnav::VisionListener>(shared_worker_node);
 
-  umeonigiri_webnav::NavWorker nav_worker;
-  nav_worker.Start();
+  umeonigiri_webnav::NavWorker nav_worker(shared_worker_node);
   umeonigiri_webnav::ArmWorker arm_worker(&nav_worker, shared_worker_node);
   arm_worker.Start();
   umeonigiri_webnav::CommandWorker command_worker(&nav_worker, &arm_worker, shared_worker_node);
@@ -96,6 +95,8 @@ int main(int argc, char** argv) {
   rclcpp::executors::SingleThreadedExecutor ros_executor;
   ros_executor.add_node(shared_worker_node);
   std::thread ros_thread([&ros_executor] { ros_executor.spin(); });
+  // Start NavWorker after ros_thread spins shared_worker_node so async service/action futures complete.
+  nav_worker.Start();
   umeonigiri_webnav::RosbagWorker rosbag_worker(
       umeonigiri_webnav::RosbagWorker::ResolveDefaultBagRoot(*webui_dir));
 
@@ -136,6 +137,7 @@ int main(int argc, char** argv) {
               << "  残存サーバの停止: pkill -f umeonigiri_webnav_server" << std::endl;
     teleop_worker.StopDrive();
     command_worker.Cancel();
+    nav_worker.Stop();
     ros_executor.cancel();
     ros_thread.join();
     gamepad_worker.Stop();
@@ -144,7 +146,6 @@ int main(int argc, char** argv) {
     mode_worker.Stop();
     param_worker.Stop();
     arm_worker.Stop();
-    nav_worker.Stop();
     rclcpp::shutdown();
     return 1;
   }
@@ -153,9 +154,10 @@ int main(int argc, char** argv) {
 
   server.listen_after_bind();
 
-  // Send zero velocity, stop ROS executor callbacks, then stop worker threads before shutdown.
+  // Send zero velocity, stop NavWorker while executor is still spinning, then stop remaining workers.
   teleop_worker.StopDrive();
   command_worker.Cancel();
+  nav_worker.Stop();
   ros_executor.cancel();
   ros_thread.join();
   gamepad_worker.Stop();
@@ -165,7 +167,6 @@ int main(int argc, char** argv) {
   mode_worker.Stop();
   param_worker.Stop();
   arm_worker.Stop();
-  nav_worker.Stop();
   rclcpp::shutdown();
   return 0;
 }

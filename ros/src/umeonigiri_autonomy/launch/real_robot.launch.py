@@ -169,15 +169,6 @@ def generate_launch_description():
     omp_env = SetEnvironmentVariable('OMP_NUM_THREADS', '2')
     openblas_env = SetEnvironmentVariable('OPENBLAS_NUM_THREADS', '2')
 
-    robot_state_publisher = Node(
-        package='robot_state_publisher',
-        executable='robot_state_publisher',
-        prefix=little_core_prefix,
-        parameters=[{'robot_description': robot_description,
-                     'use_sim_time': False}],
-        output='screen'
-    )
-
     # Mode A: SLAM Toolbox (Mapping)
     slam_toolbox_mapping = LifecycleNode(
         package='slam_toolbox',
@@ -240,26 +231,8 @@ def generate_launch_description():
         }],
     )
 
-    # Mode B2: Map Server + AMCL (Localization; unactivated until nav_mode_manager activates them)
-    map_server = Node(
-        package='nav2_map_server',
-        executable='map_server',
-        name='map_server',
-        prefix=little_core_prefix,
-        output='screen',
-        condition=use_nav_mode_manager,
-        parameters=[nav2_params_file, {'yaml_filename': map_path}],
-    )
-
-    amcl = Node(
-        package='nav2_amcl',
-        executable='amcl',
-        name='amcl',
-        prefix=big_core_prefix,
-        output='screen',
-        condition=use_nav_mode_manager,
-        parameters=[nav2_params_file],
-    )
+    # Map Server + AMCL + RobotStatePublisher are composed into nav2_container below
+    # to eliminate 3 standalone processes (~90 MB RSS, ~42 FastDDS threads).
 
     foc_bridge = Node(
         package='umeonigiri_serial_bridge',
@@ -317,6 +290,23 @@ def generate_launch_description():
     intra = [{'use_intra_process_comms': True}]
     ctrl_remaps = [('cmd_vel', 'cmd_vel_nav')]
     smoother_remaps = [('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel')]
+    shared_composed_nodes = [
+        ComposableNode(
+            package='robot_state_publisher',
+            plugin='robot_state_publisher::RobotStatePublisher',
+            name='robot_state_publisher',
+            parameters=[{'robot_description': robot_description, 'use_sim_time': False}],
+            extra_arguments=intra),
+        ComposableNode(
+            package='nav2_map_server', plugin='nav2_map_server::MapServer',
+            name='map_server',
+            parameters=[nav2_params_file, {'yaml_filename': map_path}],
+            extra_arguments=intra, condition=use_nav_mode_manager),
+        ComposableNode(
+            package='nav2_amcl', plugin='nav2_amcl::AmclNode',
+            name='amcl', parameters=[nav2_params_file],
+            extra_arguments=intra, condition=use_nav_mode_manager),
+    ]
     nav2_container_mppi = ComposableNodeContainer(
         name='nav2_container',
         namespace='',
@@ -326,7 +316,7 @@ def generate_launch_description():
         prefix=big_core_prefix,
         output='screen',
         condition=use_mppi,
-        composable_node_descriptions=[
+        composable_node_descriptions=shared_composed_nodes + [
             ComposableNode(
                 package='nav2_controller', plugin='nav2_controller::ControllerServer',
                 name='controller_server', parameters=[nav2_params_file],
@@ -365,7 +355,7 @@ def generate_launch_description():
         prefix=big_core_prefix,
         output='screen',
         condition=use_rpp,
-        composable_node_descriptions=[
+        composable_node_descriptions=shared_composed_nodes + [
             ComposableNode(
                 package='nav2_controller', plugin='nav2_controller::ControllerServer',
                 name='controller_server', parameters=[nav2_params_file, rpp_overlay_file],
@@ -477,14 +467,11 @@ def generate_launch_description():
         LogInfo(msg='=== Starting Real Robot Navigation (Orange Pi 5 Max / RK3588 Optimized) ==='),
         LogInfo(msg='Make sure your hardware (LD-D500 LiDAR, ESP32) is connected!'),
 
-        robot_state_publisher,
         lidar,
         slam_toolbox_mapping,
         slam_toolbox_loc,
         nav_mode_manager,
         lifecycle_manager_slam,
-        map_server,
-        amcl,
 
         serial_bridge,
         foc_bridge,

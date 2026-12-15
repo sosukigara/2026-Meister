@@ -110,9 +110,10 @@ void RegisterVisionRoutes(httplib::Server& server, VisionSource& vision_source) 
     auto guard = std::make_shared<StreamGuard>(active_streams);
     res.set_header("Cache-Control", "no-store");
     auto last_seq = std::make_shared<long>(-1);
+    auto frame_buf = std::make_shared<std::string>();
     res.set_chunked_content_provider(
         "multipart/x-mixed-replace; boundary=" + std::string(kBoundary),
-        [&vision_source, last_seq, guard](std::size_t, httplib::DataSink& sink) {
+        [&vision_source, last_seq, frame_buf, guard](std::size_t, httplib::DataSink& sink) {
           if (!sink.is_writable() || !vision_source.IsEnabled() ||
               vision_source.IsShuttingDown()) {
             return false;
@@ -125,9 +126,12 @@ void RegisterVisionRoutes(httplib::Server& server, VisionSource& vision_source) 
           }
           *last_seq = frame->seq;
           const std::string header = MjpegHeader(*frame);
-          return sink.write(header.data(), header.size()) &&
-                 sink.write(frame->jpeg.data(), frame->jpeg.size()) &&
-                 sink.write("\r\n", 2);
+          frame_buf->clear();
+          frame_buf->reserve(header.size() + frame->jpeg.size() + 2);
+          frame_buf->append(header);
+          frame_buf->append(frame->jpeg);
+          frame_buf->append("\r\n", 2);
+          return sink.write(frame_buf->data(), frame_buf->size());
         });
   });
 

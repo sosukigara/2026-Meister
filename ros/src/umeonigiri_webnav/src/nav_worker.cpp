@@ -133,7 +133,8 @@ void NavWorker::Run() {
     }
   } cleanup{this};
 
-  node_ = std::make_shared<rclcpp::Node>("umeonigiri_webnav_commander");
+  node_ = shared_node_ ? shared_node_
+                       : std::make_shared<rclcpp::Node>("umeonigiri_webnav_commander");
   nav_client_ = rclcpp_action::create_client<NavigateToPose>(node_, "navigate_to_pose");
   through_client_ = rclcpp_action::create_client<NavigateThroughPoses>(
       node_, "navigate_through_poses");
@@ -189,7 +190,7 @@ void NavWorker::WaitUntilNav2Active() {
     }
     auto request = std::make_shared<lifecycle_msgs::srv::GetState::Request>();
     auto future = client->async_send_request(request);
-    const auto rc = rclcpp::spin_until_future_complete(node_, future, kNavigationWait);
+    const auto rc = WaitFuture(future, kNavigationWait);
     if (rc == rclcpp::FutureReturnCode::SUCCESS &&
         future.get()->current_state.label == "active") {
       RCLCPP_INFO(node_->get_logger(), "Nav2 が起動しました");
@@ -231,8 +232,7 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint, std::uint64_t t
   const auto goal_deadline = std::chrono::steady_clock::now() + kGoalResponseWait;
   bool goal_ready = false;
   while (rclcpp::ok() && !IsTourCanceled(tour_id)) {
-    if (rclcpp::spin_until_future_complete(node_, goal_future, kResultPoll) ==
-        rclcpp::FutureReturnCode::SUCCESS) {
+    if (WaitFuture(goal_future, kResultPoll) == rclcpp::FutureReturnCode::SUCCESS) {
       goal_ready = true;
       break;
     }
@@ -243,7 +243,7 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint, std::uint64_t t
   if (!goal_ready) {
     if (rclcpp::ok()) {
       auto cancel_future = nav_client_->async_cancel_all_goals();
-      rclcpp::spin_until_future_complete(node_, cancel_future, std::chrono::milliseconds(500));
+      WaitFuture(cancel_future, std::chrono::milliseconds(500));
     }
     return IsTourCanceled(tour_id) ? Outcome::kCanceled : Outcome::kFailed;
   }
@@ -253,7 +253,7 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint, std::uint64_t t
   }
   if (IsTourCanceled(tour_id)) {
     auto cancel_future = nav_client_->async_cancel_goal(goal_handle_);
-    rclcpp::spin_until_future_complete(node_, cancel_future, std::chrono::milliseconds(500));
+    WaitFuture(cancel_future, std::chrono::milliseconds(500));
     return Outcome::kCanceled;
   }
   SetTourStatus(tour_id, {{"state", "navigating"}, {"message", "移動中..."}});
@@ -262,13 +262,12 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint, std::uint64_t t
   bool cancel_sent = false;
   std::chrono::steady_clock::time_point cancel_deadline{};
   while (rclcpp::ok() && !stop_requested_.load()) {
-    if (rclcpp::spin_until_future_complete(node_, result_future, kResultPoll) ==
-        rclcpp::FutureReturnCode::SUCCESS) {
+    if (WaitFuture(result_future, kResultPoll) == rclcpp::FutureReturnCode::SUCCESS) {
       break;
     }
     if (IsTourCanceled(tour_id) && !cancel_sent) {
       auto cancel_future = nav_client_->async_cancel_goal(goal_handle_);
-      rclcpp::spin_until_future_complete(node_, cancel_future, kCancelResponseWait);
+      WaitFuture(cancel_future, kCancelResponseWait);
       cancel_sent = true;
       cancel_deadline = std::chrono::steady_clock::now() + kCancelResponseWait;
     } else if (cancel_sent && std::chrono::steady_clock::now() >= cancel_deadline) {
@@ -277,7 +276,7 @@ NavWorker::Outcome NavWorker::GoToPose(const Waypoint& waypoint, std::uint64_t t
   }
   if (stop_requested_.load() && !cancel_sent && rclcpp::ok()) {
     auto cancel_future = nav_client_->async_cancel_goal(goal_handle_);
-    rclcpp::spin_until_future_complete(node_, cancel_future, std::chrono::milliseconds(500));
+    WaitFuture(cancel_future, std::chrono::milliseconds(500));
   }
   if (!rclcpp::ok() || IsTourCanceled(tour_id)) {
     // Prefer explicit cancel flag over result code if cancel was requested mid-flight.
@@ -343,8 +342,7 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
   const auto goal_deadline = std::chrono::steady_clock::now() + kGoalResponseWait;
   bool goal_ready = false;
   while (rclcpp::ok() && !IsTourCanceled(tour_id)) {
-    if (rclcpp::spin_until_future_complete(node_, goal_future, kResultPoll) ==
-        rclcpp::FutureReturnCode::SUCCESS) {
+    if (WaitFuture(goal_future, kResultPoll) == rclcpp::FutureReturnCode::SUCCESS) {
       goal_ready = true;
       break;
     }
@@ -355,7 +353,7 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
   if (!goal_ready) {
     if (rclcpp::ok()) {
       auto cancel_future = through_client_->async_cancel_all_goals();
-      rclcpp::spin_until_future_complete(node_, cancel_future, std::chrono::milliseconds(500));
+      WaitFuture(cancel_future, std::chrono::milliseconds(500));
     }
     return IsTourCanceled(tour_id) ? Outcome::kCanceled : Outcome::kFailed;
   }
@@ -365,7 +363,7 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
   }
   if (IsTourCanceled(tour_id)) {
     auto cancel_future = through_client_->async_cancel_goal(through_goal_handle_);
-    rclcpp::spin_until_future_complete(node_, cancel_future, std::chrono::milliseconds(500));
+    WaitFuture(cancel_future, std::chrono::milliseconds(500));
     return Outcome::kCanceled;
   }
   SetTourStatus(tour_id, {{"state", "navigating"}, {"message", "移動中..."}});
@@ -374,13 +372,12 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
   bool cancel_sent = false;
   std::chrono::steady_clock::time_point cancel_deadline{};
   while (rclcpp::ok() && !stop_requested_.load()) {
-    if (rclcpp::spin_until_future_complete(node_, result_future, kResultPoll) ==
-        rclcpp::FutureReturnCode::SUCCESS) {
+    if (WaitFuture(result_future, kResultPoll) == rclcpp::FutureReturnCode::SUCCESS) {
       break;
     }
     if (IsTourCanceled(tour_id) && !cancel_sent) {
       auto cancel_future = through_client_->async_cancel_goal(through_goal_handle_);
-      rclcpp::spin_until_future_complete(node_, cancel_future, kCancelResponseWait);
+      WaitFuture(cancel_future, kCancelResponseWait);
       cancel_sent = true;
       cancel_deadline = std::chrono::steady_clock::now() + kCancelResponseWait;
     } else if (cancel_sent && std::chrono::steady_clock::now() >= cancel_deadline) {
@@ -389,7 +386,7 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
   }
   if (stop_requested_.load() && !cancel_sent && rclcpp::ok()) {
     auto cancel_future = through_client_->async_cancel_goal(through_goal_handle_);
-    rclcpp::spin_until_future_complete(node_, cancel_future, std::chrono::milliseconds(500));
+    WaitFuture(cancel_future, std::chrono::milliseconds(500));
   }
   completed = static_cast<int>(start_idx) + *leg_passed;
   if (!rclcpp::ok() || IsTourCanceled(tour_id)) {

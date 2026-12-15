@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
-// Single-thread node ownership: only worker thread_ spins node_ via spin_until_future_complete.
+// Uses shared_node (spun by external executor) when provided, else owns a private node on thread_.
 #ifndef UMEONIGIRI_WEBNAV_NAV_WORKER_HPP_
 #define UMEONIGIRI_WEBNAV_NAV_WORKER_HPP_
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
+#include <future>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -34,7 +36,8 @@ std::vector<TourLeg> PartitionTourLegs(const std::vector<Waypoint>& waypoints);
 
 class NavWorker : public NavSink {
  public:
-  NavWorker() = default;
+  explicit NavWorker(rclcpp::Node::SharedPtr shared_node = nullptr)
+      : shared_node_(std::move(shared_node)), owns_node_(shared_node_ == nullptr) {}
   ~NavWorker() override;
 
   NavWorker(const NavWorker&) = delete;
@@ -68,6 +71,30 @@ class NavWorker : public NavSink {
                      bool allow_if_canceled = false);
   bool WaitFor(std::chrono::milliseconds timeout);
 
+  template <typename FutureT>
+  rclcpp::FutureReturnCode WaitFuture(FutureT& future, std::chrono::milliseconds timeout) {
+    if (owns_node_) {
+      return rclcpp::spin_until_future_complete(node_, future, timeout);
+    }
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    constexpr auto kSlice = std::chrono::milliseconds(20);
+    while (rclcpp::ok() && !stop_requested_.load()) {
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= deadline) {
+        return future.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready
+                   ? rclcpp::FutureReturnCode::SUCCESS
+                   : rclcpp::FutureReturnCode::TIMEOUT;
+      }
+      const auto remaining =
+          std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+      const auto slice = std::max(std::chrono::milliseconds(1), std::min(kSlice, remaining));
+      if (future.wait_for(slice) == std::future_status::ready) {
+        return rclcpp::FutureReturnCode::SUCCESS;
+      }
+    }
+    return rclcpp::FutureReturnCode::INTERRUPTED;
+  }
+
   mutable std::mutex lock_;
   std::condition_variable wakeup_;
   std::deque<TourJob> queue_;
@@ -85,6 +112,8 @@ class NavWorker : public NavSink {
 
   // Accessed only by worker thread_.
   std::thread thread_;
+  rclcpp::Node::SharedPtr shared_node_;
+  bool owns_node_ = true;
   rclcpp::Node::SharedPtr node_;
   rclcpp_action::Client<nav2_msgs::action::NavigateToPose>::SharedPtr nav_client_;
   rclcpp_action::Client<nav2_msgs::action::NavigateThroughPoses>::SharedPtr through_client_;

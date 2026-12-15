@@ -236,16 +236,16 @@ std::optional<VisionFrame> VisionCache::Latest(long after_seq, double timeout_s)
   if (!msg_to_encode) {
     return std::nullopt;
   }
-  cv::Mat bgr_to_encode;
-  if (!ToBgrForEncode(*msg_to_encode, bgr_to_encode)) {
+  if (!ToBgrForEncode(*msg_to_encode, bgr_buf_)) {
     return std::nullopt;
   }
 
-  std::vector<uchar> encoded;
-  if (!cv::imencode(".jpg", bgr_to_encode, encoded, {cv::IMWRITE_JPEG_QUALITY, kJpegQuality})) {
+  encode_buf_.clear();
+  static const std::vector<int> kEncodeParams = {cv::IMWRITE_JPEG_QUALITY, kJpegQuality};
+  if (!cv::imencode(".jpg", bgr_buf_, encode_buf_, kEncodeParams)) {
     return std::nullopt;
   }
-  std::string jpeg(reinterpret_cast<const char*>(encoded.data()), encoded.size());
+  std::string jpeg(reinterpret_cast<const char*>(encode_buf_.data()), encode_buf_.size());
 
   std::lock_guard<std::mutex> lock(mutex_);
   if (seq_ == target_seq) {

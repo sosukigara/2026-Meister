@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
+#include <opencv2/core.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <vision_msgs/msg/detection2_d_array.hpp>
 
@@ -57,6 +58,8 @@ class VisionCache {
   // Lock ordering: acquire encode_mutex_ before mutex_ to deduplicate JPEG encodes
   // without stalling SetFrame() or Status().
   std::mutex encode_mutex_;
+  cv::Mat bgr_buf_;
+  std::vector<unsigned char> encode_buf_;
   mutable std::mutex mutex_;
   std::condition_variable frame_cv_;
   bool shutting_down_ = false;
