@@ -957,7 +957,7 @@ refreshAll(true);
   const delay = !mapView.hasMap() ? 250 : mode.currentMode() === 'mapping' ? 1000 : 2000;
   setTimeout(async () => {
     try {
-      await loadMap(false);
+      if (!document.hidden) await loadMap(false);
     } catch {
     } finally {
       scheduleMapPoll();

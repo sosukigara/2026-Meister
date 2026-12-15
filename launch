@@ -649,7 +649,7 @@ else
         wait "$LAUNCH_PID" || exit $?
         exit 1
       fi
-      if timeout 2 ros2 topic echo /scan --once --no-arr >/dev/null 2>&1; then
+      if timeout 2 ros2 topic echo --no-daemon /scan --once --no-arr >/dev/null 2>&1; then
         echo "   /scan 実データ受信 (${i} 秒)"
         SCAN_READY=1
         break

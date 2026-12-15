@@ -14,6 +14,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -179,7 +180,11 @@ public:
 
   ~D500Node()
   {
-    rx_stop_.store(true, std::memory_order_release);
+    {
+      std::lock_guard<std::mutex> lock(rx_stop_mutex_);
+      rx_stop_.store(true, std::memory_order_release);
+    }
+    rx_stop_cv_.notify_all();
     if (rx_thread_.joinable()) {
       rx_thread_.join();
     }
@@ -322,13 +327,10 @@ private:
 
   void interruptibleSleepMs(int total_ms) const
   {
-    constexpr int kSliceMs = 20;
-    for (int elapsed = 0; elapsed < total_ms; elapsed += kSliceMs) {
-      if (rx_stop_.load(std::memory_order_acquire) || !rclcpp::ok()) {
-        return;
-      }
-      std::this_thread::sleep_for(std::chrono::milliseconds(std::min(kSliceMs, total_ms - elapsed)));
-    }
+    std::unique_lock<std::mutex> lock(rx_stop_mutex_);
+    rx_stop_cv_.wait_for(
+      lock, std::chrono::milliseconds(total_ms),
+      [this]() { return rx_stop_.load(std::memory_order_acquire) || !rclcpp::ok(); });
   }
 
   void pollLoop()
@@ -604,6 +606,8 @@ private:
   double latest_pitch_{0.0};
   int64_t latest_imu_ns_{0};
   std::atomic<bool> rx_stop_{false};
+  mutable std::mutex rx_stop_mutex_;
+  mutable std::condition_variable rx_stop_cv_;
   std::thread rx_thread_;
 
   bool has_last_angle_{false};

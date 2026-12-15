@@ -831,7 +831,11 @@ private:
         std::vector<char> valid(boxes.size(), 0);
         if (!boxes.empty()) {
           if (need_grasp) {
-            for (size_t i = 0; i < boxes.size(); ++i) {
+            // Limit per-frame Otsu/Canny contour analysis to top-K highest-confidence boxes
+            // so crowded scenes (15-20 detections) don't burn A76 CPU on background objects.
+            constexpr size_t kMaxGraspCandidates = 5;
+            const size_t limit = std::min(boxes.size(), kMaxGraspCandidates);
+            for (size_t i = 0; i < limit; ++i) {
               valid[i] = ComputeGrasp(frame, boxes[i], grasps[i]) ? 1 : 0;
             }
           }

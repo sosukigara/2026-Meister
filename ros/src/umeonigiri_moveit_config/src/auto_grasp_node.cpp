@@ -467,6 +467,19 @@ private:
   void startup_sequence()
   {
     set_state("INIT_SCAN");
+    if (!geometry_verified_) {
+      RCLCPP_WARN(
+          this->get_logger(),
+          "geometry_verified is false; blocking all startup arm and gripper motion.");
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        busy_ = false;
+        latest_label_.clear();
+      }
+      set_state("SEARCHING");
+      RCLCPP_INFO(this->get_logger(), "Ready and searching for visual landmarks (fail-closed).");
+      return;
+    }
     if (!arm_client_->wait_for_action_server(std::chrono::seconds(20))) {
       RCLCPP_ERROR(this->get_logger(), "Arm trajectory action server unavailable on startup.");
       {
@@ -485,16 +498,10 @@ private:
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
 
-    if (geometry_verified_) {
-      command_gripper(grasp_cfg_.gripper_open_m);
-      if (init_look_floor_) {
-        RCLCPP_INFO(this->get_logger(), "Moving to look_floor scan posture...");
-        move_joint_quintic(grasp_cfg_.look_floor_joints);
-      }
-    } else {
-      RCLCPP_WARN(
-          this->get_logger(),
-          "geometry_verified is false; blocking all startup arm and gripper motion.");
+    command_gripper(grasp_cfg_.gripper_open_m);
+    if (init_look_floor_) {
+      RCLCPP_INFO(this->get_logger(), "Moving to look_floor scan posture...");
+      move_joint_quintic(grasp_cfg_.look_floor_joints);
     }
     {
       std::lock_guard<std::mutex> lk(mtx_);
