@@ -14,6 +14,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import inspect
 from pathlib import Path
 
 import torch
@@ -86,19 +87,19 @@ def main() -> int:
     for s in range(3):
         output_names.extend([f"reg_{s}", f"cls_{s}", f"sum_{s}"])
 
+    export_kwargs = dict(
+        opset_version=args.opset,
+        input_names=["images"],
+        output_names=output_names,
+        do_constant_folding=True,
+    )
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        export_kwargs["dynamo"] = False
+
     with torch.no_grad():
         outs = wrapper(dummy)
         print("Output shapes:", [tuple(t.shape) for t in outs])
-        torch.onnx.export(
-            wrapper,
-            dummy,
-            str(out_path),
-            opset_version=args.opset,
-            input_names=["images"],
-            output_names=output_names,
-            do_constant_folding=True,
-            dynamo=False,
-        )
+        torch.onnx.export(wrapper, dummy, str(out_path), **export_kwargs)
 
     print(f"Exported Rockchip 9-output ONNX: {out_path} ({out_path.stat().st_size / 1e6:.2f} MB)")
     return 0

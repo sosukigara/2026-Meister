@@ -147,7 +147,7 @@ export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
 FASTDDS_PROFILE="$WS/install/.meister_fastdds_profile.xml"
 _ensure_fastdds_profile() {
     [[ -n "${FASTRTPS_DEFAULT_PROFILES_FILE:-}" || -n "${FASTDDS_DEFAULT_PROFILES_FILE:-}" ]] && return 0
-    if [[ ! -s "$FASTDDS_PROFILE" && -d "$WS/install" ]]; then
+    if [[ ( ! -s "$FASTDDS_PROFILE" || "$WORKSPACE_ROOT/launch" -nt "$FASTDDS_PROFILE" ) && -d "$WS/install" ]]; then
         local tmp
         tmp="$(mktemp "${FASTDDS_PROFILE}.XXXXXX")"
         cat > "$tmp" <<'XML'
@@ -161,7 +161,7 @@ _ensure_fastdds_profile() {
             <count>5</count>
             <period><sec>0</sec><nanosec>10000000</nanosec></period>
           </initialAnnouncements>
-          <leaseAnnouncement><sec>0</sec><nanosec>500000000</nanosec></leaseAnnouncement>
+          <leaseAnnouncement><sec>3</sec><nanosec>0</nanosec></leaseAnnouncement>
         </discovery_config>
       </builtin>
     </rtps>

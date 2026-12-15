@@ -431,11 +431,12 @@ int main(int argc, char **argv) {
       }
     }
     added_nodes = 0;
-    // Destroy node instances in strict reverse creation order before unloading factories/libs.
+    // Destroy node instances in strict reverse creation order, shut down rclcpp/DDS
+    // before unloading component shared libraries (prevents SIGSEGV on dlclose).
     while (!wrappers.empty()) wrappers.pop_back();
+    if (rclcpp::ok()) rclcpp::shutdown();
     while (!factories.empty()) factories.pop_back();
     while (!loaded_libs.empty()) loaded_libs.pop_back();
-    if (rclcpp::ok()) rclcpp::shutdown();
   };
 
   try {
