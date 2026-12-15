@@ -736,6 +736,8 @@ private:
   void CaptureLoop()
   {
     int read_failures = 0;
+    auto last_retrieve = std::chrono::steady_clock::time_point{};
+    bool has_latest_frame = false;
     while (rclcpp::ok() && !stop_.load(std::memory_order_acquire)) {
       if (!capture_.isOpened()) {
         if (!OpenCapture()) {
@@ -743,8 +745,8 @@ private:
         }
         continue;
       }
-      cv::Mat frame;
-      if (!capture_.read(frame) || frame.empty()) {
+      // Grab first without decoding MJPG so skipped frames cost ~0 CPU while keeping V4L2 ring fresh.
+      if (!capture_.grab()) {
         if (++read_failures >= 50) {
           RCLCPP_WARN(node_->get_logger(), "カメラ取得失敗が続いたため再接続します: %s",
             device_.c_str());
@@ -764,16 +766,66 @@ private:
       const bool det_active =
         pub_detections_->get_subscription_count() > 0 ||
         pub_target_->get_subscription_count() > 0;
-      // Adaptive NPU dispatch rate: full output_fps when visual stream is viewed,
-      // 15 Hz for background detection-only consumers, and skip NPU when no consumer exists
-      // (latest_ is still refreshed for on-demand /grasp_once).
-      const double min_infer_period = visual_active
-        ? output_period_
-        : std::max(output_period_, 1.0 / 15.0);
+      // Adaptive NPU dispatch rate:
+      // - visual_active: full output_fps (aligned 1:1 with display_fps to avoid phase drops)
+      // - det_active with recent target (<2s): up to 15 Hz full precision
+      // - det_active idle patrol (>2s zero detections): 8 Hz to avoid NPU/DDR saturation
+      // - no subscribers: 0 Hz NPU (latest_ still refreshed at 4 Hz for /grasp_once)
+      const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        now_cap.time_since_epoch()).count();
+      const bool recent_target =
+        last_det_count_.load(std::memory_order_relaxed) > 0 ||
+        (now_ns - last_nonzero_det_ns_.load(std::memory_order_relaxed)) < 2000000000LL;
+      double min_infer_period = output_period_;
+      if (!visual_active) {
+        min_infer_period = recent_target
+          ? std::max(output_period_, 1.0 / 15.0)
+          : std::max(output_period_, 1.0 / 8.0);
+      }
       const bool dispatch_infer = (visual_active || det_active) && (
         min_infer_period <= 0.0 ||
         std::chrono::duration<double>(now_cap - last_infer_dispatch_).count() >=
         min_infer_period * 0.95);
+
+      const double since_retrieve = (last_retrieve.time_since_epoch().count() > 0)
+        ? std::chrono::duration<double>(now_cap - last_retrieve).count()
+        : 1e9;
+      bool need_retrieve = !has_latest_frame || dispatch_infer;
+      if (!need_retrieve) {
+        if (output_period_ > 0.0) {
+          const double visual_period = (display_period_ > 0.0) ? display_period_ : output_period_;
+          if (visual_active && since_retrieve >= visual_period * 0.90) {
+            need_retrieve = true;
+          } else if (since_retrieve >= 0.25) {
+            // Keep latest_ fresh at >=4 Hz for on-demand /grasp_once even when idle.
+            need_retrieve = true;
+          }
+        } else {
+          const double since_publish =
+            std::chrono::duration<double>(now_cap - last_publish_).count();
+          if (display_period_ <= 0.0 || since_publish >= display_period_) {
+            need_retrieve = true;
+          }
+        }
+      }
+      if (!need_retrieve) {
+        continue;
+      }
+
+      cv::Mat frame;
+      if (!capture_.retrieve(frame) || frame.empty()) {
+        if (++read_failures >= 50) {
+          RCLCPP_WARN(node_->get_logger(), "カメラデコード失敗が続いたため再接続します: %s",
+            device_.c_str());
+          capture_.release();
+          read_failures = 0;
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        continue;
+      }
+      last_retrieve = now_cap;
+      has_latest_frame = true;
+
       bool first_frame = false;
       {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -975,6 +1027,12 @@ private:
           valid_ = valid;
           boxes_stamp_ = stamp;
           has_boxes_stamp_ = true;
+        }
+        last_det_count_.store(boxes.size(), std::memory_order_relaxed);
+        if (!boxes.empty()) {
+          const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+          last_nonzero_det_ns_.store(now_ns, std::memory_order_relaxed);
         }
         if (topic_input_) {
           const auto now = std::chrono::steady_clock::now();
@@ -1301,6 +1359,8 @@ private:
   int frames_ = 0;
   std::chrono::steady_clock::time_point last_publish_ {};
   std::chrono::steady_clock::time_point last_infer_dispatch_ {};
+  std::atomic<size_t> last_det_count_{0};
+  std::atomic<int64_t> last_nonzero_det_ns_{0};
   std::vector<YoloBox> boxes_;
   std::vector<GraspTarget> grasps_;
   std::vector<char> valid_;

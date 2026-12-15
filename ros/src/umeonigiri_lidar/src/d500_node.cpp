@@ -104,57 +104,6 @@ public:
 
     scan_pub_ = this->create_publisher<sensor_msgs::msg::LaserScan>(topic_name_, 10);
 
-    if (filter_cfg_.tilt_compensation_enabled && !imu_topic_.empty()) {
-      imu_sub_ = this->create_subscription<sensor_msgs::msg::Imu>(
-        imu_topic_, rclcpp::SensorDataQoS(),
-        [this](const sensor_msgs::msg::Imu::SharedPtr msg) {
-          const auto & q = msg->orientation;
-          if (!std::isfinite(q.x) || !std::isfinite(q.y) ||
-              !std::isfinite(q.z) || !std::isfinite(q.w)) {
-            return;
-          }
-          const double norm_sq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-          if (norm_sq < 1e-12) {
-            return;
-          }
-          const double inv_norm = 1.0 / std::sqrt(norm_sq);
-          const double qx = q.x * inv_norm;
-          const double qy = q.y * inv_norm;
-          const double qz = q.z * inv_norm;
-          const double qw = q.w * inv_norm;
-          const double sinr = 2.0 * (qw * qx + qy * qz);
-          const double cosr = 1.0 - 2.0 * (qx * qx + qy * qy);
-          const double sinp = std::clamp(2.0 * (qw * qy - qz * qx), -1.0, 1.0);
-          const double roll = std::atan2(sinr, cosr);
-          const double pitch = std::asin(sinp);
-          if (!std::isfinite(roll) || !std::isfinite(pitch)) {
-            return;
-          }
-          const int64_t stamp_ns = this->now().nanoseconds();
-          std::lock_guard<std::mutex> lock(imu_mutex_);
-          latest_roll_ = roll;
-          latest_pitch_ = pitch;
-          latest_imu_ns_ = stamp_ns;
-        });
-    }
-
-    if (filter_cfg_.deskew_enabled && !odom_topic_.empty()) {
-      odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
-        odom_topic_, rclcpp::SensorDataQoS(),
-        [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
-          const double vx = msg->twist.twist.linear.x;
-          const double wz = msg->twist.twist.angular.z;
-          if (!std::isfinite(vx) || !std::isfinite(wz)) {
-            return;
-          }
-          const int64_t stamp_ns = this->now().nanoseconds();
-          std::lock_guard<std::mutex> lock(odom_mutex_);
-          latest_vx_ = vx;
-          latest_wz_ = wz;
-          latest_odom_ns_ = stamp_ns;
-        });
-    }
-
     if (!openSerial()) {
       RCLCPP_WARN(
         this->get_logger(),
@@ -172,6 +121,12 @@ public:
         range_min_
       );
     }
+
+    // Only subscribe to high-rate /odom and /imu while LiDAR serial is connected so
+    // an unplugged LiDAR does not wake this node 50 times/sec doing nothing.
+    syncSubscriptions();
+    sub_sync_timer_ = this->create_wall_timer(
+      std::chrono::seconds(1), [this] { syncSubscriptions(); });
 
     // Use a blocking poll() RX thread instead of 500 Hz timer polling; also handles reconnects.
     rx_stop_.store(false, std::memory_order_release);
@@ -254,8 +209,68 @@ private:
     }
   }
 
+  void syncSubscriptions()
+  {
+    const bool connected = serial_connected_.load(std::memory_order_acquire);
+    if (connected) {
+      if (filter_cfg_.tilt_compensation_enabled && !imu_topic_.empty() && !imu_sub_) {
+        imu_sub_ = this->create_subscription<sensor_msgs::msg::Imu>(
+          imu_topic_, rclcpp::SensorDataQoS(),
+          [this](const sensor_msgs::msg::Imu::SharedPtr msg) {
+            const auto & q = msg->orientation;
+            if (!std::isfinite(q.x) || !std::isfinite(q.y) ||
+                !std::isfinite(q.z) || !std::isfinite(q.w)) {
+              return;
+            }
+            const double norm_sq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+            if (norm_sq < 1e-12) {
+              return;
+            }
+            const double inv_norm = 1.0 / std::sqrt(norm_sq);
+            const double qx = q.x * inv_norm;
+            const double qy = q.y * inv_norm;
+            const double qz = q.z * inv_norm;
+            const double qw = q.w * inv_norm;
+            const double sinr = 2.0 * (qw * qx + qy * qz);
+            const double cosr = 1.0 - 2.0 * (qx * qx + qy * qy);
+            const double sinp = std::clamp(2.0 * (qw * qy - qz * qx), -1.0, 1.0);
+            const double roll = std::atan2(sinr, cosr);
+            const double pitch = std::asin(sinp);
+            if (!std::isfinite(roll) || !std::isfinite(pitch)) {
+              return;
+            }
+            const int64_t stamp_ns = this->now().nanoseconds();
+            std::lock_guard<std::mutex> lock(imu_mutex_);
+            latest_roll_ = roll;
+            latest_pitch_ = pitch;
+            latest_imu_ns_ = stamp_ns;
+          });
+      }
+      if (filter_cfg_.deskew_enabled && !odom_topic_.empty() && !odom_sub_) {
+        odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
+          odom_topic_, rclcpp::SensorDataQoS(),
+          [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
+            const double vx = msg->twist.twist.linear.x;
+            const double wz = msg->twist.twist.angular.z;
+            if (!std::isfinite(vx) || !std::isfinite(wz)) {
+              return;
+            }
+            const int64_t stamp_ns = this->now().nanoseconds();
+            std::lock_guard<std::mutex> lock(odom_mutex_);
+            latest_vx_ = vx;
+            latest_wz_ = wz;
+            latest_odom_ns_ = stamp_ns;
+          });
+      }
+    } else {
+      imu_sub_.reset();
+      odom_sub_.reset();
+    }
+  }
+
   void closeSerial() noexcept
   {
+    serial_connected_.store(false, std::memory_order_release);
     if (serial_fd_ >= 0) {
       close(serial_fd_);
       serial_fd_ = -1;
@@ -321,6 +336,7 @@ private:
     }
 
     tcflush(serial_fd_, TCIFLUSH);
+    serial_connected_.store(true, std::memory_order_release);
 
     return true;
   }
@@ -606,6 +622,7 @@ private:
   double latest_pitch_{0.0};
   int64_t latest_imu_ns_{0};
   std::atomic<bool> rx_stop_{false};
+  std::atomic<bool> serial_connected_{false};
   mutable std::mutex rx_stop_mutex_;
   mutable std::condition_variable rx_stop_cv_;
   std::thread rx_thread_;
@@ -623,6 +640,7 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr scan_pub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
+  rclcpp::TimerBase::SharedPtr sub_sync_timer_;
 };
 
 int main(int argc, char** argv)

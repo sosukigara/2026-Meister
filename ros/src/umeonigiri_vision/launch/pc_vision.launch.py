@@ -104,8 +104,8 @@ def generate_launch_description():
             "display_fps", default_value="15.0",
             description="npu 時の配信レート上限 [Hz] (30Hz カメラ 2:1 同期)"),
         DeclareLaunchArgument(
-            "output_fps", default_value="20.0",
-            description="npu の /detections 固定配信レート [Hz]。0 はカメラ同期"),
+            "output_fps", default_value="15.0",
+            description="npu の /detections 固定配信レート [Hz] (display_fps と 1:1 同期・30Hz カメラ 2:1)。0 はカメラ同期"),
         DeclareLaunchArgument(
             "annotated_width", default_value="320",
             description="表示用画像の幅 [px]。0 で元解像度"),

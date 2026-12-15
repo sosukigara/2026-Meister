@@ -321,46 +321,48 @@ public:
     grip_client_ = rclcpp_action::create_client<GripperCommand>(
         this, "virtual_gripper_controller/gripper_cmd", cb_group_);
 
-    // Subscriptions
+    // Subscriptions (skip high-rate sensor/detection wakeups while geometry_verified is false fail-closed).
     rclcpp::SubscriptionOptions sub_opts;
     sub_opts.callback_group = cb_group_;
 
-    js_sub_ = this->create_subscription<sensor_msgs::msg::JointState>(
-        "/joint_states",
-        20,
-      [this](const sensor_msgs::msg::JointState::SharedPtr msg) {on_joint_states(*msg);},
-        sub_opts);
-
-    rclcpp::SubscriptionOptions det_sub_opts;
-    det_sub_opts.callback_group = det_cb_group_;
-    det_sub_ = this->create_subscription<vision_msgs::msg::Detection2DArray>(
-        det_topic,
-        10,
-      [this](const vision_msgs::msg::Detection2DArray::SharedPtr msg) {on_detections(*msg);},
-        det_sub_opts);
-
-    grasp_res_sub_ = this->create_subscription<std_msgs::msg::String>(
-        "/auto_grasp/grasp_result",
-        10,
-      [this](const std_msgs::msg::String::SharedPtr msg) {on_grasp_result(*msg);},
-        sub_opts);
-
-    odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
-        odom_topic,
-        20,
-      [this](const nav_msgs::msg::Odometry::SharedPtr msg) {on_odom(*msg);},
-        sub_opts);
-
-    if (map_wall_avoidance_enabled_) {
-      auto map_qos = rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local();
-      map_sub_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
-          map_topic,
-          map_qos,
-        [this](const nav_msgs::msg::OccupancyGrid::SharedPtr msg) {on_map(*msg);},
+    if (geometry_verified_) {
+      js_sub_ = this->create_subscription<sensor_msgs::msg::JointState>(
+          "/joint_states",
+          20,
+        [this](const sensor_msgs::msg::JointState::SharedPtr msg) {on_joint_states(*msg);},
           sub_opts);
 
-      tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
-      tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_, this, false);
+      rclcpp::SubscriptionOptions det_sub_opts;
+      det_sub_opts.callback_group = det_cb_group_;
+      det_sub_ = this->create_subscription<vision_msgs::msg::Detection2DArray>(
+          det_topic,
+          10,
+        [this](const vision_msgs::msg::Detection2DArray::SharedPtr msg) {on_detections(*msg);},
+          det_sub_opts);
+
+      grasp_res_sub_ = this->create_subscription<std_msgs::msg::String>(
+          "/auto_grasp/grasp_result",
+          10,
+        [this](const std_msgs::msg::String::SharedPtr msg) {on_grasp_result(*msg);},
+          sub_opts);
+
+      odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
+          odom_topic,
+          20,
+        [this](const nav_msgs::msg::Odometry::SharedPtr msg) {on_odom(*msg);},
+          sub_opts);
+
+      if (map_wall_avoidance_enabled_) {
+        auto map_qos = rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local();
+        map_sub_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
+            map_topic,
+            map_qos,
+          [this](const nav_msgs::msg::OccupancyGrid::SharedPtr msg) {on_map(*msg);},
+            sub_opts);
+
+        tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
+        tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_, this, false);
+      }
     }
 
     // Services
@@ -399,13 +401,15 @@ public:
         rclcpp::ServicesQoS(),
         cb_group_);
 
-    // 60 Hz RViz visualization timer
-    const auto rviz_period =
-      std::chrono::duration<double>(1.0 / std::max(1.0, rviz_rate_hz_));
-    rviz_timer_ = this->create_wall_timer(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(rviz_period),
-      [this]() {publish_rviz_visuals();},
-        rviz_cb_group_);
+    // 60 Hz RViz visualization timer (skip when geometry_verified is false fail-closed).
+    if (geometry_verified_) {
+      const auto rviz_period =
+        std::chrono::duration<double>(1.0 / std::max(1.0, rviz_rate_hz_));
+      rviz_timer_ = this->create_wall_timer(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(rviz_period),
+        [this]() {publish_rviz_visuals();},
+          rviz_cb_group_);
+    }
 
     RCLCPP_INFO(
         this->get_logger(),
