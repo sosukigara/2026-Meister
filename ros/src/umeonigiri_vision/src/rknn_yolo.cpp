@@ -81,12 +81,6 @@ RknnYolo::~RknnYolo()
       rknn_destroy_mem(*static_cast<rknn_context *>(ctx_), static_cast<rknn_tensor_mem *>(input_mem_));
       input_mem_ = nullptr;
     }
-    for (void * mem : output_mems_) {
-      if (mem != nullptr) {
-        rknn_destroy_mem(*static_cast<rknn_context *>(ctx_), static_cast<rknn_tensor_mem *>(mem));
-      }
-    }
-    output_mems_.clear();
 #endif
     rknn_destroy(*static_cast<rknn_context *>(ctx_));
     delete static_cast<rknn_context *>(ctx_);
@@ -260,59 +254,6 @@ bool RknnYolo::QueryShapes()
     }
   }
 
-#ifdef HAVE_RKNN_MEM_SYNC
-  // DMA zero-copy outputs for contiguous NCHW INT8 models (eliminates rknn_outputs_get memcpy).
-  bool all_int8 = true;
-  for (int i = 0; i < n_output_; ++i) {
-    if (outputs_[static_cast<size_t>(i)].is_float) {
-      all_int8 = false;
-      break;
-    }
-  }
-  if (all_int8) {
-    std::vector<void *> cand_mems(static_cast<size_t>(n_output_), nullptr);
-    bool zc_ok = true;
-    for (int i = 0; i < n_output_; ++i) {
-      rknn_tensor_attr out{};
-      out.index = static_cast<uint32_t>(i);
-      if (rknn_query(*ctx, RKNN_QUERY_OUTPUT_ATTR, &out, sizeof(out)) != RKNN_SUCC ||
-          out.type != RKNN_TENSOR_INT8 || out.fmt != RKNN_TENSOR_NCHW ||
-          (out.size_with_stride != 0 && out.size_with_stride != out.size))
-      {
-        zc_ok = false;
-        break;
-      }
-      const size_t expected_bytes =
-        static_cast<size_t>(outputs_[static_cast<size_t>(i)].channels) *
-        static_cast<size_t>(outputs_[static_cast<size_t>(i)].height) *
-        static_cast<size_t>(outputs_[static_cast<size_t>(i)].width);
-      const uint32_t alloc_sz = std::max(out.size_with_stride, out.size);
-      if (alloc_sz < expected_bytes) {
-        zc_ok = false;
-        break;
-      }
-      rknn_tensor_mem * mem = rknn_create_mem(*ctx, alloc_sz);
-      if (mem == nullptr || rknn_set_io_mem(*ctx, mem, &out) != RKNN_SUCC) {
-        if (mem != nullptr) {
-          rknn_destroy_mem(*ctx, mem);
-        }
-        zc_ok = false;
-        break;
-      }
-      cand_mems[static_cast<size_t>(i)] = mem;
-    }
-    if (zc_ok) {
-      output_mems_ = std::move(cand_mems);
-      zero_copy_outputs_ = true;
-    } else {
-      for (void * m : cand_mems) {
-        if (m != nullptr) {
-          rknn_destroy_mem(*ctx, static_cast<rknn_tensor_mem *>(m));
-        }
-      }
-    }
-  }
-#endif
   return true;
 }
 
@@ -697,15 +638,13 @@ std::vector<YoloBox> RknnYolo::Detect(
   input.pass_through = 0;
 
   std::array<rknn_output, kBranchCount * 3> outputs{};
-  if (!zero_copy_outputs_) {
-    for (int i = 0; i < n_output_; ++i) {
-      const size_t idx = static_cast<size_t>(i);
-      outputs[idx].index = static_cast<uint32_t>(i);
-      outputs[idx].want_float = outputs_[idx].is_float ? 1 : 0;
-      outputs[idx].is_prealloc = 1;
-      outputs[idx].buf = output_buffers_[idx].data();
-      outputs[idx].size = static_cast<uint32_t>(output_buffers_[idx].size());
-    }
+  for (int i = 0; i < n_output_; ++i) {
+    const size_t idx = static_cast<size_t>(i);
+    outputs[idx].index = static_cast<uint32_t>(i);
+    outputs[idx].want_float = outputs_[idx].is_float ? 1 : 0;
+    outputs[idx].is_prealloc = 1;
+    outputs[idx].buf = output_buffers_[idx].data();
+    outputs[idx].size = static_cast<uint32_t>(output_buffers_[idx].size());
   }
 
   bool input_ok = false;
@@ -722,29 +661,7 @@ std::vector<YoloBox> RknnYolo::Detect(
   if (!input_ok || rknn_run(*ctx, nullptr) != RKNN_SUCC) {
     return result;
   }
-
-  bool output_ok = true;
-#ifdef HAVE_RKNN_MEM_SYNC
-  if (zero_copy_outputs_) {
-    for (int i = 0; i < n_output_; ++i) {
-      const size_t idx = static_cast<size_t>(i);
-      auto * mem = static_cast<rknn_tensor_mem *>(output_mems_[idx]);
-      if (rknn_mem_sync(*ctx, mem, RKNN_MEMORY_SYNC_FROM_DEVICE) != RKNN_SUCC) {
-        output_ok = false;
-        break;
-      }
-      outputs[idx].buf = mem->virt_addr;
-      outputs[idx].size = mem->size;
-    }
-  } else {
-    output_ok =
-      rknn_outputs_get(*ctx, static_cast<uint32_t>(n_output_), outputs.data(), nullptr) == RKNN_SUCC;
-  }
-#else
-  output_ok =
-    rknn_outputs_get(*ctx, static_cast<uint32_t>(n_output_), outputs.data(), nullptr) == RKNN_SUCC;
-#endif
-  if (!output_ok) {
+  if (rknn_outputs_get(*ctx, static_cast<uint32_t>(n_output_), outputs.data(), nullptr) != RKNN_SUCC) {
     return result;
   }
 

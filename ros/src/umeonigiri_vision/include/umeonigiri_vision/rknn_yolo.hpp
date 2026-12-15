@@ -73,8 +73,6 @@ private:
 
   void * ctx_ = nullptr;        // Opaque rknn_context* to avoid exposing rknn_api.h in header
   void * input_mem_ = nullptr;  // rknn_tensor_mem* for DMA zero-copy input (nullptr if unsupported)
-  std::vector<void *> output_mems_;  // rknn_tensor_mem* per output for DMA zero-copy outputs
-  bool zero_copy_outputs_ = false;
   bool ok_ = false;
   int input_size_ = 640;
   int input_w_ = 640;
