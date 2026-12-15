@@ -8,8 +8,8 @@ DEVICE="${DEVICE:-/dev/video0}"
 RATE="${RATE:-30.0}"
 # Keep camera FPS >= processing rate to avoid phase-drift frame drops.
 CAM_FPS="${CAM_FPS:-30.0}"
-CAM_WIDTH="${CAM_WIDTH:-640}"
-CAM_HEIGHT="${CAM_HEIGHT:-360}"
+CAM_WIDTH="${CAM_WIDTH:-1280}"
+CAM_HEIGHT="${CAM_HEIGHT:-720}"
 THREADS="${THREADS:-4}"
 CONF="${CONF:-0.25}"
 RVIZ="${RVIZ:-0}"
@@ -127,13 +127,14 @@ if [ -z "$BACKEND" ]; then
 fi
 if [ -z "$MODEL" ] && [ "$BACKEND" = "npu" ]; then
     for _cand in \
+        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11m-zoo.rknn" \
         "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11s-640x384-zoo.rknn" \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8n-640x384-zoo.rknn" \
         "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11s-zoo.rknn" \
+        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8m-zoo.rknn" \
         "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8s-zoo.rknn" \
+        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8n-640x384-zoo.rknn" \
         "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8n.rknn" \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8n-zoo.rknn" \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11m-zoo.rknn"; do
+        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8n-zoo.rknn"; do
         if [ -f "$_cand" ]; then
             MODEL="$_cand"
             break

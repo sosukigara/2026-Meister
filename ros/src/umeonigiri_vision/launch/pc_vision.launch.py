@@ -11,13 +11,13 @@ from launch_ros.actions import Node
 
 def default_rknn_model(share):
     candidates = (
-        "yolo11s-640x384-zoo.rknn",
-        "yolov8n-640x384-zoo.rknn",
-        "yolo11s-zoo.rknn",
-        "yolov8s-zoo.rknn",
-        "yolov8n-zoo.rknn",
         "yolo11m-zoo.rknn",
+        "yolo11s-640x384-zoo.rknn",
+        "yolo11s-zoo.rknn",
         "yolov8m-zoo.rknn",
+        "yolov8s-zoo.rknn",
+        "yolov8n-640x384-zoo.rknn",
+        "yolov8n-zoo.rknn",
     )
     for name in candidates:
         path = os.path.join(share, "models", name)
@@ -55,17 +55,23 @@ def generate_launch_description():
             "camera_fps", default_value="30.0",
             description="PCカメラの配信フレームレート [Hz]"),
         DeclareLaunchArgument(
-            "camera_width", default_value="640",
-            description="カメラキャプチャ幅 [px] (16:9: auto_grasp_real.yaml と一致)"),
+            "camera_width", default_value="1280",
+            description="カメラキャプチャ幅 [px] (1280x720実画素→3コアタイル推論、出力座標はcoord_widthへ正規化)"),
         DeclareLaunchArgument(
-            "camera_height", default_value="360",
-            description="カメラキャプチャ高さ [px] (16:9: auto_grasp_real.yaml と一致)"),
+            "camera_height", default_value="720",
+            description="カメラキャプチャ高さ [px] (1280x720実画素→3コアタイル推論、出力座標はcoord_heightへ正規化)"),
+        DeclareLaunchArgument(
+            "coord_width", default_value="640",
+            description="/detections 出力座標系の幅 [px] (auto_grasp_real.yaml 内部パラメータと一致)"),
+        DeclareLaunchArgument(
+            "coord_height", default_value="360",
+            description="/detections 出力座標系の高さ [px] (auto_grasp_real.yaml 内部パラメータと一致)"),
         DeclareLaunchArgument(
             "image_topic", default_value="/camera/image_raw",
             description="検出ノードが購読する画像トピック名"),
         DeclareLaunchArgument(
-            "conf_threshold", default_value="0.45",
-            description="信頼度しきい値（トラッカの単発FP除去と併用）"),
+            "conf_threshold", default_value="0.35",
+            description="信頼度しきい値（ByteTrack Stage-1/2 と併用）"),
         DeclareLaunchArgument(
             "iou_threshold", default_value="0.45",
             description="NMS の IoU しきい値"),
@@ -98,7 +104,7 @@ def generate_launch_description():
             "display_fps", default_value="15.0",
             description="npu 時の配信レート上限 [Hz] (30Hz カメラ 2:1 同期)"),
         DeclareLaunchArgument(
-            "output_fps", default_value="25.0",
+            "output_fps", default_value="20.0",
             description="npu の /detections 固定配信レート [Hz]。0 はカメラ同期"),
         DeclareLaunchArgument(
             "annotated_width", default_value="320",
@@ -179,6 +185,8 @@ def generate_launch_description():
                 "device": LaunchConfiguration("device"),
                 "capture_width": LaunchConfiguration("camera_width"),
                 "capture_height": LaunchConfiguration("camera_height"),
+                "coord_width": LaunchConfiguration("coord_width"),
+                "coord_height": LaunchConfiguration("coord_height"),
                 "conf": LaunchConfiguration("conf_threshold"),
                 "iou": LaunchConfiguration("iou_threshold"),
                 "display_fps": LaunchConfiguration("display_fps"),

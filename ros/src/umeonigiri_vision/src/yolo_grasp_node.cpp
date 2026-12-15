@@ -274,7 +274,9 @@ public:
     float roi_zoom_ratio = 1.0F,
     V4l2CameraConfig camera_cfg = V4l2CameraConfig{},
     bool dual_scale_enabled = true,
-    float dual_scale_zoom = 0.55F)
+    float dual_scale_zoom = 0.55F,
+    int coord_width = kCaptureWidth,
+    int coord_height = kCaptureHeight)
   : node_(node), device_(device), conf_(conf), iou_(iou),
     roi_zoom_ratio_(std::clamp(roi_zoom_ratio, 0.35F, 1.0F)),
     dual_scale_enabled_(dual_scale_enabled),
@@ -286,6 +288,8 @@ public:
     annotated_width_(annotated_width),
     capture_width_(std::clamp(capture_width, 160, 3840)),
     capture_height_(std::clamp(capture_height, 120, 2160)),
+    coord_width_(std::max(0, coord_width)),
+    coord_height_(std::max(0, coord_height)),
     tracker_enabled_(tracker_enabled),
     class_agnostic_grasp_fallback_(class_agnostic_grasp_fallback),
     compute_grasp_in_node_(compute_grasp_in_node),
@@ -1020,7 +1024,17 @@ private:
     if (frame.empty()) {
       return cv::Mat();
     }
-    cv::Mat canvas = frame.clone();
+    cv::Mat canvas;
+    float draw_scale = 1.0F;
+    // Downscale before drawing so high-res (e.g. 1280x720) capture avoids full-res clone/draw overhead
+    // and keeps overlay strokes/text crisp on the WebUI preview.
+    if (annotated_width_ > 0 && frame.cols > annotated_width_) {
+      draw_scale = static_cast<float>(annotated_width_) / static_cast<float>(frame.cols);
+      const int out_h = std::max(1, static_cast<int>(std::lround(frame.rows * draw_scale)));
+      cv::resize(frame, canvas, cv::Size(annotated_width_, out_h), 0.0, 0.0, cv::INTER_LINEAR);
+    } else {
+      canvas = frame.clone();
+    }
     for (size_t i = 0; i < boxes.size(); ++i) {
       if (!std::isfinite(boxes[i].x0) || !std::isfinite(boxes[i].y0) ||
           !std::isfinite(boxes[i].x1) || !std::isfinite(boxes[i].y1)) {
@@ -1029,18 +1043,18 @@ private:
       const bool is_target = i == 0;
       const cv::Scalar color = is_target ? cv::Scalar(0, 255, 0) : cv::Scalar(200, 200, 200);
       const cv::Point p0(
-        std::clamp(static_cast<int>(boxes[i].x0), 0, canvas.cols - 1),
-        std::clamp(static_cast<int>(boxes[i].y0), 0, canvas.rows - 1));
+        std::clamp(static_cast<int>(boxes[i].x0 * draw_scale), 0, canvas.cols - 1),
+        std::clamp(static_cast<int>(boxes[i].y0 * draw_scale), 0, canvas.rows - 1));
       const cv::Point p1(
-        std::clamp(static_cast<int>(boxes[i].x1), 0, canvas.cols - 1),
-        std::clamp(static_cast<int>(boxes[i].y1), 0, canvas.rows - 1));
+        std::clamp(static_cast<int>(boxes[i].x1 * draw_scale), 0, canvas.cols - 1),
+        std::clamp(static_cast<int>(boxes[i].y1 * draw_scale), 0, canvas.rows - 1));
       cv::rectangle(canvas, p0, p1, color, is_target ? 2 : 1);
       const std::string label = LabelOf(boxes[i].class_id);
       char text[96];
       std::snprintf(text, sizeof(text), "%s %.2f", label.c_str(),
         std::isfinite(boxes[i].score) ? boxes[i].score : 0.0F);
-      cv::putText(canvas, text, cv::Point(p0.x, std::max(14, p0.y - 6)),
-        cv::FONT_HERSHEY_SIMPLEX, 0.5, color, 1);
+      cv::putText(canvas, text, cv::Point(p0.x, std::max(12, p0.y - 4)),
+        cv::FONT_HERSHEY_SIMPLEX, 0.4, color, 1);
       if (i >= valid.size() || i >= grasps.size() || !valid[i]) {
         continue;
       }
@@ -1056,27 +1070,29 @@ private:
           pts_finite = false;
           break;
         }
+        pts[k].x *= draw_scale;
+        pts[k].y *= draw_scale;
       }
       if (pts_finite) {
         for (int k = 0; k < 4; ++k) {
-          cv::line(canvas, pts[k], pts[(k + 1) % 4], cv::Scalar(0, 255, 255), 2);
+          cv::line(canvas, pts[k], pts[(k + 1) % 4], cv::Scalar(0, 255, 255), 1);
         }
       }
-      cv::circle(canvas, grasps[i].center, 5, cv::Scalar(0, 255, 255), -1);
+      const cv::Point2f scaled_center(grasps[i].center.x * draw_scale, grasps[i].center.y * draw_scale);
+      cv::circle(canvas, scaled_center, 3, cv::Scalar(0, 255, 255), -1);
       if (is_target) {
         char line[160];
-        std::snprintf(line, sizeof(line), "TARGET %s (%.0f,%.0f) angle %.1f width %.0fpx",
-          label.c_str(), grasps[i].center.x, grasps[i].center.y, grasps[i].angle_deg,
-          grasps[i].size.width);
-        cv::putText(canvas, line, cv::Point(8, std::max(14, canvas.rows - 12)),
-          cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(0, 255, 255), 2);
+        std::snprintf(line, sizeof(line), "TARGET %s (%.0f,%.0f) %.1fdeg",
+          label.c_str(), grasps[i].center.x, grasps[i].center.y, grasps[i].angle_deg);
+        cv::putText(canvas, line, cv::Point(6, std::max(12, canvas.rows - 8)),
+          cv::FONT_HERSHEY_SIMPLEX, 0.42, cv::Scalar(0, 255, 255), 1);
       }
     }
     char header[96];
     std::snprintf(header, sizeof(header), "infer %.1f ms  det %zu  npu %zu",
       detector_.last_infer_ms(), boxes.size(), detector_.worker_count());
-    cv::putText(canvas, header, cv::Point(8, 22), cv::FONT_HERSHEY_SIMPLEX, 0.6,
-      cv::Scalar(255, 255, 255), 2);
+    cv::putText(canvas, header, cv::Point(6, 16), cv::FONT_HERSHEY_SIMPLEX, 0.45,
+      cv::Scalar(255, 255, 255), 1);
     return canvas;
   }
 
@@ -1116,7 +1132,7 @@ private:
         RCLCPP_ERROR(node_->get_logger(), "描画画像の生成・配信に失敗しました: %s", e.what());
       }
     }
-    PublishDetections(det_stamp, boxes, grasps, valid);
+    PublishDetections(det_stamp, boxes, grasps, valid, frame.cols, frame.rows);
   }
 
   void PublishTopicResultsLocked(
@@ -1124,7 +1140,7 @@ private:
     const std::vector<YoloBox> & boxes, const std::vector<GraspTarget> & grasps,
     const std::vector<char> & valid)
   {
-    PublishDetections(stamp, boxes, grasps, valid);
+    PublishDetections(stamp, boxes, grasps, valid, frame.cols, frame.rows);
     if ((pub_annotated_->get_subscription_count() > 0 || pub_grasp_->get_subscription_count() > 0) &&
         display_gate_.Ready(now_s))
     {
@@ -1167,13 +1183,20 @@ private:
 
   void PublishDetections(
     const rclcpp::Time & stamp, const std::vector<YoloBox> & boxes,
-    const std::vector<GraspTarget> & grasps, const std::vector<char> & valid)
+    const std::vector<GraspTarget> & grasps, const std::vector<char> & valid,
+    int frame_width = 0, int frame_height = 0)
   {
     const bool want_det = pub_detections_->get_subscription_count() > 0;
     const bool want_target = pub_target_->get_subscription_count() > 0;
     if (!want_det && !want_target) {
       return;
     }
+    // Normalize detection bbox coordinates into calibrated output space (default 640x360)
+    // so high-res optical capture (e.g. 1280x720) preserves eye-in-hand camera intrinsics.
+    const double sx = (coord_width_ > 0 && frame_width > 0)
+      ? (static_cast<double>(coord_width_) / static_cast<double>(frame_width)) : 1.0;
+    const double sy = (coord_height_ > 0 && frame_height > 0)
+      ? (static_cast<double>(coord_height_) / static_cast<double>(frame_height)) : 1.0;
     static constexpr double kDegToRad = 3.141592653589793 / 180.0;
     vision_msgs::msg::Detection2DArray message;
     message.header.stamp = stamp;
@@ -1186,15 +1209,15 @@ private:
         identity.class_id = boxes[i].class_id;
         identity.class_name = LabelOf(boxes[i].class_id);
         identity.score = boxes[i].score;
-        identity.x0 = boxes[i].x0;
-        identity.y0 = boxes[i].y0;
-        identity.x1 = boxes[i].x1;
-        identity.y1 = boxes[i].y1;
+        identity.x0 = static_cast<double>(boxes[i].x0) * sx;
+        identity.y0 = static_cast<double>(boxes[i].y0) * sy;
+        identity.x1 = static_cast<double>(boxes[i].x1) * sx;
+        identity.y1 = static_cast<double>(boxes[i].y1) * sy;
       } else {
-        const SmoothedBox measured{static_cast<double>(boxes[i].x0),
-                                   static_cast<double>(boxes[i].y0),
-                                   static_cast<double>(boxes[i].x1),
-                                   static_cast<double>(boxes[i].y1),
+        const SmoothedBox measured{static_cast<double>(boxes[i].x0) * sx,
+                                   static_cast<double>(boxes[i].y0) * sy,
+                                   static_cast<double>(boxes[i].x1) * sx,
+                                   static_cast<double>(boxes[i].y1) * sy,
                                    static_cast<double>(boxes[i].score),
                                    boxes[i].class_id};
         const auto smooth = center_filter_.Update(measured);
@@ -1245,6 +1268,8 @@ private:
   int annotated_width_;
   int capture_width_;
   int capture_height_;
+  int coord_width_;
+  int coord_height_;
   bool tracker_enabled_;
   bool class_agnostic_grasp_fallback_;
   bool compute_grasp_in_node_;
@@ -1337,6 +1362,10 @@ int main(int argc, char ** argv)
     node->declare_parameter<int>("capture_width", umeonigiri_vision::kCaptureWidth));
   const int capture_height = static_cast<int>(
     node->declare_parameter<int>("capture_height", umeonigiri_vision::kCaptureHeight));
+  const int coord_width = static_cast<int>(
+    node->declare_parameter<int>("coord_width", umeonigiri_vision::kCaptureWidth));
+  const int coord_height = static_cast<int>(
+    node->declare_parameter<int>("coord_height", umeonigiri_vision::kCaptureHeight));
   const double raw_roi_zoom = node->declare_parameter<double>("roi_zoom_ratio", 1.0);
   const float roi_zoom_ratio = std::isfinite(raw_roi_zoom)
     ? static_cast<float>(std::clamp(raw_roi_zoom, 0.35, 1.0))
@@ -1367,7 +1396,7 @@ int main(int argc, char ** argv)
       npu_workers, tracker_enabled, tracker_min_hits, tracker_max_missed,
       class_agnostic_grasp_fallback, fastsam_model, compute_grasp_in_node,
       capture_width, capture_height, roi_zoom_ratio, camera_cfg,
-      dual_scale_enabled, dual_scale_zoom);
+      dual_scale_enabled, dual_scale_zoom, coord_width, coord_height);
     if (image.empty()) {
       grasp->Run();
     } else {
