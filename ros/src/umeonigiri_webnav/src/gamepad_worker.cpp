@@ -155,7 +155,10 @@ void GamepadWorker::Loop() {
           drive_sent = false;
         }
       }
-      std::this_thread::sleep_for(options_.poll_period);
+      const auto idle_sleep = std::max(
+          options_.poll_period,
+          std::min(options_.reconnect_interval, std::chrono::milliseconds(250)));
+      std::this_thread::sleep_for(idle_sleep);
       continue;
     }
 

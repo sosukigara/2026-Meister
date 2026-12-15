@@ -431,6 +431,7 @@ def generate_launch_description():
             'output_fps': LaunchConfiguration('vision_output_fps'),
             'annotated_width': LaunchConfiguration('vision_annotated_width'),
             'npu_workers': LaunchConfiguration('vision_npu_workers'),
+            'node_prefix': big_core_prefix,
         }.items()
     )
 
@@ -498,11 +499,9 @@ def generate_launch_description():
             output='screen',
         ),
 
-        TimerAction(period=6.0, actions=[
-            nav2_container_mppi,
-            nav2_container_rpp,
-            behavior_server,
-        ]),
+        nav2_container_mppi,
+        nav2_container_rpp,
+        behavior_server,
 
         web_nav,
         vision,

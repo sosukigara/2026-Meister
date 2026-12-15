@@ -68,7 +68,7 @@ bool TryRgaResizeBgrToRgb(const cv::Mat & src_bgr, cv::Mat & dst_rgb_roi)
 }  // namespace
 
 RknnYolo::RknnYolo(const std::string & model_path, int input_size, int core_mask)
-: input_size_(input_size)
+: input_size_(input_size), input_w_(input_size), input_h_(input_size)
 {
   ok_ = Load(model_path, core_mask) && QueryShapes();
 }
@@ -81,6 +81,12 @@ RknnYolo::~RknnYolo()
       rknn_destroy_mem(*static_cast<rknn_context *>(ctx_), static_cast<rknn_tensor_mem *>(input_mem_));
       input_mem_ = nullptr;
     }
+    for (void * mem : output_mems_) {
+      if (mem != nullptr) {
+        rknn_destroy_mem(*static_cast<rknn_context *>(ctx_), static_cast<rknn_tensor_mem *>(mem));
+      }
+    }
+    output_mems_.clear();
 #endif
     rknn_destroy(*static_cast<rknn_context *>(ctx_));
     delete static_cast<rknn_context *>(ctx_);
@@ -156,19 +162,21 @@ bool RknnYolo::QueryShapes()
     input_h = static_cast<int>(attr.dims[1]);
     input_w = static_cast<int>(attr.dims[2]);
   }
-  if (input_h <= 0 || input_w <= 0 || input_h != input_w) {
-    std::fprintf(stderr, "RKNN 入力形状が正方形ではありません: %dx%d\n", input_w, input_h);
+  if (input_h <= 0 || input_w <= 0) {
+    std::fprintf(stderr, "RKNN 入力形状が不正です: %dx%d\n", input_w, input_h);
     return false;
   }
-  input_size_ = input_h;
-  input_buffer_.resize(static_cast<size_t>(input_size_) * input_size_ * 3);
+  input_w_ = input_w;
+  input_h_ = input_h;
+  input_size_ = std::max(input_w_, input_h_);
+  input_buffer_.resize(static_cast<size_t>(input_w_) * input_h_ * 3);
 
 #ifdef HAVE_RKNN_MEM_SYNC
   // DMA zero-copy input via rknn_mem_sync (librknnrt 2.x).
   // Only enable when row stride has no extra padding so contiguous cv::Mat matches DMA layout.
   const bool stride_contiguous =
-    (attr.w_stride == 0 || attr.w_stride == static_cast<uint32_t>(input_size_)) &&
-    (attr.h_stride == 0 || attr.h_stride == static_cast<uint32_t>(input_size_));
+    (attr.w_stride == 0 || attr.w_stride == static_cast<uint32_t>(input_w_)) &&
+    (attr.h_stride == 0 || attr.h_stride == static_cast<uint32_t>(input_h_));
   if (stride_contiguous) {
     attr.type = RKNN_TENSOR_UINT8;
     attr.fmt = RKNN_TENSOR_NHWC;
@@ -251,6 +259,60 @@ bool RknnYolo::QueryShapes()
       }
     }
   }
+
+#ifdef HAVE_RKNN_MEM_SYNC
+  // DMA zero-copy outputs for contiguous NCHW INT8 models (eliminates rknn_outputs_get memcpy).
+  bool all_int8 = true;
+  for (int i = 0; i < n_output_; ++i) {
+    if (outputs_[static_cast<size_t>(i)].is_float) {
+      all_int8 = false;
+      break;
+    }
+  }
+  if (all_int8) {
+    std::vector<void *> cand_mems(static_cast<size_t>(n_output_), nullptr);
+    bool zc_ok = true;
+    for (int i = 0; i < n_output_; ++i) {
+      rknn_tensor_attr out{};
+      out.index = static_cast<uint32_t>(i);
+      if (rknn_query(*ctx, RKNN_QUERY_OUTPUT_ATTR, &out, sizeof(out)) != RKNN_SUCC ||
+          out.type != RKNN_TENSOR_INT8 || out.fmt != RKNN_TENSOR_NCHW ||
+          (out.size_with_stride != 0 && out.size_with_stride != out.size))
+      {
+        zc_ok = false;
+        break;
+      }
+      const size_t expected_bytes =
+        static_cast<size_t>(outputs_[static_cast<size_t>(i)].channels) *
+        static_cast<size_t>(outputs_[static_cast<size_t>(i)].height) *
+        static_cast<size_t>(outputs_[static_cast<size_t>(i)].width);
+      const uint32_t alloc_sz = std::max(out.size_with_stride, out.size);
+      if (alloc_sz < expected_bytes) {
+        zc_ok = false;
+        break;
+      }
+      rknn_tensor_mem * mem = rknn_create_mem(*ctx, alloc_sz);
+      if (mem == nullptr || rknn_set_io_mem(*ctx, mem, &out) != RKNN_SUCC) {
+        if (mem != nullptr) {
+          rknn_destroy_mem(*ctx, mem);
+        }
+        zc_ok = false;
+        break;
+      }
+      cand_mems[static_cast<size_t>(i)] = mem;
+    }
+    if (zc_ok) {
+      output_mems_ = std::move(cand_mems);
+      zero_copy_outputs_ = true;
+    } else {
+      for (void * m : cand_mems) {
+        if (m != nullptr) {
+          rknn_destroy_mem(*ctx, static_cast<rknn_tensor_mem *>(m));
+        }
+      }
+    }
+  }
+#endif
   return true;
 }
 
@@ -267,8 +329,8 @@ void RknnYolo::DecodeScale(
     return;
   }
   const size_t cells = static_cast<size_t>(grid_h) * static_cast<size_t>(grid_w);
-  const float stride_x = static_cast<float>(input_size_) / static_cast<float>(grid_w);
-  const float stride_y = static_cast<float>(input_size_) / static_cast<float>(grid_h);
+  const float stride_x = static_cast<float>(input_w_) / static_cast<float>(grid_w);
+  const float stride_y = static_cast<float>(input_h_) / static_cast<float>(grid_h);
 
   int8_t thres_i8 = -128;
   if (cls.scale > 0.0F) {
@@ -444,8 +506,8 @@ void RknnYolo::DecodeScaleFloat(
     return;
   }
   const size_t cells = static_cast<size_t>(grid_h) * static_cast<size_t>(grid_w);
-  const float stride_x = static_cast<float>(input_size_) / static_cast<float>(grid_w);
-  const float stride_y = static_cast<float>(input_size_) / static_cast<float>(grid_h);
+  const float stride_x = static_cast<float>(input_w_) / static_cast<float>(grid_w);
+  const float stride_y = static_cast<float>(input_h_) / static_cast<float>(grid_h);
 
   const bool use_score_sum =
     score_sum != nullptr && score_sum_data != nullptr &&
@@ -562,7 +624,7 @@ std::vector<YoloBox> RknnYolo::Detect(
   const cv::Mat & image_bgr, float conf_thres, float iou_thres)
 {
   std::vector<YoloBox> result;
-  if (!ok_ || image_bgr.empty() || image_bgr.type() != CV_8UC3 || input_size_ <= 0) {
+  if (!ok_ || image_bgr.empty() || image_bgr.type() != CV_8UC3 || input_w_ <= 0 || input_h_ <= 0) {
     return result;
   }
   const float safe_conf = std::isfinite(conf_thres) ? conf_thres : 0.25F;
@@ -570,14 +632,14 @@ std::vector<YoloBox> RknnYolo::Detect(
   const auto start = std::chrono::steady_clock::now();
 
   const double scale = std::min(
-    static_cast<double>(input_size_) / static_cast<double>(image_bgr.cols),
-    static_cast<double>(input_size_) / static_cast<double>(image_bgr.rows));
+    static_cast<double>(input_w_) / static_cast<double>(image_bgr.cols),
+    static_cast<double>(input_h_) / static_cast<double>(image_bgr.rows));
   const int new_w = std::clamp(
-    RoundHalfToEven(static_cast<double>(image_bgr.cols) * scale), 1, input_size_);
+    RoundHalfToEven(static_cast<double>(image_bgr.cols) * scale), 1, input_w_);
   const int new_h = std::clamp(
-    RoundHalfToEven(static_cast<double>(image_bgr.rows) * scale), 1, input_size_);
-  const int pad_x = (input_size_ - new_w) / 2;
-  const int pad_y = (input_size_ - new_h) / 2;
+    RoundHalfToEven(static_cast<double>(image_bgr.rows) * scale), 1, input_h_);
+  const int pad_x = (input_w_ - new_w) / 2;
+  const int pad_y = (input_h_ - new_h) / 2;
 
 #ifdef HAVE_RKNN_MEM_SYNC
   uint8_t * input_ptr = (input_mem_ != nullptr)
@@ -586,17 +648,17 @@ std::vector<YoloBox> RknnYolo::Detect(
 #else
   uint8_t * input_ptr = reinterpret_cast<uint8_t *>(input_buffer_.data());
 #endif
-  cv::Mat rgb_canvas(input_size_, input_size_, CV_8UC3, input_ptr);
+  cv::Mat rgb_canvas(input_h_, input_w_, CV_8UC3, input_ptr);
   // Only fill letterbox border strips when source dimensions change; ROI overwrites interior.
   if (image_bgr.cols != last_pad_src_w_ || image_bgr.rows != last_pad_src_h_) {
     const cv::Scalar pad_scalar = cv::Scalar::all(kPadValue);
-    const int bottom_h = input_size_ - (pad_y + new_h);
-    const int right_w = input_size_ - (pad_x + new_w);
+    const int bottom_h = input_h_ - (pad_y + new_h);
+    const int right_w = input_w_ - (pad_x + new_w);
     if (pad_y > 0) {
-      rgb_canvas(cv::Rect(0, 0, input_size_, pad_y)).setTo(pad_scalar);
+      rgb_canvas(cv::Rect(0, 0, input_w_, pad_y)).setTo(pad_scalar);
     }
     if (bottom_h > 0) {
-      rgb_canvas(cv::Rect(0, pad_y + new_h, input_size_, bottom_h)).setTo(pad_scalar);
+      rgb_canvas(cv::Rect(0, pad_y + new_h, input_w_, bottom_h)).setTo(pad_scalar);
     }
     if (pad_x > 0) {
       rgb_canvas(cv::Rect(0, pad_y, pad_x, new_h)).setTo(pad_scalar);
@@ -611,7 +673,7 @@ std::vector<YoloBox> RknnYolo::Detect(
   cv::Mat dst_roi = rgb_canvas(cv::Rect(pad_x, pad_y, new_w, new_h));
   bool preprocessed = false;
 #ifdef HAVE_LIBRGA
-  if (pad_x == 0 && new_w == input_size_) {
+  if (pad_x == 0 && new_w == input_w_) {
     preprocessed = TryRgaResizeBgrToRgb(image_bgr, dst_roi);
   }
 #endif
@@ -635,13 +697,15 @@ std::vector<YoloBox> RknnYolo::Detect(
   input.pass_through = 0;
 
   std::array<rknn_output, kBranchCount * 3> outputs{};
-  for (int i = 0; i < n_output_; ++i) {
-    const size_t idx = static_cast<size_t>(i);
-    outputs[idx].index = static_cast<uint32_t>(i);
-    outputs[idx].want_float = outputs_[idx].is_float ? 1 : 0;
-    outputs[idx].is_prealloc = 1;
-    outputs[idx].buf = output_buffers_[idx].data();
-    outputs[idx].size = static_cast<uint32_t>(output_buffers_[idx].size());
+  if (!zero_copy_outputs_) {
+    for (int i = 0; i < n_output_; ++i) {
+      const size_t idx = static_cast<size_t>(i);
+      outputs[idx].index = static_cast<uint32_t>(i);
+      outputs[idx].want_float = outputs_[idx].is_float ? 1 : 0;
+      outputs[idx].is_prealloc = 1;
+      outputs[idx].buf = output_buffers_[idx].data();
+      outputs[idx].size = static_cast<uint32_t>(output_buffers_[idx].size());
+    }
   }
 
   bool input_ok = false;
@@ -655,10 +719,32 @@ std::vector<YoloBox> RknnYolo::Detect(
 #else
   input_ok = rknn_inputs_set(*ctx, 1, &input) == RKNN_SUCC;
 #endif
-  if (!input_ok ||
-    rknn_run(*ctx, nullptr) != RKNN_SUCC ||
-    rknn_outputs_get(*ctx, static_cast<uint32_t>(n_output_), outputs.data(), nullptr) != RKNN_SUCC)
-  {
+  if (!input_ok || rknn_run(*ctx, nullptr) != RKNN_SUCC) {
+    return result;
+  }
+
+  bool output_ok = true;
+#ifdef HAVE_RKNN_MEM_SYNC
+  if (zero_copy_outputs_) {
+    for (int i = 0; i < n_output_; ++i) {
+      const size_t idx = static_cast<size_t>(i);
+      auto * mem = static_cast<rknn_tensor_mem *>(output_mems_[idx]);
+      if (rknn_mem_sync(*ctx, mem, RKNN_MEMORY_SYNC_FROM_DEVICE) != RKNN_SUCC) {
+        output_ok = false;
+        break;
+      }
+      outputs[idx].buf = mem->virt_addr;
+      outputs[idx].size = mem->size;
+    }
+  } else {
+    output_ok =
+      rknn_outputs_get(*ctx, static_cast<uint32_t>(n_output_), outputs.data(), nullptr) == RKNN_SUCC;
+  }
+#else
+  output_ok =
+    rknn_outputs_get(*ctx, static_cast<uint32_t>(n_output_), outputs.data(), nullptr) == RKNN_SUCC;
+#endif
+  if (!output_ok) {
     return result;
   }
 

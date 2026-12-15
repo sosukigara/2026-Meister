@@ -9,7 +9,7 @@ namespace {
 constexpr char kNodeName[] = "umeonigiri_webnav_vision_listener";
 constexpr char kImageTopic[] = "detection_image";
 constexpr char kDetectionsTopic[] = "detections";
-constexpr std::chrono::milliseconds kReconcilePeriod{50};
+constexpr std::chrono::milliseconds kReconcilePeriod{200};
 constexpr std::chrono::seconds kIdleSuspendTimeout{10};
 constexpr double kColdStartFrameWaitSeconds = 0.8;
 

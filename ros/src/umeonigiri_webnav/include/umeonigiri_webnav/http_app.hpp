@@ -19,7 +19,7 @@ inline constexpr std::size_t kKeepAliveMaxCount = 1000;
 inline constexpr time_t kKeepAliveTimeoutSec = 10;
 
 // Must exceed clients * (polling connections + MJPEG stream) since each holds a thread.
-inline constexpr std::size_t kThreadPoolSize = 32;
+inline constexpr std::size_t kThreadPoolSize = 10;
 
 // Call before registering routes. Enables TCP_NODELAY to avoid Nagle/delayed-ACK stalls.
 void ConfigureServer(httplib::Server& server);

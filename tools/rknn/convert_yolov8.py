@@ -25,13 +25,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--dataset", default="", help="Calibration image list (required for i8/hybrid)")
     parser.add_argument("--out", required=True)
     parser.add_argument("--input-size", type=int, default=640)
+    parser.add_argument("--input-width", type=int, default=0, help="Optional non-square width (multiple of 32, e.g. 640)")
+    parser.add_argument("--input-height", type=int, default=0, help="Optional non-square height (multiple of 32, e.g. 384)")
     parser.add_argument("--quant", choices=["i8", "hybrid", "fp16"], default="i8")
     parser.add_argument("--platform", default="rk3588")
     parser.add_argument("--opt-level", type=int, choices=[0, 1, 2, 3], default=3)
     args = parser.parse_args(argv)
 
-    if args.input_size <= 0 or args.input_size % 32 != 0:
-        parser.error("--input-size must be a positive multiple of 32")
+    args.resolved_width = args.input_width if args.input_width > 0 else args.input_size
+    args.resolved_height = args.input_height if args.input_height > 0 else args.input_size
+    if args.resolved_width <= 0 or args.resolved_width % 32 != 0 or args.resolved_height <= 0 or args.resolved_height % 32 != 0:
+        parser.error("--input-size/--input-width/--input-height must be positive multiples of 32")
     if not Path(args.onnx).is_file():
         parser.error(f"--onnx file not found: {args.onnx}")
     if args.quant in ("i8", "hybrid"):
@@ -89,7 +93,7 @@ def main() -> int:
 
         if rknn.load_onnx(
             model=args.onnx,
-            input_size_list=[[1, 3, args.input_size, args.input_size]],
+            input_size_list=[[1, 3, args.resolved_height, args.resolved_width]],
         ) != 0:
             raise RuntimeError(f"rknn.load_onnx failed for {args.onnx}")
 

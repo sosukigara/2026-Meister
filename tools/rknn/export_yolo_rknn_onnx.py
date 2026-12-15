@@ -59,8 +59,15 @@ def main() -> int:
     parser.add_argument("--model", required=True, help="Ultralytics .pt model name or path (e.g. yolo11s.pt)")
     parser.add_argument("--out", required=True, help="Output ONNX file path")
     parser.add_argument("--imgsz", type=int, default=640, help="Square input size (default: 640)")
+    parser.add_argument("--width", type=int, default=0, help="Optional non-square input width (multiple of 32, e.g. 640)")
+    parser.add_argument("--height", type=int, default=0, help="Optional non-square input height (multiple of 32, e.g. 384)")
     parser.add_argument("--opset", type=int, default=12, help="ONNX opset version (default: 12)")
     args = parser.parse_args()
+
+    in_w = args.width if args.width > 0 else args.imgsz
+    in_h = args.height if args.height > 0 else args.imgsz
+    if in_w <= 0 or in_h <= 0 or in_w % 32 != 0 or in_h % 32 != 0:
+        parser.error("Input width/height must be positive multiples of 32")
 
     from ultralytics import YOLO
 
@@ -71,7 +78,7 @@ def main() -> int:
         det_model.fuse()
 
     wrapper = RockchipDetectHeadWrapper(det_model).eval()
-    dummy = torch.zeros(1, 3, args.imgsz, args.imgsz, dtype=torch.float32)
+    dummy = torch.zeros(1, 3, in_h, in_w, dtype=torch.float32)
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

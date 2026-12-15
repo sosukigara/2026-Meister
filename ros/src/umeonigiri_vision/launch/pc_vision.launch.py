@@ -11,17 +11,19 @@ from launch_ros.actions import Node
 
 def default_rknn_model(share):
     candidates = (
-        "yolo11m-zoo.rknn",
-        "yolov8m-zoo.rknn",
+        "yolo11s-640x384-zoo.rknn",
+        "yolov8n-640x384-zoo.rknn",
         "yolo11s-zoo.rknn",
         "yolov8s-zoo.rknn",
         "yolov8n-zoo.rknn",
+        "yolo11m-zoo.rknn",
+        "yolov8m-zoo.rknn",
     )
     for name in candidates:
         path = os.path.join(share, "models", name)
         if os.path.isfile(path):
             return path
-    return os.path.join(share, "models", "yolov8s-zoo.rknn")
+    return os.path.join(share, "models", "yolo11s-zoo.rknn")
 
 
 def _validate_backend(context):
@@ -143,6 +145,9 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "camera_backlight_comp", default_value="-1",
             description="V4L2 逆光補正 (-1=カメラ初期値, 0..160 で指定)"),
+        DeclareLaunchArgument(
+            "node_prefix", default_value="",
+            description="yolo_grasp_node に適用する起動プレフィックス (例: taskset -c 4-7)"),
         OpaqueFunction(function=_validate_backend),
 
         Node(
@@ -162,6 +167,7 @@ def generate_launch_description():
             package="umeonigiri_vision",
             executable="yolo_grasp_node",
             name="yolo_grasp",
+            prefix=LaunchConfiguration("node_prefix"),
             output="screen",
             additional_env={
                 "OMP_NUM_THREADS": "2",
