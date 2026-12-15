@@ -55,10 +55,12 @@ bool TryRgaResizeBgrToRgb(const cv::Mat & src_bgr, cv::Mat & dst_rgb_roi)
   if (!src_bgr.isContinuous() || !dst_rgb_roi.isContinuous()) {
     return false;
   }
-  rga_buffer_t src = wrapbuffer_virtualaddr(
-    const_cast<uint8_t *>(src_bgr.data), src_bgr.cols, src_bgr.rows, RK_FORMAT_BGR_888);
-  rga_buffer_t dst = wrapbuffer_virtualaddr(
-    dst_rgb_roi.data, dst_rgb_roi.cols, dst_rgb_roi.rows, RK_FORMAT_RGB_888);
+  rga_buffer_t src = wrapbuffer_virtualaddr_t(
+    const_cast<uint8_t *>(src_bgr.data), src_bgr.cols, src_bgr.rows,
+    src_bgr.cols, src_bgr.rows, RK_FORMAT_BGR_888);
+  rga_buffer_t dst = wrapbuffer_virtualaddr_t(
+    dst_rgb_roi.data, dst_rgb_roi.cols, dst_rgb_roi.rows,
+    dst_rgb_roi.cols, dst_rgb_roi.rows, RK_FORMAT_RGB_888);
   return imresize(src, dst) == IM_STATUS_SUCCESS;
 }
 #endif
