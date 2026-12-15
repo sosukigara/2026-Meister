@@ -32,9 +32,12 @@ void QuarantineImuLink(std::shared_ptr<SerialIo> broken) {
   links->push_back(std::move(broken));
 }
 
+}  // namespace
+
 class ImuBridgeNode final : public rclcpp::Node {
  public:
-  ImuBridgeNode() : Node(kNodeName) {
+  explicit ImuBridgeNode(const rclcpp::NodeOptions& options = rclcpp::NodeOptions())
+      : Node(kNodeName, options) {
     port_ = declare_parameter<std::string>("serial_port", "/dev/ttyACM0");
     baud_ = declare_parameter<int>("baud", 115200);
     if (baud_ <= 0) {
@@ -136,9 +139,12 @@ class ImuBridgeNode final : public rclcpp::Node {
   std::thread rx_thread_;
 };
 
-}  // namespace
 }  // namespace umeonigiri_serial_bridge
 
+#ifdef UMEONIGIRI_COMPONENT_ONLY
+#include <rclcpp_components/register_node_macro.hpp>
+RCLCPP_COMPONENTS_REGISTER_NODE(umeonigiri_serial_bridge::ImuBridgeNode)
+#else
 int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
   std::shared_ptr<umeonigiri_serial_bridge::ImuBridgeNode> node;
@@ -154,3 +160,4 @@ int main(int argc, char** argv) {
   rclcpp::shutdown();
   return 0;
 }
+#endif

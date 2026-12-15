@@ -199,22 +199,9 @@ def generate_launch_description():
         ],
     )
 
-    # Single-owner map->odom switcher (mapping <-> localization) for Web UI /api/mode.
-    nav_mode_manager = Node(
-        package='umeonigiri_autonomy',
-        executable='nav_mode_manager',
-        name='nav_mode_manager',
-        prefix=little_core_prefix,
-        output='screen',
-        condition=use_nav_mode_manager,
-        parameters=[{
-            'slam_node': '/slam_toolbox',
-            'map_server_node': '/map_server',
-            'amcl_node': '/amcl',
-            'initial_mode': nav_mode,
-            'use_sim_time': False,
-        }],
-    )
+    # Single-owner map->odom switcher, Map Server, AMCL, RobotStatePublisher, D500 LiDAR,
+    # serial/IMU bridges, and active_suspension_controller are composed into nav2_container
+    # below to eliminate 8 standalone processes (~200 MB RSS, ~100 FastDDS threads).
 
     lifecycle_manager_slam = Node(
         package='nav2_lifecycle_manager',
@@ -230,9 +217,6 @@ def generate_launch_description():
             'bond_timeout': 0.0,
         }],
     )
-
-    # Map Server + AMCL + RobotStatePublisher are composed into nav2_container below
-    # to eliminate 3 standalone processes (~90 MB RSS, ~42 FastDDS threads).
 
     foc_bridge = Node(
         package='umeonigiri_serial_bridge',
@@ -250,43 +234,6 @@ def generate_launch_description():
         }],
     )
 
-    imu_bridge = Node(
-        package='umeonigiri_serial_bridge',
-        executable='umeonigiri_imu_bridge',
-        name='umeonigiri_imu_bridge',
-        prefix=little_core_prefix,
-        condition=IfCondition(LaunchConfiguration('enable_m5_imu')),
-        output='screen',
-        parameters=[{
-            'serial_port': LaunchConfiguration('imu_port'),
-        }],
-    )
-
-    # /cmd_vel -> ESP32 UART (steering angle + motor PWM frames)
-    serial_bridge = Node(
-        package='umeonigiri_serial_bridge',
-        executable='umeonigiri_serial_bridge',
-        name='umeonigiri_serial_bridge',
-        prefix=little_core_prefix,
-        output='screen',
-        parameters=[{
-            'serial_port': serial_port,
-            'baud': serial_baud,
-            'wheelbase': LaunchConfiguration('wheelbase'),
-            'max_linear_vel': LaunchConfiguration('max_linear_vel'),
-            'use_encoder_feedback': LaunchConfiguration('use_encoder_feedback'),
-            'imu_topic': PythonExpression([
-                "'/esp32/imu/data' if '", LaunchConfiguration('enable_m5_imu'),
-                "'.lower() == 'true' else '/imu/data'"
-            ]),
-            'imu_use_differential_yaw': True,
-            'imu_wz_fusion_gain': 0.90,
-            'publish_odom': True,
-            'publish_odom_tf': True,
-            'odom_rate_hz': 50.0,
-        }],
-    )
-
     intra = [{'use_intra_process_comms': True}]
     ctrl_remaps = [('cmd_vel', 'cmd_vel_nav')]
     smoother_remaps = [('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel')]
@@ -297,6 +244,71 @@ def generate_launch_description():
             name='robot_state_publisher',
             parameters=[{'robot_description': robot_description, 'use_sim_time': False}],
             extra_arguments=intra),
+        ComposableNode(
+            package='umeonigiri_lidar',
+            plugin='D500Node',
+            name='d500_node',
+            parameters=[{
+                'port': lidar_port,
+                'baudrate': 230400,
+                'frame_id': 'lidar_link',
+                'topic_name': '/scan',
+                'odom_topic': '/odom',
+                'range_min': 0.12,
+                'speckle_filter_enabled': True,
+                'deskew_enabled': True,
+                'tilt_compensation_enabled': True,
+            }],
+            extra_arguments=intra),
+        ComposableNode(
+            package='umeonigiri_serial_bridge',
+            plugin='umeonigiri_serial_bridge::SerialBridgeNode',
+            name='umeonigiri_serial_bridge',
+            parameters=[{
+                'serial_port': serial_port,
+                'baud': serial_baud,
+                'wheelbase': LaunchConfiguration('wheelbase'),
+                'max_linear_vel': LaunchConfiguration('max_linear_vel'),
+                'use_encoder_feedback': LaunchConfiguration('use_encoder_feedback'),
+                'imu_topic': PythonExpression([
+                    "'/esp32/imu/data' if '", LaunchConfiguration('enable_m5_imu'),
+                    "'.lower() == 'true' else '/imu/data'"
+                ]),
+                'imu_use_differential_yaw': True,
+                'imu_wz_fusion_gain': 0.90,
+                'publish_odom': True,
+                'publish_odom_tf': True,
+                'odom_rate_hz': 50.0,
+            }],
+            extra_arguments=intra),
+        ComposableNode(
+            package='umeonigiri_serial_bridge',
+            plugin='umeonigiri_serial_bridge::ImuBridgeNode',
+            name='umeonigiri_imu_bridge',
+            parameters=[{
+                'serial_port': LaunchConfiguration('imu_port'),
+            }],
+            extra_arguments=intra,
+            condition=IfCondition(LaunchConfiguration('enable_m5_imu'))),
+        ComposableNode(
+            package='umeonigiri_autonomy',
+            plugin='umeonigiri_autonomy::ActiveSuspensionControllerNode',
+            name='active_suspension_controller',
+            parameters=[{'use_sim_time': False}],
+            extra_arguments=intra),
+        ComposableNode(
+            package='umeonigiri_autonomy',
+            plugin='umeonigiri_autonomy::NavModeManager',
+            name='nav_mode_manager',
+            parameters=[{
+                'slam_node': '/slam_toolbox',
+                'map_server_node': '/map_server',
+                'amcl_node': '/amcl',
+                'initial_mode': nav_mode,
+                'use_sim_time': False,
+            }],
+            extra_arguments=intra,
+            condition=use_nav_mode_manager),
         ComposableNode(
             package='nav2_map_server', plugin='nav2_map_server::MapServer',
             name='map_server',
@@ -385,25 +397,6 @@ def generate_launch_description():
         ],
     )
 
-    lidar = Node(
-        package='umeonigiri_lidar',
-        executable='d500_node',
-        name='d500_node',
-        prefix=little_core_prefix,
-        output='screen',
-        parameters=[{
-            'port': lidar_port,
-            'baudrate': 230400,
-            'frame_id': 'lidar_link',
-            'topic_name': '/scan',
-            'odom_topic': '/odom',
-            'range_min': 0.12,
-            'speckle_filter_enabled': True,
-            'deskew_enabled': True,
-            'tilt_compensation_enabled': True,
-        }],
-    )
-
     web_nav = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_web_nav, 'launch', 'umeonigiri_webnav.launch.py')),
         launch_arguments={'node_prefix': little_core_prefix}.items(),
@@ -467,22 +460,11 @@ def generate_launch_description():
         LogInfo(msg='=== Starting Real Robot Navigation (Orange Pi 5 Max / RK3588 Optimized) ==='),
         LogInfo(msg='Make sure your hardware (LD-D500 LiDAR, ESP32) is connected!'),
 
-        lidar,
         slam_toolbox_mapping,
         slam_toolbox_loc,
-        nav_mode_manager,
         lifecycle_manager_slam,
 
-        serial_bridge,
         foc_bridge,
-        imu_bridge,
-        Node(
-            package='umeonigiri_autonomy',
-            executable='active_suspension_controller',
-            name='active_suspension_controller',
-            parameters=[{'use_sim_time': False}],
-            output='screen',
-        ),
 
         nav2_container_mppi,
         nav2_container_rpp,

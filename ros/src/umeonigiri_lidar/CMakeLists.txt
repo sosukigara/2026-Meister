@@ -10,6 +10,7 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rclcpp_components REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 
@@ -30,9 +31,34 @@ target_link_libraries(d500_node
   ${nav_msgs_LIBRARIES}
 )
 
+add_library(d500_node_component SHARED
+  src/d500_node.cpp
+)
+target_compile_definitions(d500_node_component PRIVATE UMEONIGIRI_COMPONENT_ONLY)
+target_include_directories(d500_node_component PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  ${rclcpp_INCLUDE_DIRS}
+  ${rclcpp_components_INCLUDE_DIRS}
+  ${sensor_msgs_INCLUDE_DIRS}
+  ${nav_msgs_INCLUDE_DIRS}
+)
+target_link_libraries(d500_node_component
+  ${rclcpp_LIBRARIES}
+  ${rclcpp_components_LIBRARIES}
+  ${sensor_msgs_LIBRARIES}
+  ${nav_msgs_LIBRARIES}
+)
+rclcpp_components_register_nodes(d500_node_component "D500Node")
+
 install(TARGETS
   d500_node
   DESTINATION lib/${PROJECT_NAME}
+)
+install(TARGETS
+  d500_node_component
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin
 )
 
 install(DIRECTORY

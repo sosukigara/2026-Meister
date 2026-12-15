@@ -10,6 +10,7 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rclcpp_components REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
@@ -50,6 +51,8 @@ target_include_directories(umeonigiri_serial_bridge_core PUBLIC
 target_link_libraries(umeonigiri_serial_bridge_core
   PUBLIC meister_proto m5stack_imu_proto
   PRIVATE PkgConfig::SERIAL)
+set_target_properties(meister_proto m5stack_imu_proto umeonigiri_serial_bridge_core
+  PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_executable(umeonigiri_serial_bridge
   src/serial_bridge_node.cpp
@@ -75,8 +78,26 @@ add_executable(umeonigiri_imu_bridge src/imu_bridge_node.cpp)
 target_link_libraries(umeonigiri_imu_bridge
   PRIVATE umeonigiri_serial_bridge_core rclcpp::rclcpp ${sensor_msgs_TARGETS})
 
+add_library(umeonigiri_serial_bridge_components SHARED
+  src/serial_bridge_node.cpp
+  src/imu_bridge_node.cpp
+  src/odometry_publisher.cpp
+  src/feedback_publisher.cpp)
+target_compile_definitions(umeonigiri_serial_bridge_components PRIVATE UMEONIGIRI_COMPONENT_ONLY)
+target_link_libraries(umeonigiri_serial_bridge_components
+  PRIVATE umeonigiri_serial_bridge_core rclcpp::rclcpp rclcpp_components::component
+          ${geometry_msgs_TARGETS} ${nav_msgs_TARGETS}
+          ${sensor_msgs_TARGETS} ${std_msgs_TARGETS} ${tf2_msgs_TARGETS})
+rclcpp_components_register_nodes(umeonigiri_serial_bridge_components
+  "umeonigiri_serial_bridge::SerialBridgeNode"
+  "umeonigiri_serial_bridge::ImuBridgeNode")
+
 install(TARGETS umeonigiri_serial_bridge umeonigiri_foc_bridge umeonigiri_imu_bridge umeonigiri_comm_check umeonigiri_hz_measure
   DESTINATION lib/${PROJECT_NAME})
+install(TARGETS umeonigiri_serial_bridge_components
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin)
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 

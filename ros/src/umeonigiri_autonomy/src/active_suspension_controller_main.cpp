@@ -29,9 +29,13 @@ constexpr std::array<const char*, 4> kJointNames = {{
 
 }  // namespace
 
+namespace umeonigiri_autonomy {
+
 class ActiveSuspensionControllerNode : public rclcpp::Node {
  public:
-  ActiveSuspensionControllerNode() : rclcpp::Node("active_suspension_controller") {
+  explicit ActiveSuspensionControllerNode(
+      const rclcpp::NodeOptions& options = rclcpp::NodeOptions())
+      : rclcpp::Node("active_suspension_controller", options) {
     umeonigiri_autonomy::ActiveSuspensionConfig cfg;
     auto finite_or = [](double v, double fallback) {
       return std::isfinite(v) ? v : fallback;
@@ -202,9 +206,16 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
   rclcpp::TimerBase::SharedPtr timer_;
 };
 
+}  // namespace umeonigiri_autonomy
+
+#ifdef UMEONIGIRI_COMPONENT_ONLY
+#include <rclcpp_components/register_node_macro.hpp>
+RCLCPP_COMPONENTS_REGISTER_NODE(umeonigiri_autonomy::ActiveSuspensionControllerNode)
+#else
 int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<ActiveSuspensionControllerNode>());
+  rclcpp::spin(std::make_shared<umeonigiri_autonomy::ActiveSuspensionControllerNode>());
   rclcpp::shutdown();
   return 0;
 }
+#endif

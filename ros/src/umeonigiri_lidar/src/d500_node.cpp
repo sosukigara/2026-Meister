@@ -38,7 +38,8 @@ constexpr double kRadToDeg = 180.0 / M_PI;
 class D500Node : public rclcpp::Node
 {
 public:
-  D500Node() : Node("d500_node")
+  explicit D500Node(const rclcpp::NodeOptions& options = rclcpp::NodeOptions())
+  : Node("d500_node", options)
   {
     port_ = this->declare_parameter<std::string>("port", "/dev/ttyUSB1");
     baudrate_ = this->declare_parameter<int>("baudrate", 230400);
@@ -643,6 +644,10 @@ private:
   rclcpp::TimerBase::SharedPtr sub_sync_timer_;
 };
 
+#ifdef UMEONIGIRI_COMPONENT_ONLY
+#include <rclcpp_components/register_node_macro.hpp>
+RCLCPP_COMPONENTS_REGISTER_NODE(D500Node)
+#else
 int main(int argc, char** argv)
 {
   rclcpp::init(argc, argv);
@@ -650,3 +655,4 @@ int main(int argc, char** argv)
   rclcpp::shutdown();
   return 0;
 }
+#endif

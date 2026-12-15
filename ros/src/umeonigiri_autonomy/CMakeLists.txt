@@ -16,6 +16,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
+find_package(rclcpp_components REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
 find_package(nav2_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
@@ -72,6 +73,18 @@ target_include_directories(active_suspension_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_compile_features(active_suspension_core PUBLIC cxx_std_17)
+set_target_properties(active_suspension_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_library(umeonigiri_autonomy_components SHARED
+  src/nav_mode_manager_main.cpp
+  src/active_suspension_controller_main.cpp)
+target_compile_definitions(umeonigiri_autonomy_components PRIVATE UMEONIGIRI_COMPONENT_ONLY)
+target_link_libraries(umeonigiri_autonomy_components active_suspension_core)
+ament_target_dependencies(umeonigiri_autonomy_components
+  rclcpp rclcpp_components std_msgs std_srvs lifecycle_msgs geometry_msgs nav_msgs sensor_msgs)
+rclcpp_components_register_nodes(umeonigiri_autonomy_components
+  "umeonigiri_autonomy::NavModeManager"
+  "umeonigiri_autonomy::ActiveSuspensionControllerNode")
 
 add_executable(chassis_4ws_gazebo_bridge src/chassis_4ws_gazebo_bridge_main.cpp)
 target_include_directories(chassis_4ws_gazebo_bridge PRIVATE
@@ -90,7 +103,7 @@ target_link_libraries(waypoint_follower waypoint_tour)
 ament_target_dependencies(waypoint_follower rclcpp rclcpp_action nav2_msgs)
 
 install(DIRECTORY include/ DESTINATION include)
-install(TARGETS umeonigiri_nav_core umeonigiri_nav_plugins
+install(TARGETS umeonigiri_nav_core umeonigiri_nav_plugins umeonigiri_autonomy_components
         ARCHIVE DESTINATION lib
         LIBRARY DESTINATION lib
         RUNTIME DESTINATION bin)

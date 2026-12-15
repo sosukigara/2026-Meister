@@ -42,9 +42,12 @@ double NowSeconds() {
 /// RX poll wait [ms]; non-zero timeout avoids 100% CPU spin on idle UART.
 constexpr int kRxTimeoutMs = 20;
 
+}  // namespace
+
 class SerialBridgeNode final : public rclcpp::Node {
  public:
-  SerialBridgeNode() : Node(kNodeName) {
+  explicit SerialBridgeNode(const rclcpp::NodeOptions& options = rclcpp::NodeOptions())
+      : Node(kNodeName, options) {
     BridgeParams params;
     params.serial_port = declare_parameter<std::string>("serial_port", kDefaultPort);
     params.baud = declare_parameter<int>("baud", kDefaultBaud);
@@ -257,6 +260,7 @@ class SerialBridgeNode final : public rclcpp::Node {
   }
 
   ~SerialBridgeNode() override {
+    SendStopFrames();
     {
       std::lock_guard<std::mutex> lock(rx_stop_mutex_);
       rx_stop_.store(true, std::memory_order_release);
@@ -267,8 +271,11 @@ class SerialBridgeNode final : public rclcpp::Node {
     }
   }
 
-  /// Send zero-velocity stop frames on shutdown (SIGINT/SIGTERM).
+  /// Send zero-velocity stop frames on shutdown (SIGINT/SIGTERM); idempotent.
   void SendStopFrames() {
+    if (stop_sent_.exchange(true, std::memory_order_acq_rel)) {
+      return;
+    }
     const std::string error = RunSerialOp(*core_, [&] { core_->SendStop(); });
     if (!error.empty()) {
       RCLCPP_ERROR(get_logger(), "failed to send stop frames: %s", error.c_str());
@@ -431,11 +438,15 @@ class SerialBridgeNode final : public rclcpp::Node {
   RockerArray target_rocker_tenths_{};
   rclcpp::TimerBase::SharedPtr watchdog_;
   rclcpp::TimerBase::SharedPtr odom_timer_;
+  std::atomic<bool> stop_sent_{false};
 };
 
-}  // namespace
 }  // namespace umeonigiri_serial_bridge
 
+#ifdef UMEONIGIRI_COMPONENT_ONLY
+#include <rclcpp_components/register_node_macro.hpp>
+RCLCPP_COMPONENTS_REGISTER_NODE(umeonigiri_serial_bridge::SerialBridgeNode)
+#else
 int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
   std::shared_ptr<umeonigiri_serial_bridge::SerialBridgeNode> node;
@@ -452,3 +463,4 @@ int main(int argc, char** argv) {
   rclcpp::shutdown();
   return 0;
 }
+#endif

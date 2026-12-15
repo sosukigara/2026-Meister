@@ -37,9 +37,12 @@ struct LifecycleTarget {
 
 }  // namespace
 
+namespace umeonigiri_autonomy {
+
 class NavModeManager : public rclcpp::Node {
  public:
-  NavModeManager() : rclcpp::Node("nav_mode_manager") {
+  explicit NavModeManager(const rclcpp::NodeOptions& options = rclcpp::NodeOptions())
+      : rclcpp::Node("nav_mode_manager", options) {
     slam_node_ = declare_parameter<std::string>("slam_node", "/slam_toolbox");
     map_server_node_ = declare_parameter<std::string>("map_server_node", "/map_server");
     amcl_node_ = declare_parameter<std::string>("amcl_node", "/amcl");
@@ -326,12 +329,19 @@ class NavModeManager : public rclcpp::Node {
   rclcpp::TimerBase::SharedPtr startup_timer_;
 };
 
+}  // namespace umeonigiri_autonomy
+
+#ifdef UMEONIGIRI_COMPONENT_ONLY
+#include <rclcpp_components/register_node_macro.hpp>
+RCLCPP_COMPONENTS_REGISTER_NODE(umeonigiri_autonomy::NavModeManager)
+#else
 int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
-  auto node = std::make_shared<NavModeManager>();
-  rclcpp::executors::MultiThreadedExecutor executor;
+  auto node = std::make_shared<umeonigiri_autonomy::NavModeManager>();
+  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
   executor.add_node(node);
   executor.spin();
   rclcpp::shutdown();
   return 0;
 }
+#endif
