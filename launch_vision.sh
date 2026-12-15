@@ -127,6 +127,8 @@ if [ -z "$BACKEND" ]; then
 fi
 if [ -z "$MODEL" ] && [ "$BACKEND" = "npu" ]; then
     for _cand in \
+        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11l-zoo.rknn" \
+        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11m-hybrid-zoo.rknn" \
         "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11m-zoo.rknn" \
         "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11s-640x384-zoo.rknn" \
         "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11s-zoo.rknn" \

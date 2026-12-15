@@ -11,6 +11,8 @@ from launch_ros.actions import Node
 
 def default_rknn_model(share):
     candidates = (
+        "yolo11l-zoo.rknn",
+        "yolo11m-hybrid-zoo.rknn",
         "yolo11m-zoo.rknn",
         "yolo11s-640x384-zoo.rknn",
         "yolo11s-zoo.rknn",

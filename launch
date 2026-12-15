@@ -414,7 +414,7 @@ else
     VISION_BACKEND="onnx"
     # Prefer RKNN NPU model matching pc_vision.launch.py priority; fall back to ONNX CPU.
     _VISION_MODELS_DIR="$WS/install/umeonigiri_vision/share/umeonigiri_vision/models"
-    for _rknn_cand in yolo11m-zoo.rknn yolo11s-640x384-zoo.rknn yolo11s-zoo.rknn yolov8m-zoo.rknn yolov8s-zoo.rknn yolov8n-640x384-zoo.rknn yolov8n-zoo.rknn; do
+    for _rknn_cand in yolo11l-zoo.rknn yolo11m-hybrid-zoo.rknn yolo11m-zoo.rknn yolo11s-640x384-zoo.rknn yolo11s-zoo.rknn yolov8m-zoo.rknn yolov8s-zoo.rknn yolov8n-640x384-zoo.rknn yolov8n-zoo.rknn; do
         if [[ -f "$_VISION_MODELS_DIR/$_rknn_cand" ]]; then
             VISION_BACKEND="npu"
             echo "=== Vision: NPU (RKNN $_rknn_cand) ==="

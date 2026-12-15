@@ -56,10 +56,16 @@ def _patch_hybrid_cfg_for_yolo_heads(cfg_path: Path) -> int:
         custom = {}
     layers = data.get("layer_quantize_dtype") or data.get("quantize_parameters") or {}
     patched = 0
-    # Mark Rockchip 9-output head tensors (reg_0..2, cls_0..2, sum_0..2) and Detect cv2/cv3 tails as float16.
-    head_keywords = ("reg_", "cls_", "sum_", "cv2.", "cv3.", "dfl", "Sigmoid", "ReduceSum", "Clip")
+    # Mark Detect cv2/cv3 regression & classification heads (reg_0..2, cls_0..2) as float16.
+    # Exclude ReduceSum/sum_ (RKNN lowers ReduceSum to an internal Conv that aborts if forced to float16)
+    # and synthetic *_int8 tail entries.
+    head_keywords = ("reg_", "cls_", "cv2.", "cv3.", "dfl")
+    skip_keywords = ("ReduceSum", "sum_", "_int8", "_tile")
     for name in list(layers.keys()):
-        if any(kw in str(name) for kw in head_keywords):
+        sname = str(name)
+        if any(sk in sname for sk in skip_keywords):
+            continue
+        if any(kw in sname for kw in head_keywords):
             custom[name] = "float16"
             patched += 1
     data["custom_quantize_layers"] = custom
@@ -112,6 +118,11 @@ def main() -> int:
                 data_file = Path(f"{stem}.data")
                 patched = _patch_hybrid_cfg_for_yolo_heads(cfg_file)
                 print(f"hybrid quantization: promoted {patched} head layers to float16")
+                # rknn-toolkit2 requires a fresh RKNN instance (no load_onnx) before step2.
+                rknn.release()
+                rknn = RKNN(verbose=False)
+                if rknn.config(**config_kwargs) != 0:
+                    raise RuntimeError("rknn.config failed before hybrid_quantization_step2")
                 if rknn.hybrid_quantization_step2(
                     model_input=str(model_file),
                     data_input=str(data_file),
