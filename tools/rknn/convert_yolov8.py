@@ -56,6 +56,8 @@ def main() -> int:
             "std_values": [[255, 255, 255]],
             "target_platform": args.platform,
             "optimization_level": args.opt_level,
+            # Workaround for rknn-toolkit2 2.5.0 SDPA fusion bug on YOLO11 C2PSA attention blocks.
+            "disable_rules": ["fuse_exmatmul_add_mul_exsoftmax13_exmatmul_to_sdpa"],
         }
         if do_quant:
             config_kwargs["quantized_dtype"] = "w8a8"

@@ -54,10 +54,10 @@ def generate_launch_description():
             description="PCカメラの配信フレームレート [Hz]"),
         DeclareLaunchArgument(
             "camera_width", default_value="640",
-            description="カメラキャプチャ幅 [px]"),
+            description="カメラキャプチャ幅 [px] (16:9: auto_grasp_real.yaml と一致)"),
         DeclareLaunchArgument(
-            "camera_height", default_value="480",
-            description="カメラキャプチャ高さ [px]"),
+            "camera_height", default_value="360",
+            description="カメラキャプチャ高さ [px] (16:9: auto_grasp_real.yaml と一致)"),
         DeclareLaunchArgument(
             "image_topic", default_value="/camera/image_raw",
             description="検出ノードが購読する画像トピック名"),
