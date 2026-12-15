@@ -24,6 +24,7 @@ class OdometryPublisher {
   void UpdateTwistCommand(double vx, double wz, double now_s);
   void UpdateWheelFeedback(const Feedback& fb, double now_s);
   void UpdateImuReport(const ImuReport& imu, double now_s);
+  void UpdateImuSample(double raw_yaw_rad, double gyro_z_rad_s, double now_s);
 
   /// Integrate one step and publish /odom and /tf; now_s is monotonic [s].
   void StepAndPublish(double now_s);

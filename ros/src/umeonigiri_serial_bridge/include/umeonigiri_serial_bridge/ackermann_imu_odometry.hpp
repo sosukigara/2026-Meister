@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 #include "umeonigiri_serial_bridge/serial_io.hpp"
 
@@ -127,6 +128,16 @@ class AckermannImuOdometry {
 
     constexpr double kTenthsDegToRad = M_PI / 1800.0;
     const double raw_yaw = WrapAngle(static_cast<double>(imu.yaw_tenths) * kTenthsDegToRad);
+    UpdateImuSample(raw_yaw, std::numeric_limits<double>::quiet_NaN(), now_s);
+  }
+
+  /// Update IMU state from high-precision sensor_msgs/Imu (0.01 deg yaw + direct gyro_z rad/s).
+  void UpdateImuSample(double raw_yaw_rad, double gyro_z_rad_s, double now_s) noexcept {
+    if (!std::isfinite(now_s) || !std::isfinite(raw_yaw_rad)) {
+      return;
+    }
+    const double raw_yaw = WrapAngle(raw_yaw_rad);
+    const bool has_direct_gyro = std::isfinite(gyro_z_rad_s);
 
     if (!has_imu_) {
       imu_yaw_offset_ = WrapAngle(raw_yaw - state_.yaw);
@@ -134,11 +145,27 @@ class AckermannImuOdometry {
       last_imu_yaw_ = state_.yaw;
       last_raw_yaw_ = raw_yaw;
       last_imu_time_s_ = now_s;
+      if (has_direct_gyro) {
+        imu_wz_ = gyro_z_rad_s;
+        has_direct_gyro_ = true;
+      }
       return;
     }
 
     const double dt = now_s - last_imu_time_s_;
-    if (dt > 1e-3 && dt < 0.5) {
+    if (has_direct_gyro) {
+      if (std::fabs(gyro_z_rad_s) > 12.0) {
+        return;
+      }
+      if (dt > 1e-4 && dt < 0.5) {
+        const double alpha = std::clamp(dt / (dt + 0.008), 0.25, 0.92);
+        imu_wz_ = has_direct_gyro_ ? ((1.0 - alpha) * imu_wz_ + alpha * gyro_z_rad_s)
+                                   : gyro_z_rad_s;
+      } else {
+        imu_wz_ = gyro_z_rad_s;
+      }
+      has_direct_gyro_ = true;
+    } else if (dt > 1e-3 && dt < 0.5) {
       const double dyaw = WrapAngle(raw_yaw - last_raw_yaw_);
       const double raw_wz = dyaw / dt;
       if (cfg_.imu_use_differential_yaw && std::fabs(raw_wz) > cfg_.imu_max_jump_rad_per_s) {
@@ -323,6 +350,7 @@ class AckermannImuOdometry {
   double last_imu_time_s_ = -1.0;
   double imu_wz_ = 0.0;
   double imu_wz_bias_ = 0.0;
+  bool has_direct_gyro_ = false;
   bool has_enc_ = false;
   double enc_vx_ = 0.0;
   double last_enc_time_s_ = -1.0;

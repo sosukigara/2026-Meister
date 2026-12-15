@@ -5,6 +5,7 @@
 #include <cmath>
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -14,6 +15,7 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include <geometry_msgs/msg/twist.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <std_msgs/msg/int16_multi_array.hpp>
 #include <std_msgs/msg/u_int8.hpp>
@@ -127,6 +129,9 @@ class SerialBridgeNode final : public rclcpp::Node {
     odometry_ = std::make_unique<OdometryPublisher>(
         *this, odom_cfg, publish_odom_, publish_odom_tf_, odom_frame_id_, base_frame_id_);
     const std::string imu_topic = declare_parameter<std::string>("imu_topic", "/imu/data");
+    const std::string default_ext_imu = (imu_topic != "/imu/data") ? "/imu/data" : "";
+    const std::string external_imu_topic =
+        declare_parameter<std::string>("external_imu_topic", default_ext_imu);
     feedback_publisher_ = std::make_unique<FeedbackPublisher>(*this, imu_topic);
 
     auto logger = get_logger();
@@ -153,14 +158,66 @@ class SerialBridgeNode final : public rclcpp::Node {
                                  "ignoring non-finite /cmd_vel");
             return;
           }
-          odometry_->UpdateTwistCommand(msg.linear.x, msg.angular.z, NowSeconds());
+          const double now_s = NowSeconds();
+          odometry_->UpdateTwistCommand(msg.linear.x, msg.angular.z, now_s);
+          double wz_eff = msg.angular.z;
+          {
+            std::lock_guard<std::mutex> lock(ext_imu_mutex_);
+            const double imu_age = now_s - last_ext_imu_s_;
+            if (std::fabs(msg.angular.z) > 0.05 && has_ext_imu_wz_ &&
+                imu_age >= 0.0 && imu_age <= 0.25) {
+              const double dt = (last_cmd_trim_s_ > 0.0)
+                                    ? std::clamp(now_s - last_cmd_trim_s_, 0.002, 0.1)
+                                    : 0.02;
+              const double wz_err = msg.angular.z - ext_imu_wz_;
+              wz_trim_int_ = std::clamp(wz_trim_int_ + wz_err * dt, -0.35, 0.35);
+              const double max_trim = 0.25 * std::fabs(msg.angular.z);
+              const double trim = std::clamp(0.40 * wz_err + 1.80 * wz_trim_int_, -max_trim, max_trim);
+              wz_eff = msg.angular.z + trim;
+            } else {
+              wz_trim_int_ = 0.0;
+            }
+            last_cmd_trim_s_ = now_s;
+          }
           const std::string error =
-              RunSerialOp(*core_, [&] { core_->OnCmdVel(msg.linear.x, msg.angular.z); });
+              RunSerialOp(*core_, [&] { core_->OnCmdVel(msg.linear.x, wz_eff); });
           if (!error.empty()) {
             RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
                                   "serial bridge I/O error: %s", error.c_str());
           }
         });
+    if (!external_imu_topic.empty()) {
+      external_imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
+          external_imu_topic, rclcpp::SensorDataQoS(),
+          [this](const sensor_msgs::msg::Imu& msg) {
+            const auto& q = msg.orientation;
+            const double gz = msg.angular_velocity.z;
+            if (!std::isfinite(q.x) || !std::isfinite(q.y) ||
+                !std::isfinite(q.z) || !std::isfinite(q.w) || !std::isfinite(gz)) {
+              return;
+            }
+            const double norm_sq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+            if (norm_sq < 1e-12) {
+              return;
+            }
+            const double inv_n = 1.0 / std::sqrt(norm_sq);
+            const double qx = q.x * inv_n;
+            const double qy = q.y * inv_n;
+            const double qz = q.z * inv_n;
+            const double qw = q.w * inv_n;
+            const double yaw = std::atan2(2.0 * (qw * qz + qx * qy),
+                                          1.0 - 2.0 * (qy * qy + qz * qz));
+            if (!std::isfinite(yaw)) {
+              return;
+            }
+            const double now_s = NowSeconds();
+            odometry_->UpdateImuSample(yaw, gz, now_s);
+            std::lock_guard<std::mutex> lock(ext_imu_mutex_);
+            ext_imu_wz_ = gz;
+            last_ext_imu_s_ = now_s;
+            has_ext_imu_wz_ = true;
+          });
+    }
     arm_sub_ = create_subscription<std_msgs::msg::Int16MultiArray>(
         "/cmd_arm_joint", 10,
         [this](const std_msgs::msg::Int16MultiArray& msg) { OnArmJoint(msg); });
@@ -347,6 +404,13 @@ class SerialBridgeNode final : public rclcpp::Node {
   std::thread rx_thread_;
 
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr external_imu_sub_;
+  std::mutex ext_imu_mutex_;
+  bool has_ext_imu_wz_{false};
+  double ext_imu_wz_{0.0};
+  double last_ext_imu_s_{-1.0};
+  double last_cmd_trim_s_{-1.0};
+  double wz_trim_int_{0.0};
   rclcpp::Subscription<std_msgs::msg::Int16MultiArray>::SharedPtr arm_sub_;
   rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr gripper_sub_;
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr susp_sub_;

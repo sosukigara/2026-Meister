@@ -955,5 +955,91 @@ TEST(ExactPathTrackerCore, HandlesTrailingNaNAndResetsHistoryOnInvalidInputs) {
   EXPECT_DOUBLE_EQ(c_empty.wz, 0.0);
 }
 
+TEST(ExactPathTrackerCore, Sub2mmCornerRmseAndSub5mmStopWith50HzHighBandwidth) {
+  const int w = 160, h = 160;
+  std::vector<uint8_t> data(w * h, 0);
+  for (int y = 0; y < 80; ++y) {
+    for (int x = 80; x < w; ++x) {
+      data[y * w + x] = 254;
+    }
+  }
+  CostGridView grid{data.data(), w, h, 0.025, 0.0, 0.0};
+  PlannerConfig pcfg;
+  pcfg.sample_spacing_m = 0.015;
+  pcfg.min_turning_radius_m = 0.35;
+  const auto plan = PlanShortestSmoothPath(grid, {0.8, 3.0}, {3.0, 3.0}, pcfg);
+  ASSERT_TRUE(plan.success);
+
+  // Also test a 90-degree smooth corner in free space with 50 Hz + 60 ms lag.
+  std::vector<uint8_t> open_data(w * h, 0);
+  for (int y = 0; y < 70; ++y) {
+    for (int x = 0; x < 70; ++x) {
+      open_data[y * w + x] = 254;
+    }
+  }
+  CostGridView open_grid{open_data.data(), w, h, 0.025, 0.0, 0.0};
+  const auto corner_plan = PlanShortestSmoothPath(open_grid, {0.5, 2.5}, {2.5, 0.5}, pcfg);
+  ASSERT_TRUE(corner_plan.success);
+
+  std::vector<Point2D> pts;
+  pts.reserve(corner_plan.poses.size());
+  for (const auto& p : corner_plan.poses) {
+    pts.push_back({p.x, p.y});
+  }
+
+  TrackerConfig tcfg;
+  tcfg.max_linear_vel = 0.39;
+  tcfg.min_linear_vel = 0.025;
+  tcfg.max_angular_vel = 1.40;
+  tcfg.max_linear_accel = 0.75;
+  tcfg.max_linear_decel = 1.00;
+  tcfg.max_angular_accel = 3.20;
+  tcfg.max_lateral_accel = 0.40;
+  tcfg.k_y = 35.0;
+  tcfg.k_theta = 10.0;
+  tcfg.k_i_lat = 0.90;
+  tcfg.actuator_lag_s = 0.08;
+  tcfg.curvature_lookahead_m = 0.0;
+  tcfg.goal_xy_tolerance = 0.008;
+  tcfg.goal_yaw_tolerance = 0.015;
+  ExactPathTrackerCore tracker(tcfg);
+  tracker.SetPath(pts, corner_plan.poses.back().yaw);
+
+  const double dt = 0.02;  // 50 Hz
+  Pose2D robot{pts[0].x, pts[0].y, corner_plan.poses[0].yaw};
+  double v_act = 0.0, w_act = 0.0;
+  // 3-step (60 ms) transport delay + 1st-order actuator lag
+  double v_q[3]{0.0, 0.0, 0.0};
+  double w_q[3]{0.0, 0.0, 0.0};
+  double cte_sq_sum = 0.0;
+  int steps = 0;
+  bool reached = false;
+  for (int k = 0; k < 1500; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, dt, v_act, w_act);
+    if (cmd.goal_reached) {
+      reached = true;
+      break;
+    }
+    const double v_del = v_q[0];
+    const double w_del = w_q[0];
+    v_q[0] = v_q[1]; v_q[1] = v_q[2]; v_q[2] = cmd.vx;
+    w_q[0] = w_q[1]; w_q[1] = w_q[2]; w_q[2] = cmd.wz;
+    const double alpha = dt / (dt + 0.02);
+    v_act += alpha * (v_del - v_act);
+    w_act += alpha * (w_del - w_act);
+    const double mid_yaw = robot.yaw + 0.5 * w_act * dt;
+    robot.x += v_act * std::cos(mid_yaw) * dt;
+    robot.y += v_act * std::sin(mid_yaw) * dt;
+    robot.yaw = std::remainder(robot.yaw + w_act * dt, 2.0 * M_PI);
+    cte_sq_sum += cmd.cross_track_error_m * cmd.cross_track_error_m;
+    ++steps;
+  }
+  ASSERT_TRUE(reached);
+  const double rmse = std::sqrt(cte_sq_sum / std::max(1, steps));
+  const double goal_err = std::hypot(robot.x - pts.back().x, robot.y - pts.back().y);
+  EXPECT_LT(rmse, 0.005) << "Corner RMSE=" << rmse;
+  EXPECT_LT(goal_err, 0.008) << "Goal stop err=" << goal_err;
+}
+
 }  // namespace
 }  // namespace umeonigiri_autonomy

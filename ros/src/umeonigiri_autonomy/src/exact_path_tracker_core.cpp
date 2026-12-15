@@ -235,17 +235,15 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal
   // Zero-phase [0.25, 0.5, 0.25] binomial smoothing removes polyline quantization noise in dk/ds.
   if (n >= 5) {
     curvature_scratch_.resize(n);
-    for (int pass = 0; pass < 2; ++pass) {
-      curvature_scratch_[0] = samples_[0].curvature;
-      curvature_scratch_[n - 1] = samples_[n - 1].curvature;
-      for (std::size_t i = 1; i + 1 < n; ++i) {
-        curvature_scratch_[i] = 0.25 * samples_[i - 1].curvature +
-                                0.50 * samples_[i].curvature +
-                                0.25 * samples_[i + 1].curvature;
-      }
-      for (std::size_t i = 1; i + 1 < n; ++i) {
-        samples_[i].curvature = curvature_scratch_[i];
-      }
+    curvature_scratch_[0] = samples_[0].curvature;
+    curvature_scratch_[n - 1] = samples_[n - 1].curvature;
+    for (std::size_t i = 1; i + 1 < n; ++i) {
+      curvature_scratch_[i] = 0.25 * samples_[i - 1].curvature +
+                              0.50 * samples_[i].curvature +
+                              0.25 * samples_[i + 1].curvature;
+    }
+    for (std::size_t i = 1; i + 1 < n; ++i) {
+      samples_[i].curvature = curvature_scratch_[i];
     }
   }
 
@@ -454,9 +452,9 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     const double e_th_pred = WrapAngle(goal_yaw_ - pred_pose.yaw);
     const double abs_e = std::abs(e_th_pred);
     const double w_brake = std::sqrt(2.0 * (0.70 * cfg_.max_angular_accel) * abs_e);
-    double w_mag = std::min({cfg_.start_rotate_vel, 2.5 * abs_e, w_brake});
+    double w_mag = std::min({cfg_.start_rotate_vel, 3.5 * abs_e, w_brake});
     if (e_th_pred * raw_goal_yaw_err > 0.0 && abs_e > 0.5 * cfg_.goal_yaw_tolerance) {
-      w_mag = std::max(w_mag, std::min(0.18, cfg_.start_rotate_vel));
+      w_mag = std::max(w_mag, std::min(0.05, cfg_.start_rotate_vel));
     }
     const double target_wz_goal = std::copysign(w_mag, e_th_pred);
     const double max_dv_dn = cfg_.max_linear_decel * dt;
@@ -529,12 +527,12 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     const double e_psi = WrapAngle(goal_bearing - ctrl_pose.yaw);
     const double cos_scale = std::max(0.25, std::cos(e_psi));
     const double cap_v = (cfg_.min_linear_vel > 0.0) ? cfg_.min_linear_vel : cfg_.max_linear_vel;
-    const double creep_v = std::min(cap_v, std::max(0.025, 0.35 * goal_dist));
+    const double creep_v = std::min(cap_v, std::max(0.008, 0.60 * goal_dist));
     target_vx = std::clamp(creep_v * cos_scale, 0.0, cfg_.max_linear_vel);
     const double max_dv_up = cfg_.max_linear_accel * dt;
     const double max_dv_dn = cfg_.max_linear_decel * dt;
     const double v_exec = std::clamp(target_vx, prev_vx_ - max_dv_dn, prev_vx_ + max_dv_up);
-    const double k_th_eff = std::clamp(cfg_.k_theta, 0.8, 6.0);
+    const double k_th_eff = std::clamp(cfg_.k_theta, 0.8, 15.0);
     lat_integral_ *= std::exp(-2.0 * dt);
     target_wz = std::clamp(k_th_eff * e_psi, -cfg_.max_angular_vel, cfg_.max_angular_vel);
     target_vx = v_exec;
@@ -587,16 +585,22 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
         total_s, ref_s + v_exec * (0.5 * dt + lag) + cfg_.curvature_lookahead_m);
     const double theta_mid = SampleYawNear(seg, s_mid);
     const double kappa_mid = SampleCurvatureNear(seg, s_mid);
-    const double w_ff = v_exec * kappa_mid;
+    const double ds_k = 0.02;
+    const double kappa_ahead = SampleCurvatureNear(seg, std::min(total_s, s_mid + ds_k));
+    const double dk_ds_mid = (kappa_ahead - kappa_mid) / ds_k;
+    const double w_ff_lead = std::clamp(
+        0.5 * lag * v_exec * v_exec * dk_ds_mid,
+        -0.4 * cfg_.max_angular_vel, 0.4 * cfg_.max_angular_vel);
+    const double w_ff = v_exec * kappa_mid + w_ff_lead;
 
     // Bounded Stanley/LOS approach heading with critical-damping lookahead and leaky integral
     // trim eliminates both steady-state lateral bias and limit-cycle weaving.
     const double k_y_cfg = std::max(0.5, cfg_.k_y);
-    const double k_th_eff = std::clamp(cfg_.k_theta, 0.8, 6.0);
+    const double k_th_eff = std::clamp(cfg_.k_theta, 0.8, 15.0);
     const double zeta = std::max(0.85, cfg_.damping_ratio);
     const double v_nom = std::max(cfg_.max_linear_vel, 0.25);
     const double v_eff = std::max(v_exec, 0.10);
-    const double l_min = std::clamp(k_th_eff / (k_y_cfg * v_nom), 0.10, 0.55);
+    const double l_min = std::clamp(k_th_eff / (k_y_cfg * v_nom), 0.04, 0.45);
     const double l_damp = (4.0 * zeta * zeta * v_eff) / k_th_eff;
     const double l_cte = std::max(l_min, l_damp);
 

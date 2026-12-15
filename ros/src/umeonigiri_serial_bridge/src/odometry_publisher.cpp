@@ -40,6 +40,11 @@ void OdometryPublisher::UpdateImuReport(const ImuReport& imu, double now_s) {
   odometry_.UpdateImuReport(imu, now_s);
 }
 
+void OdometryPublisher::UpdateImuSample(double raw_yaw_rad, double gyro_z_rad_s, double now_s) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  odometry_.UpdateImuSample(raw_yaw_rad, gyro_z_rad_s, now_s);
+}
+
 void OdometryPublisher::StepAndPublish(double now_s) {
   const rclcpp::Time stamp = node_.now();
   OdometryState st{};

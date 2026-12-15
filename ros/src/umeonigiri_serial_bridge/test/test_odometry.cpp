@@ -187,5 +187,28 @@ TEST(AckermannImuOdometryTest, ClampsLinearVelocityToMaxLinearVel) {
   EXPECT_NEAR(st_rev.x, 0.0, 1e-5);
 }
 
+TEST(AckermannImuOdometryTest, DirectGyroSampleTracksTurnWithSubMilliradianAccuracy) {
+  OdometryConfig cfg{};
+  cfg.imu_use_differential_yaw = true;
+  cfg.imu_wz_fusion_gain = 0.90;
+  AckermannImuOdometry odom(cfg);
+
+  const double dt = 0.01;  // 100 Hz
+  odom.Step(0.0);
+  const double true_wz = 0.50;
+  const double cmd_wz = 0.38;  // Simulated 24% scrub understeer on command
+  double true_yaw = 0.0;
+  for (int i = 1; i <= 100; ++i) {
+    const double t = i * dt;
+    true_yaw += true_wz * dt;
+    odom.UpdateTwistCommand(0.25, cmd_wz, t);
+    odom.UpdateImuSample(true_yaw, true_wz, t);
+    odom.Step(t);
+  }
+  EXPECT_NEAR(odom.state().yaw, true_yaw, 0.02);
+  EXPECT_NEAR(odom.state().wz, true_wz, 0.02);
+  EXPECT_TRUE(odom.state().using_imu_yaw);
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge

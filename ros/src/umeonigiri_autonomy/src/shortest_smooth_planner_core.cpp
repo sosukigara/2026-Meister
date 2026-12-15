@@ -1175,7 +1175,7 @@ PlanResult PlanShortestSmoothPath(
   if (m >= 3 && cfg.smooth_iterations > 0) {
     // Keep corner setbacks compact to avoid unnecessary wide detours while honoring R_min.
     const double max_fillet_setback_m =
-        std::clamp(std::max(0.60, 1.6 * cfg.min_turning_radius_m), 0.60, 0.85);
+        std::clamp(std::max(0.60, 2.2 * cfg.min_turning_radius_m), 0.60, 1.20);
     for (std::size_t i = 1; i + 1 < m; ++i) {
       const double ax = poly[i].x - poly[i - 1].x;
       const double ay = poly[i].y - poly[i - 1].y;

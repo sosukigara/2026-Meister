@@ -307,9 +307,10 @@ def generate_launch_description():
                 "'.lower() == 'true' else '/imu/data'"
             ]),
             'imu_use_differential_yaw': True,
+            'imu_wz_fusion_gain': 0.90,
             'publish_odom': True,
             'publish_odom_tf': True,
-            'odom_rate_hz': 50.0,
+            'odom_rate_hz': 100.0,
         }],
     )
 
