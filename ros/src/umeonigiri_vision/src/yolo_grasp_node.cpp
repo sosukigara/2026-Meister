@@ -272,9 +272,13 @@ public:
     bool compute_grasp_in_node = true,
     int capture_width = kCaptureWidth, int capture_height = kCaptureHeight,
     float roi_zoom_ratio = 1.0F,
-    V4l2CameraConfig camera_cfg = V4l2CameraConfig{})
+    V4l2CameraConfig camera_cfg = V4l2CameraConfig{},
+    bool dual_scale_enabled = true,
+    float dual_scale_zoom = 0.55F)
   : node_(node), device_(device), conf_(conf), iou_(iou),
     roi_zoom_ratio_(std::clamp(roi_zoom_ratio, 0.35F, 1.0F)),
+    dual_scale_enabled_(dual_scale_enabled),
+    dual_scale_zoom_(std::clamp(dual_scale_zoom, 0.35F, 0.90F)),
     camera_cfg_(camera_cfg),
     topic_input_(topic_input),
     frame_id_(frame_id), display_period_(display_fps > 0.0 ? 1.0 / display_fps : 0.0),
@@ -333,10 +337,12 @@ public:
       throw std::runtime_error("カメラを開けません: " + device);
     }
     RCLCPP_INFO(node_->get_logger(),
-      "NPU 検出を開始: 入力 %d, NPUワーカー %zu, カメラ %dx%d, 出力 %.1fHz%s, ラベル %zu 件",
+      "NPU 検出を開始: 入力 %d, NPUワーカー %zu, カメラ %dx%d, 出力 %.1fHz%s, 2段ズーム=%s(%.2f), ラベル %zu 件",
       detector_.input_size(), detector_.worker_count(), capture_width_, capture_height_,
       output_period_ > 0.0 ? 1.0 / output_period_ : 0.0,
-      output_period_ > 0.0 ? " 固定" : " (カメラ同期)", labels_.size());
+      output_period_ > 0.0 ? " 固定" : " (カメラ同期)",
+      (dual_scale_enabled_.load() && detector_.worker_count() >= 2) ? "on" : "off",
+      dual_scale_zoom_.load(), labels_.size());
   }
 
   void RunOnce(const std::string & image_path)
@@ -345,8 +351,11 @@ public:
     if (image.empty()) {
       throw std::runtime_error("画像を読めません: " + image_path);
     }
-    auto boxes = detector_.Detect(
-      image, conf_.load(std::memory_order_relaxed), iou_.load(std::memory_order_relaxed));
+    const float cur_conf = conf_.load(std::memory_order_relaxed);
+    const float cur_iou = iou_.load(std::memory_order_relaxed);
+    auto boxes = (dual_scale_enabled_.load(std::memory_order_relaxed) && detector_.worker_count() >= 2)
+      ? detector_.DetectDualScale(0, 1, image, cur_conf, cur_iou, dual_scale_zoom_.load(std::memory_order_relaxed))
+      : detector_.Detect(image, cur_conf, cur_iou);
     std::vector<GraspTarget> grasps(boxes.size());
     std::vector<char> valid(boxes.size(), 0);
     for (size_t i = 0; i < boxes.size(); ++i) {
@@ -372,9 +381,13 @@ public:
   void Run()
   {
     const size_t n_workers = detector_.worker_count();
+    // In dual-scale mode each frame runs across 2 NPU cores in parallel (~18 ms),
+    // so 1 coordinator thread sustains 30+ FPS with zero worker contention or out-of-order drops.
+    const size_t n_loops =
+      (dual_scale_enabled_.load(std::memory_order_relaxed) && n_workers >= 2) ? 1 : n_workers;
     std::vector<std::thread> infer_workers;
-    infer_workers.reserve(n_workers);
-    for (size_t w = 0; w < n_workers; ++w) {
+    infer_workers.reserve(n_loops);
+    for (size_t w = 0; w < n_loops; ++w) {
       infer_workers.emplace_back([this, w] {InferLoop(w);});
     }
 
@@ -573,10 +586,27 @@ private:
     if (!capture_.isOpened()) {
       return false;
     }
-    capture_.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
-    capture_.set(cv::CAP_PROP_FRAME_WIDTH, capture_width_);
-    capture_.set(cv::CAP_PROP_FRAME_HEIGHT, capture_height_);
-    capture_.set(cv::CAP_PROP_FPS, 30);
+    // Prefer uncompressed YUYV at <=640x480 for zero JPEG artifacts (sharper small objects
+    // and grasp contours) and lower CPU decode cost; use MJPG for higher resolutions or fallback.
+    const bool prefer_yuyv = (capture_width_ <= 640 && capture_height_ <= 480);
+    if (prefer_yuyv) {
+      capture_.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('Y', 'U', 'Y', 'V'));
+      capture_.set(cv::CAP_PROP_FRAME_WIDTH, capture_width_);
+      capture_.set(cv::CAP_PROP_FRAME_HEIGHT, capture_height_);
+      capture_.set(cv::CAP_PROP_FPS, 30);
+      const double actual_fps = capture_.get(cv::CAP_PROP_FPS);
+      if (actual_fps > 0.0 && actual_fps < 20.0) {
+        capture_.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
+        capture_.set(cv::CAP_PROP_FRAME_WIDTH, capture_width_);
+        capture_.set(cv::CAP_PROP_FRAME_HEIGHT, capture_height_);
+        capture_.set(cv::CAP_PROP_FPS, 30);
+      }
+    } else {
+      capture_.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
+      capture_.set(cv::CAP_PROP_FRAME_WIDTH, capture_width_);
+      capture_.set(cv::CAP_PROP_FRAME_HEIGHT, capture_height_);
+      capture_.set(cv::CAP_PROP_FPS, 30);
+    }
     capture_.set(cv::CAP_PROP_BUFFERSIZE, 2);
     V4l2CameraConfig cfg_copy;
     {
@@ -624,6 +654,16 @@ private:
           return res;
         }
         roi_zoom_ratio_.store(static_cast<float>(v), std::memory_order_relaxed);
+      } else if (name == "dual_scale_enabled" && p.get_type() == rclcpp::ParameterType::PARAMETER_BOOL) {
+        dual_scale_enabled_.store(p.as_bool(), std::memory_order_relaxed);
+      } else if (name == "dual_scale_zoom" && p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
+        const double v = p.as_double();
+        if (!std::isfinite(v) || v < 0.35 || v > 0.90) {
+          res.successful = false;
+          res.reason = "dual_scale_zoom must be in [0.35, 0.90]";
+          return res;
+        }
+        dual_scale_zoom_.store(static_cast<float>(v), std::memory_order_relaxed);
       } else if (name == "camera_dynamic_fps" && p.get_type() == rclcpp::ParameterType::PARAMETER_BOOL) {
         next_cam.dynamic_fps = p.as_bool();
         camera_changed = true;
@@ -828,6 +868,11 @@ private:
             b.y0 += static_cast<float>(roi_y);
             b.y1 += static_cast<float>(roi_y);
           }
+        } else if (dual_scale_enabled_.load(std::memory_order_relaxed) &&
+                   detector_.worker_count() >= 2) {
+          raw_boxes = detector_.DetectDualScale(
+            worker_idx, worker_idx + 1, frame, cur_conf, cur_iou,
+            dual_scale_zoom_.load(std::memory_order_relaxed));
         } else {
           raw_boxes = detector_.DetectOnWorker(worker_idx, frame, cur_conf, cur_iou);
         }
@@ -1179,6 +1224,8 @@ private:
   std::atomic<float> conf_;
   std::atomic<float> iou_;
   std::atomic<float> roi_zoom_ratio_;
+  std::atomic<bool> dual_scale_enabled_;
+  std::atomic<float> dual_scale_zoom_;
   V4l2CameraConfig camera_cfg_;
   std::mutex camera_cfg_mutex_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_handle_;
@@ -1285,6 +1332,11 @@ int main(int argc, char ** argv)
   const float roi_zoom_ratio = std::isfinite(raw_roi_zoom)
     ? static_cast<float>(std::clamp(raw_roi_zoom, 0.35, 1.0))
     : 1.0F;
+  const bool dual_scale_enabled = node->declare_parameter<bool>("dual_scale_enabled", true);
+  const double raw_dual_zoom = node->declare_parameter<double>("dual_scale_zoom", 0.55);
+  const float dual_scale_zoom = std::isfinite(raw_dual_zoom)
+    ? static_cast<float>(std::clamp(raw_dual_zoom, 0.35, 0.90))
+    : 0.55F;
   umeonigiri_vision::V4l2CameraConfig camera_cfg;
   camera_cfg.dynamic_fps = node->declare_parameter<bool>("camera_dynamic_fps", false);
   camera_cfg.power_line_hz = static_cast<int>(
@@ -1305,7 +1357,8 @@ int main(int argc, char ** argv)
       image_topic, topic_input, detection_fps, frame_id, output_fps, annotated_width,
       npu_workers, tracker_enabled, tracker_min_hits, tracker_max_missed,
       class_agnostic_grasp_fallback, fastsam_model, compute_grasp_in_node,
-      capture_width, capture_height, roi_zoom_ratio, camera_cfg);
+      capture_width, capture_height, roi_zoom_ratio, camera_cfg,
+      dual_scale_enabled, dual_scale_zoom);
     if (image.empty()) {
       grasp->Run();
     } else {

@@ -1,4 +1,5 @@
 #include "umeonigiri_vision/rknn_yolo.hpp"
+#include "umeonigiri_vision/dual_scale_fusion.hpp"
 #include "umeonigiri_vision/rknn_score_sum_guard.hpp"
 
 #include <algorithm>
@@ -8,7 +9,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <future>
 #include <vector>
+
+#if defined(__aarch64__) || defined(__ARM_NEON)
+#include <arm_neon.h>
+#define MEISTER_HAS_NEON 1
+#endif
 
 #include <opencv2/imgproc.hpp>
 #include <rknn_api.h>
@@ -61,6 +68,9 @@ bool TryRgaResizeBgrToRgb(const cv::Mat & src_bgr, cv::Mat & dst_rgb_roi)
   rga_buffer_t dst = wrapbuffer_virtualaddr_t(
     dst_rgb_roi.data, dst_rgb_roi.cols, dst_rgb_roi.rows,
     dst_rgb_roi.cols, dst_rgb_roi.rows, RK_FORMAT_RGB_888);
+  if (src_bgr.cols == dst_rgb_roi.cols && src_bgr.rows == dst_rgb_roi.rows) {
+    return imcvtcolor(src, dst, RK_FORMAT_BGR_888, RK_FORMAT_RGB_888) == IM_STATUS_SUCCESS;
+  }
   return imresize(src, dst) == IM_STATUS_SUCCESS;
 }
 #endif
@@ -321,10 +331,9 @@ void RknnYolo::DecodeScale(
     CanPruneWithScoreSum(logit_thres, score_sum->zp, score_sum->scale, sum_thres_i8);
 
   if (use_score_sum) {
-
-    for (size_t idx = 0; idx < cells; ++idx) {
+    auto scan_cell = [&](size_t idx) {
       if (score_sum_data[idx] < sum_thres_i8) {
-        continue;
+        return;
       }
       int8_t best_v = -128;
       uint16_t best_c = 0;
@@ -342,6 +351,23 @@ void RknnYolo::DecodeScale(
         max_raw[idx] = best_v;
         best_cls[idx] = best_c;
       }
+    };
+
+    size_t idx = 0;
+#ifdef MEISTER_HAS_NEON
+    // Skip 16 empty cells in a single NEON vmaxvq_s8 instruction on RK3588 A76/A55.
+    for (; idx + 16 <= cells; idx += 16) {
+      const int8x16_t v = vld1q_s8(score_sum_data + idx);
+      if (vmaxvq_s8(v) < sum_thres_i8) {
+        continue;
+      }
+      for (size_t k = 0; k < 16; ++k) {
+        scan_cell(idx + k);
+      }
+    }
+#endif
+    for (; idx < cells; ++idx) {
+      scan_cell(idx);
     }
   } else {
     active_guard.clear_flags = true;
@@ -362,11 +388,17 @@ void RknnYolo::DecodeScale(
       const uint16_t cid = static_cast<uint16_t>(c);
       size_t base = 0;
       for (; base + 32 <= cells; base += 32) {
+#ifdef MEISTER_HAS_NEON
+        const int8x16_t v0 = vld1q_s8(row + base);
+        const int8x16_t v1 = vld1q_s8(row + base + 16);
+        const int8_t blk_max = vmaxvq_s8(vmaxq_s8(v0, v1));
+#else
         int8_t blk_max = row[base];
         for (size_t k = 1; k < 32; ++k) {
           const int8_t v = row[base + k];
           blk_max = v > blk_max ? v : blk_max;
         }
+#endif
         if (blk_max >= thres_i8) {
           for (size_t k = 0; k < 32; ++k) {
             const int8_t v = row[base + k];
@@ -732,14 +764,17 @@ RknnYoloPool::RknnYoloPool(const std::string & model_path, int workers, int inpu
   const int count = std::clamp(workers, 1, 3);
   static constexpr int kCoreMasks[3] = {1, 2, 4};  // CORE_0, CORE_1, CORE_2
   workers_.reserve(static_cast<size_t>(count));
+  worker_mutexes_.reserve(static_cast<size_t>(count));
   for (int i = 0; i < count; ++i) {
     const int mask = (count == 1) ? 0 : kCoreMasks[i];
     auto inst = std::make_unique<RknnYolo>(model_path, input_size, mask);
     if (!inst->ok()) {
       workers_.clear();
+      worker_mutexes_.clear();
       return;
     }
     workers_.push_back(std::move(inst));
+    worker_mutexes_.push_back(std::make_unique<std::mutex>());
   }
 }
 
@@ -749,10 +784,71 @@ std::vector<YoloBox> RknnYoloPool::DetectOnWorker(
   if (workers_.empty()) {
     return {};
   }
-  auto & worker = *workers_[worker_idx % workers_.size()];
+  const size_t idx = worker_idx % workers_.size();
+  std::lock_guard<std::mutex> lock(*worker_mutexes_[idx]);
+  auto & worker = *workers_[idx];
   auto boxes = worker.Detect(image_bgr, conf_thres, iou_thres);
   last_infer_ms_.store(worker.last_infer_ms(), std::memory_order_relaxed);
   return boxes;
+}
+
+std::vector<YoloBox> RknnYoloPool::DetectDualScale(
+  size_t primary_worker, size_t secondary_worker, const cv::Mat & image_bgr,
+  float conf_thres, float iou_thres, float zoom_ratio)
+{
+  if (workers_.empty() || image_bgr.empty()) {
+    return {};
+  }
+  const float safe_zoom = std::isfinite(zoom_ratio) ? std::clamp(zoom_ratio, 0.35F, 0.90F) : 0.55F;
+  if (workers_.size() < 2 || image_bgr.cols < 96 || image_bgr.rows < 96) {
+    return DetectOnWorker(primary_worker, image_bgr, conf_thres, iou_thres);
+  }
+
+  const auto start = std::chrono::steady_clock::now();
+  // Round crop dimensions to multiples of 4 for RGA alignment.
+  int roi_w = std::clamp(static_cast<int>(std::lround(image_bgr.cols * safe_zoom)), 64, image_bgr.cols);
+  int roi_h = std::clamp(static_cast<int>(std::lround(image_bgr.rows * safe_zoom)), 64, image_bgr.rows);
+  roi_w &= ~3;
+  roi_h &= ~3;
+  const int roi_x = (image_bgr.cols - roi_w) / 2;
+  const int roi_y = (image_bgr.rows - roi_h) / 2;
+  cv::Mat cropped = image_bgr(cv::Rect(roi_x, roi_y, roi_w, roi_h)).clone();
+
+  const size_t sec_idx = (secondary_worker % workers_.size() == primary_worker % workers_.size())
+    ? ((primary_worker + 1) % workers_.size())
+    : (secondary_worker % workers_.size());
+
+  // Launch high-resolution central crop on secondary NPU core in parallel with full-frame NPU run.
+  auto crop_future = std::async(
+    std::launch::async,
+    [this, sec_idx, cropped, conf_thres, iou_thres]() {
+      return DetectOnWorker(sec_idx, cropped, conf_thres, iou_thres);
+    });
+  const auto full_boxes = DetectOnWorker(primary_worker, image_bgr, conf_thres, iou_thres);
+  const auto crop_boxes = crop_future.get();
+
+  std::vector<FusionBox> full_fb;
+  full_fb.reserve(full_boxes.size());
+  for (const auto & b : full_boxes) {
+    full_fb.push_back({b.x0, b.y0, b.x1, b.y1, b.score, b.class_id});
+  }
+  std::vector<FusionBox> crop_fb;
+  crop_fb.reserve(crop_boxes.size());
+  for (const auto & b : crop_boxes) {
+    crop_fb.push_back({b.x0, b.y0, b.x1, b.y1, b.score, b.class_id});
+  }
+  const auto fused_fb = FuseDualScaleBoxes(
+    full_fb, crop_fb, CropRegion{roi_x, roi_y, roi_w, roi_h}, iou_thres);
+
+  std::vector<YoloBox> out;
+  out.reserve(fused_fb.size());
+  for (const auto & f : fused_fb) {
+    out.push_back({f.x0, f.y0, f.x1, f.y1, f.score, f.class_id});
+  }
+  last_infer_ms_.store(
+    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
+    std::memory_order_relaxed);
+  return out;
 }
 
 std::vector<YoloBox> RknnYoloPool::Detect(

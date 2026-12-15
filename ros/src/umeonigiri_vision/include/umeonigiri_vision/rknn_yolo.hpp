@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -101,10 +102,18 @@ public:
   std::vector<YoloBox> DetectOnWorker(
     size_t worker_idx, const cv::Mat & image_bgr, float conf_thres, float iou_thres);
 
+  // Parallel 2-core NPU dual-scale inference: runs full frame on primary_worker and
+  // zoomed central crop (zoom_ratio in (0.3, 0.95)) on secondary_worker simultaneously,
+  // fusing detections with confidence-weighted box fusion (WBF).
+  std::vector<YoloBox> DetectDualScale(
+    size_t primary_worker, size_t secondary_worker, const cv::Mat & image_bgr,
+    float conf_thres, float iou_thres, float zoom_ratio);
+
   std::vector<YoloBox> Detect(const cv::Mat & image_bgr, float conf_thres, float iou_thres);
 
 private:
   std::vector<std::unique_ptr<RknnYolo>> workers_;
+  std::vector<std::unique_ptr<std::mutex>> worker_mutexes_;
   std::atomic<double> last_infer_ms_{0.0};
 };
 

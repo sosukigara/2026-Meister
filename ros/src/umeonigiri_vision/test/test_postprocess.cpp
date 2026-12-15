@@ -6,6 +6,7 @@
 
 #include <opencv2/core.hpp>
 
+#include "umeonigiri_vision/dual_scale_fusion.hpp"
 #include "umeonigiri_vision/nms.hpp"
 #include "umeonigiri_vision/yolo_detector.hpp"
 
@@ -230,6 +231,54 @@ TEST(NonMaximumSuppression, KeepsNonOverlappingBoxes) {
                                        cv::Rect(100, 100, 10, 10)};
   const std::vector<float> scores = {0.5f, 0.4f};
   EXPECT_EQ(NonMaximumSuppression(boxes, scores, 0.0f, 0.45f).size(), 2U);
+}
+
+TEST(DualScaleFusion, RecoversSmallObjectOnlyDetectedInZoomCrop) {
+  const std::vector<FusionBox> full = {
+      {10.0f, 10.0f, 120.0f, 120.0f, 0.85f, 0},
+  };
+  const std::vector<FusionBox> crop = {
+      {50.0f, 40.0f, 70.0f, 58.0f, 0.62f, 64},
+  };
+  const CropRegion roi{144, 81, 352, 198};
+  const auto fused = FuseDualScaleBoxes(full, crop, roi, 0.45f);
+  ASSERT_EQ(fused.size(), 2U);
+  EXPECT_EQ(fused[0].class_id, 0);
+  EXPECT_EQ(fused[1].class_id, 64);
+  EXPECT_NEAR(fused[1].x0, 194.0f, 1e-4f);
+  EXPECT_NEAR(fused[1].y0, 121.0f, 1e-4f);
+}
+
+TEST(DualScaleFusion, WeightedAveragesMatchingBoxesAndBoostsConfidence) {
+  const std::vector<FusionBox> full = {
+      {200.0f, 120.0f, 260.0f, 180.0f, 0.60f, 39},
+  };
+  const std::vector<FusionBox> crop = {
+      {60.0f, 42.0f, 118.0f, 98.0f, 0.80f, 39},
+  };
+  const CropRegion roi{144, 81, 352, 198};
+  const auto fused = FuseDualScaleBoxes(full, crop, roi, 0.45f);
+  ASSERT_EQ(fused.size(), 1U);
+  EXPECT_GT(fused[0].score, 0.80f);
+  EXPECT_LE(fused[0].score, 0.99f);
+  // Weighted average between 200 (w=0.6) and 204 (w=0.8) = 202.286
+  EXPECT_NEAR(fused[0].x0, (0.60f * 200.0f + 0.80f * 204.0f) / 1.40f, 1e-3f);
+}
+
+TEST(DualScaleFusion, PreservesFullBoxGeometryWhenCropBoxTouchesCropEdge) {
+  const std::vector<FusionBox> full = {
+      {100.0f, 90.0f, 260.0f, 200.0f, 0.82f, 56},
+  };
+  // Crop box clipped at left edge x0=0
+  const std::vector<FusionBox> crop = {
+      {0.0f, 9.0f, 116.0f, 119.0f, 0.78f, 56},
+  };
+  const CropRegion roi{144, 81, 352, 198};
+  const auto fused = FuseDualScaleBoxes(full, crop, roi, 0.45f);
+  ASSERT_EQ(fused.size(), 1U);
+  EXPECT_NEAR(fused[0].x0, 100.0f, 1e-4f);
+  EXPECT_NEAR(fused[0].x1, 260.0f, 1e-4f);
+  EXPECT_GT(fused[0].score, 0.82f);
 }
 
 }  // namespace
