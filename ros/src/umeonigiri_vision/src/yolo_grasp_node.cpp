@@ -11,10 +11,18 @@
 #include <thread>
 #include <vector>
 
+#ifdef __linux__
+#include <fcntl.h>
+#include <linux/videodev2.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+#endif
+
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
+#include <rcl_interfaces/msg/set_parameters_result.hpp>
 #include <rclcpp/executors/single_threaded_executor.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/image.hpp>
@@ -37,7 +45,75 @@ namespace
 {
 
 constexpr int kCaptureWidth = 640;
-constexpr int kCaptureHeight = 480;
+constexpr int kCaptureHeight = 360;
+
+struct V4l2CameraConfig
+{
+  bool dynamic_fps = false;      // false -> V4L2_CID_EXPOSURE_AUTO_PRIORITY=0 (anti-blur / fixed 30fps)
+  int power_line_hz = 50;        // 50, 60, or 0 (disabled)
+  int exposure = -1;             // -1 = auto (Aperture Priority), >=1 = manual exposure_time_absolute
+  int wb_temp = -1;              // -1 = auto WB, >=2800 = manual white_balance_temperature [K]
+  int backlight_comp = -1;       // -1 = leave default, >=0 = V4L2_CID_BACKLIGHT_COMPENSATION
+};
+
+#ifdef __linux__
+bool SetV4l2Ctrl(int fd, uint32_t id, int32_t value)
+{
+  v4l2_control ctrl{};
+  ctrl.id = id;
+  ctrl.value = value;
+  return ::ioctl(fd, VIDIOC_S_CTRL, &ctrl) == 0;
+}
+
+void ApplyV4l2CameraControls(
+  const std::string & device, const V4l2CameraConfig & cfg, const rclcpp::Logger & logger)
+{
+  std::string path = device;
+  const bool numeric = !device.empty() &&
+    device.find_first_not_of("0123456789") == std::string::npos;
+  if (numeric) {
+    path = "/dev/video" + device;
+  }
+  const int fd = ::open(path.c_str(), O_RDWR | O_NONBLOCK);
+  if (fd < 0) {
+    RCLCPP_WARN(logger, "V4L2 制御用にデバイスを開けません: %s", path.c_str());
+    return;
+  }
+  int plf = 0;
+  if (cfg.power_line_hz == 50) {
+    plf = 1;
+  } else if (cfg.power_line_hz == 60) {
+    plf = 2;
+  }
+  SetV4l2Ctrl(fd, V4L2_CID_POWER_LINE_FREQUENCY, plf);
+  SetV4l2Ctrl(fd, V4L2_CID_EXPOSURE_AUTO_PRIORITY, cfg.dynamic_fps ? 1 : 0);
+  if (cfg.exposure >= 1) {
+    SetV4l2Ctrl(fd, V4L2_CID_EXPOSURE_AUTO, V4L2_EXPOSURE_MANUAL);
+    SetV4l2Ctrl(fd, V4L2_CID_EXPOSURE_ABSOLUTE, cfg.exposure);
+  } else {
+    SetV4l2Ctrl(fd, V4L2_CID_EXPOSURE_AUTO, V4L2_EXPOSURE_APERTURE_PRIORITY);
+  }
+  if (cfg.wb_temp >= 2800) {
+    SetV4l2Ctrl(fd, V4L2_CID_AUTO_WHITE_BALANCE, 0);
+    SetV4l2Ctrl(fd, V4L2_CID_WHITE_BALANCE_TEMPERATURE, cfg.wb_temp);
+  } else {
+    SetV4l2Ctrl(fd, V4L2_CID_AUTO_WHITE_BALANCE, 1);
+  }
+  if (cfg.backlight_comp >= 0) {
+    SetV4l2Ctrl(fd, V4L2_CID_BACKLIGHT_COMPENSATION, cfg.backlight_comp);
+  }
+  ::close(fd);
+  RCLCPP_INFO(
+    logger,
+    "V4L2 カメラ制御適用 (%s): dynamic_fps=%s, power_line=%dHz, exposure=%d, wb_temp=%d",
+    path.c_str(), cfg.dynamic_fps ? "on" : "off", cfg.power_line_hz, cfg.exposure, cfg.wb_temp);
+}
+#else
+void ApplyV4l2CameraControls(
+  const std::string &, const V4l2CameraConfig &, const rclcpp::Logger &)
+{
+}
+#endif
 // Min/max contour area ratio within ROI to reject noise and full-frame background.
 constexpr float kMinContourRatio = 0.12F;
 constexpr float kMaxContourRatio = 0.95F;
@@ -194,8 +270,13 @@ public:
     int npu_workers, bool tracker_enabled, int tracker_min_hits, int tracker_max_missed,
     bool class_agnostic_grasp_fallback, const std::string & fastsam_model,
     bool compute_grasp_in_node = true,
-    int capture_width = kCaptureWidth, int capture_height = kCaptureHeight)
-  : node_(node), device_(device), conf_(conf), iou_(iou), topic_input_(topic_input),
+    int capture_width = kCaptureWidth, int capture_height = kCaptureHeight,
+    float roi_zoom_ratio = 1.0F,
+    V4l2CameraConfig camera_cfg = V4l2CameraConfig{})
+  : node_(node), device_(device), conf_(conf), iou_(iou),
+    roi_zoom_ratio_(std::clamp(roi_zoom_ratio, 0.35F, 1.0F)),
+    camera_cfg_(camera_cfg),
+    topic_input_(topic_input),
     frame_id_(frame_id), display_period_(display_fps > 0.0 ? 1.0 / display_fps : 0.0),
     output_period_(output_fps > 0.0 ? 1.0 / output_fps : 0.0),
     annotated_width_(annotated_width),
@@ -229,6 +310,8 @@ public:
       "grasp_once",
       [this](const std_srvs::srv::Trigger::Request::SharedPtr,
              std_srvs::srv::Trigger::Response::SharedPtr res) { OnGraspOnce(res); });
+    param_cb_handle_ = node_->add_on_set_parameters_callback(
+      [this](const std::vector<rclcpp::Parameter> & params) { return OnSetParameters(params); });
 
     if (topic_input) {
       if (image_topic.empty()) {
@@ -260,7 +343,8 @@ public:
     if (image.empty()) {
       throw std::runtime_error("画像を読めません: " + image_path);
     }
-    auto boxes = detector_.Detect(image, conf_, iou_);
+    auto boxes = detector_.Detect(
+      image, conf_.load(std::memory_order_relaxed), iou_.load(std::memory_order_relaxed));
     std::vector<GraspTarget> grasps(boxes.size());
     std::vector<char> valid(boxes.size(), 0);
     for (size_t i = 0; i < boxes.size(); ++i) {
@@ -492,7 +576,79 @@ private:
     capture_.set(cv::CAP_PROP_FRAME_HEIGHT, capture_height_);
     capture_.set(cv::CAP_PROP_FPS, 30);
     capture_.set(cv::CAP_PROP_BUFFERSIZE, 2);
+    V4l2CameraConfig cfg_copy;
+    {
+      std::lock_guard<std::mutex> lock(camera_cfg_mutex_);
+      cfg_copy = camera_cfg_;
+    }
+    ApplyV4l2CameraControls(device_, cfg_copy, node_->get_logger());
     return true;
+  }
+
+  rcl_interfaces::msg::SetParametersResult OnSetParameters(
+    const std::vector<rclcpp::Parameter> & params)
+  {
+    rcl_interfaces::msg::SetParametersResult res;
+    res.successful = true;
+    bool camera_changed = false;
+    V4l2CameraConfig next_cam;
+    {
+      std::lock_guard<std::mutex> lock(camera_cfg_mutex_);
+      next_cam = camera_cfg_;
+    }
+    for (const auto & p : params) {
+      const std::string & name = p.get_name();
+      if (name == "conf" && p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
+        const double v = p.as_double();
+        if (!std::isfinite(v) || v < 0.0 || v > 1.0) {
+          res.successful = false;
+          res.reason = "conf must be in [0.0, 1.0]";
+          return res;
+        }
+        conf_.store(static_cast<float>(v), std::memory_order_relaxed);
+      } else if (name == "iou" && p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
+        const double v = p.as_double();
+        if (!std::isfinite(v) || v < 0.0 || v > 1.0) {
+          res.successful = false;
+          res.reason = "iou must be in [0.0, 1.0]";
+          return res;
+        }
+        iou_.store(static_cast<float>(v), std::memory_order_relaxed);
+      } else if (name == "roi_zoom_ratio" && p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
+        const double v = p.as_double();
+        if (!std::isfinite(v) || v < 0.35 || v > 1.0) {
+          res.successful = false;
+          res.reason = "roi_zoom_ratio must be in [0.35, 1.0]";
+          return res;
+        }
+        roi_zoom_ratio_.store(static_cast<float>(v), std::memory_order_relaxed);
+      } else if (name == "camera_dynamic_fps" && p.get_type() == rclcpp::ParameterType::PARAMETER_BOOL) {
+        next_cam.dynamic_fps = p.as_bool();
+        camera_changed = true;
+      } else if (name == "camera_power_line_hz" && p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
+        next_cam.power_line_hz = static_cast<int>(p.as_int());
+        camera_changed = true;
+      } else if (name == "camera_exposure" && p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
+        next_cam.exposure = static_cast<int>(p.as_int());
+        camera_changed = true;
+      } else if (name == "camera_wb_temp" && p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
+        next_cam.wb_temp = static_cast<int>(p.as_int());
+        camera_changed = true;
+      } else if (name == "camera_backlight_comp" && p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
+        next_cam.backlight_comp = static_cast<int>(p.as_int());
+        camera_changed = true;
+      }
+    }
+    if (camera_changed) {
+      {
+        std::lock_guard<std::mutex> lock(camera_cfg_mutex_);
+        camera_cfg_ = next_cam;
+      }
+      if (!topic_input_) {
+        ApplyV4l2CameraControls(device_, next_cam, node_->get_logger());
+      }
+    }
+    return res;
   }
 
   static TrackerConfig MakeTrackerConfig(int min_hits, int max_missed, float conf)
@@ -628,7 +784,29 @@ private:
         has_frame_ = false;
       }
       try {
-        auto raw_boxes = detector_.DetectOnWorker(worker_idx, frame, conf_, iou_);
+        const float cur_conf = conf_.load(std::memory_order_relaxed);
+        const float cur_iou = iou_.load(std::memory_order_relaxed);
+        const float cur_zoom = roi_zoom_ratio_.load(std::memory_order_relaxed);
+        std::vector<YoloBox> raw_boxes;
+        if (cur_zoom < 0.999F && frame.cols >= 64 && frame.rows >= 64) {
+          const int roi_w = std::clamp(
+            static_cast<int>(std::lround(frame.cols * cur_zoom)), 32, frame.cols);
+          const int roi_h = std::clamp(
+            static_cast<int>(std::lround(frame.rows * cur_zoom)), 32, frame.rows);
+          const int roi_x = (frame.cols - roi_w) / 2;
+          const int roi_y = (frame.rows - roi_h) / 2;
+          // Clone to guarantee contiguous buffer for RGA hardware resize.
+          cv::Mat cropped = frame(cv::Rect(roi_x, roi_y, roi_w, roi_h)).clone();
+          raw_boxes = detector_.DetectOnWorker(worker_idx, cropped, cur_conf, cur_iou);
+          for (auto & b : raw_boxes) {
+            b.x0 += static_cast<float>(roi_x);
+            b.x1 += static_cast<float>(roi_x);
+            b.y0 += static_cast<float>(roi_y);
+            b.y1 += static_cast<float>(roi_y);
+          }
+        } else {
+          raw_boxes = detector_.DetectOnWorker(worker_idx, frame, cur_conf, cur_iou);
+        }
         // Serialize sequence check and tracker update so slower NPU workers cannot corrupt tracker state.
         std::vector<YoloBox> boxes;
         {
@@ -961,8 +1139,12 @@ private:
 
   rclcpp::Node::SharedPtr node_;
   std::string device_;
-  float conf_;
-  float iou_;
+  std::atomic<float> conf_;
+  std::atomic<float> iou_;
+  std::atomic<float> roi_zoom_ratio_;
+  V4l2CameraConfig camera_cfg_;
+  std::mutex camera_cfg_mutex_;
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_handle_;
   bool topic_input_;
   std::string frame_id_;
   double display_period_;
@@ -1061,6 +1243,18 @@ int main(int argc, char ** argv)
     node->declare_parameter<int>("capture_width", umeonigiri_vision::kCaptureWidth));
   const int capture_height = static_cast<int>(
     node->declare_parameter<int>("capture_height", umeonigiri_vision::kCaptureHeight));
+  const double raw_roi_zoom = node->declare_parameter<double>("roi_zoom_ratio", 1.0);
+  const float roi_zoom_ratio = std::isfinite(raw_roi_zoom)
+    ? static_cast<float>(std::clamp(raw_roi_zoom, 0.35, 1.0))
+    : 1.0F;
+  umeonigiri_vision::V4l2CameraConfig camera_cfg;
+  camera_cfg.dynamic_fps = node->declare_parameter<bool>("camera_dynamic_fps", false);
+  camera_cfg.power_line_hz = static_cast<int>(
+    node->declare_parameter<int>("camera_power_line_hz", 50));
+  camera_cfg.exposure = static_cast<int>(node->declare_parameter<int>("camera_exposure", -1));
+  camera_cfg.wb_temp = static_cast<int>(node->declare_parameter<int>("camera_wb_temp", -1));
+  camera_cfg.backlight_comp = static_cast<int>(
+    node->declare_parameter<int>("camera_backlight_comp", -1));
 
   // Cap OpenCV thread pool so it does not starve Nav2/SLAM on RK3588.
   if (opencv_threads > 0) {
@@ -1073,7 +1267,7 @@ int main(int argc, char ** argv)
       image_topic, topic_input, detection_fps, frame_id, output_fps, annotated_width,
       npu_workers, tracker_enabled, tracker_min_hits, tracker_max_missed,
       class_agnostic_grasp_fallback, fastsam_model, compute_grasp_in_node,
-      capture_width, capture_height);
+      capture_width, capture_height, roi_zoom_ratio, camera_cfg);
     if (image.empty()) {
       grasp->Run();
     } else {

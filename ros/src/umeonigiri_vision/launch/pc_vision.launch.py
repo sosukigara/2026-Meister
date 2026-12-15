@@ -125,6 +125,24 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "fastsam_model", default_value="",
             description="FastSAM RKNN モデルのパス (空で無効)"),
+        DeclareLaunchArgument(
+            "roi_zoom_ratio", default_value="1.0",
+            description="中央ROIズーム比 (1.0=全体, 0.35..1.0 で小物体接近時に中央を高解像度推論)"),
+        DeclareLaunchArgument(
+            "camera_dynamic_fps", default_value="false",
+            description="V4L2 動的FPS低下を許可するか (false=モーションブラー防止・30fps固定)"),
+        DeclareLaunchArgument(
+            "camera_power_line_hz", default_value="50",
+            description="V4L2 蛍光灯フリッカー防止 (50=東日本, 60=西日本, 0=無効)"),
+        DeclareLaunchArgument(
+            "camera_exposure", default_value="-1",
+            description="V4L2 手動露出時間 (-1=自動, >=1 で手動固定)"),
+        DeclareLaunchArgument(
+            "camera_wb_temp", default_value="-1",
+            description="V4L2 手動ホワイトバランス色温度 [K] (-1=自動, 2800..6500 で固定)"),
+        DeclareLaunchArgument(
+            "camera_backlight_comp", default_value="-1",
+            description="V4L2 逆光補正 (-1=カメラ初期値, 0..160 で指定)"),
         OpaqueFunction(function=_validate_backend),
 
         Node(
@@ -169,6 +187,12 @@ def generate_launch_description():
                 "use_topic_input": LaunchConfiguration("use_topic_input"),
                 "class_agnostic_grasp_fallback": LaunchConfiguration("class_agnostic_grasp_fallback"),
                 "fastsam_model": LaunchConfiguration("fastsam_model"),
+                "roi_zoom_ratio": LaunchConfiguration("roi_zoom_ratio"),
+                "camera_dynamic_fps": LaunchConfiguration("camera_dynamic_fps"),
+                "camera_power_line_hz": LaunchConfiguration("camera_power_line_hz"),
+                "camera_exposure": LaunchConfiguration("camera_exposure"),
+                "camera_wb_temp": LaunchConfiguration("camera_wb_temp"),
+                "camera_backlight_comp": LaunchConfiguration("camera_backlight_comp"),
             }],
             condition=on_npu,
         ),

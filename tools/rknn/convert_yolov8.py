@@ -7,24 +7,25 @@ Examples:
       --onnx /tmp/yolov8m.onnx --dataset /tmp/coco_eval/calib.txt \
       --out ros/src/umeonigiri_vision/models/yolov8m-zoo.rknn
 
-    # FP16 conversion (higher small-object recall, still 25+ FPS on 3-core NPU pool)
+    # Hybrid quantization (INT8 backbone + FP16 detection heads for higher accuracy at INT8 speed)
     python3 tools/rknn/convert_yolov8.py \
-      --onnx /tmp/yolo11s.onnx --quant fp16 \
-      --out ros/src/umeonigiri_vision/models/yolo11s-fp16.rknn
+      --onnx /tmp/yolo11m-zoo.onnx --dataset /tmp/calib/dataset.txt --quant hybrid \
+      --out ros/src/umeonigiri_vision/models/yolo11m-zoo.rknn
 """
 from __future__ import annotations
 
 import argparse
+import tempfile
 from pathlib import Path
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--onnx", required=True)
-    parser.add_argument("--dataset", default="", help="Calibration image list (required for i8)")
+    parser.add_argument("--dataset", default="", help="Calibration image list (required for i8/hybrid)")
     parser.add_argument("--out", required=True)
     parser.add_argument("--input-size", type=int, default=640)
-    parser.add_argument("--quant", choices=["i8", "fp16"], default="i8")
+    parser.add_argument("--quant", choices=["i8", "hybrid", "fp16"], default="i8")
     parser.add_argument("--platform", default="rk3588")
     parser.add_argument("--opt-level", type=int, choices=[0, 1, 2, 3], default=3)
     args = parser.parse_args(argv)
@@ -33,19 +34,40 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--input-size must be a positive multiple of 32")
     if not Path(args.onnx).is_file():
         parser.error(f"--onnx file not found: {args.onnx}")
-    if args.quant == "i8":
+    if args.quant in ("i8", "hybrid"):
         if not args.dataset:
-            parser.error("--dataset is required when --quant i8")
+            parser.error(f"--dataset is required when --quant {args.quant}")
         if not Path(args.dataset).is_file():
             parser.error(f"--dataset file not found: {args.dataset}")
     return args
+
+
+def _patch_hybrid_cfg_for_yolo_heads(cfg_path: Path) -> int:
+    """Force YOLO detection head output layers to float16 in RKNN hybrid quantization cfg."""
+    import yaml
+
+    data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    custom = data.get("custom_quantize_layers")
+    if not isinstance(custom, dict):
+        custom = {}
+    layers = data.get("layer_quantize_dtype") or data.get("quantize_parameters") or {}
+    patched = 0
+    # Mark Rockchip 9-output head tensors (reg_0..2, cls_0..2, sum_0..2) and Detect cv2/cv3 tails as float16.
+    head_keywords = ("reg_", "cls_", "sum_", "cv2.", "cv3.", "dfl", "Sigmoid", "ReduceSum", "Clip")
+    for name in list(layers.keys()):
+        if any(kw in str(name) for kw in head_keywords):
+            custom[name] = "float16"
+            patched += 1
+    data["custom_quantize_layers"] = custom
+    cfg_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return patched
 
 
 def main() -> int:
     args = parse_args()
     from rknn.api import RKNN
 
-    do_quant = args.quant == "i8"
+    do_quant = args.quant in ("i8", "hybrid")
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -70,11 +92,37 @@ def main() -> int:
             input_size_list=[[1, 3, args.input_size, args.input_size]],
         ) != 0:
             raise RuntimeError(f"rknn.load_onnx failed for {args.onnx}")
-        if rknn.build(
-            do_quantization=do_quant,
-            dataset=args.dataset if do_quant else None,
-        ) != 0:
-            raise RuntimeError("rknn.build failed")
+
+        if args.quant == "hybrid":
+            with tempfile.TemporaryDirectory(prefix="rknn_hybrid_") as tmpdir:
+                tmp = Path(tmpdir)
+                stem = Path(args.onnx).stem
+                if rknn.hybrid_quantization_step1(
+                    dataset=args.dataset,
+                    proposal=False,
+                    rknn_batch_size=1,
+                ) != 0:
+                    raise RuntimeError("rknn.hybrid_quantization_step1 failed")
+                cfg_file = Path(f"{stem}.quantization.cfg")
+                model_file = Path(f"{stem}.model")
+                data_file = Path(f"{stem}.data")
+                patched = _patch_hybrid_cfg_for_yolo_heads(cfg_file)
+                print(f"hybrid quantization: promoted {patched} head layers to float16")
+                if rknn.hybrid_quantization_step2(
+                    model_input=str(model_file),
+                    data_input=str(data_file),
+                    model_quantization_cfg=str(cfg_file),
+                ) != 0:
+                    raise RuntimeError("rknn.hybrid_quantization_step2 failed")
+                for p in (cfg_file, model_file, data_file):
+                    if p.exists():
+                        p.unlink()
+        else:
+            if rknn.build(
+                do_quantization=do_quant,
+                dataset=args.dataset if do_quant else None,
+            ) != 0:
+                raise RuntimeError("rknn.build failed")
         if rknn.export_rknn(str(out_path)) != 0:
             raise RuntimeError(f"rknn.export_rknn failed for {out_path}")
     finally:

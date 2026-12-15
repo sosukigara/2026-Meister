@@ -192,7 +192,9 @@ bool RknnYolo::QueryShapes()
     if (rknn_query(*ctx, RKNN_QUERY_OUTPUT_ATTR, &out, sizeof(out)) != RKNN_SUCC) {
       return false;
     }
-    if (out.n_dims != 4 || out.type != RKNN_TENSOR_INT8) {
+    const bool is_float_type =
+      (out.type == RKNN_TENSOR_FLOAT16 || out.type == RKNN_TENSOR_FLOAT32);
+    if (out.n_dims != 4 || (out.type != RKNN_TENSOR_INT8 && !is_float_type)) {
       std::fprintf(stderr, "想定外の出力テンソル形式です: idx=%d n_dims=%u type=%d\n",
         i, out.n_dims, static_cast<int>(out.type));
       return false;
@@ -204,17 +206,21 @@ bool RknnYolo::QueryShapes()
     tensor.width = static_cast<int>(out.dims[3]);
     tensor.scale = out.scale;
     tensor.zp = out.zp;
+    tensor.is_float = is_float_type;
     if (tensor.channels <= 0 || tensor.height <= 0 || tensor.width <= 0 ||
-        !std::isfinite(tensor.scale) || tensor.scale < 0.0F) {
+        (!is_float_type && (!std::isfinite(tensor.scale) || tensor.scale < 0.0F))) {
       return false;
     }
-    for (int d = 0; d < 256; ++d) {
-      tensor.exp_diff_lut[static_cast<size_t>(d)] =
-        std::exp(-static_cast<float>(d) * out.scale);
+    if (!is_float_type) {
+      for (int d = 0; d < 256; ++d) {
+        tensor.exp_diff_lut[static_cast<size_t>(d)] =
+          std::exp(-static_cast<float>(d) * out.scale);
+      }
     }
+    const size_t elem_size = is_float_type ? sizeof(float) : sizeof(int8_t);
     const size_t min_bytes =
       static_cast<size_t>(tensor.channels) * static_cast<size_t>(tensor.height) *
-      static_cast<size_t>(tensor.width);
+      static_cast<size_t>(tensor.width) * elem_size;
     const size_t alloc_bytes = std::max(min_bytes, static_cast<size_t>(out.size));
     output_buffers_[static_cast<size_t>(i)].resize(alloc_bytes);
   }
@@ -225,6 +231,24 @@ bool RknnYolo::QueryShapes()
     if (reg.channels != 4 * kDflBins || reg.height != cls.height || reg.width != cls.width) {
       std::fprintf(stderr, "RKNN 出力ブランチ %d の形状が不整合です\n", branch);
       return false;
+    }
+    // If any tensor in a hybrid-quantized branch is FP16/FP32, promote the whole branch to
+    // want_float=1 so reg/cls/score_sum decode uniformly in float32.
+    bool branch_float = reg.is_float || cls.is_float;
+    if (branch_stride_ == 3 && outputs_[base_idx + 2].is_float) {
+      branch_float = true;
+    }
+    if (branch_float) {
+      for (int k = 0; k < branch_stride_; ++k) {
+        auto & t = outputs_[base_idx + static_cast<size_t>(k)];
+        t.is_float = true;
+        const size_t need =
+          static_cast<size_t>(t.channels) * static_cast<size_t>(t.height) *
+          static_cast<size_t>(t.width) * sizeof(float);
+        if (output_buffers_[base_idx + static_cast<size_t>(k)].size() < need) {
+          output_buffers_[base_idx + static_cast<size_t>(k)].resize(need);
+        }
+      }
     }
   }
   return true;
@@ -407,6 +431,79 @@ void RknnYolo::DecodeScale(
   }
 }
 
+void RknnYolo::DecodeScaleFloat(
+  const OutputTensor & reg, const float * reg_data,
+  const OutputTensor & cls, const float * cls_data,
+  const OutputTensor * score_sum, const float * score_sum_data,
+  float logit_thres, std::vector<YoloBox> & boxes) const
+{
+  const int grid_h = cls.height;
+  const int grid_w = cls.width;
+  const int classes = cls.channels;
+  if (grid_h <= 0 || grid_w <= 0 || classes <= 0 || classes > 65535 || !std::isfinite(logit_thres)) {
+    return;
+  }
+  const size_t cells = static_cast<size_t>(grid_h) * static_cast<size_t>(grid_w);
+  const float stride_x = static_cast<float>(input_size_) / static_cast<float>(grid_w);
+  const float stride_y = static_cast<float>(input_size_) / static_cast<float>(grid_h);
+
+  const bool use_score_sum =
+    score_sum != nullptr && score_sum_data != nullptr &&
+    score_sum->channels == 1 && score_sum->height == grid_h && score_sum->width == grid_w;
+
+  for (size_t base = 0; base < cells; ++base) {
+    if (use_score_sum && score_sum_data[base] < logit_thres) {
+      continue;
+    }
+    float best_score = logit_thres;
+    int best_c = -1;
+    for (int c = 0; c < classes; ++c) {
+      const float v = cls_data[static_cast<size_t>(c) * cells + base];
+      if (v >= best_score && (best_c < 0 || v > best_score)) {
+        best_score = v;
+        best_c = c;
+      }
+    }
+    if (best_c < 0) {
+      continue;
+    }
+
+    float dist[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+    for (int side = 0; side < 4; ++side) {
+      float vals[kDflBins];
+      const size_t side_offset = static_cast<size_t>(side * kDflBins);
+      float vmax = reg_data[side_offset * cells + base];
+      vals[0] = vmax;
+      for (int bin = 1; bin < kDflBins; ++bin) {
+        const float v = reg_data[(side_offset + static_cast<size_t>(bin)) * cells + base];
+        vals[bin] = v;
+        if (v > vmax) {
+          vmax = v;
+        }
+      }
+      float sum = 0.0F;
+      float weighted = 0.0F;
+      for (int bin = 0; bin < kDflBins; ++bin) {
+        const float e = std::exp(vals[bin] - vmax);
+        sum += e;
+        weighted += e * static_cast<float>(bin);
+      }
+      dist[side] = sum > 0.0F ? (weighted / sum) : 0.0F;
+    }
+
+    const int gy = static_cast<int>(base / static_cast<size_t>(grid_w));
+    const int gx = static_cast<int>(base % static_cast<size_t>(grid_w));
+    YoloBox box;
+    box.x0 = (static_cast<float>(gx) + 0.5F - dist[0]) * stride_x;
+    box.y0 = (static_cast<float>(gy) + 0.5F - dist[1]) * stride_y;
+    box.x1 = (static_cast<float>(gx) + 0.5F + dist[2]) * stride_x;
+    box.y1 = (static_cast<float>(gy) + 0.5F + dist[3]) * stride_y;
+    box.score = best_score;
+    box.class_id = best_c;
+    boxes.push_back(box);
+  }
+}
+
 void RknnYolo::Nms(std::vector<YoloBox> & boxes, float iou_thres)
 {
   if (boxes.size() <= 1) {
@@ -541,7 +638,7 @@ std::vector<YoloBox> RknnYolo::Detect(
   for (int i = 0; i < n_output_; ++i) {
     const size_t idx = static_cast<size_t>(i);
     outputs[idx].index = static_cast<uint32_t>(i);
-    outputs[idx].want_float = 0;
+    outputs[idx].want_float = outputs_[idx].is_float ? 1 : 0;
     outputs[idx].is_prealloc = 1;
     outputs[idx].buf = output_buffers_[idx].data();
     outputs[idx].size = static_cast<uint32_t>(output_buffers_[idx].size());
@@ -571,25 +668,35 @@ std::vector<YoloBox> RknnYolo::Detect(
     const size_t base_idx = static_cast<size_t>(branch * branch_stride_);
     const OutputTensor & reg = outputs_[base_idx];
     const OutputTensor & cls = outputs_[base_idx + 1];
-    const auto * reg_data = static_cast<const int8_t *>(outputs[base_idx].buf);
-    const auto * cls_data = static_cast<const int8_t *>(outputs[base_idx + 1].buf);
-    const size_t reg_bytes = static_cast<size_t>(reg.channels) * reg.height * reg.width;
-    const size_t cls_bytes = static_cast<size_t>(cls.channels) * cls.height * cls.width;
-    if (reg_data == nullptr || cls_data == nullptr ||
+    const size_t elem_size = reg.is_float ? sizeof(float) : sizeof(int8_t);
+    const size_t reg_bytes = static_cast<size_t>(reg.channels) * reg.height * reg.width * elem_size;
+    const size_t cls_bytes = static_cast<size_t>(cls.channels) * cls.height * cls.width * elem_size;
+    if (outputs[base_idx].buf == nullptr || outputs[base_idx + 1].buf == nullptr ||
         outputs[base_idx].size < reg_bytes || outputs[base_idx + 1].size < cls_bytes) {
       continue;
     }
     const OutputTensor * sum_tensor = nullptr;
-    const int8_t * sum_data = nullptr;
+    const void * sum_buf = nullptr;
     if (has_score_sum) {
       const OutputTensor & cand = outputs_[base_idx + 2];
-      const size_t sum_bytes = static_cast<size_t>(cand.channels) * cand.height * cand.width;
+      const size_t sum_bytes =
+        static_cast<size_t>(cand.channels) * cand.height * cand.width * elem_size;
       if (outputs[base_idx + 2].buf != nullptr && outputs[base_idx + 2].size >= sum_bytes) {
         sum_tensor = &cand;
-        sum_data = static_cast<const int8_t *>(outputs[base_idx + 2].buf);
+        sum_buf = outputs[base_idx + 2].buf;
       }
     }
-    DecodeScale(reg, reg_data, cls, cls_data, sum_tensor, sum_data, safe_conf, result);
+    if (reg.is_float) {
+      DecodeScaleFloat(
+        reg, static_cast<const float *>(outputs[base_idx].buf),
+        cls, static_cast<const float *>(outputs[base_idx + 1].buf),
+        sum_tensor, static_cast<const float *>(sum_buf), safe_conf, result);
+    } else {
+      DecodeScale(
+        reg, static_cast<const int8_t *>(outputs[base_idx].buf),
+        cls, static_cast<const int8_t *>(outputs[base_idx + 1].buf),
+        sum_tensor, static_cast<const int8_t *>(sum_buf), safe_conf, result);
+    }
   }
 
 
