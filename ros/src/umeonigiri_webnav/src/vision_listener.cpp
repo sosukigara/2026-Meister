@@ -9,8 +9,9 @@ namespace {
 constexpr char kNodeName[] = "umeonigiri_webnav_vision_listener";
 constexpr char kImageTopic[] = "detection_image";
 constexpr char kDetectionsTopic[] = "detections";
-constexpr std::chrono::milliseconds kReconcilePeriod{100};
+constexpr std::chrono::milliseconds kReconcilePeriod{50};
 constexpr std::chrono::seconds kIdleSuspendTimeout{10};
+constexpr double kColdStartFrameWaitSeconds = 0.8;
 
 }  // namespace
 
@@ -69,6 +70,7 @@ void VisionListener::ApplyEnabled() {
     detections_sub_.reset();
   }
   subscribed_ = want;
+  subscribed_atomic_.store(want, std::memory_order_release);
   RCLCPP_INFO(get_logger(), "認識モニター購読状態: %s (enabled=%d)",
               want ? "ACTIVE" : "SUSPENDED",
               static_cast<int>(enabled_.load(std::memory_order_relaxed)));
@@ -86,6 +88,11 @@ nlohmann::json VisionListener::Status() {
 
 std::optional<VisionFrame> VisionListener::Latest(long after_seq, double timeout_s) {
   TouchClientActivity();
+  if (timeout_s <= 0.0 && enabled_.load(std::memory_order_relaxed) &&
+      !subscribed_atomic_.load(std::memory_order_acquire) &&
+      count_publishers(kImageTopic) > 0) {
+    return cache_.Latest(after_seq, kColdStartFrameWaitSeconds);
+  }
   return cache_.Latest(after_seq, timeout_s);
 }
 

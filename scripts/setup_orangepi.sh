@@ -26,6 +26,29 @@ fi
 
 echo "=== 3. Install RK3588 RGA & fast-build toolchain (librga-dev, ninja-build, ccache, mold) ==="
 apt-get update
-apt-get install -y librga-dev ninja-build ccache mold
+apt-get install -y librga-dev ninja-build ccache mold curl
+
+echo "=== 4. Ensure librknnrt 2.x + headers (enables rknn_mem_sync DMA zero-copy) ==="
+if ! grep -q "rknn_mem_sync" /usr/local/include/rknn/rknn_api.h 2>/dev/null; then
+  RKNN_RAW="https://raw.githubusercontent.com/airockchip/rknn-toolkit2/master/rknpu2/runtime/Linux/librknn_api"
+  TMP_RKNN="$(mktemp -d)"
+  trap 'rm -rf "$TMP_RKNN"' EXIT
+  curl -fsSL -o "$TMP_RKNN/librknnrt.so" "$RKNN_RAW/aarch64/librknnrt.so"
+  curl -fsSL -o "$TMP_RKNN/rknn_api.h" "$RKNN_RAW/include/rknn_api.h"
+  curl -fsSL -o "$TMP_RKNN/rknn_matmul_api.h" "$RKNN_RAW/include/rknn_matmul_api.h"
+  curl -fsSL -o "$TMP_RKNN/rknn_custom_op.h" "$RKNN_RAW/include/rknn_custom_op.h"
+  if [[ -f /usr/lib/librknnrt.so && ! -f /usr/lib/librknnrt.so.1.x.bak ]]; then
+    cp -a /usr/lib/librknnrt.so /usr/lib/librknnrt.so.1.x.bak
+  fi
+  install -m 644 "$TMP_RKNN/librknnrt.so" /usr/lib/librknnrt.so
+  install -d -m 755 /usr/local/include/rknn
+  install -m 644 "$TMP_RKNN/rknn_api.h" /usr/local/include/rknn/rknn_api.h
+  install -m 644 "$TMP_RKNN/rknn_matmul_api.h" /usr/local/include/rknn/rknn_matmul_api.h
+  install -m 644 "$TMP_RKNN/rknn_custom_op.h" /usr/local/include/rknn/rknn_custom_op.h
+  ldconfig
+  echo "  -> Installed librknnrt 2.x + headers"
+else
+  echo "  -> librknnrt 2.x headers already present"
+fi
 
 echo "=== Done! Re-login (or reboot) to activate dialout group membership. ==="

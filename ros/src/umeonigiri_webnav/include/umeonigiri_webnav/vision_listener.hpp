@@ -42,6 +42,7 @@ class VisionListener : public rclcpp::Node, public VisionSource {
   rclcpp::TimerBase::SharedPtr reconcile_timer_;
   std::atomic<bool> enabled_{true};
   std::atomic<bool> shutting_down_{false};
+  std::atomic<bool> subscribed_atomic_{false};
   std::atomic<int64_t> last_client_access_ns_{0};
   bool subscribed_ = false;
   VisionCache cache_;

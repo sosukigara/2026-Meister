@@ -44,7 +44,7 @@ auto_grasp_node:
     acceleration_scaling: 0.25
     linear_velocity_scaling: 0.20
     linear_acceleration_scaling: 0.20
-    rviz_publish_rate_hz: 60.0
+    rviz_publish_rate_hz: 2.0
 
     # Eye-in-hand camera intrinsics: EMEET SmartCam C960 (ASIN: B07M6Y7355).
     # 640x360 (16:9) @ 30 FPS preserves 82.15 deg (1.4338 rad) horizontal FoV while matching V4L2 capture.

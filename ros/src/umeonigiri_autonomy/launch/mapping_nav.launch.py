@@ -140,12 +140,16 @@ def generate_launch_description():
     declare_yolo_arg = DeclareLaunchArgument(
         'with_yolo', default_value='false',
         description='with_arm=true 時に手先カメラ用 ONNX YOLO 検出も併用するか')
+    declare_arm_cam_rate_arg = DeclareLaunchArgument(
+        'arm_camera_rate', default_value='10',
+        description='手先カメラの Gazebo 配信レート [Hz]')
 
     robot_state_publisher = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_nav, 'launch', 'robot_state_publisher.launch.py')),
         launch_arguments={
             'sensor_profile': LaunchConfiguration('sensor_profile'),
             'with_arm': LaunchConfiguration('with_arm'),
+            'arm_camera_rate': LaunchConfiguration('arm_camera_rate'),
             'use_gazebo': 'true',
             'attach_to_chassis': 'true',
         }.items()
@@ -183,6 +187,7 @@ def generate_launch_description():
         declare_profile_arg,
         declare_arm_arg,
         declare_yolo_arg,
+        declare_arm_cam_rate_arg,
         robot_state_publisher,
         simulation,
         slam,
