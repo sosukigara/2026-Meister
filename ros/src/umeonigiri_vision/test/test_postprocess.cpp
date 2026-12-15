@@ -281,5 +281,60 @@ TEST(DualScaleFusion, PreservesFullBoxGeometryWhenCropBoxTouchesCropEdge) {
   EXPECT_GT(fused[0].score, 0.82f);
 }
 
+TEST(MultiScaleFusion, DeduplicatesSmallObjectDetectedInBothLeftAndRightOverlapTiles) {
+  // Small central object missed by full frame, detected by both Left [0..368] and Right [272..640].
+  const std::vector<FusionBox> full = {};
+  std::vector<TileDetections> tiles(2);
+  tiles[0].crop = CropRegion{0, 60, 368, 240};
+  tiles[0].boxes = {{300.0f, 100.0f, 320.0f, 120.0f, 0.40f, 39}};
+  tiles[1].crop = CropRegion{272, 60, 368, 240};
+  tiles[1].boxes = {{30.0f, 102.0f, 50.0f, 122.0f, 0.60f, 39}};
+
+  const auto fused = FuseMultiScaleBoxes(full, tiles, 640, 360, 0.45f);
+  ASSERT_EQ(fused.size(), 1U);
+  EXPECT_EQ(fused[0].class_id, 39);
+  EXPECT_GT(fused[0].score, 0.60f);
+  // Weighted average between x0=300 (w=0.4) and x0=302 (w=0.6) -> 301.2
+  EXPECT_NEAR(fused[0].x0, 301.2f, 1e-3f);
+}
+
+TEST(MultiScaleFusion, ThreeWayWbfAveragesFullLeftAndRightWithoutSelfMerging) {
+  const std::vector<FusionBox> full = {
+      {300.0f, 160.0f, 340.0f, 200.0f, 0.50f, 41},
+  };
+  std::vector<TileDetections> tiles(2);
+  tiles[0].crop = CropRegion{0, 60, 368, 240};
+  tiles[0].boxes = {
+      {302.0f, 100.0f, 342.0f, 140.0f, 0.70f, 41},
+      {20.0f, 80.0f, 50.0f, 110.0f, 0.65f, 64},  // Unique left-side small object
+  };
+  tiles[1].crop = CropRegion{272, 60, 368, 240};
+  tiles[1].boxes = {
+      {32.0f, 100.0f, 72.0f, 140.0f, 0.80f, 41},
+      {310.0f, 90.0f, 340.0f, 120.0f, 0.55f, 67},  // Unique right-side small object
+  };
+
+  const auto fused = FuseMultiScaleBoxes(full, tiles, 640, 360, 0.45f);
+  ASSERT_EQ(fused.size(), 3U);
+  EXPECT_EQ(fused[0].class_id, 41);
+  // Exact 3-way weighted average of x0: (0.5*300 + 0.7*302 + 0.8*304) / 2.0 = 302.3
+  EXPECT_NEAR(fused[0].x0, (0.50f * 300.0f + 0.70f * 302.0f + 0.80f * 304.0f) / 2.00f, 1e-3f);
+  EXPECT_GT(fused[0].score, 0.80f);
+}
+
+TEST(MultiScaleFusion, OuterImageBorderIsNotTreatedAsInteriorClip) {
+  // Object touching x=0 of full frame AND x=0 of left tile should WBF-average, not skip geometry.
+  const std::vector<FusionBox> full = {
+      {0.0f, 140.0f, 40.0f, 180.0f, 0.50f, 56},
+  };
+  std::vector<TileDetections> tiles(1);
+  tiles[0].crop = CropRegion{0, 60, 368, 240};
+  tiles[0].boxes = {{0.0f, 80.0f, 44.0f, 180.0f - 60.0f, 0.90f, 56}};
+
+  const auto fused = FuseMultiScaleBoxes(full, tiles, 640, 360, 0.45f);
+  ASSERT_EQ(fused.size(), 1U);
+  EXPECT_NEAR(fused[0].x1, (0.50f * 40.0f + 0.90f * 44.0f) / 1.40f, 1e-3f);
+}
+
 }  // namespace
 }  // namespace umeonigiri_vision

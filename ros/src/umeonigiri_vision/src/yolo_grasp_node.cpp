@@ -337,11 +337,12 @@ public:
       throw std::runtime_error("カメラを開けません: " + device);
     }
     RCLCPP_INFO(node_->get_logger(),
-      "NPU 検出を開始: 入力 %d, NPUワーカー %zu, カメラ %dx%d, 出力 %.1fHz%s, 2段ズーム=%s(%.2f), ラベル %zu 件",
+      "NPU 検出を開始: 入力 %d, NPUワーカー %zu, カメラ %dx%d, 出力 %.1fHz%s, マルチスケール=%s(%.2f), ラベル %zu 件",
       detector_.input_size(), detector_.worker_count(), capture_width_, capture_height_,
       output_period_ > 0.0 ? 1.0 / output_period_ : 0.0,
       output_period_ > 0.0 ? " 固定" : " (カメラ同期)",
-      (dual_scale_enabled_.load() && detector_.worker_count() >= 2) ? "on" : "off",
+      (dual_scale_enabled_.load() && detector_.worker_count() >= 3) ? "3コア並列タイル" :
+      ((dual_scale_enabled_.load() && detector_.worker_count() >= 2) ? "2段ズーム" : "off"),
       dual_scale_zoom_.load(), labels_.size());
   }
 
@@ -638,6 +639,8 @@ private:
           return res;
         }
         conf_.store(static_cast<float>(v), std::memory_order_relaxed);
+        std::lock_guard<std::mutex> tlock(tracker_mutex_);
+        tracker_.SetHighScoreThreshold(static_cast<float>(v));
       } else if (name == "iou" && p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
         const double v = p.as_double();
         if (!std::isfinite(v) || v < 0.0 || v > 1.0) {
@@ -849,6 +852,12 @@ private:
       }
       try {
         const float cur_conf = conf_.load(std::memory_order_relaxed);
+        // Feed ByteTrack Stage-2 low-confidence candidates (down to max(0.15, 0.55*conf))
+        // so occluded/blurred tracks stay locked and multi-scale WBF can promote confirmed small objects,
+        // while ByteTrack still blocks noisy low-score detections from spawning new tracks.
+        const float detect_conf = tracker_enabled_
+          ? std::min(cur_conf, std::max(0.15F, cur_conf * 0.55F))
+          : cur_conf;
         const float cur_iou = iou_.load(std::memory_order_relaxed);
         const float cur_zoom = roi_zoom_ratio_.load(std::memory_order_relaxed);
         std::vector<YoloBox> raw_boxes;
@@ -861,7 +870,7 @@ private:
           const int roi_y = (frame.rows - roi_h) / 2;
           // Clone to guarantee contiguous buffer for RGA hardware resize.
           cv::Mat cropped = frame(cv::Rect(roi_x, roi_y, roi_w, roi_h)).clone();
-          raw_boxes = detector_.DetectOnWorker(worker_idx, cropped, cur_conf, cur_iou);
+          raw_boxes = detector_.DetectOnWorker(worker_idx, cropped, detect_conf, cur_iou);
           for (auto & b : raw_boxes) {
             b.x0 += static_cast<float>(roi_x);
             b.x1 += static_cast<float>(roi_x);
@@ -871,10 +880,10 @@ private:
         } else if (dual_scale_enabled_.load(std::memory_order_relaxed) &&
                    detector_.worker_count() >= 2) {
           raw_boxes = detector_.DetectDualScale(
-            worker_idx, worker_idx + 1, frame, cur_conf, cur_iou,
+            worker_idx, worker_idx + 1, frame, detect_conf, cur_iou,
             dual_scale_zoom_.load(std::memory_order_relaxed));
         } else {
-          raw_boxes = detector_.DetectOnWorker(worker_idx, frame, cur_conf, cur_iou);
+          raw_boxes = detector_.DetectOnWorker(worker_idx, frame, detect_conf, cur_iou);
         }
         // Serialize sequence check and tracker update so slower NPU workers cannot corrupt tracker state.
         std::vector<YoloBox> boxes;

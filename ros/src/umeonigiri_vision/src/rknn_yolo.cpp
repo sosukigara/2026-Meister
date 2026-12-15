@@ -805,40 +805,88 @@ std::vector<YoloBox> RknnYoloPool::DetectDualScale(
   }
 
   const auto start = std::chrono::steady_clock::now();
-  // Round crop dimensions to multiples of 4 for RGA alignment.
-  int roi_w = std::clamp(static_cast<int>(std::lround(image_bgr.cols * safe_zoom)), 64, image_bgr.cols);
-  int roi_h = std::clamp(static_cast<int>(std::lround(image_bgr.rows * safe_zoom)), 64, image_bgr.rows);
-  roi_w &= ~3;
-  roi_h &= ~3;
-  const int roi_x = (image_bgr.cols - roi_w) / 2;
-  const int roi_y = (image_bgr.rows - roi_h) / 2;
-  cv::Mat cropped = image_bgr(cv::Rect(roi_x, roi_y, roi_w, roi_h)).clone();
+  const auto to_fusion = [](const std::vector<YoloBox> & src) {
+    std::vector<FusionBox> dst;
+    dst.reserve(src.size());
+    for (const auto & b : src) {
+      dst.push_back({b.x0, b.y0, b.x1, b.y1, b.score, b.class_id});
+    }
+    return dst;
+  };
 
-  const size_t sec_idx = (secondary_worker % workers_.size() == primary_worker % workers_.size())
-    ? ((primary_worker + 1) % workers_.size())
-    : (secondary_worker % workers_.size());
+  std::vector<FusionBox> fused_fb;
+  if (workers_.size() >= 3) {
+    // 3-core RK3588 full-FOV multi-scale tiling:
+    //   Core 0: Full frame (global context & large objects)
+    //   Core 1: Left-center zoomed tile  (x = 0 .. tile_w)
+    //   Core 2: Right-center zoomed tile (x = W - tile_w .. W)
+    // Both tiles overlap across the central grasp zone for 3-way WBF agreement.
+    const float tile_w_ratio = std::clamp(safe_zoom, 0.52F, 0.65F);
+    const float tile_h_ratio = std::clamp(safe_zoom + 0.12F, 0.62F, 0.85F);
+    int tile_w = std::clamp(static_cast<int>(std::lround(image_bgr.cols * tile_w_ratio)), 64, image_bgr.cols);
+    int tile_h = std::clamp(static_cast<int>(std::lround(image_bgr.rows * tile_h_ratio)), 64, image_bgr.rows);
+    tile_w &= ~3;
+    tile_h &= ~3;
+    const int tile_y = std::max(0, ((image_bgr.rows - tile_h) / 2) & ~3);
+    const int left_x = 0;
+    const int right_x = std::max(0, (image_bgr.cols - tile_w) & ~3);
 
-  // Launch high-resolution central crop on secondary NPU core in parallel with full-frame NPU run.
-  auto crop_future = std::async(
-    std::launch::async,
-    [this, sec_idx, cropped, conf_thres, iou_thres]() {
-      return DetectOnWorker(sec_idx, cropped, conf_thres, iou_thres);
-    });
-  const auto full_boxes = DetectOnWorker(primary_worker, image_bgr, conf_thres, iou_thres);
-  const auto crop_boxes = crop_future.get();
+    cv::Mat left_crop = image_bgr(cv::Rect(left_x, tile_y, tile_w, tile_h)).clone();
+    cv::Mat right_crop = image_bgr(cv::Rect(right_x, tile_y, tile_w, tile_h)).clone();
 
-  std::vector<FusionBox> full_fb;
-  full_fb.reserve(full_boxes.size());
-  for (const auto & b : full_boxes) {
-    full_fb.push_back({b.x0, b.y0, b.x1, b.y1, b.score, b.class_id});
+    const size_t p_idx = primary_worker % workers_.size();
+    const size_t l_idx = (p_idx + 1) % workers_.size();
+    const size_t r_idx = (p_idx + 2) % workers_.size();
+
+    auto left_future = std::async(
+      std::launch::async,
+      [this, l_idx, left_crop, conf_thres, iou_thres]() {
+        return DetectOnWorker(l_idx, left_crop, conf_thres, iou_thres);
+      });
+    auto right_future = std::async(
+      std::launch::async,
+      [this, r_idx, right_crop, conf_thres, iou_thres]() {
+        return DetectOnWorker(r_idx, right_crop, conf_thres, iou_thres);
+      });
+    const auto full_boxes = DetectOnWorker(p_idx, image_bgr, conf_thres, iou_thres);
+    const auto left_boxes = left_future.get();
+    const auto right_boxes = right_future.get();
+
+    std::vector<TileDetections> tiles(2);
+    tiles[0].crop = CropRegion{left_x, tile_y, tile_w, tile_h};
+    tiles[0].boxes = to_fusion(left_boxes);
+    tiles[1].crop = CropRegion{right_x, tile_y, tile_w, tile_h};
+    tiles[1].boxes = to_fusion(right_boxes);
+    fused_fb = FuseMultiScaleBoxes(
+      to_fusion(full_boxes), tiles, image_bgr.cols, image_bgr.rows, iou_thres);
+  } else {
+    // 2-core fallback: full frame + high-resolution central crop.
+    int roi_w = std::clamp(static_cast<int>(std::lround(image_bgr.cols * safe_zoom)), 64, image_bgr.cols);
+    int roi_h = std::clamp(static_cast<int>(std::lround(image_bgr.rows * safe_zoom)), 64, image_bgr.rows);
+    roi_w &= ~3;
+    roi_h &= ~3;
+    const int roi_x = (image_bgr.cols - roi_w) / 2;
+    const int roi_y = (image_bgr.rows - roi_h) / 2;
+    cv::Mat cropped = image_bgr(cv::Rect(roi_x, roi_y, roi_w, roi_h)).clone();
+
+    const size_t sec_idx = (secondary_worker % workers_.size() == primary_worker % workers_.size())
+      ? ((primary_worker + 1) % workers_.size())
+      : (secondary_worker % workers_.size());
+
+    auto crop_future = std::async(
+      std::launch::async,
+      [this, sec_idx, cropped, conf_thres, iou_thres]() {
+        return DetectOnWorker(sec_idx, cropped, conf_thres, iou_thres);
+      });
+    const auto full_boxes = DetectOnWorker(primary_worker, image_bgr, conf_thres, iou_thres);
+    const auto crop_boxes = crop_future.get();
+
+    std::vector<TileDetections> tiles(1);
+    tiles[0].crop = CropRegion{roi_x, roi_y, roi_w, roi_h};
+    tiles[0].boxes = to_fusion(crop_boxes);
+    fused_fb = FuseMultiScaleBoxes(
+      to_fusion(full_boxes), tiles, image_bgr.cols, image_bgr.rows, iou_thres);
   }
-  std::vector<FusionBox> crop_fb;
-  crop_fb.reserve(crop_boxes.size());
-  for (const auto & b : crop_boxes) {
-    crop_fb.push_back({b.x0, b.y0, b.x1, b.y1, b.score, b.class_id});
-  }
-  const auto fused_fb = FuseDualScaleBoxes(
-    full_fb, crop_fb, CropRegion{roi_x, roi_y, roi_w, roi_h}, iou_thres);
 
   std::vector<YoloBox> out;
   out.reserve(fused_fb.size());

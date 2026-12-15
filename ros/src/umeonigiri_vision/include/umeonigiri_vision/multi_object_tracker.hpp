@@ -55,6 +55,13 @@ public:
     next_id_ = 1;
   }
 
+  void SetHighScoreThreshold(float thres) noexcept
+  {
+    if (std::isfinite(thres)) {
+      cfg_.high_score_thres = std::clamp(thres, 0.0F, 1.0F);
+    }
+  }
+
   std::vector<TrackedBox> Update(const std::vector<TrackInputBox> & detections)
   {
     for (auto & tr : tracks_) {
