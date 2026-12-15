@@ -18,6 +18,7 @@ def generate_launch_description():
     pkg_share = get_package_share_directory('umeonigiri_autonomy')
     pkg_web_nav = get_package_share_directory('umeonigiri_webnav')
     pkg_vision = get_package_share_directory('umeonigiri_vision')
+    pkg_moveit = get_package_share_directory('umeonigiri_moveit_config')
 
     serial_port_arg = DeclareLaunchArgument(
         'serial_port', default_value='/dev/ttyUSB0',
@@ -105,6 +106,9 @@ def generate_launch_description():
     vision_npu_workers_arg = DeclareLaunchArgument(
         'vision_npu_workers', default_value='3',
         description='RK3588 NPU 並列ワーカー数 (1..3)')
+    with_arm_arg = DeclareLaunchArgument(
+        'with_arm', default_value='true',
+        description='実機自動把持ノード (auto_grasp_node, geometry_verified=false でフェイルクローズ) を起動するか')
 
     serial_port = LaunchConfiguration('serial_port')
     serial_baud = LaunchConfiguration('serial_baud')
@@ -125,6 +129,9 @@ def generate_launch_description():
     use_slam_toolbox = IfCondition(PythonExpression([
         "'", nav_mode, "' == 'mapping' or ('", nav_mode, "' == 'localization' and '",
         localization_backend, "' == 'slam_toolbox')"
+    ]))
+    use_nav_mode_manager = IfCondition(PythonExpression([
+        "'", nav_mode, "' == 'mapping' or '", localization_backend, "' == 'amcl'"
     ]))
     use_rpp = IfCondition(PythonExpression(["'", controller_profile, "' == 'rpp'"]))
     use_mppi = IfCondition(PythonExpression(["'", controller_profile, "' != 'rpp'"]))
@@ -201,13 +208,30 @@ def generate_launch_description():
         ],
     )
 
+    # Single-owner map->odom switcher (mapping <-> localization) for Web UI /api/mode.
+    nav_mode_manager = Node(
+        package='umeonigiri_autonomy',
+        executable='nav_mode_manager',
+        name='nav_mode_manager',
+        prefix=little_core_prefix,
+        output='screen',
+        condition=use_nav_mode_manager,
+        parameters=[{
+            'slam_node': '/slam_toolbox',
+            'map_server_node': '/map_server',
+            'amcl_node': '/amcl',
+            'initial_mode': nav_mode,
+            'use_sim_time': False,
+        }],
+    )
+
     lifecycle_manager_slam = Node(
         package='nav2_lifecycle_manager',
         executable='lifecycle_manager',
         name='lifecycle_manager_slam',
         prefix=little_core_prefix,
         output='screen',
-        condition=use_slam_toolbox,
+        condition=is_slam_loc,
         parameters=[{
             'use_sim_time': False,
             'autostart': True,
@@ -216,14 +240,14 @@ def generate_launch_description():
         }],
     )
 
-    # Mode B2: Map Server + AMCL (Localization)
+    # Mode B2: Map Server + AMCL (Localization; unactivated until nav_mode_manager activates them)
     map_server = Node(
         package='nav2_map_server',
         executable='map_server',
         name='map_server',
         prefix=little_core_prefix,
         output='screen',
-        condition=is_amcl,
+        condition=use_nav_mode_manager,
         parameters=[nav2_params_file, {'yaml_filename': map_path}],
     )
 
@@ -233,23 +257,8 @@ def generate_launch_description():
         name='amcl',
         prefix=big_core_prefix,
         output='screen',
-        condition=is_amcl,
+        condition=use_nav_mode_manager,
         parameters=[nav2_params_file],
-    )
-
-    lifecycle_manager_loc = Node(
-        package='nav2_lifecycle_manager',
-        executable='lifecycle_manager',
-        name='lifecycle_manager_localization',
-        prefix=little_core_prefix,
-        output='screen',
-        condition=is_amcl,
-        parameters=[{
-            'use_sim_time': False,
-            'autostart': True,
-            'node_names': ['map_server', 'amcl'],
-            'bond_timeout': 4.0,
-        }],
     )
 
     foc_bridge = Node(
@@ -424,6 +433,19 @@ def generate_launch_description():
         }.items()
     )
 
+    auto_grasp_real = Node(
+        package='umeonigiri_moveit_config',
+        executable='auto_grasp_node',
+        name='auto_grasp_node',
+        prefix=little_core_prefix,
+        output='screen',
+        condition=IfCondition(LaunchConfiguration('with_arm')),
+        parameters=[
+            os.path.join(pkg_moveit, 'config', 'auto_grasp_real.yaml'),
+            {'use_sim_time': False},
+        ],
+    )
+
     return LaunchDescription([
         omp_env,
         openblas_env,
@@ -451,6 +473,7 @@ def generate_launch_description():
         vision_output_fps_arg,
         vision_annotated_width_arg,
         vision_npu_workers_arg,
+        with_arm_arg,
         LogInfo(msg='=== Starting Real Robot Navigation (Orange Pi 5 Max / RK3588 Optimized) ==='),
         LogInfo(msg='Make sure your hardware (LD-D500 LiDAR, ESP32) is connected!'),
 
@@ -458,10 +481,10 @@ def generate_launch_description():
         lidar,
         slam_toolbox_mapping,
         slam_toolbox_loc,
+        nav_mode_manager,
         lifecycle_manager_slam,
         map_server,
         amcl,
-        lifecycle_manager_loc,
 
         serial_bridge,
         foc_bridge,
@@ -482,4 +505,5 @@ def generate_launch_description():
 
         web_nav,
         vision,
+        auto_grasp_real,
     ])

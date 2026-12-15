@@ -129,15 +129,17 @@ class SerialBridgeNode final : public rclcpp::Node {
     const std::string imu_topic = declare_parameter<std::string>("imu_topic", "/imu/data");
     feedback_publisher_ = std::make_unique<FeedbackPublisher>(*this, imu_topic);
 
+    auto logger = get_logger();
+    auto clock = get_clock();
     core_ = std::make_unique<BridgeCore>(
         params,
-        [](const std::string& path, int baud) -> std::shared_ptr<SerialIo> {
+        [logger, clock](const std::string& path, int baud) -> std::shared_ptr<SerialIo> {
           try {
             return std::shared_ptr<SerialIo>(OpenSerialPort(path, baud));
           } catch (const std::exception& e) {
             // Continue startup if port is absent; RX thread retries periodically.
-            RCLCPP_ERROR(rclcpp::get_logger(kNodeName), "serial open failed: %s",
-                         std::string(e.what()).c_str());
+            RCLCPP_WARN_THROTTLE(logger, *clock, 10000, "serial open failed: %s",
+                                 std::string(e.what()).c_str());
             return nullptr;
           }
         },
@@ -296,8 +298,10 @@ class SerialBridgeNode final : public rclcpp::Node {
       error.clear();
       if (!core_->CurrentLink(&error)) {
         // error is empty while waiting for next reopen interval.
-        if (!error.empty()) {
-          RCLCPP_ERROR(get_logger(), "serial open failed: %s", error.c_str());
+        // Factory already logs the underlying OS error (throttled); skip redundant generic message.
+        if (!error.empty() && error != "factory returned no link") {
+          RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 10000,
+                               "serial open failed: %s", error.c_str());
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         continue;
