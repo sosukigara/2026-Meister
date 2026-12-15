@@ -37,9 +37,9 @@ double YawOf(const geometry_msgs::msg::Quaternion& q);
 PlanarTransform ComposePose(const PlanarTransform& map_odom,
                             const PlanarTransform& odom_base);
 
-class MapListener : public rclcpp::Node, public MapSource {
+class MapListener : public MapSource {
  public:
-  MapListener();
+  explicit MapListener(rclcpp::Node::SharedPtr shared_node = nullptr);
 
   std::optional<nlohmann::json> Metadata() override;
   std::optional<MapImage> RenderPng() override;
@@ -50,6 +50,7 @@ class MapListener : public rclcpp::Node, public MapSource {
   void OnTf(const tf2_msgs::msg::TFMessage& msg);
   void OnOdom(const nav_msgs::msg::Odometry& msg);
 
+  rclcpp::Node::SharedPtr node_;
   std::mutex lock_;
   std::optional<PlanarTransform> map_odom_;
   std::optional<PlanarTransform> odom_base_;

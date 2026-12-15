@@ -64,10 +64,11 @@ int main(int argc, char** argv) {
   cv::setNumThreads(1);
   rclcpp::init(argc, argv);
 
-  auto map_listener = std::make_shared<umeonigiri_webnav::MapListener>();
-  auto vision_listener = std::make_shared<umeonigiri_webnav::VisionListener>();
-  // Share one ROS node across lightweight workers to avoid 5 extra DDS participants/executors.
+  // Share one ROS node across map/vision listeners and lightweight workers to avoid
+  // extra DDS participants, discovery traffic, and FastDDS threads on Orange Pi.
   auto shared_worker_node = std::make_shared<rclcpp::Node>("umeonigiri_webnav_workers");
+  auto map_listener = std::make_shared<umeonigiri_webnav::MapListener>(shared_worker_node);
+  auto vision_listener = std::make_shared<umeonigiri_webnav::VisionListener>(shared_worker_node);
 
   umeonigiri_webnav::NavWorker nav_worker;
   nav_worker.Start();
@@ -90,17 +91,17 @@ int main(int argc, char** argv) {
   umeonigiri_webnav::ModeWorker mode_worker("", shared_worker_node);
   umeonigiri_webnav::ParamWorker param_worker(shared_worker_node);
 
-  // All callbacks on these nodes are non-blocking (HTTP blocking waits run on httplib threads);
+  // All callbacks on shared_worker_node are non-blocking (HTTP waits run on httplib threads);
   // SingleThreadedExecutor avoids MultiThreadedExecutor's 2-thread rcl_wait futex contention on A55 cores.
   rclcpp::executors::SingleThreadedExecutor ros_executor;
-  ros_executor.add_node(map_listener);
-  ros_executor.add_node(vision_listener);
   ros_executor.add_node(shared_worker_node);
   std::thread ros_thread([&ros_executor] { ros_executor.spin(); });
   umeonigiri_webnav::RosbagWorker rosbag_worker(
       umeonigiri_webnav::RosbagWorker::ResolveDefaultBagRoot(*webui_dir));
 
   httplib::Server server;
+  // 6 worker threads handles concurrent MJPEG stream + multi-tab API polling without 8-thread default overhead.
+  server.new_task_queue = [] { return new httplib::ThreadPool(6); };
   // 子プロセス (rosbag の ros2 bag record) に listen ソケットを継承させない。
   // 継承するとこのプロセスが死んでも 8088 が掴まれたままになり、次の起動が
   // 誰も accept しないソケットと相乗りして接続が宙吊りになる。

@@ -15,10 +15,12 @@ constexpr double kColdStartFrameWaitSeconds = 0.8;
 
 }  // namespace
 
-VisionListener::VisionListener() : rclcpp::Node(kNodeName) {
+VisionListener::VisionListener(rclcpp::Node::SharedPtr shared_node)
+    : node_(shared_node ? std::move(shared_node)
+                        : std::make_shared<rclcpp::Node>(kNodeName)) {
   // Stay suspended until a Web UI client requests vision status/stream.
   ApplyEnabled();
-  reconcile_timer_ = create_wall_timer(kReconcilePeriod, [this] { ApplyEnabled(); });
+  reconcile_timer_ = node_->create_wall_timer(kReconcilePeriod, [this] { ApplyEnabled(); });
 }
 
 VisionListener::~VisionListener() { Shutdown(); }
@@ -56,11 +58,11 @@ void VisionListener::ApplyEnabled() {
   if (want) {
     // SensorDataQoS (best_effort, depth 1): reliable QoS on 921 KB images stalls publisher ACKs.
     const rclcpp::QoS image_qos = rclcpp::SensorDataQoS();
-    image_sub_ = create_subscription<sensor_msgs::msg::Image>(
+    image_sub_ = node_->create_subscription<sensor_msgs::msg::Image>(
         kImageTopic, image_qos,
         [this](sensor_msgs::msg::Image::ConstSharedPtr msg) { cache_.SetFrame(std::move(msg)); });
     const rclcpp::QoS detection_qos = rclcpp::SensorDataQoS();
-    detections_sub_ = create_subscription<vision_msgs::msg::Detection2DArray>(
+    detections_sub_ = node_->create_subscription<vision_msgs::msg::Detection2DArray>(
         kDetectionsTopic, detection_qos,
         [this](vision_msgs::msg::Detection2DArray::ConstSharedPtr msg) {
           cache_.SetDetections(*msg);
@@ -71,7 +73,7 @@ void VisionListener::ApplyEnabled() {
   }
   subscribed_ = want;
   subscribed_atomic_.store(want, std::memory_order_release);
-  RCLCPP_INFO(get_logger(), "認識モニター購読状態: %s (enabled=%d)",
+  RCLCPP_INFO(node_->get_logger(), "認識モニター購読状態: %s (enabled=%d)",
               want ? "ACTIVE" : "SUSPENDED",
               static_cast<int>(enabled_.load(std::memory_order_relaxed)));
 }
@@ -81,8 +83,8 @@ nlohmann::json VisionListener::Status() {
   nlohmann::json payload = cache_.Status();
   payload["monitor"] = enabled_.load(std::memory_order_relaxed);
   // Include publisher counts so UI can distinguish monitor-off from missing publishers.
-  payload["publishers"] = {{"detection_image", count_publishers(kImageTopic)},
-                           {"detections", count_publishers(kDetectionsTopic)}};
+  payload["publishers"] = {{"detection_image", node_->count_publishers(kImageTopic)},
+                           {"detections", node_->count_publishers(kDetectionsTopic)}};
   return payload;
 }
 
@@ -90,7 +92,7 @@ std::optional<VisionFrame> VisionListener::Latest(long after_seq, double timeout
   TouchClientActivity();
   if (timeout_s <= 0.0 && enabled_.load(std::memory_order_relaxed) &&
       !subscribed_atomic_.load(std::memory_order_acquire) &&
-      count_publishers(kImageTopic) > 0) {
+      node_->count_publishers(kImageTopic) > 0) {
     return cache_.Latest(after_seq, kColdStartFrameWaitSeconds);
   }
   return cache_.Latest(after_seq, timeout_s);

@@ -710,6 +710,23 @@ private:
         continue;
       }
       read_failures = 0;
+      const auto now_cap = std::chrono::steady_clock::now();
+      const bool visual_active =
+        pub_annotated_->get_subscription_count() > 0 ||
+        pub_grasp_->get_subscription_count() > 0;
+      const bool det_active =
+        pub_detections_->get_subscription_count() > 0 ||
+        pub_target_->get_subscription_count() > 0;
+      // Adaptive NPU dispatch rate: full output_fps when visual stream is viewed,
+      // 15 Hz for background detection-only consumers, and skip NPU when no consumer exists
+      // (latest_ is still refreshed for on-demand /grasp_once).
+      const double min_infer_period = visual_active
+        ? output_period_
+        : std::max(output_period_, 1.0 / 15.0);
+      const bool dispatch_infer = (visual_active || det_active) && (
+        min_infer_period <= 0.0 ||
+        std::chrono::duration<double>(now_cap - last_infer_dispatch_).count() >=
+        min_infer_period * 0.95);
       bool first_frame = false;
       {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -717,9 +734,14 @@ private:
         latest_ = frame;
         latest_stamp_ = node_->now();
         ++latest_seq_;
-        has_frame_ = true;
+        if (dispatch_infer) {
+          has_frame_ = true;
+        }
       }
-      cond_.notify_one();
+      if (dispatch_infer) {
+        last_infer_dispatch_ = now_cap;
+        cond_.notify_one();
+      }
       if (first_frame) {
         stop_cv_.notify_one();
       }
@@ -1093,6 +1115,11 @@ private:
     const rclcpp::Time & stamp, const std::vector<YoloBox> & boxes,
     const std::vector<GraspTarget> & grasps, const std::vector<char> & valid)
   {
+    const bool want_det = pub_detections_->get_subscription_count() > 0;
+    const bool want_target = pub_target_->get_subscription_count() > 0;
+    if (!want_det && !want_target) {
+      return;
+    }
     static constexpr double kDegToRad = 3.141592653589793 / 180.0;
     vision_msgs::msg::Detection2DArray message;
     message.header.stamp = stamp;
@@ -1134,13 +1161,17 @@ private:
       }
       message.detections.push_back(std::move(detection));
     }
-    pub_detections_->publish(message);
-    vision_msgs::msg::Detection2DArray target;
-    target.header = message.header;
-    if (!message.detections.empty()) {
-      target.detections.push_back(message.detections.front());
+    if (want_det) {
+      pub_detections_->publish(message);
     }
-    pub_target_->publish(target);
+    if (want_target) {
+      vision_msgs::msg::Detection2DArray target;
+      target.header = message.header;
+      if (!message.detections.empty()) {
+        target.detections.push_back(message.detections.front());
+      }
+      pub_target_->publish(target);
+    }
   }
 
   rclcpp::Node::SharedPtr node_;
@@ -1188,6 +1219,7 @@ private:
   std::atomic<bool> stop_{false};
   int frames_ = 0;
   std::chrono::steady_clock::time_point last_publish_ {};
+  std::chrono::steady_clock::time_point last_infer_dispatch_ {};
   std::vector<YoloBox> boxes_;
   std::vector<GraspTarget> grasps_;
   std::vector<char> valid_;

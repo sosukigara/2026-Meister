@@ -46,18 +46,20 @@ PlanarTransform ComposePose(const PlanarTransform& map_odom,
       map_odom.yaw + odom_base.yaw};
 }
 
-MapListener::MapListener() : rclcpp::Node("umeonigiri_webnav_map_listener") {
-  map_sub_ = create_subscription<nav_msgs::msg::OccupancyGrid>(
+MapListener::MapListener(rclcpp::Node::SharedPtr shared_node)
+    : node_(shared_node ? std::move(shared_node)
+                        : std::make_shared<rclcpp::Node>("umeonigiri_webnav_map_listener")) {
+  map_sub_ = node_->create_subscription<nav_msgs::msg::OccupancyGrid>(
       "/map", MapQos(), [this](nav_msgs::msg::OccupancyGrid::ConstSharedPtr msg) {
         cache_.SetGrid(std::move(msg));
       });
-  tf_sub_ = create_subscription<tf2_msgs::msg::TFMessage>(
+  tf_sub_ = node_->create_subscription<tf2_msgs::msg::TFMessage>(
       "/tf", rclcpp::QoS(50),
       [this](tf2_msgs::msg::TFMessage::ConstSharedPtr msg) { OnTf(*msg); });
-  tf_static_sub_ = create_subscription<tf2_msgs::msg::TFMessage>(
+  tf_static_sub_ = node_->create_subscription<tf2_msgs::msg::TFMessage>(
       "/tf_static", StaticTfQos(),
       [this](tf2_msgs::msg::TFMessage::ConstSharedPtr msg) { OnTf(*msg); });
-  odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
+  odom_sub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
       "/odom", rclcpp::QoS(20),
       [this](nav_msgs::msg::Odometry::ConstSharedPtr msg) { OnOdom(*msg); });
 }

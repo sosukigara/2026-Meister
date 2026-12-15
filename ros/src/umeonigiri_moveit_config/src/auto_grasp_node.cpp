@@ -632,6 +632,12 @@ private:
 
   void on_detections(const vision_msgs::msg::Detection2DArray & msg)
   {
+    if (cam_cfg_.eye_in_hand) {
+      std::lock_guard<std::mutex> lk(mtx_);
+      if (!joints_ready_ && !busy_) {
+        return;
+      }
+    }
     std::vector<DetectionItem> items;
     items.reserve(msg.detections.size());
     for (const auto & det : msg.detections) {

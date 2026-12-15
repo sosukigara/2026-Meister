@@ -344,6 +344,10 @@ def generate_launch_description():
                 name='velocity_smoother', parameters=[nav2_params_file],
                 remappings=smoother_remaps, extra_arguments=intra),
             ComposableNode(
+                package='nav2_behaviors', plugin='behavior_server::BehaviorServer',
+                name='behavior_server', parameters=[nav2_params_file],
+                remappings=ctrl_remaps, extra_arguments=intra),
+            ComposableNode(
                 package='nav2_map_server', plugin='nav2_map_server::MapSaver',
                 name='map_saver', parameters=[nav2_params_file], extra_arguments=intra),
             ComposableNode(
@@ -379,22 +383,16 @@ def generate_launch_description():
                 name='velocity_smoother', parameters=[nav2_params_file],
                 remappings=smoother_remaps, extra_arguments=intra),
             ComposableNode(
+                package='nav2_behaviors', plugin='behavior_server::BehaviorServer',
+                name='behavior_server', parameters=[nav2_params_file],
+                remappings=ctrl_remaps, extra_arguments=intra),
+            ComposableNode(
                 package='nav2_map_server', plugin='nav2_map_server::MapSaver',
                 name='map_saver', parameters=[nav2_params_file], extra_arguments=intra),
             ComposableNode(
                 package='nav2_lifecycle_manager', plugin='nav2_lifecycle_manager::LifecycleManager',
                 name='lifecycle_manager', parameters=[nav2_params_file], extra_arguments=intra),
         ],
-    )
-
-    behavior_server = Node(
-        package='nav2_behaviors',
-        executable='behavior_server',
-        name='behavior_server',
-        prefix=little_core_prefix,
-        output='screen',
-        parameters=[nav2_params_file],
-        remappings=ctrl_remaps,
     )
 
     lidar = Node(
@@ -501,7 +499,6 @@ def generate_launch_description():
 
         nav2_container_mppi,
         nav2_container_rpp,
-        behavior_server,
 
         web_nav,
         vision,

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -256,8 +257,12 @@ class SerialBridgeNode final : public rclcpp::Node {
   }
 
   ~SerialBridgeNode() override {
+    {
+      std::lock_guard<std::mutex> lock(rx_stop_mutex_);
+      rx_stop_.store(true, std::memory_order_release);
+    }
+    rx_stop_cv_.notify_all();
     if (rx_thread_.joinable()) {
-      rx_stop_ = true;
       rx_thread_.join();
     }
   }
@@ -342,13 +347,20 @@ class SerialBridgeNode final : public rclcpp::Node {
     }
   }
 
+  void InterruptibleSleepMs(int ms) {
+    std::unique_lock<std::mutex> lock(rx_stop_mutex_);
+    rx_stop_cv_.wait_for(
+        lock, std::chrono::milliseconds(ms),
+        [this] { return rx_stop_.load(std::memory_order_acquire) || !rclcpp::ok(); });
+  }
+
   void RxLoop() {
     std::vector<Feedback> states;
     std::vector<uint8_t> fb_errors;
     std::vector<ImuReport> imus;
     std::string error;
 
-    while (!rx_stop_ && rclcpp::ok()) {
+    while (!rx_stop_.load(std::memory_order_acquire) && rclcpp::ok()) {
       states.clear();
       fb_errors.clear();
       imus.clear();
@@ -360,7 +372,7 @@ class SerialBridgeNode final : public rclcpp::Node {
           RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 10000,
                                "serial open failed: %s", error.c_str());
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        InterruptibleSleepMs(500);
         continue;
       }
       bool rx_ok = false;
@@ -369,11 +381,11 @@ class SerialBridgeNode final : public rclcpp::Node {
       if (!rx_error.empty()) {
         RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
                               "serial bridge I/O error: %s", rx_error.c_str());
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        InterruptibleSleepMs(100);
         continue;
       }
       if (!rx_ok) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        InterruptibleSleepMs(100);
         continue;
       }
       const double rx_now = NowSeconds();
@@ -401,6 +413,8 @@ class SerialBridgeNode final : public rclcpp::Node {
   std::string base_frame_id_{"base_footprint"};
 
   std::atomic<bool> rx_stop_{false};
+  std::mutex rx_stop_mutex_;
+  std::condition_variable rx_stop_cv_;
   std::thread rx_thread_;
 
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_sub_;

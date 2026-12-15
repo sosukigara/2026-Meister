@@ -16,9 +16,9 @@
 
 namespace umeonigiri_webnav {
 
-class VisionListener : public rclcpp::Node, public VisionSource {
+class VisionListener : public VisionSource {
  public:
-  VisionListener();
+  explicit VisionListener(rclcpp::Node::SharedPtr shared_node = nullptr);
   ~VisionListener() override;
 
   nlohmann::json Status() override;
@@ -37,6 +37,7 @@ class VisionListener : public rclcpp::Node, public VisionSource {
   bool IsClientRecentlyActive() const noexcept;
   void ApplyEnabled();
 
+  rclcpp::Node::SharedPtr node_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
   rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr detections_sub_;
   rclcpp::TimerBase::SharedPtr reconcile_timer_;
