@@ -12,6 +12,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
+find_package(rclcpp_components REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(vision_msgs REQUIRED)
@@ -80,7 +81,13 @@ target_link_libraries(umeonigiri_webnav_core
 add_executable(umeonigiri_webnav_server src/umeonigiri_webnav_server.cpp)
 target_link_libraries(umeonigiri_webnav_server umeonigiri_webnav_core)
 
-install(TARGETS umeonigiri_webnav_core
+add_library(umeonigiri_webnav_component SHARED src/webnav_component.cpp)
+target_compile_features(umeonigiri_webnav_component PUBLIC cxx_std_17)
+ament_target_dependencies(umeonigiri_webnav_component rclcpp rclcpp_components ament_index_cpp)
+target_link_libraries(umeonigiri_webnav_component umeonigiri_webnav_core)
+rclcpp_components_register_nodes(umeonigiri_webnav_component "umeonigiri_webnav::WebnavNode")
+
+install(TARGETS umeonigiri_webnav_core umeonigiri_webnav_component
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin

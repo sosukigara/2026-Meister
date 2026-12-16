@@ -101,8 +101,16 @@ int main(int argc, char** argv) {
       umeonigiri_webnav::RosbagWorker::ResolveDefaultBagRoot(*webui_dir));
 
   httplib::Server server;
-  // 6 worker threads handles concurrent MJPEG stream + multi-tab API polling without 8-thread default overhead.
-  server.new_task_queue = [] { return new httplib::ThreadPool(6); };
+  // 4 worker threads handles concurrent MJPEG stream + API polling without extra idle thread overhead.
+  std::size_t http_threads = 4;
+  if (const char* env = std::getenv("MEISTER_WEBUI_THREADS"); env != nullptr && env[0] != '\0') {
+    char* end = nullptr;
+    const long parsed = std::strtol(env, &end, 10);
+    if (end != env && *end == '\0' && parsed >= 2 && parsed <= 16) {
+      http_threads = static_cast<std::size_t>(parsed);
+    }
+  }
+  server.new_task_queue = [http_threads] { return new httplib::ThreadPool(http_threads); };
   // 子プロセス (rosbag の ros2 bag record) に listen ソケットを継承させない。
   // 継承するとこのプロセスが死んでも 8088 が掴まれたままになり、次の起動が
   // 誰も accept しないソケットと相乗りして接続が宙吊りになる。

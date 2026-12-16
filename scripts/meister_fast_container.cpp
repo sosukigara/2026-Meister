@@ -9,6 +9,8 @@
 //      intra-process flags, then releases manifest metadata before spin.
 //   4. Spins on MultiThreadedExecutor with guaranteed reverse-order teardown.
 
+#include <sched.h>
+
 #include <ament_index_cpp/get_resource.hpp>
 #include <class_loader/class_loader.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -300,7 +302,17 @@ unsigned int ResolveExecutorThreads() {
       return static_cast<unsigned int>(parsed);
     }
   }
-  return std::max(8u, std::thread::hardware_concurrency());
+  // Match the process CPU affinity mask (e.g. 4 big cores under taskset -c 4-7 on RK3588)
+  // so MultiThreadedExecutor avoids excess rcl_wait futex contention on pinned cores.
+  cpu_set_t mask;
+  CPU_ZERO(&mask);
+  if (sched_getaffinity(0, sizeof(mask), &mask) == 0) {
+    const int allowed = CPU_COUNT(&mask);
+    if (allowed > 0) {
+      return std::clamp(static_cast<unsigned int>(allowed), 4u, 8u);
+    }
+  }
+  return std::clamp(std::thread::hardware_concurrency(), 4u, 8u);
 }
 
 struct ThreadJoinGuard {

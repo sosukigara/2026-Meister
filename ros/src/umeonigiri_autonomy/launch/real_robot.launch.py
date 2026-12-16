@@ -16,7 +16,6 @@ from ament_index_python.packages import get_package_share_directory
 def generate_launch_description():
 
     pkg_share = get_package_share_directory('umeonigiri_autonomy')
-    pkg_web_nav = get_package_share_directory('umeonigiri_webnav')
     pkg_vision = get_package_share_directory('umeonigiri_vision')
     pkg_moveit = get_package_share_directory('umeonigiri_moveit_config')
 
@@ -312,6 +311,12 @@ def generate_launch_description():
             ],
             extra_arguments=intra,
             condition=IfCondition(LaunchConfiguration('with_arm'))),
+        ComposableNode(
+            package='umeonigiri_webnav',
+            plugin='umeonigiri_webnav::WebnavNode',
+            name='umeonigiri_webnav_workers',
+            parameters=[{'use_sim_time': False}],
+            extra_arguments=intra),
     ]
     nav2_container_mppi = ComposableNodeContainer(
         name='nav2_container',
@@ -391,11 +396,6 @@ def generate_launch_description():
         ],
     )
 
-    web_nav = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(os.path.join(pkg_web_nav, 'launch', 'umeonigiri_webnav.launch.py')),
-        launch_arguments={'node_prefix': little_core_prefix}.items(),
-    )
-
     vision = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_vision, 'launch', 'pc_vision.launch.py')),
         launch_arguments={
@@ -448,6 +448,5 @@ def generate_launch_description():
         nav2_container_mppi,
         nav2_container_rpp,
 
-        web_nav,
         vision,
     ])

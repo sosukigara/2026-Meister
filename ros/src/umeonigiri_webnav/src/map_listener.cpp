@@ -49,16 +49,23 @@ PlanarTransform ComposePose(const PlanarTransform& map_odom,
 MapListener::MapListener(rclcpp::Node::SharedPtr shared_node)
     : node_(shared_node ? std::move(shared_node)
                         : std::make_shared<rclcpp::Node>("umeonigiri_webnav_map_listener")) {
+  // rclcpp rejects intra-process comms on TRANSIENT_LOCAL subscriptions; disable it
+  // explicitly on /map and /tf_static so MapListener works inside intra-process containers.
+  rclcpp::SubscriptionOptions transient_opts;
+  transient_opts.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
+
   map_sub_ = node_->create_subscription<nav_msgs::msg::OccupancyGrid>(
       "/map", MapQos(), [this](nav_msgs::msg::OccupancyGrid::ConstSharedPtr msg) {
         cache_.SetGrid(std::move(msg));
-      });
+      },
+      transient_opts);
   tf_sub_ = node_->create_subscription<tf2_msgs::msg::TFMessage>(
       "/tf", rclcpp::QoS(50),
       [this](tf2_msgs::msg::TFMessage::ConstSharedPtr msg) { OnTf(*msg); });
   tf_static_sub_ = node_->create_subscription<tf2_msgs::msg::TFMessage>(
       "/tf_static", StaticTfQos(),
-      [this](tf2_msgs::msg::TFMessage::ConstSharedPtr msg) { OnTf(*msg); });
+      [this](tf2_msgs::msg::TFMessage::ConstSharedPtr msg) { OnTf(*msg); },
+      transient_opts);
   odom_sub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
       "/odom", rclcpp::QoS(20),
       [this](nav_msgs::msg::Odometry::ConstSharedPtr msg) { OnOdom(*msg); });
