@@ -15,6 +15,7 @@ from ament_index_python.packages import get_package_share_directory
 
 def _default_rknn_model(pkg_vision):
     candidates = (
+        'yolo11l-832x480-zoo.rknn',
         'yolo11l-zoo.rknn',
         'yolo11m-hybrid-zoo.rknn',
         'yolo11m-zoo.rknn',

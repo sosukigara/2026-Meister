@@ -236,7 +236,8 @@ class AckermannImuOdometry {
         has_imu_ && last_imu_time_s_ >= 0.0 && imu_age >= 0.0 && imu_age < 0.5;
 
     // Learn stationary gyro bias online when robot is commanded/measured at rest.
-    if (imu_fresh && std::fabs(vx) < 1e-3 && std::fabs(wz) < 1e-3 && std::fabs(imu_wz_) < 0.05) {
+    const bool stationary = std::fabs(vx) < 1e-3 && std::fabs(wz) < 1e-3;
+    if (imu_fresh && stationary && std::fabs(imu_wz_) < 0.05) {
       imu_wz_bias_ = 0.98 * imu_wz_bias_ + 0.02 * imu_wz_;
     }
     const double imu_wz_corr = imu_wz_ - imu_wz_bias_;
@@ -252,7 +253,12 @@ class AckermannImuOdometry {
 
     if (imu_fresh) {
       if (cfg_.imu_use_differential_yaw) {
-        if (std::isfinite(cfg_.imu_max_innovation_rad_per_s) &&
+        // ZUPT deadband: suppress residual MEMS gyro white noise while parked without
+        // blocking real external rotation (>= 0.015 rad/s ~ 0.86 deg/s).
+        if (stationary && std::fabs(imu_wz_corr) < 0.015) {
+          wz = 0.0;
+          next_yaw = state_.yaw;
+        } else if (std::isfinite(cfg_.imu_max_innovation_rad_per_s) &&
             std::fabs(imu_wz_corr - wz) <= cfg_.imu_max_innovation_rad_per_s) {
           const double raw_alpha =
               std::isfinite(cfg_.imu_wz_fusion_gain) ? cfg_.imu_wz_fusion_gain : 0.0;

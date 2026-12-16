@@ -142,7 +142,7 @@ def main() -> int:
             raise RuntimeError(f"rknn.export_rknn failed for {out_path}")
     finally:
         rknn.release()
-    print(f"saved {out_path} ({args.platform}, {args.quant}, {args.input_size}x{args.input_size})")
+    print(f"saved {out_path} ({args.platform}, {args.quant}, {args.resolved_width}x{args.resolved_height})")
     return 0
 
 

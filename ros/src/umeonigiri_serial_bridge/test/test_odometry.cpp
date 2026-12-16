@@ -210,5 +210,33 @@ TEST(AckermannImuOdometryTest, DirectGyroSampleTracksTurnWithSubMilliradianAccur
   EXPECT_TRUE(odom.state().using_imu_yaw);
 }
 
+TEST(AckermannImuOdometryTest, StationaryZuptSuppressesResidualGyroDrift) {
+  OdometryConfig cfg{};
+  cfg.imu_use_differential_yaw = true;
+  cfg.imu_wz_fusion_gain = 0.90;
+  AckermannImuOdometry odom(cfg);
+
+  const double dt = 0.02;  // 50 Hz
+  odom.Step(0.0);
+  // 10 seconds parked with small 0.01 rad/s residual MEMS gyro noise.
+  for (int i = 1; i <= 500; ++i) {
+    const double t = i * dt;
+    odom.UpdateTwistCommand(0.0, 0.0, t);
+    odom.UpdateImuSample(0.01 * t, 0.01, t);
+    odom.Step(t);
+  }
+  EXPECT_NEAR(odom.state().yaw, 0.0, 1e-6);
+  EXPECT_NEAR(odom.state().wz, 0.0, 1e-6);
+
+  // Genuine external rotation (>= 0.015 rad/s) must still be tracked immediately.
+  for (int i = 501; i <= 550; ++i) {
+    const double t = i * dt;
+    odom.UpdateTwistCommand(0.0, 0.0, t);
+    odom.UpdateImuSample(0.20 * (t - 10.0), 0.20, t);
+    odom.Step(t);
+  }
+  EXPECT_GT(odom.state().yaw, 0.10);
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge

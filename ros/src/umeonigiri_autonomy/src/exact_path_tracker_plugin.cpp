@@ -166,7 +166,7 @@ class ExactPathTracker : public nav2_core::Controller {
     }
 
     const rclcpp::Time now = clock_->now();
-    double dt = 0.04;
+    double dt = 0.02;  // 50 Hz controller_frequency default on first tick
     if (last_cmd_time_.nanoseconds() > 0) {
       const double raw_dt = (now - last_cmd_time_).seconds();
       if (raw_dt > 0.002 && raw_dt < 0.25) {
