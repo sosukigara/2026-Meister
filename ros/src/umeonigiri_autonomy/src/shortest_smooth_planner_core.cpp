@@ -1147,18 +1147,37 @@ PlanResult PlanShortestSmoothPath(
       const bool have_neighbors =
           WorldToMap(grid, poly[i - 1].x, poly[i - 1].y, pmx, pmy) &&
           WorldToMap(grid, poly[i + 1].x, poly[i + 1].y, nmx, nmy);
-      for (double dist = 0.16; dist >= 0.04; dist -= 0.04) {
+      uint8_t best_cost = CellCost(grid, vmx, vmy);
+      Point2D best_pt = poly[i];
+      bool found_better = false;
+      // Search from largest outward push (0.16 m) down to 0.04 m so binary/uninflated corners
+      // keep full clearance while narrow inflated corridors settle at the lowest-cost offset.
+      for (double dist = 0.16; dist >= 0.04 - 1e-9; dist -= 0.04) {
         const double cx = poly[i].x + ux * dist;
         const double cy = poly[i].y + uy * dist;
         int mx = 0, my = 0;
-        if (WorldToMap(grid, cx, cy, mx, my) &&
-            IsTraversable(CellCost(grid, mx, my), cfg.safety_cost, cfg.allow_unknown) &&
+        if (!WorldToMap(grid, cx, cy, mx, my)) {
+          continue;
+        }
+        const uint8_t cand_cost = CellCost(grid, mx, my);
+        if (IsTraversable(cand_cost, cfg.safety_cost, cfg.allow_unknown) &&
             (!have_neighbors ||
              (LineOfSightClear(grid, pmx, pmy, mx, my, cfg.obstacle_cost, cfg.allow_unknown) &&
               LineOfSightClear(grid, mx, my, nmx, nmy, cfg.obstacle_cost, cfg.allow_unknown)))) {
-          poly[i] = {cx, cy};
-          break;
+          const uint8_t eff_cost = (cand_cost == kUnknownCost) ? 0 : cand_cost;
+          const uint8_t eff_best = (best_cost == kUnknownCost) ? 0 : best_cost;
+          if (!found_better || eff_cost < eff_best) {
+            best_cost = cand_cost;
+            best_pt = {cx, cy};
+            found_better = true;
+            if (eff_cost == 0) {
+              break;
+            }
+          }
         }
+      }
+      if (found_better) {
+        poly[i] = best_pt;
       }
     }
   }
@@ -1173,9 +1192,10 @@ PlanResult PlanShortestSmoothPath(
   std::vector<CornerFillet> fillets(m);
 
   if (m >= 3 && cfg.smooth_iterations > 0) {
-    // Keep corner setbacks compact to avoid unnecessary wide detours while honoring R_min.
+    // Allow larger setback when min_turning_radius_m is configured so G2 fillets stay within
+    // kinematic curvature limits (kappa_max <= 1 / R_min) wherever corridor width permits.
     const double max_fillet_setback_m =
-        std::clamp(std::max(0.60, 2.2 * cfg.min_turning_radius_m), 0.60, 1.20);
+        std::clamp(std::max(0.60, 2.2 * cfg.min_turning_radius_m), 0.60, 1.60);
     for (std::size_t i = 1; i + 1 < m; ++i) {
       const double ax = poly[i].x - poly[i - 1].x;
       const double ay = poly[i].y - poly[i - 1].y;

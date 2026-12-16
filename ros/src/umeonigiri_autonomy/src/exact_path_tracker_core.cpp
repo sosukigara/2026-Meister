@@ -163,7 +163,7 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal
       continue;
     }
     if (samples_.empty()) {
-      samples_.push_back({pt.x, pt.y, 0.0, 0.0, 0.0, 0.0,
+      samples_.push_back({pt.x, pt.y, 0.0, 0.0, 0.0, 0.0, 0.0,
                           0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
       continue;
     }
@@ -178,7 +178,7 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal
       prev.inv_l2 = 1.0 / l2;
       prev.seg_len = len;
       prev.inv_seg_len = 1.0 / len;
-      samples_.push_back({pt.x, pt.y, prev.s + len, 0.0, 0.0, 0.0,
+      samples_.push_back({pt.x, pt.y, prev.s + len, 0.0, 0.0, 0.0, 0.0,
                           0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
     }
   }
@@ -247,6 +247,32 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal
     }
   }
 
+  // Precompute central-difference curvature derivative dk/ds with zero-phase smoothing so the
+  // hot control loop uses noise-free O(1) interpolation instead of step-noisy forward differences.
+  if (n >= 3) {
+    for (std::size_t i = 1; i + 1 < n; ++i) {
+      const double ds_span = samples_[i + 1].s - samples_[i - 1].s;
+      if (ds_span > 1e-6) {
+        samples_[i].dk_ds = (samples_[i + 1].curvature - samples_[i - 1].curvature) / ds_span;
+      }
+    }
+    samples_.front().dk_ds = samples_[1].dk_ds;
+    samples_.back().dk_ds = samples_[n - 2].dk_ds;
+    if (n >= 5) {
+      curvature_scratch_.resize(n);
+      curvature_scratch_[0] = samples_[0].dk_ds;
+      curvature_scratch_[n - 1] = samples_[n - 1].dk_ds;
+      for (std::size_t i = 1; i + 1 < n; ++i) {
+        curvature_scratch_[i] = 0.25 * samples_[i - 1].dk_ds +
+                                0.50 * samples_[i].dk_ds +
+                                0.25 * samples_[i + 1].dk_ds;
+      }
+      for (std::size_t i = 1; i + 1 < n; ++i) {
+        samples_[i].dk_ds = curvature_scratch_[i];
+      }
+    }
+  }
+
   RebuildVelocityProfile();
 }
 
@@ -256,6 +282,8 @@ void ExactPathTrackerCore::RebuildVelocityProfile() {
     return;
   }
   const double eff_min_v = std::min(cfg_.min_linear_vel, cfg_.max_linear_vel);
+  const double max_kin_kappa =
+      (cfg_.min_turning_radius_m > 1e-3) ? (1.0 / cfg_.min_turning_radius_m) : 0.0;
   // Curvature + angular-acceleration feasible velocity profile (forward + backward pass).
   for (std::size_t i = 0; i < n; ++i) {
     const double ak = std::abs(samples_[i].curvature);
@@ -263,15 +291,13 @@ void ExactPathTrackerCore::RebuildVelocityProfile() {
     if (ak > 1e-4) {
       v_cap = std::min(v_cap, std::sqrt(cfg_.max_lateral_accel / ak));
       v_cap = std::min(v_cap, (0.85 * cfg_.max_angular_vel) / ak);
-    }
-    if (i > 0 && i + 1 < n) {
-      const double ds_span = samples_[i + 1].s - samples_[i - 1].s;
-      if (ds_span > 1e-6) {
-        const double dk_ds = std::abs(samples_[i + 1].curvature - samples_[i - 1].curvature) / ds_span;
-        if (dk_ds > 1e-3) {
-          v_cap = std::min(v_cap, std::sqrt((0.85 * cfg_.max_angular_accel) / dk_ds));
-        }
+      if (max_kin_kappa > 0.0 && ak > max_kin_kappa) {
+        v_cap = std::min(v_cap, cfg_.max_linear_vel * (max_kin_kappa / ak));
       }
+    }
+    const double dk_ds = std::abs(samples_[i].dk_ds);
+    if (dk_ds > 1e-3) {
+      v_cap = std::min(v_cap, std::sqrt((0.85 * cfg_.max_angular_accel) / dk_ds));
     }
     samples_[i].v_ref = std::min(cfg_.max_linear_vel, std::max(eff_min_v, v_cap));
   }
@@ -341,6 +367,27 @@ double ExactPathTrackerCore::SampleCurvatureNear(std::size_t hint_seg, double s_
   return p0.curvature + t * (p1.curvature - p0.curvature);
 }
 
+double ExactPathTrackerCore::SampleDkDsNear(std::size_t hint_seg, double s_query) const {
+  const std::size_t last = samples_.size() - 1;
+  if (s_query <= samples_[0].s) {
+    return samples_[0].dk_ds;
+  }
+  if (s_query >= samples_[last].s) {
+    return samples_[last].dk_ds;
+  }
+  std::size_t seg = (hint_seg < last) ? hint_seg : (last - 1);
+  while (seg + 1 < last && samples_[seg + 1].s < s_query) {
+    ++seg;
+  }
+  while (seg > 0 && samples_[seg].s > s_query) {
+    --seg;
+  }
+  const PathSample& p0 = samples_[seg];
+  const PathSample& p1 = samples_[seg + 1];
+  const double t = std::clamp((s_query - p0.s) * p0.inv_seg_len, 0.0, 1.0);
+  return p0.dk_ds + t * (p1.dk_ds - p0.dk_ds);
+}
+
 TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     const Pose2D& robot_pose,
     double dt_s,
@@ -407,9 +454,11 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
 
   cmd.remaining_dist_m = rem_dist;
 
+  const bool allow_in_place_rotate =
+      (cfg_.min_turning_radius_m <= 1e-3) || cfg_.allow_in_place_rotation_with_min_radius;
   const bool check_goal_yaw =
       cfg_.goal_yaw_tolerance > 0.0 && cfg_.goal_yaw_tolerance < kPi &&
-      cfg_.min_turning_radius_m <= 1e-3;
+      allow_in_place_rotate;
   const bool in_goal_xy =
       goal_d2 <= cfg_.goal_xy_tolerance * cfg_.goal_xy_tolerance &&
       rem_dist <= cfg_.goal_xy_tolerance * 2.0;
@@ -491,8 +540,8 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
 
   // Require a wider heading error before stopping to pivot while already moving so
   // obstacle-avoidance replans curve smoothly instead of halting for small deflections.
-  // Never command in-place rotation when a minimum turning radius constraint is active.
-  const bool allow_in_place_rotate = cfg_.min_turning_radius_m <= 1e-3;
+  // Never command in-place rotation when a minimum turning radius constraint is active
+  // unless counter-phase 4WS pivot capability is explicitly enabled.
   const double effective_enter_rad =
       (prev_vx_ > 0.12) ? std::max(cfg_.start_rotate_enter_rad, 1.05)
                         : cfg_.start_rotate_enter_rad;
@@ -585,9 +634,7 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
         total_s, ref_s + v_exec * (0.5 * dt + lag) + cfg_.curvature_lookahead_m);
     const double theta_mid = SampleYawNear(seg, s_mid);
     const double kappa_mid = SampleCurvatureNear(seg, s_mid);
-    const double ds_k = 0.02;
-    const double kappa_ahead = SampleCurvatureNear(seg, std::min(total_s, s_mid + ds_k));
-    const double dk_ds_mid = (kappa_ahead - kappa_mid) / ds_k;
+    const double dk_ds_mid = SampleDkDsNear(seg, s_mid);
     const double w_ff_lead = std::clamp(
         0.5 * lag * v_exec * v_exec * dk_ds_mid,
         -0.4 * cfg_.max_angular_vel, 0.4 * cfg_.max_angular_vel);
