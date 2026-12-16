@@ -13,6 +13,25 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from ament_index_python.packages import get_package_share_directory
 
 
+def _default_rknn_model(pkg_vision):
+    candidates = (
+        'yolo11l-zoo.rknn',
+        'yolo11m-hybrid-zoo.rknn',
+        'yolo11m-zoo.rknn',
+        'yolo11s-640x384-zoo.rknn',
+        'yolo11s-zoo.rknn',
+        'yolov8m-zoo.rknn',
+        'yolov8s-zoo.rknn',
+        'yolov8n-640x384-zoo.rknn',
+        'yolov8n-zoo.rknn',
+    )
+    for name in candidates:
+        path = os.path.join(pkg_vision, 'models', name)
+        if os.path.isfile(path):
+            return path
+    return os.path.join(pkg_vision, 'models', 'yolo11s-zoo.rknn')
+
+
 def generate_launch_description():
 
     pkg_share = get_package_share_directory('umeonigiri_autonomy')
@@ -134,6 +153,15 @@ def generate_launch_description():
     ]))
     use_rpp = IfCondition(PythonExpression(["'", controller_profile, "' == 'rpp'"]))
     use_mppi = IfCondition(PythonExpression(["'", controller_profile, "' != 'rpp'"]))
+    is_vision_npu = IfCondition(
+        PythonExpression(["'", LaunchConfiguration('vision_backend'), "' == 'npu'"]))
+    is_vision_onnx = IfCondition(
+        PythonExpression(["'", LaunchConfiguration('vision_backend'), "' != 'npu'"]))
+    rknn_model_path = PythonExpression([
+        "'", LaunchConfiguration('vision_model'), "' or '",
+        _default_rknn_model(pkg_vision), "'"
+    ])
+    vision_labels_path = os.path.join(pkg_vision, 'config', 'coco_labels.txt')
 
     # RK3588: CPU 0-3 = Cortex-A55, CPU 4-7 = Cortex-A76
     big_core_prefix = PythonExpression([
@@ -317,6 +345,36 @@ def generate_launch_description():
             name='umeonigiri_webnav_workers',
             parameters=[{'use_sim_time': False}],
             extra_arguments=intra),
+        ComposableNode(
+            package='umeonigiri_vision',
+            plugin='umeonigiri_vision::YoloGraspComponent',
+            name='yolo_grasp',
+            parameters=[{
+                'model': rknn_model_path,
+                'labels': vision_labels_path,
+                'device': '/dev/video0',
+                'capture_width': 1280,
+                'capture_height': 720,
+                'coord_width': 640,
+                'coord_height': 360,
+                'conf': 0.35,
+                'iou': 0.45,
+                'display_fps': 15.0,
+                'output_fps': LaunchConfiguration('vision_output_fps'),
+                'annotated_width': LaunchConfiguration('vision_annotated_width'),
+                'npu_workers': LaunchConfiguration('vision_npu_workers'),
+                'opencv_threads': 1,
+                'tracker_enabled': True,
+                'tracker_min_hits': 2,
+                'tracker_max_missed': 4,
+                'use_topic_input': False,
+                'class_agnostic_grasp_fallback': True,
+                'roi_zoom_ratio': 1.0,
+                'camera_dynamic_fps': False,
+                'camera_power_line_hz': 50,
+            }],
+            extra_arguments=intra,
+            condition=is_vision_npu),
     ]
     nav2_container_mppi = ComposableNodeContainer(
         name='nav2_container',
@@ -398,6 +456,7 @@ def generate_launch_description():
 
     vision = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_vision, 'launch', 'pc_vision.launch.py')),
+        condition=is_vision_onnx,
         launch_arguments={
             'use_pc_camera': LaunchConfiguration('use_pc_camera'),
             'backend': LaunchConfiguration('vision_backend'),

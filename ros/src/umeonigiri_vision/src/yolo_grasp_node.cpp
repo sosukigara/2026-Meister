@@ -25,6 +25,9 @@
 #include <rcl_interfaces/msg/set_parameters_result.hpp>
 #include <rclcpp/executors/single_threaded_executor.hpp>
 #include <rclcpp/rclcpp.hpp>
+#ifdef UMEONIGIRI_COMPONENT_ONLY
+#include <rclcpp_components/register_node_macro.hpp>
+#endif
 #include <sensor_msgs/msg/image.hpp>
 #include <std_srvs/srv/trigger.hpp>
 #include <vision_msgs/msg/detection2_d.hpp>
@@ -381,6 +384,68 @@ public:
     RCLCPP_INFO(node_->get_logger(), "静止画像: 検出 %zu 件  推論 %.1f ms", det_count,
       detector_.last_infer_ms());
     std::this_thread::sleep_for(std::chrono::seconds(2));
+  }
+
+  ~YoloGraspNode()
+  {
+    Stop();
+  }
+
+  void StartBackground()
+  {
+    if (started_.exchange(true, std::memory_order_acq_rel)) {
+      return;
+    }
+    const size_t n_workers = detector_.worker_count();
+    const size_t n_loops =
+      (dual_scale_enabled_.load(std::memory_order_relaxed) && n_workers >= 2) ? 1 : n_workers;
+    infer_workers_.reserve(n_loops);
+    for (size_t w = 0; w < n_loops; ++w) {
+      infer_workers_.emplace_back([this, w] {InferLoop(w);});
+    }
+    if (!topic_input_ && output_period_ > 0.0) {
+      publish_thread_ = std::thread([this] {PublishLoop();});
+    }
+    if (!topic_input_) {
+      capture_thread_ = std::thread([this] {
+        try {
+          CaptureLoop();
+        } catch (const std::exception & e) {
+          RCLCPP_ERROR(node_->get_logger(), "カメラキャプチャループで例外: %s", e.what());
+        }
+      });
+    }
+  }
+
+  void RequestStop()
+  {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stop_.store(true, std::memory_order_release);
+    }
+    cond_.notify_all();
+    stop_cv_.notify_all();
+  }
+
+  void Stop()
+  {
+    if (stopped_.exchange(true, std::memory_order_acq_rel)) {
+      return;
+    }
+    RequestStop();
+    if (capture_thread_.joinable()) {
+      capture_thread_.join();
+    }
+    if (publish_thread_.joinable()) {
+      publish_thread_.join();
+    }
+    for (auto & th : infer_workers_) {
+      if (th.joinable()) {
+        th.join();
+      }
+    }
+    infer_workers_.clear();
+    capture_.release();
   }
 
   void Run()
@@ -1373,14 +1438,17 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_grasp_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr srv_grasp_once_;
+
+  std::atomic<bool> started_{false};
+  std::atomic<bool> stopped_{false};
+  std::vector<std::thread> infer_workers_;
+  std::thread publish_thread_;
+  std::thread capture_thread_;
 };
 
-}  // namespace umeonigiri_vision
-
-int main(int argc, char ** argv)
+std::shared_ptr<YoloGraspNode> CreateYoloGraspFromNode(
+  rclcpp::Node::SharedPtr node, std::string * out_image = nullptr)
 {
-  rclcpp::init(argc, argv);
-  auto node = rclcpp::Node::make_shared("yolo_grasp");
   const std::string model = node->declare_parameter<std::string>("model", "");
   const std::string labels = node->declare_parameter<std::string>("labels", "");
   const std::string device = node->declare_parameter<std::string>("device", "/dev/video0");
@@ -1399,6 +1467,9 @@ int main(int argc, char ** argv)
   const double detection_fps =
     sanitize_fps(node->declare_parameter<double>("detection_fps", 25.0), 25.0);
   const std::string image = node->declare_parameter<std::string>("image", "");
+  if (out_image != nullptr) {
+    *out_image = image;
+  }
   const std::string image_topic = node->declare_parameter<std::string>("image_topic", "");
   const bool topic_input = node->declare_parameter<bool>("use_topic_input", false);
   const std::string frame_id = node->declare_parameter<std::string>("frame_id", "camera_link");
@@ -1419,13 +1490,13 @@ int main(int argc, char ** argv)
   const bool compute_grasp_in_node =
     node->declare_parameter<bool>("compute_grasp_in_node", true);
   const int capture_width = static_cast<int>(
-    node->declare_parameter<int>("capture_width", umeonigiri_vision::kCaptureWidth));
+    node->declare_parameter<int>("capture_width", kCaptureWidth));
   const int capture_height = static_cast<int>(
-    node->declare_parameter<int>("capture_height", umeonigiri_vision::kCaptureHeight));
+    node->declare_parameter<int>("capture_height", kCaptureHeight));
   const int coord_width = static_cast<int>(
-    node->declare_parameter<int>("coord_width", umeonigiri_vision::kCaptureWidth));
+    node->declare_parameter<int>("coord_width", kCaptureWidth));
   const int coord_height = static_cast<int>(
-    node->declare_parameter<int>("coord_height", umeonigiri_vision::kCaptureHeight));
+    node->declare_parameter<int>("coord_height", kCaptureHeight));
   const double raw_roi_zoom = node->declare_parameter<double>("roi_zoom_ratio", 1.0);
   const float roi_zoom_ratio = std::isfinite(raw_roi_zoom)
     ? static_cast<float>(std::clamp(raw_roi_zoom, 0.35, 1.0))
@@ -1435,7 +1506,7 @@ int main(int argc, char ** argv)
   const float dual_scale_zoom = std::isfinite(raw_dual_zoom)
     ? static_cast<float>(std::clamp(raw_dual_zoom, 0.35, 0.90))
     : 0.55F;
-  umeonigiri_vision::V4l2CameraConfig camera_cfg;
+  V4l2CameraConfig camera_cfg;
   camera_cfg.dynamic_fps = node->declare_parameter<bool>("camera_dynamic_fps", false);
   camera_cfg.power_line_hz = static_cast<int>(
     node->declare_parameter<int>("camera_power_line_hz", 50));
@@ -1449,14 +1520,82 @@ int main(int argc, char ** argv)
     cv::setNumThreads(opencv_threads);
   }
 
+  return std::make_shared<YoloGraspNode>(
+    node, model, device, static_cast<float>(conf), static_cast<float>(iou), labels, display_fps,
+    image_topic, topic_input, detection_fps, frame_id, output_fps, annotated_width,
+    npu_workers, tracker_enabled, tracker_min_hits, tracker_max_missed,
+    class_agnostic_grasp_fallback, fastsam_model, compute_grasp_in_node,
+    capture_width, capture_height, roi_zoom_ratio, camera_cfg,
+    dual_scale_enabled, dual_scale_zoom, coord_width, coord_height);
+}
+
+#ifdef UMEONIGIRI_COMPONENT_ONLY
+class YoloGraspComponent : public rclcpp::Node
+{
+public:
+  explicit YoloGraspComponent(const rclcpp::NodeOptions & options = rclcpp::NodeOptions())
+  : rclcpp::Node("yolo_grasp", options)
+  {
+    // Defer RKNN model init to a one-shot timer so shared_from_this() is valid
+    // and container parallel node instantiation is not blocked by NPU loading.
+    init_timer_ = create_wall_timer(std::chrono::milliseconds(1), [this] {
+      init_timer_->cancel();
+      Initialize();
+    });
+  }
+
+  ~YoloGraspComponent() override
+  {
+    stopping_->store(true, std::memory_order_release);
+    if (init_timer_) {
+      init_timer_->cancel();
+    }
+    if (grasp_) {
+      grasp_->Stop();
+      grasp_.reset();
+    }
+  }
+
+private:
+  void Initialize()
+  {
+    if (stopping_->load(std::memory_order_acquire) || !rclcpp::ok()) {
+      return;
+    }
+    try {
+      grasp_ = CreateYoloGraspFromNode(shared_from_this());
+      auto weak_grasp = std::weak_ptr<YoloGraspNode>(grasp_);
+      auto stopping = stopping_;
+      rclcpp::on_shutdown([stopping, weak_grasp] {
+        stopping->store(true, std::memory_order_release);
+        if (auto g = weak_grasp.lock()) {
+          g->RequestStop();
+        }
+      });
+      grasp_->StartBackground();
+    } catch (const std::exception & e) {
+      RCLCPP_ERROR(get_logger(), "yolo_grasp_node コンポーネント起動に失敗: %s", e.what());
+    }
+  }
+
+  rclcpp::TimerBase::SharedPtr init_timer_;
+  std::shared_ptr<std::atomic<bool>> stopping_{std::make_shared<std::atomic<bool>>(false)};
+  std::shared_ptr<YoloGraspNode> grasp_;
+};
+#endif
+
+}  // namespace umeonigiri_vision
+
+#ifdef UMEONIGIRI_COMPONENT_ONLY
+RCLCPP_COMPONENTS_REGISTER_NODE(umeonigiri_vision::YoloGraspComponent)
+#else
+int main(int argc, char ** argv)
+{
+  rclcpp::init(argc, argv);
+  auto node = rclcpp::Node::make_shared("yolo_grasp");
+  std::string image;
   try {
-    auto grasp = std::make_shared<umeonigiri_vision::YoloGraspNode>(
-      node, model, device, static_cast<float>(conf), static_cast<float>(iou), labels, display_fps,
-      image_topic, topic_input, detection_fps, frame_id, output_fps, annotated_width,
-      npu_workers, tracker_enabled, tracker_min_hits, tracker_max_missed,
-      class_agnostic_grasp_fallback, fastsam_model, compute_grasp_in_node,
-      capture_width, capture_height, roi_zoom_ratio, camera_cfg,
-      dual_scale_enabled, dual_scale_zoom, coord_width, coord_height);
+    auto grasp = umeonigiri_vision::CreateYoloGraspFromNode(node, &image);
     if (image.empty()) {
       grasp->Run();
     } else {
@@ -1474,3 +1613,4 @@ int main(int argc, char ** argv)
   }
   return 0;
 }
+#endif

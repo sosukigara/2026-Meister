@@ -26,6 +26,7 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rclcpp_components REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(vision_msgs REQUIRED)
@@ -134,8 +135,25 @@ if(RKNN_INCLUDE_DIR AND RKNN_LIBRARY)
     ${OpenCV_LIBS} ${RKNN_LIBRARY} rclcpp::rclcpp
     ${sensor_msgs_TARGETS} ${vision_msgs_TARGETS} ${std_srvs_TARGETS}
     umeonigiri_vision_core)
+
+  add_library(yolo_grasp_node_component SHARED
+    src/yolo_grasp_node.cpp
+    src/rknn_yolo.cpp
+    src/rknn_fastsam.cpp)
+  target_compile_definitions(yolo_grasp_node_component PRIVATE UMEONIGIRI_COMPONENT_ONLY)
+  target_include_directories(yolo_grasp_node_component PRIVATE
+    include ${RKNN_INCLUDE_DIR} ${OpenCV_INCLUDE_DIRS})
+  ament_target_dependencies(yolo_grasp_node_component rclcpp rclcpp_components)
+  target_link_libraries(yolo_grasp_node_component
+    ${OpenCV_LIBS} ${RKNN_LIBRARY}
+    ${sensor_msgs_TARGETS} ${vision_msgs_TARGETS} ${std_srvs_TARGETS}
+    umeonigiri_vision_core)
+  rclcpp_components_register_nodes(yolo_grasp_node_component
+    "umeonigiri_vision::YoloGraspComponent")
+
   if(HAVE_RKNN_MEM_SYNC)
     target_compile_definitions(yolo_grasp_node PRIVATE HAVE_RKNN_MEM_SYNC)
+    target_compile_definitions(yolo_grasp_node_component PRIVATE HAVE_RKNN_MEM_SYNC)
     message(STATUS "yolo_grasp_node: RKNN DMA ゼロコピー入力 (rknn_mem_sync) 有効")
   else()
     message(STATUS "yolo_grasp_node: librknnrt 1.x 互換モード (rknn_inputs_set 使用)")
@@ -144,11 +162,19 @@ if(RKNN_INCLUDE_DIR AND RKNN_LIBRARY)
     target_compile_definitions(yolo_grasp_node PRIVATE HAVE_LIBRGA)
     target_include_directories(yolo_grasp_node PRIVATE ${RGA_INCLUDE_DIR})
     target_link_libraries(yolo_grasp_node ${RGA_LIBRARY})
+    target_compile_definitions(yolo_grasp_node_component PRIVATE HAVE_LIBRGA)
+    target_include_directories(yolo_grasp_node_component PRIVATE ${RGA_INCLUDE_DIR})
+    target_link_libraries(yolo_grasp_node_component ${RGA_LIBRARY})
     message(STATUS "yolo_grasp_node: RGA ハードウェア前処理 有効 (${RGA_LIBRARY})")
   else()
     message(STATUS "yolo_grasp_node: librga 未検出のため OpenCV フォールバック")
   endif()
   install(TARGETS yolo_grasp_node DESTINATION lib/${PROJECT_NAME})
+  install(TARGETS yolo_grasp_node_component
+    ARCHIVE DESTINATION lib
+    LIBRARY DESTINATION lib
+    RUNTIME DESTINATION bin
+  )
   message(STATUS "yolo_grasp_node: 有効 (RKNN ${RKNN_LIBRARY})")
 else()
   message(STATUS "yolo_grasp_node: 無効 (librknnrt が見つからない)")
