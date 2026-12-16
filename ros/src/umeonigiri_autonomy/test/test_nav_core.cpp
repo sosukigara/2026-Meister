@@ -1041,5 +1041,77 @@ TEST(ExactPathTrackerCore, Sub2mmCornerRmseAndSub5mmStopWith50HzHighBandwidth) {
   EXPECT_LT(goal_err, 0.008) << "Goal stop err=" << goal_err;
 }
 
+TEST(ExactPathTrackerCore, FourWsAllowsPivotAtStartAndGoalWhileEnforcingDrivingRadius) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 40; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  TrackerConfig cfg;
+  cfg.max_linear_vel = 0.25;
+  cfg.min_linear_vel = 0.025;
+  cfg.min_turning_radius_m = 0.70;
+  cfg.allow_in_place_rotation_with_min_radius = true;
+  cfg.start_rotate_enter_rad = 0.35;
+  cfg.start_rotate_exit_rad = 0.04;
+  cfg.goal_xy_tolerance = 0.03;
+  cfg.goal_yaw_tolerance = 0.05;
+  cfg.actuator_lag_s = 0.0;
+  ExactPathTrackerCore tracker(cfg);
+  const double goal_yaw = 1.57079632679;  // +90 deg
+  tracker.SetPath(path, goal_yaw);
+
+  // Start facing +120 deg away from the path: 6W 4WS must pivot in place first.
+  Pose2D robot{0.0, 0.0, 2.1};
+  constexpr double kDt = 0.02;
+  bool saw_start_pivot = false;
+  bool saw_driving = false;
+  bool saw_goal_pivot = false;
+  bool reached = false;
+  for (int k = 0; k < 2000; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, kDt, 0.0, 0.0);
+    if (cmd.rotating_to_start) {
+      saw_start_pivot = true;
+      EXPECT_NEAR(cmd.vx, 0.0, 1e-6);
+    } else if (cmd.rotating_to_goal) {
+      saw_goal_pivot = true;
+    } else if (!cmd.goal_reached && cmd.vx > 0.03) {
+      saw_driving = true;
+      EXPECT_LE(std::abs(cmd.wz), cmd.vx / cfg.min_turning_radius_m + 1e-6);
+    }
+    if (cmd.goal_reached) {
+      reached = true;
+      break;
+    }
+    const double mid_yaw = robot.yaw + 0.5 * cmd.wz * kDt;
+    robot.x += cmd.vx * std::cos(mid_yaw) * kDt;
+    robot.y += cmd.vx * std::sin(mid_yaw) * kDt;
+    robot.yaw = std::remainder(robot.yaw + cmd.wz * kDt, 2.0 * M_PI);
+  }
+  EXPECT_TRUE(saw_start_pivot);
+  EXPECT_TRUE(saw_driving);
+  EXPECT_TRUE(saw_goal_pivot);
+  EXPECT_TRUE(reached);
+  EXPECT_LT(std::abs(std::remainder(goal_yaw - robot.yaw, 2.0 * M_PI)), cfg.goal_yaw_tolerance);
+}
+
+TEST(ShortestSmoothPlannerCore, MinTurningRadiusFilletKeepsOpenCornerWithinKinematicCurvature) {
+  const int w = 240, h = 240;
+  std::vector<uint8_t> data(w * h, 0);
+  // Square obstacle forcing a 90-deg turn with ample room for a 0.70 m turning radius fillet.
+  for (int y = 0; y < 100; ++y) {
+    for (int x = 0; x < 100; ++x) {
+      data[y * w + x] = 254;
+    }
+  }
+  CostGridView grid{data.data(), w, h, 0.025, 0.0, 0.0};
+  PlannerConfig cfg;
+  cfg.sample_spacing_m = 0.02;
+  cfg.min_turning_radius_m = 0.70;
+  const auto res = PlanShortestSmoothPath(grid, {0.5, 4.5}, {4.5, 0.5}, cfg);
+  ASSERT_TRUE(res.success);
+  EXPECT_LE(res.max_curvature_inv_m, 1.0 / 0.70 + 0.15)
+      << "max_curvature=" << res.max_curvature_inv_m;
+}
+
 }  // namespace
 }  // namespace umeonigiri_autonomy

@@ -33,6 +33,9 @@ struct TrackerConfig {
   double curvature_lookahead_m{0.0};
   // Optional minimum turning radius [m] (0 = unconstrained, >0 enforces |wz| <= vx / R_min).
   double min_turning_radius_m{0.0};
+  // Allow zero-radius in-place pivot turns at start/goal even when min_turning_radius_m > 0
+  // (e.g. counter-phase 6W 4WS that has finite R_min while driving but pivots at vx == 0).
+  bool allow_in_place_rotation_with_min_radius{false};
   // Only rotate in place when starting facing away from the path (> enter_rad).
   double start_rotate_enter_rad{1.15};
   double start_rotate_exit_rad{0.10};
@@ -81,6 +84,7 @@ class ExactPathTrackerCore {
     double s{0.0};
     double yaw{0.0};
     double curvature{0.0};
+    double dk_ds{0.0};
     double v_ref{0.0};
     // Precomputed segment geometry from sample i to i+1 for O(1) hot-loop projection.
     double dx{0.0};
@@ -100,6 +104,7 @@ class ExactPathTrackerCore {
   void RebuildVelocityProfile();
   double SampleYawNear(std::size_t hint_seg, double s_query) const;
   double SampleCurvatureNear(std::size_t hint_seg, double s_query) const;
+  double SampleDkDsNear(std::size_t hint_seg, double s_query) const;
   void RecordCommand(double dt, double vx, double wz);
   Pose2D PredictPoseWithLag(const Pose2D& robot_pose, double lag_s,
                             double meas_vx, double meas_wz) const;

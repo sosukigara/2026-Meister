@@ -238,5 +238,52 @@ TEST(AckermannImuOdometryTest, StationaryZuptSuppressesResidualGyroDrift) {
   EXPECT_GT(odom.state().yaw, 0.10);
 }
 
+TEST(AckermannImuOdometryTest, DetectsWheelSlipFromSpreadAndImuMismatchAndDecaysAfterRecovery) {
+  OdometryConfig cfg{};
+  cfg.use_encoder_feedback = true;
+  cfg.encoder_units_to_mps = 0.001;
+  cfg.track_width_m = 0.3425;
+  cfg.imu_use_differential_yaw = true;
+  cfg.imu_wz_fusion_gain = 0.90;
+  cfg.slip_wheel_spread_mps = 0.15;
+  cfg.slip_wz_mismatch_rad_s = 0.35;
+  cfg.slip_max_cov_scale = 6.0;
+
+  AckermannImuOdometry odom(cfg);
+  odom.Step(0.0);
+
+  // Normal straight driving: all 6 wheels agree and IMU wz is 0.
+  Feedback fb_ok{};
+  fb_ok.encoders = {200, 200, 200, 200, 200, 200};
+  odom.UpdateTwistCommand(0.20, 0.0, 0.02);
+  odom.UpdateWheelFeedback(fb_ok, 0.02);
+  odom.UpdateImuSample(0.0, 0.0, 0.02);
+  const auto& st_ok = odom.Step(0.02);
+  EXPECT_FALSE(st_ok.slip_detected);
+  EXPECT_NEAR(st_ok.slip_cov_scale, 1.0, 1e-6);
+
+  // Single-wheel spin on FL (500 mm/s vs 200 mm/s on ML/RL): spread = 0.30 m/s > 0.15 m/s.
+  Feedback fb_slip{};
+  fb_slip.encoders = {500, 200, 200, 200, 200, 200};
+  odom.UpdateWheelFeedback(fb_slip, 0.04);
+  odom.UpdateImuSample(0.0, 0.0, 0.04);
+  const auto& st_slip = odom.Step(0.04);
+  EXPECT_TRUE(st_slip.slip_detected);
+  EXPECT_GT(st_slip.slip_cov_scale, 2.0);
+  EXPECT_LE(st_slip.slip_cov_scale, cfg.slip_max_cov_scale + 1e-6);
+
+  // Recovery: clean wheels for 1 second decays covariance scale back toward 1.0.
+  double prev_scale = st_slip.slip_cov_scale;
+  for (int i = 3; i <= 52; ++i) {
+    const double t = 0.02 * i;
+    odom.UpdateWheelFeedback(fb_ok, t);
+    odom.UpdateImuSample(0.0, 0.0, t);
+    odom.Step(t);
+  }
+  EXPECT_FALSE(odom.state().slip_detected);
+  EXPECT_LT(odom.state().slip_cov_scale, prev_scale);
+  EXPECT_LT(odom.state().slip_cov_scale, 1.3);
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge

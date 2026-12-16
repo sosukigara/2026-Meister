@@ -16,6 +16,7 @@
 #include "nav2_util/node_utils.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "pluginlib/class_list_macros.hpp"
+#include "rcl_interfaces/msg/set_parameters_result.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_lifecycle/lifecycle_node.hpp"
 #include "tf2/utils.h"
@@ -59,6 +60,8 @@ class ExactPathTracker : public nav2_core::Controller {
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".actuator_lag_s", rclcpp::ParameterValue(0.08));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".curvature_lookahead_m", rclcpp::ParameterValue(0.0));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".min_turning_radius_m", rclcpp::ParameterValue(0.0));
+    nav2_util::declare_parameter_if_not_declared(
+        node, name_ + ".allow_in_place_rotation_with_min_radius", rclcpp::ParameterValue(false));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".start_rotate_enter_rad", rclcpp::ParameterValue(1.15));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".start_rotate_exit_rad", rclcpp::ParameterValue(0.10));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".start_rotate_vel", rclcpp::ParameterValue(1.00));
@@ -82,6 +85,9 @@ class ExactPathTracker : public nav2_core::Controller {
     node->get_parameter(name_ + ".actuator_lag_s", base_cfg_.actuator_lag_s);
     node->get_parameter(name_ + ".curvature_lookahead_m", base_cfg_.curvature_lookahead_m);
     node->get_parameter(name_ + ".min_turning_radius_m", base_cfg_.min_turning_radius_m);
+    node->get_parameter(
+        name_ + ".allow_in_place_rotation_with_min_radius",
+        base_cfg_.allow_in_place_rotation_with_min_radius);
     node->get_parameter(name_ + ".start_rotate_enter_rad", base_cfg_.start_rotate_enter_rad);
     node->get_parameter(name_ + ".start_rotate_exit_rad", base_cfg_.start_rotate_exit_rad);
     node->get_parameter(name_ + ".start_rotate_vel", base_cfg_.start_rotate_vel);
@@ -96,9 +102,66 @@ class ExactPathTracker : public nav2_core::Controller {
 
     active_cfg_ = base_cfg_;
     core_.SetConfig(active_cfg_);
+
+    param_cb_handle_ = node->add_on_set_parameters_callback(
+        [this](const std::vector<rclcpp::Parameter>& params) {
+          rcl_interfaces::msg::SetParametersResult res;
+          res.successful = true;
+          std::lock_guard<std::mutex> lock(state_mutex_);
+          bool updated = false;
+          auto apply_finite = [&](const rclcpp::Parameter& p, double& dst) {
+            const double v = p.as_double();
+            if (std::isfinite(v)) {
+              dst = v;
+              updated = true;
+            }
+          };
+          for (const auto& p : params) {
+            const std::string& pname = p.get_name();
+            if (pname == name_ + ".max_linear_vel") apply_finite(p, base_cfg_.max_linear_vel);
+            else if (pname == name_ + ".min_linear_vel") apply_finite(p, base_cfg_.min_linear_vel);
+            else if (pname == name_ + ".max_angular_vel") apply_finite(p, base_cfg_.max_angular_vel);
+            else if (pname == name_ + ".max_linear_accel") apply_finite(p, base_cfg_.max_linear_accel);
+            else if (pname == name_ + ".max_linear_decel") apply_finite(p, base_cfg_.max_linear_decel);
+            else if (pname == name_ + ".max_angular_accel") apply_finite(p, base_cfg_.max_angular_accel);
+            else if (pname == name_ + ".max_lateral_accel") apply_finite(p, base_cfg_.max_lateral_accel);
+            else if (pname == name_ + ".k_y") apply_finite(p, base_cfg_.k_y);
+            else if (pname == name_ + ".k_theta") apply_finite(p, base_cfg_.k_theta);
+            else if (pname == name_ + ".k_i_lat") apply_finite(p, base_cfg_.k_i_lat);
+            else if (pname == name_ + ".max_lat_integral_rad") apply_finite(p, base_cfg_.max_lat_integral_rad);
+            else if (pname == name_ + ".damping_ratio") apply_finite(p, base_cfg_.damping_ratio);
+            else if (pname == name_ + ".actuator_lag_s") apply_finite(p, base_cfg_.actuator_lag_s);
+            else if (pname == name_ + ".curvature_lookahead_m") apply_finite(p, base_cfg_.curvature_lookahead_m);
+            else if (pname == name_ + ".min_turning_radius_m") apply_finite(p, base_cfg_.min_turning_radius_m);
+            else if (pname == name_ + ".allow_in_place_rotation_with_min_radius") {
+              base_cfg_.allow_in_place_rotation_with_min_radius = p.as_bool();
+              updated = true;
+            } else if (pname == name_ + ".start_rotate_enter_rad") apply_finite(p, base_cfg_.start_rotate_enter_rad);
+            else if (pname == name_ + ".start_rotate_exit_rad") apply_finite(p, base_cfg_.start_rotate_exit_rad);
+            else if (pname == name_ + ".start_rotate_vel") apply_finite(p, base_cfg_.start_rotate_vel);
+            else if (pname == name_ + ".goal_xy_tolerance") apply_finite(p, base_cfg_.goal_xy_tolerance);
+            else if (pname == name_ + ".goal_yaw_tolerance") apply_finite(p, base_cfg_.goal_yaw_tolerance);
+            else if (pname == name_ + ".transform_tolerance") {
+              const double v = p.as_double();
+              if (std::isfinite(v)) transform_tolerance_ = std::max(0.0, v);
+            } else if (pname == name_ + ".collision_check_time_s") {
+              const double v = p.as_double();
+              if (std::isfinite(v)) collision_check_time_s_ = std::clamp(v, 0.0, 5.0);
+            }
+          }
+          if (updated) {
+            active_cfg_ = base_cfg_;
+            core_.SetConfig(active_cfg_);
+          }
+          return res;
+        });
   }
 
   void cleanup() override {
+    if (auto node = node_.lock(); node && param_cb_handle_) {
+      node->remove_on_set_parameters_callback(param_cb_handle_.get());
+    }
+    param_cb_handle_.reset();
     std::lock_guard<std::mutex> lock(state_mutex_);
     core_.Reset();
   }
@@ -306,6 +369,7 @@ class ExactPathTracker : public nav2_core::Controller {
           (c0 >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE);
     }
 
+    const auto footprint = costmap_ros_->getRobotFootprint();
     constexpr double kSimDt = 0.05;
     constexpr unsigned char kSlowdownCostThreshold = 200;
     const int steps = std::max(1, static_cast<int>(std::ceil(check_time / kSimDt)));
@@ -315,10 +379,12 @@ class ExactPathTracker : public nav2_core::Controller {
     const double sin_d = std::sin(dyaw);
     double cos_mid = std::cos(yaw + 0.5 * dyaw);
     double sin_mid = std::sin(yaw + 0.5 * dyaw);
+    double sim_yaw = yaw;
     unsigned char max_cost = 0;
     for (int i = 1; i <= steps; ++i) {
       x += ds * cos_mid;
       y += ds * sin_mid;
+      sim_yaw += dyaw;
       const double next_cos = cos_mid * cos_d - sin_mid * sin_d;
       const double next_sin = sin_mid * cos_d + cos_mid * sin_d;
       cos_mid = next_cos;
@@ -329,20 +395,39 @@ class ExactPathTracker : public nav2_core::Controller {
         break;
       }
       const unsigned char c = char_map[my * stride_x + mx];
-      if (c == nav2_costmap_2d::NO_INFORMATION) {
-        continue;
-      }
-      if (c >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE) {
-        // Allow escaping if robot started slightly inside inflated boundary and is moving away.
-        if (start_in_collision && i <= 2) {
-          continue;
+      if (c != nav2_costmap_2d::NO_INFORMATION) {
+        if (c >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE) {
+          // Allow escaping if robot started slightly inside inflated boundary and is moving away.
+          if (!(start_in_collision && i <= 2)) {
+            res.blocked = true;
+            res.speed_scale = 0.0;
+            return res;
+          }
+        } else if (c > max_cost) {
+          max_cost = c;
         }
-        res.blocked = true;
-        res.speed_scale = 0.0;
-        return res;
       }
-      if (c > max_cost) {
-        max_cost = c;
+      // Check rectangular footprint corners against lethal obstacles so elongated 6W chassis
+      // corners cannot clip obstacles during tight turns even when the inscribed center is clear.
+      if (!footprint.empty()) {
+        const double cy = std::cos(sim_yaw);
+        const double sy = std::sin(sim_yaw);
+        for (const auto& pt : footprint) {
+          const double fx = x + pt.x * cy - pt.y * sy;
+          const double fy = y + pt.x * sy + pt.y * cy;
+          std::size_t fmx = 0;
+          std::size_t fmy = 0;
+          if (world_to_cell(fx, fy, fmx, fmy)) {
+            const unsigned char fc = char_map[fmy * stride_x + fmx];
+            if (fc != nav2_costmap_2d::NO_INFORMATION && fc >= nav2_costmap_2d::LETHAL_OBSTACLE) {
+              if (!(start_in_collision && i <= 2)) {
+                res.blocked = true;
+                res.speed_scale = 0.0;
+                return res;
+              }
+            }
+          }
+        }
       }
     }
     if (max_cost >= kSlowdownCostThreshold) {
@@ -368,6 +453,7 @@ class ExactPathTracker : public nav2_core::Controller {
   rclcpp::Time last_cmd_time_{0, 0, RCL_ROS_TIME};
   double transform_tolerance_{0.15};
   double collision_check_time_s_{0.55};
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_handle_;
 };
 
 }  // namespace umeonigiri_autonomy

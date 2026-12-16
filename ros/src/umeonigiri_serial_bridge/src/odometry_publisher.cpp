@@ -84,9 +84,11 @@ void OdometryPublisher::StepAndPublish(double now_s) {
     odom->pose.pose.orientation.y = 0.0;
     odom->pose.pose.orientation.z = st.qz;
     odom->pose.pose.orientation.w = st.qw;
-    // Inflate translational covariance during open-loop fallback, but keep yaw tight when IMU is fresh.
-    const double cov_scale = st.using_encoder_feedback ? 1.0 : 4.0;
-    const double yaw_cov_scale = st.using_imu_yaw ? 1.0 : cov_scale;
+    // Inflate translational covariance during open-loop fallback and active wheel slip,
+    // while keeping yaw tight when IMU is fresh.
+    const double base_cov_scale = st.using_encoder_feedback ? 1.0 : 4.0;
+    const double cov_scale = base_cov_scale * std::max(1.0, st.slip_cov_scale);
+    const double yaw_cov_scale = st.using_imu_yaw ? 1.0 : base_cov_scale;
     odom->pose.covariance[0] = cfg.pose_cov_xy * cov_scale;
     odom->pose.covariance[7] = cfg.pose_cov_xy * cov_scale;
     odom->pose.covariance[14] = 1e-6;

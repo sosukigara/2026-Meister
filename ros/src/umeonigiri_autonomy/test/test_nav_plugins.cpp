@@ -338,4 +338,76 @@ TEST_F(NavPluginsFixture, ExactPathTrackerIgnoresNonFiniteSpeedLimit) {
   }
 }
 
+TEST_F(NavPluginsFixture, ExactPathTrackerDynamicParamsAndFootprintCornerCollision) {
+  pluginlib::ClassLoader<nav2_core::Controller> loader("nav2_core", "nav2_core::Controller");
+  {
+    auto node = std::make_shared<rclcpp_lifecycle::LifecycleNode>("test_controller_dyn_footprint");
+    auto tf_buf = std::make_shared<tf2_ros::Buffer>(node->get_clock());
+    auto controller = loader.createSharedInstance("umeonigiri_autonomy::ExactPathTracker");
+
+    controller->configure(node, "FollowPath", tf_buf, *local_costmap_);
+    controller->activate();
+
+    auto* cm = (*local_costmap_)->getCostmap();
+    ASSERT_NE(cm, nullptr);
+    cm->resetMap(0, 0, cm->getSizeInCellsX(), cm->getSizeInCellsY());
+
+    // Dynamically lower max_linear_vel and verify immediate clamp on output twist.
+    const auto res = node->set_parameters({
+        rclcpp::Parameter("FollowPath.max_linear_vel", 0.12),
+        rclcpp::Parameter("FollowPath.min_turning_radius_m", 0.70),
+        rclcpp::Parameter("FollowPath.allow_in_place_rotation_with_min_radius", true),
+    });
+    ASSERT_EQ(res.size(), 3u);
+    for (const auto& r : res) {
+      EXPECT_TRUE(r.successful);
+    }
+
+    nav_msgs::msg::Path path;
+    path.header.frame_id = "odom";
+    for (int i = 0; i <= 40; ++i) {
+      geometry_msgs::msg::PoseStamped ps;
+      ps.header.frame_id = "odom";
+      ps.pose.position.x = 1.0 + 0.05 * i;
+      ps.pose.position.y = 2.5;
+      ps.pose.orientation.w = 1.0;
+      path.poses.push_back(ps);
+    }
+    controller->setPlan(path);
+
+    geometry_msgs::msg::PoseStamped pose;
+    pose.header.frame_id = "odom";
+    pose.pose.position.x = 1.0;
+    pose.pose.position.y = 2.5;
+    pose.pose.orientation.w = 1.0;
+    geometry_msgs::msg::Twist vel;
+    for (int i = 0; i < 10; ++i) {
+      const auto cmd = controller->computeVelocityCommands(pose, vel, nullptr);
+      EXPECT_LE(cmd.twist.linear.x, 0.12 + 1e-6);
+    }
+
+    // Place a LETHAL obstacle offset laterally where robot center is clear (0)
+    // but a rectangular footprint corner (+0.394, +0.224) will strike it during forward rollout.
+    std::vector<geometry_msgs::msg::Point> rect_fp(4);
+    rect_fp[0].x = 0.394;  rect_fp[0].y = 0.224;
+    rect_fp[1].x = 0.394;  rect_fp[1].y = -0.224;
+    rect_fp[2].x = -0.394; rect_fp[2].y = -0.224;
+    rect_fp[3].x = -0.394; rect_fp[3].y = 0.224;
+    (*local_costmap_)->setRobotFootprint(rect_fp);
+
+    unsigned int obs_mx = 0, obs_my = 0;
+    ASSERT_TRUE(cm->worldToMap(1.42, 2.72, obs_mx, obs_my));
+    cm->setCost(obs_mx, obs_my, nav2_costmap_2d::LETHAL_OBSTACLE);
+
+    EXPECT_THROW(
+        controller->computeVelocityCommands(pose, vel, nullptr),
+        nav2_core::NoValidControl);
+
+    cm->resetMap(0, 0, cm->getSizeInCellsX(), cm->getSizeInCellsY());
+    controller->deactivate();
+    controller->cleanup();
+    controller.reset();
+  }
+}
+
 }  // namespace

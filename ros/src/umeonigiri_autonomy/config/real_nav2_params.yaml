@@ -1,11 +1,12 @@
 amcl:
   ros__parameters:
     use_sim_time: false
-    alpha1: 0.04
-    alpha2: 0.04
-    alpha3: 0.04
-    alpha4: 0.04
-    alpha5: 0.03
+    # Calibrated for open-loop / IMU-fused 6W 4WS odom so particles do not deplete under slip
+    alpha1: 0.12
+    alpha2: 0.08
+    alpha3: 0.12
+    alpha4: 0.08
+    alpha5: 0.05
     base_frame_id: "base_footprint"
     beam_skip_distance: 0.5
     beam_skip_error_threshold: 0.9
@@ -25,13 +26,14 @@ amcl:
     odom_frame_id: "odom"
     pf_err: 0.01
     pf_z: 0.99
-    recovery_alpha_fast: 0.0
-    recovery_alpha_slow: 0.0
+    # Enable automatic kidnap/slip particle recovery
+    recovery_alpha_fast: 0.1
+    recovery_alpha_slow: 0.001
     resample_interval: 1
     # 6W 4WS is non-holonomic
     robot_model_type: "nav2_amcl::DifferentialMotionModel"
     save_pose_rate: 0.5
-    sigma_hit: 0.02
+    sigma_hit: 0.04
     tf_broadcast: true
     transform_tolerance: 0.15
     # High-cadence updates for sharp localization with SE(2)-deskewed scans
@@ -103,7 +105,9 @@ controller_server:
       damping_ratio: 1.00
       actuator_lag_s: 0.08
       curvature_lookahead_m: 0.02
-      min_turning_radius_m: 0.0
+      # Matches 6W 4WS physical R_min = W/2 + (L/2)/tan(30deg) ~= 0.697 m while keeping zero-radius pivot at vx == 0.
+      min_turning_radius_m: 0.70
+      allow_in_place_rotation_with_min_radius: true
       start_rotate_enter_rad: 0.35
       start_rotate_exit_rad: 0.04
       start_rotate_vel: 0.85
@@ -122,10 +126,11 @@ planner_server:
       plugin: "umeonigiri_autonomy::ShortestSmoothPlanner"
       allow_unknown: true
       cost_weight: 0.15
-      safety_cost: 210
+      # Strictly below ExactPathTracker slowdown threshold (200) to avoid self-induced braking near walls.
+      safety_cost: 175
       goal_tolerance_m: 0.10
       sample_spacing_m: 0.015
-      min_turning_radius_m: 0.35
+      min_turning_radius_m: 0.70
       smooth_iterations: 160
       smooth_weight: 0.45
       data_weight: 0.015

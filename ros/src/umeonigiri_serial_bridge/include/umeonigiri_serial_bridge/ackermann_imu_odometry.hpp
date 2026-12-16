@@ -31,6 +31,9 @@ struct OdometryConfig {
   double pose_cov_yaw = 0.0015;          // [rad^2]
   double twist_cov_vx = 0.0040;          // [(m/s)^2]
   double twist_cov_wz = 0.0010;          // [(rad/s)^2]
+  double slip_wz_mismatch_rad_s = 0.35;  // [rad/s] encoder-vs-IMU yaw-rate discrepancy threshold
+  double slip_wheel_spread_mps = 0.15;   // [m/s] same-side wheel velocity spread threshold
+  double slip_max_cov_scale = 6.0;       // Max translational covariance inflation during wheel slip
 };
 
 struct OdometryState {
@@ -43,6 +46,8 @@ struct OdometryState {
   double qw = 1.0;    // cos(yaw / 2)
   bool using_encoder_feedback = false;
   bool using_imu_yaw = false;
+  bool slip_detected = false;
+  double slip_cov_scale = 1.0;
   uint32_t imu_rejected_jumps = 0;
 };
 
@@ -113,6 +118,29 @@ class AckermannImuOdometry {
     enc_vx_ = enc_vx;
     has_enc_ = true;
     last_enc_time_s_ = now_s;
+
+    // 6-wheel layout [FL, FR, ML, MR, RL, RR]: compute left/right kinematic wz and same-side
+    // speed spread to detect wheel spin or lateral slip against IMU gyro.
+    if (n == 6) {
+      const double scale = std::fabs(cfg_.encoder_units_to_mps);
+      const double fl = static_cast<double>(fb.encoders[0]);
+      const double fr = static_cast<double>(fb.encoders[1]);
+      const double ml = static_cast<double>(fb.encoders[2]);
+      const double mr = static_cast<double>(fb.encoders[3]);
+      const double rl = static_cast<double>(fb.encoders[4]);
+      const double rr = static_cast<double>(fb.encoders[5]);
+      const double v_left = ((fl + ml + rl) / 3.0) * cfg_.encoder_units_to_mps;
+      const double v_right = ((fr + mr + rr) / 3.0) * cfg_.encoder_units_to_mps;
+      const double spread_l = (std::max({fl, ml, rl}) - std::min({fl, ml, rl})) * scale;
+      const double spread_r = (std::max({fr, mr, rr}) - std::min({fr, mr, rr})) * scale;
+      enc_same_side_spread_ = std::max(spread_l, spread_r);
+      enc_wz_ = (std::isfinite(cfg_.track_width_m) && cfg_.track_width_m > 1e-3)
+                    ? ((v_right - v_left) / cfg_.track_width_m)
+                    : 0.0;
+      has_enc_diff_ = true;
+    } else {
+      has_enc_diff_ = false;
+    }
   }
 
   void UpdateImuReport(const ImuReport& imu, double now_s) noexcept {
@@ -288,6 +316,36 @@ class AckermannImuOdometry {
     const double mid_yaw = state_.yaw + half;
     const double chord = vx_int * dt * sinc_half;
 
+    // Detect wheel slip from same-side wheel speed divergence or encoder-vs-IMU yaw-rate mismatch
+    // and inflate translational covariance so downstream AMCL/SLAM trusts LiDAR scans during slip.
+    if (enc_fresh && has_enc_diff_) {
+      const double spread_ratio =
+          (std::isfinite(cfg_.slip_wheel_spread_mps) && cfg_.slip_wheel_spread_mps > 1e-6)
+              ? (enc_same_side_spread_ / cfg_.slip_wheel_spread_mps)
+              : 0.0;
+      const double wz_ratio =
+          (imu_fresh && std::isfinite(cfg_.slip_wz_mismatch_rad_s) &&
+           cfg_.slip_wz_mismatch_rad_s > 1e-6)
+              ? (std::fabs(enc_wz_ - imu_wz_corr) / cfg_.slip_wz_mismatch_rad_s)
+              : 0.0;
+      const double slip_metric = std::max(spread_ratio, wz_ratio);
+      const double max_scale =
+          (std::isfinite(cfg_.slip_max_cov_scale) && cfg_.slip_max_cov_scale >= 1.0)
+              ? cfg_.slip_max_cov_scale
+              : 6.0;
+      if (slip_metric > 1.0) {
+        state_.slip_detected = true;
+        const double target_scale = std::clamp(slip_metric * slip_metric, 1.0, max_scale);
+        state_.slip_cov_scale = std::max(state_.slip_cov_scale, target_scale);
+      } else {
+        state_.slip_detected = false;
+        state_.slip_cov_scale = 1.0 + (state_.slip_cov_scale - 1.0) * std::exp(-3.0 * dt);
+      }
+    } else {
+      state_.slip_detected = false;
+      state_.slip_cov_scale = 1.0;
+    }
+
     state_.x += chord * std::cos(mid_yaw);
     state_.y += chord * std::sin(mid_yaw);
     state_.yaw = next_yaw;
@@ -359,6 +417,9 @@ class AckermannImuOdometry {
   bool has_direct_gyro_ = false;
   bool has_enc_ = false;
   double enc_vx_ = 0.0;
+  bool has_enc_diff_ = false;
+  double enc_wz_ = 0.0;
+  double enc_same_side_spread_ = 0.0;
   double last_enc_time_s_ = -1.0;
   double cmd_vx_ = 0.0;
   double cmd_wz_ = 0.0;
