@@ -124,6 +124,8 @@ void DriveStateMachine::reset() {
   has_phase_lpf_ = false;
   fallback_low_active_ = false;
   fallback_low_since_ms_ = 0;
+  desync_active_ = false;
+  desync_since_ms_ = 0;
   outer_integrator_ = 0.0f;
   stall_active_ = false;
   stall_since_ms_ = 0;
@@ -160,6 +162,7 @@ void DriveStateMachine::enterState(DriveState next, uint32_t now_ms, StateOutput
     obs_stable_ = false;
     has_phase_lpf_ = false;
     fallback_low_active_ = false;
+    desync_active_ = false;
     outer_integrator_ = 0.0f;
     stall_active_ = false;
     clean_run_active_ = false;
@@ -168,12 +171,14 @@ void DriveStateMachine::enterState(DriveState next, uint32_t now_ms, StateOutput
     obs_stable_ = false;
     has_phase_lpf_ = false;
     fallback_low_active_ = false;
+    desync_active_ = false;
     stall_active_ = false;
     openloop_total_enter_ms_ = now_ms;
     slow_lock_warned_ = false;
   }
   if (next == DriveState::CLOSEDLOOP_OBSERVER) {
     fallback_low_active_ = false;
+    desync_active_ = false;
     stall_active_ = false;
   }
 }
@@ -324,11 +329,13 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
     } else {
       clean_run_active_ = false;
     }
-    // Plan B synchronous I/f: hold exact commanded frequency so all 6 wheels stay speed-locked;
-    // rely on dynamic I/f current boost rather than outer PI speed-up (which risks synchronous pull-out).
+    // Plan B synchronous I/f: hold commanded frequency (with slip-prevention slowback under heavy lag)
+    // and rely on dynamic I/f current boost rather than outer PI speed-up.
     outer_integrator_ = 0.0f;
     const float trim = 0.0f;
-    const float desired = clampValue(cmd, -max_motor_rad_s, max_motor_rad_s);
+    const float slip_scale = computeIfSlipSlowbackScale(
+        cmd, in.wheel_meas_rad_s, in.outer_loop_enabled, in.as5600_ok);
+    const float desired = clampValue(cmd * slip_scale, -max_motor_rad_s, max_motor_rad_s);
     ramp_vel_rad_s_ = slewAsymmetric(ramp_vel_rad_s_, desired, sl_cfg::kStartupAccelRadS2,
                                      sl_cfg::kDecelSlewRadS2, dt_s);
     out.state = state_;
@@ -404,7 +411,10 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
       }
       outer_integrator_ = 0.0f;
       trim = 0.0f;
-      const float low_goal = clampValue(cmd, -sl_cfg::kHandoffMotorRadS, sl_cfg::kHandoffMotorRadS);
+      const float slip_scale = computeIfSlipSlowbackScale(
+          cmd, in.wheel_meas_rad_s, in.outer_loop_enabled, in.as5600_ok);
+      const float low_goal =
+          clampValue(cmd * slip_scale, -sl_cfg::kHandoffMotorRadS, sl_cfg::kHandoffMotorRadS);
       ramp_vel_rad_s_ = slewAsymmetric(ramp_vel_rad_s_, low_goal, sl_cfg::kStartupAccelRadS2,
                                        sl_cfg::kDecelSlewRadS2, dt_s);
       obs_stable_ = false;
@@ -424,9 +434,19 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
       const bool wheel_vel_ok = !in.outer_loop_enabled || !in.as5600_ok ||
                                 (std::fabs(in.wheel_meas_rad_s) >= sl_cfg::kHandoffWheelMinRadS &&
                                  sameSign(in.wheel_meas_rad_s, cmd));
+      const float vel_tol = std::fabs(cmd) * sl_cfg::kHandoffVelMatchRatio > sl_cfg::kHandoffVelMatchMinRadS
+                                ? (std::fabs(cmd) * sl_cfg::kHandoffVelMatchRatio)
+                                : sl_cfg::kHandoffVelMatchMinRadS;
+      const bool vel_match_ok =
+          !in.outer_loop_enabled || !in.as5600_ok ||
+          (std::isfinite(in.wheel_meas_rad_s) &&
+           std::fabs(in.observer_rad_s - in.wheel_meas_rad_s * sl_cfg::kGearRatio) <= vel_tol);
+      const bool flux_ok = std::isfinite(in.flux_norm_ratio) &&
+                           in.flux_norm_ratio >= sl_cfg::kHandoffFluxMinRatio &&
+                           in.flux_norm_ratio <= sl_cfg::kHandoffFluxMaxRatio;
       const bool phase_ok = checkPhaseSynced(in);
 
-      if (obs_vel_ok && wheel_vel_ok && phase_ok) {
+      if (obs_vel_ok && wheel_vel_ok && vel_match_ok && flux_ok && phase_ok) {
         if (!obs_stable_) {
           obs_stable_ = true;
           obs_stable_since_ms_ = in.now_ms;
@@ -530,6 +550,41 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
     fallback_low_active_ = false;
   }
 
+  // Pre-emptive desync guard: bail out to I/f before observer loss drives |id| into OC_HARD (3.15 A).
+  if (grace_expired) {
+    const bool id_bad = !std::isfinite(in.id_meas_a) || std::fabs(in.id_meas_a) > sl_cfg::kDesyncIdMaxA;
+    const bool vel_diverge =
+        in.outer_loop_enabled && in.as5600_ok && std::isfinite(in.wheel_meas_rad_s) &&
+        std::fabs(in.observer_rad_s - in.wheel_meas_rad_s * sl_cfg::kGearRatio) >
+            sl_cfg::kDesyncVelErrRadS;
+    if (id_bad || vel_diverge) {
+      if (!desync_active_) {
+        desync_active_ = true;
+        desync_since_ms_ = in.now_ms;
+      } else if (static_cast<uint32_t>(in.now_ms - desync_since_ms_) >= sl_cfg::kDesyncDetectMs) {
+        const float safe_vel = (in.outer_loop_enabled && in.as5600_ok &&
+                                std::isfinite(in.wheel_meas_rad_s))
+                                   ? (in.wheel_meas_rad_s * sl_cfg::kGearRatio)
+                                   : in.observer_rad_s;
+        ramp_vel_rad_s_ = clampValue(safe_vel, -max_motor_rad_s, max_motor_rad_s);
+        enterState(DriveState::OPENLOOP_RAMP, in.now_ms, out);
+        out.state = state_;
+        out.motor_enabled = true;
+        out.closed_loop = false;
+        out.motor_target_rad_s = ramp_vel_rad_s_;
+        out.openloop_current_a = computeDynamicOpenLoopCurrent(in);
+        out.soft_fallback_triggered = true;
+        out.desync_fallback_triggered = true;
+        out.resync_count = resync_count_;
+        return out;
+      }
+    } else {
+      desync_active_ = false;
+    }
+  } else {
+    desync_active_ = false;
+  }
+
   if (checkStall(in)) {
     if (++resync_count_ > sl_cfg::kMaxResyncAttempts) {
       fault_ = FaultReason::STALL_MAX_RESYNC;
@@ -551,7 +606,7 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
     return out;
   }
 
-  if (resync_count_ > 0 && !stall_active_ && !fallback_low_active_) {
+  if (resync_count_ > 0 && !stall_active_ && !fallback_low_active_ && !desync_active_) {
     if (!clean_run_active_) {
       clean_run_active_ = true;
       clean_run_since_ms_ = in.now_ms;
@@ -564,13 +619,14 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
     clean_run_active_ = false;
   }
 
-  const float trim = computeOuterTrim(in, dt_s);
-  const float desired = clampValue(cmd + trim, -max_motor_rad_s, max_motor_rad_s);
+  // Closed-loop velocity tracking is handled by the unified DualFeedbackSpeedController in SlDrive
+  // (P on observer velocity, I on AS5600 wheel velocity), so pass the clean commanded target here.
+  outer_integrator_ = 0.0f;
   out.state = state_;
   out.motor_enabled = true;
   out.closed_loop = true;
-  out.motor_target_rad_s = desired;
-  out.outer_trim_rad_s = trim;
+  out.motor_target_rad_s = cmd;
+  out.outer_trim_rad_s = 0.0f;
   out.resync_count = resync_count_;
   return out;
 }

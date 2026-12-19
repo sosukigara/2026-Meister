@@ -21,7 +21,9 @@ SlDrive::SlDrive(SlBoard& board, const sl_cfg::ChannelPins& pins, int channel_id
 #endif
       ,
       if_damper_(sl_cfg::kIfDampingGainRadSPerW, sl_cfg::kIfDampingLpfHz,
-                 sl_cfg::kIfDampingMaxDeltaRadS) {
+                 sl_cfg::kIfDampingMaxDeltaRadS),
+      dual_vel_ctrl_(sl_cfg::kDualVelKp, sl_cfg::kDualVelKi, sl_cfg::kDualVelKb,
+                     sl_cfg::kDualVelIqSlewAPerS) {
   motor_.axis_inductance = {sl_cfg::kDefaultLdH, sl_cfg::kDefaultLqH};
 }
 
@@ -39,16 +41,19 @@ void SlDrive::resetObserver() {
 
 void SlDrive::clearRuntimeOutputs() {
   if_damper_.reset();
+  dual_vel_ctrl_.reset(0.0f);
   last_damper_us_ = 0;
   has_damper_ts_ = false;
+  last_dual_vel_us_ = 0;
+  has_dual_vel_ts_ = false;
   motor_.target = 0.0f;
   motor_.current_sp = 0.0f;
   motor_.current = {0.0f, 0.0f};
   motor_.voltage = {0.0f, 0.0f};
   motor_.feed_forward_voltage = {0.0f, 0.0f};
   motor_.feed_forward_current = {0.0f, 0.0f};
-  handoff_iq_ff_ = 0.0f;
-  handoff_phase_err_rad_ = 0.0f;
+  last_iq_cmd_ = 0.0f;
+  last_id_cmd_ = 0.0f;
   motor_.Ualpha = 0.0f;
   motor_.Ubeta = 0.0f;
   last_peak_a_ = 0.0f;
@@ -60,6 +65,39 @@ void SlDrive::clearRuntimeOutputs() {
   vin_high_ = false;
   ipd_ran_for_start_ = false;
   cs_.setCachingEnabled(false);
+}
+
+void SlDrive::setPeerSpeedScale(float scale) {
+  peer_speed_scale_ = std::isfinite(scale) ? sl_ctrl::clampValue(scale, 0.35f, 1.0f) : 1.0f;
+}
+
+bool SlDrive::needsPeerSlowdown() const {
+  if (!enabled()) return false;
+  return last_out_.state == sl_ctrl::DriveState::OPENLOOP_RAMP || last_out_.resync_triggered ||
+         last_out_.soft_fallback_triggered;
+}
+
+float SlDrive::currentDeadTimeVolts() const {
+#if USE_SENSORLESS_OBSERVER
+  return observer_.deadTimeVolts();
+#else
+  return v_deadtime_v_;
+#endif
+}
+
+void SlDrive::warnAs5600MagnetIfNeeded() {
+  if (magnet_warned_) return;
+  const As5600Status st = board_.readMagnetStatus();
+  if (st.i2c_ok && (!st.detected || st.too_weak || st.too_strong)) {
+    magnet_warned_ = true;
+    Serial.print(F("#WARN AS5600 magnet status abnormal (MD="));
+    Serial.print(st.detected ? 1 : 0);
+    Serial.print(F(" ML="));
+    Serial.print(st.too_weak ? 1 : 0);
+    Serial.print(F(" MH="));
+    Serial.print(st.too_strong ? 1 : 0);
+    Serial.println(F(") - check 1-2 mm magnet gap"));
+  }
 }
 
 void SlDrive::recomputeObserverFluxLinkage() {
@@ -92,38 +130,69 @@ void SlDrive::applyGains() {
   motor_.LPF_velocity.Tf = sl_cfg::kLpfVelTf;
 }
 
-void SlDrive::applyClosedLoopLimits() {
+void SlDrive::applyClosedLoopLimits(float iq_target_a) {
   const float ld = (std::isfinite(motor_.axis_inductance.d) && motor_.axis_inductance.d > 0.0f)
                        ? motor_.axis_inductance.d
                        : sl_cfg::kDefaultLdH;
   const float lq = (std::isfinite(motor_.axis_inductance.q) && motor_.axis_inductance.q > 0.0f)
                        ? motor_.axis_inductance.q
                        : sl_cfg::kDefaultLqH;
-  const sl_ctrl::DqFeedForward ff = sl_ctrl::computeDecouplingFeedForward(
-      last_obs_vel_, motor_.pole_pairs, motor_.KV_rating, ld, lq, motor_.current.d,
-      motor_.current.q, user_voltage_limit_);
-  motor_.feed_forward_voltage = {ff.vd_v, ff.vq_v};
-  const float pid_q_lim = user_voltage_limit_ - fabsf(ff.vq_v);
-  const float pid_d_lim = user_voltage_limit_ - fabsf(ff.vd_v);
+  const float psi_m =
+      sl_ctrl::ActiveFluxOrtegaCore::fluxLinkageFromKv(motor_.KV_rating, motor_.pole_pairs);
+
+  // SimpleFOC 2.4.0 foc_current already applies internal d-q cross-coupling using axis_inductance;
+  // feed forward only BEMF + inverter-output dead-time compensation to avoid double decoupling.
+  float vq_ff = sl_ctrl::computeBemfFeedForwardVolts(last_obs_vel_, motor_.KV_rating,
+                                                     user_voltage_limit_);
+  float vd_ff = 0.0f;
+  if (sl_cfg::kEnableOutputDeadTimeComp) {
+    const sl_ctrl::DqFeedForward dt_comp = sl_ctrl::computeDeadTimeDqComp(
+        motor_.current.d, motor_.current.q, motor_.electrical_angle, currentDeadTimeVolts(),
+        sl_cfg::kDeadTimeCurrentThreshA);
+    vd_ff += dt_comp.vd_v;
+    vq_ff += dt_comp.vq_v;
+  }
+  const float ff_cap = user_voltage_limit_ * sl_cfg::kFeedForwardVoltageMaxRatio;
+  vd_ff = sl_ctrl::clampValue(vd_ff, -ff_cap, ff_cap);
+  vq_ff = sl_ctrl::clampValue(vq_ff, -ff_cap, ff_cap);
+
+  motor_.feed_forward_voltage = {vd_ff, vq_ff};
+  const float pid_q_lim = user_voltage_limit_ - fabsf(vq_ff);
+  const float pid_d_lim = user_voltage_limit_ - fabsf(vd_ff);
   motor_.PID_current_q.limit = pid_q_lim > 0.25f ? pid_q_lim : 0.25f;
   motor_.PID_current_d.limit = pid_d_lim > 0.25f ? pid_d_lim : 0.25f;
 
-  const float cur_ff_cap = active_current_limit_ * sl_cfg::kHandoffCurrentFfMaxRatio;
-  handoff_iq_ff_ = sl_ctrl::clampValue(handoff_iq_ff_, -cur_ff_cap, cur_ff_cap);
-  motor_.feed_forward_current = {0.0f, handoff_iq_ff_};
-  const float pid_vel_lim = active_current_limit_ - fabsf(handoff_iq_ff_);
-  const float vel_floor = active_current_limit_ < 0.25f ? active_current_limit_ : 0.25f;
+  // MTPA optimal negative d-axis current for salient LA8308 (Ld < Lq) within active_current_limit_.
+  last_id_cmd_ = sl_cfg::kEnableMtpaDefault
+                     ? sl_ctrl::computeMtpaId(iq_target_a, psi_m, ld, lq, sl_cfg::kMtpaMaxNegIdA,
+                                              active_current_limit_)
+                     : 0.0f;
+  motor_.feed_forward_current = {last_id_cmd_, 0.0f};
   motor_.current_limit = active_current_limit_;
-  motor_.PID_velocity.limit = pid_vel_lim > vel_floor ? pid_vel_lim : vel_floor;
+  motor_.PID_velocity.limit = active_current_limit_;
 }
 
 void SlDrive::applyOpenLoopLimits(float motor_rad_s) {
   (void)motor_rad_s;
-  // In SimpleFOC velocity_openloop (+q forced I/f), rotor flux sits near +90 deg so BEMF lies mainly
-  // on the forced -d/+d axis rather than +q; avoid injecting rotor-frame BEMF FF into forced q-axis.
-  motor_.feed_forward_voltage = {0.0f, 0.0f};
-  motor_.PID_current_q.limit = user_voltage_limit_;
-  motor_.PID_current_d.limit = user_voltage_limit_;
+  // In SimpleFOC velocity_openloop (+q forced I/f), rotor flux sits near +90 deg so avoid injecting
+  // rotor-frame BEMF FF into forced q-axis; apply inverter-output dead-time compensation only.
+  float vd_ff = 0.0f;
+  float vq_ff = 0.0f;
+  if (sl_cfg::kEnableOutputDeadTimeComp) {
+    const sl_ctrl::DqFeedForward dt_comp = sl_ctrl::computeDeadTimeDqComp(
+        motor_.current.d, motor_.current.q, motor_.electrical_angle, currentDeadTimeVolts(),
+        sl_cfg::kDeadTimeCurrentThreshA);
+    const float ff_cap = user_voltage_limit_ * 0.5f;
+    vd_ff = sl_ctrl::clampValue(dt_comp.vd_v, -ff_cap, ff_cap);
+    vq_ff = sl_ctrl::clampValue(dt_comp.vq_v, -ff_cap, ff_cap);
+  }
+  motor_.feed_forward_voltage = {vd_ff, vq_ff};
+  motor_.feed_forward_current = {0.0f, 0.0f};
+  last_id_cmd_ = 0.0f;
+  const float pid_q_lim = user_voltage_limit_ - fabsf(vq_ff);
+  const float pid_d_lim = user_voltage_limit_ - fabsf(vd_ff);
+  motor_.PID_current_q.limit = pid_q_lim > 0.25f ? pid_q_lim : 0.25f;
+  motor_.PID_current_d.limit = pid_d_lim > 0.25f ? pid_d_lim : 0.25f;
   motor_.current_limit = active_current_limit_;
   motor_.PID_velocity.limit = active_current_limit_;
 }
@@ -158,7 +227,7 @@ bool SlDrive::autoTuneCurrentController(float bw_hz_override) {
   motor_.PID_current_q.output_ramp = sl_cfg::kPidCurrentRampVps;
   motor_.PID_current_d.output_ramp = sl_cfg::kPidCurrentRampVps;
   if (last_out_.closed_loop) {
-    applyClosedLoopLimits();
+    applyClosedLoopLimits(last_iq_cmd_);
   } else {
     applyOpenLoopLimits(last_out_.motor_target_rad_s);
   }
@@ -245,6 +314,7 @@ void SlDrive::beginDriver(bool park_inactive_pins) {
     motor_.current_limit = openloop_current_;
     active_current_limit_ = openloop_current_;
     board_.setInvertWheelEncoder(cal.invert_wheel);
+    v_deadtime_v_ = cal.v_deadtime_v;
 #if USE_SENSORLESS_OBSERVER
     observer_.setDeadTimeVolts(cal.v_deadtime_v);
     observer_.setOrtegaGain(cal.ortega_gain_rad_s);
@@ -606,6 +676,7 @@ bool SlDrive::runStep4WheelRps(float wheel_rps, bool peer_active) {
     Serial.println(F("#ERR STEP4 AS5600 not responding on I2C"));
     return false;
   }
+  warnAs5600MagnetIfNeeded();
   outer_loop_enabled_ = true;
   cmd_motor_rad_s_ = target_rad_s;
   Serial.print(F("#STEP4 cmd_wheel="));
@@ -647,6 +718,9 @@ bool SlDrive::runBridgeMotorRps(float motor_rps, bool peer_active) {
   }
   if (!ensureCurrentSenseAligned(peer_active)) return false;
   outer_loop_enabled_ = board_.as5600Ok();
+  if (outer_loop_enabled_) {
+    warnAs5600MagnetIfNeeded();
+  }
   cmd_motor_rad_s_ = target_rad_s;
   return true;
 }
@@ -699,20 +773,38 @@ void SlDrive::poll(bool peer_active) {
       board_.updateWheelEncoder(now_ms);
       board_.updateVin();
     }
+    const float vin_v = board_.vinVolts();
 #if USE_SENSORLESS_OBSERVER
     observer_.setEncoderGuidance(board_.wheelVelocityRadS(), board_.as5600Ok());
+    observer_.setVinScale(vin_v / sl_cfg::kSupplyVolts);
 #endif
     if (motor_.enabled && !checkVinRun(now_ms)) return;
 
-    const float vin_v = board_.vinVolts();
-
     sl_ctrl::StateInput in;
     in.now_ms = now_ms;
-    in.cmd_motor_rad_s = cmd_motor_rad_s_;
+    float eff_cmd = cmd_motor_rad_s_;
+    // Apply cooperative peer slowdown only when THIS wheel is already in closed-loop so two wheels
+    // starting up together in OPENLOOP_RAMP never deadlock each other below handoff speed.
+    if (last_out_.closed_loop && peer_speed_scale_ < 0.999f) {
+      const float scaled = cmd_motor_rad_s_ * peer_speed_scale_;
+      const float min_keep = sl_cfg::kClosedLoopMinRadS + 2.0f;
+      if (fabsf(cmd_motor_rad_s_) > min_keep && fabsf(scaled) < min_keep) {
+        eff_cmd = (cmd_motor_rad_s_ >= 0.0f) ? min_keep : -min_keep;
+      } else {
+        eff_cmd = scaled;
+      }
+    }
+    in.cmd_motor_rad_s = eff_cmd;
     in.observer_rad_s = last_obs_vel_;
     in.wheel_meas_rad_s = board_.wheelVelocityRadS();
     in.phase_err_rad = last_phase_err_rad_;
     in.phase_valid = phase_valid_;
+#if USE_SENSORLESS_OBSERVER
+    in.flux_norm_ratio = observer_.core().fluxRatio();
+#else
+    in.flux_norm_ratio = 1.0f;
+#endif
+    in.id_meas_a = motor_.current.d;
     in.openloop_current_max_a = openloop_current_;
     in.active_power_w = if_damper_.activePowerW();
     in.flux_linkage_wb =
@@ -738,7 +830,9 @@ void SlDrive::poll(bool peer_active) {
         }
       }
     }
-    if (out.soft_fallback_triggered) {
+    if (out.desync_fallback_triggered) {
+      Serial.println(F("#DESYNC_FALLBACK -> I/f"));
+    } else if (out.soft_fallback_triggered) {
       Serial.println(F("#SOFT_FALLBACK -> I/f"));
     }
     if (out.observer_lock_slow) {
@@ -784,8 +878,10 @@ void SlDrive::poll(bool peer_active) {
         active_current_limit_ *= sl_ctrl::computeOvpRegenScale(vin_v);
       }
 
+      // Closed-loop uses direct torque (foc_current) driven by DualFeedbackSpeedController
+      // instead of a 3-loop cascade (AS5600 PI -> PID_velocity -> PID_current).
       const MotionControlType want_ctrl =
-          out.closed_loop ? MotionControlType::velocity : MotionControlType::velocity_openloop;
+          out.closed_loop ? MotionControlType::torque : MotionControlType::velocity_openloop;
       if (motor_.controller != want_ctrl || !motor_.enabled) {
         const bool was_enabled = (motor_.enabled != 0);
         motor_.controller = want_ctrl;
@@ -794,18 +890,24 @@ void SlDrive::poll(bool peer_active) {
         motor_.voltage_limit = user_voltage_limit_;
         motor_.PID_velocity.reset();
         if (out.closed_loop) {
-          // Reset 90-deg-rotated open-loop current integrators, preload q-axis torque current FF
-          // and BEMF voltage FF for a bumpless handoff without torque drop or chatter.
+          // Reset 90-deg-rotated open-loop current integrators and preload DualFeedbackSpeedController
+          // with the projected q-axis torque current for a bumpless handoff.
           motor_.PID_current_q.reset();
           motor_.PID_current_d.reset();
-          handoff_phase_err_rad_ = last_phase_err_rad_;
-          handoff_iq_ff_ = sl_ctrl::computeHandoffCurrentFf(
-              prev_active_cur, handoff_phase_err_rad_, cmd_motor_rad_s_, active_current_limit_);
-          applyClosedLoopLimits();
+          const float handoff_iq = sl_ctrl::computeHandoffCurrentFf(
+              prev_active_cur, last_phase_err_rad_, cmd_motor_rad_s_, active_current_limit_);
+          dual_vel_ctrl_.reset(handoff_iq);
+          last_iq_cmd_ = handoff_iq;
+          last_dual_vel_us_ = micros();
+          has_dual_vel_ts_ = true;
+          applyClosedLoopLimits(last_iq_cmd_);
           motor_.shaft_velocity = last_obs_vel_;
         } else {
-          handoff_iq_ff_ = 0.0f;
-          handoff_phase_err_rad_ = 0.0f;
+          dual_vel_ctrl_.reset(0.0f);
+          last_iq_cmd_ = 0.0f;
+          last_id_cmd_ = 0.0f;
+          last_dual_vel_us_ = 0;
+          has_dual_vel_ts_ = false;
           if_damper_.reset();
           last_damper_us_ = 0;
           has_damper_ts_ = false;
@@ -832,24 +934,9 @@ void SlDrive::poll(bool peer_active) {
         }
         motor_.motion_cnt = sl_cfg::kMotionDownsample;
       } else {
-        // Apply live 12 V 6 A constant-power cap, VIN foldback, decoupling FF, and adaptive I/f every 100 Hz tick.
+        // Apply live 12 V 6 A constant-power cap, VIN foldback, MTPA, and dead-time FF every 100 Hz tick.
         if (out.closed_loop) {
-          if (!std::isfinite(handoff_iq_ff_)) {
-            handoff_iq_ff_ = 0.0f;
-          }
-          if (handoff_iq_ff_ != 0.0f) {
-            const float cos_scale = sl_ctrl::computeCosineSwitchingScale(handoff_phase_err_rad_);
-            const float decay_step =
-                active_current_limit_ * sl_cfg::kHandoffCurrentFfMaxRatio * cos_scale *
-                (static_cast<float>(sl_cfg::kOuterLoopPeriodMs) /
-                 static_cast<float>(sl_cfg::kHandoffCurrentFfDecayMs));
-            if (fabsf(handoff_iq_ff_) <= decay_step) {
-              handoff_iq_ff_ = 0.0f;
-            } else {
-              handoff_iq_ff_ += (handoff_iq_ff_ > 0.0f) ? -decay_step : decay_step;
-            }
-          }
-          applyClosedLoopLimits();
+          applyClosedLoopLimits(last_iq_cmd_);
         } else {
           applyOpenLoopLimits(out.motor_target_rad_s);
         }
@@ -869,31 +956,53 @@ void SlDrive::poll(bool peer_active) {
   cs_.invalidateCache();
   motor_.loopFOC();
 
-  float move_target = last_out_.motor_target_rad_s;
-  if (!last_out_.closed_loop && fabsf(move_target) > 0.5f) {
+  if (last_out_.closed_loop) {
     const uint32_t now_us = micros();
     float dt_s = 0.001f;
-    if (has_damper_ts_) {
-      const uint32_t dt_us = static_cast<uint32_t>(now_us - last_damper_us_);
+    if (has_dual_vel_ts_) {
+      const uint32_t dt_us = static_cast<uint32_t>(now_us - last_dual_vel_us_);
       if (dt_us > 0u && dt_us <= 0x80000000u) {
         dt_s = sl_ctrl::clampValue(static_cast<float>(dt_us) * 1e-6f, 1e-5f, 0.05f);
       }
     }
-    last_damper_us_ = now_us;
-    has_damper_ts_ = true;
-    const float r_eff = motor_.phase_resistance + sl_cfg::kExtraResistanceOhms;
-    const float damp_delta =
-        if_damper_.update(motor_.voltage.q, motor_.voltage.d, motor_.current.q, motor_.current.d,
-                          r_eff, dt_s);
-    const float max_rad_s = sl_cfg::kMaxMotorRps * _2PI;
-    const float dir = (move_target >= 0.0f) ? 1.0f : -1.0f;
-    move_target = sl_ctrl::clampValue(move_target + dir * damp_delta, -max_rad_s, max_rad_s);
-  } else if (!last_out_.closed_loop) {
-    if_damper_.reset();
-    last_damper_us_ = 0;
-    has_damper_ts_ = false;
+    last_dual_vel_us_ = now_us;
+    has_dual_vel_ts_ = true;
+
+    last_iq_cmd_ = dual_vel_ctrl_.update(last_out_.motor_target_rad_s, last_obs_vel_,
+                                         board_.wheelVelocityRadS(),
+                                         outer_loop_enabled_ && board_.as5600Ok(),
+                                         active_current_limit_, dt_s);
+    applyClosedLoopLimits(last_iq_cmd_);
+    motor_.shaft_velocity = last_obs_vel_;
+    motor_.move(last_iq_cmd_);
+  } else {
+    float move_target = last_out_.motor_target_rad_s;
+    if (fabsf(move_target) > 0.5f) {
+      const uint32_t now_us = micros();
+      float dt_s = 0.001f;
+      if (has_damper_ts_) {
+        const uint32_t dt_us = static_cast<uint32_t>(now_us - last_damper_us_);
+        if (dt_us > 0u && dt_us <= 0x80000000u) {
+          dt_s = sl_ctrl::clampValue(static_cast<float>(dt_us) * 1e-6f, 1e-5f, 0.05f);
+        }
+      }
+      last_damper_us_ = now_us;
+      has_damper_ts_ = true;
+      const float r_eff = motor_.phase_resistance + sl_cfg::kExtraResistanceOhms;
+      const float damp_delta =
+          if_damper_.update(motor_.voltage.q, motor_.voltage.d, motor_.current.q, motor_.current.d,
+                            r_eff, dt_s);
+      const float max_rad_s = sl_cfg::kMaxMotorRps * _2PI;
+      const float dir = (move_target >= 0.0f) ? 1.0f : -1.0f;
+      move_target = sl_ctrl::clampValue(move_target + dir * damp_delta, -max_rad_s, max_rad_s);
+    } else {
+      if_damper_.reset();
+      last_damper_us_ = 0;
+      has_damper_ts_ = false;
+    }
+    applyOpenLoopLimits(move_target);
+    motor_.move(move_target);
   }
-  motor_.move(move_target);
   cs_.setCachingEnabled(false);
 
   // Check both DQ magnitude and cached raw phase currents on EVERY tick (0 extra ADC reads)
@@ -907,15 +1016,14 @@ void SlDrive::poll(bool peer_active) {
   if (!checkOverCurrent(now_ms, last_peak_a_)) return;
 
 #if USE_SENSORLESS_OBSERVER
+  const float raw_vel = observer_.getVelocity();
+  if (std::isfinite(raw_vel)) {
+    last_obs_vel_ = motor_.LPF_velocity(raw_vel);
+  }
   if (last_out_.closed_loop) {
-    last_obs_vel_ = motor_.shaft_velocity;
     last_phase_err_rad_ = 0.0f;
     phase_valid_ = true;
   } else {
-    const float raw_vel = observer_.getVelocity();
-    if (std::isfinite(raw_vel)) {
-      last_obs_vel_ = motor_.LPF_velocity(raw_vel);
-    }
     last_phase_err_rad_ = sl_ctrl::wrapAnglePi(observer_.electrical_angle - motor_.electrical_angle);
     phase_valid_ = std::isfinite(last_phase_err_rad_);
   }
@@ -1002,7 +1110,7 @@ bool SlDrive::setVoltageLimit(float volts) {
   user_voltage_limit_ = volts;
   motor_.voltage_limit = volts;
   if (last_out_.closed_loop) {
-    applyClosedLoopLimits();
+    applyClosedLoopLimits(last_iq_cmd_);
   } else {
     applyOpenLoopLimits(last_out_.motor_target_rad_s);
   }
@@ -1053,6 +1161,7 @@ bool SlDrive::setDeadTimeVolts(float volts) {
     Serial.println(F("#ERR D must be 0.00-0.60 V"));
     return false;
   }
+  v_deadtime_v_ = volts;
 #if USE_SENSORLESS_OBSERVER
   observer_.setDeadTimeVolts(volts);
 #endif
@@ -1138,6 +1247,160 @@ bool SlDrive::runPulseIpd(bool verbose) {
   return res.valid;
 }
 
+bool SlDrive::runIdentifyFluxAndDeadTime() {
+  if (faulted()) {
+    Serial.println(F("#ERR fault latched; send S to clear"));
+    return false;
+  }
+  stop();
+  if (board_.undervoltageStart()) {
+    Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
+    return false;
+  }
+  if (board_.overvoltageTrip()) {
+    Serial.println(F("#ERR VIN >= 14.5V (OVP); check 12V rail"));
+    return false;
+  }
+  if (!board_.as5600Ok() && !board_.as5600Alive()) {
+    Serial.println(F("#ERR ID_FLUX requires AS5600 on I2C"));
+    return false;
+  }
+  if (!ensureCurrentSenseAligned()) return false;
+
+  Serial.println(F("#ID_FLUX Spinning wheel no-load at 3.0 & 6.0 motor rps (AS5600 ref)..."));
+  const float r_eff = motor_.phase_resistance + sl_cfg::kExtraResistanceOhms;
+  const float target_rps[2] = {sl_cfg::kIdLowMotorRps, sl_cfg::kIdHighMotorRps};
+  float meas_w[2] = {0.0f, 0.0f};
+  float meas_v[2] = {0.0f, 0.0f};
+
+  motor_.controller = MotionControlType::velocity_openloop;
+  motor_.voltage_limit = user_voltage_limit_;
+  motor_.current_limit = sl_cfg::kIdCurrentA;
+  motor_.feed_forward_voltage = {0.0f, 0.0f};
+  motor_.feed_forward_current = {0.0f, 0.0f};
+  motor_.PID_current_q.limit = user_voltage_limit_;
+  motor_.PID_current_d.limit = user_voltage_limit_;
+  setSharedEnableForBenchOp(true);
+  motor_.enable();
+
+  float cur_rad_s = 0.0f;
+  for (int pt = 0; pt < 2; ++pt) {
+    const float goal_rad_s = target_rps[pt] * _2PI;
+    const uint32_t settle_start = millis();
+    uint32_t prev_ms = settle_start;
+    uint32_t settle_ticks = 0;
+    while (static_cast<uint32_t>(millis() - settle_start) < sl_cfg::kIdSettleMs) {
+      const uint32_t now_ms = millis();
+      if (!board_.backgroundTaskRunning()) {
+        board_.updateWheelEncoder(now_ms);
+        board_.updateVin();
+      }
+      const float dt_s = sl_ctrl::clampValue(static_cast<float>(now_ms - prev_ms) * 1e-3f, 0.0f, 0.05f);
+      prev_ms = now_ms;
+      const float step = sl_cfg::kStartupAccelRadS2 * dt_s;
+      if (cur_rad_s + step < goal_rad_s) {
+        cur_rad_s += step;
+      } else {
+        cur_rad_s = goal_rad_s;
+      }
+      cs_.setCachingEnabled(true);
+      cs_.invalidateCache();
+      motor_.loopFOC();
+      motor_.move(cur_rad_s);
+      cs_.setCachingEnabled(false);
+
+      const PhaseCurrent_s raw = cs_.lastPhaseCurrents();
+      const float peak = sl_ctrl::computePeakPhaseCurrent(raw.a, raw.b);
+      if (!checkOverCurrent(now_ms, peak) || !checkVinRun(now_ms)) {
+        motor_.disable();
+        setSharedEnableForBenchOp(false);
+        return false;
+      }
+      if ((++settle_ticks & 0x3Fu) == 0u) yield();
+    }
+
+    const uint32_t sample_start = millis();
+    double sum_w = 0.0;
+    double sum_v = 0.0;
+    uint32_t count = 0;
+    while (static_cast<uint32_t>(millis() - sample_start) < sl_cfg::kIdSampleMs) {
+      const uint32_t now_ms = millis();
+      if (!board_.backgroundTaskRunning()) {
+        board_.updateWheelEncoder(now_ms);
+        board_.updateVin();
+      }
+      cs_.setCachingEnabled(true);
+      cs_.invalidateCache();
+      motor_.loopFOC();
+      motor_.move(goal_rad_s);
+      cs_.setCachingEnabled(false);
+
+      const PhaseCurrent_s raw = cs_.lastPhaseCurrents();
+      const float peak = sl_ctrl::computePeakPhaseCurrent(raw.a, raw.b);
+      if (!checkOverCurrent(now_ms, peak) || !checkVinRun(now_ms)) {
+        motor_.disable();
+        setSharedEnableForBenchOp(false);
+        return false;
+      }
+
+      const float vin_scale = sl_ctrl::clampValue(board_.vinVolts() / sl_cfg::kSupplyVolts,
+                                                  sl_cfg::kVinScaleMin, sl_cfg::kVinScaleMax);
+      const float vq_real = motor_.voltage.q * vin_scale;
+      const float vd_real = motor_.voltage.d * vin_scale;
+      const float v_emf_mag = hypotf(vq_real - r_eff * motor_.current.q,
+                                     vd_real - r_eff * motor_.current.d);
+      const float w_mech = fabsf(board_.wheelVelocityRadS()) * sl_cfg::kGearRatio;
+      if (std::isfinite(v_emf_mag) && std::isfinite(w_mech)) {
+        sum_v += static_cast<double>(v_emf_mag);
+        sum_w += static_cast<double>(w_mech);
+        ++count;
+      }
+    }
+    if (count < 20u) {
+      motor_.disable();
+      setSharedEnableForBenchOp(false);
+      Serial.println(F("#ERR ID_FLUX insufficient samples"));
+      return false;
+    }
+    meas_w[pt] = static_cast<float>(sum_w / static_cast<double>(count));
+    meas_v[pt] = static_cast<float>(sum_v / static_cast<double>(count));
+  }
+
+  motor_.disable();
+  setSharedEnableForBenchOp(false);
+  clearRuntimeOutputs();
+
+  const sl_ctrl::FluxDeadTimeIdResult res = sl_ctrl::computeFluxAndDeadTimeFromTwoPoint(
+      meas_w[0], meas_v[0], meas_w[1], meas_v[1], motor_.pole_pairs);
+  if (!res.valid) {
+    Serial.print(F("#ERR ID_FLUX invalid regression w1="));
+    Serial.print(meas_w[0], 2);
+    Serial.print(F(" v1="));
+    Serial.print(meas_v[0], 3);
+    Serial.print(F(" w2="));
+    Serial.print(meas_w[1], 2);
+    Serial.print(F(" v2="));
+    Serial.println(meas_v[1], 3);
+    return false;
+  }
+
+  motor_.KV_rating = res.kv_rating;
+  v_deadtime_v_ = res.v_deadtime_v;
+#if USE_SENSORLESS_OBSERVER
+  observer_.setDeadTimeVolts(res.v_deadtime_v);
+#endif
+  recomputeObserverFluxLinkage();
+
+  Serial.print(F("#ID_FLUX OK psi="));
+  Serial.print(res.flux_linkage_wb * 1000.0f, 3);
+  Serial.print(F("mWb KV="));
+  Serial.print(res.kv_rating, 1);
+  Serial.print(F(" Vdt="));
+  Serial.print(res.v_deadtime_v, 3);
+  Serial.println(F("V (send Q to save to NVS)"));
+  return true;
+}
+
 bool SlDrive::saveCalibrationToNvs() {
   sl_store::ChannelCalibration cal;
   cal.pole_pairs = motor_.pole_pairs;
@@ -1149,11 +1412,10 @@ bool SlDrive::saveCalibrationToNvs() {
                  ? motor_.axis_inductance.q
                  : motor_.phase_inductance;
   cal.kv_rating = motor_.KV_rating;
+  cal.v_deadtime_v = currentDeadTimeVolts();
 #if USE_SENSORLESS_OBSERVER
-  cal.v_deadtime_v = observer_.deadTimeVolts();
   cal.ortega_gain_rad_s = observer_.ortegaGain();
 #else
-  cal.v_deadtime_v = sl_cfg::kDeadTimeVoltsDefault;
   cal.ortega_gain_rad_s = sl_cfg::kOrtegaGainRadS;
 #endif
   cal.current_limit_a = user_current_limit_;
@@ -1263,7 +1525,9 @@ void SlDrive::printTelemetryIfDue(uint32_t now_ms) {
   Serial.print(',');
   Serial.print(last_peak_a_, 2);
   Serial.print(',');
-  Serial.print(last_out_.outer_trim_rad_s / _2PI, 2);
+  Serial.print(last_out_.closed_loop ? dual_vel_ctrl_.integrator()
+                                     : (last_out_.outer_trim_rad_s / _2PI),
+               2);
   Serial.print(',');
   Serial.print(last_phase_err_rad_ * (180.0f / _PI), 1);
   Serial.print(',');

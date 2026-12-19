@@ -58,6 +58,58 @@ DqFeedForward computeDecouplingFeedForward(float motor_rad_s, int pole_pairs, fl
                                            float ld_h, float lq_h, float id_a, float iq_a,
                                            float voltage_limit_v);
 
+// Computes BEMF-only q-axis feedforward (use when SimpleFOC 2.4.0 internal d-q decoupling is active).
+float computeBemfFeedForwardVolts(float motor_rad_s, float kv_rating, float voltage_limit_v);
+
+// Computes inverter-output 3-phase dead-time compensation projected onto rotating d-q coordinates.
+DqFeedForward computeDeadTimeDqComp(float id_a, float iq_a, float elec_angle_rad,
+                                    float v_deadtime_v, float i_thresh_a);
+
+// Computes MTPA d-axis current setpoint (<= 0) for salient IPMSM (Ld < Lq) within current circle.
+float computeMtpaId(float iq_a, float psi_m_wb, float ld_h, float lq_h, float max_neg_id_a,
+                    float current_limit_a);
+
+// Computes low-speed I/f slip-prevention frequency scale (0.55..1.0) when AS5600 lags heavily.
+float computeIfSlipSlowbackScale(float cmd_motor_rad_s, float wheel_meas_rad_s,
+                                 bool outer_loop_enabled, bool as5600_ok);
+
+struct FluxDeadTimeIdResult {
+  float flux_linkage_wb = 0.0f;
+  float kv_rating = 0.0f;
+  float v_deadtime_v = 0.0f;
+  bool valid = false;
+};
+
+// Two-point no-load identification using AS5600-measured mechanical speeds and phase voltage magnitudes.
+// At steady I/f with known mechanical speed w_m (and electrical speed w_e = pp * w_m),
+// |V_dq - R_eff * I_dq| ~ w_e * psi_m + v_dt_eff (linear regression over two speeds separates slope & intercept).
+FluxDeadTimeIdResult computeFluxAndDeadTimeFromTwoPoint(float w1_mech_rad_s, float v1_emf_v,
+                                                        float w2_mech_rad_s, float v2_emf_v,
+                                                        int pole_pairs);
+
+// Unified closed-loop velocity controller replacing the 3-loop cascade:
+// P-term uses backlash-free observer velocity, I-term uses drift-free 1/20 AS5600 velocity,
+// with back-calculation anti-windup and iq* slew-rate limiting.
+class DualFeedbackSpeedController {
+ public:
+  DualFeedbackSpeedController(float kp, float ki, float kb, float iq_slew_a_per_s);
+
+  void reset(float initial_iq_a = 0.0f);
+  float update(float cmd_motor_rad_s, float obs_motor_rad_s, float wheel_meas_rad_s,
+               bool use_as5600_i, float iq_limit_a, float dt_s);
+
+  float integrator() const { return integrator_; }
+  float lastOutput() const { return last_iq_; }
+
+ private:
+  float kp_;
+  float ki_;
+  float kb_;
+  float iq_slew_a_per_s_;
+  float integrator_ = 0.0f;
+  float last_iq_ = 0.0f;
+};
+
 // Estimates pre-emptive I/f current from mechanical active power + AS5600 wheel-speed lag.
 float computeAdaptiveIfCurrent(float cmd_motor_rad_s, float wheel_meas_rad_s, bool outer_loop_enabled,
                                bool as5600_ok, float active_power_w, float flux_linkage_wb,

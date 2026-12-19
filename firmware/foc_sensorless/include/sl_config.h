@@ -27,7 +27,7 @@ static_assert(FOC_ACTIVE_CHANNEL == 0 || FOC_ACTIVE_CHANNEL == 1,
 
 namespace sl_cfg {
 
-constexpr char kFirmwareVersion[] = "0.5.0";
+constexpr char kFirmwareVersion[] = "0.6.0";
 constexpr char kRoleName[] = FOC_ROLE_NAME;
 constexpr uint32_t kCmdTimeoutMs = 500;  // Deadman timeout for bridge W commands in dual-channel mode
 
@@ -114,13 +114,35 @@ constexpr float kDefaultLdH = 0.0000450f;             // Measured Step 2 LA8308 
 constexpr float kDefaultLqH = 0.0000722f;             // Measured Step 2 LA8308 q-axis inductance (2026-12-03, Lq/Ld ~ 1.6)
 constexpr float kDefaultPhaseInductanceH = kDefaultLqH;
 
-// Observer-side dead-time & parasitic resistance compensation (isolated, runtime-tunable via 'D' / 'G').
-// EG2133 dead-time voltage error (~0.20 V) exceeds I*R_ph (~0.11 V at 1.5 A); ★要確認★ bench-tune with 'D'.
+// Observer-side & inverter-output dead-time + parasitic resistance compensation.
+// EG2133 dead-time voltage error (~0.20 V) exceeds I*R_ph (~0.11 V at 1.5 A); tune via 'J' or 'D'.
 constexpr float kDeadTimeVoltsDefault = 0.20f;
 constexpr float kDeadTimeVoltsMin = 0.0f;
 constexpr float kDeadTimeVoltsMax = 0.60f;
 constexpr float kDeadTimeCurrentThreshA = 0.15f;
-constexpr float kExtraResistanceOhms = 0.025f;        // Shunt (0.01 ohm) + MOSFET Rds(on) + wiring; ★要確認★
+constexpr bool kEnableOutputDeadTimeComp = true;
+constexpr float kExtraResistanceOhms = 0.025f;        // Shunt (0.01 ohm) + MOSFET Rds(on) + wiring
+
+// Real-time VIN scaling bounds for observer voltage normalization (handles 3S LiPo / CC supply sag).
+constexpr float kVinScaleMin = 0.65f;
+constexpr float kVinScaleMax = 1.35f;
+
+// MTPA (Maximum Torque Per Ampere) exploiting LA8308 saliency (Ld=45 uH < Lq=72.2 uH).
+constexpr bool kEnableMtpaDefault = true;
+constexpr float kMtpaMaxNegIdA = 0.80f;
+
+// Dual-feedback unified closed-loop speed controller (P on backlash-free observer, I on drift-free AS5600).
+constexpr float kDualVelKp = 0.12f;                   // [A / (motor rad/s)]
+constexpr float kDualVelKi = 1.60f;                   // [A / (motor rad)]
+constexpr float kDualVelKb = 4.0f;                    // Back-calculation anti-windup [1/s]
+constexpr float kDualVelIqSlewAPerS = 25.0f;          // Limits iq* steps to prevent +/-3.3 A INA240 spikes
+
+// Two-point no-load flux & dead-time auto-identification ('J' command, using AS5600 true speed).
+constexpr float kIdLowMotorRps = 3.0f;
+constexpr float kIdHighMotorRps = 6.0f;
+constexpr uint32_t kIdSettleMs = 900;
+constexpr uint32_t kIdSampleMs = 600;
+constexpr float kIdCurrentA = 1.2f;
 
 // Active-Flux Ortega observer + 2nd-order PLL + AS5600 velocity guidance + d-axis LESO.
 constexpr float kOrtegaGainRadS = 1200.0f;            // Normalized flux-norm convergence rate [rad/s]
@@ -164,13 +186,21 @@ constexpr uint32_t kIpdSettleUs = 2500;
 constexpr float kIpdMinConfidence = 0.05f;
 
 // Dynamic low-speed I/f current: stay cool at idle/no-load, boost smoothly when AS5600 detects climbing lag.
-// Bench-verified 2026-12-03 (LA8308 R_ph=0.074 ohm): U<=1.5 A runs 2.0-6.5 rps cleanly; U>=1.8 A risks OC_HARD (>3.15 A).
-constexpr float kOpenLoopCurrentIdleA = 0.9f;
+// Lower idle baseline (0.55 A) cuts no-load copper loss by ~63% vs 0.9 A while keeping fast load boost.
+constexpr float kOpenLoopCurrentIdleA = 0.55f;
 constexpr float kOpenLoopCurrentDefaultA = 1.5f;
 constexpr float kOpenLoopCurrentMinA = 0.5f;
 constexpr float kOpenLoopCurrentMaxA = 2.2f;
 constexpr float kOpenLoopBoostGainAPerWheelRadS = 2.5f;
 constexpr float kOpenLoopBoostDeadbandWheelRadS = 0.08f;  // > 1 LSB at 50 Hz (0.077 rad/s) to avoid I/f chatter
+
+// Low-speed I/f slip slowback: temporarily lowers synchronous frequency if wheel lags heavily under load.
+constexpr float kIfSlipSlowbackThreshWheelRadS = 0.22f;
+constexpr float kIfSlipSlowbackGain = 1.0f;
+constexpr float kIfSlipSlowbackMinScale = 0.55f;
+
+// Dual-channel same-axle cooperative slowdown when peer falls back to I/f or triggers RESYNC.
+constexpr float kDualPeerFallbackScale = 0.65f;
 
 // Mechanical transmission: 1/20 reduction between motor shaft and wheel-mounted AS5600.
 constexpr float kGearRatio = 20.0f;
@@ -199,11 +229,18 @@ constexpr float kPhaseRevMaxRad = 2.8798f;        // +165 deg
 constexpr float kPhaseJitterMaxRad = 0.2618f;     // +/-15 deg phase convergence tolerance
 constexpr float kPhaseFilterAlpha = 0.30f;
 
-// Hysteresis lower bounds: fall back smoothly to I/f before BEMF collapses.
+// Hysteresis lower bounds & pre-emptive desync guard: fall back smoothly to I/f before BEMF collapses or OC trips.
 constexpr float kClosedLoopMinRadS = 12.6f;       // ~2.00 motor rps (~6.0 wheel RPM) command lower bound
 constexpr float kFallbackWheelMinRadS = 0.50f;    // ~1.59 motor rps AS5600 measured speed fallback bound
 constexpr uint32_t kFallbackHoldMs = 100;         // Debounce brief load dips before soft I/f fallback
 constexpr float kFallbackLeadAngleRad = 0.6109f;  // +35 deg electrical lead preserves climbing torque on I/f fallback
+constexpr float kHandoffVelMatchMinRadS = 4.0f;   // Minimum observer vs AS5600*gear tolerance at handoff
+constexpr float kHandoffVelMatchRatio = 0.25f;    // Relative speed agreement tolerance at handoff
+constexpr float kHandoffFluxMinRatio = 0.75f;     // Active-flux norm must converge within 75..125% of psi_m
+constexpr float kHandoffFluxMaxRatio = 1.25f;
+constexpr float kDesyncIdMaxA = 1.60f;            // Pre-emptive desync fallback before OC_HARD (3.15 A)
+constexpr float kDesyncVelErrRadS = 12.0f;        // Observer vs AS5600*gear divergence threshold in closed-loop
+constexpr uint32_t kDesyncDetectMs = 80;          // Fast debounce for pre-emptive soft fallback
 constexpr float kHandoffCurrentFfMaxRatio = 0.85f;
 constexpr uint32_t kHandoffCurrentFfDecayMs = 300;  // Linearly hand torque from FF to PID_velocity integrator
 constexpr uint32_t kMaxClimbingOpenLoopMs = 15000;  // Emit warning if observer never locks during sustained I/f climb

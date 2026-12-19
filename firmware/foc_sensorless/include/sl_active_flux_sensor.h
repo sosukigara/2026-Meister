@@ -69,6 +69,18 @@ class ActiveFluxOrtegaSensor : public Sensor {
         enc_valid_ ? (wheel_vel_rad_s * sl_cfg::kGearRatio * static_cast<float>(pp)) : 0.0f;
   }
 
+  void setVinScale(float vin_scale) {
+    if (!std::isfinite(vin_scale)) {
+      vin_scale_ = 1.0f;
+    } else if (vin_scale < sl_cfg::kVinScaleMin) {
+      vin_scale_ = sl_cfg::kVinScaleMin;
+    } else if (vin_scale > sl_cfg::kVinScaleMax) {
+      vin_scale_ = sl_cfg::kVinScaleMax;
+    } else {
+      vin_scale_ = vin_scale;
+    }
+  }
+
   void resetState(float initial_elec_angle_rad = 0.0f, float initial_elec_omega_rad_s = 0.0f) {
     syncParamsFromMotor();
     core_.reset(initial_elec_angle_rad, initial_elec_omega_rad_s);
@@ -99,7 +111,8 @@ class ActiveFluxOrtegaSensor : public Sensor {
     const PhaseCurrent_s current = motor_.current_sense->getPhaseCurrents();
     const ABCurrent_s ab = motor_.current_sense->getABCurrents(current);
 
-    core_.step(motor_.Ualpha, motor_.Ubeta, ab.alpha, ab.beta, dt, enc_elec_rad_s_, enc_valid_);
+    core_.step(motor_.Ualpha, motor_.Ubeta, ab.alpha, ab.beta, dt, enc_elec_rad_s_, enc_valid_,
+               vin_scale_);
     electrical_angle = core_.electricalAngleRad();
 
     float d_elec = electrical_angle - electrical_angle_prev;
@@ -145,6 +158,7 @@ class ActiveFluxOrtegaSensor : public Sensor {
   float ortega_gain_rad_s_ = sl_cfg::kOrtegaGainRadS;
   float enc_elec_rad_s_ = 0.0f;
   bool enc_valid_ = false;
+  float vin_scale_ = 1.0f;
   float angle_track_ = 0.0f;
 };
 

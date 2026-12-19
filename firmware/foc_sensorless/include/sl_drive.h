@@ -55,9 +55,13 @@ class SlDrive {
   bool setDeadTimeVolts(float volts);
   bool setOrtegaGain(float gain_rad_s);
   bool runPulseIpd(bool verbose = true);
+  bool runIdentifyFluxAndDeadTime();
   bool saveCalibrationToNvs();
   bool clearCalibrationNvs();
   bool autoTuneCurrentController(float bw_hz_override = 0.0f);
+
+  void setPeerSpeedScale(float scale);
+  bool needsPeerSlowdown() const;
 
   void printStatus();
   void printEncoderStatus();
@@ -71,14 +75,16 @@ class SlDrive {
 
  private:
   bool ensureCurrentSenseAligned(bool peer_active = false);
+  void warnAs5600MagnetIfNeeded();
   void applyGains();
-  void applyClosedLoopLimits();
+  void applyClosedLoopLimits(float iq_target_a = 0.0f);
   void applyOpenLoopLimits(float motor_rad_s);
   void setSharedEnableForBenchOp(bool high);
   void recomputeObserverFluxLinkage();
   void resetObserver();
   void clearRuntimeOutputs();
   float measuredLoopFocHz() const;
+  float currentDeadTimeVolts() const;
   float readPhaseCurrentMax(PhaseCurrent_s& out_raw);
   bool checkOverCurrent(uint32_t now_ms, float peak_a);
   bool checkVinRun(uint32_t now_ms);
@@ -94,21 +100,27 @@ class SlDrive {
 #endif
   sl_ctrl::DriveStateMachine sm_;
   sl_ctrl::ActivePowerDamper if_damper_;
+  sl_ctrl::DualFeedbackSpeedController dual_vel_ctrl_;
   uint32_t last_damper_us_ = 0;
   bool has_damper_ts_ = false;
+  uint32_t last_dual_vel_us_ = 0;
+  bool has_dual_vel_ts_ = false;
 
   bool cs_aligned_ = false;
   bool outer_loop_enabled_ = false;
+  bool magnet_warned_ = false;
   bool telemetry_enabled_ = true;
   float cmd_motor_rad_s_ = 0.0f;
+  float peer_speed_scale_ = 1.0f;
+  float v_deadtime_v_ = sl_cfg::kDeadTimeVoltsDefault;
   float user_current_limit_ = sl_cfg::kCurrentLimitDefaultA;
   float user_voltage_limit_ = sl_cfg::kVoltageLimitDefaultV;
   float openloop_current_ = sl_cfg::kOpenLoopCurrentDefaultA;
   float max_bus_current_a_ =
       FOC_DUAL_CHANNEL ? sl_cfg::kMaxBusCurrentSixWheelA : sl_cfg::kMaxBusCurrentDefaultA;
   float active_current_limit_ = sl_cfg::kOpenLoopCurrentDefaultA;
-  float handoff_iq_ff_ = 0.0f;
-  float handoff_phase_err_rad_ = 0.0f;
+  float last_iq_cmd_ = 0.0f;
+  float last_id_cmd_ = 0.0f;
   float last_bus_current_est_ = 0.0f;
   float last_phase_err_rad_ = 0.0f;
   bool phase_valid_ = false;

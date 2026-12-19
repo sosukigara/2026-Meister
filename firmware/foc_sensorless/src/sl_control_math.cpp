@@ -215,4 +215,167 @@ float computePeakPhaseCurrent(float ia, float ib) {
   return c > m ? c : m;
 }
 
+float computeBemfFeedForwardVolts(float motor_rad_s, float kv_rating, float voltage_limit_v) {
+  if (!std::isfinite(motor_rad_s) || !std::isfinite(kv_rating) || !std::isfinite(voltage_limit_v) ||
+      kv_rating <= 0.0f || voltage_limit_v <= 0.0f) {
+    return 0.0f;
+  }
+  const float bemf_v = (motor_rad_s * (60.0f / kTwoPi)) / (kv_rating * kSqrt3);
+  const float ff_cap = voltage_limit_v * sl_cfg::kFeedForwardVoltageMaxRatio;
+  return clampValue(sl_cfg::kBemfFfScale * bemf_v, -ff_cap, ff_cap);
+}
+
+DqFeedForward computeDeadTimeDqComp(float id_a, float iq_a, float elec_angle_rad,
+                                    float v_deadtime_v, float i_thresh_a) {
+  DqFeedForward comp;
+  if (!std::isfinite(id_a) || !std::isfinite(iq_a) || !std::isfinite(elec_angle_rad) ||
+      !std::isfinite(v_deadtime_v) || !std::isfinite(i_thresh_a) ||
+      v_deadtime_v <= 0.0f || i_thresh_a <= 1e-3f) {
+    return comp;
+  }
+  const float c = std::cos(elec_angle_rad);
+  const float s = std::sin(elec_angle_rad);
+  const float i_alpha = id_a * c - iq_a * s;
+  const float i_beta = id_a * s + iq_a * c;
+
+  constexpr float kSqrt3Over2 = 0.8660254037844386f;
+  constexpr float kInvSqrt3 = 0.5773502691896257f;
+  const float i_a = i_alpha;
+  const float i_b = -0.5f * i_alpha + kSqrt3Over2 * i_beta;
+  const float i_c = -0.5f * i_alpha - kSqrt3Over2 * i_beta;
+  const float s_a = std::tanh(i_a / i_thresh_a);
+  const float s_b = std::tanh(i_b / i_thresh_a);
+  const float s_c = std::tanh(i_c / i_thresh_a);
+
+  const float v_alpha = (2.0f / 3.0f) * v_deadtime_v * (s_a - 0.5f * (s_b + s_c));
+  const float v_beta = kInvSqrt3 * v_deadtime_v * (s_b - s_c);
+  comp.vd_v = v_alpha * c + v_beta * s;
+  comp.vq_v = -v_alpha * s + v_beta * c;
+  return comp;
+}
+
+float computeMtpaId(float iq_a, float psi_m_wb, float ld_h, float lq_h, float max_neg_id_a,
+                    float current_limit_a) {
+  if (!std::isfinite(iq_a) || !std::isfinite(psi_m_wb) || !std::isfinite(ld_h) ||
+      !std::isfinite(lq_h) || !std::isfinite(max_neg_id_a) || !std::isfinite(current_limit_a) ||
+      psi_m_wb <= 1e-5f || max_neg_id_a <= 0.0f || current_limit_a <= 0.0f) {
+    return 0.0f;
+  }
+  const float delta_l = ld_h - lq_h;  // Negative for salient IPMSM (Ld < Lq)
+  if (delta_l >= -1e-7f) return 0.0f;
+  const float disc = psi_m_wb * psi_m_wb + 4.0f * delta_l * delta_l * iq_a * iq_a;
+  if (!std::isfinite(disc) || disc < 0.0f) return 0.0f;
+  // Exact iq-parameterized MTPA for salient IPMSM (Ld < Lq):
+  // id* = (psi_m - sqrt(psi_m^2 + 4*(Lq-Ld)^2*iq^2)) / (2*(Lq-Ld)) <= 0.
+  const float id_opt = (psi_m_wb - std::sqrt(disc)) / (2.0f * (lq_h - ld_h));
+  if (!std::isfinite(id_opt)) return 0.0f;
+
+  // Enforce both max_neg_id_a and the current circle id^2 + iq^2 <= current_limit_a^2.
+  const float iq_sq = iq_a * iq_a;
+  const float lim_sq = current_limit_a * current_limit_a;
+  const float circle_max_id = (lim_sq > iq_sq) ? std::sqrt(lim_sq - iq_sq) : 0.0f;
+  const float allowed_neg = max_neg_id_a < circle_max_id ? max_neg_id_a : circle_max_id;
+  return clampValue(id_opt, -allowed_neg, 0.0f);
+}
+
+float computeIfSlipSlowbackScale(float cmd_motor_rad_s, float wheel_meas_rad_s,
+                                 bool outer_loop_enabled, bool as5600_ok) {
+  if (!outer_loop_enabled || !as5600_ok || !std::isfinite(cmd_motor_rad_s) ||
+      !std::isfinite(wheel_meas_rad_s)) {
+    return 1.0f;
+  }
+  const float cmd_wheel = cmd_motor_rad_s / sl_cfg::kGearRatio;
+  const float abs_cmd = std::fabs(cmd_wheel);
+  if (abs_cmd < sl_cfg::kStallCmdMinWheelRadS) return 1.0f;
+
+  // Measure positive lag along commanded direction (overspeed does not trigger slowback).
+  const float signed_meas = (cmd_wheel >= 0.0f) ? wheel_meas_rad_s : -wheel_meas_rad_s;
+  const float lag = abs_cmd - signed_meas;
+  if (lag <= sl_cfg::kIfSlipSlowbackThreshWheelRadS) return 1.0f;
+
+  const float excess = lag - sl_cfg::kIfSlipSlowbackThreshWheelRadS;
+  const float reduction = sl_cfg::kIfSlipSlowbackGain * (excess / abs_cmd);
+  return clampValue(1.0f - reduction, sl_cfg::kIfSlipSlowbackMinScale, 1.0f);
+}
+
+FluxDeadTimeIdResult computeFluxAndDeadTimeFromTwoPoint(float w1_mech_rad_s, float v1_emf_v,
+                                                        float w2_mech_rad_s, float v2_emf_v,
+                                                        int pole_pairs) {
+  FluxDeadTimeIdResult res;
+  if (!std::isfinite(w1_mech_rad_s) || !std::isfinite(v1_emf_v) ||
+      !std::isfinite(w2_mech_rad_s) || !std::isfinite(v2_emf_v) || pole_pairs < 1) {
+    return res;
+  }
+  const float w1_e = std::fabs(w1_mech_rad_s) * static_cast<float>(pole_pairs);
+  const float w2_e = std::fabs(w2_mech_rad_s) * static_cast<float>(pole_pairs);
+  const float dw_e = w2_e - w1_e;
+  if (std::fabs(dw_e) < 50.0f) return res;
+
+  const float psi = (v2_emf_v - v1_emf_v) / dw_e;
+  const float v_dt = v1_emf_v - psi * w1_e;
+  if (!std::isfinite(psi) || !std::isfinite(v_dt) || psi < 0.0005f || psi > 0.05f) {
+    return res;
+  }
+  const float kv = 60.0f / (kSqrt3 * (kTwoPi * 0.5f) * psi * static_cast<float>(pole_pairs) * 2.0f);
+  if (!std::isfinite(kv) || kv < 5.0f || kv > 5000.0f) return res;
+
+  res.flux_linkage_wb = psi;
+  res.kv_rating = kv;
+  res.v_deadtime_v = clampValue(v_dt, sl_cfg::kDeadTimeVoltsMin, sl_cfg::kDeadTimeVoltsMax);
+  res.valid = true;
+  return res;
+}
+
+DualFeedbackSpeedController::DualFeedbackSpeedController(float kp, float ki, float kb,
+                                                         float iq_slew_a_per_s)
+    : kp_(std::isfinite(kp) && kp >= 0.0f ? kp : 0.0f),
+      ki_(std::isfinite(ki) && ki >= 0.0f ? ki : 0.0f),
+      kb_(std::isfinite(kb) && kb >= 0.0f ? kb : 0.0f),
+      iq_slew_a_per_s_(std::isfinite(iq_slew_a_per_s) && iq_slew_a_per_s > 0.0f ? iq_slew_a_per_s
+                                                                                : 25.0f) {}
+
+void DualFeedbackSpeedController::reset(float initial_iq_a) {
+  const float init = std::isfinite(initial_iq_a) ? initial_iq_a : 0.0f;
+  integrator_ = init;
+  last_iq_ = init;
+}
+
+float DualFeedbackSpeedController::update(float cmd_motor_rad_s, float obs_motor_rad_s,
+                                          float wheel_meas_rad_s, bool use_as5600_i,
+                                          float iq_limit_a, float dt_s) {
+  if (!std::isfinite(iq_limit_a) || iq_limit_a <= 0.0f) {
+    last_iq_ = 0.0f;
+    return 0.0f;
+  }
+  if (!std::isfinite(cmd_motor_rad_s) || !std::isfinite(obs_motor_rad_s) ||
+      !std::isfinite(dt_s) || dt_s <= 1e-6f) {
+    return clampValue(last_iq_, -iq_limit_a, iq_limit_a);
+  }
+  const float dt = clampValue(dt_s, 1e-5f, 0.05f);
+  const float lim = std::fabs(iq_limit_a);
+
+  const float err_p = cmd_motor_rad_s - obs_motor_rad_s;
+  const bool enc_ok = use_as5600_i && std::isfinite(wheel_meas_rad_s);
+  const float err_i = enc_ok ? (cmd_motor_rad_s - wheel_meas_rad_s * sl_cfg::kGearRatio) : err_p;
+
+  const float iq_unsat = kp_ * err_p + integrator_;
+  const float iq_sat = clampValue(iq_unsat, -lim, lim);
+
+  // Back-calculation anti-windup keeps integrator from winding up against 12 V 6 A / VIN limits.
+  integrator_ = clampValue(integrator_ + (ki_ * err_i + kb_ * (iq_sat - iq_unsat)) * dt, -lim, lim);
+
+  const float iq_raw = clampValue(kp_ * err_p + integrator_, -lim, lim);
+  const float max_delta = iq_slew_a_per_s_ * dt;
+  const float diff = iq_raw - last_iq_;
+  if (diff > max_delta) {
+    last_iq_ += max_delta;
+  } else if (diff < -max_delta) {
+    last_iq_ -= max_delta;
+  } else {
+    last_iq_ = iq_raw;
+  }
+  last_iq_ = clampValue(last_iq_, -lim, lim);
+  return last_iq_;
+}
+
 }  // namespace sl_ctrl

@@ -100,6 +100,7 @@ void printHelp() {
   Serial.println(F("#  D <V>        : Set observer dead-time voltage compensation (0.00-0.60 V, default 0.20 V)"));
   Serial.println(F("#  G <rad/s>    : Set Active-Flux Ortega norm-correction gain (100-5000, default 1200)"));
   Serial.println(F("#  X            : Run 6-vector Pulse IPD initial rotor angle probe"));
+  Serial.println(F("#  J            : Auto-identify flux linkage (KV) & dead-time (D) using AS5600 no-load spin"));
   Serial.println(F("#  Q            : Save current channel calibration/tuning to ESP32 NVS"));
   Serial.println(F("#  Y            : Clear current channel NVS (restore compile defaults on reboot)"));
   Serial.println(F("#  E            : Read independent wheel AS5600 status & angle"));
@@ -242,6 +243,12 @@ void handleLine(const char* line) {
       stopAllDrives();
       activeDrive().runPulseIpd(true);
       break;
+    case 'J':
+      clearAllBridgeCmdActive();
+      guard.disarm();
+      stopAllDrives();
+      activeDrive().runIdentifyFluxAndDeadTime();
+      break;
     case 'Q':
       activeDrive().saveCalibrationToNvs();
       break;
@@ -360,6 +367,11 @@ void loop() {
     drive1.stop();
     Serial.println(F("#CMD_TIMEOUT ch=1"));
   }
+
+  // Same-axle cooperative slowdown: if one wheel falls back to I/f or triggers RESYNC,
+  // scale the peer wheel down to preserve straight tracking and share climbing load.
+  drive0.setPeerSpeedScale(drive1.needsPeerSlowdown() ? sl_cfg::kDualPeerFallbackScale : 1.0f);
+  drive1.setPeerSpeedScale(drive0.needsPeerSlowdown() ? sl_cfg::kDualPeerFallbackScale : 1.0f);
 
   drive0.poll(drive1.enabled());
   drive1.poll(drive0.enabled());

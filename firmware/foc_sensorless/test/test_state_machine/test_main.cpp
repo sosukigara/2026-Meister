@@ -788,6 +788,196 @@ void test_state_machine_nan_wheel_and_v_dq_and_backwards_dt() {
   TEST_ASSERT_TRUE((after_back.motor_target_rad_s - before_back.motor_target_rad_s) < 0.2f);
 }
 
+void test_mtpa_computes_negative_id_and_respects_current_circle() {
+  const float psi = sl_ctrl::ActiveFluxOrtegaCore::fluxLinkageFromKv(90.0f, 20);
+  // Salient LA8308 (Ld=45 uH < Lq=72.2 uH) must yield negative id* when iq > 0.
+  const float id_opt = sl_ctrl::computeMtpaId(1.5f, psi, 0.0000450f, 0.0000722f, 0.80f, 2.0f);
+  TEST_ASSERT_TRUE(id_opt < -0.01f);
+  TEST_ASSERT_TRUE(id_opt >= -0.80f);
+  TEST_ASSERT_TRUE(std::hypot(id_opt, 1.5f) <= 2.0f + 1e-4f);
+
+  // When iq is already at the current limit, id* must clamp to 0 to stay inside the circle.
+  const float id_sat = sl_ctrl::computeMtpaId(2.0f, psi, 0.0000450f, 0.0000722f, 0.80f, 2.0f);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, id_sat);
+
+  // Non-salient motor (Ld >= Lq) must return 0.
+  const float id_spmsm = sl_ctrl::computeMtpaId(1.5f, psi, 0.0000700f, 0.0000700f, 0.80f, 2.0f);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, id_spmsm);
+}
+
+void test_deadtime_dq_comp_matches_clarke_park_sign_and_bounds() {
+  // Positive q-axis current must produce positive q-axis dead-time compensation voltage.
+  const sl_ctrl::DqFeedForward comp =
+      sl_ctrl::computeDeadTimeDqComp(0.0f, 1.5f, 0.7f, 0.20f, 0.15f);
+  TEST_ASSERT_TRUE(comp.vq_v > 0.12f);
+  TEST_ASSERT_TRUE(comp.vq_v < 0.30f);
+  TEST_ASSERT_TRUE(std::fabs(comp.vd_v) < 0.10f);
+
+  // Zero current yields zero compensation.
+  const sl_ctrl::DqFeedForward zero =
+      sl_ctrl::computeDeadTimeDqComp(0.0f, 0.0f, 0.7f, 0.20f, 0.15f);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, zero.vq_v);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, zero.vd_v);
+}
+
+void test_dual_feedback_speed_controller_tracks_as5600_and_anti_windups() {
+  sl_ctrl::DualFeedbackSpeedController ctrl(sl_cfg::kDualVelKp, sl_cfg::kDualVelKi,
+                                            sl_cfg::kDualVelKb, sl_cfg::kDualVelIqSlewAPerS);
+  ctrl.reset(0.5f);
+  // Observer matches cmd (err_p = 0), but AS5600 wheel lags slightly -> I-term smoothly increases iq.
+  float iq = 0.0f;
+  for (int i = 0; i < 100; ++i) {
+    iq = ctrl.update(30.0f, 30.0f, 1.40f, true, 2.0f, 0.01f);
+  }
+  TEST_ASSERT_TRUE(iq > 1.0f);
+  TEST_ASSERT_TRUE(iq <= 2.0f);
+
+  // Under heavy saturation against low limit (0.8 A), back-calculation prevents runaway windup.
+  for (int i = 0; i < 200; ++i) {
+    iq = ctrl.update(40.0f, 10.0f, 0.50f, true, 0.8f, 0.01f);
+  }
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.8f, iq);
+  TEST_ASSERT_TRUE(ctrl.integrator() <= 0.8f + 1e-4f);
+}
+
+void test_two_point_flux_and_deadtime_identification() {
+  const int pp = 20;
+  const float true_psi = 0.00320f;
+  const float true_vdt = 0.22f;
+  const float w1_m = 3.0f * 6.28318530718f;
+  const float w2_m = 6.0f * 6.28318530718f;
+  const float v1 = true_psi * (w1_m * pp) + true_vdt;
+  const float v2 = true_psi * (w2_m * pp) + true_vdt;
+
+  const sl_ctrl::FluxDeadTimeIdResult res =
+      sl_ctrl::computeFluxAndDeadTimeFromTwoPoint(w1_m, v1, w2_m, v2, pp);
+  TEST_ASSERT_TRUE(res.valid);
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, true_psi, res.flux_linkage_wb);
+  TEST_ASSERT_FLOAT_WITHIN(0.005f, true_vdt, res.v_deadtime_v);
+  TEST_ASSERT_TRUE(res.kv_rating > 80.0f && res.kv_rating < 95.0f);
+}
+
+void test_observer_vin_scale_compensates_supply_sag() {
+  sl_ctrl::ObserverParams p;
+  p.pole_pairs = 20;
+  p.r_ph_ohms = 0.074f;
+  p.r_extra_ohms = 0.025f;
+  p.ld_h = 0.0000450f;
+  p.lq_h = 0.0000722f;
+  p.flux_linkage_wb = sl_ctrl::ActiveFluxOrtegaCore::fluxLinkageFromKv(90.0f, 20);
+  p.v_deadtime_v = 0.0f;
+
+  sl_ctrl::ActiveFluxOrtegaCore obs(p);
+  sl_ctrl::ActiveFluxOrtegaCore obs_unscaled(p);
+  const float r_eff = p.r_ph_ohms + p.r_extra_ohms;
+  const float omega_m = 4.0f * 6.28318530718f;
+  const float omega_e = omega_m * static_cast<float>(p.pole_pairs);
+  obs.reset(0.2f, omega_e * 0.8f);
+  obs_unscaled.reset(0.2f, omega_e * 0.8f);
+
+  const float dt = 0.0002f;
+  const float vin_scale = 10.0f / 12.0f;  // Supply sagged from 12 V to 10 V
+  float theta_true = 0.0f;
+
+  for (int k = 0; k < 2500; ++k) {
+    theta_true += omega_e * dt;
+    const float c = std::cos(theta_true);
+    const float s = std::sin(theta_true);
+    const float iq = 1.2f;
+    const float vd_true = -omega_e * p.lq_h * iq;
+    const float vq_true = r_eff * iq + omega_e * p.flux_linkage_wb;
+    const float i_alpha = -iq * s;
+    const float i_beta = iq * c;
+    // Commanded voltage before 10/12 V sag is 1/vin_scale times actual applied voltage.
+    const float u_alpha_cmd = (vd_true * c - vq_true * s) / vin_scale;
+    const float u_beta_cmd = (vd_true * s + vq_true * c) / vin_scale;
+    obs.step(u_alpha_cmd, u_beta_cmd, i_alpha, i_beta, dt, omega_e, true, vin_scale);
+    obs_unscaled.step(u_alpha_cmd, u_beta_cmd, i_alpha, i_beta, dt, omega_e, true, 1.0f);
+  }
+
+  const float angle_err_deg =
+      std::fabs(sl_ctrl::wrapAnglePi(obs.electricalAngleRad() - theta_true)) * (180.0f / 3.14159265f);
+  TEST_ASSERT_TRUE(obs.fluxValid());
+  TEST_ASSERT_FLOAT_WITHIN(6.0f, 0.0f, angle_err_deg);
+  TEST_ASSERT_FLOAT_WITHIN(0.10f, 1.0f, obs.fluxRatio());
+  TEST_ASSERT_TRUE(std::fabs(obs_unscaled.fluxRatio() - 1.0f) >
+                   std::fabs(obs.fluxRatio() - 1.0f) + 0.05f);
+  TEST_ASSERT_FLOAT_WITHIN(1.0f, omega_m, obs.omegaMechRadS());
+}
+
+void test_handoff_gated_by_flux_norm_and_as5600_speed_match() {
+  DriveStateMachine sm;
+  StateInput in;
+  in.use_observer = true;
+  in.outer_loop_enabled = true;
+  in.as5600_ok = true;
+  in.cmd_motor_rad_s = 30.0f;
+  in.observer_rad_s = 28.0f;
+  in.wheel_meas_rad_s = 1.40f;  // 28.0 motor rad/s
+  in.phase_err_rad = 1.25f;
+  in.phase_valid = true;
+
+  // Bad flux_norm_ratio (0.50 < 0.75) must block handoff.
+  in.flux_norm_ratio = 0.50f;
+  StateOutput out = driveToClosedLoop(sm, in);
+  TEST_ASSERT_EQUAL(DriveState::OPENLOOP_RAMP, out.state);
+
+  // Good flux_norm_ratio but huge observer vs AS5600 speed mismatch must also block handoff.
+  sm.reset();
+  in.flux_norm_ratio = 1.0f;
+  in.wheel_meas_rad_s = 0.70f;  // 14.0 motor rad/s vs observer 28.0 rad/s -> err 14 > 7.5
+  out = driveToClosedLoop(sm, in);
+  TEST_ASSERT_EQUAL(DriveState::OPENLOOP_RAMP, out.state);
+
+  // Matching AS5600 speed and converged flux_norm_ratio allows handoff cleanly.
+  sm.reset();
+  in.wheel_meas_rad_s = 1.40f;
+  out = driveToClosedLoop(sm, in);
+  TEST_ASSERT_EQUAL(DriveState::CLOSEDLOOP_OBSERVER, out.state);
+}
+
+void test_preemptive_desync_guard_falls_back_before_oc() {
+  DriveStateMachine sm;
+  StateInput in;
+  in.use_observer = true;
+  in.outer_loop_enabled = true;
+  in.as5600_ok = true;
+  in.cmd_motor_rad_s = 30.0f;
+  in.observer_rad_s = 29.0f;
+  in.wheel_meas_rad_s = 1.45f;
+  in.phase_err_rad = 1.20f;
+  in.flux_norm_ratio = 1.0f;
+  in.id_meas_a = 0.0f;
+
+  StateOutput out = driveToClosedLoop(sm, in);
+  TEST_ASSERT_EQUAL(DriveState::CLOSEDLOOP_OBSERVER, out.state);
+
+  in.now_ms += sl_cfg::kHandoffGraceMs + 20;
+  sm.step(in);
+
+  // Sudden |id| surge (> 1.6 A) must trigger pre-emptive soft fallback to OPENLOOP_RAMP after 80 ms.
+  in.id_meas_a = 2.0f;
+  in.now_ms += 20;
+  out = sm.step(in);
+  TEST_ASSERT_EQUAL(DriveState::CLOSEDLOOP_OBSERVER, out.state);
+
+  in.now_ms += sl_cfg::kDesyncDetectMs;
+  out = sm.step(in);
+  TEST_ASSERT_EQUAL(DriveState::OPENLOOP_RAMP, out.state);
+  TEST_ASSERT_TRUE(out.soft_fallback_triggered);
+  TEST_ASSERT_TRUE(out.desync_fallback_triggered);
+}
+
+void test_low_speed_if_slip_slowback_reduces_frequency() {
+  // Small lag inside threshold -> scale = 1.0.
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f,
+                           sl_ctrl::computeIfSlipSlowbackScale(10.0f, 0.40f, true, true));
+  // Heavy lag -> scale drops toward kIfSlipSlowbackMinScale (0.55) to avoid synchronous pull-out.
+  const float scale = sl_ctrl::computeIfSlipSlowbackScale(10.0f, 0.10f, true, true);
+  TEST_ASSERT_TRUE(scale < 0.80f);
+  TEST_ASSERT_TRUE(scale >= sl_cfg::kIfSlipSlowbackMinScale);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_plan_a_startup_handoff_to_closed_loop);
@@ -821,5 +1011,13 @@ int main() {
   RUN_TEST(test_adaptive_if_current_handles_nan_and_negative_idle);
   RUN_TEST(test_observer_sanitizes_bad_params_and_resists_huge_currents);
   RUN_TEST(test_state_machine_nan_wheel_and_v_dq_and_backwards_dt);
+  RUN_TEST(test_mtpa_computes_negative_id_and_respects_current_circle);
+  RUN_TEST(test_deadtime_dq_comp_matches_clarke_park_sign_and_bounds);
+  RUN_TEST(test_dual_feedback_speed_controller_tracks_as5600_and_anti_windups);
+  RUN_TEST(test_two_point_flux_and_deadtime_identification);
+  RUN_TEST(test_observer_vin_scale_compensates_supply_sag);
+  RUN_TEST(test_handoff_gated_by_flux_norm_and_as5600_speed_match);
+  RUN_TEST(test_preemptive_desync_guard_falls_back_before_oc);
+  RUN_TEST(test_low_speed_if_slip_slowback_reduces_frequency);
   return UNITY_END();
 }

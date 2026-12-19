@@ -30,6 +30,8 @@ struct StateInput {
   float wheel_meas_rad_s = 0.0f;    // Measured wheel-shaft velocity from independent AS5600
   float phase_err_rad = 1.5707963f; // wrap(observer_el - openloop_el); +pi/2 at no-load I/f sync
   bool phase_valid = true;          // False until observer has run at least once
+  float flux_norm_ratio = 1.0f;     // Active-flux norm / psi_m (must converge near 1.0 before handoff)
+  float id_meas_a = 0.0f;           // Measured d-axis current for pre-emptive desync guard
   float openloop_current_max_a = sl_cfg::kOpenLoopCurrentDefaultA;
   float active_power_w = 0.0f;      // Mechanical active power for pre-emptive adaptive I/f current
   float flux_linkage_wb = 0.00306f; // Motor flux linkage for power-based Iq_load estimate
@@ -50,8 +52,9 @@ struct StateOutput {
   uint8_t resync_count = 0;
   bool state_changed = false;
   bool resync_triggered = false;
-  bool soft_fallback_triggered = false;  // True on smooth CLOSEDLOOP -> I/f fallback without ALIGN_LOCK stop
-  bool observer_lock_slow = false;       // One-shot warning when climbing I/f exceeds kMaxClimbingOpenLoopMs
+  bool soft_fallback_triggered = false;    // True on smooth CLOSEDLOOP -> I/f fallback without ALIGN_LOCK stop
+  bool desync_fallback_triggered = false;  // True when pre-emptive desync guard triggered soft fallback
+  bool observer_lock_slow = false;         // One-shot warning when climbing I/f exceeds kMaxClimbingOpenLoopMs
 };
 
 // Pure C++ state machine for hybrid I/f <-> sensorless observer control, outer AS5600 PI, and stall protection.
@@ -88,6 +91,8 @@ class DriveStateMachine {
 
   bool fallback_low_active_ = false;
   uint32_t fallback_low_since_ms_ = 0;
+  bool desync_active_ = false;
+  uint32_t desync_since_ms_ = 0;
 
   float outer_integrator_ = 0.0f;
   bool stall_active_ = false;

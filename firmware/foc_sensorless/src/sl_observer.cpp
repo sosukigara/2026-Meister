@@ -85,13 +85,19 @@ void ActiveFluxOrtegaCore::reset(float initial_elec_angle_rad, float initial_ele
 }
 
 void ActiveFluxOrtegaCore::step(float u_alpha_v, float u_beta_v, float i_alpha_a, float i_beta_a,
-                                float dt_s, float enc_elec_rad_s, bool enc_valid) {
+                                float dt_s, float enc_elec_rad_s, bool enc_valid, float vin_scale) {
   if (!std::isfinite(u_alpha_v) || !std::isfinite(u_beta_v) || !std::isfinite(i_alpha_a) ||
       !std::isfinite(i_beta_a) || !std::isfinite(dt_s) || dt_s <= 1e-6f) {
     return;
   }
   const float psi_m = p_.flux_linkage_wb;
   if (psi_m <= 1e-5f) return;
+
+  const float v_scale = std::isfinite(vin_scale)
+                            ? clampValue(vin_scale, sl_cfg::kVinScaleMin, sl_cfg::kVinScaleMax)
+                            : 1.0f;
+  u_alpha_v *= v_scale;
+  u_beta_v *= v_scale;
 
   const float dt = clampValue(dt_s, 1e-5f, 0.02f);
   const float r_eff = p_.r_ph_ohms + p_.r_extra_ohms;
@@ -107,16 +113,17 @@ void ActiveFluxOrtegaCore::step(float u_alpha_v, float u_beta_v, float i_alpha_a
   const float s_a = std::tanh(i_a / i_th);
   const float s_b = std::tanh(i_b / i_th);
   const float s_c = std::tanh(i_c / i_th);
-  const float v_dt_alpha = (2.0f / 3.0f) * p_.v_deadtime_v * (s_a - 0.5f * (s_b + s_c));
-  const float v_dt_beta = kInvSqrt3 * p_.v_deadtime_v * (s_b - s_c);
+  const float v_dt_eff = p_.v_deadtime_v * v_scale;
+  const float v_dt_alpha = (2.0f / 3.0f) * v_dt_eff * (s_a - 0.5f * (s_b + s_c));
+  const float v_dt_beta = kInvSqrt3 * v_dt_eff * (s_b - s_c);
   float u_a_eff = u_alpha_v - v_dt_alpha;
   float u_b_eff = u_beta_v - v_dt_beta;
 
-  // Subtract bounded d-axis disturbance residual estimated by the lightweight LESO.
+  // Keep d-axis residual (dist_d_v_) diagnostic-only: subtracting it from u_a_eff/u_b_eff creates
+  // positive feedback on any small angle lag (u_d_hat = -vq*sin(dtheta)), biasing theta_hat until
+  // dist_d_v_ saturates.
   const float cos_t = std::cos(theta_hat_);
   const float sin_t = std::sin(theta_hat_);
-  u_a_eff -= dist_d_v_ * cos_t;
-  u_b_eff -= dist_d_v_ * sin_t;
 
   // Boldea Active Flux: eta = x - Lq * i turns salient IPMSM (Lq/Ld ~ 1.6) into fictitious SPMSM
   // whose active flux vector aligns directly with the rotor d-axis.
@@ -145,10 +152,14 @@ void ActiveFluxOrtegaCore::step(float u_alpha_v, float u_beta_v, float i_alpha_a
   flux_norm_ = std::hypot(eta_a_new, eta_b_new);
   flux_valid_ = flux_norm_ >= (psi_m * 0.25f);
 
+  // Predict theta_hat to the end of the step before comparing against theta_flux_(t+dt) so the
+  // PLL does not accumulate a systematic +omega_e*dt phase lead at high electrical speeds.
+  const float theta_pred = normalizeAngle2Pi(theta_hat_ + omega_hat_ * dt);
+
   float theta_err = 0.0f;
   if (flux_valid_) {
     theta_flux_ = normalizeAngle2Pi(std::atan2(eta_b_new, eta_a_new));
-    theta_err = wrapAnglePi(theta_flux_ - theta_hat_);
+    theta_err = wrapAnglePi(theta_flux_ - theta_pred);
   }
 
   // Second-order PLL with low-bandwidth 1/20 AS5600 velocity guidance to prevent low-speed drift
@@ -165,7 +176,7 @@ void ActiveFluxOrtegaCore::step(float u_alpha_v, float u_beta_v, float i_alpha_a
   const float pll_p_step = clampValue(kp * dt, 0.0f, 0.5f);
   omega_hat_ =
       clampValue(omega_hat_ + (ki * theta_err + enc_guide) * dt, -p_.max_elec_rad_s, p_.max_elec_rad_s);
-  theta_hat_ = normalizeAngle2Pi(theta_hat_ + omega_hat_ * dt + pll_p_step * theta_err);
+  theta_hat_ = normalizeAngle2Pi(theta_pred + pll_p_step * theta_err);
 
   // Lightweight d-axis LESO: in steady state d-axis BEMF is zero, so u_d - R_eff*i_d + w_e*Lq*i_q
   // isolates unmodeled dead-time / resistance residual.

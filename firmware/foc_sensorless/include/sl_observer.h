@@ -36,8 +36,9 @@ class ActiveFluxOrtegaCore {
 
   // Advances observer by dt_s using stationary-frame command voltage and measured current.
   // enc_elec_rad_s is wheel_vel_rad_s * gear_ratio * pole_pairs when AS5600 is valid.
+  // vin_scale = measured_vin / driver_nominal_vin corrects PWM voltage amplitude during supply sag.
   void step(float u_alpha_v, float u_beta_v, float i_alpha_a, float i_beta_a, float dt_s,
-            float enc_elec_rad_s = 0.0f, bool enc_valid = false);
+            float enc_elec_rad_s = 0.0f, bool enc_valid = false, float vin_scale = 1.0f);
 
   float electricalAngleRad() const { return theta_hat_; }
   float rawFluxAngleRad() const { return theta_flux_; }
@@ -46,6 +47,9 @@ class ActiveFluxOrtegaCore {
     return p_.pole_pairs > 0 ? (omega_hat_ / static_cast<float>(p_.pole_pairs)) : 0.0f;
   }
   float fluxNormWb() const { return flux_norm_; }
+  float fluxRatio() const {
+    return p_.flux_linkage_wb > 1e-5f ? (flux_norm_ / p_.flux_linkage_wb) : 0.0f;
+  }
   float disturbanceDVolts() const { return dist_d_v_; }
   bool fluxValid() const { return flux_valid_; }
 
