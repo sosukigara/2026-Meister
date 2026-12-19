@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 'use strict';
 
-const WIDTH_KEY = 'meister.dock.width.v3';
+const WIDTH_KEY = 'meister.dock.width.v4';
 const CAM_KEY = 'meister.cam.collapsed.v3';
-const MIN_DOCK_W = 280;
-const MAX_DOCK_W = 560;
+const MIN_DOCK_W = 340;
+const MAX_DOCK_W = 640;
 
 export function createDock({
   dockEl,
@@ -102,7 +102,7 @@ export function createDock({
   if (splitterEl && dockEl) {
     let dragging = false;
     let startX = 0;
-    let startW = 360;
+    let startW = 440;
 
     splitterEl.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return;
@@ -133,10 +133,10 @@ export function createDock({
     splitterEl.addEventListener('keydown', (event) => {
       const cur = dockEl.getBoundingClientRect().width;
       if (event.key === 'ArrowLeft') {
-        applyWidth(cur + 24);
+        applyWidth(cur + 32);
         event.preventDefault();
       } else if (event.key === 'ArrowRight') {
-        applyWidth(cur - 24);
+        applyWidth(cur - 32);
         event.preventDefault();
       }
     });

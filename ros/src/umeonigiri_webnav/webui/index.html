@@ -28,14 +28,14 @@
       <h1 class="brand-name">Meister</h1>
     </div>
     <span class="mode-tag" id="mode-badge" data-tone="idle">—</span>
-    <button id="btn-switch-mode" class="btn btn-ghost btn-xs" type="button" hidden>保存地図ナビへ</button>
+    <button id="btn-switch-mode" class="btn btn-ghost btn-sm" type="button" hidden>保存地図ナビへ</button>
     <span class="v-rule" aria-hidden="true"></span>
     <div class="save-inline">
       <input id="map-name" class="field-inline" type="text" maxlength="64"
              placeholder="地図名（空で自動）"
              title="英数字と _ - のみ"
              autocomplete="off" spellcheck="false" aria-label="保存する地図の名前">
-      <button id="btn-save-map" class="btn btn-flat btn-xs" type="button">地図保存</button>
+      <button id="btn-save-map" class="btn btn-flat btn-sm" type="button">地図保存</button>
     </div>
   </div>
 
@@ -84,14 +84,14 @@
         <button id="btn-pan" class="tool-btn" type="button" title="移動モード" aria-pressed="false">移動</button>
         <span class="v-rule-sm" aria-hidden="true"></span>
         <button id="btn-zoom-in" class="tool-btn tool-icon" type="button" title="拡大 (+)" aria-label="拡大">
-          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         </button>
         <button id="btn-zoom-out" class="tool-btn tool-icon" type="button" title="縮小 (−)" aria-label="縮小">
-          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         </button>
         <button id="btn-fit" class="tool-btn" type="button" title="全体表示 (F)" aria-label="全体表示">全体</button>
         <button id="btn-clear-trail" class="tool-btn tool-icon" type="button" title="走行軌跡を消去" aria-label="走行軌跡を消去">
-          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3 12.5 6 8.5l3 2.5 4-7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 12.5 6 8.5l3 2.5 4-7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
       </div>
     </div>
@@ -130,7 +130,7 @@
         <div class="panel-tools">
           <button id="btn-vision-expand" class="btn btn-icon btn-xs" type="button"
                   title="拡大表示" aria-label="拡大表示" aria-haspopup="dialog">
-            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
               <path d="M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </button>
@@ -140,7 +140,7 @@
           </button>
           <button id="btn-cam-collapse" class="btn btn-icon btn-xs" type="button"
                   title="カメラ枠を折りたたむ" aria-label="カメラ枠を折りたたむ" aria-expanded="true">
-            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
               <path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </button>
@@ -206,10 +206,10 @@
             <button id="btn-add-coord" class="btn btn-ghost btn-xs" type="button" title="座標指定で追加">座標</button>
             <button id="btn-reverse" class="btn btn-ghost btn-xs" type="button" title="順番を逆転" disabled>逆順</button>
             <button id="btn-undo" class="btn btn-icon btn-xs" type="button" title="1つ戻す (Z)" aria-label="1つ戻す">
-              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6.5 4 3 7.5 6.5 11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 7.5h6a3.5 3.5 0 0 1 0 7H7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6.5 4 3 7.5 6.5 11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 7.5h6a3.5 3.5 0 0 1 0 7H7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
             </button>
             <button id="btn-clear" class="btn btn-icon btn-xs" type="button" title="全消去 (C)" aria-label="全消去">
-              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3.5 5h9M6.5 5V3.5h3V5M5 5l.5 7.5h5L11 5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 5h9M6.5 5V3.5h3V5M5 5l.5 7.5h5L11 5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
           </div>
         </div>
@@ -491,7 +491,7 @@
     <div class="dialog-head">
       <h2 id="point-dialog-title">目的地を追加</h2>
       <button id="point-close" class="btn btn-icon btn-xs" type="button" title="閉じる" aria-label="閉じる">
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
       </button>
     </div>
     <p class="dialog-note" id="point-dialog-note">地図座標 (m) と向き (°) を入力します。</p>
@@ -524,7 +524,7 @@
     <div class="dialog-head">
       <h2 id="maps-title">保存済み地図</h2>
       <button id="maps-close" class="btn btn-icon btn-xs" type="button" title="閉じる" aria-label="閉じる">
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
       </button>
     </div>
     <p class="dialog-note" id="maps-note">保存されている地図の一覧です。</p>
@@ -542,7 +542,7 @@
     <div class="dialog-head">
       <h2 id="vision-dialog-title">カメラ映像</h2>
       <button id="vision-dialog-close" class="btn btn-icon btn-xs" type="button" title="閉じる" aria-label="閉じる">
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
       </button>
     </div>
     <div class="vision-dialog-stage">
@@ -557,7 +557,7 @@
     <div class="dialog-head">
       <h2 id="param-title">ROS パラメータ</h2>
       <button id="param-close" class="btn btn-icon btn-xs" type="button" title="閉じる" aria-label="閉じる">
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
       </button>
     </div>
     <p class="dialog-note" id="param-note"><code>ros2 param set</code> 相当でノード設定を即時反映します。</p>
@@ -579,7 +579,7 @@
     <div class="dialog-head">
       <h2 id="help-title">キーボード操作</h2>
       <button id="help-close" class="btn btn-icon btn-xs" type="button" title="閉じる" aria-label="閉じる">
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
       </button>
     </div>
     <dl class="help-list">
