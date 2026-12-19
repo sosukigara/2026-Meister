@@ -403,6 +403,33 @@ TEST_F(NavPluginsFixture, ExactPathTrackerDynamicParamsAndFootprintCornerCollisi
         controller->computeVelocityCommands(pose, vel, nullptr),
         nav2_core::NoValidControl);
 
+    // Also verify in-place rotation checks rectangular footprint sweep against lethal obstacles.
+    cm->resetMap(0, 0, cm->getSizeInCellsX(), cm->getSizeInCellsY());
+    // Robot at (1.0, 2.5) facing +pi (180 deg away from +X path) -> triggers in-place spin.
+    geometry_msgs::msg::PoseStamped rev_pose;
+    rev_pose.header.frame_id = "odom";
+    rev_pose.pose.position.x = 1.0;
+    rev_pose.pose.position.y = 2.5;
+    rev_pose.pose.orientation.z = 1.0;
+    rev_pose.pose.orientation.w = 0.0;
+    // Place lethal obstacle just ahead of the rotating rectangular corner sweep at yaw=pi.
+    // At yaw=pi, corners are at (1.0 +/- 0.394, 2.5 +/- 0.224); rotating either CCW or CW
+    // sweeps the (+/-0.394, +0.224) corner into (1.0 +/- 0.37, 2.75).
+    ASSERT_TRUE(cm->worldToMap(1.37, 2.75, obs_mx, obs_my));
+    cm->setCost(obs_mx, obs_my, nav2_costmap_2d::LETHAL_OBSTACLE);
+    ASSERT_TRUE(cm->worldToMap(0.63, 2.75, obs_mx, obs_my));
+    cm->setCost(obs_mx, obs_my, nav2_costmap_2d::LETHAL_OBSTACLE);
+    bool threw_on_spin = false;
+    for (int k = 0; k < 40; ++k) {
+      try {
+        (void)controller->computeVelocityCommands(rev_pose, vel, nullptr);
+      } catch (const nav2_core::NoValidControl&) {
+        threw_on_spin = true;
+        break;
+      }
+    }
+    EXPECT_TRUE(threw_on_spin);
+
     cm->resetMap(0, 0, cm->getSizeInCellsX(), cm->getSizeInCellsY());
     controller->deactivate();
     controller->cleanup();

@@ -85,8 +85,8 @@ controller_server:
     general_goal_checker:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.012
-      yaw_goal_tolerance: 0.020
+      xy_goal_tolerance: 0.030
+      yaw_goal_tolerance: 0.050
 
     # Unified custom C++17 tracker tuned for 6W 4WS (front 2 + rear 2 steered, in-place pivot capable).
     FollowPath:
@@ -98,7 +98,7 @@ controller_server:
       max_linear_decel: 0.70
       max_angular_accel: 2.20
       max_lateral_accel: 0.15
-      k_y: 28.0
+      k_y: 12.0
       k_theta: 8.5
       k_i_lat: 0.85
       max_lat_integral_rad: 0.18
@@ -111,8 +111,9 @@ controller_server:
       start_rotate_enter_rad: 0.35
       start_rotate_exit_rad: 0.04
       start_rotate_vel: 0.85
-      goal_xy_tolerance: 0.012
-      goal_yaw_tolerance: 0.020
+      # Strictly tighter than SimpleGoalChecker (0.030 m / 0.050 rad) to prevent goal-check deadlock.
+      goal_xy_tolerance: 0.024
+      goal_yaw_tolerance: 0.040
       transform_tolerance: 0.15
       collision_check_time_s: 0.65
 
@@ -130,7 +131,8 @@ planner_server:
       safety_cost: 175
       goal_tolerance_m: 0.10
       sample_spacing_m: 0.015
-      min_turning_radius_m: 0.70
+      # ~28% steering margin above physical 0.70 m R_min so feedback retains inward turning headroom on curves.
+      min_turning_radius_m: 0.90
       smooth_iterations: 160
       smooth_weight: 0.45
       data_weight: 0.015

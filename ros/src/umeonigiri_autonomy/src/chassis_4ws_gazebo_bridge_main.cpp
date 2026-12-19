@@ -205,17 +205,26 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
       }
     }
 
-    // Closed-loop IMU yaw-rate PI trim compensates middle-wheel scrub during 4WS turns.
+    // Closed-loop IMU yaw-rate PI trim compensates middle-wheel scrub during 4WS turns
+    // with smooth authority ramp and anti-windup to prevent step jumps near low |wz|.
     double wz_eff = wz;
     const double imu_age = has_imu_ ? (t_now - last_imu_time_).seconds() : -1.0;
-    if (std::abs(wz) > 0.05 && has_imu_ && imu_age >= 0.0 && imu_age <= 0.25) {
+    const double abs_wz = std::abs(wz);
+    const double blend = std::clamp((abs_wz - 0.02) / 0.06, 0.0, 1.0);
+    if (blend > 0.0 && has_imu_ && imu_age >= 0.0 && imu_age <= 0.25) {
       const double wz_err = wz - imu_wz_;
-      wz_int_ = std::clamp(wz_int_ + wz_err * dt, -0.35, 0.35);
-      const double max_trim = 0.25 * std::abs(wz);
+      const double max_trim = 0.25 * abs_wz * blend;
+      const double raw_trim = 0.45 * wz_err + 2.20 * wz_int_;
+      const bool saturated =
+          (raw_trim >= max_trim && wz_err > 0.0) ||
+          (raw_trim <= -max_trim && wz_err < 0.0);
+      if (!saturated) {
+        wz_int_ = std::clamp(wz_int_ + wz_err * dt * blend, -0.35, 0.35);
+      }
       const double trim = std::clamp(0.45 * wz_err + 2.20 * wz_int_, -max_trim, max_trim);
       wz_eff = wz + trim;
     } else {
-      wz_int_ = 0.0;
+      wz_int_ *= std::exp(-5.0 * dt);
     }
 
     const auto kin = umeonigiri_autonomy::ComputeChassis4wsKinematics(

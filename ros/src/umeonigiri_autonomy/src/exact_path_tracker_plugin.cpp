@@ -190,6 +190,13 @@ class ExactPathTracker : public nav2_core::Controller {
       plan_pts_scratch_.push_back({ps.pose.position.x, ps.pose.position.y});
     }
     global_frame_ = path.header.frame_id;
+    has_goal_pose_ = !path.poses.empty();
+    if (has_goal_pose_) {
+      goal_pose_ = path.poses.back();
+      if (goal_pose_.header.frame_id.empty()) {
+        goal_pose_.header.frame_id = global_frame_;
+      }
+    }
     core_.SetPath(plan_pts_scratch_, goal_yaw);
   }
 
@@ -197,7 +204,6 @@ class ExactPathTracker : public nav2_core::Controller {
       const geometry_msgs::msg::PoseStamped& pose,
       const geometry_msgs::msg::Twist& velocity,
       nav2_core::GoalChecker* goal_checker) override {
-    (void)goal_checker;
     if (!clock_ || !costmap_ros_) {
       throw nav2_core::ControllerException("ExactPathTracker is not configured");
     }
@@ -241,7 +247,65 @@ class ExactPathTracker : public nav2_core::Controller {
     TrackerCommand cmd = core_.ComputeVelocity(
         robot, dt, velocity.linear.x, velocity.angular.z);
 
-    if (cmd.vx > 0.02 && collision_check_time_s_ > 0.0) {
+    // Prevent deadlock when core_ declares goal_reached but Nav2's GoalChecker disagrees
+    // (e.g. minor odom/map TF skew or tighter external GoalChecker tolerances).
+    if (cmd.goal_reached && goal_checker != nullptr && has_goal_pose_) {
+      geometry_msgs::msg::PoseStamped goal_in_pose_frame = goal_pose_;
+      bool tf_ok = true;
+      if (!pose.header.frame_id.empty() && !goal_in_pose_frame.header.frame_id.empty() &&
+          goal_in_pose_frame.header.frame_id != pose.header.frame_id) {
+        if (tf_) {
+          try {
+            goal_in_pose_frame.header.stamp = rclcpp::Time(0, 0, clock_->get_clock_type());
+            goal_in_pose_frame = tf_->transform(
+                goal_in_pose_frame, pose.header.frame_id,
+                tf2::durationFromSec(transform_tolerance_));
+          } catch (const tf2::TransformException&) {
+            tf_ok = false;
+          }
+        } else {
+          tf_ok = false;
+        }
+      }
+      if (tf_ok && !goal_checker->isGoalReached(pose.pose, goal_in_pose_frame.pose, velocity)) {
+        const double gdx = goal_in_pose_frame.pose.position.x - pose.pose.position.x;
+        const double gdy = goal_in_pose_frame.pose.position.y - pose.pose.position.y;
+        const double gdist = std::hypot(gdx, gdy);
+        const double cur_yaw = tf2::getYaw(pose.pose.orientation);
+        const double goal_yaw = tf2::getYaw(goal_in_pose_frame.pose.orientation);
+        const double dyaw = std::remainder(goal_yaw - cur_yaw, 2.0 * M_PI);
+        const bool can_pivot =
+            (active_cfg_.min_turning_radius_m <= 1e-3) ||
+            active_cfg_.allow_in_place_rotation_with_min_radius;
+        if (gdist > 0.5 * active_cfg_.goal_xy_tolerance) {
+          const double bearing = std::atan2(gdy, gdx);
+          const double e_b = std::remainder(bearing - cur_yaw, 2.0 * M_PI);
+          if (can_pivot && std::abs(e_b) > 0.25) {
+            cmd.vx = 0.0;
+            cmd.wz = std::copysign(
+                std::clamp(2.5 * std::abs(e_b), 0.08, active_cfg_.start_rotate_vel), e_b);
+          } else {
+            const double v_nudge = std::min(active_cfg_.max_linear_vel,
+                                            std::max(0.015, 0.5 * gdist));
+            cmd.vx = v_nudge;
+            cmd.wz = std::clamp(active_cfg_.k_theta * e_b,
+                                -active_cfg_.max_angular_vel, active_cfg_.max_angular_vel);
+            if (active_cfg_.min_turning_radius_m > 1e-3) {
+              const double max_w = cmd.vx / active_cfg_.min_turning_radius_m;
+              cmd.wz = std::clamp(cmd.wz, -max_w, max_w);
+            }
+          }
+        } else if (can_pivot && std::abs(dyaw) > 1e-3) {
+          cmd.vx = 0.0;
+          cmd.wz = std::copysign(
+              std::clamp(2.5 * std::abs(dyaw), 0.06, active_cfg_.start_rotate_vel), dyaw);
+        }
+        cmd.goal_reached = false;
+        core_.OverrideLastCommand(cmd.vx, cmd.wz);
+      }
+    }
+
+    if ((cmd.vx > 0.02 || std::abs(cmd.wz) > 0.02) && collision_check_time_s_ > 0.0) {
       const ForwardClearance clearance =
           EvaluateForwardClearance(pose, cmd.vx, cmd.wz, cmd.remaining_dist_m);
       if (clearance.blocked) {
@@ -316,9 +380,16 @@ class ExactPathTracker : public nav2_core::Controller {
         return res;
       }
     }
-    // Clamp collision horizon to remaining distance so walls past the goal do not false-trigger.
-    const double max_check_dist = std::max(0.05, remaining_dist_m - 0.04);
-    const double check_time = std::min(collision_check_time_s_, max_check_dist / std::max(vx, 0.05));
+    // Clamp forward collision horizon to remaining distance so walls past the goal do not
+    // false-trigger; for in-place rotations, simulate rotation sweep directly.
+    const bool pure_rotation = (vx <= 0.02);
+    double check_time = collision_check_time_s_;
+    if (pure_rotation) {
+      check_time = std::min(collision_check_time_s_, 0.50);
+    } else {
+      const double max_check_dist = std::max(0.05, remaining_dist_m - 0.04);
+      check_time = std::min(collision_check_time_s_, max_check_dist / std::max(vx, 0.05));
+    }
     if (check_time <= 0.02) {
       return res;
     }
@@ -407,23 +478,32 @@ class ExactPathTracker : public nav2_core::Controller {
           max_cost = c;
         }
       }
-      // Check rectangular footprint corners against lethal obstacles so elongated 6W chassis
-      // corners cannot clip obstacles during tight turns even when the inscribed center is clear.
+      // Check rectangular footprint corners AND edge midpoints against lethal obstacles so
+      // elongated 6W chassis corners/sides cannot clip obstacles during tight turns or spins.
       if (!footprint.empty()) {
         const double cy = std::cos(sim_yaw);
         const double sy = std::sin(sim_yaw);
-        for (const auto& pt : footprint) {
-          const double fx = x + pt.x * cy - pt.y * sy;
-          const double fy = y + pt.x * sy + pt.y * cy;
-          std::size_t fmx = 0;
-          std::size_t fmy = 0;
-          if (world_to_cell(fx, fy, fmx, fmy)) {
-            const unsigned char fc = char_map[fmy * stride_x + fmx];
-            if (fc != nav2_costmap_2d::NO_INFORMATION && fc >= nav2_costmap_2d::LETHAL_OBSTACLE) {
-              if (!(start_in_collision && i <= 2)) {
-                res.blocked = true;
-                res.speed_scale = 0.0;
-                return res;
+        const std::size_t n_fp = footprint.size();
+        for (std::size_t idx = 0; idx < n_fp; ++idx) {
+          const auto& pt = footprint[idx];
+          const auto& next_pt = footprint[(idx + 1) % n_fp];
+          const double sample_pts[2][2] = {
+              {pt.x, pt.y},
+              {0.5 * (pt.x + next_pt.x), 0.5 * (pt.y + next_pt.y)},
+          };
+          for (const auto& sp : sample_pts) {
+            const double fx = x + sp[0] * cy - sp[1] * sy;
+            const double fy = y + sp[0] * sy + sp[1] * cy;
+            std::size_t fmx = 0;
+            std::size_t fmy = 0;
+            if (world_to_cell(fx, fy, fmx, fmy)) {
+              const unsigned char fc = char_map[fmy * stride_x + fmx];
+              if (fc != nav2_costmap_2d::NO_INFORMATION && fc >= nav2_costmap_2d::LETHAL_OBSTACLE) {
+                if (!(start_in_collision && i <= 2)) {
+                  res.blocked = true;
+                  res.speed_scale = 0.0;
+                  return res;
+                }
               }
             }
           }
@@ -446,6 +526,8 @@ class ExactPathTracker : public nav2_core::Controller {
   rclcpp::Logger logger_{rclcpp::get_logger("ExactPathTracker")};
   std::mutex state_mutex_;
   std::string global_frame_;
+  geometry_msgs::msg::PoseStamped goal_pose_;
+  bool has_goal_pose_{false};
   TrackerConfig base_cfg_;
   TrackerConfig active_cfg_;
   std::vector<Point2D> plan_pts_scratch_;

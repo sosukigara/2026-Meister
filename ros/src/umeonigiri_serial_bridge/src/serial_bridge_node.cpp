@@ -168,18 +168,26 @@ class SerialBridgeNode final : public rclcpp::Node {
           {
             std::lock_guard<std::mutex> lock(ext_imu_mutex_);
             const double imu_age = now_s - last_ext_imu_s_;
-            if (std::fabs(msg.angular.z) > 0.05 && has_ext_imu_wz_ &&
-                imu_age >= 0.0 && imu_age <= 0.25) {
-              const double dt = (last_cmd_trim_s_ > 0.0)
-                                    ? std::clamp(now_s - last_cmd_trim_s_, 0.002, 0.1)
-                                    : 0.02;
+            const double dt = (last_cmd_trim_s_ > 0.0)
+                                  ? std::clamp(now_s - last_cmd_trim_s_, 0.002, 0.1)
+                                  : 0.02;
+            const double abs_wz = std::fabs(msg.angular.z);
+            const double blend = std::clamp((abs_wz - 0.02) / 0.06, 0.0, 1.0);
+            if (blend > 0.0 && has_ext_imu_wz_ && imu_age >= 0.0 && imu_age <= 0.25) {
               const double wz_err = msg.angular.z - ext_imu_wz_;
-              wz_trim_int_ = std::clamp(wz_trim_int_ + wz_err * dt, -0.35, 0.35);
-              const double max_trim = 0.25 * std::fabs(msg.angular.z);
+              const double max_trim = 0.25 * abs_wz * blend;
+              const double raw_trim = 0.40 * wz_err + 1.80 * wz_trim_int_;
+              const bool saturated =
+                  (raw_trim >= max_trim && wz_err > 0.0) ||
+                  (raw_trim <= -max_trim && wz_err < 0.0);
+              if (!saturated) {
+                wz_trim_int_ = std::clamp(wz_trim_int_ + wz_err * dt * blend, -0.35, 0.35);
+              }
               const double trim = std::clamp(0.40 * wz_err + 1.80 * wz_trim_int_, -max_trim, max_trim);
               wz_eff = msg.angular.z + trim;
             } else {
-              wz_trim_int_ = 0.0;
+              // Smooth exponential decay avoids step discontinuities when crossing low |wz|.
+              wz_trim_int_ *= std::exp(-5.0 * dt);
             }
             last_cmd_trim_s_ = now_s;
           }

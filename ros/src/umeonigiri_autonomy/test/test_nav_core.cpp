@@ -1113,5 +1113,132 @@ TEST(ShortestSmoothPlannerCore, MinTurningRadiusFilletKeepsOpenCornerWithinKinem
       << "max_curvature=" << res.max_curvature_inv_m;
 }
 
+TEST(ExactPathTrackerCore, ZeroOversteeringBiasOnConstantCurvatureArcWithLag) {
+  // Constant-curvature circular arc of radius R = 1.0 m (kappa = 1.0).
+  constexpr double kR = 1.0;
+  std::vector<Point2D> arc;
+  for (int i = 0; i <= 120; ++i) {
+    const double th = -0.5 * M_PI + (static_cast<double>(i) / 120.0) * M_PI;
+    arc.push_back({kR * std::cos(th), kR * std::sin(th) + kR});
+  }
+  TrackerConfig cfg;
+  cfg.max_linear_vel = 0.25;
+  cfg.min_linear_vel = 0.025;
+  cfg.max_angular_vel = 1.0;
+  cfg.max_linear_accel = 5.0;
+  cfg.max_angular_accel = 10.0;
+  cfg.k_y = 12.0;
+  cfg.k_theta = 8.5;
+  cfg.actuator_lag_s = 0.08;
+  cfg.curvature_lookahead_m = 0.02;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(arc);
+
+  // Start right on the arc at (0, 0), yaw = 0, moving steadily along the arc.
+  Pose2D robot{0.0, 0.0, 0.0};
+  constexpr double kDt = 0.02;
+  double max_cte = 0.0;
+  for (int k = 0; k < 80; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, kDt, 0.25, 0.25);
+    const double mid_yaw = robot.yaw + 0.5 * cmd.wz * kDt;
+    robot.x += cmd.vx * std::cos(mid_yaw) * kDt;
+    robot.y += cmd.vx * std::sin(mid_yaw) * kDt;
+    robot.yaw = std::remainder(robot.yaw + cmd.wz * kDt, 2.0 * M_PI);
+    const double dist_from_center = std::hypot(robot.x, robot.y - kR);
+    max_cte = std::max(max_cte, std::abs(dist_from_center - kR));
+  }
+  // Previously double-lead + theta_mid FB caused >2 cm inward corner-cutting on constant arcs.
+  EXPECT_LT(max_cte, 0.008) << "Steady arc corner-cutting max_cte=" << max_cte;
+}
+
+TEST(ExactPathTrackerCore, LateralGainKyIsActiveAtLowSpeed) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 60; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  auto run_once = [&](double ky) {
+    TrackerConfig cfg;
+    cfg.max_linear_vel = 0.25;
+    cfg.max_angular_vel = 5.0;
+    cfg.max_angular_accel = 200.0;
+    cfg.k_theta = 8.5;
+    cfg.k_y = ky;
+    cfg.damping_ratio = 0.85;
+    cfg.actuator_lag_s = 0.0;
+    ExactPathTrackerCore tracker(cfg);
+    tracker.SetPath(path);
+    Pose2D p{0.5, -0.02, 0.0};
+    return tracker.ComputeVelocity(p, 0.02, 0.25, 0.0).wz;
+  };
+  const double wz_soft = run_once(2.5);
+  const double wz_stiff = run_once(15.0);
+  EXPECT_GT(wz_stiff, wz_soft * 1.3) << "k_y had no effect: soft=" << wz_soft << " stiff=" << wz_stiff;
+}
+
+TEST(ExactPathTrackerCore, TerminalApproachWithMinTurningRadiusDoesNotOrbitOrStall) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 20; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  TrackerConfig cfg;
+  cfg.max_linear_vel = 0.25;
+  cfg.min_linear_vel = 0.025;
+  cfg.min_turning_radius_m = 0.70;
+  cfg.allow_in_place_rotation_with_min_radius = true;
+  cfg.goal_xy_tolerance = 0.020;
+  cfg.goal_yaw_tolerance = 0.050;
+  cfg.actuator_lag_s = 0.0;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path, 0.0);
+
+  // Place robot at the end of the path (x=1.0) with 4 cm lateral offset (rem_dist == 0, goal_dist == 0.04).
+  Pose2D robot{1.0, 0.04, 0.0};
+  constexpr double kDt = 0.02;
+  bool reached = false;
+  for (int k = 0; k < 600; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, kDt, 0.0, 0.0);
+    if (cmd.goal_reached) {
+      reached = true;
+      break;
+    }
+    // Whenever translating forward in terminal approach, speed must stay above serial_bridge kEpsilonVx (0.01).
+    if (cmd.vx > 1e-4) {
+      EXPECT_GE(cmd.vx, 0.011);
+    }
+    const double mid_yaw = robot.yaw + 0.5 * cmd.wz * kDt;
+    robot.x += cmd.vx * std::cos(mid_yaw) * kDt;
+    robot.y += cmd.vx * std::sin(mid_yaw) * kDt;
+    robot.yaw = std::remainder(robot.yaw + cmd.wz * kDt, 2.0 * M_PI);
+  }
+  EXPECT_TRUE(reached);
+  EXPECT_LE(std::hypot(robot.x - 1.0, robot.y), cfg.goal_xy_tolerance + 1e-3);
+}
+
+TEST(ExactPathTrackerCore, OutAndBackPathDoesNotWarpToReturnLegOn25cmPerturbation) {
+  // Outgoing leg: (0, 0) -> (3, 0), tight U-turn, return leg: (3, 0.15) -> (0, 0.15).
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 60; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  path.push_back({3.05, 0.075});
+  for (int i = 60; i >= 0; --i) {
+    path.push_back({0.05 * i, 0.15});
+  }
+  TrackerConfig cfg;
+  cfg.actuator_lag_s = 0.0;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path);
+
+  // Establish progress on outgoing leg around x = 0.5.
+  const auto cmd1 = tracker.ComputeVelocity({0.5, 0.0, 0.0}, 0.02);
+  EXPECT_GT(cmd1.remaining_dist_m, 5.0);
+
+  // Perturb laterally by 25 cm (closer to return leg y=0.15 than outgoing leg y=0.0):
+  // arc-length-bounded projection must stay on outgoing leg instead of jumping to return leg.
+  const auto cmd2 = tracker.ComputeVelocity({0.55, 0.25, 0.0}, 0.02);
+  EXPECT_GT(cmd2.remaining_dist_m, 4.5)
+      << "Warped to return leg! remaining_dist=" << cmd2.remaining_dist_m;
+}
+
 }  // namespace
 }  // namespace umeonigiri_autonomy

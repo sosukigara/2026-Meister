@@ -189,6 +189,9 @@ def generate_launch_description():
     bt_xml_file = os.path.join(
         pkg_share, 'config', 'bt_lowspeed_replan.xml'
     )
+    bt_through_xml_file = os.path.join(
+        pkg_share, 'config', 'bt_through_poses_precision.xml'
+    )
 
     with open(urdf_file, 'r') as f:
         robot_description = f.read()
@@ -397,7 +400,10 @@ def generate_launch_description():
             ComposableNode(
                 package='nav2_bt_navigator', plugin='nav2_bt_navigator::BtNavigator',
                 name='bt_navigator',
-                parameters=[nav2_params_file, {'default_nav_to_pose_bt_xml': bt_xml_file}],
+                parameters=[nav2_params_file, {
+                    'default_nav_to_pose_bt_xml': bt_xml_file,
+                    'default_nav_through_poses_bt_xml': bt_through_xml_file,
+                }],
                 extra_arguments=intra),
             ComposableNode(
                 package='nav2_velocity_smoother', plugin='nav2_velocity_smoother::VelocitySmoother',
@@ -436,7 +442,10 @@ def generate_launch_description():
             ComposableNode(
                 package='nav2_bt_navigator', plugin='nav2_bt_navigator::BtNavigator',
                 name='bt_navigator',
-                parameters=[nav2_params_file, {'default_nav_to_pose_bt_xml': bt_xml_file}],
+                parameters=[nav2_params_file, {
+                    'default_nav_to_pose_bt_xml': bt_xml_file,
+                    'default_nav_through_poses_bt_xml': bt_through_xml_file,
+                }],
                 extra_arguments=intra),
             ComposableNode(
                 package='nav2_velocity_smoother', plugin='nav2_velocity_smoother::VelocitySmoother',

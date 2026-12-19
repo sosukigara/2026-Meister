@@ -113,6 +113,9 @@ class ExactPathTrackerCore {
   std::vector<PathSample> samples_;
   std::vector<double> curvature_scratch_;
   std::size_t last_seg_idx_{0};
+  bool has_pose_progress_{false};
+  double last_proj_x_{0.0};
+  double last_proj_y_{0.0};
   bool rotating_to_start_{false};
   bool rotating_to_goal_{false};
   double goal_yaw_{0.0};

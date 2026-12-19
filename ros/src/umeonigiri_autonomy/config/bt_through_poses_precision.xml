@@ -1,0 +1,50 @@
+<!--
+  Precision NavigateThroughPoses Behavior Tree for 6W 4WS (front 2 + rear 2 steered).
+  - Uses tight RemovePassedGoals radius (0.08 m vs Nav2 default 0.50 m) so the robot actually
+    passes through every planned intermediate waypoint instead of cutting corners by 50 cm.
+  - Validates the active path at 5 Hz via IsPathValid and replans only when goals change or
+    a new obstacle invalidates the path, preventing periodic-replan path jumps.
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+      <PipelineSequence name="NavigateThroughPosesWithPrecision">
+        <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
+        <PlannerSelector selected_planner="{selected_planner}" default_planner="GridBased" topic_name="planner_selector"/>
+        <RateController hz="5.0" name="RateControllerThroughPosesCheck">
+          <RecoveryNode number_of_retries="1" name="RecoveryComputePathThroughPoses">
+            <ReactiveSequence name="UpdateGoalsAndPlan">
+              <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="0.08" robot_base_frame="base_footprint"/>
+              <Fallback name="FallbackComputePathThroughPoses">
+                <ReactiveSequence name="CheckIfNewThroughPathNeeded">
+                  <Inverter>
+                    <GlobalUpdatedGoal/>
+                  </Inverter>
+                  <IsPathValid path="{path}"/>
+                </ReactiveSequence>
+                <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+              </Fallback>
+            </ReactiveSequence>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+          </RecoveryNode>
+        </RateController>
+        <RecoveryNode number_of_retries="2" name="RecoveryFollowPath">
+          <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
+          <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+        </RecoveryNode>
+      </PipelineSequence>
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <RoundRobin name="RecoveryActions">
+          <Sequence name="ClearingActions">
+            <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
+          </Sequence>
+          <Spin name="SpinRecovery" spin_dist="1.57"/>
+          <BackUp name="BackUpRecovery" backup_dist="0.25" backup_speed="0.10"/>
+          <Wait name="WaitRecovery" wait_duration="3.0"/>
+        </RoundRobin>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>
