@@ -799,6 +799,18 @@ bool test_audit_bugfix_regressions()
       reversed);
     if (nan_tenths != 900) {return false;}
 
+    // STS3235 360-deg range [0..3600] centered at 180 deg must round-trip look_floor (+1.80 rad)
+    // and drop (-2.0616 rad) without clamping.
+    ServoAxisMap sts360{180.0, 1.0, 0, 3600};
+    const int16_t look_t = rad_to_servo_tenths(1.80, sts360);
+    const int16_t drop_t = rad_to_servo_tenths(-2.0616, sts360);
+    if (look_t <= 1800 || look_t >= 3600 || drop_t <= 0 || drop_t >= 1800) {return false;}
+    if (std::abs(servo_tenths_to_rad(look_t, sts360) - 1.80) > 0.002) {return false;}
+    if (std::abs(servo_tenths_to_rad(drop_t, sts360) - (-2.0616)) > 0.002) {return false;}
+    ServoAxisMap sts_neg{180.0, -1.0, 0, 3600};
+    const int16_t neg_t = rad_to_servo_tenths(1.25, sts_neg);
+    if (std::abs(servo_tenths_to_rad(neg_t, sts_neg) - 1.25) > 0.002) {return false;}
+
     CameraIntrinsics bad_intr{0, 0, 0.0};
     if (!std::isfinite(bad_intr.fx()) || bad_intr.fx() <= 0.0) {return false;}
 

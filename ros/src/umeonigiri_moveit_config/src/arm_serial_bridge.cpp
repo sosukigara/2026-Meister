@@ -40,26 +40,32 @@ public:
     cb_group_ = this->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
     // Default 100 Hz matches ESP32 MSTE_CONTROL_HZ for drift-free Hermite tracking.
     rate_hz_ = this->declare_parameter<double>("control_rate_hz", 100.0);
+    // J1/J3/J4 are STS3235 360-deg bus servos (center 180 deg = step 2048);
+    // J2 is DS 150 kg PWM shoulder pitch (center 90 deg = 1500 us).
     const auto centers = this->declare_parameter<std::vector<double>>(
-        "servo_center_deg", {90.0, 90.0, 90.0, 90.0});
+        "servo_center_deg", {180.0, 90.0, 180.0, 180.0});
     const auto signs =
       this->declare_parameter<std::vector<double>>("servo_sign", {1.0, 1.0, 1.0, 1.0});
     const auto mins =
       this->declare_parameter<std::vector<int64_t>>("servo_min_tenths", {0, 0, 0, 0});
     const auto maxs =
-      this->declare_parameter<std::vector<int64_t>>("servo_max_tenths", {1800, 1800, 1800, 1800});
+      this->declare_parameter<std::vector<int64_t>>("servo_max_tenths", {3600, 1800, 3600, 3600});
     gripper_close_threshold_ = this->declare_parameter<double>("gripper_close_threshold_m", 0.015);
 
     for (size_t i = 0; i < 4; ++i) {
-      axis_maps_[i].center_deg = (i < centers.size()) ? centers[i] : 90.0;
+      axis_maps_[i].center_deg = (i < centers.size()) ? centers[i] : ((i == 1) ? 90.0 : 180.0);
       axis_maps_[i].sign = (i < signs.size()) ? signs[i] : 1.0;
       axis_maps_[i].min_tenths = (i < mins.size()) ? static_cast<int>(mins[i]) : 0;
-      axis_maps_[i].max_tenths = (i < maxs.size()) ? static_cast<int>(maxs[i]) : 1800;
+      axis_maps_[i].max_tenths =
+        (i < maxs.size()) ? static_cast<int>(maxs[i]) : ((i == 1) ? 1800 : 3600);
     }
 
     arm_pub_ = this->create_publisher<std_msgs::msg::Int16MultiArray>("/cmd_arm_joint", 10);
     grip_pub_ = this->create_publisher<std_msgs::msg::UInt8>("/cmd_gripper", 10);
     js_pub_ = this->create_publisher<sensor_msgs::msg::JointState>("/joint_states", 10);
+    arm_fb_sub_ = this->create_subscription<std_msgs::msg::Int16MultiArray>(
+      "/arm_joint_feedback", 10,
+      [this](const std_msgs::msg::Int16MultiArray::SharedPtr msg) {on_arm_feedback(msg);});
 
     arm_server_ = rclcpp_action::create_server<FollowJointTrajectory>(
         this,
@@ -122,13 +128,30 @@ public:
   }
 
 private:
+  void on_arm_feedback(const std_msgs::msg::Int16MultiArray::SharedPtr msg)
+  {
+    if (!msg || msg->data.size() < 4) {
+      return;
+    }
+    std::lock_guard<std::mutex> lk(mtx_);
+    for (size_t i = 0; i < 4; ++i) {
+      // Negative values (< 0) mark open-loop axes (e.g. J2 PWM) that keep commanded position.
+      if (msg->data[i] >= 0) {
+        feedback_pos_[i] = umeonigiri_grasp::servo_tenths_to_rad(msg->data[i], axis_maps_[i]);
+        has_feedback_[i] = true;
+      }
+    }
+  }
+
   void publish_joint_states()
   {
     umeonigiri_grasp::Joint4 q{};
     double grip = 0.0;
     {
       std::lock_guard<std::mutex> lk(mtx_);
-      q = current_pos_;
+      for (size_t i = 0; i < 4; ++i) {
+        q[i] = has_feedback_[i] ? feedback_pos_[i] : current_pos_[i];
+      }
       grip = gripper_pos_;
     }
     sensor_msgs::msg::JointState msg;
@@ -308,11 +331,14 @@ private:
   double gripper_close_threshold_ = 0.015;
   std::array<umeonigiri_grasp::ServoAxisMap, 4> axis_maps_{};
   umeonigiri_grasp::Joint4 current_pos_{};
+  umeonigiri_grasp::Joint4 feedback_pos_{};
+  std::array<bool, 4> has_feedback_{false, false, false, false};
   double gripper_pos_ = 0.0;
 
   rclcpp::Publisher<std_msgs::msg::Int16MultiArray>::SharedPtr arm_pub_;
   rclcpp::Publisher<std_msgs::msg::UInt8>::SharedPtr grip_pub_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr js_pub_;
+  rclcpp::Subscription<std_msgs::msg::Int16MultiArray>::SharedPtr arm_fb_sub_;
   rclcpp_action::Server<FollowJointTrajectory>::SharedPtr arm_server_;
   rclcpp_action::Server<GripperCommand>::SharedPtr grip_server_;
   rclcpp::TimerBase::SharedPtr js_timer_;

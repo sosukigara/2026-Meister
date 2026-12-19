@@ -37,6 +37,17 @@ ImuReport DecodeImuFrame(const meister::proto::Frame& frame) {
   return imu;
 }
 
+ArmFeedback DecodeArmFeedbackFrame(const meister::proto::Frame& frame) {
+  ArmFeedback fb;
+  if (frame.type != meister::proto::kFbArmAngle) {
+    return fb;
+  }
+  for (std::size_t i = 0; i < fb.angles_tenths.size(); ++i) {
+    fb.angles_tenths[i] = meister::proto::FrameGetInt16(frame, i * sizeof(int16_t));
+  }
+  return fb;
+}
+
 YawQuat YawTenthsToQuat(int16_t yaw_tenths) {
   // 0.1 deg -> rad, half-angle for yaw-only quaternion
   const double half = static_cast<double>(yaw_tenths) * M_PI / 3600.0;

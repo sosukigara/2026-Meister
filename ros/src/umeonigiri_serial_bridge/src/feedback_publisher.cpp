@@ -9,6 +9,7 @@ FeedbackPublisher::FeedbackPublisher(rclcpp::Node& node, const std::string& imu_
     : node_(node) {
   state_pub_ = node_.create_publisher<std_msgs::msg::Int16MultiArray>("/esp32/state", 10);
   imu_pub_ = node_.create_publisher<sensor_msgs::msg::Imu>(imu_topic, 10);
+  arm_fb_pub_ = node_.create_publisher<std_msgs::msg::Int16MultiArray>("/arm_joint_feedback", 10);
 }
 
 void FeedbackPublisher::PublishState(const Feedback& feedback) {
@@ -40,6 +41,12 @@ void FeedbackPublisher::PublishImu(const ImuReport& imu) {
   msg->angular_velocity_covariance[0] = -1.0;
   msg->linear_acceleration_covariance[0] = -1.0;
   imu_pub_->publish(std::move(msg));
+}
+
+void FeedbackPublisher::PublishArmFeedback(const ArmFeedback& arm_fb) {
+  auto msg = std::make_unique<std_msgs::msg::Int16MultiArray>();
+  msg->data.assign(arm_fb.angles_tenths.begin(), arm_fb.angles_tenths.end());
+  arm_fb_pub_->publish(std::move(msg));
 }
 
 }  // namespace umeonigiri_serial_bridge

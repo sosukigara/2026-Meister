@@ -59,6 +59,13 @@ struct ImuReport {
 
 ImuReport DecodeImuFrame(const meister::proto::Frame& frame);
 
+/// Decoded FB_ARM_ANGLE frame; each entry is [0.1 deg], negative (< 0) means open-loop axis.
+struct ArmFeedback {
+  std::array<int16_t, meister::proto::kNumArmServos> angles_tenths{-1, -1, -1, -1};
+};
+
+ArmFeedback DecodeArmFeedbackFrame(const meister::proto::Frame& frame);
+
 struct YawQuat {
   double z = 0.0;
   double w = 1.0;

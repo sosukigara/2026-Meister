@@ -52,7 +52,8 @@ class BridgeCore {
 
   /// Read and decode available RX bytes (returns false if link is down).
   bool RxOnce(std::vector<Feedback>* states, std::vector<uint8_t>* fb_errors,
-              int timeout_ms, std::vector<ImuReport>* imus = nullptr);
+              int timeout_ms, std::vector<ImuReport>* imus = nullptr,
+              std::vector<ArmFeedback>* arm_fbs = nullptr);
 
   /// Return active link or nullptr; error is populated only on failed open attempts.
   std::shared_ptr<SerialIo> CurrentLink(std::string* error = nullptr);

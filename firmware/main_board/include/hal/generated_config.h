@@ -31,7 +31,7 @@ constexpr int16_t kMaxVelocity = 1000;
 constexpr int16_t kMinSteering = -900;
 constexpr int16_t kMaxSteering = 900;
 constexpr int16_t kMinArmAngle = 0;
-constexpr int16_t kMaxArmAngle = 1800;
+constexpr int16_t kMaxArmAngle = 3600;
 constexpr int16_t kMinRocker   = -600;
 constexpr int16_t kMaxRocker   = 600;
 constexpr int16_t kMinShoulder = 0;
@@ -39,7 +39,7 @@ constexpr int16_t kMaxShoulder = 1800;
 constexpr int16_t kMinGripper = 0;
 constexpr int16_t kMaxGripper = 1800;
 constexpr int16_t kMinJoint   = 0;
-constexpr int16_t kMaxJoint   = 1800;
+constexpr int16_t kMaxJoint   = 3600;
 constexpr int16_t kMinRockerAngle = -600;
 constexpr int16_t kMaxRockerAngle = 600;
 

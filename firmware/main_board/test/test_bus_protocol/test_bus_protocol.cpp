@@ -446,6 +446,15 @@ void test_tenths_to_centered_steps(void) {
   TEST_ASSERT_EQUAL_UINT16(2048, feetech::TenthsToCenteredSteps(900, 0, 1800));
   TEST_ASSERT_EQUAL_UINT16(1024, feetech::TenthsToCenteredSteps(0, 0, 1800));
   TEST_ASSERT_EQUAL_UINT16(3072, feetech::TenthsToCenteredSteps(1800, 0, 1800));
+  // Full 360-deg STS3235 arm range [0, 3600] -> midpoint 1800 maps to step 2048 and round-trips.
+  TEST_ASSERT_EQUAL_UINT16(2048, feetech::TenthsToCenteredSteps(1800, 0, 3600));
+  TEST_ASSERT_EQUAL_UINT16(0, feetech::TenthsToCenteredSteps(0, 0, 3600));
+  TEST_ASSERT_EQUAL_UINT16(4095, feetech::TenthsToCenteredSteps(3600, 0, 3600));
+  TEST_ASSERT_EQUAL_INT16(1800, feetech::CenteredStepsToTenths(2048, 0, 3600));
+  TEST_ASSERT_INT16_WITHIN(2, 2831,
+      feetech::CenteredStepsToTenths(feetech::TenthsToCenteredSteps(2831, 0, 3600), 0, 3600));
+  TEST_ASSERT_INT16_WITHIN(2, 619,
+      feetech::CenteredStepsToTenths(feetech::TenthsToCenteredSteps(619, 0, 3600), 0, 3600));
   TEST_ASSERT_TRUE(feetech::reg::kRegisterMapVerified);
 }
 

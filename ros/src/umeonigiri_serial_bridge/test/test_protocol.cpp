@@ -85,14 +85,14 @@ TEST(Frames, ArmAndGripperLayout) {
 }
 
 TEST(Frames, ArmClampsToJointRange) {
-  msb::ArmArray arm{0, 600, 1200, 2500};
+  msb::ArmArray arm{-50, 600, 1800, 4000};
   uint8_t buf[proto::kMaxFrameSize];
   msb::EncodeArm(buf, sizeof(buf), arm);
   msb::StreamFrameParser parser;
   std::vector<proto::Frame> out;
   parser.Feed(buf, 11, &out);
   ASSERT_EQ(out.size(), 1u);
-  EXPECT_EQ(ReadChannels(out[0], 4), (std::vector<int16_t>{0, 600, 1200, 1800}));
+  EXPECT_EQ(ReadChannels(out[0], 4), (std::vector<int16_t>{0, 600, 1800, 3600}));
 }
 
 TEST(Frames, RockerLayoutAndClamping) {

@@ -209,7 +209,8 @@ WatchdogVerdict BridgeCore::OnWatchdog(double now_s) {
 }
 
 bool BridgeCore::RxOnce(std::vector<Feedback>* states, std::vector<uint8_t>* fb_errors,
-                        int timeout_ms, std::vector<ImuReport>* imus) {
+                        int timeout_ms, std::vector<ImuReport>* imus,
+                        std::vector<ArmFeedback>* arm_fbs) {
   const std::shared_ptr<SerialIo> link = CurrentLink();
   if (!link) {
     return false;
@@ -247,6 +248,10 @@ bool BridgeCore::RxOnce(std::vector<Feedback>* states, std::vector<uint8_t>* fb_
     } else if (frame.type == proto::kFbImu) {
       if (imus) {
         imus->push_back(DecodeImuFrame(frame));
+      }
+    } else if (frame.type == proto::kFbArmAngle) {
+      if (arm_fbs) {
+        arm_fbs->push_back(DecodeArmFeedbackFrame(frame));
       }
     }
   }

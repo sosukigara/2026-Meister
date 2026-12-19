@@ -20,6 +20,7 @@ class StsBus {
   bool writeTorqueEnable(uint8_t id, bool enable);
   bool writeGoalPos(uint8_t id, uint16_t steps);
   bool syncWriteGoalPos(const uint8_t* ids, const uint16_t* steps, size_t count);
+  bool readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs = 3000);
   bool ping(uint8_t id, uint32_t timeoutUs = 3000);
 
  private:
@@ -46,6 +47,7 @@ class BusServoChannel : public IServoChannel {
   uint8_t id() const { return id_; }
   uint16_t angleToSteps(int16_t tenths) const;
   uint16_t neutralSteps() const;
+  bool readAngleTenths(int16_t* outTenths, uint32_t timeoutUs = 3000) const;
 
  private:
   StsBus& bus_;

@@ -147,13 +147,32 @@ TEST(BridgeCore, GripperMessageWritesOneGripperFrame) {
 
 TEST(BridgeCore, OutOfRangeJointIsClampedNotWrapped) {
   Harness h;
-  ASSERT_TRUE(h.core->OnArmJoint({-100, 600, 1200, 2500}));
+  ASSERT_TRUE(h.core->OnArmJoint({-100, 600, 1200, 4000}));
   msb::StreamFrameParser parser;
   std::vector<proto::Frame> frames;
   parser.Feed(h.esp.written().data(), h.esp.written().size(), &frames);
   ASSERT_EQ(frames.size(), 1u);
   EXPECT_EQ(proto::FrameGetInt16(frames[0], 0), 0);
-  EXPECT_EQ(proto::FrameGetInt16(frames[0], 6), 1800);
+  EXPECT_EQ(proto::FrameGetInt16(frames[0], 6), 3600);
+}
+
+TEST(BridgeCore, ArmFeedbackFrameDecodesAngles) {
+  Harness h;
+  const int16_t raw[proto::kNumArmServos] = {1800, -1, 2831, 619};
+  uint8_t buf[proto::kMaxFrameSize];
+  const auto n = proto::EncodeArmFeedback(buf, sizeof(buf), raw);
+  h.esp.InjectRx(buf, n);
+
+  std::vector<msb::Feedback> states;
+  std::vector<uint8_t> errors;
+  std::vector<msb::ImuReport> imus;
+  std::vector<msb::ArmFeedback> arm_fbs;
+  ASSERT_TRUE(h.core->RxOnce(&states, &errors, 0, &imus, &arm_fbs));
+  ASSERT_EQ(arm_fbs.size(), 1u);
+  EXPECT_EQ(arm_fbs[0].angles_tenths[0], 1800);
+  EXPECT_EQ(arm_fbs[0].angles_tenths[1], -1);
+  EXPECT_EQ(arm_fbs[0].angles_tenths[2], 2831);
+  EXPECT_EQ(arm_fbs[0].angles_tenths[3], 619);
 }
 
 TEST(BridgeCore, WrongJointCountIsIgnored) {

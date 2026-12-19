@@ -139,5 +139,30 @@ inline uint16_t TenthsToCenteredSteps(int16_t tenths, int16_t rangeMinTenths,
   return static_cast<uint16_t>(raw);
 }
 
+// Inverse of TenthsToCenteredSteps: convert raw STS3235 steps (0..4095) back to tenths of degree
+// within [rangeMinTenths, rangeMaxTenths].
+inline int16_t CenteredStepsToTenths(uint16_t steps, int16_t rangeMinTenths,
+                                     int16_t rangeMaxTenths, int8_t direction = 1,
+                                     int16_t offsetSteps = 0) {
+  if (rangeMaxTenths <= rangeMinTenths) {
+    return rangeMinTenths;
+  }
+  const int32_t unoffset = static_cast<int32_t>(steps) - static_cast<int32_t>(offsetSteps);
+  const float deg = static_cast<float>(unoffset) * reg::kDegreesPerStep;
+  const float sign = (direction < 0) ? -1.0f : 1.0f;
+  const float deltaDeg = sign * (deg - 180.0f);
+  const float midTenths =
+      0.5f * (static_cast<float>(rangeMinTenths) + static_cast<float>(rangeMaxTenths));
+  const float rawTenths = midTenths + deltaDeg * 10.0f;
+  const int32_t rounded = static_cast<int32_t>(std::lround(rawTenths));
+  if (rounded < rangeMinTenths) {
+    return rangeMinTenths;
+  }
+  if (rounded > rangeMaxTenths) {
+    return rangeMaxTenths;
+  }
+  return static_cast<int16_t>(rounded);
+}
+
 }  // namespace feetech
 }  // namespace meister

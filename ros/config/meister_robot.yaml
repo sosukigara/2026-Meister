@@ -71,11 +71,11 @@ protocol:
   ranges:
     velocity: [-1000, 1000]
     steering: [-900, 900]
-    arm: [0, 1800]
+    arm: [0, 3600]
     rocker: [-600, 600]
     shoulder: [0, 1800]
     gripper: [0, 1800]
-    joint: [0, 1800]    # 旋回 / 肘 / 手首
+    joint: [0, 3600]    # 旋回 / 肘 / 手首 (STS3235 360 deg)
 
 uart:
   proto_baud: 115200

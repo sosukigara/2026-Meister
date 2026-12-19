@@ -75,6 +75,48 @@ bool StsBus::syncWriteGoalPos(const uint8_t* ids, const uint16_t* steps,
   return sendPacket(pkt, n);
 }
 
+bool StsBus::readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs) {
+  if (!ready_ || outSteps == nullptr) {
+    return false;
+  }
+  while (Serial1.available() > 0) {
+    Serial1.read();
+  }
+  uint8_t pkt[16];
+  const size_t n = bus::BuildRead(pkt, sizeof(pkt), id,
+                                  feetech::reg::sram::kPresentPosL, 2);
+  if (n == 0 || !sendPacket(pkt, n)) {
+    return false;
+  }
+  size_t echoMatched = 0;
+  bus::StatusParser parser;
+  const uint32_t start = micros();
+  while (micros() - start < timeoutUs) {
+    while (Serial1.available() > 0) {
+      const int b = Serial1.read();
+      if (b < 0) {
+        break;
+      }
+      const uint8_t byte = static_cast<uint8_t>(b);
+      if (dirPin_ < 0 && echoMatched < n) {
+        if (byte == pkt[echoMatched]) {
+          ++echoMatched;
+          continue;
+        }
+        echoMatched = n;
+      }
+      parser.feed(&byte, 1);
+      bus::Status st;
+      if (parser.drain(&st, 1) > 0 && st.id == id && st.data_length >= 2) {
+        *outSteps = bus::JoinWord(st.data, feetech::kEndianness) &
+                    static_cast<uint16_t>(feetech::reg::kStepsPerRev - 1);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 bool StsBus::ping(uint8_t id, uint32_t timeoutUs) {
   if (!ready_) {
     return false;
@@ -160,6 +202,19 @@ bool BusServoChannel::setAngleTenths(int16_t tenths) {
     return false;
   }
   return bus_.writeGoalPos(id_, angleToSteps(tenths));
+}
+
+bool BusServoChannel::readAngleTenths(int16_t* outTenths, uint32_t timeoutUs) const {
+  if (!ready_ || outTenths == nullptr) {
+    return false;
+  }
+  uint16_t steps = 0;
+  if (!bus_.readPresentPos(id_, &steps, timeoutUs)) {
+    return false;
+  }
+  *outTenths = feetech::CenteredStepsToTenths(steps, rangeMinTenths_, rangeMaxTenths_,
+                                              direction_, offsetSteps_);
+  return true;
 }
 
 void BusServoChannel::neutral() {

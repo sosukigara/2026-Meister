@@ -39,6 +39,9 @@ class Arm {
   bool begin();
   void setAngles(const int16_t (&angles)[proto::kNumArmServos]);
   void setGripperCommand(proto::GripperCommand cmd);
+  // Poll one STS3235 arm axis per call (round-robin) to avoid stalling the 100 Hz loop.
+  // Returns true once at least one bus axis has been read; open-loop axes (J2 PWM) report -1.
+  bool pollAngleFeedback(int16_t (&outTenths)[proto::kNumArmServos]);
 
  private:
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
@@ -47,6 +50,9 @@ class Arm {
   hal::BusServoChannel armBusServos_[3];
   hal::BusServoChannel gripperBusChannel_;
   hal::IServoChannel* armChannels_[proto::kNumArmServos];
+  int16_t lastFeedbackTenths_[proto::kNumArmServos] = {-1, -1, -1, -1};
+  uint8_t feedbackPollIdx_ = 0;
+  bool hasAnyFeedback_ = false;
 #else
   ArmServoImpl armServos_[proto::kNumArmServos];
   // Declared before gripper_ so the channel outlives and initializes before gripper_.

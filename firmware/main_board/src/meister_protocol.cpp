@@ -120,6 +120,15 @@ size_t EncodeImu(uint8_t* buf, size_t cap, int16_t yawTenths, uint8_t calib) {
   return BuildFrame(buf, cap, kFbImu, payload, sizeof(payload));
 }
 
+size_t EncodeArmFeedback(uint8_t* buf, size_t cap,
+                         const int16_t (&angle)[kNumArmServos]) {
+  uint8_t payload[kPayloadArmFeedback];
+  for (size_t i = 0; i < kNumArmServos; ++i) {
+    PutI16(&payload[i * 2], angle[i]);
+  }
+  return BuildFrame(buf, cap, kFbArmAngle, payload, sizeof(payload));
+}
+
 ParseResult ParseFrame(const uint8_t* data, size_t len, Frame* out) {
   if (out == nullptr) {
     return ParseResult::kUnknownType;

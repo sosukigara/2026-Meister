@@ -116,9 +116,11 @@ arm_serial_bridge:
     use_sim_time: false
     control_rate_hz: 100.0
     # TODO(calibrate): Per-joint servo calibration: center angle [deg], rotation sign (+1/-1),
-    # and mechanical clamp limits in 0.1-degree units [0..1800].
-    servo_center_deg: [90.0, 90.0, 90.0, 90.0]
+    # and mechanical clamp limits in 0.1-degree units.
+    # J1/J3/J4 are STS3235 360-deg bus servos (center 180 deg = step 2048, [0..3600]);
+    # J2 is DS 150 kg PWM shoulder pitch (center 90 deg = 1500 us, [0..1800]).
+    servo_center_deg: [180.0, 90.0, 180.0, 180.0]
     servo_sign: [1.0, 1.0, 1.0, 1.0]
     servo_min_tenths: [0, 0, 0, 0]
-    servo_max_tenths: [1800, 1800, 1800, 1800]
+    servo_max_tenths: [3600, 1800, 3600, 3600]
     gripper_close_threshold_m: 0.015

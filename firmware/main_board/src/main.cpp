@@ -46,7 +46,7 @@ void loop() {
   gImu.tick();
   const uint8_t errors = static_cast<uint8_t>(
       gDispatch.errorFlags() | (gImu.ok() ? 0 : meister::proto::kFbErrorSensor));
-  gFeedback.tick(errors);
+  gFeedback.tick(errors, &gDispatch.arm());
 }
 
 #endif  // ARDUINO

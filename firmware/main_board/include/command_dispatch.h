@@ -16,6 +16,7 @@ class CommandDispatch {
   void feedRxByte(uint8_t byte, uint32_t nowMs);
   void tick(uint32_t nowMs);
   uint8_t errorFlags() const;
+  Arm& arm() { return arm_; }
 
  private:
   void dispatchFrame(const proto::Frame& frame, uint32_t nowMs);

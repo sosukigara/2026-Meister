@@ -926,6 +926,16 @@ inline int16_t rad_to_servo_tenths(double rad, const ServoAxisMap & axis = Servo
   return static_cast<int16_t>(std::clamp(tenths, lo, hi));
 }
 
+inline double servo_tenths_to_rad(
+  int16_t tenths,
+  const ServoAxisMap & axis = ServoAxisMap()) noexcept
+{
+  const double sign = (std::isfinite(axis.sign) && std::abs(axis.sign) > 1e-9) ? axis.sign : 1.0;
+  const double center = std::isfinite(axis.center_deg) ? axis.center_deg : 90.0;
+  const double deg = static_cast<double>(tenths) * 0.1;
+  return ((deg - center) / sign) * (kPi / 180.0);
+}
+
 inline uint8_t gripper_pos_to_cmd(double position_m, double close_threshold_m = 0.015) noexcept
 {
   return (position_m <= close_threshold_m) ? 0U : 1U;

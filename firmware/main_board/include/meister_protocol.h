@@ -20,6 +20,7 @@ enum TypeId : uint8_t {
   kFbState           = 0x81,
   kFbError           = 0x82,
   kFbImu             = 0x83,
+  kFbArmAngle        = 0x84,
 };
 
 using config::kNumDriveMotors;
@@ -60,6 +61,7 @@ constexpr size_t kPayloadRockerAngle   = kNumRockerAxes * sizeof(int16_t);     /
 constexpr size_t kPayloadState         = kNumDriveMotors * sizeof(int16_t) + 2; // 14
 constexpr size_t kPayloadError         = 1;
 constexpr size_t kPayloadImu           = sizeof(int16_t) + 1;  // yaw(2) + calib(1)
+constexpr size_t kPayloadArmFeedback   = kNumArmServos * sizeof(int16_t);  // 8
 
 constexpr size_t kMaxPayloadSize = kPayloadState;             // 14
 constexpr size_t kMaxFrameSize   = 1 + 1 + kMaxPayloadSize + 1;  // 17
@@ -74,6 +76,7 @@ inline constexpr size_t PayloadSize(TypeId type) {
     case kFbState:          return kPayloadState;
     case kFbError:          return kPayloadError;
     case kFbImu:            return kPayloadImu;
+    case kFbArmAngle:       return kPayloadArmFeedback;
     default:                return 0;
   }
 }
@@ -123,6 +126,8 @@ size_t EncodeState(uint8_t* buf, size_t cap, const int16_t (&encoder)[kNumDriveM
 size_t EncodeError(uint8_t* buf, size_t cap, uint8_t errorCode);
 // yawTenths: BNO055 heading in 0.1 deg (0..3600); calib: raw CALIB_STAT byte.
 size_t EncodeImu(uint8_t* buf, size_t cap, int16_t yawTenths, uint8_t calib);
+// angle: 0.1 deg feedback for J1..J4; negative value (< 0) marks open-loop axis (no sensor).
+size_t EncodeArmFeedback(uint8_t* buf, size_t cap, const int16_t (&angle)[kNumArmServos]);
 
 ParseResult ParseFrame(const uint8_t* data, size_t len, Frame* out);
 

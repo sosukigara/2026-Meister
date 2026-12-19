@@ -117,6 +117,21 @@ void test_roundtrip_imu_feedback(void) {
   TEST_ASSERT_EQUAL_UINT8(0xFF, proto::FrameGetU8(f, 2));
 }
 
+void test_roundtrip_arm_feedback(void) {
+  const int16_t ang[proto::kNumArmServos] = {1800, -1, 2831, 619};
+  uint8_t buf[proto::kMaxFrameSize];
+
+  const size_t n = proto::EncodeArmFeedback(buf, sizeof(buf), ang);
+  TEST_ASSERT_EQUAL_UINT(proto::FrameSize(proto::kFbArmAngle), n);
+
+  proto::Frame f;
+  TEST_ASSERT_EQUAL(proto::ParseResult::kOk, proto::ParseFrame(buf, n, &f));
+  TEST_ASSERT_EQUAL(proto::kFbArmAngle, f.type);
+  for (size_t i = 0; i < proto::kNumArmServos; ++i) {
+    TEST_ASSERT_EQUAL_INT16(ang[i], proto::FrameGetInt16(f, i * 2));
+  }
+}
+
 void test_checksum_valid_frame(void) {
   const int16_t vel[proto::kNumDriveMotors] = {100, -200, 300, -400, 500, -600};
   uint8_t buf[proto::kMaxFrameSize];
@@ -296,6 +311,7 @@ int main(void) {
   RUN_TEST(test_roundtrip_state_feedback);
   RUN_TEST(test_roundtrip_error_feedback);
   RUN_TEST(test_roundtrip_imu_feedback);
+  RUN_TEST(test_roundtrip_arm_feedback);
 
   RUN_TEST(test_checksum_valid_frame);
   RUN_TEST(test_checksum_corrupted_payload);
