@@ -298,12 +298,14 @@ float computeIfSlipSlowbackScale(float cmd_motor_rad_s, float wheel_meas_rad_s,
   return clampValue(1.0f - reduction, sl_cfg::kIfSlipSlowbackMinScale, 1.0f);
 }
 
-FluxDeadTimeIdResult computeFluxAndDeadTimeFromTwoPoint(float w1_mech_rad_s, float v1_emf_v,
-                                                        float w2_mech_rad_s, float v2_emf_v,
+FluxDeadTimeIdResult computeFluxAndDeadTimeFromTwoPoint(float w1_mech_rad_s, float v1_bemf_v,
+                                                        float v1_dt_nom_v, float w2_mech_rad_s,
+                                                        float v2_bemf_v, float v2_dt_nom_v,
                                                         int pole_pairs) {
   FluxDeadTimeIdResult res;
-  if (!std::isfinite(w1_mech_rad_s) || !std::isfinite(v1_emf_v) ||
-      !std::isfinite(w2_mech_rad_s) || !std::isfinite(v2_emf_v) || pole_pairs < 1) {
+  if (!std::isfinite(w1_mech_rad_s) || !std::isfinite(v1_bemf_v) || !std::isfinite(v1_dt_nom_v) ||
+      !std::isfinite(w2_mech_rad_s) || !std::isfinite(v2_bemf_v) || !std::isfinite(v2_dt_nom_v) ||
+      pole_pairs < 1) {
     return res;
   }
   const float w1_e = std::fabs(w1_mech_rad_s) * static_cast<float>(pole_pairs);
@@ -311,9 +313,13 @@ FluxDeadTimeIdResult computeFluxAndDeadTimeFromTwoPoint(float w1_mech_rad_s, flo
   const float dw_e = w2_e - w1_e;
   if (std::fabs(dw_e) < 50.0f) return res;
 
-  const float psi = (v2_emf_v - v1_emf_v) / dw_e;
-  const float v_dt = v1_emf_v - psi * w1_e;
-  if (!std::isfinite(psi) || !std::isfinite(v_dt) || psi < 0.0005f || psi > 0.05f) {
+  const float psi = (v2_bemf_v - v1_bemf_v) / dw_e;
+  // Extrapolate q-axis residual to w=0 to separate constant dead-time drop from viscous friction;
+  // fall back to the 2-point average if measurement noise makes the slope negative.
+  const float v_dt_extrap = (v2_dt_nom_v >= v1_dt_nom_v)
+                                ? (v1_dt_nom_v - (v2_dt_nom_v - v1_dt_nom_v) * (w1_e / dw_e))
+                                : (0.5f * (v1_dt_nom_v + v2_dt_nom_v));
+  if (!std::isfinite(psi) || !std::isfinite(v_dt_extrap) || psi < 0.0005f || psi > 0.05f) {
     return res;
   }
   const float kv = 60.0f / (kSqrt3 * (kTwoPi * 0.5f) * psi * static_cast<float>(pole_pairs) * 2.0f);
@@ -321,7 +327,7 @@ FluxDeadTimeIdResult computeFluxAndDeadTimeFromTwoPoint(float w1_mech_rad_s, flo
 
   res.flux_linkage_wb = psi;
   res.kv_rating = kv;
-  res.v_deadtime_v = clampValue(v_dt, sl_cfg::kDeadTimeVoltsMin, sl_cfg::kDeadTimeVoltsMax);
+  res.v_deadtime_v = clampValue(v_dt_extrap, sl_cfg::kDeadTimeVoltsMin, sl_cfg::kDeadTimeVoltsMax);
   res.valid = true;
   return res;
 }

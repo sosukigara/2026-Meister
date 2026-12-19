@@ -133,6 +133,7 @@ class SlDrive {
 
   uint32_t last_outer_ms_ = 0;
   uint32_t last_telem_ms_ = 0;
+  uint32_t ctrl_downsample_cnt_ = sl_cfg::kMotionDownsample;
 
   sl_ctrl::LeakyDebounce oc_db_;
   sl_ctrl::LeakyDebounce hard_oc_db_;

@@ -80,11 +80,13 @@ struct FluxDeadTimeIdResult {
   bool valid = false;
 };
 
-// Two-point no-load identification using AS5600-measured mechanical speeds and phase voltage magnitudes.
-// At steady I/f with known mechanical speed w_m (and electrical speed w_e = pp * w_m),
-// |V_dq - R_eff * I_dq| ~ w_e * psi_m + v_dt_eff (linear regression over two speeds separates slope & intercept).
-FluxDeadTimeIdResult computeFluxAndDeadTimeFromTwoPoint(float w1_mech_rad_s, float v1_emf_v,
-                                                        float w2_mech_rad_s, float v2_emf_v,
+// Two-point no-load identification using AS5600-measured mechanical speeds and separated d/q voltages:
+// In forced +q I/f at no load, BEMF lies along -d (v_bemf ~ w_e * psi_m) while dead-time drop lies
+// along +q (v_dt_nom ~ v_dt + viscous_friction * w_e). Separating the orthogonal axes avoids
+// hypot() crushing the dead-time intercept.
+FluxDeadTimeIdResult computeFluxAndDeadTimeFromTwoPoint(float w1_mech_rad_s, float v1_bemf_v,
+                                                        float v1_dt_nom_v, float w2_mech_rad_s,
+                                                        float v2_bemf_v, float v2_dt_nom_v,
                                                         int pole_pairs);
 
 // Unified closed-loop velocity controller replacing the 3-loop cascade:

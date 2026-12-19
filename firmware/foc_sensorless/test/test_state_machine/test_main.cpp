@@ -846,11 +846,14 @@ void test_two_point_flux_and_deadtime_identification() {
   const float true_vdt = 0.22f;
   const float w1_m = 3.0f * 6.28318530718f;
   const float w2_m = 6.0f * 6.28318530718f;
-  const float v1 = true_psi * (w1_m * pp) + true_vdt;
-  const float v2 = true_psi * (w2_m * pp) + true_vdt;
+  // Separated orthogonal d/q voltages: d-axis BEMF = psi*w_e, q-axis = V_dt + viscous friction*w_e.
+  const float vd1 = true_psi * (w1_m * pp);
+  const float vd2 = true_psi * (w2_m * pp);
+  const float vq1 = true_vdt + 0.00008f * (w1_m * pp);
+  const float vq2 = true_vdt + 0.00008f * (w2_m * pp);
 
   const sl_ctrl::FluxDeadTimeIdResult res =
-      sl_ctrl::computeFluxAndDeadTimeFromTwoPoint(w1_m, v1, w2_m, v2, pp);
+      sl_ctrl::computeFluxAndDeadTimeFromTwoPoint(w1_m, vd1, vq1, w2_m, vd2, vq2, pp);
   TEST_ASSERT_TRUE(res.valid);
   TEST_ASSERT_FLOAT_WITHIN(1e-5f, true_psi, res.flux_linkage_wb);
   TEST_ASSERT_FLOAT_WITHIN(0.005f, true_vdt, res.v_deadtime_v);
@@ -966,6 +969,27 @@ void test_preemptive_desync_guard_falls_back_before_oc() {
   TEST_ASSERT_EQUAL(DriveState::OPENLOOP_RAMP, out.state);
   TEST_ASSERT_TRUE(out.soft_fallback_triggered);
   TEST_ASSERT_TRUE(out.desync_fallback_triggered);
+  TEST_ASSERT_EQUAL_UINT8(1, out.resync_count);
+
+  // Repeated consecutive desyncs must latch STALL_MAX_RESYNC instead of chattering forever.
+  for (uint8_t attempt = 0; attempt < sl_cfg::kMaxResyncAttempts; ++attempt) {
+    in.id_meas_a = 0.0f;
+    for (int i = 0; i < 60 && out.state != DriveState::CLOSEDLOOP_OBSERVER; ++i) {
+      in.now_ms += 20;
+      out = sm.step(in);
+    }
+    TEST_ASSERT_EQUAL(DriveState::CLOSEDLOOP_OBSERVER, out.state);
+    in.now_ms += sl_cfg::kHandoffGraceMs + 20;
+    sm.step(in);
+    in.id_meas_a = 2.0f;
+    in.now_ms += 20;
+    sm.step(in);
+    in.now_ms += sl_cfg::kDesyncDetectMs;
+    out = sm.step(in);
+  }
+  TEST_ASSERT_EQUAL(DriveState::FAULT, out.state);
+  TEST_ASSERT_EQUAL(FaultReason::STALL_MAX_RESYNC, out.fault);
+  TEST_ASSERT_FALSE(out.motor_enabled);
 }
 
 void test_low_speed_if_slip_slowback_reduces_frequency() {

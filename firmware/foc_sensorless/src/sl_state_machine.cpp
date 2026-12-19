@@ -562,6 +562,18 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
         desync_active_ = true;
         desync_since_ms_ = in.now_ms;
       } else if (static_cast<uint32_t>(in.now_ms - desync_since_ms_) >= sl_cfg::kDesyncDetectMs) {
+        if (++resync_count_ > sl_cfg::kMaxResyncAttempts) {
+          fault_ = FaultReason::STALL_MAX_RESYNC;
+          enterState(DriveState::FAULT, in.now_ms, out);
+          out.state = state_;
+          out.fault = fault_;
+          out.motor_enabled = false;
+          out.closed_loop = false;
+          out.motor_target_rad_s = 0.0f;
+          out.desync_fallback_triggered = true;
+          out.resync_count = resync_count_;
+          return out;
+        }
         const float safe_vel = (in.outer_loop_enabled && in.as5600_ok &&
                                 std::isfinite(in.wheel_meas_rad_s))
                                    ? (in.wheel_meas_rad_s * sl_cfg::kGearRatio)

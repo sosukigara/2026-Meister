@@ -933,6 +933,7 @@ void SlDrive::poll(bool peer_active) {
           motor_.enable();  // Resets all PIDs cleanly on cold start
         }
         motor_.motion_cnt = sl_cfg::kMotionDownsample;
+        ctrl_downsample_cnt_ = sl_cfg::kMotionDownsample;
       } else {
         // Apply live 12 V 6 A constant-power cap, VIN foldback, MTPA, and dead-time FF every 100 Hz tick.
         if (out.closed_loop) {
@@ -956,23 +957,30 @@ void SlDrive::poll(bool peer_active) {
   cs_.invalidateCache();
   motor_.loopFOC();
 
-  if (last_out_.closed_loop) {
-    const uint32_t now_us = micros();
-    float dt_s = 0.001f;
-    if (has_dual_vel_ts_) {
-      const uint32_t dt_us = static_cast<uint32_t>(now_us - last_dual_vel_us_);
-      if (dt_us > 0u && dt_us <= 0x80000000u) {
-        dt_s = sl_ctrl::clampValue(static_cast<float>(dt_us) * 1e-6f, 1e-5f, 0.05f);
-      }
-    }
-    last_dual_vel_us_ = now_us;
-    has_dual_vel_ts_ = true;
+  const bool run_motion_ctrl = (++ctrl_downsample_cnt_ >= sl_cfg::kMotionDownsample);
+  if (run_motion_ctrl) {
+    ctrl_downsample_cnt_ = 0;
+  }
 
-    last_iq_cmd_ = dual_vel_ctrl_.update(last_out_.motor_target_rad_s, last_obs_vel_,
-                                         board_.wheelVelocityRadS(),
-                                         outer_loop_enabled_ && board_.as5600Ok(),
-                                         active_current_limit_, dt_s);
-    applyClosedLoopLimits(last_iq_cmd_);
+  if (last_out_.closed_loop) {
+    if (run_motion_ctrl) {
+      const uint32_t now_us = micros();
+      float dt_s = 0.001f;
+      if (has_dual_vel_ts_) {
+        const uint32_t dt_us = static_cast<uint32_t>(now_us - last_dual_vel_us_);
+        if (dt_us > 0u && dt_us <= 0x80000000u) {
+          dt_s = sl_ctrl::clampValue(static_cast<float>(dt_us) * 1e-6f, 1e-5f, 0.05f);
+        }
+      }
+      last_dual_vel_us_ = now_us;
+      has_dual_vel_ts_ = true;
+
+      last_iq_cmd_ = dual_vel_ctrl_.update(last_out_.motor_target_rad_s, last_obs_vel_,
+                                           board_.wheelVelocityRadS(),
+                                           outer_loop_enabled_ && board_.as5600Ok(),
+                                           active_current_limit_, dt_s);
+      applyClosedLoopLimits(last_iq_cmd_);
+    }
     motor_.shaft_velocity = last_obs_vel_;
     motor_.move(last_iq_cmd_);
   } else {
@@ -1000,7 +1008,9 @@ void SlDrive::poll(bool peer_active) {
       last_damper_us_ = 0;
       has_damper_ts_ = false;
     }
-    applyOpenLoopLimits(move_target);
+    if (run_motion_ctrl) {
+      applyOpenLoopLimits(move_target);
+    }
     motor_.move(move_target);
   }
   cs_.setCachingEnabled(false);
@@ -1016,14 +1026,20 @@ void SlDrive::poll(bool peer_active) {
   if (!checkOverCurrent(now_ms, last_peak_a_)) return;
 
 #if USE_SENSORLESS_OBSERVER
-  const float raw_vel = observer_.getVelocity();
-  if (std::isfinite(raw_vel)) {
-    last_obs_vel_ = motor_.LPF_velocity(raw_vel);
-  }
   if (last_out_.closed_loop) {
+    // observer_.getVelocity() is already smoothed by the 2nd-order PLL; avoid calling
+    // motor_.LPF_velocity() here because SimpleFOC's motor_.move() calls it internally.
+    const float obs_vel = observer_.getVelocity();
+    if (std::isfinite(obs_vel)) {
+      last_obs_vel_ = obs_vel;
+    }
     last_phase_err_rad_ = 0.0f;
     phase_valid_ = true;
   } else {
+    const float raw_vel = observer_.getVelocity();
+    if (std::isfinite(raw_vel)) {
+      last_obs_vel_ = motor_.LPF_velocity(raw_vel);
+    }
     last_phase_err_rad_ = sl_ctrl::wrapAnglePi(observer_.electrical_angle - motor_.electrical_angle);
     phase_valid_ = std::isfinite(last_phase_err_rad_);
   }
@@ -1269,9 +1285,13 @@ bool SlDrive::runIdentifyFluxAndDeadTime() {
 
   Serial.println(F("#ID_FLUX Spinning wheel no-load at 3.0 & 6.0 motor rps (AS5600 ref)..."));
   const float r_eff = motor_.phase_resistance + sl_cfg::kExtraResistanceOhms;
+  const float ld = (std::isfinite(motor_.axis_inductance.d) && motor_.axis_inductance.d > 0.0f)
+                       ? motor_.axis_inductance.d
+                       : sl_cfg::kDefaultLdH;
   const float target_rps[2] = {sl_cfg::kIdLowMotorRps, sl_cfg::kIdHighMotorRps};
   float meas_w[2] = {0.0f, 0.0f};
-  float meas_v[2] = {0.0f, 0.0f};
+  float meas_v_bemf[2] = {0.0f, 0.0f};
+  float meas_v_dt[2] = {0.0f, 0.0f};
 
   motor_.controller = MotionControlType::velocity_openloop;
   motor_.voltage_limit = user_voltage_limit_;
@@ -1321,7 +1341,8 @@ bool SlDrive::runIdentifyFluxAndDeadTime() {
 
     const uint32_t sample_start = millis();
     double sum_w = 0.0;
-    double sum_v = 0.0;
+    double sum_v_bemf = 0.0;
+    double sum_v_dt = 0.0;
     uint32_t count = 0;
     while (static_cast<uint32_t>(millis() - sample_start) < sl_cfg::kIdSampleMs) {
       const uint32_t now_ms = millis();
@@ -1345,16 +1366,21 @@ bool SlDrive::runIdentifyFluxAndDeadTime() {
 
       const float vin_scale = sl_ctrl::clampValue(board_.vinVolts() / sl_cfg::kSupplyVolts,
                                                   sl_cfg::kVinScaleMin, sl_cfg::kVinScaleMax);
+      const float w_mech = fabsf(board_.wheelVelocityRadS()) * sl_cfg::kGearRatio;
+      const float w_elec = w_mech * static_cast<float>(motor_.pole_pairs);
+      // In forced +q no-load I/f, rotor d-axis aligns with +q so BEMF lies on -d while dead-time
+      // drop lies on +q. Separate the orthogonal axes instead of using hypot().
       const float vq_real = motor_.voltage.q * vin_scale;
       const float vd_real = motor_.voltage.d * vin_scale;
-      const float v_emf_mag = hypotf(vq_real - r_eff * motor_.current.q,
-                                     vd_real - r_eff * motor_.current.d);
-      const float w_mech = fabsf(board_.wheelVelocityRadS()) * sl_cfg::kGearRatio;
-      if (std::isfinite(v_emf_mag) && std::isfinite(w_mech)) {
-        sum_v += static_cast<double>(v_emf_mag);
+      const float v_bemf = fabsf(vd_real - r_eff * motor_.current.d) - w_elec * ld * fabsf(motor_.current.q);
+      const float v_dt_nom = (vq_real - r_eff * motor_.current.q) / vin_scale;
+      if (std::isfinite(v_bemf) && std::isfinite(v_dt_nom) && std::isfinite(w_mech)) {
+        sum_v_bemf += static_cast<double>(v_bemf);
+        sum_v_dt += static_cast<double>(v_dt_nom);
         sum_w += static_cast<double>(w_mech);
         ++count;
       }
+      if ((count & 0x3Fu) == 0u) yield();
     }
     if (count < 20u) {
       motor_.disable();
@@ -1363,7 +1389,8 @@ bool SlDrive::runIdentifyFluxAndDeadTime() {
       return false;
     }
     meas_w[pt] = static_cast<float>(sum_w / static_cast<double>(count));
-    meas_v[pt] = static_cast<float>(sum_v / static_cast<double>(count));
+    meas_v_bemf[pt] = static_cast<float>(sum_v_bemf / static_cast<double>(count));
+    meas_v_dt[pt] = static_cast<float>(sum_v_dt / static_cast<double>(count));
   }
 
   motor_.disable();
@@ -1371,16 +1398,21 @@ bool SlDrive::runIdentifyFluxAndDeadTime() {
   clearRuntimeOutputs();
 
   const sl_ctrl::FluxDeadTimeIdResult res = sl_ctrl::computeFluxAndDeadTimeFromTwoPoint(
-      meas_w[0], meas_v[0], meas_w[1], meas_v[1], motor_.pole_pairs);
+      meas_w[0], meas_v_bemf[0], meas_v_dt[0], meas_w[1], meas_v_bemf[1], meas_v_dt[1],
+      motor_.pole_pairs);
   if (!res.valid) {
     Serial.print(F("#ERR ID_FLUX invalid regression w1="));
     Serial.print(meas_w[0], 2);
-    Serial.print(F(" v1="));
-    Serial.print(meas_v[0], 3);
+    Serial.print(F(" vd1="));
+    Serial.print(meas_v_bemf[0], 3);
+    Serial.print(F(" vq1="));
+    Serial.print(meas_v_dt[0], 3);
     Serial.print(F(" w2="));
     Serial.print(meas_w[1], 2);
-    Serial.print(F(" v2="));
-    Serial.println(meas_v[1], 3);
+    Serial.print(F(" vd2="));
+    Serial.print(meas_v_bemf[1], 3);
+    Serial.print(F(" vq2="));
+    Serial.println(meas_v_dt[1], 3);
     return false;
   }
 
