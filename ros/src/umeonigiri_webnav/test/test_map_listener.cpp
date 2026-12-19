@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 #include <memory>
 
 #include <nlohmann/json.hpp>
@@ -82,6 +83,45 @@ TEST(MetadataOfTest, ShiftsColumnOffsetToX) {
   EXPECT_EQ(meta.at("height"), 10);
   EXPECT_NEAR(meta.at("origin").at("x").get<double>(), -1.0 + 0.05, 1e-6);
   EXPECT_NEAR(meta.at("origin").at("y").get<double>(), -2.0 + 0.15, 1e-6);
+}
+
+TEST(DecimatePlanPointsTest, PreservesEndpointsFiltersSpacingAndTransformsOdom) {
+  nav_msgs::msg::Path path;
+  path.header.frame_id = "map";
+  for (int i = 0; i <= 100; ++i) {
+    geometry_msgs::msg::PoseStamped ps;
+    ps.pose.position.x = i * 0.01;  // 0.00m .. 1.00m
+    ps.pose.position.y = 0.25;
+    path.poses.push_back(ps);
+  }
+  // Inject a non-finite pose to verify it is skipped.
+  geometry_msgs::msg::PoseStamped bad;
+  bad.pose.position.x = std::numeric_limits<double>::quiet_NaN();
+  bad.pose.position.y = 0.0;
+  path.poses.insert(path.poses.begin() + 5, bad);
+
+  const auto pts = DecimatePlanPoints(path, 0.10, 400);
+  ASSERT_GE(pts.size(), 3u);
+  EXPECT_LT(pts.size(), 20u);
+  EXPECT_NEAR(pts.front().x, 0.0, 1e-9);
+  EXPECT_NEAR(pts.back().x, 1.0, 1e-9);
+
+  // Verify odom -> map transform when path is in odom frame.
+  nav_msgs::msg::Path odom_path;
+  odom_path.header.frame_id = "/odom";
+  geometry_msgs::msg::PoseStamped p0, p1;
+  p0.pose.position.x = 1.0;
+  p0.pose.position.y = 0.0;
+  p1.pose.position.x = 2.0;
+  p1.pose.position.y = 0.0;
+  odom_path.poses = {p0, p1};
+  const auto transformed =
+      DecimatePlanPoints(odom_path, 0.05, 400, PlanarTransform{1.0, 2.0, kPi / 2.0});
+  ASSERT_EQ(transformed.size(), 2u);
+  EXPECT_NEAR(transformed[0].x, 1.0, 1e-9);
+  EXPECT_NEAR(transformed[0].y, 3.0, 1e-9);
+  EXPECT_NEAR(transformed[1].x, 1.0, 1e-9);
+  EXPECT_NEAR(transformed[1].y, 4.0, 1e-9);
 }
 
 }  // namespace

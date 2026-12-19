@@ -123,6 +123,31 @@ export function getJson(path, timeoutMs, signal) {
   );
 }
 
+export async function fetchJsonIfChanged(path, lastEtag, timeoutMs = TIMEOUT_MS) {
+  const { signal, cleanup } = buildSignal(timeoutMs, undefined);
+  const headers = { Accept: 'application/json' };
+  if (lastEtag) headers['If-None-Match'] = lastEtag;
+  let response;
+  try {
+    response = await fetch(path, { headers, cache: 'no-store', signal });
+  } catch (error) {
+    markUnreachable();
+    throw error;
+  } finally {
+    cleanup?.();
+  }
+  markReachable();
+  if (response.status === 304) {
+    return { unchanged: true, etag: lastEtag };
+  }
+  if (!response.ok) {
+    throw new Error(`${path} が ${response.status} を返しました`);
+  }
+  const etag = response.headers.get('ETag') || null;
+  const data = await response.json();
+  return { unchanged: false, etag, data };
+}
+
 export function postJson(path, body, timeoutMs, signal) {
   return request(
     path,

@@ -92,10 +92,12 @@ class StubMapSource : public MapSource {
   }
   std::optional<MapImage> RenderPng() override { return cache_.RenderPng(); }
   std::optional<json> RobotPose() override { return std::nullopt; }
+  std::optional<json> PlannedPath() override { return planned_path; }
   std::vector<Waypoint> CoverageWaypoints(double, double) override {
     return coverage_waypoints;
   }
 
+  std::optional<json> planned_path;
   std::vector<Waypoint> coverage_waypoints;
 
  private:
@@ -769,6 +771,32 @@ TEST(HttpSupportUnit, SendJsonReplacesInvalidUtf8AndSupportsMjsAndRootIsInside) 
   EXPECT_EQ(MimeTypeOf("module.mjs"), "text/javascript; charset=utf-8");
   EXPECT_TRUE(IsInside("/", "/index.html"));
   EXPECT_FALSE(IsInside("/", "/"));
+}
+
+TEST(HttpAppPlanApi, PlannedPathEndpointReturnsEmptyThenStreamsWithEtag304) {
+  HttpServer server;
+  const Reply empty = server.Get("/api/plan");
+  EXPECT_EQ(empty.status, 200);
+  const json empty_body = json::parse(empty.body);
+  EXPECT_EQ(empty_body.at("version"), 0);
+  EXPECT_TRUE(empty_body.at("points").empty());
+
+  server.source().planned_path = json{
+      {"version", 3},
+      {"frame_id", "map"},
+      {"points", json::array({json{{"x", 0.0}, {"y", 0.0}}, json{{"x", 1.5}, {"y", 0.5}}})},
+  };
+  const Reply first = server.Get("/api/plan");
+  EXPECT_EQ(first.status, 200);
+  const std::string etag = first.Header("ETag");
+  EXPECT_FALSE(etag.empty());
+  const json body = json::parse(first.body);
+  EXPECT_EQ(body.at("version"), 3);
+  ASSERT_EQ(body.at("points").size(), 2u);
+  EXPECT_DOUBLE_EQ(body.at("points")[1].at("x").get<double>(), 1.5);
+
+  const Reply not_modified = server.GetWithTag("/api/plan", etag);
+  EXPECT_EQ(not_modified.status, 304);
 }
 
 }  // namespace

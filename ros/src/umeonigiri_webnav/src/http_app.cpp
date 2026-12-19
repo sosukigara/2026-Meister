@@ -177,6 +177,25 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                SendJson(res, payload);
              });
 
+  server.Get("/api/plan",
+             [&map_source](const httplib::Request& req, httplib::Response& res) {
+               const std::optional<json> plan = map_source.PlannedPath();
+               if (!plan) {
+                 SendJson(res, json{{"version", 0}, {"points", json::array()}});
+                 return;
+               }
+               const std::string version =
+                   plan->contains("version") ? plan->at("version").dump() : "0";
+               const std::string etag = EntityTag("plan-" + version);
+               res.set_header("ETag", etag);
+               res.set_header("Cache-Control", "no-cache");
+               if (EtagMatches(JoinedIfNoneMatch(req), etag)) {
+                 res.status = 304;
+                 return;
+               }
+               SendJson(res, *plan);
+             });
+
   server.Get("/api/status", [&nav_sink](const httplib::Request&, httplib::Response& res) {
     SendJson(res, nav_sink.Status());
   });

@@ -95,6 +95,7 @@ export function createMapView({
   let fitScale = 1;
   let view = { scale: 1, x: 0, y: 0 };
   let waypoints = [];
+  let plannedPath = [];
   let robot = null;
   let displayRobot = null;
   let lastFrameMs = 0;
@@ -388,56 +389,74 @@ export function createMapView({
     ctx.restore();
   }
 
-  function drawTour() {
-    if (waypoints.length === 0) return;
+  function drawPlannedPath() {
+    if (plannedPath.length < 2) return;
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    // Dashed approach line from robot to active (or next resume / first) waypoint.
+    ctx.beginPath();
+
     const pose = activeRobotPose();
+    let startIdx = 0;
+    let startedFromRobot = false;
     if (pose) {
-      const targetIdx =
-        activeWaypoint !== null
-          ? activeWaypoint
-          : nextResumeWaypoint !== null
-            ? nextResumeWaypoint
-            : 0;
-      const target = waypoints[targetIdx];
-      if (target) {
+      let bestIdx = 0;
+      let bestDistSq = Infinity;
+      for (let i = 0; i < plannedPath.length; i += 1) {
+        const dx = plannedPath[i].x - pose.x;
+        const dy = plannedPath[i].y - pose.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestDistSq) {
+          bestDistSq = d2;
+          bestIdx = i;
+        }
+      }
+      if (bestDistSq <= 1.5 * 1.5) {
         const rp = mapToScreen(pose.x, pose.y);
-        const tp = mapToScreen(target.x, target.y);
-        ctx.beginPath();
         ctx.moveTo(rp.x, rp.y);
-        ctx.lineTo(tp.x, tp.y);
-        ctx.setLineDash([6, 6]);
-        ctx.strokeStyle = palette.surface;
-        ctx.globalAlpha = 0.88;
-        ctx.lineWidth = 4.5;
-        ctx.stroke();
-        ctx.strokeStyle = palette.cyan;
-        ctx.globalAlpha = 0.95;
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
+        startIdx = Math.min(bestIdx + 1, plannedPath.length - 1);
+        startedFromRobot = true;
       }
     }
 
-    if (waypoints.length >= 2) {
-      ctx.beginPath();
-      waypoints.forEach((point, index) => {
-        const p = mapToScreen(point.x, point.y);
-        if (index === 0) ctx.moveTo(p.x, p.y);
-        else ctx.lineTo(p.x, p.y);
-      });
-      ctx.setLineDash([10, 8]);
-      ctx.strokeStyle = palette.surface;
-      ctx.globalAlpha = 0.92;
-      ctx.lineWidth = 6.0;
-      ctx.stroke();
-      ctx.strokeStyle = palette.accent;
-      ctx.globalAlpha = 1.0;
-      ctx.lineWidth = 3.5;
-      ctx.stroke();
+    for (let i = startIdx; i < plannedPath.length; i += 1) {
+      const p = mapToScreen(plannedPath[i].x, plannedPath[i].y);
+      if (!startedFromRobot && i === startIdx) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
     }
+
+    ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = palette.surface;
+    ctx.globalAlpha = 0.88;
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+    ctx.strokeStyle = palette.cyan;
+    ctx.globalAlpha = 0.95;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawTour() {
+    if (waypoints.length < 2) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    waypoints.forEach((point, index) => {
+      const p = mapToScreen(point.x, point.y);
+      if (index === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    });
+    ctx.setLineDash([10, 8]);
+    ctx.strokeStyle = palette.surface;
+    ctx.globalAlpha = 0.92;
+    ctx.lineWidth = 6.0;
+    ctx.stroke();
+    ctx.strokeStyle = palette.accent;
+    ctx.globalAlpha = 1.0;
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -645,6 +664,7 @@ export function createMapView({
     ctx.restore();
     drawGrid();
     drawTrail();
+    drawPlannedPath();
     drawTour();
     drawWaypoints();
     drawPreview();
@@ -883,6 +903,10 @@ export function createMapView({
     setWaypoints(list) {
       waypoints = list;
       if (activeWaypoint !== null && activeWaypoint >= list.length) activeWaypoint = null;
+      requestDraw();
+    },
+    setPlannedPath(points) {
+      plannedPath = Array.isArray(points) ? points : [];
       requestDraw();
     },
     setRobot(pose) {

@@ -36,6 +36,8 @@ struct MapSource {
 
   virtual std::optional<nlohmann::json> RobotPose() = 0;
 
+  virtual std::optional<nlohmann::json> PlannedPath() { return std::nullopt; }
+
   virtual std::vector<Waypoint> CoverageWaypoints(double /*spacing_m*/,
                                                   double /*clearance_m*/) {
     return {};

@@ -2,6 +2,7 @@
 'use strict';
 
 import {
+  fetchJsonIfChanged,
   fetchMapImage,
   getJson,
   onConnectionChange,
@@ -383,6 +384,11 @@ const nav = createNavStatus({
       tourSubmitted ||
       (wasBusy && !cmdBusy && status.waypoint_count === waypoints.count() - runBaseOffset);
     busy = BUSY_STATES.has(status.state);
+    if (wasBusy && !busy) {
+      clearPlannedPath();
+    } else if (!wasBusy && busy) {
+      pollPlan();
+    }
     document.title = `${status.message} — Meister`;
     log.info(`航行: ${status.message}`);
 
@@ -569,6 +575,37 @@ function setTargetVelocity(vx, wz) {
   if (velFrame === 0) {
     velLastMs = performance.now();
     velFrame = requestAnimationFrame(stepVelocitySmoothing);
+  }
+}
+
+let planBusy = false;
+let planEtag = null;
+let latestPlanVersion = 0;
+let dismissedPlanVersion = 0;
+
+function clearPlannedPath() {
+  dismissedPlanVersion = latestPlanVersion;
+  mapView.setPlannedPath([]);
+}
+
+async function pollPlan() {
+  if (document.hidden || planBusy) return;
+  planBusy = true;
+  try {
+    const res = await fetchJsonIfChanged('/api/plan', planEtag);
+    if (res.unchanged) return;
+    planEtag = res.etag;
+    const version = Number(res.data?.version || 0);
+    if (version > latestPlanVersion) latestPlanVersion = version;
+    if (version > dismissedPlanVersion && Array.isArray(res.data?.points)) {
+      mapView.setPlannedPath(res.data.points);
+    } else if (version === 0) {
+      mapView.setPlannedPath([]);
+    }
+  } catch {
+    // Offline state is handled by api.js.
+  } finally {
+    planBusy = false;
   }
 }
 
@@ -942,6 +979,7 @@ const teleopPanel = createTeleopPanel({
 function refreshAll(forceMap = false) {
   loadMap(forceMap);
   pollPose();
+  pollPlan();
   nav.poll();
   vision.poll();
   mode.poll();
@@ -985,6 +1023,18 @@ setInterval(() => {
     } catch {
     } finally {
       scheduleNavPoll();
+    }
+  }, delay);
+})();
+// Adaptive planned path polling with ETag/304: 250ms while navigating, 1000ms while idle.
+(function schedulePlanPoll() {
+  const delay = busy || cmdBusy ? 250 : 1000;
+  setTimeout(async () => {
+    try {
+      if (!document.hidden) await pollPlan();
+    } catch {
+    } finally {
+      schedulePlanPoll();
     }
   }, delay);
 })();
