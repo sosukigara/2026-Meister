@@ -90,7 +90,16 @@ bool TryRgaResizeBgrToRgb(const cv::Mat & src_bgr, cv::Mat & dst_rgb_roi)
   if (src_bgr.cols == dst_rgb_roi.cols && src_bgr.rows == dst_rgb_roi.rows) {
     return imcvtcolor(src, dst, RK_FORMAT_BGR_888, RK_FORMAT_RGB_888) == IM_STATUS_SUCCESS;
   }
-  return imresize(src, dst) == IM_STATUS_SUCCESS;
+  // RK3588 librga imresize() may skip BGR->RGB conversion when resizing; split into resize + cvtcolor.
+  static cv::Mat resized_bgr;
+  resized_bgr.create(dst_rgb_roi.rows, dst_rgb_roi.cols, CV_8UC3);
+  rga_buffer_t tmp_bgr = wrapbuffer_virtualaddr_t(
+    resized_bgr.data, resized_bgr.cols, resized_bgr.rows,
+    resized_bgr.cols, resized_bgr.rows, RK_FORMAT_BGR_888);
+  if (imresize(src, tmp_bgr) != IM_STATUS_SUCCESS) {
+    return false;
+  }
+  return imcvtcolor(tmp_bgr, dst, RK_FORMAT_BGR_888, RK_FORMAT_RGB_888) == IM_STATUS_SUCCESS;
 }
 #endif
 

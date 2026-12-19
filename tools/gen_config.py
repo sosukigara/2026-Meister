@@ -118,6 +118,13 @@ def gen_header(cfg: object) -> str:
         raise ValueError(
             f'bus.servo_ids.arm length ({len(bus_arm_ids)}) < protocol.axes.arm ({arm_axes})'
         )
+    if len(set(bus_steer_ids)) != len(bus_steer_ids):
+        raise ValueError(f'duplicate IDs in bus.servo_ids.steering: {bus_steer_ids}')
+    if len(set(bus_arm_ids)) != len(bus_arm_ids):
+        raise ValueError(f'duplicate IDs in bus.servo_ids.arm: {bus_arm_ids}')
+    overlap = set(bus_steer_ids) & (set(bus_arm_ids) | {bus_gripper_id})
+    if overlap:
+        raise ValueError(f'overlapping bus servo IDs between steering and arm/gripper: {sorted(overlap)}')
 
     servo_freq_hz = int(pwm['servo_freq_hz'])  # type: ignore[arg-type]
     servo_min_us = int(pwm['servo_min_us'])  # type: ignore[arg-type]

@@ -232,6 +232,13 @@ std::string RosbagWorker::Start(const std::string& label) {
     last_error_ = "failed to create ROSBAG directory: " + ec.message();
     return last_error_;
   }
+  constexpr std::uintmax_t kMinFreeBytes = 256ULL * 1024ULL * 1024ULL;
+  const auto space_info = std::filesystem::space(bag_root_, ec);
+  if (!ec && space_info.available < kMinFreeBytes) {
+    last_error_ = "insufficient free disk space for rosbag recording (<256 MiB available)";
+    return last_error_;
+  }
+  ec.clear();
 
   const bool sim_mode = IsSimModeFromEnv();
   const std::string base_name = TimestampBagName(label, sim_mode);
