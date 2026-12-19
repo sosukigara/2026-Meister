@@ -180,12 +180,8 @@ void FocBridgeCore::DropLink(std::size_t board_idx) {
     has_rx_sample_[wheel_idx] = false;
     wheel_resyncing_[wheel_idx] = false;
   }
-  if (!links_[board_idx]) {
-    return;
-  }
-  std::shared_ptr<SerialIo> broken = std::move(links_[board_idx]);
-  std::lock_guard<std::mutex> lock(FocQuarantineMutex());
-  QuarantinedFocLinks().push_back(std::move(broken));
+  // PosixSerialIo closes its fd in a noexcept destructor; no quarantine leak needed.
+  links_[board_idx].reset();
 }
 
 bool FocBridgeCore::WriteBoard(std::size_t board_idx, std::string_view text,

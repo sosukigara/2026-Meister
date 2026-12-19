@@ -752,6 +752,7 @@ std::vector<YoloBox> RknnYolo::Detect(
         sum_tensor, static_cast<const int8_t *>(sum_buf), safe_conf, result);
     }
   }
+  rknn_outputs_release(*ctx, static_cast<uint32_t>(n_output_), outputs.data());
 
 
   const float inv_scale = static_cast<float>(1.0 / scale);

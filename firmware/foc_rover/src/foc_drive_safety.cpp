@@ -221,6 +221,13 @@ void FocDrive::poll() {
 
   if (openLoopActive()) {
     if (motor_.enabled &&
+        foc::timeoutElapsed(now, last_motion_cmd_ms_, foc_cfg::kCommandTimeoutMs)) {
+      stop();
+      printPrefix();
+      Serial.println(F("CMD_TIMEOUT open loop stopped"));
+      return;
+    }
+    if (motor_.enabled &&
         foc::timeoutElapsed(now, openloop_t0ms_, foc_cfg::kOpenLoopTimeoutMs)) {
       stop();
       printPrefix();

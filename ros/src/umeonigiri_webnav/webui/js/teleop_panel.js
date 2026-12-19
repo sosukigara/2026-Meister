@@ -184,16 +184,15 @@ export function createTeleopPanel({
     setDriveBadge(false, 0, 0);
 
     const disablePromise = gamepadArmed ? disableGamepad({ sendRequest }) : null;
-    if (disablePromise) {
-      await disablePromise;
-    }
-    if (!sendRequest || !hadDriveActivity) return;
-    try {
-      await postJson('/api/teleop/stop', {}, 1500);
-    } catch (error) {
-      if (wasInFlight || wasActive) {
-        onNotice?.(`手動停止エラー: ${error.message}`, 'error');
-      }
+    const stopPromise = (sendRequest && hadDriveActivity)
+      ? postJson('/api/teleop/stop', {}, 1500).catch(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          return postJson('/api/teleop/stop', {}, 1500);
+        })
+      : null;
+    const results = await Promise.allSettled([stopPromise, disablePromise].filter(Boolean));
+    if (stopPromise && results[0]?.status === 'rejected' && (wasInFlight || wasActive)) {
+      onNotice?.(`手動停止エラー: ${results[0].reason?.message ?? results[0].reason}`, 'error');
     }
   }
 

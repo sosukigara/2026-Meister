@@ -36,7 +36,8 @@
 namespace umeonigiri_webnav {
 namespace {
 
-constexpr const char* kDefaultBindAddress = "0.0.0.0";
+// Default to loopback; override with MEISTER_WEBUI_BIND=0.0.0.0 for LAN access (with MEISTER_WEBUI_TOKEN).
+constexpr const char* kDefaultBindAddress = "127.0.0.1";
 constexpr std::size_t kDefaultHttpThreads = 4;
 
 const char* ResolveBindAddress() {

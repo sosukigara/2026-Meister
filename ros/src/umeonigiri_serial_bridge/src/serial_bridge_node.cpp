@@ -292,27 +292,35 @@ class SerialBridgeNode final : public rclcpp::Node {
     }};
     const std::size_t n = std::min(msg.name.size(), msg.position.size());
     bool updated = false;
-    for (std::size_t k = 0; k < n; ++k) {
-      const double pos_rad = msg.position[k];
-      if (!std::isfinite(pos_rad)) {
-        continue;
-      }
-      for (std::size_t i = 0; i < kJointNames.size(); ++i) {
-        if (msg.name[k] == kJointNames[i].first || msg.name[k] == kJointNames[i].second) {
-          const long tenths = std::lround(pos_rad * (1800.0 / M_PI));
-          const long clamped = std::clamp<long>(
-              tenths, meister::proto::kMinRocker, meister::proto::kMaxRocker);
-          target_rocker_tenths_[i] = static_cast<int16_t>(clamped);
-          updated = true;
-          break;
+    RockerArray snapshot{};
+    {
+      std::lock_guard<std::mutex> lock(rocker_mutex_);
+      for (std::size_t k = 0; k < n; ++k) {
+        const double pos_rad = msg.position[k];
+        if (!std::isfinite(pos_rad)) {
+          continue;
+        }
+        for (std::size_t i = 0; i < kJointNames.size(); ++i) {
+          if (msg.name[k] == kJointNames[i].first || msg.name[k] == kJointNames[i].second) {
+            // Clamp in double before rounding to avoid UB from std::lround overflow on huge finite inputs.
+            const double raw_tenths = pos_rad * (1800.0 / M_PI);
+            const double clamped_d = std::clamp(
+                raw_tenths,
+                static_cast<double>(meister::proto::kMinRocker),
+                static_cast<double>(meister::proto::kMaxRocker));
+            target_rocker_tenths_[i] = static_cast<int16_t>(std::lround(clamped_d));
+            updated = true;
+            break;
+          }
         }
       }
+      snapshot = target_rocker_tenths_;
     }
     if (!updated) {
       return;
     }
     const std::string error =
-        RunSerialOp(*core_, [&] { core_->OnRocker(target_rocker_tenths_); });
+        RunSerialOp(*core_, [&] { core_->OnRocker(snapshot); });
     if (!error.empty()) {
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
                             "serial bridge I/O error: %s", error.c_str());
@@ -350,6 +358,11 @@ class SerialBridgeNode final : public rclcpp::Node {
                            "arm command timeout -> holding last target");
     }
     if (verdict.send_stop) {
+      {
+        std::lock_guard<std::mutex> lock(ext_imu_mutex_);
+        wz_trim_int_ = 0.0;
+        last_cmd_trim_s_ = 0.0;
+      }
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "cmd_vel timeout -> stop");
     }
   }
@@ -435,6 +448,7 @@ class SerialBridgeNode final : public rclcpp::Node {
   rclcpp::Subscription<std_msgs::msg::Int16MultiArray>::SharedPtr arm_sub_;
   rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr gripper_sub_;
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr susp_sub_;
+  std::mutex rocker_mutex_;
   RockerArray target_rocker_tenths_{};
   rclcpp::TimerBase::SharedPtr watchdog_;
   rclcpp::TimerBase::SharedPtr odom_timer_;

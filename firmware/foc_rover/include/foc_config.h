@@ -57,7 +57,7 @@ constexpr float kDriverVoltageLimitVolts = 11.0f;
 constexpr float kUndervoltageVolts = 10.0f;         // start gate; TODO: verify under 12 V load
 constexpr float kRuntimeUndervoltageVolts = 9.0f;   // lower than start gate for load sag
 constexpr uint32_t kRuntimeUndervoltageMs = 500;
-constexpr float kOvervoltageVolts = 16.0f;          // OVP trip against regen bus spike on 12 V rail
+constexpr float kOvervoltageVolts = 14.5f;          // OVP trip against regen bus spike on 12 V rail (matches foc_sensorless)
 constexpr uint32_t kOvervoltageMs = 20;
 
 constexpr float kShuntOhms = 0.01f;

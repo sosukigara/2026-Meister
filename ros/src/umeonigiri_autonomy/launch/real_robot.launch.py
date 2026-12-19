@@ -1,5 +1,6 @@
 import os
 import platform
+import shutil
 from launch import LaunchDescription
 from launch.actions import (
     TimerAction, LogInfo, DeclareLaunchArgument,
@@ -66,7 +67,9 @@ def generate_launch_description():
     # Only enable RK3588 big.LITTLE pinning by default on 8+ core ARM64 hosts (Orange Pi 5 Max).
     default_rk3588_affinity = (
         'true'
-        if platform.machine().lower() in ('aarch64', 'arm64') and (os.cpu_count() or 0) >= 8
+        if platform.machine().lower() in ('aarch64', 'arm64')
+        and (os.cpu_count() or 0) >= 8
+        and shutil.which('taskset') is not None
         else 'false'
     )
     rk3588_affinity_arg = DeclareLaunchArgument(

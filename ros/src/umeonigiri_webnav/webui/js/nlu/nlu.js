@@ -535,17 +535,6 @@ function parseSingleClause(clause, context) {
 }
 
 function parseCommandUncached(rawText, context) {
-  const aliasTarget = lookupAlias(rawText, context.aliases);
-  if (aliasTarget) {
-    const resolved = parseCommandUncached(aliasTarget, { ...context, aliases: {} });
-    return {
-      ...resolved,
-      raw_text: rawText,
-      nlu_tier: 'alias',
-      alias_target: aliasTarget,
-    };
-  }
-
   const normalized = normalizeText(rawText);
   if (!normalized) {
     return {
@@ -576,7 +565,7 @@ function parseCommandUncached(rawText, context) {
   const repairedSelf = resolveSelfCorrection(normalized);
   const cleaned = stripFillers(repairedSelf);
 
-  if (matchesAny(NEGATION_PATTERNS, cleaned)) {
+  if (matchesAny(NEGATION_PATTERNS, cleaned) || matchesAny(NEGATION_PATTERNS, normalized)) {
     return {
       schema_version: CONFIG.schemaVersion,
       intent: 'unknown',
@@ -586,6 +575,18 @@ function parseCommandUncached(rawText, context) {
       confidence: 0,
       reason: 'negated_command',
       nlu_tier: 'rule',
+    };
+  }
+
+  // Aliases are checked only after stop/negation gates so saved aliases cannot override safety.
+  const aliasTarget = lookupAlias(rawText, context.aliases);
+  if (aliasTarget) {
+    const resolved = parseCommandUncached(aliasTarget, { ...context, aliases: {} });
+    return {
+      ...resolved,
+      raw_text: rawText,
+      nlu_tier: 'alias',
+      alias_target: aliasTarget,
     };
   }
 

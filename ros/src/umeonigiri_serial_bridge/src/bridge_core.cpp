@@ -75,11 +75,8 @@ void BridgeCore::DropLink() {
     std::lock_guard<std::mutex> lock(rx_mutex_);
     parser_.Clear();
   }
-  if (!broken) {
-    return;
-  }
-  std::lock_guard<std::mutex> lock(QuarantineMutex());
-  QuarantinedLinks().push_back(std::move(broken));
+  // PosixSerialIo closes its fd in a noexcept destructor; no quarantine leak needed.
+  broken.reset();
 }
 
 void BridgeCore::DropLinkIfActive(const std::shared_ptr<SerialIo>& expected) {
@@ -98,8 +95,7 @@ void BridgeCore::DropLinkIfActive(const std::shared_ptr<SerialIo>& expected) {
     std::lock_guard<std::mutex> lock(rx_mutex_);
     parser_.Clear();
   }
-  std::lock_guard<std::mutex> lock(QuarantineMutex());
-  QuarantinedLinks().push_back(std::move(broken));
+  broken.reset();
 }
 
 bool BridgeCore::WriteBytesLocked(const uint8_t* data, std::size_t len) {

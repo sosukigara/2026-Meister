@@ -288,8 +288,10 @@ warn_webui_missing() {
 }
 
 # Real-mode serial ports (prefer /dev/serial/by-id or by-path; must not collide).
-export MEISTAR_SERIAL_PORT="${MEISTAR_SERIAL_PORT:-/dev/ttyUSB0}"
-export MEISTAR_LIDAR_PORT="${MEISTAR_LIDAR_PORT:-/dev/ttyUSB1}"
+export MEISTER_SERIAL_PORT="${MEISTER_SERIAL_PORT:-${MEISTAR_SERIAL_PORT:-/dev/ttyUSB0}}"
+export MEISTAR_SERIAL_PORT="$MEISTER_SERIAL_PORT"
+export MEISTER_LIDAR_PORT="${MEISTER_LIDAR_PORT:-${MEISTAR_LIDAR_PORT:-/dev/ttyUSB1}}"
+export MEISTAR_LIDAR_PORT="$MEISTER_LIDAR_PORT"
 export MEISTER_IMU_PORT="${MEISTER_IMU_PORT:-/dev/ttyACM0}"
 
 LAUNCH_FILE=""

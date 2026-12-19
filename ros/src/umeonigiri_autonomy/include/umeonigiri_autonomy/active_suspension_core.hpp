@@ -18,6 +18,7 @@ struct ActiveSuspensionConfig {
   // Joint limits match chassis.xacro (rocker +/-30 deg, bogie +/-35 deg).
   double max_rocker_rad{0.5236};
   double max_bogie_rad{0.6109};
+  double max_susp_speed_rads{1.5};
 
   double min_forward_cmd_mps{0.05};
   double max_turn_rate_rads{0.25};
@@ -72,6 +73,7 @@ class ActiveSuspensionCore {
   double stall_accum_sec_{0.0};
   double filtered_vx_mps_{0.0};
   bool need_neutral_publish_{false};
+  std::array<double, 4> last_target_rad_{0.0, 0.0, 0.0, 0.0};
   int climb_cycles_{0};
 };
 

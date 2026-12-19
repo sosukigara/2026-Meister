@@ -21,15 +21,9 @@ namespace {
 
 constexpr char kNodeName[] = "umeonigiri_imu_bridge";
 
-/// Keep broken libserial ports alive until exit; ~SerialPort() throws in noexcept destructor on hangup.
+/// PosixSerialIo closes its fd in a noexcept destructor; release directly to avoid EMFILE leaks.
 void QuarantineImuLink(std::shared_ptr<SerialIo> broken) {
-  if (!broken) {
-    return;
-  }
-  static auto* links = new std::vector<std::shared_ptr<SerialIo>>();
-  static auto* mutex = new std::mutex();
-  std::lock_guard<std::mutex> lock(*mutex);
-  links->push_back(std::move(broken));
+  broken.reset();
 }
 
 }  // namespace

@@ -297,6 +297,8 @@ class ExactPathTracker : public nav2_core::Controller {
     ForwardClearance res;
     auto* costmap = costmap_ros_->getCostmap();
     if (!costmap) {
+      res.blocked = true;
+      res.speed_scale = 0.0;
       return res;
     }
     geometry_msgs::msg::PoseStamped costmap_pose = local_pose;
@@ -304,6 +306,8 @@ class ExactPathTracker : public nav2_core::Controller {
     if (!costmap_frame.empty() && !local_pose.header.frame_id.empty() &&
         local_pose.header.frame_id != costmap_frame) {
       if (!tf_) {
+        res.blocked = true;
+        res.speed_scale = 0.0;
         return res;
       }
       try {

@@ -209,7 +209,7 @@ bool StreamDecoder::feedByte(uint8_t byte, Frame* out) {
   } else {
     incrementError();
     resyncAfterError();
-    if (len_ < kMaxFrameSize) {
+    if (len_ < kMaxFrameSize && (len_ > 0 || byte == kHeaderByte)) {
       buf_[len_++] = byte;
     }
   }

@@ -32,8 +32,8 @@ namespace {
 
 using umeonigiri_webnav::kWebUiPort;
 
-// Bind all interfaces for LAN access; override with MEISTER_WEBUI_BIND=127.0.0.1 if needed.
-constexpr const char* kBindAddress = "0.0.0.0";
+// Default to loopback; set MEISTER_WEBUI_BIND=0.0.0.0 explicitly for LAN access (prefer with MEISTER_WEBUI_TOKEN).
+constexpr const char* kBindAddress = "127.0.0.1";
 
 const char* BindAddress() {
   const char* from_env = std::getenv("MEISTER_WEBUI_BIND");

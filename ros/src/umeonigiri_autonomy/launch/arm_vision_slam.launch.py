@@ -55,7 +55,8 @@ def generate_launch_description():
         name="nav_mode_manager",
         output="screen",
         parameters=[{"slam_node": "/slam_toolbox",
-                     "initial_mode": "mapping"}])
+                     "initial_mode": "mapping",
+                     "use_sim_time": True}])
 
     return LaunchDescription([
         DeclareLaunchArgument("world", default_value="maze",

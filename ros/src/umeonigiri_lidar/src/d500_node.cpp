@@ -352,7 +352,7 @@ private:
 
   void pollLoop()
   {
-    while (!rx_stop_.load(std::memory_order_acquire) && rclcpp::ok()) {
+  while (!rx_stop_.load(std::memory_order_acquire) && rclcpp::ok()) {
       if (serial_fd_ < 0) {
         if (!openSerial()) {
           RCLCPP_WARN_THROTTLE(
@@ -361,6 +361,7 @@ private:
           interruptibleSleepMs(500);
           continue;
         }
+        last_rx_activity_ = std::chrono::steady_clock::now();
         RCLCPP_INFO(this->get_logger(), "Reconnected LiDAR on %s", port_.c_str());
       }
 
@@ -380,6 +381,16 @@ private:
         continue;
       }
       if (ret == 0) {
+        const auto idle_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - last_rx_activity_).count();
+        if (idle_ms > 1500) {
+          RCLCPP_WARN_THROTTLE(
+            this->get_logger(), *this->get_clock(), 5000,
+            "LiDAR silent for %lld ms; closing port to reconnect",
+            static_cast<long long>(idle_ms));
+          closeSerial();
+          interruptibleSleepMs(500);
+        }
         continue;
       }
       if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
@@ -392,6 +403,7 @@ private:
         continue;
       }
       if ((pfd.revents & POLLIN) != 0) {
+        last_rx_activity_ = std::chrono::steady_clock::now();
         if (!readLoop()) {
           RCLCPP_WARN_THROTTLE(
             this->get_logger(), *this->get_clock(), 5000,
@@ -624,6 +636,7 @@ private:
   int64_t latest_imu_ns_{0};
   std::atomic<bool> rx_stop_{false};
   std::atomic<bool> serial_connected_{false};
+  std::chrono::steady_clock::time_point last_rx_activity_{std::chrono::steady_clock::now()};
   mutable std::mutex rx_stop_mutex_;
   mutable std::condition_variable rx_stop_cv_;
   std::thread rx_thread_;

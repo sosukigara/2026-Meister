@@ -58,6 +58,20 @@ class FocBridgeNode final : public rclcpp::Node {
     params.sync_lag_threshold_ratio = declare_parameter<double>("sync_lag_threshold_ratio", 0.65);
     const double raw_control_hz = declare_parameter<double>("control_hz", 20.0);
 
+    // Clamp max_linear_vel_mps to the effective motor rps ceiling so kinematics stay consistent.
+    if (std::isfinite(params.max_motor_rps) && params.max_motor_rps > 0.0 &&
+        std::isfinite(params.gear_ratio) && params.gear_ratio > 0.0 &&
+        std::isfinite(params.wheel_diameter_m) && params.wheel_diameter_m > 0.0) {
+      const double effective_max_v =
+          (params.max_motor_rps / params.gear_ratio) * M_PI * params.wheel_diameter_m;
+      if (params.kinematics.max_linear_vel_mps > effective_max_v * 1.01) {
+        RCLCPP_WARN(get_logger(),
+                    "max_linear_vel (%.3f m/s) exceeds motor cap (%.3f m/s at %.1f rps); clamping",
+                    params.kinematics.max_linear_vel_mps, effective_max_v, params.max_motor_rps);
+        params.kinematics.max_linear_vel_mps = effective_max_v;
+      }
+    }
+
     // Fail fast at startup rather than throwing inside rclcpp::spin callback.
     if (params.baud <= 0) {
       throw std::invalid_argument("baud must be positive");

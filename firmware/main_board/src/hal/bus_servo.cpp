@@ -40,6 +40,16 @@ bool StsBus::sendPacket(const uint8_t* data, size_t len) {
   Serial1.flush();
   if (dirPin_ >= 0) {
     digitalWrite(static_cast<uint8_t>(dirPin_), LOW);
+  } else if (written > 0) {
+    // 1-wire half-duplex TTL echoes every TX byte back into Serial1 RX; drain it with a short cap.
+    size_t drained = 0;
+    const uint32_t drainStart = micros();
+    while (drained < written && (micros() - drainStart) < 2000u) {
+      if (Serial1.available() > 0) {
+        (void)Serial1.read();
+        ++drained;
+      }
+    }
   }
   if (interFrameGapUs_ > 0) {
     delayMicroseconds(interFrameGapUs_);
@@ -138,9 +148,9 @@ bool BusServoChannel::begin() {
     return false;
   }
   ready_ = true;
-  bus_.writeTorqueEnable(id_, true);
-  neutral();
-  return true;
+  const bool torqueOk = bus_.writeTorqueEnable(id_, true);
+  const bool neutralOk = neutral();
+  return torqueOk && neutralOk;
 }
 
 uint16_t BusServoChannel::angleToSteps(int16_t tenths) const {

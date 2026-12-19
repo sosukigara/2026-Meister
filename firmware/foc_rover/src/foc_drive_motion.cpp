@@ -108,6 +108,7 @@ bool FocDrive::startOpenLoop(float target_rad_s) {
   motor_.voltage_limit = openloop_voltage_;
   target_ = target_rad_s;
   openloop_t0ms_ = millis();
+  last_motion_cmd_ms_ = openloop_t0ms_;
   motor_.enable();
   return true;
 }
@@ -123,6 +124,7 @@ bool FocDrive::commandOpenLoopVelocity(float vel_rps) {
       return false;
     }
     target_ = target;  // retarget without resetting the 10 s timeout
+    last_motion_cmd_ms_ = millis();
     return true;
   }
   return startOpenLoop(target);

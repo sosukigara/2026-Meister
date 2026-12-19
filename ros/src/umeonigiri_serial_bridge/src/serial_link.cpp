@@ -199,11 +199,23 @@ class PosixSerialIo final : public SerialIo {
 
   void Flush() override {
     std::lock_guard<std::mutex> lock(tx_mutex_);
-    while (::tcdrain(fd_) != 0) {
-      if (errno == EINTR) {
-        continue;
+    // Bounded drain using TIOCOUTQ instead of unbounded tcdrain() so a hung USB CDC device cannot deadlock callers.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    for (;;) {
+      int pending = 0;
+      if (::ioctl(fd_, TIOCOUTQ, &pending) != 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        throw std::runtime_error(ErrnoMessage("ioctl(TIOCOUTQ) failed on " + path_, errno));
       }
-      throw std::runtime_error(ErrnoMessage("tcdrain failed on " + path_, errno));
+      if (pending <= 0) {
+        return;
+      }
+      if (std::chrono::steady_clock::now() >= deadline) {
+        throw std::runtime_error("flush timeout on " + path_);
+      }
+      ::poll(nullptr, 0, 2);
     }
   }
 

@@ -95,10 +95,8 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
     }
 
     case kCmdMotorVelocity:
-      // Drive velocity is handled by the FOC boards; accept for protocol compatibility & chassis keepalive.
-      hasChassisCommand_ = true;
-      chassisTimedOut_ = false;
-      lastChassisCmdMs_ = nowMs;
+      // Drive velocity is handled by the FOC boards; do not refresh the steering watchdog here
+      // so a stalled steering publisher still times out to neutral.
       break;
 
     default:

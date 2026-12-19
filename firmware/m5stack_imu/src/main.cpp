@@ -74,6 +74,17 @@ void TxTask(void*) {
     sample = g_tx_sample;
     portEXIT_CRITICAL(&g_sample_mux);
 
+    const uint32_t tx_now = millis();
+    if (static_cast<uint32_t>(tx_now - sample.timestamp_ms) > meister_imu::config::kImuFreshTimeoutMs) {
+      sample.status |= meister_imu::protocol::kImuMissing;
+      sample.accel_mg[0] = 0;
+      sample.accel_mg[1] = 0;
+      sample.accel_mg[2] = 0;
+      sample.gyro_cdps[0] = 0;
+      sample.gyro_cdps[1] = 0;
+      sample.gyro_cdps[2] = 0;
+    }
+
     uint8_t frame[meister_imu::protocol::kFrameSize];
     const size_t n = meister_imu::protocol::EncodeFrame(frame, sizeof(frame), sample);
     const bool ok = (n == meister_imu::protocol::kFrameSize) &&
@@ -146,15 +157,24 @@ void loop() {
     }
 
     if (!g_yaw_calibrated) {
-      if (!g_cal_started) {
+      const float ax = g_latest.accel[0], ay = g_latest.accel[1], az = g_latest.accel[2];
+      const float accel_mag = sqrtf(ax * ax + ay * ay + az * az);
+      const bool gyro_calm = fabsf(g_latest.gyro[0]) < 5.0f &&
+                             fabsf(g_latest.gyro[1]) < 5.0f &&
+                             fabsf(g_latest.gyro[2]) < 5.0f;
+      const bool accel_calm = fabsf(accel_mag - 1.0f) < meister_imu::config::kYawAccelValidTolerance;
+      if (!g_cal_started || !gyro_calm || !accel_calm) {
+        // Defer calibration completion while moving or vibrating.
         g_cal_start_ms = now;
         g_cal_started = true;
-      }
-      g_yaw.BiasSample(g_latest.gyro);
-      if (now - g_cal_start_ms >= meister_imu::config::kYawCalibrationMs) {
-        g_yaw.FinishBias();
         g_yaw.Reset();
-        g_yaw_calibrated = true;
+      } else {
+        g_yaw.BiasSample(g_latest.gyro);
+        if (now - g_cal_start_ms >= meister_imu::config::kYawCalibrationMs) {
+          g_yaw.FinishBias();
+          g_yaw.Reset();
+          g_yaw_calibrated = true;
+        }
       }
     } else {
       g_yaw.Update(g_latest);

@@ -174,7 +174,8 @@ public:
     auto_start_ = this->declare_parameter<bool>("auto_start", true);
     stop_on_detect_ = this->declare_parameter<bool>("stop_on_detect", true);
     init_look_floor_ = this->declare_parameter<bool>("init_look_floor", true);
-    geometry_verified_ = this->declare_parameter<bool>("geometry_verified", true);
+    // Default to fail-closed so uncalibrated real hardware cannot move if YAML is omitted.
+    geometry_verified_ = this->declare_parameter<bool>("geometry_verified", false);
     verify_grasp_ = this->declare_parameter<bool>("verify_grasp_result", true);
     const auto det_topic = this->declare_parameter<std::string>("detection_topic", "/detections");
     base_frame_ = this->declare_parameter<std::string>("base_frame", "virtual_arm_base_link");

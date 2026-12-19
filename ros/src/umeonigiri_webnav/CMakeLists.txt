@@ -5,8 +5,12 @@ if(NOT CMAKE_CXX_STANDARD)
   set(CMAKE_CXX_STANDARD 17)
 endif()
 
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  add_compile_options(-Wall -Wextra -Wpedantic)
+  add_compile_options(-Wall -Wextra -Wpedantic $<$<NOT:$<CONFIG:Debug>>:-O3>)
 endif()
 
 find_package(ament_cmake REQUIRED)
@@ -26,7 +30,6 @@ find_package(std_srvs REQUIRED)
 find_package(rcl_interfaces REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgcodecs imgproc)
 find_package(nlohmann_json REQUIRED)
-find_package(ament_cmake_gtest REQUIRED)
 
 # cpp-httplib は CMake config を同梱しない (0.14.3 時点) ので pkg-config で引く。
 # libserial を引く umeonigiri_serial_bridge と同じ流儀。
@@ -100,6 +103,7 @@ install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY webui DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_map_cache test/test_map_cache.cpp)
   target_link_libraries(test_map_cache umeonigiri_webnav_core)
 
@@ -157,6 +161,14 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_webui_bind test/test_webui_bind.cpp)
   target_link_libraries(test_webui_bind umeonigiri_webnav_core)
+
+  find_program(NODE_EXECUTABLE node)
+  if(NODE_EXECUTABLE)
+    add_test(NAME test_webui_unit
+      COMMAND ${NODE_EXECUTABLE} --test ${CMAKE_CURRENT_SOURCE_DIR}/test/test_webui_unit.mjs)
+    add_test(NAME test_nlu_eval
+      COMMAND ${NODE_EXECUTABLE} --test ${CMAKE_CURRENT_SOURCE_DIR}/test/test_nlu_eval.mjs)
+  endif()
 
   set_tests_properties(test_command_routes test_teleop_routes
     PROPERTIES ENVIRONMENT "ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST")

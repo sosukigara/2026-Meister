@@ -73,14 +73,18 @@ void TeleopWorker::Stop() {
       thread_.join();
     }
   }
-  if (timer_) {
-    timer_->cancel();
-    timer_.reset();
+  rclcpp::TimerBase::SharedPtr timer_to_cancel;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    timer_to_cancel = std::move(timer_);
+    joint_state_sub_.reset();
+    cmd_vel_pub_.reset();
+    suspension_pub_.reset();
   }
-  joint_state_sub_.reset();
-  std::lock_guard<std::mutex> lock(mutex_);
-  cmd_vel_pub_.reset();
-  suspension_pub_.reset();
+  if (timer_to_cancel) {
+    timer_to_cancel->cancel();
+    timer_to_cancel.reset();
+  }
 }
 
 nlohmann::json TeleopWorker::Status() const {
@@ -148,10 +152,9 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
       return "";
     }
     last_drive_cmd_ = std::chrono::steady_clock::now();
-  }
-
-  if (moving && timer_ && timer_->is_canceled()) {
-    timer_->reset();
+    if (moving && timer_ && timer_->is_canceled()) {
+      timer_->reset();
+    }
   }
   PublishTwist(moving ? clamped_vx : 0.0, moving ? clamped_wz : 0.0);
   return "";
@@ -185,9 +188,9 @@ std::string TeleopWorker::SetSuspension(double rocker_left, double rocker_right,
     target_susp_ = clamped;
     suspension_mode_ = mode;
     suspension_commanded_ = true;
-  }
-  if (timer_ && timer_->is_canceled()) {
-    timer_->reset();
+    if (timer_ && timer_->is_canceled()) {
+      timer_->reset();
+    }
   }
   PublishSuspension(clamped);
   return "";
@@ -199,9 +202,9 @@ void TeleopWorker::ResetSuspension() {
     std::lock_guard<std::mutex> lock(mutex_);
     target_susp_ = zeros;
     suspension_commanded_ = true;
-  }
-  if (timer_ && timer_->is_canceled()) {
-    timer_->reset();
+    if (timer_ && timer_->is_canceled()) {
+      timer_->reset();
+    }
   }
   PublishSuspension(zeros);
 }
@@ -235,6 +238,9 @@ void TeleopWorker::OnTimer() {
       susp_angles = target_susp_;
     }
     idle_now = !drive_active_ && !suspension_commanded_;
+    if (idle_now && timer_) {
+      timer_->cancel();
+    }
   }
 
   if (publish_drive) {
@@ -244,9 +250,6 @@ void TeleopWorker::OnTimer() {
   }
   if (publish_susp) {
     PublishSuspension(susp_angles);
-  }
-  if (idle_now && timer_) {
-    timer_->cancel();
   }
 }
 

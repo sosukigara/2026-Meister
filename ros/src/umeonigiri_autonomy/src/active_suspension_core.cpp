@@ -13,6 +13,7 @@ ActiveSuspensionConfig SanitizeConfig(ActiveSuspensionConfig cfg) {
   };
   cfg.max_rocker_rad = std::clamp(finite_or(cfg.max_rocker_rad, 0.5236), 0.0, 1.57);
   cfg.max_bogie_rad = std::clamp(finite_or(cfg.max_bogie_rad, 0.6109), 0.0, 1.57);
+  cfg.max_susp_speed_rads = std::max(0.05, finite_or(cfg.max_susp_speed_rads, 1.5));
   cfg.min_forward_cmd_mps = std::max(0.0, finite_or(cfg.min_forward_cmd_mps, 0.05));
   cfg.max_turn_rate_rads = std::max(0.0, finite_or(cfg.max_turn_rate_rads, 0.25));
   cfg.stall_speed_ratio = std::clamp(finite_or(cfg.stall_speed_ratio, 0.35), 0.0, 1.0);
@@ -55,6 +56,7 @@ void ActiveSuspensionCore::Reset() {
   stall_accum_sec_ = 0.0;
   filtered_vx_mps_ = 0.0;
   need_neutral_publish_ = false;
+  last_target_rad_ = {0.0, 0.0, 0.0, 0.0};
 }
 
 ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& in) {
@@ -94,7 +96,13 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
       ++climb_cycles_;
     }
   } else {
-    phase_elapsed_sec_ += dt;
+    // Abort climb sequence to settle if driving stops/reverses or odom drops out.
+    if (phase_ != SuspensionPhase::kSettle && (!in.has_odom || !forward_driving)) {
+      phase_ = SuspensionPhase::kSettle;
+      phase_elapsed_sec_ = 0.0;
+    } else {
+      phase_elapsed_sec_ += dt;
+    }
     if (phase_ == SuspensionPhase::kFrontLift && phase_elapsed_sec_ >= cfg_.front_lift_sec) {
       phase_ = SuspensionPhase::kMidLift;
       phase_elapsed_sec_ = 0.0;
@@ -144,8 +152,18 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
 
   rocker = std::clamp(rocker, -cfg_.max_rocker_rad, cfg_.max_rocker_rad);
   bogie = std::clamp(bogie, -cfg_.max_bogie_rad, cfg_.max_bogie_rad);
+  std::array<double, 4> desired = {rocker, rocker, bogie, bogie};
+  if (dt > 0.0 && out.should_publish) {
+    const double max_step = cfg_.max_susp_speed_rads * dt;
+    for (std::size_t i = 0; i < 4; ++i) {
+      const double delta = std::clamp(desired[i] - last_target_rad_[i], -max_step, max_step);
+      last_target_rad_[i] += delta;
+    }
+  } else if (out.should_publish) {
+    last_target_rad_ = desired;
+  }
   out.phase = phase_;
-  out.target_rad = {rocker, rocker, bogie, bogie};
+  out.target_rad = last_target_rad_;
   return out;
 }
 

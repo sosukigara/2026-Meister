@@ -111,7 +111,8 @@ void ConfigureServer(httplib::Server& server) {
   server.set_tcp_nodelay(true);
   server.set_keep_alive_max_count(kKeepAliveMaxCount);
   server.set_keep_alive_timeout(kKeepAliveTimeoutSec);
-  // Set thread pool before listen so MJPEG streams do not starve polling.
+  // Set thread pool before listen so MJPEG streams do not starve polling
+  // (httplib::Server defaults new_task_queue to 8 threads).
   server.new_task_queue = [] { return new httplib::ThreadPool(kThreadPoolSize); };
 }
 
@@ -122,6 +123,40 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                     RosbagSink* rosbag_sink, CommandSink* command_sink,
                     TeleopSink* teleop_sink, GamepadSink* gamepad_sink) {
   ConfigureServer(server);
+  // Block cross-origin state-changing API calls (CSRF) and enforce Bearer token when MEISTER_WEBUI_TOKEN is set.
+  std::string api_token;
+  if (const char* env_token = std::getenv("MEISTER_WEBUI_TOKEN");
+      env_token != nullptr && env_token[0] != '\0') {
+    api_token = env_token;
+  }
+  server.set_pre_routing_handler([api_token](const httplib::Request& req, httplib::Response& res) {
+    if (req.path.rfind("/api/", 0) != 0) {
+      return httplib::Server::HandlerResponse::Unhandled;
+    }
+    if (req.method == "POST" || req.method == "DELETE") {
+      const auto origin = req.get_header_value("Origin");
+      const auto host = req.get_header_value("Host");
+      if (!origin.empty() && !host.empty() &&
+          origin != ("http://" + host) && origin != ("https://" + host)) {
+        SendJson(res, json{{"error", "forbidden origin"}}, 403);
+        return httplib::Server::HandlerResponse::Handled;
+      }
+    }
+    if (!api_token.empty()) {
+      const std::string expected = "Bearer " + api_token;
+      const std::string auth = req.get_header_value("Authorization");
+      unsigned char diff = (auth.size() == expected.size()) ? 0 : 1;
+      const std::size_t n = std::min(auth.size(), expected.size());
+      for (std::size_t i = 0; i < n; ++i) {
+        diff |= static_cast<unsigned char>(auth[i] ^ expected[i]);
+      }
+      if (diff != 0) {
+        SendJson(res, json{{"error", "unauthorized"}}, 401);
+        return httplib::Server::HandlerResponse::Handled;
+      }
+    }
+    return httplib::Server::HandlerResponse::Unhandled;
+  });
   // Held by shared_ptr since webui_dir may be a temporary.
   const auto files = std::make_shared<StaticFiles>(webui_dir);
 

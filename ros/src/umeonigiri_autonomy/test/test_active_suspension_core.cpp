@@ -35,34 +35,50 @@ TEST(ActiveSuspensionCoreTest, RunsFullFourPhaseCycleOnForwardStall) {
   in.meas_vx_mps = 0.0;
   in.has_odom = true;
 
-  // Trigger stall after >= 0.30 s.
+  // Trigger stall after >= 0.30 s; outputs ramp under slew-rate limit (1.5 rad/s).
   bool saw_front = false, saw_mid = false, saw_rear = false, saw_settle = false;
+  double min_front_rocker = 0.0, max_front_bogie = 0.0;
+  double max_mid_rocker = 0.0, min_mid_bogie = 0.0;
+  double max_rear_bogie = 0.0;
+  double settle_end_rocker = 1.0, settle_end_bogie = 1.0;
+  std::array<double, 4> prev = {0.0, 0.0, 0.0, 0.0};
   for (int i = 0; i < 200; ++i) {
     const auto out = core.Step(in);
+    for (std::size_t j = 0; j < 4; ++j) {
+      EXPECT_LE(std::abs(out.target_rad[j] - prev[j]), 1.5 * in.dt_sec + 1e-9);
+    }
+    prev = out.target_rad;
     if (out.phase == SuspensionPhase::kFrontLift) {
       saw_front = true;
-      EXPECT_LT(out.target_rad[0], -0.30);
-      EXPECT_GT(out.target_rad[2], 0.30);
+      min_front_rocker = std::min(min_front_rocker, out.target_rad[0]);
+      max_front_bogie = std::max(max_front_bogie, out.target_rad[2]);
       EXPECT_TRUE(out.should_publish);
     } else if (out.phase == SuspensionPhase::kMidLift) {
       saw_mid = true;
-      EXPECT_GT(out.target_rad[0], 0.10);
-      EXPECT_LT(out.target_rad[2], -0.30);
+      max_mid_rocker = std::max(max_mid_rocker, out.target_rad[0]);
+      min_mid_bogie = std::min(min_mid_bogie, out.target_rad[2]);
     } else if (out.phase == SuspensionPhase::kRearLift) {
       saw_rear = true;
-      EXPECT_GT(out.target_rad[2], 0.30);
+      max_rear_bogie = std::max(max_rear_bogie, out.target_rad[2]);
     } else if (out.phase == SuspensionPhase::kSettle) {
       saw_settle = true;
-      EXPECT_DOUBLE_EQ(out.target_rad[0], 0.0);
-      EXPECT_DOUBLE_EQ(out.target_rad[2], 0.0);
+      settle_end_rocker = out.target_rad[0];
+      settle_end_bogie = out.target_rad[2];
     }
     if (saw_settle && out.phase == SuspensionPhase::kIdle) break;
   }
 
   EXPECT_TRUE(saw_front);
+  EXPECT_LT(min_front_rocker, -0.30);
+  EXPECT_GT(max_front_bogie, 0.30);
   EXPECT_TRUE(saw_mid);
+  EXPECT_GT(max_mid_rocker, 0.10);
+  EXPECT_LT(min_mid_bogie, -0.30);
   EXPECT_TRUE(saw_rear);
+  EXPECT_GT(max_rear_bogie, 0.30);
   EXPECT_TRUE(saw_settle);
+  EXPECT_DOUBLE_EQ(settle_end_rocker, 0.0);
+  EXPECT_DOUBLE_EQ(settle_end_bogie, 0.0);
   EXPECT_EQ(core.climb_cycles(), 1);
 }
 
