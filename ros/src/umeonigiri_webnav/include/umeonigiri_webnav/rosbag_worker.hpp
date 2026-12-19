@@ -30,6 +30,12 @@ class RosbagWorker : public RosbagSink {
   nlohmann::json Status() const override;
   std::string Start(const std::string& label = "") override;
   std::string Stop() override;
+  nlohmann::json ListBags() const override;
+  std::optional<std::filesystem::path> ResolveBagPath(const std::string& name) const override;
+  bool IsBagRecording(const std::string& name) const override;
+
+  // Validates a bag directory name (alphanumeric, '.', '_', '-', no path separators).
+  static bool IsValidBagName(const std::string& name);
 
   // Resolves `<repo_root>/ROSBAG` from env or package share directory.
   static std::filesystem::path ResolveDefaultBagRoot(const std::filesystem::path& hint_dir);

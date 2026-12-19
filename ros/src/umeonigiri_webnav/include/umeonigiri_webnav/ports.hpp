@@ -3,6 +3,7 @@
 #ifndef UMEONIGIRI_WEBNAV_PORTS_HPP_
 #define UMEONIGIRI_WEBNAV_PORTS_HPP_
 
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -124,6 +125,11 @@ struct RosbagSink {
   virtual nlohmann::json Status() const = 0;
   virtual std::string Start(const std::string& label = "") = 0;
   virtual std::string Stop() = 0;
+  virtual nlohmann::json ListBags() const { return nlohmann::json::array(); }
+  virtual std::optional<std::filesystem::path> ResolveBagPath(const std::string& /*name*/) const {
+    return std::nullopt;
+  }
+  virtual bool IsBagRecording(const std::string& /*name*/) const { return false; }
 };
 
 struct CommandSink {

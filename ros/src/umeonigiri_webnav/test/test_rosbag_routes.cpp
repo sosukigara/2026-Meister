@@ -235,5 +235,125 @@ TEST(RosbagWorker, StatusReportsIdleWithoutHoldingLockForDirectoryScan) {
   EXPECT_EQ(st.at("size_bytes").get<std::uint64_t>(), 0u);
 }
 
+TEST(RosbagRoutes, ListAndStreamDownloadWithRangeResumeAndTarIntegrity) {
+  const auto tmp_root =
+      std::filesystem::temp_directory_path() / "meister_rosbag_download_test";
+  std::error_code ec;
+  std::filesystem::remove_all(tmp_root, ec);
+
+  const auto bag_dir = tmp_root / "meister_real_20261219_230000";
+  std::filesystem::create_directories(bag_dir);
+  const std::string meta_payload = "rosbag2_bagfile_information:\n  version: 9\n";
+  std::string mcap_payload(300000, '\0');
+  for (std::size_t i = 0; i < mcap_payload.size(); ++i) {
+    mcap_payload[i] = static_cast<char>((i * 31u + 17u) & 0xFFu);
+  }
+  {
+    std::ofstream out(bag_dir / "metadata.yaml", std::ios::binary);
+    out.write(meta_payload.data(), static_cast<std::streamsize>(meta_payload.size()));
+  }
+  {
+    std::ofstream out(bag_dir / "meister_real_20261219_230000_0.mcap", std::ios::binary);
+    out.write(mcap_payload.data(), static_cast<std::streamsize>(mcap_payload.size()));
+  }
+
+  RosbagWorker worker(tmp_root);
+  TestServer srv(&worker);
+  httplib::Client cli("127.0.0.1", srv.port);
+
+  // List saved bags.
+  auto list_res = cli.Get("/api/rosbag/list");
+  ASSERT_TRUE(list_res);
+  EXPECT_EQ(list_res->status, 200);
+  const json listed = json::parse(list_res->body);
+  ASSERT_TRUE(listed.at("available").get<bool>());
+  ASSERT_EQ(listed.at("bags").size(), 1u);
+  EXPECT_EQ(listed.at("bags")[0].at("name"), "meister_real_20261219_230000");
+  EXPECT_EQ(listed.at("bags")[0].at("file_count"), 2u);
+  EXPECT_EQ(listed.at("bags")[0].at("size_bytes").get<std::uint64_t>(),
+            meta_payload.size() + mcap_payload.size());
+  EXPECT_EQ(listed.at("bags")[0].at("download_url"),
+            "/api/rosbag/download/meister_real_20261219_230000.tar");
+
+  // HEAD reports exact Content-Length, Accept-Ranges, and attachment filename.
+  auto head_res = cli.Head("/api/rosbag/download/meister_real_20261219_230000.tar");
+  ASSERT_TRUE(head_res);
+  EXPECT_EQ(head_res->status, 200);
+  EXPECT_EQ(head_res->get_header_value("Accept-Ranges"), "bytes");
+  EXPECT_NE(head_res->get_header_value("Content-Disposition")
+                .find("meister_real_20261219_230000.tar"),
+            std::string::npos);
+  const std::size_t expected_len = std::stoull(head_res->get_header_value("Content-Length"));
+  EXPECT_GT(expected_len, mcap_payload.size());
+  EXPECT_EQ(expected_len % 512u, 0u);
+
+  // Full GET streams exact Content-Length bytes.
+  auto full_res = cli.Get("/api/rosbag/download/meister_real_20261219_230000.tar");
+  ASSERT_TRUE(full_res);
+  EXPECT_EQ(full_res->status, 200);
+  ASSERT_EQ(full_res->body.size(), expected_len);
+
+  // Two partial Range GETs (simulating mobile resume) reconstruct identical archive.
+  httplib::Headers h1{{"Range", "bytes=0-4095"}};
+  auto part1 = cli.Get("/api/rosbag/download/meister_real_20261219_230000.tar", h1);
+  ASSERT_TRUE(part1);
+  EXPECT_EQ(part1->status, 206);
+  EXPECT_EQ(part1->body.size(), 4096u);
+  EXPECT_EQ(part1->get_header_value("Content-Range"),
+            "bytes 0-4095/" + std::to_string(expected_len));
+
+  httplib::Headers h2{{"Range", "bytes=4096-"}};
+  auto part2 = cli.Get("/api/rosbag/download/meister_real_20261219_230000.tar", h2);
+  ASSERT_TRUE(part2);
+  EXPECT_EQ(part2->status, 206);
+  const std::string combined = part1->body + part2->body;
+  EXPECT_EQ(combined.size(), full_res->body.size());
+  EXPECT_TRUE(combined == full_res->body);
+
+  // Out-of-bounds range returns 416.
+  httplib::Headers bad_range{{"Range", "bytes=999999999-"}};
+  auto r416 = cli.Get("/api/rosbag/download/meister_real_20261219_230000.tar", bad_range);
+  ASSERT_TRUE(r416);
+  EXPECT_EQ(r416->status, 416);
+
+  // Traversal and missing bag are rejected.
+  auto bad_name = cli.Get("/api/rosbag/download/..%2Fetc");
+  ASSERT_TRUE(bad_name);
+  EXPECT_TRUE(bad_name->status == 400 || bad_name->status == 404);
+  auto missing = cli.Get("/api/rosbag/download/does_not_exist.tar");
+  ASSERT_TRUE(missing);
+  EXPECT_EQ(missing->status, 404);
+
+  // Verify archive extracts cleanly with system `tar` and preserves exact bytes.
+  const auto tar_file = tmp_root / "downloaded.tar";
+  const auto extract_dir = tmp_root / "extracted";
+  std::filesystem::create_directories(extract_dir);
+  {
+    std::ofstream out(tar_file, std::ios::binary);
+    out.write(full_res->body.data(), static_cast<std::streamsize>(full_res->body.size()));
+  }
+  const std::string cmd =
+      "tar -xf '" + tar_file.string() + "' -C '" + extract_dir.string() + "'";
+  ASSERT_EQ(std::system(cmd.c_str()), 0);
+  {
+    std::ifstream in(extract_dir / "meister_real_20261219_230000" /
+                         "meister_real_20261219_230000_0.mcap",
+                     std::ios::binary);
+    const std::string got((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    EXPECT_EQ(got.size(), mcap_payload.size());
+    EXPECT_TRUE(got == mcap_payload);
+  }
+  {
+    std::ifstream in(extract_dir / "meister_real_20261219_230000" / "metadata.yaml",
+                     std::ios::binary);
+    const std::string got((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    EXPECT_EQ(got, meta_payload);
+  }
+
+  std::filesystem::remove_all(tmp_root, ec);
+}
+
 }  // namespace
 }  // namespace umeonigiri_webnav

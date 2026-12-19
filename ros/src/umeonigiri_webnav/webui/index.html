@@ -52,6 +52,8 @@
       <span class="rec-dot" aria-hidden="true"></span>
       <span id="rosbag-label">録画</span>
     </button>
+    <button id="btn-rosbag-list" class="btn btn-ghost btn-sm" type="button"
+            title="保存済み ROSBAG 一覧・スマホへダウンロード" aria-haspopup="dialog">DL</button>
     <span class="v-rule" aria-hidden="true"></span>
     <button id="btn-maps" class="btn btn-ghost btn-sm" type="button" aria-haspopup="dialog">保存地図</button>
     <button id="btn-params" class="btn btn-ghost btn-sm" type="button" title="ROS パラメータ (P)" aria-haspopup="dialog">パラメータ</button>
@@ -533,6 +535,28 @@
       <button id="maps-refresh" class="btn btn-flat btn-xs" type="button">再読込</button>
     </div>
     <ul class="maps-list" id="maps-list"></ul>
+  </div>
+</dialog>
+
+<!-- 保存済み ROSBAG ダウンロード -->
+<dialog id="rosbag-dialog" class="dialog maps-dialog" aria-labelledby="rosbag-dialog-title" aria-describedby="rosbag-dialog-note">
+  <div class="dialog-body">
+    <div class="dialog-head">
+      <h2 id="rosbag-dialog-title">保存済み ROSBAG</h2>
+      <button id="rosbag-close" class="btn btn-icon btn-xs" type="button" title="閉じる" aria-label="閉じる">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <p class="dialog-note" id="rosbag-dialog-note">非圧縮 .tar ストリーム（レジューム対応）で端末のダウンロードフォルダへ高速保存します。</p>
+    <label class="toggle-line" style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;">
+      <input id="rosbag-auto-dl" type="checkbox" checked>
+      <span>録画停止時に自動でダウンロードフォルダへ保存</span>
+    </label>
+    <div class="maps-toolbar">
+      <p class="param-status" id="rosbag-status" role="status">—</p>
+      <button id="rosbag-refresh" class="btn btn-flat btn-xs" type="button">再読込</button>
+    </div>
+    <ul class="maps-list" id="rosbag-list"></ul>
   </div>
 </dialog>
 

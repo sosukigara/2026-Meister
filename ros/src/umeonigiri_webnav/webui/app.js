@@ -299,6 +299,13 @@ const params = createParamPanel({
 const rosbag = createRosbagControl({
   buttonEl: el('btn-rosbag'),
   labelEl: el('rosbag-label'),
+  listOpenEl: el('btn-rosbag-list'),
+  dialogEl: el('rosbag-dialog'),
+  dialogCloseEl: el('rosbag-close'),
+  refreshEl: el('rosbag-refresh'),
+  listEl: el('rosbag-list'),
+  statusEl: el('rosbag-status'),
+  autoDlEl: el('rosbag-auto-dl'),
   onNotice: (message, kind) => {
     if (kind === 'error') log.error(message);
     else if (kind === 'ok') log.ok(message);

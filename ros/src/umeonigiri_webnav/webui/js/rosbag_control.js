@@ -3,6 +3,8 @@
 
 import { getJson, postJson } from './api.js';
 
+const AUTO_DL_STORAGE_KEY = 'meister.rosbag.autoDownload';
+
 function formatDuration(sec) {
   const total = Math.max(0, Math.floor(sec));
   const m = String(Math.floor(total / 60)).padStart(2, '0');
@@ -17,12 +19,159 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-export function createRosbagControl({ buttonEl, labelEl, onNotice }) {
+function formatMtime(mtimeSec) {
+  if (!Number.isFinite(mtimeSec) || mtimeSec <= 0) return '';
+  const d = new Date(mtimeSec * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function buildDownloadUrl(name) {
+  return `/api/rosbag/download/${encodeURIComponent(name)}.tar`;
+}
+
+// Hands off directly to the browser / Android DownloadManager so large bags
+// save reliably into the device Downloads folder even in the background.
+function triggerNativeDownload(name) {
+  if (!name) return;
+  const link = document.createElement('a');
+  link.href = buildDownloadUrl(name);
+  link.download = `${name}.tar`;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+export function createRosbagControl({
+  buttonEl,
+  labelEl,
+  listOpenEl,
+  dialogEl,
+  dialogCloseEl,
+  refreshEl,
+  listEl,
+  statusEl,
+  autoDlEl,
+  onNotice,
+}) {
   let state = { available: false, recording: false };
   let polling = false;
   let inFlight = false;
   let stateSeq = 0;
+  let loadSeq = 0;
   let lastReportedError = '';
+
+  let autoDownload = true;
+  try {
+    const savedPref = window.localStorage?.getItem(AUTO_DL_STORAGE_KEY);
+    if (savedPref === '0') autoDownload = false;
+  } catch {
+    // Ignore storage access errors in private browsing.
+  }
+  if (autoDlEl) {
+    autoDlEl.checked = autoDownload;
+    autoDlEl.addEventListener('change', () => {
+      autoDownload = Boolean(autoDlEl.checked);
+      try {
+        window.localStorage?.setItem(AUTO_DL_STORAGE_KEY, autoDownload ? '1' : '0');
+      } catch {
+        // Ignore storage errors.
+      }
+    });
+  }
+
+  function setDialogStatus(text, tone = '') {
+    if (!statusEl) return;
+    statusEl.textContent = text;
+    if (tone) statusEl.dataset.tone = tone;
+    else delete statusEl.dataset.tone;
+  }
+
+  function renderBagList(bags) {
+    if (!listEl) return;
+    listEl.replaceChildren();
+    if (!Array.isArray(bags) || bags.length === 0) {
+      const empty = document.createElement('li');
+      empty.className = 'maps-empty';
+      empty.textContent = '保存された ROSBAG はまだありません';
+      listEl.append(empty);
+      return;
+    }
+    bags.forEach((bag) => {
+      if (!bag || !bag.name) return;
+      const item = document.createElement('li');
+      item.className = 'maps-row';
+
+      const ident = document.createElement('div');
+      ident.className = 'maps-ident';
+      const title = document.createElement('span');
+      title.className = 'maps-name';
+      title.textContent = bag.name;
+      ident.append(title);
+
+      const meta = document.createElement('span');
+      meta.className = 'maps-meta';
+      const parts = [formatBytes(bag.size_bytes || 0)];
+      if (Number.isFinite(bag.file_count)) parts.push(`${bag.file_count}ファイル`);
+      const ts = formatMtime(bag.mtime_sec);
+      if (ts) parts.push(ts);
+      if (bag.recording) parts.push('録画中');
+      meta.textContent = parts.join(' · ');
+      ident.append(meta);
+
+      if (bag.recording) {
+        const busy = document.createElement('button');
+        busy.type = 'button';
+        busy.className = 'btn btn-ghost btn-xs';
+        busy.textContent = '録画中';
+        busy.disabled = true;
+        item.append(ident, busy);
+      } else {
+        const dl = document.createElement('a');
+        dl.className = 'btn btn-primary btn-xs';
+        dl.href = bag.download_url || buildDownloadUrl(bag.name);
+        dl.download = `${bag.name}.tar`;
+        dl.rel = 'noopener';
+        dl.textContent = 'DL';
+        dl.addEventListener('click', () => {
+          onNotice?.(`ダウンロード開始: ${bag.name}.tar (${formatBytes(bag.size_bytes || 0)})`, 'info');
+        });
+        item.append(ident, dl);
+      }
+
+      listEl.append(item);
+    });
+  }
+
+  async function refreshList() {
+    if (!listEl) return;
+    const seq = ++loadSeq;
+    if (refreshEl) refreshEl.disabled = true;
+    setDialogStatus('読み込み中…');
+    try {
+      const payload = await getJson('/api/rosbag/list');
+      if (seq !== loadSeq) return;
+      const bags = Array.isArray(payload?.bags) ? payload.bags : [];
+      renderBagList(bags);
+      setDialogStatus(`${bags.length} 件の ROSBAG`, 'ok');
+    } catch (error) {
+      if (seq !== loadSeq) return;
+      renderBagList([]);
+      setDialogStatus(`取得できません: ${error.message}`, 'error');
+    } finally {
+      if (seq === loadSeq && refreshEl) {
+        refreshEl.disabled = false;
+      }
+    }
+  }
+
+  function openList() {
+    if (!dialogEl || dialogEl.open) return;
+    dialogEl.showModal();
+    refreshList();
+  }
 
   function render(next) {
     state = next || { available: false, recording: false };
@@ -30,6 +179,7 @@ export function createRosbagControl({ buttonEl, labelEl, onNotice }) {
     const recording = Boolean(state.recording);
 
     buttonEl.disabled = !available || inFlight;
+    if (listOpenEl) listOpenEl.disabled = !available;
     buttonEl.classList.toggle('is-recording', recording);
     buttonEl.setAttribute('aria-pressed', String(recording));
 
@@ -84,7 +234,15 @@ export function createRosbagControl({ buttonEl, labelEl, onNotice }) {
         }
         const saved = res?.rosbag?.last_bag || '';
         const sz = formatBytes(res?.rosbag?.size_bytes || 0);
-        onNotice?.(`ROSBAG 録画を保存しました: ROSBAG/${saved} (${sz})`, 'ok');
+        if (saved && autoDownload) {
+          triggerNativeDownload(saved);
+          onNotice?.(`ROSBAG を保存し、ダウンロードを開始しました: ${saved}.tar (${sz})`, 'ok');
+        } else {
+          onNotice?.(`ROSBAG 録画を保存しました: ROSBAG/${saved} (${sz})`, 'ok');
+        }
+        if (dialogEl?.open) {
+          refreshList();
+        }
       } else {
         const res = await postJson('/api/rosbag/start', {}, 10000);
         inFlight = false;
@@ -107,6 +265,12 @@ export function createRosbagControl({ buttonEl, labelEl, onNotice }) {
   }
 
   buttonEl.addEventListener('click', toggle);
+  listOpenEl?.addEventListener('click', openList);
+  dialogCloseEl?.addEventListener('click', () => dialogEl?.close());
+  refreshEl?.addEventListener('click', refreshList);
+  dialogEl?.addEventListener('click', (event) => {
+    if (event.target === dialogEl) dialogEl.close();
+  });
 
-  return { poll, toggle };
+  return { poll, toggle, openList, refreshList };
 }

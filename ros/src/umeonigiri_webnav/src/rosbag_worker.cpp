@@ -3,6 +3,7 @@
 
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -344,6 +345,129 @@ std::string RosbagWorker::Stop() {
     stopping_ = false;
   }
   return "";
+}
+
+bool RosbagWorker::IsValidBagName(const std::string& name) {
+  if (name.empty() || name.size() > 128 || name.front() == '.') {
+    return false;
+  }
+  for (unsigned char ch : name) {
+    if (!(std::isalnum(ch) || ch == '_' || ch == '-' || ch == '.')) {
+      return false;
+    }
+  }
+  return name.find("..") == std::string::npos;
+}
+
+bool RosbagWorker::IsBagRecording(const std::string& name) const {
+  std::string clean = name;
+  if (clean.size() > 4 && clean.compare(clean.size() - 4, 4, ".tar") == 0) {
+    clean.resize(clean.size() - 4);
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  ReapIfExitedLocked();
+  return pid_ > 0 && active_bag_ == clean;
+}
+
+std::optional<std::filesystem::path> RosbagWorker::ResolveBagPath(const std::string& name) const {
+  std::string clean = name;
+  if (clean.size() > 4 && clean.compare(clean.size() - 4, 4, ".tar") == 0) {
+    clean.resize(clean.size() - 4);
+  }
+  if (!IsValidBagName(clean)) {
+    return std::nullopt;
+  }
+  std::error_code ec;
+  const auto root_canon = std::filesystem::weakly_canonical(bag_root_, ec);
+  if (ec || root_canon.empty()) {
+    return std::nullopt;
+  }
+  const auto candidate = std::filesystem::weakly_canonical(bag_root_ / clean, ec);
+  if (ec || candidate.empty() || !std::filesystem::is_directory(candidate, ec)) {
+    return std::nullopt;
+  }
+  const std::string root_str = root_canon.string();
+  const std::string cand_str = candidate.string();
+  if (cand_str.size() <= root_str.size() ||
+      cand_str.compare(0, root_str.size(), root_str) != 0 ||
+      cand_str[root_str.size()] != '/') {
+    return std::nullopt;
+  }
+  return candidate;
+}
+
+nlohmann::json RosbagWorker::ListBags() const {
+  std::string active_name;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ReapIfExitedLocked();
+    if (pid_ > 0) {
+      active_name = active_bag_;
+    }
+  }
+
+  struct BagItem {
+    std::string name;
+    std::uint64_t size_bytes = 0;
+    std::size_t file_count = 0;
+    std::int64_t mtime_sec = 0;
+    bool recording = false;
+  };
+
+  std::vector<BagItem> items;
+  std::error_code ec;
+  if (std::filesystem::exists(bag_root_, ec) && std::filesystem::is_directory(bag_root_, ec)) {
+    for (const auto& entry : std::filesystem::directory_iterator(
+             bag_root_, std::filesystem::directory_options::skip_permission_denied, ec)) {
+      if (ec) break;
+      if (!entry.is_directory(ec) || entry.is_symlink(ec)) continue;
+      const std::string name = entry.path().filename().string();
+      if (!IsValidBagName(name)) continue;
+
+      BagItem item;
+      item.name = name;
+      item.recording = (!active_name.empty() && active_name == name);
+      struct stat dir_st{};
+      if (::stat(entry.path().c_str(), &dir_st) == 0) {
+        item.mtime_sec = static_cast<std::int64_t>(dir_st.st_mtime);
+      }
+
+      std::error_code walk_ec;
+      for (const auto& f : std::filesystem::recursive_directory_iterator(
+               entry.path(), std::filesystem::directory_options::skip_permission_denied, walk_ec)) {
+        if (walk_ec) break;
+        if (f.is_symlink(walk_ec) || !f.is_regular_file(walk_ec)) continue;
+        struct stat st{};
+        if (::stat(f.path().c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
+          item.size_bytes += static_cast<std::uint64_t>(st.st_size);
+          ++item.file_count;
+          if (static_cast<std::int64_t>(st.st_mtime) > item.mtime_sec) {
+            item.mtime_sec = static_cast<std::int64_t>(st.st_mtime);
+          }
+        }
+      }
+      if (item.file_count == 0 && !item.recording) continue;
+      items.push_back(std::move(item));
+    }
+  }
+
+  std::sort(items.begin(), items.end(), [](const BagItem& a, const BagItem& b) {
+    if (a.mtime_sec != b.mtime_sec) return a.mtime_sec > b.mtime_sec;
+    return a.name > b.name;
+  });
+
+  nlohmann::json out = nlohmann::json::array();
+  for (const auto& item : items) {
+    out.push_back(nlohmann::json{
+        {"name", item.name},
+        {"size_bytes", item.size_bytes},
+        {"file_count", item.file_count},
+        {"mtime_sec", item.mtime_sec},
+        {"recording", item.recording},
+        {"download_url", "/api/rosbag/download/" + item.name + ".tar"},
+    });
+  }
+  return out;
 }
 
 }  // namespace umeonigiri_webnav

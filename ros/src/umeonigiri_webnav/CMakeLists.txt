@@ -52,6 +52,7 @@ add_library(umeonigiri_webnav_core SHARED
   src/nav_worker.cpp
   src/param_routes.cpp
   src/param_worker.cpp
+  src/rosbag_archive.cpp
   src/rosbag_routes.cpp
   src/rosbag_worker.cpp
   src/teleop_routes.cpp
