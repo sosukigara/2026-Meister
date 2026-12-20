@@ -952,7 +952,11 @@ private:
   void brake_and_settle_base(double timeout_sec = 0.80)
   {
     cancel_nav2_goals();
-    const double deadline = monotonic_sec() + timeout_sec;
+    const double start_t = monotonic_sec();
+    const double deadline = start_t + timeout_sec;
+    // Wait past Nav2 velocity_smoother's velocity_timeout (0.25 s) so stale zero-twist
+    // publishes from Nav2 do not fight subsequent /cmd_vel commands during BASE_ALIGN.
+    const double min_wait_s = (timeout_sec >= 0.35) ? 0.30 : 0.0;
     int still_ticks = 0;
     while (rclcpp::ok() && monotonic_sec() < deadline) {
       cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
@@ -965,13 +969,14 @@ private:
         vx = odom_vx_;
         wz = odom_wz_;
       }
+      const bool past_min_wait = (monotonic_sec() >= start_t + min_wait_s);
       if (!has_odom) {
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
-        if (++still_ticks >= 4) {break;}
+        if (++still_ticks >= 4 && past_min_wait) {break;}
         continue;
       }
       if (std::abs(vx) < 0.015 && std::abs(wz) < 0.03) {
-        if (++still_ticks >= 3) {break;}
+        if (++still_ticks >= 3 && past_min_wait) {break;}
       } else {
         still_ticks = 0;
       }

@@ -739,9 +739,15 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     const double l_damp = (4.0 * zeta * zeta * v_eff) / k_th_eff;
     const double l_cte = std::max(l_min, l_damp);
 
-    constexpr double kMaxApproachRad = 0.96;  // ~55 deg
+    // Never steer the approach heading past effective_enter_rad, or lateral convergence
+    // at startup will repeatedly re-trigger rotating_to_start_ into a zero-progress limit cycle.
+    double max_approach_rad = 0.96;  // ~55 deg
+    if (allow_in_place_rotate) {
+      max_approach_rad = std::min(
+          max_approach_rad, std::max(0.10, effective_enter_rad - 0.10));
+    }
     const double psi_approach = std::clamp(
-        std::atan2(e_lat, l_cte) + lat_integral_, -kMaxApproachRad, kMaxApproachRad);
+        std::atan2(e_lat, l_cte) + lat_integral_, -max_approach_rad, max_approach_rad);
     // Use local path tangent ref_yaw (not lookahead theta) so heading FB does not double-count w_ff.
     const double theta_des = WrapAngle(ref_yaw + psi_approach);
     const double e_psi = WrapAngle(theta_des - ctrl_pose.yaw);
@@ -763,7 +769,9 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     if (std::abs(target_wz) > cfg_.max_angular_vel) {
       const double scale = cfg_.max_angular_vel / std::abs(target_wz);
       target_wz = std::copysign(cfg_.max_angular_vel, target_wz);
-      target_vx *= scale;
+      // Preserve enough forward speed during startup/correction to stay above the 4WS pivot deadband.
+      const double vx_floor = std::min(v_exec, std::min(cfg_.min_linear_vel, 0.02));
+      target_vx = std::max(target_vx * scale, vx_floor);
       wz_saturated = true;
     }
 

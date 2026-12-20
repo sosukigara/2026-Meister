@@ -1321,5 +1321,54 @@ TEST(ExactPathTrackerCore, LateralIntegralAntiWindupPreventsPostCurveOvershoot) 
       << "Integral windup caused overshoot: " << max_negative_overshoot << " m";
 }
 
+TEST(ExactPathTrackerCore, SmallStartRotateEnterRadDoesNotLimitCycleOnLateralOffset) {
+  // Reproduces Gazebo bag startup deadlock: straight path along 180 deg with 7 cm lateral offset,
+  // start_rotate_enter_rad = 0.35 (20 deg), k_y = 16.0, k_theta = 10.0.
+  TrackerConfig cfg;
+  cfg.max_linear_vel = 0.45;
+  cfg.min_linear_vel = 0.025;
+  cfg.max_linear_accel = 1.25;
+  cfg.max_linear_decel = 3.2;
+  cfg.max_angular_vel = 1.4;
+  cfg.max_angular_accel = 3.2;
+  cfg.k_y = 16.0;
+  cfg.k_theta = 10.0;
+  cfg.start_rotate_enter_rad = 0.35;
+  cfg.start_rotate_exit_rad = 0.04;
+  cfg.allow_in_place_rotation_with_min_radius = true;
+
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 40; ++i) {
+    path.push_back({1.12 - 0.04 * static_cast<double>(i), 1.32});
+  }
+
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path, M_PI);
+
+  Pose2D robot{1.19, 1.25, 174.6 * M_PI / 180.0};
+  constexpr double kDt = 0.02;
+  int rotate_reentries = 0;
+  bool prev_rotating = false;
+  bool reached = false;
+  for (int k = 0; k < 600; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, kDt, 0.0, 0.0);
+    if (cmd.rotating_to_start && !prev_rotating) {
+      ++rotate_reentries;
+    }
+    prev_rotating = cmd.rotating_to_start;
+    if (cmd.goal_reached) {
+      reached = true;
+      break;
+    }
+    const double mid_yaw = robot.yaw + 0.5 * cmd.wz * kDt;
+    robot.x += cmd.vx * std::cos(mid_yaw) * kDt;
+    robot.y += cmd.vx * std::sin(mid_yaw) * kDt;
+    robot.yaw = std::remainder(robot.yaw + cmd.wz * kDt, 2.0 * M_PI);
+  }
+  EXPECT_TRUE(reached) << "Robot stalled in start-rotate limit cycle at ("
+                       << robot.x << ", " << robot.y << ")";
+  EXPECT_LE(rotate_reentries, 1) << "Repeated rotating_to_start re-entries: " << rotate_reentries;
+}
+
 }  // namespace
 }  // namespace umeonigiri_autonomy
