@@ -23,16 +23,29 @@ index bd0a032..a7d41e6 100644
      }
  
      printf("== obj: %d \n", int(float(DetectiontRects.size()) / 6.0));
-@@ -316,9 +326,9 @@ int detect(char *model_path, char *image_path, char *save_image_path)
+@@ -316,9 +326,23 @@ int detect(char *model_path, char *image_path, char *save_image_path)
  
  int main(int argc, char **argv)
  {
 -    char model_path[256] = "/home/firefly/zhangqian/rknn/examples/FastSAM_rknn_Cplusplusmodel/RK3588/FastSAM-x_640x352.rknn";
 -    char image_path[256] = "/home/firefly/zhangqian/rknn/examples/FastSAM_rknn_Cplusplus/test.jpg";
 -    char save_image_path[256] = "/home/firefly/zhangqian/rknn/examples/FastSAM_rknn_Cplusplus/test_result.jpg";
-+    char model_path[256] = "/tmp/fastsam_rknn/examples/rknn_fastSAM/model/RK3588/FastSAM-x_640x352.rknn";
-+    char image_path[256] = "/tmp/fastsam_rknn/examples/rknn_fastSAM/test.jpg";
-+    char save_image_path[256] = "/tmp/fastsam_test_out.jpg";
++    if (argc != 4) {
++        fprintf(stderr, "usage: %s <model.rknn> <input.jpg> <output.jpg>\n", argv[0]);
++        return 1;
++    }
++    char model_path[256];
++    char image_path[256];
++    char save_image_path[256];
++    if (snprintf(model_path, sizeof(model_path), "%s", argv[1]) >=
++            static_cast<int>(sizeof(model_path)) ||
++        snprintf(image_path, sizeof(image_path), "%s", argv[2]) >=
++            static_cast<int>(sizeof(image_path)) ||
++        snprintf(save_image_path, sizeof(save_image_path), "%s", argv[3]) >=
++            static_cast<int>(sizeof(save_image_path))) {
++        fprintf(stderr, "path too long (max 255 bytes)\n");
++        return 1;
++    }
  
      detect(model_path, image_path, save_image_path);
      return 0;

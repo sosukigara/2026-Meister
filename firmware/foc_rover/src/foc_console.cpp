@@ -216,13 +216,13 @@ void FocConsole::printHelp() {
   Serial.println(F("#HELP M <0|1>   select channel (0 = M0/left, 1 = M1/right)"));
   Serial.println(F("#HELP C         recalibrate selected channel (needs AS5600 + magnet MD=1)"));
   Serial.println(F("#HELP L <amps>  closed-loop current limit, 0.1-2.5, default 1.0"));
-  Serial.println(F("#HELP Z <volts> alignment voltage, 0.10-0.50, default 0.30"));
+  Serial.println(F("#HELP Z <volts> alignment voltage, 0.10-0.40, default 0.30"));
   Serial.println(F("#HELP T <torque> torque mode (closed loop)"));
   Serial.println(F("#HELP W <rps>   velocity mode |rps|<=12. W 0 = ACTIVE BRAKING"));
   Serial.println(F("#HELP A <rad>   angle mode |rad|<=100"));
   Serial.println(F("#HELP O <rps>   SENSORLESS velocity |rps|<=5, 10 s run then 10 s cooldown"));
   Serial.println(F("#HELP P <pairs> set pole pairs 1-50; pre-set to 20 (40 magnets)"));
-  Serial.println(F("#HELP V <volts> open-loop voltage, 0.10-0.50, default 0.30"));
+  Serial.println(F("#HELP V <volts> open-loop voltage, 0.10-0.40, default 0.30"));
   Serial.println(F("#HELP D         current-sense/winding diagnosis (2 s cooldown)"));
   Serial.println(F("#HELP I         per-phase current split probe A/B/C (~2:1 ratio check, 2 s cooldown)"));
   Serial.println(F("#HELP S         STOP BOTH + clear fault. This is the only stop."));

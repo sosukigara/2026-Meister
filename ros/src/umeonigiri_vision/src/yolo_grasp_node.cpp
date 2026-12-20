@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -49,6 +50,26 @@ namespace
 
 constexpr int kCaptureWidth = 640;
 constexpr int kCaptureHeight = 360;
+
+bool ValidPowerLineHz(int64_t v)
+{
+  return v == 0 || v == 50 || v == 60;
+}
+
+bool ValidExposure(int64_t v)
+{
+  return v == -1 || (v >= 1 && v <= std::numeric_limits<int>::max());
+}
+
+bool ValidWbTemp(int64_t v)
+{
+  return v == -1 || (v >= 2800 && v <= 6500);
+}
+
+bool ValidBacklightComp(int64_t v)
+{
+  return v == -1 || (v >= 0 && v <= 160);
+}
 
 struct V4l2CameraConfig
 {
@@ -375,7 +396,7 @@ public:
       grasps_ = std::move(grasps);
       valid_ = std::move(valid);
     }
-    ComposeAndPublish(image);
+    ComposeAndPublish(image, node_->now());
     size_t det_count = 0;
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -593,6 +614,7 @@ public:
     while (!stop_.load(std::memory_order_acquire)) {
       next_tick += period;
       cv::Mat frame;
+      rclcpp::Time frame_stamp;
       {
         std::unique_lock<std::mutex> lock(mutex_);
         stop_cv_.wait_until(
@@ -605,12 +627,17 @@ public:
         }
         // Shallow copy via cv::Mat refcount avoids 921 KB/frame clone.
         frame = latest_;
+        frame_stamp = latest_stamp_;
       }
       const auto now = std::chrono::steady_clock::now();
       if (now - next_tick > period) {
         next_tick = now;
       }
-      ComposeAndPublish(frame);
+      try {
+        ComposeAndPublish(frame, frame_stamp);
+      } catch (const std::exception & e) {
+        RCLCPP_ERROR(node_->get_logger(), "配信ループで例外: %s", e.what());
+      }
     }
   }
 
@@ -692,12 +719,24 @@ private:
   {
     rcl_interfaces::msg::SetParametersResult res;
     res.successful = true;
+
+    bool has_conf = false;
+    float next_conf = 0.0F;
+    bool has_iou = false;
+    float next_iou = 0.0F;
+    bool has_zoom = false;
+    float next_zoom = 0.0F;
+    bool has_dual = false;
+    bool next_dual = false;
+    bool has_dual_zoom = false;
+    float next_dual_zoom = 0.0F;
     bool camera_changed = false;
     V4l2CameraConfig next_cam;
     {
       std::lock_guard<std::mutex> lock(camera_cfg_mutex_);
       next_cam = camera_cfg_;
     }
+
     for (const auto & p : params) {
       const std::string & name = p.get_name();
       if (name == "conf" && p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
@@ -707,9 +746,8 @@ private:
           res.reason = "conf must be in [0.0, 1.0]";
           return res;
         }
-        conf_.store(static_cast<float>(v), std::memory_order_relaxed);
-        std::lock_guard<std::mutex> tlock(tracker_mutex_);
-        tracker_.SetHighScoreThreshold(static_cast<float>(v));
+        has_conf = true;
+        next_conf = static_cast<float>(v);
       } else if (name == "iou" && p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
         const double v = p.as_double();
         if (!std::isfinite(v) || v < 0.0 || v > 1.0) {
@@ -717,7 +755,8 @@ private:
           res.reason = "iou must be in [0.0, 1.0]";
           return res;
         }
-        iou_.store(static_cast<float>(v), std::memory_order_relaxed);
+        has_iou = true;
+        next_iou = static_cast<float>(v);
       } else if (name == "roi_zoom_ratio" && p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
         const double v = p.as_double();
         if (!std::isfinite(v) || v < 0.35 || v > 1.0) {
@@ -725,9 +764,11 @@ private:
           res.reason = "roi_zoom_ratio must be in [0.35, 1.0]";
           return res;
         }
-        roi_zoom_ratio_.store(static_cast<float>(v), std::memory_order_relaxed);
+        has_zoom = true;
+        next_zoom = static_cast<float>(v);
       } else if (name == "dual_scale_enabled" && p.get_type() == rclcpp::ParameterType::PARAMETER_BOOL) {
-        dual_scale_enabled_.store(p.as_bool(), std::memory_order_relaxed);
+        has_dual = true;
+        next_dual = p.as_bool();
       } else if (name == "dual_scale_zoom" && p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
         const double v = p.as_double();
         if (!std::isfinite(v) || v < 0.35 || v > 0.90) {
@@ -735,23 +776,66 @@ private:
           res.reason = "dual_scale_zoom must be in [0.35, 0.90]";
           return res;
         }
-        dual_scale_zoom_.store(static_cast<float>(v), std::memory_order_relaxed);
+        has_dual_zoom = true;
+        next_dual_zoom = static_cast<float>(v);
       } else if (name == "camera_dynamic_fps" && p.get_type() == rclcpp::ParameterType::PARAMETER_BOOL) {
         next_cam.dynamic_fps = p.as_bool();
         camera_changed = true;
       } else if (name == "camera_power_line_hz" && p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
-        next_cam.power_line_hz = static_cast<int>(p.as_int());
+        const int64_t v = p.as_int();
+        if (!ValidPowerLineHz(v)) {
+          res.successful = false;
+          res.reason = "camera_power_line_hz must be 0, 50, or 60";
+          return res;
+        }
+        next_cam.power_line_hz = static_cast<int>(v);
         camera_changed = true;
       } else if (name == "camera_exposure" && p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
-        next_cam.exposure = static_cast<int>(p.as_int());
+        const int64_t v = p.as_int();
+        if (!ValidExposure(v)) {
+          res.successful = false;
+          res.reason = "camera_exposure must be -1 or >= 1";
+          return res;
+        }
+        next_cam.exposure = static_cast<int>(v);
         camera_changed = true;
       } else if (name == "camera_wb_temp" && p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
-        next_cam.wb_temp = static_cast<int>(p.as_int());
+        const int64_t v = p.as_int();
+        if (!ValidWbTemp(v)) {
+          res.successful = false;
+          res.reason = "camera_wb_temp must be -1 or in [2800, 6500]";
+          return res;
+        }
+        next_cam.wb_temp = static_cast<int>(v);
         camera_changed = true;
       } else if (name == "camera_backlight_comp" && p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
-        next_cam.backlight_comp = static_cast<int>(p.as_int());
+        const int64_t v = p.as_int();
+        if (!ValidBacklightComp(v)) {
+          res.successful = false;
+          res.reason = "camera_backlight_comp must be -1 or in [0, 160]";
+          return res;
+        }
+        next_cam.backlight_comp = static_cast<int>(v);
         camera_changed = true;
       }
+    }
+
+    if (has_conf) {
+      conf_.store(next_conf, std::memory_order_relaxed);
+      std::lock_guard<std::mutex> tlock(tracker_mutex_);
+      tracker_.SetHighScoreThreshold(next_conf);
+    }
+    if (has_iou) {
+      iou_.store(next_iou, std::memory_order_relaxed);
+    }
+    if (has_zoom) {
+      roi_zoom_ratio_.store(next_zoom, std::memory_order_relaxed);
+    }
+    if (has_dual) {
+      dual_scale_enabled_.store(next_dual, std::memory_order_relaxed);
+    }
+    if (has_dual_zoom) {
+      dual_scale_zoom_.store(next_dual_zoom, std::memory_order_relaxed);
     }
     if (camera_changed) {
       {
@@ -826,6 +910,10 @@ private:
             grasps_.clear();
             valid_.clear();
             has_boxes_stamp_ = false;
+          }
+          {
+            std::lock_guard<std::mutex> flock(filter_mutex_);
+            center_filter_.Reset();
           }
           last_det_count_.store(0, std::memory_order_relaxed);
           read_failures = 0;
@@ -906,6 +994,10 @@ private:
             valid_.clear();
             has_boxes_stamp_ = false;
           }
+          {
+            std::lock_guard<std::mutex> flock(filter_mutex_);
+            center_filter_.Reset();
+          }
           last_det_count_.store(0, std::memory_order_relaxed);
           read_failures = 0;
           std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -916,11 +1008,12 @@ private:
       has_latest_frame = true;
 
       bool first_frame = false;
+      const rclcpp::Time frame_stamp = node_->now();
       {
         std::lock_guard<std::mutex> lock(mutex_);
         first_frame = latest_.empty();
         latest_ = frame;
-        latest_stamp_ = node_->now();
+        latest_stamp_ = frame_stamp;
         ++latest_seq_;
         if (dispatch_infer) {
           has_frame_ = true;
@@ -945,7 +1038,7 @@ private:
         continue;
       }
       last_publish_ = now;
-      ComposeAndPublish(frame);
+      ComposeAndPublish(frame, frame_stamp);
       ++frames_;
       if (frames_ % 60 == 0) {
         size_t det_count = 0;
@@ -1249,9 +1342,8 @@ private:
     return display_gate_.Ready(now_s);
   }
 
-  void ComposeAndPublish(const cv::Mat & frame)
+  void ComposeAndPublish(const cv::Mat & frame, const rclcpp::Time & stamp)
   {
-    const auto stamp = node_->now();
     const double now_s = std::chrono::duration<double>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
     std::vector<YoloBox> boxes;
@@ -1534,12 +1626,17 @@ std::shared_ptr<YoloGraspNode> CreateYoloGraspFromNode(
     : 0.55F;
   V4l2CameraConfig camera_cfg;
   camera_cfg.dynamic_fps = node->declare_parameter<bool>("camera_dynamic_fps", false);
-  camera_cfg.power_line_hz = static_cast<int>(
-    node->declare_parameter<int>("camera_power_line_hz", 50));
-  camera_cfg.exposure = static_cast<int>(node->declare_parameter<int>("camera_exposure", -1));
-  camera_cfg.wb_temp = static_cast<int>(node->declare_parameter<int>("camera_wb_temp", -1));
-  camera_cfg.backlight_comp = static_cast<int>(
-    node->declare_parameter<int>("camera_backlight_comp", -1));
+  const auto read_camera_int =
+    [&node](const char * name, int fallback, bool (*valid)(int64_t)) {
+      const int64_t v = node->declare_parameter<int64_t>(name, fallback);
+      return valid(v) ? static_cast<int>(v) : fallback;
+    };
+  camera_cfg.power_line_hz =
+    read_camera_int("camera_power_line_hz", 50, ValidPowerLineHz);
+  camera_cfg.exposure = read_camera_int("camera_exposure", -1, ValidExposure);
+  camera_cfg.wb_temp = read_camera_int("camera_wb_temp", -1, ValidWbTemp);
+  camera_cfg.backlight_comp =
+    read_camera_int("camera_backlight_comp", -1, ValidBacklightComp);
 
   // Cap OpenCV thread pool so it does not starve Nav2/SLAM on RK3588.
   if (opencv_threads > 0) {

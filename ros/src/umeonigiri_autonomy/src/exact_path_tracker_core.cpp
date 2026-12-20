@@ -48,7 +48,9 @@ TrackerConfig SanitizeConfig(TrackerConfig cfg) {
   cfg.start_rotate_enter_rad = std::max(0.05, finite_or(cfg.start_rotate_enter_rad, 1.15));
   cfg.start_rotate_exit_rad = std::clamp(finite_or(cfg.start_rotate_exit_rad, 0.10), 0.01,
                                          cfg.start_rotate_enter_rad);
-  cfg.start_rotate_vel = std::clamp(finite_or(cfg.start_rotate_vel, 1.00), 0.0, cfg.max_angular_vel);
+  const double min_rotate_vel = std::min(0.05, cfg.max_angular_vel);
+  cfg.start_rotate_vel =
+      std::clamp(finite_or(cfg.start_rotate_vel, 1.00), min_rotate_vel, cfg.max_angular_vel);
   cfg.goal_xy_tolerance = std::max(0.005, finite_or(cfg.goal_xy_tolerance, 0.12));
   cfg.goal_yaw_tolerance = std::max(0.0, finite_or(cfg.goal_yaw_tolerance, 3.15));
   return cfg;
@@ -541,38 +543,42 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     cmd.heading_error_rad = raw_goal_yaw_err;
     if (std::abs(raw_goal_yaw_err) <= cfg_.goal_yaw_tolerance) {
       rotating_to_goal_ = false;
-      cmd.goal_reached = true;
-      cmd.vx = 0.0;
-      cmd.wz = 0.0;
-      prev_vx_ = 0.0;
-      prev_wz_ = 0.0;
-      cmd_hist_head_ = 0;
-      cmd_hist_count_ = 0;
+      if (in_goal_xy) {
+        cmd.goal_reached = true;
+        cmd.vx = 0.0;
+        cmd.wz = 0.0;
+        prev_vx_ = 0.0;
+        prev_wz_ = 0.0;
+        cmd_hist_head_ = 0;
+        cmd_hist_count_ = 0;
+        return cmd;
+      }
+      // Yaw aligned while inside the exit radius but outside the XY goal tolerance:
+      // fall through to path tracking / terminal approach to drive back into tolerance.
+    } else {
+      rotating_to_goal_ = true;
+      cmd.rotating_to_goal = true;
+      const double lag = std::clamp(cfg_.actuator_lag_s, 0.0, 0.25);
+      const Pose2D pred_pose = PredictPoseWithLag(robot_pose, lag, meas_vx, meas_wz);
+      const double e_th_pred = WrapAngle(goal_yaw_ - pred_pose.yaw);
+      const double abs_e = std::abs(e_th_pred);
+      const double w_brake = std::sqrt(2.0 * (0.70 * cfg_.max_angular_accel) * abs_e);
+      double w_mag = std::min({cfg_.start_rotate_vel, 3.5 * abs_e, w_brake});
+      if (e_th_pred * raw_goal_yaw_err > 0.0 && abs_e > 0.5 * cfg_.goal_yaw_tolerance) {
+        w_mag = std::max(w_mag, std::min(0.05, cfg_.start_rotate_vel));
+      }
+      const double target_wz_goal = std::copysign(w_mag, e_th_pred);
+      const double max_dv_dn = cfg_.max_linear_decel * dt;
+      const double max_dw = cfg_.max_angular_accel * dt;
+      const double vx_cmd = std::clamp(0.0, prev_vx_ - max_dv_dn, prev_vx_ + cfg_.max_linear_accel * dt);
+      const double wz_cmd = std::clamp(target_wz_goal, prev_wz_ - max_dw, prev_wz_ + max_dw);
+      prev_vx_ = vx_cmd;
+      prev_wz_ = wz_cmd;
+      RecordCommand(dt, vx_cmd, wz_cmd);
+      cmd.vx = vx_cmd;
+      cmd.wz = wz_cmd;
       return cmd;
     }
-
-    rotating_to_goal_ = true;
-    cmd.rotating_to_goal = true;
-    const double lag = std::clamp(cfg_.actuator_lag_s, 0.0, 0.25);
-    const Pose2D pred_pose = PredictPoseWithLag(robot_pose, lag, meas_vx, meas_wz);
-    const double e_th_pred = WrapAngle(goal_yaw_ - pred_pose.yaw);
-    const double abs_e = std::abs(e_th_pred);
-    const double w_brake = std::sqrt(2.0 * (0.70 * cfg_.max_angular_accel) * abs_e);
-    double w_mag = std::min({cfg_.start_rotate_vel, 3.5 * abs_e, w_brake});
-    if (e_th_pred * raw_goal_yaw_err > 0.0 && abs_e > 0.5 * cfg_.goal_yaw_tolerance) {
-      w_mag = std::max(w_mag, std::min(0.05, cfg_.start_rotate_vel));
-    }
-    const double target_wz_goal = std::copysign(w_mag, e_th_pred);
-    const double max_dv_dn = cfg_.max_linear_decel * dt;
-    const double max_dw = cfg_.max_angular_accel * dt;
-    const double vx_cmd = std::clamp(0.0, prev_vx_ - max_dv_dn, prev_vx_ + cfg_.max_linear_accel * dt);
-    const double wz_cmd = std::clamp(target_wz_goal, prev_wz_ - max_dw, prev_wz_ + max_dw);
-    prev_vx_ = vx_cmd;
-    prev_wz_ = wz_cmd;
-    RecordCommand(dt, vx_cmd, wz_cmd);
-    cmd.vx = vx_cmd;
-    cmd.wz = wz_cmd;
-    return cmd;
   }
 
   // Raw-pose error for telemetry and start-rotation state machine.

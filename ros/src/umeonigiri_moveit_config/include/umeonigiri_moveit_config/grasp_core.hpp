@@ -37,11 +37,30 @@ inline std::string to_lower_trim(const std::string & s)
   return out;
 }
 
+inline std::string normalize_landmark_label_key(const std::string & s)
+{
+  std::string key = to_lower_trim(s);
+  const size_t hash = key.rfind('#');
+  if (hash != std::string::npos && hash > 0 && hash + 1 < key.size()) {
+    bool numeric_suffix = true;
+    for (size_t i = hash + 1; i < key.size(); ++i) {
+      if (!std::isdigit(static_cast<unsigned char>(key[i]))) {
+        numeric_suffix = false;
+        break;
+      }
+    }
+    if (numeric_suffix) {
+      return to_lower_trim(key.substr(0, hash));
+    }
+  }
+  return key;
+}
+
 inline double resolve_target_grasp_z(const std::string & label, double default_z = 0.042)
 {
   // Apply class height deltas relative to default_z so both benchtop (z > 0) and
   // mobile-chassis (z < 0 in virtual_arm_base_link) frames stay grounded on the floor.
-  const std::string key = to_lower_trim(label);
+  const std::string key = normalize_landmark_label_key(label);
   if (key == "bottle" || key == "cup") {
     return default_z + 0.006;
   }
@@ -796,7 +815,7 @@ inline std::optional<std::string> resolve_gz_pose_model(
 inline std::optional<std::string> map_label_to_model(
   const std::string & label, const std::vector<std::string> & known_models)
 {
-  const std::string key = to_lower_trim(label);
+  const std::string key = normalize_landmark_label_key(label);
   if (key.empty()) {
     return std::nullopt;
   }

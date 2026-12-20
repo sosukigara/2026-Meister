@@ -7,6 +7,7 @@ import math
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import List, Optional, Tuple
 
 import cv2
@@ -110,12 +111,18 @@ def post_process(outputs: Optional[List[np.ndarray]], obj_thres: float,
     if hasattr(cv2.dnn, "NMSBoxesBatched"):
         ids = cv2.dnn.NMSBoxesBatched(
             xywh_arr.tolist(), scores.tolist(), class_ids.tolist(), obj_thres, NMS_THRES)
+        ids = np.asarray(ids, dtype=np.int32).reshape(-1).tolist()
     else:
-        max_coord = float(max(IMG_SIZE)) + 1.0
-        offsets = (class_ids.astype(np.float32) * max_coord)[:, None]
-        shifted = xywh_arr.copy()
-        shifted[:, 0:2] += offsets
-        ids = cv2.dnn.NMSBoxes(shifted.tolist(), scores.tolist(), obj_thres, NMS_THRES)
+        ids = []
+        for cid in np.unique(class_ids):
+            mask = class_ids == cid
+            kept = cv2.dnn.NMSBoxes(
+                xywh_arr[mask].tolist(), scores[mask].tolist(), obj_thres, NMS_THRES)
+            if len(kept) == 0:
+                continue
+            orig = np.nonzero(mask)[0]
+            ids.extend(orig[np.asarray(kept, dtype=np.int32).reshape(-1)].tolist())
+        ids.sort(key=lambda i: float(scores[i]), reverse=True)
     if len(ids) == 0:
         return empty
     ids = np.asarray(ids, dtype=np.int32).reshape(-1)[:MAX_DET]
@@ -468,10 +475,33 @@ class GraspNode(Node):
         self._pub.publish(self._to_msg(canvas, stamp))
 
 
+def default_model_labels() -> Tuple[str, str]:
+    script_dir = Path(__file__).resolve().parent
+    prefix = script_dir.parent.parent
+    cwd = Path.cwd()
+    model_candidates = [
+        script_dir.parent / "models" / "yolov8n-zoo.rknn",
+        prefix / "share" / "umeonigiri_vision" / "models" / "yolov8n-zoo.rknn",
+        cwd / "ros" / "src" / "umeonigiri_vision" / "models" / "yolov8n-zoo.rknn",
+        cwd / "tools" / "rknn" / "models" / "yolov8n-zoo.rknn",
+        cwd / "yolov8n-zoo.rknn",
+    ]
+    label_candidates = [
+        script_dir.parent / "config" / "coco_labels.txt",
+        prefix / "share" / "umeonigiri_vision" / "config" / "coco_labels.txt",
+        cwd / "ros" / "src" / "umeonigiri_vision" / "config" / "coco_labels.txt",
+        cwd / "tools" / "grasp" / "coco_labels.txt",
+    ]
+    model = next((p for p in model_candidates if p.exists()), model_candidates[0])
+    labels = next((p for p in label_candidates if p.exists()), label_candidates[0])
+    return str(model), str(labels)
+
+
 def main() -> int:
+    default_model, default_labels = default_model_labels()
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="tools/rknn/models/yolov8n-zoo.rknn")
-    parser.add_argument("--labels", default="tools/grasp/coco_labels.txt")
+    parser.add_argument("--model", default=default_model)
+    parser.add_argument("--labels", default=default_labels)
     parser.add_argument("--device", default="/dev/video0")
     parser.add_argument("--topic", default="/grasp_image")
     parser.add_argument("--width", type=int, default=640)

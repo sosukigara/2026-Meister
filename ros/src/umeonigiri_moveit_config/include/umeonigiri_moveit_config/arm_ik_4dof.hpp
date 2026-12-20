@@ -85,6 +85,19 @@ inline FKResult forward_kinematics_4dof(
   };
 }
 
+/// Clamp a joint vector to the arm's mechanical limits (non-finite values become neutral 0).
+inline Joint4 clamp_joint_limits(
+  const Joint4 & q, const ArmGeometry & geom = ArmGeometry()) noexcept
+{
+  Joint4 out{};
+  for (size_t i = 0; i < 4; ++i) {
+    const double lo = std::min(geom.limits[i].first, geom.limits[i].second);
+    const double hi = std::max(geom.limits[i].first, geom.limits[i].second);
+    out[i] = std::isfinite(q[i]) ? std::clamp(q[i], lo, hi) : 0.0;
+  }
+  return out;
+}
+
 namespace detail
 {
 
@@ -252,16 +265,17 @@ inline std::optional<Joint4> solve_ik_4dof(
     double lo = 0.0;
     double hi = -1.0;
     std::optional<Joint4> hi_sol;
-    for (double d = coarse_step; d <= max_rad + 1e-9; d += coarse_step) {
-      const double clamped_d = std::min(d, max_rad);
-      const double phi = wrap_angle_pi(target_pitch_rad + sgn * clamped_d);
+    double d = 0.0;
+    while (d < max_rad) {
+      d = std::min(max_rad, d + coarse_step);
+      const double phi = wrap_angle_pi(target_pitch_rad + sgn * d);
       auto sol = detail::solve_ik_4dof_fixed_pitch(target_xyz, phi, geom, elbow_up, ref_joints);
       if (sol.has_value()) {
-        hi = clamped_d;
+        hi = d;
         hi_sol = sol;
         break;
       }
-      lo = clamped_d;
+      lo = d;
     }
     if (!hi_sol.has_value()) {
       continue;

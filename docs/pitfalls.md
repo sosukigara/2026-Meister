@@ -58,7 +58,7 @@
 
 ## P8. Environment-Specific Behavior
 
-- **VPN environment**: `launch.sh:59` sets `ROS_LOCALHOST_ONLY=1` for child processes only; separate terminal `ros2` CLI sessions do not inherit it.
+- **VPN environment**: `launch:143` sets `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` (replacing deprecated `ROS_LOCALHOST_ONLY=1`) for child processes only; separate terminal `ros2` CLI sessions do not inherit it.
 - **`upload_port`**: Pinned by-id in `platformio.ini` to prevent `pio run -t upload` from flashing an attached M5Stack ESP32-P4 (`/dev/ttyACM0`) by mistake. Update this when flashing a different ESP32 unit.
 - **GPIO12 is a strapping pin**: Changing the gripper servo PWM pin (`MSTE_GRIPPER_PIN=12`) is recommended when wiring physical hardware.
 - **Web search blocked**: Blocked across all providers; `pip` works.
@@ -98,10 +98,10 @@ All bus servos (steering IDs 1–4, arm J1/J3/J4 IDs 5–7, gripper ID 8) are un
   ```bash
   LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./launch --sim maze
   ```
-  `./launch` enables this by default in simulation mode (`MEISTER_GL=hardware` disables it). Disable on machines with a real GPU.
+  `./launch` selects `hardware` by default on aarch64 when `DISPLAY` is set and a `/dev/dri` node is present, and `software` when it starts Xvfb, has no display, or has no DRI node; on machines hitting the Panfrost GL 3.3 failure, force software with `MEISTER_GL=software`.
 - Switching to CPU ray LiDAR (`type="lidar"` / `type="ray"`) **does not work**: gz-sim 8 produces 0 points with CPU ray LiDAR (measured).
 - Vulkan (`--render-engine-api-backend vulkan`) is also unusable: no ICD is present and `mesa-vulkan-drivers` does not include `lavapipe`.
-- Software rendering is heavy, so pair it with `sensor_profile:=lite` (LiDAR 360 pts/5 Hz, camera 320×240/5 Hz; default is `full`). RTF is 0.89 in `maze` and ~0.2 in `warehouse` due to heavy meshes.
+- Software rendering is heavy, so pair it with `sensor_profile:=lite` (LiDAR 360 pts/5 Hz, camera 320×240/5 Hz; the launch-file default is `full`, while `./launch` passes `lite` unless `MEISTER_SIM_PROFILE=full`). RTF is 0.89 in `maze` and ~0.2 in `warehouse` due to heavy meshes.
 - Compare CPU by integrating `utime+stime` from `/proc/<pid>/stat` over a fixed window (`top` instantaneous values fluctuate). Do not extrapolate simulation CPU figures to hardware, as `/clock` volume inflates node CPU usage.
 
 ## P14. Vision Rate Is Bounded by the Camera (Measured 2026-11-20)

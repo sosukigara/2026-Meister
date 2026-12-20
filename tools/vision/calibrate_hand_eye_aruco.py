@@ -87,7 +87,9 @@ def main() -> int:
             row_bytes = msg.width * 3
             if msg.step < row_bytes or len(msg.data) < msg.height * msg.step:
                 return
-            arr = np.frombuffer(msg.data, dtype=np.uint8).reshape((msg.height, msg.step))
+            arr = np.frombuffer(
+                msg.data, dtype=np.uint8, count=msg.height * msg.step
+            ).reshape((msg.height, msg.step))
             arr = arr[:, :row_bytes].reshape((msg.height, msg.width, 3))
             self.latest_bgr = arr.copy() if msg.encoding == "bgr8" else cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
 

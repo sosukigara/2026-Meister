@@ -53,12 +53,12 @@ cmake .. -DCMAKE_SYSTEM_NAME=Linux -DTARGET_SOC=rk3588 \
   -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++
 make -j4
 
-# 2) main.cc の 3 つのパス（model / image / save）を自分の環境に書き換える
+# 2) local_patch.patch を当ててパスを引数化するか、main.cc の 3 つのパスを書き換える
 
 # 3) 実行。librga は同梱のものを使う（システムには .so の開発リンクが無い）
 LD_LIBRARY_PATH=/usr/lib:/tmp/fastsam_rknn/examples/3rdparty/rga/RK3588/lib/Linux/aarch64:\
 /tmp/fastsam_rknn/runtime/RK3588/Linux/librknn_api/aarch64 \
-  ./rknn_FastSAM_demo
+  ./rknn_FastSAM_demo [model.rknn input.jpg output.jpg]  # 引数化パッチ適用時のみ
 ```
 
 出力（640x640 入力・FastSAM_S）:

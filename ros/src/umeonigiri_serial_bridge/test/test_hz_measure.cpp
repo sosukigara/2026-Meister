@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fake_esp32.hpp"
@@ -16,13 +18,21 @@ namespace {
 
 class ScriptedEsp32 final : public msb::SerialIo {
  public:
-  explicit ScriptedEsp32(std::vector<std::vector<uint8_t>> chunks)
-      : chunks_(std::move(chunks)) {}
+  explicit ScriptedEsp32(std::vector<std::vector<uint8_t>> chunks,
+                         std::vector<int> delays_ms = {})
+      : chunks_(std::move(chunks)), delays_ms_(std::move(delays_ms)) {}
 
   std::size_t Read(uint8_t* out, std::size_t max, int) override {
     if (buf_.empty() && !chunks_.empty()) {
       const auto chunk = chunks_.front();
       chunks_.erase(chunks_.begin());
+      if (!delays_ms_.empty()) {
+        const int delay_ms = delays_ms_.front();
+        delays_ms_.erase(delays_ms_.begin());
+        if (delay_ms > 0) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+        }
+      }
       buf_.insert(buf_.end(), chunk.begin(), chunk.end());
     }
     const std::size_t n = std::min(max, buf_.size());
@@ -47,6 +57,7 @@ class ScriptedEsp32 final : public msb::SerialIo {
 
  private:
   std::vector<std::vector<uint8_t>> chunks_;
+  std::vector<int> delays_ms_;
   std::vector<uint8_t> buf_;
   std::vector<uint8_t> written_;
 };
@@ -153,4 +164,19 @@ TEST(FeedbackHz, DoesNotCountImuFramesAsLost) {
                                         Opener(&esp));
   EXPECT_EQ(m.frames, 10);
   EXPECT_EQ(m.LostFrames(), 0);
+}
+
+TEST(FeedbackHz, P95ExcludesSingleOutlierGap) {
+  std::vector<std::vector<uint8_t>> chunks;
+  std::vector<int> delays;
+  for (int i = 0; i < 21; ++i) {
+    chunks.push_back(StateFrame(0));
+    delays.push_back(i == 20 ? 50 : 0);
+  }
+  ScriptedEsp32 esp(std::move(chunks), std::move(delays));
+  const auto m = msb::MeasureFeedbackHz("fake", msb::kDefaultBaud, 0.20, false, false,
+                                        Opener(&esp));
+  ASSERT_EQ(m.frames, 21);
+  EXPECT_GT(m.max_ms, 30.0);
+  EXPECT_LT(m.p95_ms, m.max_ms * 0.5);
 }

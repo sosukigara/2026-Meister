@@ -38,4 +38,28 @@ class CpuMonitorTest {
         wall = 1_000_000_000L
         assertEquals(25f, mon.sample(), 0.01f)
     }
+
+    @Test fun negativeStartClockAndMalformedStat() {
+        val d = dir()
+        val self = File(d, "self").apply { writeText("no closing paren here") }
+        var wall = -10_000_000_000L
+        val mon = CpuMonitor(self, 100L, { wall })
+        assertTrue(mon.sample().isNaN())
+
+        self.writeText("1 (short) R 1 2")
+        assertTrue(mon.sample().isNaN())
+
+        self.writeText("1 (ok) R 0 0 0 0 0 0 0 0 0 0 10 10 0 0")
+        assertTrue(mon.sample().isNaN())
+
+        wall += 500_000_000L
+        self.writeText("1 (ok) R 0 0 0 0 0 0 0 0 0 0 60 10 0 0")
+        // +50 ticks = 0.5s CPU over 0.5s wall = 100%
+        assertEquals(100f, mon.sample(), 0.01f)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsNonPositiveClockTick() {
+        CpuMonitor(clockTick = 0L)
+    }
 }

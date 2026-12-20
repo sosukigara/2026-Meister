@@ -42,6 +42,11 @@ def included_names(module):
             if isinstance(entity, IncludeLaunchDescription)}
 
 
+def include_arguments(entity):
+    raw = entity.__dict__.get("_IncludeLaunchDescription__launch_arguments", ())
+    return {unwrap(key): unwrap(value) for key, value in raw}
+
+
 def _make_fake_vision_share(tmp_path):
     """テスト環境に RKNN モデルが未配置でも決定的に検証できるようダミー share を作る。"""
     share = tmp_path / "umeonigiri_vision"
@@ -64,7 +69,9 @@ def test_stable_drive_launch_includes_headless_navigation_and_web(monkeypatch, t
 
     monkeypatch.setattr(ament_packages, "get_package_share_directory", fake_get_share)
     module = load(LAUNCH / "stable_drive_vision.launch.py", "stable_drive_launch")
-    names = included_names(module)
+    entities = module.generate_launch_description().entities
+    names = {launch_file_name(entity) for entity in entities
+             if isinstance(entity, IncludeLaunchDescription)}
     assert {
         "robot_state_publisher.launch.py",
         "simulation.launch.py",
@@ -72,19 +79,36 @@ def test_stable_drive_launch_includes_headless_navigation_and_web(monkeypatch, t
         "navigation.launch.py",
         "umeonigiri_webnav.launch.py",
     } <= names
-    nodes = [entity for entity in module.generate_launch_description().entities
-             if isinstance(entity, Node)]
+    include_args = {launch_file_name(entity): include_arguments(entity)
+                    for entity in entities if isinstance(entity, IncludeLaunchDescription)}
+    assert include_args["robot_state_publisher.launch.py"]["with_arm"] == "true"
+    assert include_args["simulation.launch.py"]["with_arm"] == "true"
+    nodes = [entity for entity in entities if isinstance(entity, Node)]
     assert any("yolo_grasp_node" in repr(node._Node__node_executable) for node in nodes)
 
 
 def test_existing_headless_launch_is_unchanged_in_shape():
     module = load(LAUNCH / "arm_vision_slam.launch.py", "arm_vision_slam_launch")
-    names = included_names(module)
+    entities = module.generate_launch_description().entities
+    names = {launch_file_name(entity) for entity in entities
+             if isinstance(entity, IncludeLaunchDescription)}
     assert {"simulation.launch.py", "slam.launch.py"} <= names
     assert "navigation.launch.py" not in names
-    nodes = [entity for entity in module.generate_launch_description().entities
-             if isinstance(entity, Node)]
+    include_args = {launch_file_name(entity): include_arguments(entity)
+                    for entity in entities if isinstance(entity, IncludeLaunchDescription)}
+    assert include_args["robot_state_publisher.launch.py"]["with_arm"] == "true"
+    assert include_args["simulation.launch.py"]["with_arm"] == "true"
+    nodes = [entity for entity in entities if isinstance(entity, Node)]
     assert all("webnav" not in repr(node) for node in nodes)
+    mode_params = {}
+    for node in nodes:
+        params = {}
+        for group in node._Node__parameters:
+            for key, value in group.items():
+                params[unwrap(key)] = unwrap(value)
+        if "initial_mode" in params:
+            mode_params = params
+    assert mode_params.get("use_sim_time") is True
 
 
 def test_shared_vision_node_disables_detection_gate(monkeypatch, tmp_path):

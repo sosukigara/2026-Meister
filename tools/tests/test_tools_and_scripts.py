@@ -115,6 +115,23 @@ def test_foc_run_aborts_on_open_loop_fault(monkeypatch: pytest.MonkeyPatch) -> N
     assert "S" in fake.written
 
 
+def test_foc_run_aborts_on_fault_seen_while_waiting_for_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    foc = _load_module("test_foc_late_fault", "tools/foc_spin_test.py")
+    monkeypatch.setattr(foc.time, "sleep", lambda _s: None)
+    fake = _FakeSerial(
+        reply_map={
+            "M 1": [b"#CH 1\n"],
+            "O 1": [b"#OK\n"],
+            "S": [b"#FAULT late overcurrent\n", b"#STOP\n"],
+        },
+        initial=[b"#ROLE rover\n"],
+    )
+    rc = foc.run(fake, channel=1, hold_s=0.01, current_limit=1.0, ramp=[1.0], skip_probe=True)
+    assert rc == 1
+    assert "S" in fake.written
+    assert "I" not in fake.written
+
+
 def test_foc_run_aborts_when_stop_unacknowledged(monkeypatch: pytest.MonkeyPatch) -> None:
     foc = _load_module("test_foc_nostop", "tools/foc_spin_test.py")
     monkeypatch.setattr(foc.time, "sleep", lambda _s: None)

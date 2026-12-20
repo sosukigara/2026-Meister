@@ -126,7 +126,6 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
 
   bool rising_edge = false;
   bool wait_cancel_in_progress = false;
-  rclcpp::TimerBase::SharedPtr timer_copy;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     rising_edge = moving && !drive_active_;
@@ -139,7 +138,6 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
       wait_cancel_in_progress = true;
     }
     last_drive_cmd_ = std::chrono::steady_clock::now();
-    timer_copy = timer_;
   }
 
   if (wait_cancel_in_progress) {
@@ -160,24 +158,29 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
       return "";
     }
     last_drive_cmd_ = std::chrono::steady_clock::now();
-    timer_copy = timer_;
   }
 
-  if (moving && timer_copy && timer_copy->is_canceled()) {
+  // Publish while holding mutex_ so a concurrent StopDrive cannot have its zero twist
+  // followed by this thread publishing a stale nonzero one. Timer operations stay outside
+  // mutex_ because TimerBase::reset() may wait for the timer callback (caller Hold).
+  rclcpp::TimerBase::SharedPtr timer_copy;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (timer_) timer_copy = timer_;
+    PublishTwistLocked(drive_active_ ? cmd_vx_ : 0.0, drive_active_ ? cmd_wz_ : 0.0);
+  }
+  if (timer_copy && timer_copy->is_canceled()) {
     timer_copy->reset();
   }
-  PublishTwist(moving ? clamped_vx : 0.0, moving ? clamped_wz : 0.0);
   return "";
 }
 
 void TeleopWorker::StopDrive() {
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    drive_active_ = false;
-    cmd_vx_ = 0.0;
-    cmd_wz_ = 0.0;
-  }
-  PublishTwist(0.0, 0.0);
+  std::lock_guard<std::mutex> lock(mutex_);
+  drive_active_ = false;
+  cmd_vx_ = 0.0;
+  cmd_wz_ = 0.0;
+  PublishTwistLocked(0.0, 0.0);
 }
 
 std::string TeleopWorker::SetSuspension(double rocker_left, double rocker_right,
@@ -200,11 +203,11 @@ std::string TeleopWorker::SetSuspension(double rocker_left, double rocker_right,
     suspension_mode_ = mode;
     suspension_commanded_ = true;
     timer_copy = timer_;
+    PublishSuspensionLocked(clamped);
   }
   if (timer_copy && timer_copy->is_canceled()) {
     timer_copy->reset();
   }
-  PublishSuspension(clamped);
   return "";
 }
 
@@ -216,21 +219,14 @@ void TeleopWorker::ResetSuspension() {
     target_susp_ = zeros;
     suspension_commanded_ = true;
     timer_copy = timer_;
+    PublishSuspensionLocked(zeros);
   }
   if (timer_copy && timer_copy->is_canceled()) {
     timer_copy->reset();
   }
-  PublishSuspension(zeros);
 }
 
 void TeleopWorker::OnTimer() {
-  bool publish_drive = false;
-  bool publish_zero_on_timeout = false;
-  double vx = 0.0;
-  double wz = 0.0;
-  bool publish_susp = false;
-  std::array<double, 4> susp_angles{};
-
   bool idle_now = false;
   rclcpp::TimerBase::SharedPtr timer_copy;
   {
@@ -241,33 +237,31 @@ void TeleopWorker::OnTimer() {
         drive_active_ = false;
         cmd_vx_ = 0.0;
         cmd_wz_ = 0.0;
-        publish_zero_on_timeout = true;
+        PublishTwistLocked(0.0, 0.0);
       } else {
-        publish_drive = true;
-        vx = cmd_vx_;
-        wz = cmd_wz_;
+        PublishTwistLocked(cmd_vx_, cmd_wz_);
       }
     }
     if (suspension_commanded_ && (tick_count_ % kSuspRepublishDiv == 0)) {
-      publish_susp = true;
-      susp_angles = target_susp_;
+      PublishSuspensionLocked(target_susp_);
     }
     idle_now = !drive_active_ && !suspension_commanded_;
-    if (idle_now) {
-      timer_copy = timer_;
-    }
+    if (idle_now) timer_copy = timer_;
   }
-
-  if (publish_drive) {
-    PublishTwist(vx, wz);
-  } else if (publish_zero_on_timeout) {
-    PublishTwist(0.0, 0.0);
-  }
-  if (publish_susp) {
-    PublishSuspension(susp_angles);
-  }
-  if (idle_now && timer_copy) {
+  if (idle_now && timer_copy && !timer_copy->is_canceled()) {
     timer_copy->cancel();
+    // SetVelocity/SetSuspension may have reactivated the worker while this callback was
+    // deciding to idle. Re-check after cancel and resume the timer instead of leaving it
+    // canceled while drive/suspension state is active.
+    bool reactivated = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      reactivated = drive_active_ || suspension_commanded_;
+      if (reactivated) timer_copy = timer_;
+    }
+    if (reactivated && timer_copy && timer_copy->is_canceled()) {
+      timer_copy->reset();
+    }
   }
 }
 
@@ -293,31 +287,21 @@ void TeleopWorker::OnJointStates(const sensor_msgs::msg::JointState& msg) {
   has_susp_feedback_ = true;
 }
 
-void TeleopWorker::PublishTwist(double vx, double wz) {
-  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr pub;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    pub = cmd_vel_pub_;
-  }
-  if (!pub || !rclcpp::ok()) return;
+void TeleopWorker::PublishTwistLocked(double vx, double wz) {
+  if (!cmd_vel_pub_ || !rclcpp::ok()) return;
   geometry_msgs::msg::Twist msg;
   msg.linear.x = vx;
   msg.angular.z = wz;
-  pub->publish(msg);
+  cmd_vel_pub_->publish(msg);
 }
 
-void TeleopWorker::PublishSuspension(const std::array<double, 4>& angles) {
-  rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr pub;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    pub = suspension_pub_;
-  }
-  if (!pub || !rclcpp::ok()) return;
+void TeleopWorker::PublishSuspensionLocked(const std::array<double, 4>& angles) {
+  if (!suspension_pub_ || !rclcpp::ok()) return;
   sensor_msgs::msg::JointState msg;
   msg.header.stamp = node_->now();
   msg.name.assign(kSuspJointNames.begin(), kSuspJointNames.end());
   msg.position.assign(angles.begin(), angles.end());
-  pub->publish(msg);
+  suspension_pub_->publish(msg);
 }
 
 }  // namespace umeonigiri_webnav

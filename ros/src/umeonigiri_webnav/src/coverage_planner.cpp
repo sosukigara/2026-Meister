@@ -55,12 +55,16 @@ std::vector<Waypoint> PlanFloorCoverage(
   // all cells (r + dy, c + dx) with |dx| <= dx_lim[|dy|] are free (i.e. 1D horizontal clearance > dx_lim[|dy|]).
   std::vector<int> dx_lim(static_cast<std::size_t>(rad + 1), -1);
   for (int dy = 0; dy <= rad; ++dy) {
-    const double rem = min_dist_sq - static_cast<double>(dy * dy);
+    const double rem = min_dist_sq - static_cast<double>(dy) * static_cast<double>(dy);
     if (rem > 1e-9) {
       dx_lim[static_cast<std::size_t>(dy)] =
           static_cast<int>(std::ceil(std::sqrt(rem) - 1e-6)) - 1;
     }
   }
+  // At dy == 0 the center cell itself must always be free, even when the clearance is smaller
+  // than one cell (tiny min_dist_sq previously left dx_lim[0] == -1 and req0 == 0, which made
+  // every cell including obstacles pass the center-row test).
+  dx_lim[0] = std::max(0, dx_lim[0]);
 
   // Lazily compute 1D horizontal clearance to nearest obstacle per row (O(w) per touched row).
   // hdist[r][c] = distance in cells to nearest non-free cell in row r (0 if non-free).

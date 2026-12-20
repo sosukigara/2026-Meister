@@ -25,13 +25,20 @@ void StreamFrameParser::Feed(const uint8_t* data, std::size_t len,
   }
 
   // Process in bounded chunks so large malformed bursts cannot cause unbounded memory growth.
+  // Keep any pending partial frame at the tail: cap each chunk to the remaining space
+  // instead of clearing the buffer when the next read would cross the bound.
   std::size_t offset = 0;
   while (offset < len) {
-    const std::size_t chunk = std::min(len - offset, kMaxBufferedBytes);
-    if (buffered() + chunk > kMaxBufferedBytes) {
-      buf_.clear();
-      head_ = 0;
+    if (buffered() > kMaxBufferedBytes) {
+      const std::size_t excess = buffered() - kMaxBufferedBytes;
+      head_ += excess;
     }
+    if (buffered() >= kMaxBufferedBytes) {
+      // Defensive progress guarantee if the parser left a full buffer without a complete frame.
+      ++head_;
+    }
+    const std::size_t room = kMaxBufferedBytes - buffered();
+    const std::size_t chunk = std::min(len - offset, room);
     buf_.insert(buf_.end(), data + offset, data + offset + chunk);
     offset += chunk;
 

@@ -166,9 +166,12 @@ void test_backwards_timestamp_does_not_integrate(void) {
   yaw.Update(LevelRaw(50.0f), 2000);
   const float before = yaw.yaw_deg();
 
-  // Backwards timestamp must be ignored instead of clamping dt to 1 s.
+  // Backwards timestamp must be ignored instead of clamping dt to 1 s, and must not
+  // corrupt the dt of the next valid sample (2.1 s - 2.0 s = 0.1 s -> +5 deg).
   yaw.Update(LevelRaw(50.0f), 1500);
   TEST_ASSERT_FLOAT_WITHIN(0.01f, before, yaw.yaw_deg());
+  yaw.Update(LevelRaw(50.0f), 2100);
+  TEST_ASSERT_FLOAT_WITHIN(0.2f, before + 5.0f, yaw.yaw_deg());
 }
 
 void test_negative_yaw_wraps_and_rejects_non_finite_bias(void) {

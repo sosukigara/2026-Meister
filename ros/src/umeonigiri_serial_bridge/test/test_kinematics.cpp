@@ -119,6 +119,8 @@ TEST(AckermannImuOdometry, FusesBicycleMotionWithBno055ImuHeading) {
   cfg.max_linear_vel_mps = 2.0;
   cfg.max_steering_deg = 30.0;
   cfg.imu_yaw_fusion_gain = 0.85;
+  // Isolate absolute-yaw fusion from the magnetic-jump gate (covered in test_odometry).
+  cfg.imu_max_jump_rad_per_s = 100.0;
   msb::AckermannImuOdometry odom(cfg);
 
   odom.Step(0.0);

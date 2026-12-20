@@ -64,7 +64,7 @@ hal/bus_protocol ← Arduino-independent (testable with pio test -e native)
 | `hal/pwm_servo` | PWM servo (50 Hz LEDC) | DS 150kg, etc. |
 | `hal/motor` | DC motor (velocity → duty cycle + direction) | |
 | `hal/bus_protocol` | STS/SCS packet codec | Arduino-independent, host-testable |
-| `hal/bus_servo` | Bus servo (STS3215, etc.) | |
+| `hal/bus_servo` | Bus servo (FEETECH STS3235, etc.) | |
 | `meister_protocol` | `TypeId`, axis counts, value ranges, sizes, `Frame` layout | Byte-identical with PC side |
 | `meister_config` | Single source of truth for configuration | Includes generated `generated_config.h` |
 | `umeonigiri_serial_bridge/include/.../serial_io.hpp` | UART I/O abstraction and `libserial` implementation | Allows injecting fakes from gtest |

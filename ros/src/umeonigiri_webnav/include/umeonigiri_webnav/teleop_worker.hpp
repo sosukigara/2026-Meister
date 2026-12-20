@@ -50,8 +50,8 @@ class TeleopWorker : public TeleopSink {
  private:
   void OnTimer();
   void OnJointStates(const sensor_msgs::msg::JointState& msg);
-  void PublishTwist(double vx, double wz);
-  void PublishSuspension(const std::array<double, 4>& angles);
+  void PublishTwistLocked(double vx, double wz);
+  void PublishSuspensionLocked(const std::array<double, 4>& angles);
 
   NavSink* nav_sink_ = nullptr;
   CommandSink* command_sink_ = nullptr;

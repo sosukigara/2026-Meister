@@ -110,7 +110,7 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
   const float inv_max_speed_permille = 1000.0f / max_speed;
 
   // Table rows are ordered by priority; pick the first feasible row.
-  const size_t max_rows = table_size > 127 ? 127 : table_size;
+  const size_t max_rows = table_size > 128 ? 128 : table_size;
   for (size_t r = 0; r < max_rows; ++r) {
     const RockerPosition& row = table[r];
     bool feasible = true;

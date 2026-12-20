@@ -91,7 +91,7 @@ inline double footprint_wall_clearance_m(
   double search_pad_m = 0.25) noexcept
 {
   if (!grid.valid()) {
-    return std::numeric_limits<double>::infinity();
+    return -std::numeric_limits<double>::infinity();
   }
   if (!std::isfinite(pose.x) || !std::isfinite(pose.y) || !std::isfinite(pose.yaw)) {
     return -1.0;
@@ -243,8 +243,11 @@ inline SafeMotionClamp compute_safe_rotation(
     return SafeMotionClamp{0.0, true};
   }
   const double abs_turn = std::abs(requested_turn_rad);
-  if (!grid.valid() || abs_turn <= 1e-6) {
+  if (abs_turn <= 1e-6) {
     return SafeMotionClamp{requested_turn_rad, false};
+  }
+  if (!grid.valid()) {
+    return SafeMotionClamp{0.0, true};
   }
 
   const double search_pad = cfg.safety_margin_m + 0.15;
@@ -282,8 +285,11 @@ inline SafeMotionClamp compute_safe_shift(
     return SafeMotionClamp{0.0, true};
   }
   const double abs_dist = std::abs(requested_drive_m);
-  if (!grid.valid() || abs_dist <= 1e-6) {
+  if (abs_dist <= 1e-6) {
     return SafeMotionClamp{requested_drive_m, false};
+  }
+  if (!grid.valid()) {
+    return SafeMotionClamp{0.0, true};
   }
 
   const double search_pad = cfg.safety_margin_m + 0.15;
@@ -353,7 +359,7 @@ inline bool is_live_motion_safe(
     return false;
   }
   if (!grid.valid()) {
-    return true;
+    return false;
   }
   if (std::abs(vx_mps) > 1e-4) {
     const double look_d = std::copysign(std::max(0.02, cfg.stop_lookahead_m), vx_mps);

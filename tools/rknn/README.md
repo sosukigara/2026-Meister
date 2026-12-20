@@ -67,9 +67,9 @@ pip install --break-system-packages rknn-toolkit2 rknn-toolkit-lite2
 
 - **入力は `(1, H, W, 3)` の 4 次元にすること。** 3 次元だと
   `Catch exception when setting inputs` で `None` が返る（実測）。
-- 出力は 9 本（3 スケール × 箱/クラス/合計）。既存の `/detections` を作るには
-  Rockchip のデコード（`rknn_model_zoo/examples/yolov8/python/yolov8.py`）を
-  C++ へ移植する必要がある。**この移植は未着手**。
+- 出力は 9 本（3 スケール × 箱/クラス/合計）。デコードは C++ 実装
+  （`ros/src/umeonigiri_vision/src/rknn_yolo.cpp`）へ移植済みで、`yolo_grasp_node`
+  が既定で使う。Python 版（`scripts/yolo_grasp_stream.py`）は比較・予備用に残している。
 - INT8 量子化の精度劣化は **✗ 未検証**（ラベル付きデータでの mAP 比較が必要）。
 - 変換ログに `size_with_stride larger than model origin size` の警告が大量に出るが、
   推論結果は得られている（実測）。抑制方法は未確認。

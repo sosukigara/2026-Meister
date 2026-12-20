@@ -24,6 +24,12 @@ find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(OpenCV REQUIRED)
 
+find_library(RKNNRT_LIBRARY NAMES rknnrt
+  PATHS /usr/lib /usr/local/lib /usr/lib/aarch64-linux-gnu)
+if(NOT RKNNRT_LIBRARY)
+  message(FATAL_ERROR "librknnrt.so が見つかりません。librknnrt を配置するか CMAKE_PREFIX_PATH を指定してください")
+endif()
+
 add_executable(fastsam_stream
   fastsam_stream.cc
   ${FASTSAM_THIRD_PARTY}/src/postprocess.cc)
@@ -34,4 +40,4 @@ target_link_libraries(fastsam_stream PRIVATE
   ${OpenCV_LIBS}
   rclcpp::rclcpp
   ${sensor_msgs_TARGETS}
-  /usr/lib/librknnrt.so)
+  ${RKNNRT_LIBRARY})

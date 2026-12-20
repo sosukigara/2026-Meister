@@ -139,7 +139,7 @@ Additional NGs:
   pip is available.
 - Avoid ESP32 strapping pins (GPIO 5 / GPIO 12): gripper moved to STS3235 ID 8, rocker PWM uses GPIO 4, 21, 18, 19, and arm J2 PWM uses GPIO 23.
 - Specify `upload_port` by-id (prevents misflashing the M5Stack).
-- `ROS_LOCALHOST_ONLY=1` in `launch` applies to child processes only.
+- `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` in `launch` (replacing deprecated `ROS_LOCALHOST_ONLY=1`) applies to child processes only.
 
 ## 7. Review Verdict Vocabulary (R10)
 

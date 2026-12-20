@@ -728,6 +728,7 @@ private:
     struct Det3D
     {
       std::string track_key;
+      std::string label;
       double score;
       Vec3 xyz;
       bool active;
@@ -782,9 +783,11 @@ private:
         DetectionItem tracked_item = item;
         tracked_item.label = updated.first;
         det_3d.push_back(
-            Det3D{updated.first, item.score, updated.second, true, std::move(tracked_item)});
+            Det3D{updated.first, item.label, item.score, updated.second, true,
+            std::move(tracked_item)});
       } else {
-        det_3d.push_back(Det3D{item.label, item.score, proj->xyz, !already_picked, item});
+        det_3d.push_back(
+            Det3D{item.label, item.label, item.score, proj->xyz, !already_picked, item});
       }
     }
 
@@ -824,7 +827,7 @@ private:
     {
       std::lock_guard<std::mutex> lk(mtx_);
       latest_target_xyz_ = best->xyz;
-      latest_label_ = best->track_key;
+      latest_label_ = best->label;
       gate_res = gate_.update(best->item);
       stop_detect_enabled = stop_on_detect_;
       has_odom_now = has_odom_;
@@ -850,7 +853,7 @@ private:
     // physical top of the object (z_top) without over-biasing toward the far edge.
     const double scan_top_v = std::max(0.0, best->item.cy - 0.42 * best->item.height);
     start_grasp_async(
-        best->xyz, best->track_key, best->item.cx, scan_top_v, joints,
+        best->xyz, best->label, best->item.cx, scan_top_v, joints,
         has_odom_now ? std::optional<BasePose2D>(odom_at_det) : std::nullopt,
         best->item.theta);
   }

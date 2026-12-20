@@ -116,7 +116,7 @@ bus:
   endianness: little      # STS3235 データシート照合済み
   servo_ids:
     steering: [1, 2, 3, 4]   # FL=1, FR=2, RL=3, RR=4
-    arm: [5, 6, 7, 8]        # J1 yaw=5, J3 elbow=6, J4 wrist=7, gripper=8
+    arm: [5, 6, 7]           # J1 yaw=5, J3 elbow=6, J4 wrist=7（グリッパーは別枠 ID 8）
     gripper: 8
 
 # ★未実装★ Phase 2 でプロトコルを再設計したときの差分。

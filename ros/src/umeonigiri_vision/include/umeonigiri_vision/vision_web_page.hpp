@@ -52,6 +52,10 @@ inline constexpr char kVisionWebPage[] = R"HTML(<!doctype html>
 </main>
 <script>
 const img = document.getElementById('feed');
+function escHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => (
+    {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
 let fails = 0;
 function attach() { img.src = '/mjpeg?t=' + Date.now(); }
 img.onerror = () => { fails++; setTimeout(attach, Math.min(1000 * fails, 5000)); };
@@ -74,8 +78,8 @@ async function tick() {
         : '<tr><td colspan="4" class="empty">映像を待っています…</td></tr>';
     } else {
       body.innerHTML = s.detections.map(d =>
-        `<tr><td>${d.label}</td><td>${d.score.toFixed(2)}</td>` +
-        `<td>${d.cx}, ${d.cy}</td><td>${d.w}×${d.h}</td></tr>`).join('');
+        `<tr><td>${escHtml(d.label)}</td><td>${Number(d.score).toFixed(2)}</td>` +
+        `<td>${Number(d.cx)}, ${Number(d.cy)}</td><td>${Number(d.w)}×${Number(d.h)}</td></tr>`).join('');
     }
   } catch (e) { wasDown = true; /* keep polling while the server restarts */ }
   setTimeout(tick, 500);

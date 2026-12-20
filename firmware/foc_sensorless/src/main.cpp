@@ -348,13 +348,18 @@ void setup() {
 }
 
 void loop() {
-  pollSerial();
-  if (guard.tripped()) {
+  auto serviceGuardTrip = [&]() {
+    if (!guard.tripped()) return false;
     guard.clearTrip();
     guard.disarm();
     clearAllBridgeCmdActive();
     emergencyStopAll("WATCHDOG_TRIP");
-  }
+    return true;
+  };
+
+  serviceGuardTrip();
+  pollSerial();
+  serviceGuardTrip();
 
   const uint32_t now_ms = millis();
 #if FOC_DUAL_CHANNEL
@@ -384,7 +389,8 @@ void loop() {
   } else if (drive1.faulted() && !drive0.faulted()) {
     drive0.emergencyStop("PEER_FAULT_M1");
   }
-  const bool any_enabled = drive0.enabled() || drive1.enabled();
+  serviceGuardTrip();
+  const bool any_enabled = (drive0.enabled() || drive1.enabled()) && !guard.tripped();
   digitalWrite(sl_cfg::kSharedEnablePin, any_enabled ? HIGH : LOW);
 #else
   if (bridge_cmd_active[0] &&
@@ -395,10 +401,11 @@ void loop() {
   }
 
   drive0.poll(false);
-  const bool any_enabled = drive0.enabled();
+  serviceGuardTrip();
+  const bool any_enabled = drive0.enabled() && !guard.tripped();
 #endif
 
-  if (any_enabled) {
+  if (any_enabled && !guard.tripped()) {
     guard.arm();
     guard.feed();
   } else {

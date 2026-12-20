@@ -71,7 +71,9 @@ bool FocDrive::setOpenLoopVoltage(float volts) {
   }
   if (clamped > foc::kOpenLoopVoltageWarn) {
     printPrefix();
-    Serial.println(F("WARN >0.40 V is a short-burst bench value on LA8308"));
+    Serial.print(F("WARN >"));
+    Serial.print(foc::kOpenLoopVoltageWarn, 2);
+    Serial.println(F(" V is a short-burst bench value on LA8308"));
   }
   return true;
 }

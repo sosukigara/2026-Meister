@@ -27,6 +27,31 @@ TEST(AckermannImuOdometryTest, RejectsMagneticYawJumpInDifferentialMode) {
   EXPECT_NEAR(st.x, 0.004, 1e-4);
 }
 
+TEST(AckermannImuOdometryTest, RejectsMagneticYawJumpInAbsoluteMode) {
+  OdometryConfig cfg{};
+  cfg.imu_use_differential_yaw = false;
+  cfg.imu_max_jump_rad_per_s = 3.5;
+  cfg.imu_yaw_fusion_gain = 0.85;
+
+  AckermannImuOdometry odom(cfg);
+  odom.Step(1.00);
+  odom.UpdateTwistCommand(0.20, 0.0, 1.00);
+  odom.UpdateImuReport(ImuReport{0, 0x33}, 1.00);
+
+  // 30 deg jump in 20 ms (~26 rad/s) must be rejected even in absolute-yaw mode.
+  odom.UpdateImuReport(ImuReport{300, 0x33}, 1.02);
+  const auto& st = odom.Step(1.02);
+  EXPECT_EQ(st.imu_rejected_jumps, 1U);
+  EXPECT_NEAR(st.yaw, 0.0, 1e-3);
+  EXPECT_NEAR(st.x, 0.004, 1e-4);
+
+  // A following physically plausible rotation must still be accepted after re-anchoring.
+  odom.UpdateImuReport(ImuReport{100, 0x33}, 1.22);
+  const auto& st2 = odom.Step(1.22);
+  EXPECT_EQ(st2.imu_rejected_jumps, 1U);
+  EXPECT_LT(st2.yaw, -0.10);
+}
+
 TEST(AckermannImuOdometryTest, PrefersEncoderFeedbackAndFallsBackOnTimeout) {
   OdometryConfig cfg{};
   cfg.use_encoder_feedback = true;

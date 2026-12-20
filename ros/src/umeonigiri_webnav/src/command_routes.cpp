@@ -2,9 +2,11 @@
 #include "umeonigiri_webnav/command_routes.hpp"
 
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
+#include "umeonigiri_webnav/command_worker.hpp"
 #include "umeonigiri_webnav/http_support.hpp"
 
 namespace umeonigiri_webnav {
@@ -50,6 +52,17 @@ void RegisterCommandRoutes(httplib::Server& server, CommandSink* command_sink,
                 }
                 if (!body.contains("command") && !body.contains("intent") && !body.contains("steps")) {
                   SendJson(res, json{{"error", "missing command payload"}}, 400);
+                  return;
+                }
+                // Validate the full command shape before touching manual control. Otherwise a
+                // syntactically valid request with an invalid command (for example intent=move
+                // without a motion distance) disarms the gamepad and stops teleop before
+                // CommandWorker rejects it.
+                std::vector<MotionStep> steps;
+                bool is_stop = false;
+                const std::string parse_error = ParseCommandPayload(body, &steps, &is_stop);
+                if (!parse_error.empty()) {
+                  SendJson(res, json{{"error", parse_error}}, 400);
                   return;
                 }
                 // Disarm gamepad and stop manual teleop only after payload validation succeeds

@@ -47,6 +47,7 @@ def generate_launch_description():
         # Throttle base camera to reserve CPU for arm camera while keeping Web UI topic active.
         _include("umeonigiri_autonomy", "robot_state_publisher.launch.py", {
             "sensor_profile": LaunchConfiguration("sensor_profile"),
+            "with_arm": "true",
             "arm_camera_rate": LaunchConfiguration("arm_camera_rate"),
             "arm_camera_width": LaunchConfiguration("arm_camera_width"),
             "arm_camera_height": LaunchConfiguration("arm_camera_height"),
@@ -55,6 +56,7 @@ def generate_launch_description():
         _include("umeonigiri_autonomy", "simulation.launch.py", {
             "world": LaunchConfiguration("world"),
             "gui": "false",
+            "with_arm": "true",
             "physics_step": LaunchConfiguration("physics_step"),
             "vision_target": LaunchConfiguration("vision_target"),
         }),

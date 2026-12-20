@@ -184,7 +184,7 @@ export function createTeleopPanel({
     setDriveBadge(false, 0, 0);
 
     const tasks = [];
-    if (gamepadArmed) {
+    if (gamepadArmed || gamepadTogglePending) {
       tasks.push(disableGamepad({ sendRequest }));
     }
     if (sendRequest && hadDriveActivity) {
@@ -286,7 +286,8 @@ export function createTeleopPanel({
 
     // Spacebar emergency stop must remain reachable even if a modal dialog opened mid-drive.
     if (key === ' ') {
-      const hasDrive = activePadKey !== null || pressedKeys.size > 0 || lastDriveActive || gamepadArmed;
+      const hasDrive = activePadKey !== null || pressedKeys.size > 0 || lastDriveActive ||
+        gamepadArmed || gamepadTogglePending;
       if (hasDrive || (!document.querySelector('dialog[open]') && isKeyboardDriveActive() && !isTextInput)) {
         event.preventDefault();
         stopDrive();
@@ -317,19 +318,20 @@ export function createTeleopPanel({
   });
 
   window.addEventListener('blur', () => {
-    if (activePadKey || pressedKeys.size > 0 || gamepadArmed) {
+    if (activePadKey || pressedKeys.size > 0 || gamepadArmed || gamepadTogglePending) {
       stopDrive();
     }
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && (activePadKey || pressedKeys.size > 0 || gamepadArmed)) {
+    if (document.hidden &&
+        (activePadKey || pressedKeys.size > 0 || gamepadArmed || gamepadTogglePending)) {
       stopDrive();
     }
   });
 
   window.addEventListener('pagehide', () => {
-    const wasGamepadArmed = gamepadArmed;
+    const wasGamepadArmed = gamepadArmed || gamepadTogglePending;
     if (!activePadKey && pressedKeys.size === 0 && !lastDriveActive && !wasGamepadArmed) return;
     stopDrive({ sendRequest: false }).catch(() => {});
     try {
@@ -529,12 +531,18 @@ export function createTeleopPanel({
   }
 
   async function disableGamepad({ announce = false, sendRequest = true } = {}) {
+    // Bump the sequence even for an in-flight enable so its completion cannot arm the pad after
+    // an emergency stop/blur/pagehide, and clear its pending flag so the toggle cannot stay stuck.
+    const shouldDisable = gamepadArmed || gamepadTogglePending;
     gamepadSeq += 1;
-    const wasArmed = gamepadArmed;
     gamepadArmed = false;
+    gamepadTogglePending = false;
     emitTeleopState();
-    if (gamepadToggleEl) gamepadToggleEl.checked = false;
-    if (!wasArmed || !sendRequest) return;
+    if (gamepadToggleEl) {
+      gamepadToggleEl.checked = false;
+      gamepadToggleEl.disabled = !gamepadConnected;
+    }
+    if (!shouldDisable || !sendRequest) return;
     try {
       await postJson('/api/teleop/gamepad/enable', { enabled: false }, 1500);
     } catch {

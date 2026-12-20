@@ -12,7 +12,9 @@ constexpr float kCurrentLimitMin = 0.1f;
 constexpr float kCurrentLimitMax = 2.5f;
 
 constexpr float kAlignVoltageMin = 0.10f;
-constexpr float kAlignVoltageMax = 0.50f;
+// Alignment is blocking with the software guard disarmed; keep 0.40 V <= 2.86 A
+// so standstill current stays below the 2.95 A OC trip and 3.30 A INA240A2 clip.
+constexpr float kAlignVoltageMax = 0.40f;
 
 constexpr float kOpenLoopVoltageMin = 0.10f;
 // 0.40 V / 0.14 ohm ~ 2.86 A max; stays below +/-3.30 A INA240A2 ADC clip ceiling.

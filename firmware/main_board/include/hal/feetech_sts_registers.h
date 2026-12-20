@@ -51,7 +51,8 @@ enum class Endianness : uint8_t {
 };
 constexpr Endianness kEndianness = Endianness::kLittle;
 
-// FEETECH STS3235 12V register map (verified against STS3235 datasheet Edition A/0).
+// FEETECH STS3235 12V register map, verified against the official FEETECH STS memory table:
+// https://ftservo.github.io/ftservo-wiki/en/reference/parameter/memory-sts/
 namespace reg {
 
 constexpr bool kRegisterMapVerified = true;
@@ -59,26 +60,31 @@ constexpr bool kRegisterMapVerified = true;
 constexpr uint8_t kAddrUnknown = 0xFF;
 
 namespace eprom {
-constexpr uint8_t kBaud         = 3;
-constexpr uint8_t kMinVoltLimit = 5;   // 0.1 V
-constexpr uint8_t kMaxVoltLimit = 6;   // 0.1 V
-constexpr uint8_t kVirtualDiv   = 38;
+constexpr uint8_t kServoId      = 5;
+constexpr uint8_t kBaud         = 6;   // 0..7 -> 1M/500k/250k/128k/115200/76800/57600/38400
+constexpr uint8_t kMaxTempLimit = 13;  // deg C
+constexpr uint8_t kMaxVoltLimit = 14;  // 0.1 V
+constexpr uint8_t kMinVoltLimit = 15;  // 0.1 V
+constexpr uint8_t kPhase        = 18;
+constexpr uint8_t kOvercurrentTime = 38;  // 10 ms units
 constexpr uint8_t kTorqueEnable = 40;  // 0=off, 1=on, 128=midpoint calibrate
 constexpr uint8_t kAcceleration = 41;
 constexpr uint8_t kGoalPosL     = 42;
 constexpr uint8_t kGoalPosH     = 43;
-constexpr uint8_t kGoalTime     = 44;  // 2B LE
-constexpr uint8_t kGoalSpeed    = 46;  // 2B LE
+constexpr uint8_t kPwmSpeedL    = 44;  // 2B LE PWM open-loop speed
+constexpr uint8_t kGoalSpeed    = 46;  // 2B LE running speed
+constexpr uint8_t kTorqueLimitL = 48;  // 2B LE
 constexpr uint8_t kReturnDelay  = kAddrUnknown;  // unverified; do not use
 }  // namespace eprom
 
 namespace sram {
-constexpr uint8_t kPresentVolt  = 55;  // 0.1 V
+constexpr uint8_t kLockFlag     = 55;
 constexpr uint8_t kPresentPosL  = 56;
 constexpr uint8_t kPresentPosH  = 57;
 constexpr uint8_t kPresentSpeed = 58;
 constexpr uint8_t kPresentLoad  = 60;
-constexpr uint8_t kRealTemp     = 62;  // deg C
+constexpr uint8_t kPresentVolt  = 62;  // 0.1 V
+constexpr uint8_t kRealTemp     = 63;  // deg C
 }  // namespace sram
 
 constexpr uint8_t kTorqueOff = 0;
@@ -182,10 +188,16 @@ inline int16_t CenteredStepsToTenthsUnwrapped(uint16_t steps, int16_t prevTenths
   }
   const int32_t diff = static_cast<int32_t>(cur) - static_cast<int32_t>(prevTenths);
   constexpr int32_t kBoundaryMarginTenths = 200;
-  if (diff > 1800 && prevTenths - rangeMinTenths < kBoundaryMarginTenths) {
+  const bool prevNearMin = (prevTenths - rangeMinTenths) < kBoundaryMarginTenths;
+  const bool prevNearMax = (rangeMaxTenths - prevTenths) < kBoundaryMarginTenths;
+  const bool curNearMin = (cur - rangeMinTenths) < kBoundaryMarginTenths;
+  const bool curNearMax = (rangeMaxTenths - cur) < kBoundaryMarginTenths;
+  if (diff > 1800 && prevNearMin && curNearMax &&
+      prevTenths > rangeMinTenths) {
     return rangeMinTenths;
   }
-  if (diff < -1800 && rangeMaxTenths - prevTenths < kBoundaryMarginTenths) {
+  if (diff < -1800 && prevNearMax && curNearMin &&
+      prevTenths < rangeMaxTenths) {
     return rangeMaxTenths;
   }
   return cur;

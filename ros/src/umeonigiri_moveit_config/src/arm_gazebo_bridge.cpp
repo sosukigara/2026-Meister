@@ -459,6 +459,7 @@ private:
         }
         q[j] = pt.positions[idx];
       }
+      q = umeonigiri_grasp::clamp_joint_limits(q, arm_geom_);
       positions.push_back(q);
 
       if (has_all_vel) {
@@ -530,7 +531,7 @@ private:
           return;
         }
         for (size_t j = 0; j < 4; ++j) {
-          cmd_pos_[kArmJoints[j]] = sample[j];
+          cmd_pos_[kArmJoints[j]] = umeonigiri_grasp::clamp_joint_limits(sample, arm_geom_)[j];
         }
       }
       if (elapsed >= duration) {
@@ -632,6 +633,16 @@ private:
     }
 
     if (!rclcpp::ok()) {
+      return;
+    }
+    if (gh->is_canceling()) {
+      result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
+      gh->canceled(result);
+      return;
+    }
+    if (traj_gen_.load() != my_gen) {
+      result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
+      gh->abort(result);
       return;
     }
 

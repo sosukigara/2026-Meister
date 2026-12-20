@@ -86,32 +86,36 @@ function markUnreachable() {
 
 async function request(path, options, timeoutMs = TIMEOUT_MS, externalSignal) {
   const { signal, cleanup } = buildSignal(timeoutMs, externalSignal);
-  let response;
   try {
-    response = await fetch(path, { ...options, signal });
-  } catch (error) {
-    if (!externalSignal?.aborted) {
-      markUnreachable();
+    let response;
+    try {
+      response = await fetch(path, { ...options, signal });
+    } catch (error) {
+      if (!externalSignal?.aborted) {
+        markUnreachable();
+      }
+      throw error;
     }
-    throw error;
+    // Receiving any HTTP response proves the server is reachable.
+    markReachable();
+
+    if (!response.ok) {
+      let reason = '';
+      try {
+        const body = await response.json();
+        if (body && typeof body.error === 'string' && body.error.length > 0) {
+          reason = body.error;
+        }
+      } catch {
+      }
+      throw new Error(reason || `${path} が ${response.status} を返しました`);
+    }
+    return await response.json();
   } finally {
+    // Keep the timeout armed through body decoding as well as the initial fetch, and always
+    // clean up fallback timers/abort listeners after the whole request settles.
     cleanup?.();
   }
-  // Receiving any HTTP response proves the server is reachable.
-  markReachable();
-
-  if (!response.ok) {
-    let reason = '';
-    try {
-      const body = await response.json();
-      if (body && typeof body.error === 'string' && body.error.length > 0) {
-        reason = body.error;
-      }
-    } catch {
-    }
-    throw new Error(reason || `${path} が ${response.status} を返しました`);
-  }
-  return await response.json();
 }
 
 export function getJson(path, timeoutMs, signal) {
@@ -152,40 +156,42 @@ export function deleteJson(path, timeoutMs) {
 export async function fetchMapImage(url, lastEtag, timeoutMs = TIMEOUT_MS) {
   const { signal, cleanup } = buildSignal(timeoutMs, undefined);
   const headers = lastEtag ? { 'If-None-Match': lastEtag } : {};
-  let response;
   try {
-    response = await fetch(url, { headers, cache: 'no-store', signal });
-  } catch (error) {
-    markUnreachable();
-    throw error;
+    let response;
+    try {
+      response = await fetch(url, { headers, cache: 'no-store', signal });
+    } catch (error) {
+      markUnreachable();
+      throw error;
+    }
+    markReachable();
+    if (response.status === 304) {
+      return { unchanged: true, etag: lastEtag };
+    }
+    if (!response.ok) {
+      throw new Error(`${url} が ${response.status} を返しました`);
+    }
+    const etag = response.headers.get('ETag') || null;
+    const blob = await response.blob();
+    if (typeof createImageBitmap === 'function') {
+      const image = await createImageBitmap(blob);
+      return { unchanged: false, etag, image };
+    }
+    const objectUrl = URL.createObjectURL(blob);
+    const image = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl);
+        resolve(img);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error('地図画像のデコードに失敗しました'));
+      };
+      img.src = objectUrl;
+    });
+    return { unchanged: false, etag, image };
   } finally {
     cleanup?.();
   }
-  markReachable();
-  if (response.status === 304) {
-    return { unchanged: true, etag: lastEtag };
-  }
-  if (!response.ok) {
-    throw new Error(`${url} が ${response.status} を返しました`);
-  }
-  const etag = response.headers.get('ETag') || null;
-  const blob = await response.blob();
-  if (typeof createImageBitmap === 'function') {
-    const image = await createImageBitmap(blob);
-    return { unchanged: false, etag, image };
-  }
-  const objectUrl = URL.createObjectURL(blob);
-  const image = await new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(objectUrl);
-      resolve(img);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      reject(new Error('地図画像のデコードに失敗しました'));
-    };
-    img.src = objectUrl;
-  });
-  return { unchanged: false, etag, image };
 }

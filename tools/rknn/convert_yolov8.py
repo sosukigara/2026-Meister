@@ -15,6 +15,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import os
 import tempfile
 from pathlib import Path
 
@@ -78,7 +79,9 @@ def main() -> int:
     from rknn.api import RKNN
 
     do_quant = args.quant in ("i8", "hybrid")
-    out_path = Path(args.out)
+    onnx_path = Path(args.onnx).resolve()
+    dataset_path = Path(args.dataset).resolve() if args.dataset else None
+    out_path = Path(args.out).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     rknn = RKNN(verbose=False)
@@ -98,50 +101,64 @@ def main() -> int:
             raise RuntimeError("rknn.config failed")
 
         if rknn.load_onnx(
-            model=args.onnx,
+            model=str(onnx_path),
             input_size_list=[[1, 3, args.resolved_height, args.resolved_width]],
         ) != 0:
-            raise RuntimeError(f"rknn.load_onnx failed for {args.onnx}")
+            raise RuntimeError(f"rknn.load_onnx failed for {onnx_path}")
 
         if args.quant == "hybrid":
-            stem = Path(args.onnx).stem
-            cfg_file = Path(f"{stem}.quantization.cfg")
-            model_file = Path(f"{stem}.model")
-            data_file = Path(f"{stem}.data")
-            try:
-                if rknn.hybrid_quantization_step1(
-                    dataset=args.dataset,
-                    proposal=False,
-                    rknn_batch_size=1,
-                ) != 0:
-                    raise RuntimeError("rknn.hybrid_quantization_step1 failed")
-                patched = _patch_hybrid_cfg_for_yolo_heads(cfg_file)
-                print(f"hybrid quantization: promoted {patched} head layers to float16")
-                # rknn-toolkit2 requires a fresh RKNN instance (no load_onnx) before step2.
-                rknn.release()
-                rknn = RKNN(verbose=False)
-                if rknn.config(**config_kwargs) != 0:
-                    raise RuntimeError("rknn.config failed before hybrid_quantization_step2")
-                if rknn.hybrid_quantization_step2(
-                    model_input=str(model_file),
-                    data_input=str(data_file),
-                    model_quantization_cfg=str(cfg_file),
-                ) != 0:
-                    raise RuntimeError("rknn.hybrid_quantization_step2 failed")
-            finally:
-                for p in (cfg_file, model_file, data_file):
-                    if p.exists():
-                        p.unlink()
+            with tempfile.TemporaryDirectory(prefix="rknn_hybrid_") as tmp_dir:
+                tmp_path = Path(tmp_dir)
+                stem = onnx_path.stem
+                cfg_file = tmp_path / f"{stem}.quantization.cfg"
+                model_file = tmp_path / f"{stem}.model"
+                data_file = tmp_path / f"{stem}.data"
+                prev_cwd = os.getcwd()
+                os.chdir(tmp_dir)
+                try:
+                    if rknn.hybrid_quantization_step1(
+                        dataset=str(dataset_path),
+                        proposal=False,
+                        rknn_batch_size=1,
+                    ) != 0:
+                        raise RuntimeError("rknn.hybrid_quantization_step1 failed")
+                    if not cfg_file.exists():
+                        candidates = sorted(tmp_path.glob("*.quantization.cfg"))
+                        if not candidates:
+                            raise RuntimeError("hybrid_quantization_step1 output not found")
+                        cfg_file = candidates[0]
+                        stem = cfg_file.name[:-len(".quantization.cfg")]
+                        model_file = tmp_path / f"{stem}.model"
+                        data_file = tmp_path / f"{stem}.data"
+                    if not (cfg_file.exists() and model_file.exists() and data_file.exists()):
+                        raise RuntimeError("hybrid_quantization_step1 outputs are incomplete")
+                    patched = _patch_hybrid_cfg_for_yolo_heads(cfg_file)
+                    print(f"hybrid quantization: promoted {patched} head layers to float16")
+                    # rknn-toolkit2 requires a fresh RKNN instance (no load_onnx) before step2.
+                    rknn.release()
+                    rknn = None
+                    rknn = RKNN(verbose=False)
+                    if rknn.config(**config_kwargs) != 0:
+                        raise RuntimeError("rknn.config failed before hybrid_quantization_step2")
+                    if rknn.hybrid_quantization_step2(
+                        model_input=str(model_file),
+                        data_input=str(data_file),
+                        model_quantization_cfg=str(cfg_file),
+                    ) != 0:
+                        raise RuntimeError("rknn.hybrid_quantization_step2 failed")
+                finally:
+                    os.chdir(prev_cwd)
         else:
             if rknn.build(
                 do_quantization=do_quant,
-                dataset=args.dataset if do_quant else None,
+                dataset=str(dataset_path) if do_quant else None,
             ) != 0:
                 raise RuntimeError("rknn.build failed")
         if rknn.export_rknn(str(out_path)) != 0:
             raise RuntimeError(f"rknn.export_rknn failed for {out_path}")
     finally:
-        rknn.release()
+        if rknn is not None:
+            rknn.release()
     print(f"saved {out_path} ({args.platform}, {args.quant}, {args.resolved_width}x{args.resolved_height})")
     return 0
 

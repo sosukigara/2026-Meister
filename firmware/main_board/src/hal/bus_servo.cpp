@@ -57,6 +57,7 @@ bool StsBus::writeTorqueEnable(uint8_t id, bool enable) {
     recordFailure();
     return false;
   }
+  recordSuccess();
   return true;
 }
 
@@ -76,6 +77,7 @@ bool StsBus::writeMotionProfile(uint8_t id, uint16_t speedStepsPerSec, uint8_t a
     recordFailure();
     return false;
   }
+  recordSuccess();
   return true;
 }
 
@@ -91,6 +93,7 @@ bool StsBus::writeGoalPos(uint8_t id, uint16_t steps) {
     recordFailure();
     return false;
   }
+  recordSuccess();
   return true;
 }
 
@@ -103,6 +106,7 @@ bool StsBus::syncWriteGoalPos(const uint8_t* ids, const uint16_t* steps,
     recordFailure();
     return false;
   }
+  recordSuccess();
   return true;
 }
 
@@ -175,8 +179,8 @@ bool StsBus::ping(uint8_t id, uint32_t timeoutUs) {
   }
   uint8_t pkt[16];
   const size_t n = bus::BuildPing(pkt, sizeof(pkt), id);
-  if (!sendPacket(pkt, n)) {
-    ++consecutiveFailures_;
+  if (n == 0 || !sendPacket(pkt, n)) {
+    recordFailure();
     return false;
   }
   uint8_t echoBuf[16];
@@ -272,8 +276,14 @@ bool BusServoChannel::begin() {
   }
   lastReadTenths_ = feetech::CenteredStepsToTenths(presentSteps, rangeMinTenths_,
                                                    rangeMaxTenths_, direction_, offsetSteps_);
-  bus_.writeGoalPos(id_, presentSteps);
-  bus_.writeTorqueEnable(id_, true);
+  if (!bus_.writeGoalPos(id_, presentSteps)) {
+    ready_ = false;
+    return false;
+  }
+  if (!bus_.writeTorqueEnable(id_, true)) {
+    ready_ = false;
+    return false;
+  }
   return true;
 }
 

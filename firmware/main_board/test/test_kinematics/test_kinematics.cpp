@@ -424,6 +424,36 @@ void test_huge_finite_geometry_does_not_overflow_to_ub() {
   }
 }
 
+void test_clamp_command_clamps_rocker_along_with_everything_else() {
+  meister::RobotCommand c;
+  c.base.vx = meister::TwistCommand::kMaxValue + 100;
+  c.wheels[0].velocity = 5000;
+  c.wheels[0].steering = -5000;
+  c.wheels[0].steerable = false;
+  c.rocker.angle[0] = 5000;
+  c.rocker.angle[1] = -5000;
+  c.arm.yaw = 9999;
+  c.arm.shoulder_pitch = -10;
+  c.arm.elbow = 5000;
+  c.arm.wrist = -1;
+  c.arm.gripper = 5000;
+  c.arm.valid = true;
+
+  const meister::RobotCommand out = meister::ClampCommand(c);
+  TEST_ASSERT_EQUAL_INT16(meister::TwistCommand::kMaxValue, out.base.vx);
+  TEST_ASSERT_EQUAL_INT16(meister::config::kMaxVelocity, out.wheels[0].velocity);
+  TEST_ASSERT_EQUAL_INT16(meister::config::kMinSteering, out.wheels[0].steering);
+  TEST_ASSERT_FALSE(out.wheels[0].steerable);
+  TEST_ASSERT_EQUAL_INT16(meister::config::kMaxRocker, out.rocker.angle[0]);
+  TEST_ASSERT_EQUAL_INT16(meister::config::kMinRocker, out.rocker.angle[1]);
+  TEST_ASSERT_EQUAL_INT16(meister::config::kMaxJoint, out.arm.yaw);
+  TEST_ASSERT_EQUAL_INT16(meister::config::kMinShoulder, out.arm.shoulder_pitch);
+  TEST_ASSERT_EQUAL_INT16(meister::config::kMaxJoint, out.arm.elbow);
+  TEST_ASSERT_EQUAL_INT16(meister::config::kMinJoint, out.arm.wrist);
+  TEST_ASSERT_EQUAL_INT16(meister::config::kMaxGripper, out.arm.gripper);
+  TEST_ASSERT_TRUE(out.arm.valid);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_straight_gives_equal_speeds_and_zero_steer);
@@ -446,5 +476,6 @@ int main() {
   RUN_TEST(test_empty_table_returns_no_solution);
   RUN_TEST(test_inverse_degenerate_when_all_wheels_collinear_at_origin);
   RUN_TEST(test_huge_finite_geometry_does_not_overflow_to_ub);
+  RUN_TEST(test_clamp_command_clamps_rocker_along_with_everything_else);
   return UNITY_END();
 }

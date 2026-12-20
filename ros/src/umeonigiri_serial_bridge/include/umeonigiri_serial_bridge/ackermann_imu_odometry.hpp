@@ -235,7 +235,7 @@ class AckermannImuOdometry {
     } else if (dt > 1e-3 && dt < 0.5) {
       const double dyaw = WrapAngle(raw_yaw - last_raw_yaw_);
       const double raw_wz = dyaw / dt;
-      if (cfg_.imu_use_differential_yaw && std::fabs(raw_wz) > cfg_.imu_max_jump_rad_per_s) {
+      if (std::fabs(raw_wz) > cfg_.imu_max_jump_rad_per_s) {
         ++state_.imu_rejected_jumps;
         imu_yaw_offset_ = WrapAngle(raw_yaw - state_.yaw);
         last_raw_yaw_ = raw_yaw;

@@ -456,6 +456,29 @@ void test_tenths_to_centered_steps(void) {
   TEST_ASSERT_INT16_WITHIN(2, 619,
       feetech::CenteredStepsToTenths(feetech::TenthsToCenteredSteps(619, 0, 3600), 0, 3600));
   TEST_ASSERT_TRUE(feetech::reg::kRegisterMapVerified);
+
+  // Register table must match the STS primary memory map (not older SC/XL tables).
+  TEST_ASSERT_EQUAL_UINT8(6, feetech::reg::eprom::kBaud);
+  TEST_ASSERT_EQUAL_UINT8(14, feetech::reg::eprom::kMaxVoltLimit);
+  TEST_ASSERT_EQUAL_UINT8(15, feetech::reg::eprom::kMinVoltLimit);
+  TEST_ASSERT_EQUAL_UINT8(46, feetech::reg::eprom::kGoalSpeed);
+  TEST_ASSERT_EQUAL_UINT8(56, feetech::reg::sram::kPresentPosL);
+  TEST_ASSERT_EQUAL_UINT8(62, feetech::reg::sram::kPresentVolt);
+  TEST_ASSERT_EQUAL_UINT8(63, feetech::reg::sram::kRealTemp);
+}
+
+void test_unwrapped_boundary_wrap_and_no_stick(void) {
+  // Mid-range large jumps must not snap to a range boundary.
+  const uint16_t midPos = feetech::TenthsToCenteredSteps(2500, 0, 3600);
+  TEST_ASSERT_EQUAL_INT16(2500, feetech::CenteredStepsToTenthsUnwrapped(midPos, 100, 0, 3600));
+  const uint16_t midNeg = feetech::TenthsToCenteredSteps(1000, 0, 3600);
+  TEST_ASSERT_EQUAL_INT16(1000, feetech::CenteredStepsToTenthsUnwrapped(midNeg, 3500, 0, 3600));
+
+  // Genuine wraps snap to the boundary once, then advance from it rather than sticking.
+  TEST_ASSERT_EQUAL_INT16(3600, feetech::CenteredStepsToTenthsUnwrapped(0, 3599, 0, 3600));
+  TEST_ASSERT_EQUAL_INT16(1, feetech::CenteredStepsToTenthsUnwrapped(1, 3600, 0, 3600));
+  TEST_ASSERT_EQUAL_INT16(0, feetech::CenteredStepsToTenthsUnwrapped(4095, 10, 0, 3600));
+  TEST_ASSERT_EQUAL_INT16(3598, feetech::CenteredStepsToTenthsUnwrapped(4094, 0, 0, 3600));
 }
 
 int main(void) {
@@ -492,6 +515,7 @@ int main(void) {
   RUN_TEST(test_status_parser_checksum_0xff_not_reinterpreted_as_header);
   RUN_TEST(test_status_parser_zero_max_items_preserves_data);
   RUN_TEST(test_tenths_to_centered_steps);
+  RUN_TEST(test_unwrapped_boundary_wrap_and_no_stick);
 
   return UNITY_END();
 }

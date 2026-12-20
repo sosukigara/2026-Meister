@@ -77,6 +77,8 @@ inline RobotCommand ClampCommand(const RobotCommand& c) {
     out.wheels[i].velocity = Clamp(c.wheels[i].velocity, config::kMinVelocity, config::kMaxVelocity);
     out.wheels[i].steering = Clamp(c.wheels[i].steering, config::kMinSteering, config::kMaxSteering);
   }
+  out.rocker.angle[0] = Clamp(c.rocker.angle[0], config::kMinRocker, config::kMaxRocker);
+  out.rocker.angle[1] = Clamp(c.rocker.angle[1], config::kMinRocker, config::kMaxRocker);
   out.arm = ClampArm(c.arm);
   return out;
 }
