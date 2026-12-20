@@ -38,6 +38,7 @@ class StsBus {
       ++consecutiveFailures_;
     }
   }
+  void recordSuccess() { consecutiveFailures_ = 0; }
 
   bool ready_ = false;
   int8_t dirPin_ = -1;

@@ -26,8 +26,9 @@ rviz2 -d tools/grasp/grasp_view.rviz   # /grasp_image を見る場合
   `./detection_image`、`./target`。加えて `./grasp_image`（把持候補の描画）。
   **Web UI とアーム制御は ONNX 版と共通のまま**で、backend を切り替えられる。
 
-- 一番大きい枠（＝手前にあるとみなす）を **把持ターゲット**として緑枠で強調し、
-  画面下に `TARGET <名前> (x,y) angle <度> width <px>` を出す。
+- 把持ターゲット（緑枠）は C++ 版（既定）では最高スコアの検出、Python 予備版では
+  最大面積の枠（＝手前にあるとみなす）を選ぶ。画面下に
+  `TARGET <名前> (x,y) angle <度>` を出す。
 - 他の検出は灰枠。マスクは出さない（セグメンテーションはしない）。
 - 角度は `cv2.minAreaRect` の長辺方向。`width` は長辺の画素長で、
   指の開き幅の目安。**実寸への換算は未実装**（カメラ距離が必要）。
@@ -74,8 +75,9 @@ rviz2 -d tools/grasp/grasp_view.rviz   # /grasp_image を見る場合
 が **9 本の出力（合計 54 万要素）を毎回 float へ展開する処理**と、Python 側の
 GIL 競合（配信スレッドが 921 KB のコピーを回す間、推論スレッドが止まる）。
 
-→ **40% を狙うなら C++ へ移すのが本筋**（`tools/fastsam/fastsam_stream.cc` と同じ構成で、
-出力を int8 のまま受け取りデコードする）。未着手。
+→ 40% を狙う C++ 実装（`ros/src/umeonigiri_vision/src/yolo_grasp_node.cpp`）へ移行済み。
+`tools/fastsam/fastsam_stream.cc` と同じく NPU の出力を int8 のまま受け取りデコードする。
+上の「C++ 移植後の実測」を参照。Python 実装は予備として残している。
 
 ### 目標に対する現状
 

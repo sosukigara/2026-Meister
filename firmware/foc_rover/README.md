@@ -16,7 +16,7 @@ On **2026-12-02**, the former bench-only `firmware/foc_test/` project was unifie
 | Motor ratings | 22 A continuous, 900 W, 6S–12S, 0.186 Ω line-to-line, 24 V idle 0.6 A | 販売店スペック [Robu.in](https://robu.in/product/eaglepower-la-8308-kv90-motor/) |
 | Measured phase path | **~0.14 Ω** (0.30 V drew 2.13 A on 2026-11-09); **~830 rpm (~13.8 rps) no-load plateau at 12 V** | 実測 (2026-11-09) |
 | Board current | 12 A total peak, ~6 A/ch with cooling | 販売店記載。連続 6 A×2 は **✗ 未検証** |
-| Firmware current cap | `L` 0.1–**4.0 A** (default **1.0 A**), closed-loop OC **5.0 A / 50 ms**, hard trip **5.6 A / 5 ms**, board total **8.0 A / 100 ms** | Strict sub-6 A multi-layer protection below 6 A/ch burnout |
+| Firmware current cap | `L` 0.1–**2.5 A** (default **1.0 A**), open/closed-loop OC **2.95 A**, hard trip **3.15 A / 5 ms**, board total **5.8 A / 100 ms** | Strict sub-6 A / below ±3.30 A INA240A2 clip protection |
 | Current sense | INA240A2, 10 mΩ, gain 50 (`M0`: GPIO39/36, `M1`: GPIO35/34), centered PWM (`modulation_centered = 1`) | 一次情報: official V2.0 example / schematic |
 | Shunt marking | `R010` (10 mΩ) expected | **★要確認★** 実機の刻印。`R001` なら全読みが 10 倍ずれる |
 | PWM / ENABLE pins | `M0`: 32/33/25, `M1`: 26/27/14, shared `ENABLE`: **GPIO12** | 一次情報: official V2.0 example。片 ch だけ HW disable 不可 |
@@ -27,11 +27,11 @@ On **2026-12-02**, the former bench-only `firmware/foc_test/` project was unifie
 
 ## Firmware Safety Envelope (v0.4.0 — Sub-6 A & Anti-Desync)
 
-- `L <amps>`: 0.1–**4.0 A**, default **1.0 A** (can be set before or after `C`; 33% margin below 6 A burnout).
-- `Z <volts>` / `V <volts>`: 0.10–**0.50 V**, default 0.30 V (~2.13 A measured at 0.30 V; 0.50 V ≈ 3.57 A max).
+- `L <amps>`: 0.1–**2.5 A**, default **1.0 A** (can be set before or after `C`; below the ±3.30 A INA240A2 ADC clip).
+- `Z <volts>` / `V <volts>`: 0.10–**0.40 V**, default 0.30 V (~2.13 A measured at 0.30 V; 0.40 V ≈ 2.86 A max).
 - `O`: |rev/s| ≤ 5 (sensorless bench cap, 10 s run / 10 s cooldown). `W`: |rev/s| ≤ **12** (headroom below ~13.8 rps 12 V plateau; **25 rad/s²** accel ramp).
 - **Dynamic speed-aware Vq ceiling**: `min(10.5 V, |vel_rps| × 0.75 + 2.2 V)` with `PID_current_d.limit = 2.0 V`, `PID_current_{q,d}.output_ramp = 500 V/s`, and `driver.voltage_limit = 11.0 V` (keeps EG2133 high-side bootstrap caps charged and prevents 12 V standstill spikes).
-- **Strict sub-6 A overcurrent guards**: open loop **3.5 A / 100 ms**; closed loop **5.0 A / 50 ms**; hard fast backstop **5.6 A / 5 ms**; combined M0 + M1 board total **8.0 A / 100 ms**.
+- **Strict overcurrent guards**: open loop **2.95 A / 100 ms**; closed loop **2.95 A / 50 ms**; hard fast backstop **3.15 A / 5 ms**; combined M0 + M1 board total **5.8 A / 100 ms**.
 - **Anti-desync protections**: SpaceVectorPWM (+15.5% voltage headroom), `motion_downsample = 4`, `LPF_velocity.Tf = 10 ms`, **100% non-blocking UART RX/TX** (interleaved 10 ms slots, `availableForWrite()` check so `loopFOC()` never stalls), AS5600 `STATUS` (`0x0B`) magnet check (`MD=1` required before `C`), and real-time `|Id| > 2.5 A / 150 ms` `DESYNC` fault latch.
 - Closed loop: `W`/`T`/`A` are deadman commands (500 ms). Start gate requires **VIN ≥ 10 V**; runtime sag < 9 V / 500 ms, AS5600 NACK ×3, or current-sense loss latches `#FAULT`.
 - Heartbeat guard: if the main loop stops feeding for 500 ms, a timer ISR drops the shared GPIO12 ENABLE pin directly.
@@ -77,13 +77,13 @@ Never flash all three with one `pio run -t upload` while they are plugged in tog
 |---|---|
 | `M 0` / `M 1` | Select M0 (left) / M1 (right) for the following commands |
 | `O <rev/s>` | Sensorless open-loop velocity, \|rev/s\| ≤ 5 (10 s run / 10 s cooldown) |
-| `V <volts>` | Open-loop voltage, 0.10–0.60 V (default 0.30 V) |
+| `V <volts>` | Open-loop voltage, 0.10–0.40 V (default 0.30 V) |
 | `P <pairs>` | Set pole pairs 1–50 for the selected channel; pre-set to 20 (40 magnets) |
 | `C` | Recalibrate the selected channel (needs AS5600; stops both channels first) |
-| `L <amps>` | Closed-loop current limit, 0.1–4.0 A (default 1.0 A; works before or after `C`) |
+| `L <amps>` | Closed-loop current limit, 0.1–2.5 A (default 1.0 A; works before or after `C`) |
 | `W <rev/s>` | Closed-loop velocity, \|rev/s\| ≤ 12 (`W 0` is active braking, not stop) |
 | `T <torque>` / `A <rad>` | Closed-loop torque / angle (\|rad\| ≤ 100) |
-| `Z <volts>` | Alignment voltage, 0.10–0.60 V; re-runs alignment |
+| `Z <volts>` | Alignment voltage, 0.10–0.40 V; re-runs alignment |
 | `D` | Current-sense / winding plausibility diagnosis at open-loop voltage (2 s cooldown) |
 | `I` | 3-phase individual current probe A/B/C (~2:1 split check for wiring/shunt, 2 s cooldown) |
 | `S` | **STOP both channels + clear a latched fault** |

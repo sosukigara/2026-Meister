@@ -1007,6 +1007,32 @@ bool test_safety_and_nonfinite_guards()
     if (!sh.clamped || sh.value != 0.0) {return fail(__LINE__);}
     if (is_live_motion_safe(grid, zero_pose, kNaN, 0.0, mcfg)) {return fail(__LINE__);}
     if (is_live_motion_safe(grid, nan_pose, 0.1, 0.0, mcfg)) {return fail(__LINE__);}
+
+    // Invalid map must fail closed, not behave as obstacle-free.
+    if (std::isfinite(footprint_wall_clearance_m(bad_grid, zero_pose, mcfg))) {
+      return fail(__LINE__);
+    }
+    const auto bad_rot = compute_safe_rotation(bad_grid, zero_pose, 0.25, mcfg);
+    if (!bad_rot.clamped || bad_rot.value != 0.0) {return fail(__LINE__);}
+    const auto bad_shift = compute_safe_shift(bad_grid, zero_pose, 0.12, mcfg);
+    if (!bad_shift.clamped || bad_shift.value != 0.0) {return fail(__LINE__);}
+    if (is_live_motion_safe(bad_grid, zero_pose, 0.10, 0.0, mcfg)) {return fail(__LINE__);}
+    if (is_live_motion_safe(bad_grid, zero_pose, 0.0, 0.20, mcfg)) {return fail(__LINE__);}
+
+    // Joint limits clamp and landmark tracker-key normalization.
+    const Joint4 wild{9.0, -9.0, 9.0, -9.0};
+    const Joint4 clamped = clamp_joint_limits(wild, geom);
+    if (clamped[0] != 2.5 || clamped[1] != -1.57 || clamped[2] != 2.6 ||
+      clamped[3] != -2.6)
+    {
+      return fail(__LINE__);
+    }
+    const std::vector<std::string> known{"grasp_green_bottle"};
+    const auto mapped = map_label_to_model("grasp_green_bottle#12", known);
+    if (!mapped.has_value() || *mapped != "grasp_green_bottle") {return fail(__LINE__);}
+    if (std::abs(resolve_target_grasp_z("bottle#3", -0.206) - (-0.200)) > 1e-9) {
+      return fail(__LINE__);
+    }
   }
 
   return true;

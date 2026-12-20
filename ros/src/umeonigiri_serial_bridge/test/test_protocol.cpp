@@ -167,6 +167,23 @@ TEST(StreamParser, BoundsBufferOnLargeMalformedBurstAndRecovers) {
   EXPECT_EQ(ReadChannels(out[0], 6), (std::vector<int16_t>{11, 22, 33, 44, 55, 66}));
 }
 
+TEST(StreamParser, PreservesPendingPartialFrameAcrossLargeChunk) {
+  msb::StreamFrameParser parser;
+  const auto good = VelocityFrame({21, 22, 23, 24, 25, 26});
+
+  std::vector<proto::Frame> out;
+  parser.Feed(good.data(), 7, &out);
+  EXPECT_TRUE(out.empty());
+  EXPECT_EQ(parser.buffered(), 7u);
+
+  std::vector<uint8_t> tail(good.begin() + 7, good.end());
+  tail.insert(tail.end(), 5000, 0x55);
+  parser.Feed(tail.data(), tail.size(), &out);
+  EXPECT_EQ(parser.buffered(), 0u);
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(ReadChannels(out[0], 6), (std::vector<int16_t>{21, 22, 23, 24, 25, 26}));
+}
+
 TEST(Feedback, DecodesStateAndFlags) {
   uint8_t buf[proto::kMaxFrameSize];
   int16_t encoders[proto::kNumDriveMotors] = {1, 2, 3, 4, 5, 6};

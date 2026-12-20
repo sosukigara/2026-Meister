@@ -13,6 +13,7 @@
 #include "nav2_core/controller.hpp"
 #include "nav2_core/controller_exceptions.hpp"
 #include "nav2_core/global_planner.hpp"
+#include "nav2_core/goal_checker.hpp"
 #include "nav2_core/planner_exceptions.hpp"
 #include "nav2_costmap_2d/cost_values.hpp"
 #include "nav2_costmap_2d/costmap_2d_ros.hpp"
@@ -41,6 +42,21 @@ std::shared_ptr<nav2_costmap_2d::Costmap2DROS> MakeConfiguredCostmap(
   costmap_ros->configure();
   return costmap_ros;
 }
+
+class NeverGoalChecker final : public nav2_core::GoalChecker {
+ public:
+  void initialize(const rclcpp_lifecycle::LifecycleNode::WeakPtr&,
+                  const std::string&,
+                  const std::shared_ptr<nav2_costmap_2d::Costmap2DROS>) override {}
+  void reset() override {}
+  bool isGoalReached(const geometry_msgs::msg::Pose&, const geometry_msgs::msg::Pose&,
+                     const geometry_msgs::msg::Twist&) override {
+    return false;
+  }
+  bool getTolerances(geometry_msgs::msg::Pose&, geometry_msgs::msg::Twist&) override {
+    return false;
+  }
+};
 
 class NavPluginsFixture : public ::testing::Test {
  protected:
@@ -332,6 +348,64 @@ TEST_F(NavPluginsFixture, ExactPathTrackerIgnoresNonFiniteSpeedLimit) {
     const auto cmd = controller->computeVelocityCommands(pose, vel, nullptr);
     EXPECT_TRUE(std::isfinite(cmd.twist.linear.x));
     EXPECT_TRUE(std::isfinite(cmd.twist.angular.z));
+
+    controller->deactivate();
+    controller->cleanup();
+    controller.reset();
+  }
+}
+
+TEST_F(NavPluginsFixture, ExactPathTrackerNudgeSanitizesZeroStartRotateVel) {
+  pluginlib::ClassLoader<nav2_core::Controller> loader("nav2_core", "nav2_core::Controller");
+  {
+    auto node = std::make_shared<rclcpp_lifecycle::LifecycleNode>("test_controller_nudge_speed");
+    auto tf_buf = std::make_shared<tf2_ros::Buffer>(node->get_clock());
+    auto controller = loader.createSharedInstance("umeonigiri_autonomy::ExactPathTracker");
+
+    controller->configure(node, "FollowPath", tf_buf, *local_costmap_);
+    controller->activate();
+
+    auto* cm = (*local_costmap_)->getCostmap();
+    ASSERT_NE(cm, nullptr);
+    cm->resetMap(0, 0, cm->getSizeInCellsX(), cm->getSizeInCellsY());
+
+    const auto res = node->set_parameters({
+        rclcpp::Parameter("FollowPath.start_rotate_vel", 0.0),
+        rclcpp::Parameter("FollowPath.min_turning_radius_m", 0.70),
+        rclcpp::Parameter("FollowPath.allow_in_place_rotation_with_min_radius", true),
+        rclcpp::Parameter("FollowPath.goal_xy_tolerance", 0.12),
+        rclcpp::Parameter("FollowPath.goal_yaw_tolerance", 0.12),
+    });
+    ASSERT_EQ(res.size(), 5u);
+    for (const auto& r : res) {
+      EXPECT_TRUE(r.successful);
+    }
+
+    nav_msgs::msg::Path path;
+    path.header.frame_id = "odom";
+    for (int i = 0; i <= 40; ++i) {
+      geometry_msgs::msg::PoseStamped ps;
+      ps.header.frame_id = "odom";
+      ps.pose.position.x = 0.05 * i;
+      ps.pose.position.y = 0.5;
+      ps.pose.orientation.w = 1.0;
+      path.poses.push_back(ps);
+    }
+    controller->setPlan(path);
+
+    geometry_msgs::msg::PoseStamped pose;
+    pose.header.frame_id = "odom";
+    pose.pose.position.x = 2.0;
+    pose.pose.position.y = 0.5;
+    constexpr double kYaw = 0.1;  // Within goal_yaw_tolerance, so core declares goal_reached.
+    pose.pose.orientation.z = std::sin(0.5 * kYaw);
+    pose.pose.orientation.w = std::cos(0.5 * kYaw);
+    geometry_msgs::msg::Twist vel;
+    NeverGoalChecker goal_checker;
+
+    // External goal checker disagrees, so the nudge path must still rotate with a valid cap.
+    const auto cmd = controller->computeVelocityCommands(pose, vel, &goal_checker);
+    EXPECT_NEAR(cmd.twist.angular.z, -0.05, 1e-6);
 
     controller->deactivate();
     controller->cleanup();

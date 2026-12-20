@@ -20,7 +20,7 @@ PC の Web ブラウザ（Google Chrome 推奨）単体で、外部ネットワ�
 | `js/stt_engine.js` | Push-to-Talk 録音・発話中の定期部分推論・ボタン離し後の確定推論を制御 |
 | `js/nlu_dict.js` / `js/nlu.js` | 誤変換・漢数字・かな数字・口語・フィラーを吸収し、ROS REP-103 準拠の符号付き SI 単位 JSON を出力 |
 | `js/app.js` | UI 配線（Push-to-Talk / Space 長押し / モデル選択 / テキスト入力 / 履歴） |
-| `test/test_nlu.mjs` | Node.js 標準 `assert` のみで動く NLU 単体テスト |
+| `test/*.mjs` | Node.js 標準 `assert` / `node:test` で動く NLU・音声前処理・計測の単体テスト |
 
 ## セットアップ（初回のみオンライン）
 
@@ -29,6 +29,9 @@ PC の Web ブラウザ（Google Chrome 推奨）単体で、外部ネットワ�
 ./tools/voice_cmd_proto/fetch_assets.sh
 
 # より高速・軽量な whisper-tiny (約41MB) も試す場合
+./tools/voice_cmd_proto/fetch_assets.sh --tiny
+
+# 全モデル (base / small / kotoba / tiny / ruri) をまとめて取得する場合
 ./tools/voice_cmd_proto/fetch_assets.sh --all
 ```
 
@@ -63,4 +66,5 @@ PC の Web ブラウザ（Google Chrome 推奨）単体で、外部ネットワ�
 
 ```bash
 node tools/voice_cmd_proto/test/test_nlu.mjs
+node --test tools/voice_cmd_proto/test/test_*.mjs
 ```

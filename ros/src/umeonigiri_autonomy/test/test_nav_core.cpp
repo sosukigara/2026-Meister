@@ -489,6 +489,50 @@ TEST(ExactPathTrackerCore, EnforcesGoalYawBeforeReachingGoal) {
   EXPECT_LE(std::abs(yaw_err), cfg.goal_yaw_tolerance + 1e-6);
 }
 
+TEST(ExactPathTrackerCore, DoesNotDeclareGoalReachedOutsideXyToleranceWhileYawAligned) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 40; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  TrackerConfig cfg;
+  cfg.goal_xy_tolerance = 0.12;
+  cfg.goal_yaw_tolerance = 0.12;
+  cfg.min_turning_radius_m = 0.0;
+  cfg.actuator_lag_s = 0.0;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path, 0.0);
+
+  // Enter final yaw rotation inside the XY tolerance with misaligned yaw.
+  const auto align = tracker.ComputeVelocity({2.0, 0.0, 0.5}, 0.025, 0.0, 0.0);
+  ASSERT_TRUE(align.rotating_to_goal);
+
+  // Drift 16 cm off the goal (> 12 cm tolerance) but stay inside the 30 cm exit radius;
+  // now that yaw is aligned, tracking must resume instead of falsely reporting success.
+  const auto resume = tracker.ComputeVelocity({1.84, 0.0, 0.0}, 0.025, 0.0, 0.0);
+  EXPECT_FALSE(resume.goal_reached);
+  EXPECT_GT(resume.vx, 0.0);
+}
+
+TEST(ExactPathTrackerCore, SanitizesZeroStartRotateVelToKeepGoalYawRotationAlive) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 40; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  TrackerConfig cfg;
+  cfg.start_rotate_vel = 0.0;
+  cfg.goal_xy_tolerance = 0.12;
+  cfg.goal_yaw_tolerance = 0.12;
+  cfg.min_turning_radius_m = 0.0;
+  cfg.actuator_lag_s = 0.0;
+  ExactPathTrackerCore tracker(cfg);
+  EXPECT_GT(tracker.Config().start_rotate_vel, 0.0);
+  tracker.SetPath(path, 1.57079632679);
+
+  const auto cmd = tracker.ComputeVelocity({2.0, 0.0, 0.0}, 0.025, 0.0, 0.0);
+  EXPECT_TRUE(cmd.rotating_to_goal);
+  EXPECT_GT(std::abs(cmd.wz), 0.0);
+}
+
 TEST(ExactPathTrackerCore, IntegralTrimCancelsSteadyStateAngularDisturbanceBias) {
   std::vector<Point2D> path;
   for (int i = 0; i <= 240; ++i) {

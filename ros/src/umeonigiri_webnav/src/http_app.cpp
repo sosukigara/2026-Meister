@@ -121,19 +121,32 @@ void ConfigureServer(httplib::Server& server) {
       return httplib::Server::HandlerResponse::Unhandled;
     }
     if (req.has_header("Sec-Fetch-Site")) {
-      const std::string sfs = req.get_header_value("Sec-Fetch-Site");
+      std::string sfs = req.get_header_value("Sec-Fetch-Site");
+      std::transform(sfs.begin(), sfs.end(), sfs.begin(),
+                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
       if (sfs == "cross-site") {
         SendJson(res, json{{"error", "cross-site request blocked"}}, 403);
         return httplib::Server::HandlerResponse::Handled;
       }
     }
-    if (req.has_header("Origin") && req.has_header("Host")) {
+    if (req.has_header("Origin")) {
+      // An Origin without a Host cannot be proven same-origin (HTTP/1.0 style request or
+      // proxy stripping); fail closed rather than skipping the comparison.
+      if (!req.has_header("Host")) {
+        SendJson(res, json{{"error", "origin host missing"}}, 403);
+        return httplib::Server::HandlerResponse::Handled;
+      }
       const std::string origin = req.get_header_value("Origin");
       const std::string host = req.get_header_value("Host");
       const auto scheme_end = origin.find("://");
-      const std::string origin_host =
+      std::string origin_host =
           (scheme_end != std::string::npos) ? origin.substr(scheme_end + 3) : origin;
-      if (!origin_host.empty() && origin_host != host) {
+      std::string normalized_host = host;
+      std::transform(origin_host.begin(), origin_host.end(), origin_host.begin(),
+                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      std::transform(normalized_host.begin(), normalized_host.end(), normalized_host.begin(),
+                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      if (origin_host.empty() || origin_host != normalized_host) {
         SendJson(res, json{{"error", "origin mismatch"}}, 403);
         return httplib::Server::HandlerResponse::Handled;
       }

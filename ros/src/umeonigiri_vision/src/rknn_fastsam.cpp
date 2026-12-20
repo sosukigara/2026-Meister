@@ -117,12 +117,14 @@ bool RknnFastSam::QueryShapes()
     input_h = static_cast<int>(in_attr.dims[1]);
     input_w = static_cast<int>(in_attr.dims[2]);
   }
-  if (input_h <= 0 || input_w <= 0 || input_h != input_w) {
-    std::fprintf(stderr, "FastSAM RKNN 入力形状が正方形ではありません: %dx%d\n", input_w, input_h);
+  if (input_h <= 0 || input_w <= 0) {
+    std::fprintf(stderr, "FastSAM RKNN 入力形状が不正です: %dx%d\n", input_w, input_h);
     return false;
   }
-  input_size_ = input_h;
-  input_buffer_.resize(static_cast<size_t>(input_size_) * input_size_ * 3);
+  input_w_ = input_w;
+  input_h_ = input_h;
+  input_size_ = std::max(input_w_, input_h_);
+  input_buffer_.resize(static_cast<size_t>(input_w_) * static_cast<size_t>(input_h_) * 3U);
 
   // Locate prototype mask tensor [1, 32, H/4, W/4].
   for (int i = n_output_ - 1; i >= 0; --i) {
@@ -152,23 +154,23 @@ bool RknnFastSam::SegmentBestMask(
   const cv::Mat & image_bgr, const cv::Rect & roi, cv::Mat & mask_out, float conf_thres)
 {
   if (!ok_ || image_bgr.empty() || image_bgr.type() != CV_8UC3 ||
-      input_size_ <= 0 || proto_idx_ < 0 || proto_idx_ >= n_output_ ||
+      input_w_ <= 0 || input_h_ <= 0 || proto_idx_ < 0 || proto_idx_ >= n_output_ ||
       proto_c_ <= 0 || proto_h_ <= 0 || proto_w_ <= 0) {
     return false;
   }
 
   const double scale = std::min(
-    static_cast<double>(input_size_) / static_cast<double>(image_bgr.cols),
-    static_cast<double>(input_size_) / static_cast<double>(image_bgr.rows));
+    static_cast<double>(input_w_) / static_cast<double>(image_bgr.cols),
+    static_cast<double>(input_h_) / static_cast<double>(image_bgr.rows));
   const int new_w = std::clamp(
-    static_cast<int>(std::nearbyint(image_bgr.cols * scale)), 1, input_size_);
+    static_cast<int>(std::nearbyint(image_bgr.cols * scale)), 1, input_w_);
   const int new_h = std::clamp(
-    static_cast<int>(std::nearbyint(image_bgr.rows * scale)), 1, input_size_);
-  const int pad_x = (input_size_ - new_w) / 2;
-  const int pad_y = (input_size_ - new_h) / 2;
+    static_cast<int>(std::nearbyint(image_bgr.rows * scale)), 1, input_h_);
+  const int pad_x = (input_w_ - new_w) / 2;
+  const int pad_y = (input_h_ - new_h) / 2;
 
   cv::Mat rgb_canvas(
-    input_size_, input_size_, CV_8UC3, reinterpret_cast<uint8_t *>(input_buffer_.data()));
+    input_h_, input_w_, CV_8UC3, reinterpret_cast<uint8_t *>(input_buffer_.data()));
   rgb_canvas.setTo(cv::Scalar::all(kPadValue));
   cv::resize(image_bgr, resized_buf_, cv::Size(new_w, new_h), 0, 0, cv::INTER_LINEAR);
   cv::cvtColor(resized_buf_, rgb_canvas(cv::Rect(pad_x, pad_y, new_w, new_h)), cv::COLOR_BGR2RGB);
@@ -214,8 +216,8 @@ bool RknnFastSam::SegmentBestMask(
   }
   // Average prototypes across an inner ROI core and subtract border background prototypes
   // to avoid single-pixel failure on specular highlights, shadows, or labels.
-  const float to_proto_x = static_cast<float>(proto_w_) / static_cast<float>(input_size_);
-  const float to_proto_y = static_cast<float>(proto_h_) / static_cast<float>(input_size_);
+  const float to_proto_x = static_cast<float>(proto_w_) / static_cast<float>(input_w_);
+  const float to_proto_y = static_cast<float>(proto_h_) / static_cast<float>(input_h_);
   const int rx0 = std::clamp(
     static_cast<int>((target.x * static_cast<float>(scale) + pad_x) * to_proto_x), 0, proto_w_ - 1);
   const int ry0 = std::clamp(
@@ -307,8 +309,8 @@ bool RknnFastSam::SegmentBestMask(
 
   // Map cropped prototype rect back to unclamped source image coordinates first so letterbox
   // padding outside [0, cols)x[0, rows) is cropped after upsampling instead of shifting border masks.
-  const double inv_to_proto_x = static_cast<double>(input_size_) / static_cast<double>(proto_w_);
-  const double inv_to_proto_y = static_cast<double>(input_size_) / static_cast<double>(proto_h_);
+  const double inv_to_proto_x = static_cast<double>(input_w_) / static_cast<double>(proto_w_);
+  const double inv_to_proto_y = static_cast<double>(input_h_) / static_cast<double>(proto_h_);
   const int raw_sx0 = static_cast<int>(std::floor((roi_px0 * inv_to_proto_x - pad_x) / scale));
   const int raw_sy0 = static_cast<int>(std::floor((roi_py0 * inv_to_proto_y - pad_y) / scale));
   const int raw_sx1 = std::max(

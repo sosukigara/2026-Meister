@@ -62,7 +62,12 @@ def drain(ser: SerialPortLike, duration_s: float) -> list[str]:
     return lines
 
 
-def expect(ser: SerialPortLike, token: str, timeout_s: float) -> bool:
+def expect(
+    ser: SerialPortLike,
+    token: str,
+    timeout_s: float,
+    observed: list[str] | None = None,
+) -> bool:
     end = time.monotonic() + timeout_s
     while time.monotonic() < end:
         raw = ser.readline()
@@ -71,6 +76,8 @@ def expect(ser: SerialPortLike, token: str, timeout_s: float) -> bool:
         line = raw.decode("ascii", "replace").strip()
         if line:
             print(f"< {line}", flush=True)
+            if observed is not None:
+                observed.append(line)
             if token in line:
                 return True
     return False
@@ -107,7 +114,7 @@ def run(
     send(ser, "O 1")
     open_loop_lines = drain(ser, hold_s)
     send(ser, "S")
-    if not expect(ser, "#STOP", 2.0):
+    if not expect(ser, "#STOP", 2.0, observed=open_loop_lines):
         print("ERR: board did not acknowledge #STOP after open-loop spin", file=sys.stderr)
         return 1
     if any(_has_fault(line) for line in open_loop_lines):

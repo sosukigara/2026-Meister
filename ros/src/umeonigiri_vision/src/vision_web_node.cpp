@@ -44,7 +44,7 @@ std::vector<std::string> LoadLabels(const std::string& path) {
   if (file == nullptr) {
     return labels;
   }
-  char line[128];
+  char line[512];
   while (std::fgets(line, sizeof(line), file) != nullptr) {
     std::string label(line);
     while (!label.empty() &&
@@ -63,8 +63,13 @@ class VisionWebNode final : public rclcpp::Node {
  public:
   VisionWebNode() : rclcpp::Node("vision_web") {
     host_ = declare_parameter<std::string>("host", "0.0.0.0");
-    port_ = static_cast<int>(declare_parameter<int>("port", 8099));
-    jpeg_quality_ = static_cast<int>(declare_parameter<int>("jpeg_quality", 80));
+    const int raw_port = static_cast<int>(declare_parameter<int>("port", 8099));
+    port_ = (raw_port > 0 && raw_port <= 65535) ? raw_port : 8099;
+    if (port_ != raw_port) {
+      RCLCPP_WARN(get_logger(), "port=%d は範囲外のため 8099 を使用します", raw_port);
+    }
+    const int raw_quality = static_cast<int>(declare_parameter<int>("jpeg_quality", 80));
+    jpeg_quality_ = std::clamp(raw_quality, 1, 100);
     const std::string image_topic =
         declare_parameter<std::string>("image_topic", "/detection_image");
     const std::string detections_topic =
@@ -249,15 +254,27 @@ class VisionWebNode final : public rclcpp::Node {
     server_.Get("/stats",
                 [this](const httplib::Request&, httplib::Response& res) {
                   res.set_header("Cache-Control", "no-store");
-                  res.set_content(Snapshot().dump(), "application/json");
+                  res.set_content(Snapshot().dump(-1, ' ', false,
+                                                  json::error_handler_t::replace),
+                                  "application/json");
                 });
-    server_.Get("/mjpeg", [this](const httplib::Request&,
-                                 httplib::Response& res) {
+    server_.Get("/mjpeg", [this, clients = mjpeg_clients_](
+                              const httplib::Request&, httplib::Response& res) {
       res.set_header("Cache-Control", "no-store");
+      constexpr int kMaxMjpegClients = 4;
+      if (clients->fetch_add(1) >= kMaxMjpegClients) {
+        clients->fetch_sub(1);
+        res.status = 503;
+        res.set_header("Retry-After", "1");
+        return;
+      }
+      auto client_guard = std::shared_ptr<void>(
+          nullptr, [clients](void*) { clients->fetch_sub(1); });
       auto last_seq = std::make_shared<int64_t>(0);
       res.set_chunked_content_provider(
           "multipart/x-mixed-replace; boundary=frame",
-          [this, last_seq](std::size_t, httplib::DataSink& sink) {
+          [this, last_seq, client_guard](std::size_t, httplib::DataSink& sink) {
+            (void)client_guard;
             std::vector<unsigned char> frame;
             {
               std::unique_lock<std::mutex> lock(mutex_);
@@ -312,6 +329,8 @@ class VisionWebNode final : public rclcpp::Node {
   httplib::Server server_;
   std::thread server_thread_;
   std::atomic<bool> listened_{false};
+  std::shared_ptr<std::atomic<int>> mjpeg_clients_{
+      std::make_shared<std::atomic<int>>(0)};
 
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_image_;
   rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr

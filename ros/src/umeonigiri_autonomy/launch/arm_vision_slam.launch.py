@@ -26,6 +26,7 @@ def generate_launch_description():
             os.path.join(pkg_nav, "launch", "robot_state_publisher.launch.py")),
         launch_arguments={
             "sensor_profile": LaunchConfiguration("sensor_profile"),
+            "with_arm": "true",
             "arm_camera_rate": LaunchConfiguration("arm_camera_rate"),
             "arm_camera_width": LaunchConfiguration("arm_camera_width"),
             "arm_camera_height": LaunchConfiguration("arm_camera_height"),
@@ -39,6 +40,7 @@ def generate_launch_description():
         launch_arguments={
             "world": LaunchConfiguration("world"),
             "gui": "false",
+            "with_arm": "true",
             "sim_update_rate": LaunchConfiguration("sim_update_rate"),
             "physics_step": LaunchConfiguration("physics_step"),
             "vision_target": LaunchConfiguration("vision_target"),
@@ -55,7 +57,8 @@ def generate_launch_description():
         name="nav_mode_manager",
         output="screen",
         parameters=[{"slam_node": "/slam_toolbox",
-                     "initial_mode": "mapping"}])
+                     "initial_mode": "mapping",
+                     "use_sim_time": True}])
 
     return LaunchDescription([
         DeclareLaunchArgument("world", default_value="maze",

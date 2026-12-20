@@ -242,7 +242,7 @@ bool RknnYolo::QueryShapes()
     tensor.zp = out.zp;
     tensor.is_float = is_float_type;
     if (tensor.channels <= 0 || tensor.height <= 0 || tensor.width <= 0 ||
-        (!is_float_type && (!std::isfinite(tensor.scale) || tensor.scale < 0.0F))) {
+        (!is_float_type && (!std::isfinite(tensor.scale) || tensor.scale <= 0.0F))) {
       return false;
     }
     if (!is_float_type) {
@@ -516,6 +516,9 @@ void RknnYolo::DecodeScaleFloat(
     int best_c = -1;
     for (int c = 0; c < classes; ++c) {
       const float v = cls_data[static_cast<size_t>(c) * cells + base];
+      if (!std::isfinite(v)) {
+        continue;
+      }
       if (v >= best_score && (best_c < 0 || v > best_score)) {
         best_score = v;
         best_c = c;
@@ -759,7 +762,9 @@ std::vector<YoloBox> RknnYolo::Detect(
         sum_tensor, static_cast<const int8_t *>(sum_buf), safe_conf, result);
     }
   }
-
+  // Output buffers are borrowed from the runtime until rknn_outputs_release; releasing is
+  // mandatory even with preallocated buffers so the runtime can retire the inference job.
+  rknn_outputs_release(*ctx, static_cast<uint32_t>(n_output_), outputs.data());
 
   const float inv_scale = static_cast<float>(1.0 / scale);
   const float max_w = static_cast<float>(image_bgr.cols);

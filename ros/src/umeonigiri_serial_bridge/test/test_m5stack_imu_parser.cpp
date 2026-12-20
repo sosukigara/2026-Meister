@@ -114,5 +114,27 @@ TEST(M5ImuParserTest, DropsLeadingNonHeaderBytesImmediately) {
   EXPECT_EQ(parser.dropped_bytes(), 5u);
 }
 
+TEST(M5ImuParserTest, PreservesPendingPartialFrameAcrossLargeChunk) {
+  meister_imu::protocol::Sample in{};
+  in.timestamp_ms = 777;
+  in.yaw_centideg = 1234;
+  uint8_t frame[meister_imu::protocol::kFrameSize];
+  ASSERT_EQ(meister_imu::protocol::EncodeFrame(frame, sizeof(frame), in),
+            meister_imu::protocol::kFrameSize);
+
+  M5ImuStreamParser parser;
+  std::vector<meister_imu::protocol::Sample> out;
+  parser.Feed(frame, 5, &out);
+  EXPECT_TRUE(out.empty());
+
+  std::vector<uint8_t> tail(frame + 5, frame + sizeof(frame));
+  tail.insert(tail.end(), 5000, 0x55);
+  parser.Feed(tail.data(), tail.size(), &out);
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(out[0].timestamp_ms, 777u);
+  EXPECT_EQ(out[0].yaw_centideg, 1234u);
+  EXPECT_EQ(parser.dropped_bytes(), 5000u);
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge

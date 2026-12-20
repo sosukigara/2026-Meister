@@ -18,13 +18,21 @@ void M5ImuStreamParser::Feed(const uint8_t* data, std::size_t len,
   }
 
   // Process in bounded chunks so malformed bursts cannot grow buf_ without bound.
+  // Retain any partial frame at the tail instead of clearing the whole buffer.
   std::size_t offset = 0;
   while (offset < len) {
-    const std::size_t chunk = std::min(len - offset, kMaxBufferedBytes);
-    if (buf_.size() + chunk > kMaxBufferedBytes) {
-      dropped_bytes_ += buf_.size();
-      buf_.clear();
+    if (buf_.size() > kMaxBufferedBytes) {
+      const std::size_t excess = buf_.size() - kMaxBufferedBytes;
+      dropped_bytes_ += excess;
+      buf_.erase(buf_.begin(), buf_.begin() + static_cast<std::ptrdiff_t>(excess));
     }
+    if (buf_.size() >= kMaxBufferedBytes) {
+      // Defensive progress guarantee if the buffer has no room left for new bytes.
+      ++dropped_bytes_;
+      buf_.erase(buf_.begin());
+    }
+    const std::size_t room = kMaxBufferedBytes - buf_.size();
+    const std::size_t chunk = std::min(len - offset, room);
     buf_.insert(buf_.end(), data + offset, data + offset + chunk);
     offset += chunk;
 

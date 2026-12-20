@@ -615,18 +615,27 @@ async function sendTour() {
   if (all.length === 0 || busy || tourSending || !navReady) return;
   const startIdx = resumeIndex > 0 && resumeIndex < all.length ? resumeIndex : 0;
   const slice = all.slice(startIdx);
+  const prevBaseOffset = runBaseOffset;
+  // Claim ownership before awaiting the HTTP response. The navigation worker can start and
+  // publish a status transition before postJson resolves; without this the status poll sees
+  // routeOwned == false and can miss the completion/cancel transition.
+  runBaseOffset = startIdx;
+  tourSubmitted = true;
   tourSending = true;
   refreshActions();
   try {
     const result = await postJson('/api/nav', { waypoints: slice });
-    runBaseOffset = startIdx;
-    tourSubmitted = true;
     if (startIdx > 0) {
       log.ok(`地点 ${startIdx + 1} から再開しました（残り ${result.count} 地点）`);
     } else {
       log.ok(`${result.count} 地点への走行を開始しました`);
     }
   } catch (error) {
+    // Only roll back if a status transition has not already settled this submission.
+    if (tourSubmitted) {
+      tourSubmitted = false;
+      runBaseOffset = prevBaseOffset;
+    }
     log.error(`ルートを送信できません: ${error.message}`);
   } finally {
     tourSending = false;

@@ -51,7 +51,7 @@
 ```bash
 cd /home/so/Meister
 python3 tools/rknn/export_yolo_rknn_onnx.py \
-  --pt /path/to/best.pt \
+  --model /path/to/best.pt \
   --out /tmp/custom-yolo11m.onnx \
   --imgsz 640
 scp /tmp/custom-yolo11m.onnx so@orange-pi:/tmp/
@@ -66,7 +66,7 @@ ls -1 /tmp/calib_images/*.jpg | head -n 80 > /tmp/calib.txt
 ### Step 3: Orange Pi で RKNN 変換
 ※ Orange Pi のシステム Python（`rknn-toolkit2 2.5.0`）をそのまま使います（`ultralytics` は Orange Pi に入れないこと）。
 ```bash
-cd /home/so/Meistar
+cd /home/so/Meister
 # 標準 INT8（推奨）
 python3 tools/rknn/convert_yolov8.py \
   --onnx /tmp/custom-yolo11m.onnx \

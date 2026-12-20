@@ -97,6 +97,9 @@ bool VisionCache::SetFrame(sensor_msgs::msg::Image::ConstSharedPtr msg) {
   const Clock::time_point now = Clock::now();
 
   std::lock_guard<std::mutex> lock(mutex_);
+  if (shutting_down_) {
+    return false;
+  }
   width_ = static_cast<int>(msg->width);
   height_ = static_cast<int>(msg->height);
   frame_id_ = msg->header.frame_id;
@@ -248,6 +251,9 @@ std::optional<VisionFrame> VisionCache::Latest(long after_seq, double timeout_s)
   std::string jpeg(reinterpret_cast<const char*>(encode_buf_.data()), encode_buf_.size());
 
   std::lock_guard<std::mutex> lock(mutex_);
+  if (shutting_down_) {
+    return std::nullopt;
+  }
   if (seq_ == target_seq) {
     jpeg_ = jpeg;
     jpeg_seq_ = target_seq;

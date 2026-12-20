@@ -15,10 +15,10 @@
 
 ## Important: Datasheet Model vs. Actual Hardware
 
-- The actual steering servos on the robot are **STS3225 12V** (per hardware spec, 2026-11-22).
-- The datasheets currently on hand are for **STS3235 12V** and **STS3215 7.4V**; the **STS3225 datasheet has not been obtained yet**.
-- Do **not** substitute STS3235 torque, current, or gear-ratio figures for the STS3225. Treat STS3235 numbers strictly as a reference from a closely related model by the same manufacturer.
-- Attempted URLs that returned 404: `pages.switch-science.com/.../STS3225_datasheet.pdf` and `feetechrc.com/.../STS3225.pdf`. Neither the Switch Science comparison page nor the official FEETECH wiki (`ftservo.github.io/ftservo-wiki`) lists the STS3225 (as of 2026-11-22). Next step: contact FEETECH directly or obtain the datasheet from the vendor.
+- The current robot configuration (`ros/config/meister_robot.yaml`) and firmware treat all bus servos as **FEETECH STS3235 12V**.
+- An earlier hardware note (2026-11-22) recorded **STS3225 12V** for steering, and its datasheet was never obtained. Treat the physical servo labels as ★要確認★ until confirmed on the robot; do not mix model-specific torque/current/gear figures without checking the actual label.
+- The STS3235 12V and STS3215 7.4V PDFs are on hand. The register map is not in the STS3235 PDF; addresses below come from the official FEETECH wiki STS memory table.
+- STS3215 is a 7.4V model and **cannot be used on a 12 V rail**.
 
 ## Verified Facts from Primary Sources (Cross-Checked Against Code)
 
@@ -38,7 +38,7 @@
 ### Code Cross-Check Results
 
 - `feetech_sts_registers.h` defines `kStepsPerRev = 4096` (360° mode) and `kEndianness = kLittle`, which match the primary datasheet.
-- EEPROM register addresses (`kBaud=3`, `kTorqueEnable=40`, `kGoalPos=42`, etc.) are **not listed as a table in the STS3235 datasheet** (pages 4–5 only contain prose descriptions; the register map lives in a separate SDK / memory-map document). Do not guess unverified addresses.
+- The STS3235 datasheet (pages 4–5) does not contain the register table. EEPROM/SRAM addresses are taken from the official FEETECH wiki **STS memory table** (<https://ftservo.github.io/ftservo-wiki/en/reference/parameter/memory-sts/>): ID=5, Baud=6, Max/Min voltage limit=14/15, Torque enable=40, Acceleration=41, Goal position=42–43, PWM open-loop speed=44–45, Running speed=46–47, Torque limit=48–49, Lock flag=55, Present position=56–57, Present speed=58–59, Present load=60–61, Present voltage=62, Present temperature=63. (`kRegisterMapVerified=true` refers to these addresses; confirm on the physical servo bus before relying on EEPROM writes.)
 - `ros/config/meister_robot.yaml` sets `bus.baud: 1000000`, matching the 1 Mbps default, though actual hardware servo baud configuration remains unverified until read from the physical bus.
 
 ## 12 V Operation Notes (LA8308)

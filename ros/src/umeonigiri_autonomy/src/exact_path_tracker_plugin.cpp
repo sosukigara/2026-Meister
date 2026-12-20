@@ -102,8 +102,9 @@ class ExactPathTracker : public nav2_core::Controller {
     collision_check_time_s_ =
         std::isfinite(collision_check_time_s_) ? std::clamp(collision_check_time_s_, 0.0, 5.0) : 0.55;
 
+    core_.SetConfig(base_cfg_);
+    base_cfg_ = core_.Config();
     active_cfg_ = base_cfg_;
-    core_.SetConfig(active_cfg_);
 
     telemetry_pub_ = node->create_publisher<std_msgs::msg::String>(
         "/exact_path_tracker/telemetry", rclcpp::QoS(10).best_effort());
@@ -155,8 +156,9 @@ class ExactPathTracker : public nav2_core::Controller {
             }
           }
           if (updated) {
+            core_.SetConfig(base_cfg_);
+            base_cfg_ = core_.Config();
             active_cfg_ = base_cfg_;
-            core_.SetConfig(active_cfg_);
           }
           return res;
         });
@@ -301,8 +303,9 @@ class ExactPathTracker : public nav2_core::Controller {
             const double e_b = std::remainder(bearing - cur_yaw, 2.0 * M_PI);
             if (can_pivot && std::abs(e_b) > 0.25) {
               cmd.vx = 0.0;
+              const double max_rot = active_cfg_.start_rotate_vel;
               cmd.wz = std::copysign(
-                  std::clamp(2.5 * std::abs(e_b), 0.08, active_cfg_.start_rotate_vel), e_b);
+                  std::clamp(2.5 * std::abs(e_b), std::min(0.08, max_rot), max_rot), e_b);
             } else {
               const double v_nudge = std::min(active_cfg_.max_linear_vel,
                                               std::max(0.015, 0.5 * gdist));
@@ -316,8 +319,9 @@ class ExactPathTracker : public nav2_core::Controller {
             }
           } else if (can_pivot && std::abs(dyaw) > 1e-3) {
             cmd.vx = 0.0;
+            const double max_rot = active_cfg_.start_rotate_vel;
             cmd.wz = std::copysign(
-                std::clamp(2.5 * std::abs(dyaw), 0.06, active_cfg_.start_rotate_vel), dyaw);
+                std::clamp(2.5 * std::abs(dyaw), std::min(0.06, max_rot), max_rot), dyaw);
           }
           cmd.goal_reached = false;
           goal_checker_nudged = true;
@@ -382,6 +386,7 @@ class ExactPathTracker : public nav2_core::Controller {
       active_cfg_.min_linear_vel = std::min(base_cfg_.min_linear_vel, active_cfg_.max_linear_vel);
     }
     core_.SetConfig(active_cfg_);
+    active_cfg_ = core_.Config();
   }
 
   void reset() override {

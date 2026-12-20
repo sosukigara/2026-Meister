@@ -61,16 +61,16 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
 # Simulation mode (with Gazebo)
 ./launch --sim [grasp_arena|warehouse|maze|empty|stairs]
 # Virtual arm + Gazebo GUI + MoveIt 2 + RViz + vision (one command)
-./launch_arm_gasp.sh [--world grasp|maze|warehouse|empty] [--detector vision|yolo|yolo_strict|auto] [--no-gz-gui] [--no-rviz] [--bag|--no-bag]
+./launch_arm_gasp.sh [--world grasp] [--detector vision|yolo|yolo_strict|auto] [--no-gz-gui] [--no-rviz] [--bag|--no-bag] [--bag-dir <dir>]
 # Standalone vision (camera + detector, no Nav2/Gazebo)
 ./launch_vision.sh
 # Stop
 ./kill.sh
 ```
 
-- `launch_arm_gasp.sh` wraps `umeonigiri_moveit_config/auto_grasp.launch.py` with `mode:=sim` and `gz_gui:=true`. It drives the virtual arm only; the physical arm and grasping are still unimplemented. `vision_target` is forced off for non-maze worlds because `simulation.launch.py` rejects it there.
+- `launch_arm_gasp.sh` wraps `umeonigiri_moveit_config/auto_grasp.launch.py` with `mode:=sim`, `world:=grasp`, `detector:=vision`, `gz_gui:=true`, and `use_rviz:=true` (flags: `--detector`, `--no-gz-gui`, `--no-rviz`, `--bag`/`--no-bag`, `--bag-dir`). It drives the virtual arm only; the physical arm and grasping are still unimplemented.
 - Prerequisites: MoveIt 2 (`sudo apt install -y ros-jazzy-moveit ros-jazzy-moveit-configs-utils`) and `./build`, which now builds `umeonigiri_moveit_config` too.
-- `./launch --sim` selects the GL default by CPU architecture: **`hardware` on x86_64** (Mesa 25.2+ segfaults `llvmpipe` in Ogre2) and **`software` (`llvmpipe`) on ARM64/aarch64** (Orange Pi 5 Max / Panfrost GL 3.3 breaks Gazebo LiDAR; see [pitfalls P13](pitfalls.md)). Override with `MEISTER_GL=software` or `MEISTER_GL=hardware`.
+- `./launch --sim` selects the GL default as follows: **x86_64** defaults to `hardware`; **aarch64/arm64** defaults to `hardware` when `DISPLAY` is set and `/dev/dri/renderD128` or `/dev/dri/card0` is present, and falls back to **`software` (`llvmpipe`)** when it starts Xvfb, has no `DISPLAY`, or has no DRI node. Override with `MEISTER_GL=software` or `MEISTER_GL=hardware`.
 - Hardware mode launches `umeonigiri_autonomy/real_robot.launch.py` (`robot_state_publisher` + LD-D500 + SLAM + Nav2 + `serial_bridge` + Web UI + vision).
 - Ports can be overridden via environment variables (defaults: ESP32 `/dev/ttyUSB0`, LD-D500 `/dev/ttyUSB1`; leaving both on `ttyUSB0` causes a conflict). `by-id` / `by-path` is recommended.
   ```bash
@@ -78,7 +78,7 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
   # Legacy aliases MEISTAR_SERIAL_PORT / MEISTAR_LIDAR_PORT are still accepted as fallback.
   ```
 - Without serial permissions, neither `/scan` nor `/esp32/state` will publish. If `dialout` is missing from `groups`, run `sudo usermod -a -G dialout $USER` and log back in.
-- `launch` sets `ROS_LOCALHOST_ONLY=1` to avoid VPN multicast issues, but **only for child processes**; separate terminal `ros2` CLI sessions do not inherit it.
+- `launch` sets `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` (replacing deprecated `ROS_LOCALHOST_ONLY=1`) to avoid VPN multicast issues, but **only for child processes**; separate terminal `ros2` CLI sessions do not inherit it.
 - Display components can be disabled (both are enabled by default):
   ```bash
   # Disable Gazebo GUI and RViz. Measured savings: 66% and 34% of 1 core,
@@ -86,7 +86,7 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
   MEISTER_GUI=0 MEISTER_RVIZ=0 ./launch --sim maze
   ```
   Sensors (`/scan`, `/camera/image_raw`) still run server-side in headless mode.
-- On ARM64 (Orange Pi 5 Max), Mali/Panfrost only exposes GL 3.3, causing Ogre2 shaders to fail linking and breaking Gazebo's LiDAR (all points read 0.1 m); `llvmpipe` (GL 4.5) is therefore selected automatically on `aarch64`. On x86_64 with a native GPU, `hardware` is selected automatically. See [pitfalls P13](pitfalls.md).
+- On machines where Mali/Panfrost only exposes GL 3.3 (e.g. Orange Pi 5 Max), Ogre2 shaders fail and Gazebo's LiDAR reads a constant ~0.1 m; force `MEISTER_GL=software` on those machines. On x86_64 and on aarch64 with a real display and DRI node, `hardware` is selected by default. See [pitfalls P13](pitfalls.md).
 - Sensor load is selected via `MEISTER_SIM_PROFILE`. Simulation defaults to `lite`.
   ```bash
   MEISTER_SIM_PROFILE=full ./launch --sim maze   # 640 pts/10 Hz, 640x480/10 Hz
@@ -211,7 +211,7 @@ ros2 launch umeonigiri_vision pc_vision.launch.py backend:=onnx  # CPU
 
 - Both publish `./detections`, `./detection_image`, and `./target`, requiring no changes to the Web UI or arm control.
 - The NPU node opens the camera directly. **Do not combine with `use_pc_camera:=true`** (mutually exclusive).
-- The RKNN model is `ros/src/umeonigiri_vision/models/yolov8n-zoo.rknn`. Generation steps are in [tools/rknn/README.md](../tools/rknn/README.md).
+- The RKNN model is chosen from the package `models/` directory in priority order: `yolo11l-832x480-zoo.rknn`, `yolo11l-zoo.rknn`, `yolo11m-hybrid-zoo.rknn`, `yolo11m-zoo.rknn`, `yolo11s-640x384-zoo.rknn`, `yolo11s-zoo.rknn`, `yolov8m-zoo.rknn`, `yolov8s-zoo.rknn`, `yolov8n-640x384-zoo.rknn`, `yolov8n-zoo.rknn` (the launch file's fallback path is `yolo11s-zoo.rknn`). Generation steps are in [tools/rknn/README.md](../tools/rknn/README.md).
 - In hardware mode, `launch` automatically selects NPU if the model is present.
 - **Simulation always uses ONNX.** The NPU binary opens `/dev/video0` directly and cannot read `/camera/image_raw` published by Gazebo. `mapping_nav.launch.py` explicitly sets `backend:=onnx` and `inference_threads:=2`. If the ONNX model is missing, it skips launching the detection node and logs only the download command (avoiding extra crashing processes).
   ```bash
@@ -251,7 +251,7 @@ Launches without RViz or `gz` GUI, with the NPU detector subscribing to the eye-
 
 ```bash
 cd ros   # R6
-export ROS_DOMAIN_ID=5 ROS_LOCALHOST_ONLY=1
+export ROS_DOMAIN_ID=5 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
 source /opt/ros/jazzy/setup.bash && source install/setup.bash
 ros2 launch umeonigiri_autonomy arm_vision_slam.launch.py world:=maze sensor_profile:=lite

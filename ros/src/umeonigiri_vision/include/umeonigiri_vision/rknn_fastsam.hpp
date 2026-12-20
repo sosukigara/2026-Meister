@@ -22,6 +22,8 @@ public:
 
   bool ok() const {return ok_;}
   int input_size() const {return input_size_;}
+  int input_width() const {return input_w_;}
+  int input_height() const {return input_h_;}
 
   // Segments best foreground mask (CV_8UC1, 0/255) overlapping roi (or image center if empty).
   bool SegmentBestMask(
@@ -35,6 +37,8 @@ private:
   void * ctx_ = nullptr;
   bool ok_ = false;
   int input_size_ = 640;
+  int input_w_ = 640;
+  int input_h_ = 640;
   int n_output_ = 0;
   int proto_idx_ = -1;
   int proto_c_ = 32;

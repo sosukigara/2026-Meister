@@ -262,6 +262,9 @@ class FastSamNode : public rclcpp::Node {
 
     out_scales_.assign(static_cast<size_t>(n_output_), 0.0f);
     out_zps_.assign(static_cast<size_t>(n_output_), 0);
+    proto_idx_ = -1;
+    proto_h_ = 0;
+    proto_w_ = 0;
     for (int i = 0; i < n_output_; ++i) {
       rknn_tensor_attr attr {};
       attr.index = i;
@@ -270,6 +273,29 @@ class FastSamNode : public rclcpp::Node {
       }
       out_scales_[i] = attr.scale;
       out_zps_[i] = attr.zp;
+      if (attr.n_dims == 4) {
+        int c = 0;
+        int h = 0;
+        int w = 0;
+        if (attr.fmt == RKNN_TENSOR_NCHW) {
+          c = static_cast<int>(attr.dims[1]);
+          h = static_cast<int>(attr.dims[2]);
+          w = static_cast<int>(attr.dims[3]);
+        } else if (attr.fmt == RKNN_TENSOR_NHWC) {
+          h = static_cast<int>(attr.dims[1]);
+          w = static_cast<int>(attr.dims[2]);
+          c = static_cast<int>(attr.dims[3]);
+        }
+        if (c == 32 && h > 0 && w > 0) {
+          proto_idx_ = i;
+          proto_h_ = h;
+          proto_w_ = w;
+        }
+      }
+    }
+    if (proto_idx_ < 0) {
+      RCLCPP_ERROR(get_logger(), "プロトタイプマスク出力 (32ch) が見つかりません");
+      return fail_model();
     }
     return true;
   }
@@ -319,7 +345,7 @@ class FastSamNode : public rclcpp::Node {
     }
 
     std::vector<float> flat;
-    cv::Mat seg_mask = cv::Mat::zeros(88, 160, CV_8UC3);
+    cv::Mat seg_mask = cv::Mat::zeros(proto_h_, proto_w_, CV_8UC3);
     if (valid_outputs) {
       GetResultRectFastSAM post;
       post.GetConvDetectionResult(blobs.data(), out_zps_, out_scales_, flat, seg_mask);
@@ -371,6 +397,9 @@ class FastSamNode : public rclcpp::Node {
   int n_output_ = 0;
   int input_w_ = 0;
   int input_h_ = 0;
+  int proto_idx_ = -1;
+  int proto_h_ = 0;
+  int proto_w_ = 0;
   rknn_input input_ {};
   std::vector<rknn_output> outputs_;
   std::vector<float> out_scales_;

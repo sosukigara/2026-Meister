@@ -1108,7 +1108,7 @@ bool SlDrive::setCurrentLimit(float amps) {
     active_current_limit_ = sl_ctrl::computeEffectiveCurrentLimit(
         req, v_mag, board_.vinVolts(), max_bus_current_a_);
     if (last_out_.closed_loop) {
-      applyClosedLoopLimits();
+      applyClosedLoopLimits(last_iq_cmd_);
     } else {
       applyOpenLoopLimits(last_out_.motor_target_rad_s);
     }
@@ -1374,10 +1374,12 @@ bool SlDrive::runIdentifyFluxAndDeadTime() {
       // drop lies on +q. Separate the orthogonal axes instead of using hypot().
       const float vq_real = motor_.voltage.q * vin_scale;
       const float vd_real = motor_.voltage.d * vin_scale;
-      const float lq = (std::isfinite(motor_.axis_inductance.q) && motor_.axis_inductance.q > 0.0f)
-                           ? motor_.axis_inductance.q
-                           : sl_cfg::kDefaultLqH;
-      const float v_bemf = fabsf(vd_real - r_eff * motor_.current.d + w_elec * lq * motor_.current.q);
+      // In forced +q I/f the rotor d-axis aligns with +q, so the stator d-axis voltage is
+      // v_d = R*i_d - w_e*Ld*i_q - w_e*psi (field frame rotated 90 deg from rotor dq), not Lq.
+      const float ld = (std::isfinite(motor_.axis_inductance.d) && motor_.axis_inductance.d > 0.0f)
+                           ? motor_.axis_inductance.d
+                           : sl_cfg::kDefaultLdH;
+      const float v_bemf = fabsf(vd_real - r_eff * motor_.current.d + w_elec * ld * motor_.current.q);
       const float v_dt_nom = (vq_real - r_eff * motor_.current.q) / vin_scale;
       if (std::isfinite(v_bemf) && std::isfinite(v_dt_nom) && std::isfinite(w_mech)) {
         sum_v_bemf += static_cast<double>(v_bemf);

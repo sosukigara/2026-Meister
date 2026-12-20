@@ -245,6 +245,7 @@ private:
         }
         q[j] = pt.positions[idx];
       }
+      q = umeonigiri_grasp::clamp_joint_limits(q);
       positions.push_back(q);
 
       if (has_all_vel) {
@@ -351,6 +352,19 @@ private:
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
       }
+    }
+    if (!rclcpp::ok()) {
+      return;
+    }
+    if (gh->is_canceling()) {
+      result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
+      gh->canceled(result);
+      return;
+    }
+    if (traj_gen_.load() != my_gen) {
+      result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
+      gh->abort(result);
+      return;
     }
     result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
     gh->succeed(result);

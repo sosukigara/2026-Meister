@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <numeric>
 #include <thread>
 #include <vector>
@@ -102,9 +103,11 @@ Measurement MeasureFeedbackHz(const std::string& port, int baud, double duration
   m.mean_ms = gaps.empty() ? 0.0
                            : std::accumulate(gaps.begin(), gaps.end(), 0.0) /
                                  static_cast<double>(gaps.size());
+  const std::size_t p95_rank =
+      gaps.empty() ? 0 : static_cast<std::size_t>(std::ceil(gaps.size() * 0.95));
   m.p95_ms = gaps.empty()
                  ? 0.0
-                 : gaps[std::min(gaps.size() - 1, static_cast<std::size_t>(gaps.size() * 0.95))];
+                 : gaps[std::min(gaps.size() - 1, p95_rank > 0 ? p95_rank - 1 : 0)];
   m.max_ms = gaps.empty() ? 0.0 : gaps.back();
   m.protocol_errors = protocol_errors;
   m.commands_sent = ncmd;

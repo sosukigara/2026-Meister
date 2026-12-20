@@ -212,7 +212,7 @@ main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
 |---|---|
 | `firmware/main_board/platformio.ini` | Build envs and `MSTE_*` overrides (defaults live in `firmware/main_board/include/meister_config.h`) |
 | `ros/src/umeonigiri_description/config/*.yaml` | URDF / Nav2 parameters / bridge (for `ros_gz`; **excludes** serial config) |
-| `build` / `launch` / `launch_arm_gasp.sh` / `launch_vision.sh` / `kill.sh` | Build and launch scripts. `launch` sets `ROS_LOCALHOST_ONLY=1` to avoid VPN multicast issues (**child processes only**; not inherited by `ros2` CLI in separate terminals) |
+| `build` / `launch` / `launch_arm_gasp.sh` / `launch_vision.sh` / `kill.sh` | Build and launch scripts. `launch` sets `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` (replacing deprecated `ROS_LOCALHOST_ONLY=1`) to avoid VPN multicast issues (**child processes only**; not inherited by `ros2` CLI in separate terminals) |
 | `firmware/foc_rover/`, `firmware/foc_sensorless/`, `firmware/m5stack_imu/` | Independent PlatformIO firmware projects for MKS ESP32 FOC V2.0 drive (sensored & sensorless) and M5Stack Tab5 BMI270 IMU |
 | `android/`, `android-skeleton/`, `tools/` | `MeisterVision` Android helper app, `android-skeleton/` MediaPipe hand-landmark prototype, and utility scripts (`gen_config.py`, `verify_urdf_render.py`, `fastsam/`, `grasp/`, `rknn/`, `voice_cmd_proto/`, `vision/`, `nlu_train/`, `rocker_bogie_sim/`) |
 

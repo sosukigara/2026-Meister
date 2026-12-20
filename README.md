@@ -42,7 +42,7 @@ ROS 2 Jazzy + Gazebo + ESP32 による自律移動・4自由度アーム把持�
 | `firmware/foc_sensorless` | センサレス FOC（I/f + MXLEMMING Observer + 出力軸 AS5600, [README](firmware/foc_sensorless/README.md)） |
 | `firmware/m5stack_imu` | M5Stack Tab5 BMI270 IMU 送信ファーム（[README](firmware/m5stack_imu/README.md)） |
 | `android/` | Android 補助アプリ `MeisterVision`（[README](android/README.md)） |
-| `android-skeleton/` | MediaPipe 手指骨格検出プロトタイプ Android アプリ（[README](android-skeleton/README.md)） |
+| `android-skeleton/` | MediaPipe 手指骨格検出プロトタイプ Android アプリ |
 | `tools/` | 設定生成（`gen_config.py`）・URDF 検証・RKNN / FastSAM / Grasp / 音声指令プロトタイプ |
 
 ## ドキュメント一覧
