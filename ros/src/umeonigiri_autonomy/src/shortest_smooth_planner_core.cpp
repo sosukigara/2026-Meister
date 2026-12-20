@@ -1013,32 +1013,33 @@ PlanResult PlanShortestSmoothPath(
     }
   }
 
-  // Prune short start/goal hook segments created by snapping exact endpoints to grid centers.
-  auto line_clear_world = [&](const Point2D& a, const Point2D& b) -> bool {
+  // Prune short start/goal hook segments created by snapping exact endpoints to grid centers
+  // while preserving safety_cost clearance so endpoints are not pulled into wall-inflation cells.
+  auto line_safe_hook = [&](const Point2D& a, const Point2D& b) -> bool {
     int ax = 0, ay = 0, bx = 0, by = 0;
     return WorldToMap(grid, a.x, a.y, ax, ay) &&
            WorldToMap(grid, b.x, b.y, bx, by) &&
-           LineOfSightClear(grid, ax, ay, bx, by, cfg.obstacle_cost, cfg.allow_unknown);
+           LineOfSightClear(grid, ax, ay, bx, by, cfg.safety_cost, cfg.allow_unknown);
   };
   while (poly.size() >= 3) {
     const double d_start = std::hypot(poly[1].x - poly[0].x, poly[1].y - poly[0].y);
-    if (d_start < 0.16 && line_clear_world(poly[0], poly[2])) {
+    if (d_start < 0.16 && line_safe_hook(poly[0], poly[2])) {
       poly.erase(poly.begin() + 1);
       continue;
     }
     const std::size_t k = poly.size();
     const double d_end = std::hypot(poly[k - 1].x - poly[k - 2].x, poly[k - 1].y - poly[k - 2].y);
-    if (d_end < 0.16 && line_clear_world(poly[k - 3], poly[k - 1])) {
+    if (d_end < 0.16 && line_safe_hook(poly[k - 3], poly[k - 1])) {
       poly.erase(poly.end() - 2);
       continue;
     }
     break;
   }
-  // Remove any remaining interior micro-kinks (< 6 cm) when direct line-of-sight is obstacle-free.
+  // Remove any remaining interior micro-kinks (< 6 cm) when direct line-of-sight is safe.
   for (std::size_t i = 1; i + 1 < poly.size();) {
     const double d_prev = std::hypot(poly[i].x - poly[i - 1].x, poly[i].y - poly[i - 1].y);
     const double d_next = std::hypot(poly[i + 1].x - poly[i].x, poly[i + 1].y - poly[i].y);
-    if ((d_prev < 0.06 || d_next < 0.06) && line_clear_world(poly[i - 1], poly[i + 1])) {
+    if ((d_prev < 0.06 || d_next < 0.06) && line_safe_hook(poly[i - 1], poly[i + 1])) {
       poly.erase(poly.begin() + static_cast<std::ptrdiff_t>(i));
     } else {
       ++i;
@@ -1252,8 +1253,34 @@ PlanResult PlanShortestSmoothPath(
         }
       }
       if (best_d >= 0.04) {
-        fillets[i].active = true;
-        fillets[i].q = best_q;
+        // Verify peak fillet curvature (at u=0.5) stays within kinematic turning radius;
+        // if a tight corner cannot fit a feasible fillet, leave it as a crisp vertex so
+        // ExactPathTracker brakes and pivots cleanly instead of understeering into walls.
+        bool curvature_ok = true;
+        if (cfg.min_turning_radius_m > 1e-3) {
+          Point2D p_l, d_l, p_m, d_m, p_r, d_r;
+          EvalQuinticBezier(best_q, 0.45, p_l, d_l);
+          EvalQuinticBezier(best_q, 0.50, p_m, d_m);
+          EvalQuinticBezier(best_q, 0.55, p_r, d_r);
+          const double ax = p_m.x - p_l.x;
+          const double ay = p_m.y - p_l.y;
+          const double bx = p_r.x - p_m.x;
+          const double by = p_r.y - p_m.y;
+          const double la = std::hypot(ax, ay);
+          const double lb = std::hypot(bx, by);
+          const double lc = std::hypot(ax + bx, ay + by);
+          const double denom = la * lb * lc;
+          if (denom > 1e-9) {
+            const double peak_kappa = std::abs(2.0 * (ax * by - ay * bx)) / denom;
+            if (peak_kappa > 1.15 / cfg.min_turning_radius_m) {
+              curvature_ok = false;
+            }
+          }
+        }
+        if (curvature_ok) {
+          fillets[i].active = true;
+          fillets[i].q = best_q;
+        }
       }
     }
   }

@@ -35,6 +35,12 @@ void OdometryPublisher::UpdateWheelFeedback(const Feedback& fb, double now_s) {
   odometry_.UpdateWheelFeedback(fb, now_s);
 }
 
+void OdometryPublisher::UpdateWheelVelocitiesMps(
+    const std::array<double, 6>& wheel_mps, double now_s) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  odometry_.UpdateWheelVelocitiesMps(wheel_mps, now_s);
+}
+
 void OdometryPublisher::UpdateImuReport(const ImuReport& imu, double now_s) {
   std::lock_guard<std::mutex> lock(mutex_);
   odometry_.UpdateImuReport(imu, now_s);

@@ -91,6 +91,9 @@ def generate_launch_description():
     foc_front_port_arg = DeclareLaunchArgument('foc_front_port', default_value='')
     foc_mid_port_arg = DeclareLaunchArgument('foc_mid_port', default_value='')
     foc_rear_port_arg = DeclareLaunchArgument('foc_rear_port', default_value='')
+    foc_max_motor_rps_arg = DeclareLaunchArgument(
+        'foc_max_motor_rps', default_value='6.0',
+        description='FOC 基板あたりの最大モータ回転数 [rps] (Plan B 実測上限 6.0 rps = 0.17 m/s)')
 
     enable_m5_imu_arg = DeclareLaunchArgument(
         'enable_m5_imu', default_value='true',
@@ -232,6 +235,8 @@ def generate_launch_description():
             'rear_port': LaunchConfiguration('foc_rear_port'),
             'wheelbase': LaunchConfiguration('wheelbase'),
             'max_linear_vel': LaunchConfiguration('max_linear_vel'),
+            'max_motor_rps': LaunchConfiguration('foc_max_motor_rps'),
+            'cmd_vel_topic': '/chassis/cmd_vel_eff',
         }],
     )
 
@@ -496,6 +501,7 @@ def generate_launch_description():
         foc_front_port_arg,
         foc_mid_port_arg,
         foc_rear_port_arg,
+        foc_max_motor_rps_arg,
         enable_m5_imu_arg,
         imu_port_arg,
         use_encoder_feedback_arg,

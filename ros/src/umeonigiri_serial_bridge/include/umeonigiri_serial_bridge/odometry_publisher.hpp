@@ -23,6 +23,7 @@ class OdometryPublisher {
 
   void UpdateTwistCommand(double vx, double wz, double now_s);
   void UpdateWheelFeedback(const Feedback& fb, double now_s);
+  void UpdateWheelVelocitiesMps(const std::array<double, 6>& wheel_mps, double now_s);
   void UpdateImuReport(const ImuReport& imu, double now_s);
   void UpdateImuSample(double raw_yaw_rad, double gyro_z_rad_s, double now_s);
 

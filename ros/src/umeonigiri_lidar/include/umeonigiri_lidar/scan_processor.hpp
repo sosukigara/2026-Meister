@@ -143,24 +143,27 @@ inline DeskewedPoint DeskewPointSE2CosSin(
     double sin_adj,
     double dt,
     double vx_mps,
-    double dtheta) noexcept {
+    double dtheta,
+    double vy_mps = 0.0) noexcept {
   if (!std::isfinite(range_m) || range_m <= 0.0 ||
       !std::isfinite(cos_adj) || !std::isfinite(sin_adj)) {
     return DeskewedPoint{0.0, std::numeric_limits<double>::infinity()};
   }
-  if (!std::isfinite(dt) || !std::isfinite(vx_mps) || !std::isfinite(dtheta)) {
+  if (!std::isfinite(dt) || !std::isfinite(vx_mps) || !std::isfinite(dtheta) ||
+      !std::isfinite(vy_mps)) {
     return DeskewedPoint{std::atan2(sin_adj, cos_adj), range_m};
   }
   const double half = 0.5 * dtheta;
   double sin_h = 0.0, cos_h = 1.0, sinc_h = 1.0;
   detail::FastSmallHalfAngle(half, sin_h, cos_h, sinc_h);
-  const double chord = vx_mps * dt * sinc_h;
-  const double ex = range_m * cos_adj - chord * cos_h;
-  const double ey = range_m * sin_adj + chord * sin_h;
+  const double chord_x = vx_mps * dt * sinc_h;
+  const double chord_y = vy_mps * dt * sinc_h;
+  const double ex = range_m * cos_adj - (chord_x * cos_h + chord_y * sin_h);
+  const double ey = range_m * sin_adj + (chord_x * sin_h - chord_y * cos_h);
   return DeskewedPoint{std::atan2(ey, ex), std::sqrt(ex * ex + ey * ey)};
 }
 
-/// Full SE(2) motion deskew (linear vx + angular wz) referenced to scan end time.
+/// Full SE(2) motion deskew (linear vx, optional lateral vy, angular wz) referenced to scan end time.
 inline DeskewedPoint DeskewPointSE2(
     double range_m,
     double beam_angle_rad,
@@ -170,7 +173,8 @@ inline DeskewedPoint DeskewPointSE2(
     double wz_rad_s,
     double min_vx_mps = 0.02,
     double min_wz_rad_s = 0.05,
-    double deskew_sign = 1.0) noexcept {
+    double deskew_sign = 1.0,
+    double vy_mps = 0.0) noexcept {
   if (!std::isfinite(range_m) || range_m <= 0.0 || !std::isfinite(beam_angle_rad) ||
       !std::isfinite(point_fraction) || !std::isfinite(scan_time_s) ||
       !std::isfinite(deskew_sign) || scan_time_s <= 0.0) {
@@ -182,7 +186,8 @@ inline DeskewedPoint DeskewPointSE2(
       (std::isfinite(min_wz_rad_s) && min_wz_rad_s >= 0.0) ? min_wz_rad_s : 0.05;
   const bool has_wz = std::isfinite(wz_rad_s) && std::fabs(wz_rad_s) >= safe_min_wz;
   const bool has_vx = std::isfinite(vx_mps) && std::fabs(vx_mps) >= safe_min_vx;
-  if (!has_wz && !has_vx) {
+  const bool has_vy = std::isfinite(vy_mps) && std::fabs(vy_mps) >= 1e-3;
+  if (!has_wz && !has_vx && !has_vy) {
     return DeskewedPoint{beam_angle_rad, range_m};
   }
   const double clamped_frac =
@@ -190,12 +195,14 @@ inline DeskewedPoint DeskewPointSE2(
   const double dt = (1.0 - clamped_frac) * scan_time_s;
   const double dtheta = has_wz ? (deskew_sign * wz_rad_s * dt) : 0.0;
 
-  if (!has_vx) {
+  if (!has_vx && !has_vy) {
     return DeskewedPoint{beam_angle_rad - dtheta, range_m};
   }
 
   const double adj = beam_angle_rad - dtheta;
-  return DeskewPointSE2CosSin(range_m, std::cos(adj), std::sin(adj), dt, vx_mps, dtheta);
+  return DeskewPointSE2CosSin(
+      range_m, std::cos(adj), std::sin(adj), dt, has_vx ? vx_mps : 0.0, dtheta,
+      has_vy ? vy_mps : 0.0);
 }
 
 /// Angular deskew offset [deg] referenced to scan end time.

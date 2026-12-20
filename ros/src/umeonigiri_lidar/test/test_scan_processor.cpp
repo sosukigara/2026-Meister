@@ -118,5 +118,15 @@ TEST(ScanProcessorTest, SanitizesInvalidConfigAndGuardsDeskewAndTiltOverflow) {
   EXPECT_NEAR(nan_thresh.range_m, 1.9, 1e-6);
 }
 
+TEST(ScanProcessorTest, DeskewSE2AppliesLateralLeverArmVelocity) {
+  // Pure yaw rotation wz=1.0 rad/s with LiDAR offset x=-0.0577 m gives vy_lidar = -0.0577 m/s.
+  // For a point at angle=pi/2 (y=2.0 m, x=0.0 m) and dt=0.1 s with wz=0 (isolating vy_mps):
+  // p_y_deskewed = 2.0 - vy_mps * dt = 2.0 - (-0.0577) * 0.1 = 2.00577 m.
+  const DeskewedPoint p = DeskewPointSE2(
+      2.0, M_PI / 2.0, 0.0, 0.1, 0.0, 0.0, 0.005, 0.005, 1.0, -0.0577);
+  EXPECT_NEAR(p.range_m, 2.00577, 1e-5);
+  EXPECT_NEAR(p.angle_rad, M_PI / 2.0, 1e-5);
+}
+
 }  // namespace
 }  // namespace umeonigiri_lidar

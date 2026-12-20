@@ -201,6 +201,7 @@ std::vector<Waypoint> PlanFloorCoverage(
       std::reverse(segments.begin(), segments.end());
     }
 
+    const std::size_t row_start_idx = waypoints.size();
     for (const auto& [c0, c1] : segments) {
       const int span = c1 - c0;
       const int samples = std::max(1, span / col_step);
@@ -220,7 +221,16 @@ std::vector<Waypoint> PlanFloorCoverage(
         }
       }
     }
+    // When lane spacing is tighter than 2 * R_min (1.80 m for 6W 4WS), mark row-end
+    // turnaround waypoints as stop=true so the robot pivots cleanly instead of overshooting.
+    if (eff_spacing < 1.80 && waypoints.size() > row_start_idx) {
+      waypoints.back().stop = true;
+    }
     ++row_idx;
+  }
+
+  if (!waypoints.empty()) {
+    waypoints.back().stop = false;
   }
 
   if (start_xy.has_value() && waypoints.size() >= 2) {
@@ -230,6 +240,14 @@ std::vector<Waypoint> PlanFloorCoverage(
       std::reverse(waypoints.begin(), waypoints.end());
       for (auto& wp : waypoints) {
         wp.yaw = std::remainder(wp.yaw + kPi, 2.0 * kPi);
+        wp.stop = false;
+      }
+      if (eff_spacing < 1.80) {
+        for (std::size_t i = 0; i + 1 < waypoints.size(); ++i) {
+          if (std::abs(std::remainder(waypoints[i + 1].yaw - waypoints[i].yaw, 2.0 * kPi)) > 1.5) {
+            waypoints[i].stop = true;
+          }
+        }
       }
     }
   }

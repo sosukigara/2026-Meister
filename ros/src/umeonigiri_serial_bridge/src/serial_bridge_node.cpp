@@ -136,7 +136,21 @@ class SerialBridgeNode final : public rclcpp::Node {
     const std::string default_ext_imu = (imu_topic != "/imu/data") ? "/imu/data" : "";
     const std::string external_imu_topic =
         declare_parameter<std::string>("external_imu_topic", default_ext_imu);
+    const std::string cmd_vel_eff_topic =
+        declare_parameter<std::string>("cmd_vel_eff_topic", "/chassis/cmd_vel_eff");
+    const std::string foc_wheel_topic =
+        declare_parameter<std::string>("foc_wheel_topic", "/foc/wheel_states");
+    const bool use_foc_wheel_feedback =
+        declare_parameter<bool>("use_foc_wheel_feedback", true);
+    const double wheel_diameter_m = declare_parameter<double>("wheel_diameter_m", 0.180);
+    if (!std::isfinite(wheel_diameter_m) || wheel_diameter_m <= 0.0) {
+      throw std::invalid_argument("wheel_diameter_m must be positive");
+    }
+    wheel_radius_m_ = 0.5 * wheel_diameter_m;
     feedback_publisher_ = std::make_unique<FeedbackPublisher>(*this, imu_topic);
+    if (!cmd_vel_eff_topic.empty()) {
+      cmd_vel_eff_pub_ = create_publisher<geometry_msgs::msg::Twist>(cmd_vel_eff_topic, 10);
+    }
 
     auto logger = get_logger();
     auto clock = get_clock();
@@ -191,6 +205,11 @@ class SerialBridgeNode final : public rclcpp::Node {
             }
             last_cmd_trim_s_ = now_s;
           }
+          if (cmd_vel_eff_pub_) {
+            geometry_msgs::msg::Twist eff_msg = msg;
+            eff_msg.angular.z = wz_eff;
+            cmd_vel_eff_pub_->publish(eff_msg);
+          }
           const std::string error =
               RunSerialOp(*core_, [&] { core_->OnCmdVel(msg.linear.x, wz_eff); });
           if (!error.empty()) {
@@ -228,6 +247,24 @@ class SerialBridgeNode final : public rclcpp::Node {
             ext_imu_wz_ = gz;
             last_ext_imu_s_ = now_s;
             has_ext_imu_wz_ = true;
+          });
+    }
+    if (use_foc_wheel_feedback && !foc_wheel_topic.empty()) {
+      foc_wheel_sub_ = create_subscription<sensor_msgs::msg::JointState>(
+          foc_wheel_topic, rclcpp::SensorDataQoS(),
+          [this](const sensor_msgs::msg::JointState& msg) {
+            if (msg.velocity.size() < 6) {
+              return;
+            }
+            std::array<double, 6> wheel_mps{};
+            for (std::size_t i = 0; i < 6; ++i) {
+              const double w = msg.velocity[i];
+              if (!std::isfinite(w)) {
+                return;
+              }
+              wheel_mps[i] = w * wheel_radius_m_;
+            }
+            odometry_->UpdateWheelVelocitiesMps(wheel_mps, NowSeconds());
           });
     }
     arm_sub_ = create_subscription<std_msgs::msg::Int16MultiArray>(
@@ -358,6 +395,9 @@ class SerialBridgeNode final : public rclcpp::Node {
                            "arm command timeout -> holding last target");
     }
     if (verdict.send_stop) {
+      if (cmd_vel_eff_pub_) {
+        cmd_vel_eff_pub_->publish(geometry_msgs::msg::Twist{});
+      }
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "cmd_vel timeout -> stop");
     }
   }
@@ -438,6 +478,9 @@ class SerialBridgeNode final : public rclcpp::Node {
   std::thread rx_thread_;
 
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_sub_;
+  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_eff_pub_;
+  rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr foc_wheel_sub_;
+  double wheel_radius_m_{0.090};
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr external_imu_sub_;
   std::mutex ext_imu_mutex_;
   bool has_ext_imu_wz_{false};

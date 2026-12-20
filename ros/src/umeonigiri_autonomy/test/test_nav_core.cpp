@@ -1240,5 +1240,86 @@ TEST(ExactPathTrackerCore, OutAndBackPathDoesNotWarpToReturnLegOn25cmPerturbatio
       << "Warped to return leg! remaining_dist=" << cmd2.remaining_dist_m;
 }
 
+TEST(ExactPathTrackerCore, SharpInteriorKinkBrakesAndPivotsCleanly) {
+  // Stitched 90-degree C0 kink at (1.0, 0.0): (0,0) -> (1,0) -> (1,1).
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 20; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  for (int i = 1; i <= 20; ++i) {
+    path.push_back({1.0, 0.05 * i});
+  }
+  TrackerConfig cfg;
+  cfg.max_linear_vel = 0.25;
+  cfg.max_linear_accel = 0.35;
+  cfg.max_linear_decel = 0.35;
+  cfg.min_turning_radius_m = 0.70;
+  cfg.allow_in_place_rotation_with_min_radius = true;
+  cfg.goal_xy_tolerance = 0.025;
+  cfg.goal_yaw_tolerance = 0.08;
+  cfg.actuator_lag_s = 0.0;
+
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path, M_PI / 2.0);
+
+  Pose2D robot{0.0, 0.0, 0.0};
+  constexpr double kDt = 0.02;
+  bool reached = false;
+  double max_corner_overshoot_x = 0.0;
+  for (int k = 0; k < 1500; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, kDt, 0.0, 0.0);
+    if (cmd.goal_reached) {
+      reached = true;
+      break;
+    }
+    const double mid_yaw = robot.yaw + 0.5 * cmd.wz * kDt;
+    robot.x += cmd.vx * std::cos(mid_yaw) * kDt;
+    robot.y += cmd.vx * std::sin(mid_yaw) * kDt;
+    robot.yaw = std::remainder(robot.yaw + cmd.wz * kDt, 2.0 * M_PI);
+    max_corner_overshoot_x = std::max(max_corner_overshoot_x, robot.x - 1.0);
+  }
+  EXPECT_TRUE(reached);
+  EXPECT_LT(max_corner_overshoot_x, 0.06)
+      << "Overshot C0 interior kink at (1, 0) by " << max_corner_overshoot_x << " m";
+}
+
+TEST(ExactPathTrackerCore, LateralIntegralAntiWindupPreventsPostCurveOvershoot) {
+  // Straight path along x-axis from 0 to 3 m; start with large lateral offset
+  // so min_turning_radius_m saturates wz during convergence.
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 60; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  TrackerConfig cfg;
+  cfg.max_linear_vel = 0.25;
+  cfg.min_turning_radius_m = 0.70;
+  cfg.allow_in_place_rotation_with_min_radius = true;
+  cfg.k_i_lat = 0.8;
+  cfg.max_lat_integral_rad = 0.35;
+  cfg.actuator_lag_s = 0.0;
+
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path, 0.0);
+
+  Pose2D robot{0.0, 0.25, 0.0};
+  constexpr double kDt = 0.02;
+  double max_negative_overshoot = 0.0;
+  for (int k = 0; k < 700; ++k) {
+    const auto cmd = tracker.ComputeVelocity(robot, kDt, 0.0, 0.0);
+    if (cmd.goal_reached) {
+      break;
+    }
+    const double mid_yaw = robot.yaw + 0.5 * cmd.wz * kDt;
+    robot.x += cmd.vx * std::cos(mid_yaw) * kDt;
+    robot.y += cmd.vx * std::sin(mid_yaw) * kDt;
+    robot.yaw = std::remainder(robot.yaw + cmd.wz * kDt, 2.0 * M_PI);
+    if (robot.y < 0.0) {
+      max_negative_overshoot = std::max(max_negative_overshoot, -robot.y);
+    }
+  }
+  EXPECT_LT(max_negative_overshoot, 0.04)
+      << "Integral windup caused overshoot: " << max_negative_overshoot << " m";
+}
+
 }  // namespace
 }  // namespace umeonigiri_autonomy

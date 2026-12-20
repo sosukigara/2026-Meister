@@ -173,6 +173,7 @@ class ExactPathTracker : public nav2_core::Controller {
   }
   void deactivate() override {
     std::lock_guard<std::mutex> lock(state_mutex_);
+    clearance_speed_scale_ = 1.0;
     core_.Reset();
     if (clock_) {
       last_cmd_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
@@ -305,19 +306,29 @@ class ExactPathTracker : public nav2_core::Controller {
       }
     }
 
-    if ((cmd.vx > 0.02 || std::abs(cmd.wz) > 0.02) && collision_check_time_s_ > 0.0) {
+    if ((std::abs(cmd.vx) > 0.02 || std::abs(cmd.wz) > 0.02) && collision_check_time_s_ > 0.0) {
       const ForwardClearance clearance =
           EvaluateForwardClearance(pose, cmd.vx, cmd.wz, cmd.remaining_dist_m);
       if (clearance.blocked) {
+        clearance_speed_scale_ = 1.0;
         core_.OnControlAborted();
         throw nav2_core::NoValidControl("ExactPathTracker detected imminent obstacle collision");
       }
-      if (clearance.speed_scale < 0.999) {
+      // Rate-limit clearance slowdown so downstream velocity_smoother does not distort curvature.
+      const double max_step_down = 2.5 * dt;
+      const double max_step_up = 1.5 * dt;
+      clearance_speed_scale_ = std::clamp(
+          clearance.speed_scale,
+          clearance_speed_scale_ - max_step_down,
+          clearance_speed_scale_ + max_step_up);
+      if (clearance_speed_scale_ < 0.999) {
         // Scale vx and wz together to preserve path curvature while yielding to high-cost cells.
-        cmd.vx *= clearance.speed_scale;
-        cmd.wz *= clearance.speed_scale;
+        cmd.vx *= clearance_speed_scale_;
+        cmd.wz *= clearance_speed_scale_;
         core_.OverrideLastCommand(cmd.vx, cmd.wz);
       }
+    } else {
+      clearance_speed_scale_ = std::min(1.0, clearance_speed_scale_ + 1.5 * dt);
     }
 
     geometry_msgs::msg::TwistStamped out;
@@ -344,6 +355,7 @@ class ExactPathTracker : public nav2_core::Controller {
 
   void reset() override {
     std::lock_guard<std::mutex> lock(state_mutex_);
+    clearance_speed_scale_ = 1.0;
     core_.Reset();
     if (clock_) {
       last_cmd_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
@@ -535,6 +547,7 @@ class ExactPathTracker : public nav2_core::Controller {
   rclcpp::Time last_cmd_time_{0, 0, RCL_ROS_TIME};
   double transform_tolerance_{0.15};
   double collision_check_time_s_{0.55};
+  double clearance_speed_scale_{1.0};
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_handle_;
 };
 

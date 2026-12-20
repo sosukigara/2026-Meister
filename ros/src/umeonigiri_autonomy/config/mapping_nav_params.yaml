@@ -157,7 +157,7 @@ velocity_smoother:
     # Run faster than 50 Hz controller with a non-interfering envelope so smoother
     # does not inject slew-rate phase lag into ExactPathTracker.
     smoothing_frequency: 100.0
-    scale_velocities: false
+    scale_velocities: true
     feedback: "OPEN_LOOP"
     max_velocity: [0.60, 0.0, 1.6]
     min_velocity: [-0.30, 0.0, -1.6]

@@ -143,6 +143,45 @@ class AckermannImuOdometry {
     }
   }
 
+  /// Update linear/yaw velocity from 6-wheel linear speeds [FL, FR, ML, MR, RL, RR] in m/s
+  /// (e.g. from /foc/wheel_states) using a slip-resistant trimmed mean.
+  void UpdateWheelVelocitiesMps(const std::array<double, 6>& wheel_mps, double now_s) noexcept {
+    if (!std::isfinite(now_s)) {
+      return;
+    }
+    for (double v : wheel_mps) {
+      if (!std::isfinite(v)) {
+        return;
+      }
+    }
+    std::array<double, 6> sorted = wheel_mps;
+    std::sort(sorted.begin(), sorted.end());
+    const double trimmed_mean = (sorted[1] + sorted[2] + sorted[3] + sorted[4]) * 0.25;
+    if (!std::isfinite(trimmed_mean)) {
+      return;
+    }
+    enc_vx_ = trimmed_mean;
+    has_enc_ = true;
+    has_foc_wheel_ = true;
+    last_enc_time_s_ = now_s;
+
+    const double fl = wheel_mps[0];
+    const double fr = wheel_mps[1];
+    const double ml = wheel_mps[2];
+    const double mr = wheel_mps[3];
+    const double rl = wheel_mps[4];
+    const double rr = wheel_mps[5];
+    const double v_left = (fl + ml + rl) / 3.0;
+    const double v_right = (fr + mr + rr) / 3.0;
+    const double spread_l = std::max({fl, ml, rl}) - std::min({fl, ml, rl});
+    const double spread_r = std::max({fr, mr, rr}) - std::min({fr, mr, rr});
+    enc_same_side_spread_ = std::max(spread_l, spread_r);
+    enc_wz_ = (std::isfinite(cfg_.track_width_m) && cfg_.track_width_m > 1e-3)
+                  ? ((v_right - v_left) / cfg_.track_width_m)
+                  : 0.0;
+    has_enc_diff_ = true;
+  }
+
   void UpdateImuReport(const ImuReport& imu, double now_s) noexcept {
     if (!std::isfinite(now_s)) {
       return;
@@ -233,7 +272,7 @@ class AckermannImuOdometry {
     }
 
     const double enc_age = now_s - last_enc_time_s_;
-    const bool enc_fresh = cfg_.use_encoder_feedback && has_enc_ &&
+    const bool enc_fresh = (cfg_.use_encoder_feedback || has_foc_wheel_) && has_enc_ &&
                            last_enc_time_s_ >= 0.0 &&
                            enc_age >= 0.0 && enc_age <= cfg_.encoder_timeout_s;
     const double cmd_age = now_s - last_cmd_time_s_;
@@ -416,6 +455,7 @@ class AckermannImuOdometry {
   double imu_wz_bias_ = 0.0;
   bool has_direct_gyro_ = false;
   bool has_enc_ = false;
+  bool has_foc_wheel_ = false;
   double enc_vx_ = 0.0;
   bool has_enc_diff_ = false;
   double enc_wz_ = 0.0;

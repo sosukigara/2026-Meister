@@ -57,6 +57,7 @@ class FocBridgeNode final : public rclcpp::Node {
     params.sync_slowdown_min_scale = declare_parameter<double>("sync_slowdown_min_scale", 0.40);
     params.sync_lag_threshold_ratio = declare_parameter<double>("sync_lag_threshold_ratio", 0.65);
     const double raw_control_hz = declare_parameter<double>("control_hz", 20.0);
+    const std::string cmd_vel_topic = declare_parameter<std::string>("cmd_vel_topic", "/cmd_vel");
 
     // Fail fast at startup rather than throwing inside rclcpp::spin callback.
     if (params.baud <= 0) {
@@ -121,14 +122,15 @@ class FocBridgeNode final : public rclcpp::Node {
         [] { return NowSeconds(); });
 
     cmd_sub_ = create_subscription<geometry_msgs::msg::Twist>(
-        "/cmd_vel", 10, [this](const geometry_msgs::msg::Twist& msg) {
+        cmd_vel_topic, 10, [this](const geometry_msgs::msg::Twist& msg) {
           if (!std::isfinite(msg.linear.x) || !std::isfinite(msg.angular.z)) {
             RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
-                                 "ignoring non-finite /cmd_vel");
+                                 "ignoring non-finite %s", cmd_vel_topic_.c_str());
             return;
           }
           core_->OnCmdVel(msg.linear.x, msg.angular.z);
         });
+    cmd_vel_topic_ = cmd_vel_topic;
 
     wheel_pub_ = create_publisher<sensor_msgs::msg::JointState>("/foc/wheel_states", 10);
     wheel_state_msg_.name = {"fl_wheel", "fr_wheel", "ml_wheel",
@@ -211,6 +213,7 @@ class FocBridgeNode final : public rclcpp::Node {
   std::unique_ptr<FocBridgeCore> core_;
   std::atomic<bool> rx_stop_{false};
   std::array<std::thread, kFocBoardCount> rx_threads_;
+  std::string cmd_vel_topic_{"/cmd_vel"};
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_sub_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr wheel_pub_;
   sensor_msgs::msg::JointState wheel_state_msg_;

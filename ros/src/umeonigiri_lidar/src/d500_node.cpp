@@ -74,6 +74,14 @@ public:
       this->declare_parameter<bool>("tilt_compensation_enabled", false);
     filter_cfg_.max_tilt_rad =
       this->declare_parameter<double>("max_tilt_rad", 0.25);
+    lidar_offset_x_ = this->declare_parameter<double>("lidar_offset_x", -0.0577);
+    lidar_offset_y_ = this->declare_parameter<double>("lidar_offset_y", 0.0);
+    if (!std::isfinite(lidar_offset_x_)) {
+      lidar_offset_x_ = 0.0;
+    }
+    if (!std::isfinite(lidar_offset_y_)) {
+      lidar_offset_y_ = 0.0;
+    }
     filter_cfg_ = umeonigiri_lidar::SanitizeScanFilterConfig(filter_cfg_);
 
     if (bins_ < 90 || bins_ > 7200) {
@@ -218,6 +226,13 @@ private:
         imu_sub_ = this->create_subscription<sensor_msgs::msg::Imu>(
           imu_topic_, rclcpp::SensorDataQoS(),
           [this](const sensor_msgs::msg::Imu::SharedPtr msg) {
+            // Skip yaw-only IMUs (e.g. M5Stack Tab5 with roll/pitch variance = 1e6) so
+            // tilt projection does not run useless per-point trig on zero roll/pitch.
+            if (msg->orientation_covariance[0] < 0.0 ||
+                msg->orientation_covariance[0] > 100.0 ||
+                msg->orientation_covariance[4] > 100.0) {
+              return;
+            }
             const auto & q = msg->orientation;
             if (!std::isfinite(q.x) || !std::isfinite(q.y) ||
                 !std::isfinite(q.z) || !std::isfinite(q.w)) {
@@ -451,12 +466,19 @@ private:
     const double scan_time_s =
       umeonigiri_lidar::ComputeScanTimeSec(frame.speed_dps, scan_frequency_);
     const auto [vx, wz] = activeOdomVelocity();
-    // Precompute tilt trig once per 12-point packet instead of per point.
+    const double vx_lidar = vx - wz * lidar_offset_y_;
+    const double vy_lidar = wz * lidar_offset_x_;
+    // Precompute tilt trig once per 12-point packet instead of per point; skip when no
+    // valid roll/pitch IMU sample is active (e.g. yaw-only M5Stack IMU).
     umeonigiri_lidar::TiltTransform tilt{};
+    bool apply_tilt = false;
     if (filter_cfg_.tilt_compensation_enabled) {
       const auto [roll, pitch] = latestImuRollPitch();
-      tilt = umeonigiri_lidar::TiltTransform::FromRollPitch(
-        roll, pitch, filter_cfg_.max_tilt_rad);
+      if (std::fabs(roll) > 1e-4 || std::fabs(pitch) > 1e-4) {
+        tilt = umeonigiri_lidar::TiltTransform::FromRollPitch(
+          roll, pitch, filter_cfg_.max_tilt_rad);
+        apply_tilt = true;
+      }
     }
 
     for (const auto & pt : frame.points) {
@@ -466,7 +488,7 @@ private:
       }
 
       const double frac = pt.angle_deg * (1.0 / 360.0);
-      addPoint(pt.angle_deg, frac, scan_time_s, vx, wz, tilt, pt.distance_mm, pt.intensity);
+      addPoint(pt.angle_deg, frac, scan_time_s, vx_lidar, vy_lidar, wz, apply_tilt, tilt, pt.distance_mm, pt.intensity);
       last_point_angle_deg_ = pt.angle_deg;
       has_last_angle_ = true;
     }
@@ -477,7 +499,9 @@ private:
     double point_fraction,
     double scan_time_s,
     double vx,
+    double vy,
     double wz,
+    bool apply_tilt,
     const umeonigiri_lidar::TiltTransform & tilt,
     uint16_t distance_mm,
     uint8_t intensity)
@@ -495,7 +519,7 @@ private:
 
     double final_deg = angle_deg + angle_offset_deg_;
     double range_m = static_cast<double>(distance_mm) * 0.001;
-    if (filter_cfg_.tilt_compensation_enabled) {
+    if (apply_tilt) {
       const double beam_rad = final_deg * kDegToRad;
       double corr_rad = 0.0;
       double corr_range = 0.0;
@@ -509,7 +533,8 @@ private:
     if (filter_cfg_.deskew_enabled) {
       const auto deskewed = umeonigiri_lidar::DeskewPointSE2(
         range_m, final_deg * kDegToRad, point_fraction, scan_time_s, vx, wz,
-        filter_cfg_.deskew_min_vx_mps, filter_cfg_.deskew_min_wz_rad_s, filter_cfg_.deskew_sign);
+        filter_cfg_.deskew_min_vx_mps, filter_cfg_.deskew_min_wz_rad_s,
+        filter_cfg_.deskew_sign, vy);
       final_deg = deskewed.angle_rad * kRadToDeg;
       range_m = deskewed.range_m;
     }
@@ -610,6 +635,8 @@ private:
   double range_max_;
   double scan_frequency_;
   double angle_offset_deg_;
+  double lidar_offset_x_{-0.0577};
+  double lidar_offset_y_{0.0};
 
   bool clockwise_;
   umeonigiri_lidar::ScanFilterConfig filter_cfg_{};

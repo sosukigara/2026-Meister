@@ -285,5 +285,35 @@ TEST(AckermannImuOdometryTest, DetectsWheelSlipFromSpreadAndImuMismatchAndDecays
   EXPECT_LT(odom.state().slip_cov_scale, 1.3);
 }
 
+TEST(AckermannImuOdometryTest, FocWheelVelocitiesOverrideOpenLoopScaleError) {
+  OdometryConfig cfg{};
+  cfg.use_encoder_feedback = false;  // Teensy STM32 encoder absent in Plan B FOC.
+  cfg.slip_wheel_spread_mps = 0.15;
+  cfg.slip_max_cov_scale = 6.0;
+
+  AckermannImuOdometry odom(cfg);
+  odom.Step(0.0);
+
+  // Command 0.25 m/s open-loop, but FOC caps actual wheel speed at 0.17 m/s.
+  const std::array<double, 6> foc_mps = {0.17, 0.17, 0.17, 0.17, 0.17, 0.17};
+  for (int i = 1; i <= 50; ++i) {
+    const double t = 0.02 * i;
+    odom.UpdateTwistCommand(0.25, 0.0, t);
+    odom.UpdateWheelVelocitiesMps(foc_mps, t);
+    odom.UpdateImuSample(0.0, 0.0, t);
+    odom.Step(t);
+  }
+  EXPECT_NEAR(odom.state().x, 0.17, 0.01);
+  EXPECT_NEAR(odom.state().vx, 0.17, 0.01);
+  EXPECT_FALSE(odom.state().slip_detected);
+
+  // Single-wheel spin on FL (0.50 m/s vs 0.17 m/s) triggers slip detection.
+  odom.UpdateWheelVelocitiesMps({0.50, 0.17, 0.17, 0.17, 0.17, 0.17}, 1.02);
+  odom.UpdateImuSample(0.0, 0.0, 1.02);
+  const auto& st_slip = odom.Step(1.02);
+  EXPECT_TRUE(st_slip.slip_detected);
+  EXPECT_GT(st_slip.slip_cov_scale, 2.0);
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge

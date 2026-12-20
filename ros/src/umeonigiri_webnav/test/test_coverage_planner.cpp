@@ -37,18 +37,27 @@ TEST(CoveragePlanner, SweepsEntireFreeRoomWithWallClearance) {
   ASSERT_GE(wps.size(), 10u);
 
   double min_x = 1e9, max_x = -1e9, min_y = 1e9, max_y = -1e9;
-  for (const auto& wp : wps) {
+  int turnaround_stops = 0;
+  for (std::size_t i = 0; i < wps.size(); ++i) {
+    const auto& wp = wps[i];
     // Must stay at least ~0.35m inside [-2.0, +2.0] walls
     EXPECT_GE(wp.x, -1.65);
     EXPECT_LE(wp.x, 1.65);
     EXPECT_GE(wp.y, -1.65);
     EXPECT_LE(wp.y, 1.65);
-    EXPECT_FALSE(wp.stop);
+    if (wp.stop) {
+      ++turnaround_stops;
+      // Turnaround stop must occur only before a lane heading reversal (never on the final point).
+      ASSERT_LT(i + 1, wps.size());
+      EXPECT_GT(std::abs(std::remainder(wps[i + 1].yaw - wp.yaw, 2.0 * M_PI)), 1.5);
+    }
     min_x = std::min(min_x, wp.x);
     max_x = std::max(max_x, wp.x);
     min_y = std::min(min_y, wp.y);
     max_y = std::max(max_y, wp.y);
   }
+  EXPECT_GT(turnaround_stops, 0);
+  EXPECT_FALSE(wps.back().stop);
   // Must span most of the navigable 3.2m x 3.2m interior
   EXPECT_GT(max_x - min_x, 2.8);
   EXPECT_GT(max_y - min_y, 2.8);
