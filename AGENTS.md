@@ -24,7 +24,7 @@ MCU / firmware projects (PlatformIO):
 - `firmware/main_board/`: main ESP32 (steering, 4-DOF arm, gripper, `0xA5` binary protocol).
 - `firmware/foc_rover/`: unified FOC drive project (MKS ESP32 FOC V2.0, LA8308 90KV @ 12 V, 3 axle roles × M0/M1 dual-channel; `foc_test/` merged on 2026-12-02).
 - `firmware/foc_sensorless/`: sensorless FOC drive (hybrid I/f + MXLEMMING observer + 1:20 wheel-side AS5600).
-- `firmware/m5stack_imu/`: M5Stack Tab5 BMI270 IMU (`0xA5 0x84` 22-byte frame @ 20 Hz).
+- `firmware/m5stack_imu/`: M5Stack Tab5 BMI270 IMU (`0xA5 0x84` 22-byte frame @ 50 Hz).
 
 Goals: **G1** auto-drive / **G2** retrieve objects with the arm / **G3** manual operation.
 G1 is served by the nav, LiDAR, serial bridge and FOC layers. G2 is implemented in Gazebo

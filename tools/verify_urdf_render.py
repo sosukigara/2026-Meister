@@ -35,6 +35,11 @@ def load_stl(filename: str) -> np.ndarray:
                 raise ValueError(f"STL header truncated ({len(header)} bytes): {path}")
             count = struct.unpack("<I", header[80:84])[0]
             expected_bytes = count * 50
+            file_size = path.stat().st_size
+            if file_size < 84 or file_size - 84 < expected_bytes:
+                raise ValueError(
+                    f"STL payload truncated ({max(0, file_size - 84)} != {expected_bytes} bytes): {path}"
+                )
             payload = f.read(expected_bytes)
             if len(payload) != expected_bytes:
                 raise ValueError(

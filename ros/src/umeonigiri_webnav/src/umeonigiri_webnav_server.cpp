@@ -101,12 +101,12 @@ int main(int argc, char** argv) {
       umeonigiri_webnav::RosbagWorker::ResolveDefaultBagRoot(*webui_dir));
 
   httplib::Server server;
-  // 4 worker threads handles concurrent MJPEG stream + API polling without extra idle thread overhead.
-  std::size_t http_threads = 4;
+  // Keep worker headroom above kMaxMjpegStreams so emergency stop / teleop stop never starve.
+  std::size_t http_threads = 8;
   if (const char* env = std::getenv("MEISTER_WEBUI_THREADS"); env != nullptr && env[0] != '\0') {
     char* end = nullptr;
     const long parsed = std::strtol(env, &end, 10);
-    if (end != env && *end == '\0' && parsed >= 2 && parsed <= 16) {
+    if (end != env && *end == '\0' && parsed >= 6 && parsed <= 16) {
       http_threads = static_cast<std::size_t>(parsed);
     }
   }

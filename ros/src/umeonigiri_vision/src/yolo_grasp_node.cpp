@@ -816,7 +816,10 @@ private:
           RCLCPP_WARN(node_->get_logger(), "カメラ取得失敗が続いたため再接続します: %s",
             device_.c_str());
           capture_.release();
-          tracker_.Reset();
+          {
+            std::lock_guard<std::mutex> tlock(tracker_mutex_);
+            tracker_.Reset();
+          }
           read_failures = 0;
           std::this_thread::sleep_for(std::chrono::milliseconds(100));
         } else {
@@ -884,7 +887,10 @@ private:
           RCLCPP_WARN(node_->get_logger(), "カメラデコード失敗が続いたため再接続します: %s",
             device_.c_str());
           capture_.release();
-          tracker_.Reset();
+          {
+            std::lock_guard<std::mutex> tlock(tracker_mutex_);
+            tracker_.Reset();
+          }
           read_failures = 0;
           std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }

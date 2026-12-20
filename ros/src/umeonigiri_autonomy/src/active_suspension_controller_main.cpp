@@ -84,8 +84,8 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
     susp_sub_ = create_subscription<sensor_msgs::msg::JointState>(
         "/chassis/suspension_cmd", 10,
         [this](const sensor_msgs::msg::JointState::SharedPtr msg) {
-          if (msg->header.frame_id == kAutoFrameId) return;
-          bool all_zero = !msg->position.empty();
+          if (msg->header.frame_id == kAutoFrameId || msg->position.empty()) return;
+          bool all_zero = true;
           for (double p : msg->position) {
             if (!std::isfinite(p) || std::abs(p) > 1e-3) {
               all_zero = false;

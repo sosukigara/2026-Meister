@@ -17,6 +17,7 @@ class PwmServoChannel : public IServoChannel {
   bool begin() override;
   bool setAngleTenths(int16_t tenths) override;
   void neutral() override;
+  void disable();
 
  private:
   int8_t pin_;

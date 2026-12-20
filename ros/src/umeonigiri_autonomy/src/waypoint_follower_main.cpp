@@ -23,9 +23,7 @@ constexpr auto kGoalResponseTimeout = std::chrono::seconds(10);
 
 int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
-  auto node = std::make_shared<rclcpp::Node>(
-      "waypoint_follower", rclcpp::NodeOptions().parameter_overrides(
-                               {rclcpp::Parameter("use_sim_time", true)}));
+  auto node = std::make_shared<rclcpp::Node>("waypoint_follower");
   auto client = rclcpp_action::create_client<NavigateToPose>(node, "navigate_to_pose");
 
   if (!client->wait_for_action_server(std::chrono::seconds(30))) {

@@ -141,6 +141,12 @@ void Arm::disableTorque() {
     s.setTorqueEnable(false);
   }
   gripperBusChannel_.setTorqueEnable(false);
+  shoulderPwmServo_.disable();
+#elif !defined(MSTE_SERVO_DRIVER_DEBUG)
+  for (auto& s : armServos_) {
+    s.disable();
+  }
+  gripperServoChannel_.disable();
 #endif
 }
 

@@ -185,21 +185,22 @@ void handleLine(const char* line) {
       activeDrive().runStep2CharacteriseMotor(has_arg ? val : sl_cfg::kCharVoltageDefaultV);
       break;
     case '3':
-      bridge_cmd_active[activeChannelIdx()] = true;
-      last_bridge_cmd_ms[activeChannelIdx()] = millis();
       if (!has_arg) {
         Serial.println(F("#ERR usage: 3 <motor_rps>"));
-      } else {
-        activeDrive().runStep3NoLoadMotorRps(val, peerActive());
+      } else if (activeDrive().runStep3NoLoadMotorRps(val, peerActive())) {
+        const int ch = activeChannelIdx();
+        bridge_cmd_active[ch] = (fabsf(val) * 6.28318530718f) >= 0.5f;
+        last_bridge_cmd_ms[ch] = millis();
       }
       break;
     case '4':
-      bridge_cmd_active[activeChannelIdx()] = true;
-      last_bridge_cmd_ms[activeChannelIdx()] = millis();
       if (!has_arg) {
         Serial.println(F("#ERR usage: 4 <wheel_rps>"));
-      } else {
-        activeDrive().runStep4WheelRps(val, peerActive());
+      } else if (activeDrive().runStep4WheelRps(val, peerActive())) {
+        const int ch = activeChannelIdx();
+        bridge_cmd_active[ch] =
+            (fabsf(val) * sl_cfg::kGearRatio * 6.28318530718f) >= 0.5f;
+        last_bridge_cmd_ms[ch] = millis();
       }
       break;
     case 'A':

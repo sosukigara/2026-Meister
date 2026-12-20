@@ -73,14 +73,17 @@ void TeleopWorker::Stop() {
       thread_.join();
     }
   }
-  if (timer_) {
-    timer_->cancel();
-    timer_.reset();
+  rclcpp::TimerBase::SharedPtr timer_to_cancel;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    timer_to_cancel = std::move(timer_);
+    cmd_vel_pub_.reset();
+    suspension_pub_.reset();
+  }
+  if (timer_to_cancel) {
+    timer_to_cancel->cancel();
   }
   joint_state_sub_.reset();
-  std::lock_guard<std::mutex> lock(mutex_);
-  cmd_vel_pub_.reset();
-  suspension_pub_.reset();
 }
 
 nlohmann::json TeleopWorker::Status() const {
@@ -122,6 +125,8 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
   const bool moving = (std::abs(clamped_vx) > 1e-4) || (std::abs(clamped_wz) > 1e-4);
 
   bool rising_edge = false;
+  bool wait_cancel_in_progress = false;
+  rclcpp::TimerBase::SharedPtr timer_copy;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     rising_edge = moving && !drive_active_;
@@ -130,8 +135,15 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
     drive_active_ = moving;
     if (rising_edge) {
       canceling_autonomy_ = true;
+    } else if (canceling_autonomy_) {
+      wait_cancel_in_progress = true;
     }
     last_drive_cmd_ = std::chrono::steady_clock::now();
+    timer_copy = timer_;
+  }
+
+  if (wait_cancel_in_progress) {
+    return "";
   }
 
   // Cancel active autonomy or voice commands once on drive start before publishing velocity.
@@ -148,10 +160,11 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
       return "";
     }
     last_drive_cmd_ = std::chrono::steady_clock::now();
+    timer_copy = timer_;
   }
 
-  if (moving && timer_ && timer_->is_canceled()) {
-    timer_->reset();
+  if (moving && timer_copy && timer_copy->is_canceled()) {
+    timer_copy->reset();
   }
   PublishTwist(moving ? clamped_vx : 0.0, moving ? clamped_wz : 0.0);
   return "";
@@ -180,14 +193,16 @@ std::string TeleopWorker::SetSuspension(double rocker_left, double rocker_right,
       std::clamp(bogie_left, -kBogieLimitRad, kBogieLimitRad),
       std::clamp(bogie_right, -kBogieLimitRad, kBogieLimitRad),
   };
+  rclcpp::TimerBase::SharedPtr timer_copy;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     target_susp_ = clamped;
     suspension_mode_ = mode;
     suspension_commanded_ = true;
+    timer_copy = timer_;
   }
-  if (timer_ && timer_->is_canceled()) {
-    timer_->reset();
+  if (timer_copy && timer_copy->is_canceled()) {
+    timer_copy->reset();
   }
   PublishSuspension(clamped);
   return "";
@@ -195,13 +210,15 @@ std::string TeleopWorker::SetSuspension(double rocker_left, double rocker_right,
 
 void TeleopWorker::ResetSuspension() {
   const std::array<double, 4> zeros = {0.0, 0.0, 0.0, 0.0};
+  rclcpp::TimerBase::SharedPtr timer_copy;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     target_susp_ = zeros;
     suspension_commanded_ = true;
+    timer_copy = timer_;
   }
-  if (timer_ && timer_->is_canceled()) {
-    timer_->reset();
+  if (timer_copy && timer_copy->is_canceled()) {
+    timer_copy->reset();
   }
   PublishSuspension(zeros);
 }
@@ -215,6 +232,7 @@ void TeleopWorker::OnTimer() {
   std::array<double, 4> susp_angles{};
 
   bool idle_now = false;
+  rclcpp::TimerBase::SharedPtr timer_copy;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     ++tick_count_;
@@ -235,6 +253,9 @@ void TeleopWorker::OnTimer() {
       susp_angles = target_susp_;
     }
     idle_now = !drive_active_ && !suspension_commanded_;
+    if (idle_now) {
+      timer_copy = timer_;
+    }
   }
 
   if (publish_drive) {
@@ -245,8 +266,8 @@ void TeleopWorker::OnTimer() {
   if (publish_susp) {
     PublishSuspension(susp_angles);
   }
-  if (idle_now && timer_) {
-    timer_->cancel();
+  if (idle_now && timer_copy) {
+    timer_copy->cancel();
   }
 }
 

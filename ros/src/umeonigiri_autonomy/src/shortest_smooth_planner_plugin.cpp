@@ -18,6 +18,8 @@
 #include "rcl_interfaces/msg/set_parameters_result.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_lifecycle/lifecycle_node.hpp"
+#include "tf2/exceptions.h"
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "umeonigiri_autonomy/shortest_smooth_planner_core.hpp"
 
 namespace umeonigiri_autonomy {
@@ -29,7 +31,7 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
       std::string name,
       std::shared_ptr<tf2_ros::Buffer> tf,
       std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_ros) override {
-    (void)tf;
+    tf_ = std::move(tf);
     node_ = parent;
     name_ = std::move(name);
     costmap_ros_ = std::move(costmap_ros);
@@ -161,8 +163,30 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
       throw nav2_core::PlannerException("Costmap is null");
     }
 
-    const Point2D start_pt{start.pose.position.x, start.pose.position.y};
-    const Point2D goal_pt{goal.pose.position.x, goal.pose.position.y};
+    geometry_msgs::msg::PoseStamped start_in_global = start;
+    geometry_msgs::msg::PoseStamped goal_in_global = goal;
+    auto transform_to_global = [&](geometry_msgs::msg::PoseStamped& ps, const char* label) {
+      if (!ps.header.frame_id.empty() && ps.header.frame_id != path.header.frame_id) {
+        if (!tf_) {
+          throw nav2_core::PlannerException(
+              std::string("TF buffer unavailable to transform ") + label + " pose into " +
+              path.header.frame_id);
+        }
+        try {
+          geometry_msgs::msg::PoseStamped in = ps;
+          in.header.stamp = rclcpp::Time(0, 0, clock_->get_clock_type());
+          ps = tf_->transform(in, path.header.frame_id, tf2::durationFromSec(0.2));
+        } catch (const tf2::TransformException& ex) {
+          throw nav2_core::PlannerException(
+              std::string("Failed to transform ") + label + " pose: " + ex.what());
+        }
+      }
+    };
+    transform_to_global(start_in_global, "start");
+    transform_to_global(goal_in_global, "goal");
+
+    const Point2D start_pt{start_in_global.pose.position.x, start_in_global.pose.position.y};
+    const Point2D goal_pt{goal_in_global.pose.position.x, goal_in_global.pose.position.y};
     if (!std::isfinite(start_pt.x) || !std::isfinite(start_pt.y) ||
         !std::isfinite(goal_pt.x) || !std::isfinite(goal_pt.y)) {
       throw nav2_core::PlannerException("Non-finite start or goal pose in ShortestSmoothPlanner");
@@ -263,12 +287,13 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
       path.poses.push_back(ps);
     }
     if (!path.poses.empty()) {
-      path.poses.back().pose.orientation = goal.pose.orientation;
+      path.poses.back().pose.orientation = goal_in_global.pose.orientation;
     }
     return path;
   }
 
  private:
+  std::shared_ptr<tf2_ros::Buffer> tf_;
   rclcpp_lifecycle::LifecycleNode::WeakPtr node_;
   std::string name_;
   std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_ros_;

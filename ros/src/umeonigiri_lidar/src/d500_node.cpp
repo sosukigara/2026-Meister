@@ -302,6 +302,14 @@ private:
     rx_buffer_.clear();
     rx_head_ = 0;
     has_last_angle_ = false;
+    {
+      std::lock_guard<std::mutex> lock(odom_mutex_);
+      latest_odom_ns_ = 0;
+    }
+    {
+      std::lock_guard<std::mutex> lock(imu_mutex_);
+      latest_imu_ns_ = 0;
+    }
     resetScan();
   }
 
@@ -335,6 +343,7 @@ private:
         "Unsupported baudrate %d; falling back to 230400.",
         baudrate_
       );
+      baudrate_ = 230400;
     }
 
     if (cfsetispeed(&tty, speed) != 0 || cfsetospeed(&tty, speed) != 0) {
@@ -440,6 +449,10 @@ private:
         umeonigiri_lidar::CompactRxBufferIfNeeded(rx_buffer_, rx_head_);
         constexpr size_t kMaxRxBufferBytes = 65536;
         if (rx_buffer_.size() - rx_head_ + static_cast<size_t>(n) > kMaxRxBufferBytes) {
+          RCLCPP_WARN_THROTTLE(
+            this->get_logger(), *this->get_clock(), 5000,
+            "LiDAR RX buffer overflow (%zu bytes); dropping buffered data",
+            rx_buffer_.size() - rx_head_);
           rx_buffer_.clear();
           rx_head_ = 0;
         }

@@ -688,7 +688,7 @@ std::vector<YoloBox> RknnYolo::Detect(
   input.type = RKNN_TENSOR_UINT8;
   input.size = static_cast<uint32_t>(input_buffer_.size());
   input.fmt = RKNN_TENSOR_NHWC;
-  input.buf = input_buffer_.data();
+  input.buf = input_ptr;
   input.pass_through = 0;
 
   std::array<rknn_output, kBranchCount * 3> outputs{};

@@ -65,7 +65,7 @@ flowchart TB
 | :--- | :--- | :---: | :--- | :--- | :---: | :--- |
 | Wheel Drive (6WD) | FL, FR, ML, MR, RL, RR | 6 | Eaglepower **LA8308 90KV** (1:20 gear) | 3x MKS ESP32 FOC V2.0 (M0/M1) + 6x AS5600 | 3S LiPo direct | Confirmed; `foc_sensorless` (Plan B) bench-verified |
 | Steering (4WS) | FL, FR, RL, RR (ML/MR fixed) | 4 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), ESP32 UART1 (`TX27/RX13`, 1 Mbps) | 3S LiPo direct | Active (`MSTE_ENABLE_BUS_SERVO=1`); **IDs 1 (FL), 2 (FR), 3 (RL), 4 (RR)** |
-| Suspension | Rocker L/R, Bogie L/R | 4 | **DS 150 kg** servo (e.g. RDS51150) | ESP32 50 Hz LEDC PWM (`GPIO 4, 5, 18, 19`) | 3S LiPo direct | Active via `kCmdRockerAngle (0x05)` & `/chassis/suspension_cmd` (`±60°`) |
+| Suspension | Rocker L/R, Bogie L/R | 4 | **DS 150 kg** servo (e.g. RDS51150) | ESP32 50 Hz LEDC PWM (`GPIO 4, 21, 18, 19`) | 3S LiPo direct | Active via `kCmdRockerAngle (0x05)` & `/chassis/suspension_cmd` (`±60°`) |
 | Arm J1 | Base Yaw (Azimuth) | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Active; **STS3235 ID 5** |
 | Arm J2 | Shoulder Pitch | 1 | **RDS51150** (150 kg) or **RDS5160** (60 kg) | ESP32 50 Hz LEDC PWM (`GPIO 23`) | 3S LiPo direct | Active; verify physical model (`RDS51150` vs `RDS5160`) |
 | Arm J3 | Elbow Pitch | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Active; **STS3235 ID 6** |
@@ -132,7 +132,7 @@ Source: [Akizuki Denshi 131227](https://akizukidenshi.com/catalog/g/g131227/).
 - **Direct 3S Distribution (No DC-DC on Actuator Bus)**:
   - **Waveshare 25514 (Akizuki 131227) + FEETECH STS3235 12V**: Direct 3S LiPo fits cleanly inside the driver board's **9–12.6 V** rating and stays below the STS3235 **14 V** overvoltage protection threshold.
   - **3× MKS ESP32 FOC V2.0 + 6× LA8308**: Direct 3S LiPo matches the firmware's **12 V** rail configuration (`kSupplyVolts = 12.0 V`, start UVP `10.0 V`, runtime UVP `9.0 V`, OVP `14.5–16.0 V`).
-  - **High-Torque PWM Servos (DS 150 kg / Arm J1–J2)**: Supplied from 3S direct — verify that the specific DS servo variant installed is rated for 12 V / 12.6 V (not a 6–8.4 V variant).
+  - **High-Torque PWM Servos (DS 150 kg Rocker-Bogie / Arm J2)**: Supplied from 3S direct — verify that the specific DS servo variant installed is rated for 12 V / 12.6 V (not a 6–8.4 V variant).
 - **Compute Power (Orange Pi 5 Max)**: Separate 5 V supply (e.g., USB-C PD / power bank; exact source **TBD**).
 - **Protection**: Verify main fuse / circuit breaker and emergency-stop (E-stop) switch wiring.
 

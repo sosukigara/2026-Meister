@@ -23,9 +23,9 @@ flowchart TB
   end
 
   subgraph HW["Real Hardware (All USB Links)"]
-    MAIN["firmware/main_board/ (ESP32)<br/>0xA5 Binary @ 115200<br/>Steer / Arm / Gripper PWM<br/>(MSTE_ENABLE_IMU=0, Bus Phase 2: Waveshare 131227)"]
+    MAIN["firmware/main_board/ (ESP32)<br/>0xA5 Binary @ 115200<br/>STS3235 Bus (IDs 1-8) + Rocker/J2 PWM<br/>(MSTE_ENABLE_IMU=0, MSTE_ENABLE_BUS_SERVO=1: Waveshare 25514)"]
     FOC["firmware/foc_rover/ x3 (MKS ESP32 FOC V2.0)<br/>FRONT / MID / REAR (M0/M1)<br/>LA8308 90KV @ 12V, AS5600, 50Hz CSV / #FAULT E-Stop"]
-    M5["firmware/m5stack_imu/ (M5Stack Tab5)<br/>BMI270 -> 0xA5 0x84 (22B, 20Hz)"]
+    M5["firmware/m5stack_imu/ (M5Stack Tab5)<br/>BMI270 -> 0xA5 0x84 (22B, 50Hz)"]
   end
 
   SB <-->|"USB-UART 115200 bps"| MAIN
@@ -120,7 +120,7 @@ hal/bus_protocol ← Arduino-independent (testable with pio test -e native)
 | Arm J1 / J2 | FEETECH STS3235 12V (J1, ID 5) / RDS51150 or RDS5160 (J2, `GPIO 23`) | 2 | Bus (J1) + PWM (J2) |
 | Arm J3 / J4 / Gripper | FEETECH STS3235 12V | 1 + 1 + 1 | Bus IDs 6, 7, 8 (Waveshare 25514 / Akizuki 131227) |
 
-> Protocol axis counts (`steering 4ch` / `arm 4ch` / `gripper 1ch` / `rocker 4ch`) are derived from `ros/config/meister_robot.yaml` → `hal/generated_config.h` (R7).
+> Protocol axis counts (`steering 6ch` frozen frame with 4 physical STS3235 steering servos / `arm 4ch` / `gripper 1ch` / `rocker 4ch`) are derived from `ros/config/meister_robot.yaml` → `hal/generated_config.h` (R7).
 
 ## 8. Unverified Values (Not Filled In by Guesswork)
 

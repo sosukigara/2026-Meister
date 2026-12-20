@@ -33,6 +33,11 @@ class StsBus {
 
  private:
   bool sendPacket(const uint8_t* data, size_t len);
+  void recordFailure() {
+    if (consecutiveFailures_ < 0xFFFFu) {
+      ++consecutiveFailures_;
+    }
+  }
 
   bool ready_ = false;
   int8_t dirPin_ = -1;

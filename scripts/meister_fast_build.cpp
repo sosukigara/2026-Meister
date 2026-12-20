@@ -935,18 +935,17 @@ int main(int argc, char **argv) {
   if (argc >= 2 && std::strcmp(argv[1], "--clean-stale") == 0) {
     std::string_view domain = "5";
     bool quiet = false;
+    bool has_domain = false;
     std::string_view custom;
-    int idx = 2;
-    if (idx < argc && argv[idx][0] != '-') {
-      domain = argv[idx++];
-    }
-    while (idx < argc) {
+    for (int idx = 2; idx < argc; ++idx) {
       if (std::strcmp(argv[idx], "--quiet") == 0) {
         quiet = true;
+      } else if (!has_domain) {
+        domain = argv[idx];
+        has_domain = true;
       } else if (custom.empty()) {
         custom = argv[idx];
       }
-      ++idx;
     }
     return RunCleanStale(domain, quiet, custom);
   }

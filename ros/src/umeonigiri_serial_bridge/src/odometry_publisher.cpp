@@ -110,7 +110,7 @@ void OdometryPublisher::StepAndPublish(double now_s) {
     odom->twist.covariance[14] = 1e-6;
     odom->twist.covariance[21] = 1e-6;
     odom->twist.covariance[28] = 1e-6;
-    odom->twist.covariance[35] = cfg.twist_cov_wz * cov_scale;
+    odom->twist.covariance[35] = cfg.twist_cov_wz * yaw_cov_scale;
     odom_pub_->publish(std::move(odom));
   }
 }

@@ -53,7 +53,11 @@ bool StsBus::writeTorqueEnable(uint8_t id, bool enable) {
   const size_t n = bus::BuildWrite(pkt, sizeof(pkt), id,
                                    feetech::reg::eprom::kTorqueEnable, &val, 1,
                                    feetech::kEndianness);
-  return sendPacket(pkt, n);
+  if (n == 0 || !sendPacket(pkt, n)) {
+    recordFailure();
+    return false;
+  }
+  return true;
 }
 
 bool StsBus::writeMotionProfile(uint8_t id, uint16_t speedStepsPerSec, uint8_t accel) {
@@ -61,13 +65,18 @@ bool StsBus::writeMotionProfile(uint8_t id, uint16_t speedStepsPerSec, uint8_t a
   const size_t nAcc = bus::BuildWrite(pkt, sizeof(pkt), id,
                                       feetech::reg::eprom::kAcceleration, &accel, 1,
                                       feetech::kEndianness);
-  const bool accOk = sendPacket(pkt, nAcc);
+  const bool accOk = (nAcc > 0) && sendPacket(pkt, nAcc);
   uint8_t spd[2];
   bus::SplitWord(speedStepsPerSec, spd, feetech::kEndianness);
   const size_t nSpd = bus::BuildWrite(pkt, sizeof(pkt), id,
                                       feetech::reg::eprom::kGoalSpeed, spd, 2,
                                       bus::Endianness::kLittle);
-  return accOk && sendPacket(pkt, nSpd);
+  const bool spdOk = (nSpd > 0) && sendPacket(pkt, nSpd);
+  if (!accOk || !spdOk) {
+    recordFailure();
+    return false;
+  }
+  return true;
 }
 
 bool StsBus::writeGoalPos(uint8_t id, uint16_t steps) {
@@ -78,7 +87,11 @@ bool StsBus::writeGoalPos(uint8_t id, uint16_t steps) {
   const size_t n = bus::BuildWrite(pkt, sizeof(pkt), id,
                                    feetech::reg::eprom::kGoalPosL, data, 2,
                                    bus::Endianness::kLittle);
-  return sendPacket(pkt, n);
+  if (n == 0 || !sendPacket(pkt, n)) {
+    recordFailure();
+    return false;
+  }
+  return true;
 }
 
 bool StsBus::syncWriteGoalPos(const uint8_t* ids, const uint16_t* steps,
@@ -86,7 +99,11 @@ bool StsBus::syncWriteGoalPos(const uint8_t* ids, const uint16_t* steps,
   uint8_t pkt[feetech::kMaxPacketSize];
   const size_t n = bus::BuildSyncWrite(
       pkt, sizeof(pkt), feetech::reg::eprom::kGoalPosL, ids, steps, count);
-  return sendPacket(pkt, n);
+  if (n == 0 || !sendPacket(pkt, n)) {
+    recordFailure();
+    return false;
+  }
+  return true;
 }
 
 bool StsBus::readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs) {
@@ -100,7 +117,7 @@ bool StsBus::readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs) 
   const size_t n = bus::BuildRead(pkt, sizeof(pkt), id,
                                   feetech::reg::sram::kPresentPosL, 2);
   if (n == 0 || !sendPacket(pkt, n)) {
-    ++consecutiveFailures_;
+    recordFailure();
     return false;
   }
   // Buffer candidate echo bytes; only discard if all n bytes match the TX packet exactly.
@@ -145,7 +162,7 @@ bool StsBus::readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs) 
       }
     }
   }
-  ++consecutiveFailures_;
+  recordFailure();
   return false;
 }
 
@@ -198,7 +215,7 @@ bool StsBus::ping(uint8_t id, uint32_t timeoutUs) {
       }
     }
   }
-  ++consecutiveFailures_;
+  recordFailure();
   return false;
 }
 
@@ -229,11 +246,13 @@ bool BusServoChannel::begin() {
   constexpr uint8_t kStartupAccel = 20;
   bus_.writeMotionProfile(id_, kStartupSpeedStepsPerSec, kStartupAccel);
   uint16_t presentSteps = 0;
-  if (bus_.readPresentPos(id_, &presentSteps)) {
-    lastReadTenths_ = feetech::CenteredStepsToTenths(presentSteps, rangeMinTenths_,
-                                                     rangeMaxTenths_, direction_, offsetSteps_);
-    bus_.writeGoalPos(id_, presentSteps);
+  if (!bus_.readPresentPos(id_, &presentSteps)) {
+    ready_ = false;
+    return false;
   }
+  lastReadTenths_ = feetech::CenteredStepsToTenths(presentSteps, rangeMinTenths_,
+                                                   rangeMaxTenths_, direction_, offsetSteps_);
+  bus_.writeGoalPos(id_, presentSteps);
   bus_.writeTorqueEnable(id_, true);
   return true;
 }

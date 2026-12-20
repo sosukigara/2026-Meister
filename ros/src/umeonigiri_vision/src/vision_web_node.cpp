@@ -165,7 +165,10 @@ class VisionWebNode final : public rclcpp::Node {
       const auto& hyp = det.results.front().hypothesis;
       int class_id = -1;
       try {
-        class_id = static_cast<int>(std::stod(hyp.class_id));
+        const double parsed = std::stod(hyp.class_id);
+        if (std::isfinite(parsed) && parsed >= -2147483648.0 && parsed <= 2147483647.0) {
+          class_id = static_cast<int>(parsed);
+        }
       } catch (const std::exception&) {
         class_id = -1;
       }

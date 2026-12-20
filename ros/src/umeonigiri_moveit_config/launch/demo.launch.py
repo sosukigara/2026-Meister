@@ -126,7 +126,12 @@ def launch_setup(context, *args, **kwargs):
         name='arm_serial_bridge',
         prefix=little_prefix,
         output='screen',
-        parameters=[{'control_rate_hz': 50.0}],
+        parameters=[
+            PathJoinSubstitution(
+                [FindPackageShare('umeonigiri_moveit_config'), 'config', 'auto_grasp_real.yaml']
+            ),
+            {'control_rate_hz': 50.0},
+        ],
     )
 
     control_nodes = (

@@ -290,7 +290,8 @@ private:
       if (elapsed >= total_s) {
         break;
       }
-      next_tick += period;
+      const auto now_tp = std::chrono::steady_clock::now();
+      next_tick = std::max(next_tick + period, now_tp);
       std::this_thread::sleep_until(next_tick);
     }
 
@@ -310,7 +311,8 @@ private:
     // Wait briefly for closed-loop bus servos (axes with feedback) to settle within tolerance.
     if (!positions.empty()) {
       const auto & goal_q = positions.back();
-      const auto settle_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(350);
+      const auto settle_deadline = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(350);
       while (rclcpp::ok() && std::chrono::steady_clock::now() < settle_deadline) {
         if (gh->is_canceling() || traj_gen_.load() != my_gen) {
           break;

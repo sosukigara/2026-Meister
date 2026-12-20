@@ -181,10 +181,11 @@ inline int16_t CenteredStepsToTenthsUnwrapped(uint16_t steps, int16_t prevTenths
     return cur;
   }
   const int32_t diff = static_cast<int32_t>(cur) - static_cast<int32_t>(prevTenths);
-  if (diff > 1800) {
+  constexpr int32_t kBoundaryMarginTenths = 200;
+  if (diff > 1800 && prevTenths - rangeMinTenths < kBoundaryMarginTenths) {
     return rangeMinTenths;
   }
-  if (diff < -1800) {
+  if (diff < -1800 && rangeMaxTenths - prevTenths < kBoundaryMarginTenths) {
     return rangeMaxTenths;
   }
   return cur;

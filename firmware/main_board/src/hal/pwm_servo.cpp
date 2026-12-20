@@ -82,6 +82,12 @@ void PwmServoChannel::neutral() {
   setAngleTenths(mid);
 }
 
+void PwmServoChannel::disable() {
+  if (pin_ >= 0 && attached_) {
+    ledc::write(static_cast<uint8_t>(pin_), 0);
+  }
+}
+
 }  // namespace hal
 }  // namespace meister
 

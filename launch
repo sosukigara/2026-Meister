@@ -410,6 +410,7 @@ if (( SIM )); then
 else
     echo "=== 実機配線モード (SLAM + Nav2 + センサ/ドライバ + Web UI) を起動します ==="
     echo "=== Mode: real robot wiring (LD-D500: $MEISTAR_LIDAR_PORT / ESP32: $MEISTAR_SERIAL_PORT / IMU: $MEISTER_IMU_PORT) ==="
+    export MEISTER_USE_SIM_TIME=false
     export MEISTAR_USE_SIM_TIME=false
     export MEISTER_RUN_MODE=real
     VISION_MODEL=""
@@ -452,8 +453,8 @@ else
     PLAN_KEY="real_${VISION_BACKEND}_${VISION_THREADS}"
 fi
 
-# Include non-default extra args / ports in PLAN_KEY without colliding caches.
-if (( ${#EXTRA_LAUNCH_ARGS[@]} > 0 )) || (( ! SIM )); then
+# Include non-default extra/eco args / ports in PLAN_KEY without colliding caches.
+if (( ${#EXTRA_LAUNCH_ARGS[@]} > 0 || ${#ECO_LAUNCH_ARGS[@]} > 0 )) || (( ! SIM )); then
     _sig="$(printf '%s\n' "${LAUNCH_ARGS[@]}" | cksum)"
     PLAN_KEY="${PLAN_KEY}_${_sig%% *}"
     unset _sig
@@ -474,7 +475,9 @@ _plan_cache_fresh() {
       "$WS/install/umeonigiri_autonomy/share/umeonigiri_autonomy/worlds"/*.sdf \
       "$WS/install/umeonigiri_description/share/umeonigiri_description/urdf"/* \
       "$WS/install/umeonigiri_webnav/share/umeonigiri_webnav/launch"/*.py \
+      "$WS/install/umeonigiri_webnav/share/umeonigiri_webnav/config"/*.yaml \
       "$WS/install/umeonigiri_vision/share/umeonigiri_vision/launch"/*.py \
+      "$WS/install/umeonigiri_vision/share/umeonigiri_vision/config"/*.yaml \
       "$WS/install/umeonigiri_vision/share/umeonigiri_vision/models"/* \
       "$WS/install/umeonigiri_moveit_config/share/umeonigiri_moveit_config/launch"/*.py \
       "$WS/install/umeonigiri_moveit_config/share/umeonigiri_moveit_config/config"/*.yaml \

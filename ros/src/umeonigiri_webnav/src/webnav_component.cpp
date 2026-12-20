@@ -37,7 +37,7 @@ namespace umeonigiri_webnav {
 namespace {
 
 constexpr const char* kDefaultBindAddress = "0.0.0.0";
-constexpr std::size_t kDefaultHttpThreads = 4;
+constexpr std::size_t kDefaultHttpThreads = 8;
 
 const char* ResolveBindAddress() {
   const char* from_env = std::getenv("MEISTER_WEBUI_BIND");
@@ -48,7 +48,7 @@ std::size_t ResolveHttpThreadCount() {
   if (const char* env = std::getenv("MEISTER_WEBUI_THREADS"); env != nullptr && env[0] != '\0') {
     char* end = nullptr;
     const long parsed = std::strtol(env, &end, 10);
-    if (end != env && *end == '\0' && parsed >= 2 && parsed <= 16) {
+    if (end != env && *end == '\0' && parsed >= 6 && parsed <= 16) {
       return static_cast<std::size_t>(parsed);
     }
   }

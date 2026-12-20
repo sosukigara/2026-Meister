@@ -176,6 +176,15 @@ void BaseChassis::disableTorque() {
   for (auto& s : steerBusServos_) {
     s.setTorqueEnable(false);
   }
+#elif !defined(MSTE_SERVO_DRIVER_DEBUG)
+  for (auto& s : steerServos_) {
+    s.disable();
+  }
+#endif
+#if !defined(MSTE_SERVO_DRIVER_DEBUG)
+  for (auto& r : rockerServos_) {
+    r.disable();
+  }
 #endif
 }
 

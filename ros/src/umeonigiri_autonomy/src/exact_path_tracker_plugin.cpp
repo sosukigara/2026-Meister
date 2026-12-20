@@ -291,36 +291,38 @@ class ExactPathTracker : public nav2_core::Controller {
         const double gdist = std::hypot(gdx, gdy);
         const double cur_yaw = tf2::getYaw(pose.pose.orientation);
         const double goal_yaw = tf2::getYaw(goal_in_pose_frame.pose.orientation);
-        const double dyaw = std::remainder(goal_yaw - cur_yaw, 2.0 * M_PI);
-        const bool can_pivot =
-            (active_cfg_.min_turning_radius_m <= 1e-3) ||
-            active_cfg_.allow_in_place_rotation_with_min_radius;
-        if (gdist > 0.5 * active_cfg_.goal_xy_tolerance) {
-          const double bearing = std::atan2(gdy, gdx);
-          const double e_b = std::remainder(bearing - cur_yaw, 2.0 * M_PI);
-          if (can_pivot && std::abs(e_b) > 0.25) {
+        if (std::isfinite(cur_yaw) && std::isfinite(goal_yaw)) {
+          const double dyaw = std::remainder(goal_yaw - cur_yaw, 2.0 * M_PI);
+          const bool can_pivot =
+              (active_cfg_.min_turning_radius_m <= 1e-3) ||
+              active_cfg_.allow_in_place_rotation_with_min_radius;
+          if (gdist > 0.5 * active_cfg_.goal_xy_tolerance) {
+            const double bearing = std::atan2(gdy, gdx);
+            const double e_b = std::remainder(bearing - cur_yaw, 2.0 * M_PI);
+            if (can_pivot && std::abs(e_b) > 0.25) {
+              cmd.vx = 0.0;
+              cmd.wz = std::copysign(
+                  std::clamp(2.5 * std::abs(e_b), 0.08, active_cfg_.start_rotate_vel), e_b);
+            } else {
+              const double v_nudge = std::min(active_cfg_.max_linear_vel,
+                                              std::max(0.015, 0.5 * gdist));
+              cmd.vx = v_nudge;
+              cmd.wz = std::clamp(active_cfg_.k_theta * e_b,
+                                  -active_cfg_.max_angular_vel, active_cfg_.max_angular_vel);
+              if (active_cfg_.min_turning_radius_m > 1e-3) {
+                const double max_w = cmd.vx / active_cfg_.min_turning_radius_m;
+                cmd.wz = std::clamp(cmd.wz, -max_w, max_w);
+              }
+            }
+          } else if (can_pivot && std::abs(dyaw) > 1e-3) {
             cmd.vx = 0.0;
             cmd.wz = std::copysign(
-                std::clamp(2.5 * std::abs(e_b), 0.08, active_cfg_.start_rotate_vel), e_b);
-          } else {
-            const double v_nudge = std::min(active_cfg_.max_linear_vel,
-                                            std::max(0.015, 0.5 * gdist));
-            cmd.vx = v_nudge;
-            cmd.wz = std::clamp(active_cfg_.k_theta * e_b,
-                                -active_cfg_.max_angular_vel, active_cfg_.max_angular_vel);
-            if (active_cfg_.min_turning_radius_m > 1e-3) {
-              const double max_w = cmd.vx / active_cfg_.min_turning_radius_m;
-              cmd.wz = std::clamp(cmd.wz, -max_w, max_w);
-            }
+                std::clamp(2.5 * std::abs(dyaw), 0.06, active_cfg_.start_rotate_vel), dyaw);
           }
-        } else if (can_pivot && std::abs(dyaw) > 1e-3) {
-          cmd.vx = 0.0;
-          cmd.wz = std::copysign(
-              std::clamp(2.5 * std::abs(dyaw), 0.06, active_cfg_.start_rotate_vel), dyaw);
+          cmd.goal_reached = false;
+          goal_checker_nudged = true;
+          core_.OverrideLastCommand(cmd.vx, cmd.wz);
         }
-        cmd.goal_reached = false;
-        goal_checker_nudged = true;
-        core_.OverrideLastCommand(cmd.vx, cmd.wz);
       }
     }
 
@@ -409,6 +411,8 @@ class ExactPathTracker : public nav2_core::Controller {
     if (!costmap_frame.empty() && !local_pose.header.frame_id.empty() &&
         local_pose.header.frame_id != costmap_frame) {
       if (!tf_) {
+        res.blocked = true;
+        res.speed_scale = 0.0;
         return res;
       }
       try {

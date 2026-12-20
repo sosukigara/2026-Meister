@@ -507,6 +507,21 @@ private:
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
+    bool ready_after_wait = false;
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      ready_after_wait = joints_ready_;
+    }
+    if (!ready_after_wait) {
+      RCLCPP_ERROR(this->get_logger(),
+          "Timed out waiting for /joint_states during startup; aborting initial motion.");
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        busy_ = false;
+      }
+      set_state("ERROR");
+      return;
+    }
 
     command_gripper(grasp_cfg_.gripper_open_m);
     if (init_look_floor_) {
@@ -700,7 +715,7 @@ private:
       failed_positions_.erase(
           std::remove_if(
               failed_positions_.begin(), failed_positions_.end(),
-              [now_mono](const FailedPosition & fp) {return now_mono >= fp.expires_at_s;}),
+          [now_mono](const FailedPosition & fp) {return now_mono >= fp.expires_at_s;}),
           failed_positions_.end());
       failed_pos_copy.reserve(failed_positions_.size());
       for (const auto & fp : failed_positions_) {
@@ -754,9 +769,9 @@ private:
       if (!proj.has_value()) {continue;}
 
       const bool already_picked =
-          umeonigiri_grasp::is_position_excluded(
+        umeonigiri_grasp::is_position_excluded(
               proj->xyz, picked_pos_copy, grasp_cfg_.picked_exclusion_radius_m) ||
-          umeonigiri_grasp::is_position_excluded(
+        umeonigiri_grasp::is_position_excluded(
               proj->xyz, failed_pos_copy, grasp_cfg_.picked_exclusion_radius_m);
       if (!already_picked && !busy && stationary) {
         std::pair<std::string, Vec3> updated;
@@ -1300,6 +1315,9 @@ private:
 
     auto res_future = arm_client_->async_get_result(gh);
     if (res_future.wait_for(std::chrono::seconds(15)) != std::future_status::ready) {
+      RCLCPP_WARN(this->get_logger(), "Arm trajectory timed out; canceling active goal.");
+      auto cancel_future = arm_client_->async_cancel_goal(gh);
+      cancel_future.wait_for(std::chrono::seconds(2));
       return false;
     }
     auto wrapped = res_future.get();
@@ -1313,6 +1331,11 @@ private:
     Joint4 start_q{};
     {
       std::lock_guard<std::mutex> lk(mtx_);
+      if (!joints_ready_) {
+        RCLCPP_ERROR(this->get_logger(),
+            "Refusing move_joint_quintic before /joint_states received.");
+        return false;
+      }
       start_q = current_joints_;
     }
     const auto traj = umeonigiri_grasp::build_quintic_joint_trajectory(
@@ -1336,6 +1359,11 @@ private:
     Joint4 start_q{};
     {
       std::lock_guard<std::mutex> lk(mtx_);
+      if (!joints_ready_) {
+        RCLCPP_ERROR(this->get_logger(),
+            "Refusing move_cartesian_linear before /joint_states received.");
+        return false;
+      }
       start_q = current_joints_;
     }
     auto traj = umeonigiri_grasp::build_cartesian_linear_trajectory(
@@ -1386,6 +1414,9 @@ private:
 
     auto res_future = grip_client_->async_get_result(gh);
     if (res_future.wait_for(std::chrono::seconds(8)) != std::future_status::ready) {
+      RCLCPP_WARN(this->get_logger(), "Gripper action timed out; canceling active goal.");
+      auto cancel_future = grip_client_->async_cancel_goal(gh);
+      cancel_future.wait_for(std::chrono::seconds(2));
       return false;
     }
     auto wrapped = res_future.get();
@@ -2084,9 +2115,12 @@ private:
               "Retrying grasp for %s (%d/%d) after re-opening jaws.",
               label.c_str(), grasp_try + 1, max_tries);
           command_gripper(grasp_cfg_.gripper_open_m);
-          move_cartesian_linear(
-              final_plan.pre_grasp_xyz, grasp_cfg_.tip_pitch_rad,
-              final_plan.pre_grasp_joints, grasp_cfg_.strict_vertical_pitch, 0.20);
+          if (!move_cartesian_linear(
+                  final_plan.pre_grasp_xyz, grasp_cfg_.tip_pitch_rad,
+                  final_plan.pre_grasp_joints, grasp_cfg_.strict_vertical_pitch, 0.20))
+          {
+            goto cleanup;
+          }
           set_state("GRASPING");
           if (!move_cartesian_linear(
                   final_plan.target_xyz, grasp_cfg_.tip_pitch_rad,

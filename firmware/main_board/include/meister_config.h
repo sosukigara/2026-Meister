@@ -162,8 +162,14 @@ static_assert(!(kImuEnabled && kBusServoEnabledActive && (MSTE_BUS_UART0 == 0) &
 // Rocker-bogie 4-axis DS 150 kg PWM servos: derived from meister_robot.yaml.
 #ifndef MSTE_ROCKER_PIN0
 #define MSTE_ROCKER_PIN0 ::meister::config::kRockerPins[0]
+#endif
+#ifndef MSTE_ROCKER_PIN1
 #define MSTE_ROCKER_PIN1 ::meister::config::kRockerPins[1]
+#endif
+#ifndef MSTE_ROCKER_PIN2
 #define MSTE_ROCKER_PIN2 ::meister::config::kRockerPins[2]
+#endif
+#ifndef MSTE_ROCKER_PIN3
 #define MSTE_ROCKER_PIN3 ::meister::config::kRockerPins[3]
 #endif
 

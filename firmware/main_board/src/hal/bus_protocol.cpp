@@ -117,6 +117,9 @@ size_t BuildWrite(uint8_t* buf, size_t cap, uint8_t id,
   if (data == nullptr && length > 0) {
     return 0;
   }
+  if (endianness == Endianness::kBig && (length % 2) != 0) {
+    return 0;
+  }
   buf[feetech::kOffsetCmd] = feetech::kInstWrite;
   buf[feetech::kOffsetParam0] = address;
   if (length > 0) {

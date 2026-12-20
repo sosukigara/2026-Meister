@@ -166,8 +166,12 @@ fi
 echo "--- バックエンド: $BACKEND / カメラ: $DEVICE (${CAM_WIDTH}x${CAM_HEIGHT} @ $CAM_FPS Hz) / 処理レート: $RATE Hz / 推論スレッド: $THREADS ---"
 TASKSET_CMD=()
 if [ -n "$AFFINITY" ]; then
-    echo "--- CPU affinity: $AFFINITY (big コア固定) ---"
-    TASKSET_CMD=(taskset -c "$AFFINITY")
+    if command -v taskset >/dev/null 2>&1; then
+        echo "--- CPU affinity: $AFFINITY (big コア固定) ---"
+        TASKSET_CMD=(taskset -c "$AFFINITY")
+    else
+        echo "--- WARN: taskset が見つからないため CPU affinity ($AFFINITY) をスキップします ---" >&2
+    fi
 fi
 LAUNCH_ARGS=(
     backend:="$BACKEND"

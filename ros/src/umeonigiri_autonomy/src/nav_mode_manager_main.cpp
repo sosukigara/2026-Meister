@@ -212,10 +212,13 @@ class NavModeManager : public rclcpp::Node {
   bool BringUp(const LifecycleTarget& target) {
     if (!ApplyTransition(target, Transition::TRANSITION_CONFIGURE,
                          State::PRIMARY_STATE_INACTIVE)) {
-      // Allow activating if the node was already active or inactive.
+      // Allow activating only if the node was already active or inactive.
       const auto state = QueryState(target);
       if (state && *state == State::PRIMARY_STATE_ACTIVE) {
         return true;
+      }
+      if (!state || *state != State::PRIMARY_STATE_INACTIVE) {
+        return false;
       }
     }
     return ApplyTransition(target, Transition::TRANSITION_ACTIVATE,

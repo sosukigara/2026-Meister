@@ -36,6 +36,7 @@ void YawTracker::Reset() {
   last_roll_ = 0.0f;
   last_pitch_ = 0.0f;
   bias_samples_ = 0;
+  still_accum_us_ = 0;
   for (size_t i = 0; i < 3; ++i) {
     bias_sum_[i] = 0.0;
     filtered_accel_[i] = 0.0f;

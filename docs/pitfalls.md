@@ -65,9 +65,9 @@
 
 ## P9. Protocol Sync Pitfalls
 
-- `protocol.py` must match `meister_protocol.h` **byte-for-byte**.
-- Update both when changing axis counts (`test_protocol.py` / `test_protocol.cpp` verify identical output for identical input).
-- Protocol axis counts (`steering 4ch` / `arm 4ch` / `gripper 1ch` / `rocker 4ch`) are generated from `ros/config/meister_robot.yaml` into `hal/generated_config.h`.
+- PC-side C++ (`umeonigiri_serial_bridge`) compiles `firmware/main_board/src/meister_protocol.cpp` directly, guaranteeing **byte-for-byte** parity with `meister_protocol.h`.
+- Update `ros/config/meister_robot.yaml`, regenerate `hal/generated_config.h` via `tools/gen_config.py`, and update both firmware (`test_protocol.cpp`) and ROS 2 unit tests when changing axis counts.
+- Protocol axis counts (`steering 6ch` frozen frame with 4 physical STS3235 steering servos / `arm 4ch` / `gripper 1ch` / `rocker 4ch`) are generated from `ros/config/meister_robot.yaml` into `hal/generated_config.h`.
 
 ## P10. Unverified Values (Not Filled In by Guesswork)
 
@@ -96,9 +96,9 @@ All bus servos (steering IDs 1–4, arm J1/J3/J4 IDs 5–7, gripper ID 8) are un
 - Cause: Mali-G610 (Panfrost) on this machine only exposes **GL 3.3**, whereas Ogre2 shaders require **GL 4.3+** for SSBOs. `~/.gz/rendering/ogre2.log` logs `error: Too many vertex shader storage blocks (1/0)` and the depth buffer breaks.
 - **Workaround (effective, measured)**: Switch to software rendering, which provides GL 4.5:
   ```bash
-  LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./launch.sh --sim maze
+  LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./launch --sim maze
   ```
-  `launch.sh` enables this by default in simulation mode (`MEISTER_GL=hardware` disables it). Disable on machines with a real GPU.
+  `./launch` enables this by default in simulation mode (`MEISTER_GL=hardware` disables it). Disable on machines with a real GPU.
 - Switching to CPU ray LiDAR (`type="lidar"` / `type="ray"`) **does not work**: gz-sim 8 produces 0 points with CPU ray LiDAR (measured).
 - Vulkan (`--render-engine-api-backend vulkan`) is also unusable: no ICD is present and `mesa-vulkan-drivers` does not include `lavapipe`.
 - Software rendering is heavy, so pair it with `sensor_profile:=lite` (LiDAR 360 pts/5 Hz, camera 320×240/5 Hz; default is `full`). RTF is 0.89 in `maze` and ~0.2 in `warehouse` due to heavy meshes.
@@ -145,7 +145,7 @@ All bus servos (steering IDs 1–4, arm J1/J3/J4 IDs 5–7, gripper ID 8) are un
 
 ## P19. Simulation Vision Crashes on Default NPU Backend (Measured 2026-11-22)
 
-- Symptom: `./launch.sh --sim maze` launches, but `/detections` never publishes. Logs show `yolo_grasp_node ... exit code 1` and `Cannot read RKNN model: .../models/yolov8n-zoo.rknn`.
+- Symptom: `./launch --sim maze` launches, but `/detections` never publishes. Logs show `yolo_grasp_node ... exit code 1` and `Cannot read RKNN model: .../models/yolov8n-zoo.rknn`.
 - Cause: `mapping_nav.launch.py` included `pc_vision.launch.py` with no arguments, selecting the hardware default `backend:=npu`. The NPU binary (`yolo_grasp`) opens `/dev/video0` directly via V4L2 and cannot read Gazebo's `/camera/image_raw` topic. Moreover, `*.rknn` is gitignored, so fresh clones and worktrees lack the model.
 - Fix: Explicitly pass `backend:=onnx`, `use_pc_camera:=false`, and `model_path:=.../yolov8n-320.onnx` in simulation. When the ONNX model is missing, skip launching the detector and log only `ros2 run umeonigiri_vision download_model` (avoiding crashing processes).
 - Thread count: Running ONNX with 4 threads contends with `gz` (`llvmpipe`) for CPU. In `maze`/`lite`/320, measured RTF was 0.828 (no vision) → 0.641 (4 threads) → 0.680 (2 threads). With 2 threads, detection still tracks at 3.8 Hz (camera 4.4 Hz) while detector CPU drops 1.03 → 0.55 cores.

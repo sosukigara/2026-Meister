@@ -57,6 +57,9 @@ void CommandDispatch::feedRxByte(uint8_t byte, uint32_t nowMs) {
 
 void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
   using namespace proto;
+  if (estopActive_ && frame.type != kCmdEstop) {
+    return;
+  }
   switch (frame.type) {
     case kCmdSteeringAngle: {
       int16_t angles[kNumSteeringServos];
@@ -128,6 +131,9 @@ void CommandDispatch::tick(uint32_t nowMs) {
   if (protocolErrorActive_ &&
       nowMs - lastProtocolErrorMs_ >= kProtocolErrorHoldMs) {
     protocolErrorActive_ = false;
+  }
+  if (estopActive_) {
+    return;
   }
   if (hasChassisCommand_ && !chassisTimedOut_ &&
       nowMs - lastChassisCmdMs_ >= config::kCommandTimeoutMs) {

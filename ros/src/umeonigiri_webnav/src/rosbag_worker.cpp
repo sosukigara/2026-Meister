@@ -277,6 +277,7 @@ std::string RosbagWorker::Start(const std::string& label) {
     max_fd = 4096;
   }
 
+  const pid_t parent_pid = getpid();
   const pid_t child = fork();
   if (child < 0) {
     last_error_ = std::string("fork failed: ") + std::strerror(errno);
@@ -287,6 +288,9 @@ std::string RosbagWorker::Start(const std::string& label) {
     // and ensure the recorder stops cleanly if the parent webnav server crashes.
     setpgid(0, 0);
     prctl(PR_SET_PDEATHSIG, SIGINT);
+    if (getppid() != parent_pid) {
+      _exit(127);
+    }
     const int devnull = open("/dev/null", O_RDONLY);
     if (devnull >= 0) {
       dup2(devnull, STDIN_FILENO);
@@ -329,8 +333,14 @@ std::string RosbagWorker::Stop() {
     bag_path = active_path_;
   }
 
+  auto send_signal = [target](int sig) {
+    if (kill(-target, sig) < 0 && errno == ESRCH) {
+      kill(target, sig);
+    }
+  };
+
   // SIGINT triggers rosbag2 graceful metadata.yaml flush and clean DB close.
-  kill(-target, SIGINT);
+  send_signal(SIGINT);
 
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
   bool exited = false;
@@ -344,12 +354,12 @@ std::string RosbagWorker::Stop() {
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
   if (!exited) {
-    kill(-target, SIGTERM);
+    send_signal(SIGTERM);
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
     int status = 0;
     const pid_t term_res = waitpid(target, &status, WNOHANG);
     if (term_res != target && !(term_res < 0 && errno == ECHILD)) {
-      kill(-target, SIGKILL);
+      send_signal(SIGKILL);
       while (waitpid(target, &status, 0) < 0 && errno == EINTR) {
       }
     }
