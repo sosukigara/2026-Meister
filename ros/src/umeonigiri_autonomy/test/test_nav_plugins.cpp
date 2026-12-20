@@ -20,6 +20,7 @@
 #include "pluginlib/class_loader.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_lifecycle/lifecycle_node.hpp"
+#include "std_msgs/msg/string.hpp"
 #include "tf2_ros/buffer.h"
 
 namespace {
@@ -434,6 +435,64 @@ TEST_F(NavPluginsFixture, ExactPathTrackerDynamicParamsAndFootprintCornerCollisi
     controller->deactivate();
     controller->cleanup();
     controller.reset();
+  }
+}
+
+TEST_F(NavPluginsFixture, ExactPathTrackerPublishesDebugTelemetryWhenSubscribed) {
+  pluginlib::ClassLoader<nav2_core::Controller> loader("nav2_core", "nav2_core::Controller");
+  {
+    auto node = std::make_shared<rclcpp_lifecycle::LifecycleNode>("test_tracker_telem_node");
+    auto sub_node = std::make_shared<rclcpp::Node>("test_tracker_telem_sub");
+    auto tf_buf = std::make_shared<tf2_ros::Buffer>(node->get_clock());
+    auto controller = loader.createSharedInstance("umeonigiri_autonomy::ExactPathTracker");
+
+    std::string latest_payload;
+    auto sub = sub_node->create_subscription<std_msgs::msg::String>(
+        "/exact_path_tracker/telemetry", rclcpp::QoS(10).best_effort(),
+        [&](const std_msgs::msg::String::SharedPtr msg) {
+          latest_payload = msg->data;
+        });
+
+    controller->configure(node, "FollowPath", tf_buf, *local_costmap_);
+    controller->activate();
+
+    nav_msgs::msg::Path path;
+    path.header.frame_id = "odom";
+    for (int i = 0; i <= 20; ++i) {
+      geometry_msgs::msg::PoseStamped ps;
+      ps.header.frame_id = "odom";
+      ps.pose.position.x = 1.0 + 0.05 * i;
+      ps.pose.position.y = 2.5;
+      ps.pose.orientation.w = 1.0;
+      path.poses.push_back(ps);
+    }
+    controller->setPlan(path);
+
+    geometry_msgs::msg::PoseStamped pose;
+    pose.header.frame_id = "odom";
+    pose.pose.position.x = 1.0;
+    pose.pose.position.y = 2.55;
+    pose.pose.orientation.w = 1.0;
+    geometry_msgs::msg::Twist vel;
+
+    for (int attempt = 0; attempt < 20 && latest_payload.empty(); ++attempt) {
+      (void)controller->computeVelocityCommands(pose, vel, nullptr);
+      rclcpp::spin_some(sub_node);
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+
+    ASSERT_FALSE(latest_payload.empty());
+    EXPECT_NE(latest_payload.find("\"cte\":"), std::string::npos);
+    EXPECT_NE(latest_payload.find("\"heading_err\":"), std::string::npos);
+    EXPECT_NE(latest_payload.find("\"rem_dist\":"), std::string::npos);
+    EXPECT_NE(latest_payload.find("\"clearance_scale\":"), std::string::npos);
+    EXPECT_NE(latest_payload.find("\"rot_start\":"), std::string::npos);
+    EXPECT_NE(latest_payload.find("\"blocked\":false"), std::string::npos);
+
+    controller->deactivate();
+    controller->cleanup();
+    controller.reset();
+    sub.reset();
   }
 }
 

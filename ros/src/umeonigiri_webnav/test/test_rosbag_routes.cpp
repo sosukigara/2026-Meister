@@ -139,6 +139,10 @@ TEST(RosbagWorker, AutoTopicFilterKeepsOperationalAndDropsBloat) {
       "/plan",
       "/local_costmap/costmap",
       "/global_costmap/costmap",
+      "/exact_path_tracker/telemetry",
+      "/navigate_to_pose/_action/status",
+      "/navigate_through_poses/_action/status",
+      "/follow_path/_action/status",
       "/detections",
       "/detection_image/compressed",
       "/arm_camera/image_raw/compressed",
@@ -161,18 +165,26 @@ TEST(RosbagWorker, AutoTopicFilterKeepsOperationalAndDropsBloat) {
       "/grasp_image",
       "/slam_toolbox/transition_event",
       "/parameter_events",
+      "/model/umeonigiri_bot/joint_states",
+      "/map_metadata",
       "/local_costmap/costmap_raw",
       "/local_costmap/costmap_raw_updates",
+      "/local_costmap/published_footprint",
+      "/global_costmap/published_footprint",
       "/global_costmap/obstacle_layer_raw",
       "/global_costmap/static_layer_updates",
       "/slam_toolbox/graph_visualization",
       "/auto_grasp/markers",
+      "/gz/chassis/wheel_fl/cmd_vel",
+      "/gz/chassis/steer_fl/cmd_pos",
+      "/gz/arm/virtual_joint1/cmd_pos",
       "/gz/arm/joint_states",
       "/gz/arm/detach/grasp_red_can",
       "/gz/world/poses",
       "/planning_scene",
       "/rviz_visual_tools",
       "/follow_path/_action/feedback",
+      "/navigate_to_pose/_action/send_goal",
       "/rosbag2_recorder/status",
   };
   for (const auto& topic : drop_both) {
@@ -180,8 +192,9 @@ TEST(RosbagWorker, AutoTopicFilterKeepsOperationalAndDropsBloat) {
     EXPECT_TRUE(std::regex_search(topic, real_exclude)) << "real kept bloat: " << topic;
   }
 
-  // Sim keeps /clock; real hardware excludes /clock and any /gz/* topics.
+  // Sim keeps /clock and target ground-truth poses; real hardware excludes /clock and any /gz/* topics.
   EXPECT_FALSE(std::regex_search(std::string("/clock"), sim_exclude));
+  EXPECT_FALSE(std::regex_search(std::string("/gz/model/grasp_red_can/pose"), sim_exclude));
   EXPECT_TRUE(std::regex_search(std::string("/clock"), real_exclude));
   EXPECT_TRUE(std::regex_search(std::string("/gz/model/grasp_red_can/pose"), real_exclude));
 }
@@ -191,6 +204,13 @@ TEST(RosbagWorker, BuildRecordArgsOmitsHiddenTopicsFlag) {
   EXPECT_EQ(std::find(args.begin(), args.end(), "--include-hidden-topics"), args.end());
   EXPECT_EQ(std::find(args.begin(), args.end(), "-a"), args.end());
   EXPECT_NE(std::find(args.begin(), args.end(), "--all-topics"), args.end());
+  EXPECT_NE(std::find(args.begin(), args.end(), "-s"), args.end());
+  EXPECT_NE(std::find(args.begin(), args.end(), "mcap"), args.end());
+  EXPECT_NE(std::find(args.begin(), args.end(), "--storage-preset-profile"), args.end());
+  EXPECT_NE(std::find(args.begin(), args.end(), "zstd_fast"), args.end());
+  EXPECT_NE(std::find(args.begin(), args.end(), "--disable-keyboard-controls"), args.end());
+  EXPECT_NE(std::find(args.begin(), args.end(), "--custom-data"), args.end());
+  EXPECT_NE(std::find(args.begin(), args.end(), "mode=real"), args.end());
   EXPECT_NE(std::find(args.begin(), args.end(), "--exclude-regex"), args.end());
 }
 

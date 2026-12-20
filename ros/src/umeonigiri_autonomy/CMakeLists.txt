@@ -62,7 +62,7 @@ add_library(umeonigiri_nav_plugins SHARED
   src/exact_path_tracker_plugin.cpp)
 target_link_libraries(umeonigiri_nav_plugins umeonigiri_nav_core)
 ament_target_dependencies(umeonigiri_nav_plugins
-  rclcpp rclcpp_lifecycle nav2_core nav2_costmap_2d nav2_util pluginlib tf2 tf2_ros tf2_geometry_msgs nav_msgs geometry_msgs)
+  rclcpp rclcpp_lifecycle nav2_core nav2_costmap_2d nav2_util pluginlib tf2 tf2_ros tf2_geometry_msgs nav_msgs geometry_msgs std_msgs)
 pluginlib_export_plugin_description_file(nav2_core plugins.xml)
 
 add_executable(nav_mode_manager src/nav_mode_manager_main.cpp)
@@ -132,7 +132,7 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_nav_plugins test/test_nav_plugins.cpp)
   ament_target_dependencies(test_nav_plugins
-    rclcpp rclcpp_lifecycle nav2_core nav2_costmap_2d pluginlib tf2_ros geometry_msgs nav_msgs)
+    rclcpp rclcpp_lifecycle nav2_core nav2_costmap_2d pluginlib tf2_ros geometry_msgs nav_msgs std_msgs)
 
   ament_add_gtest(test_active_suspension_core test/test_active_suspension_core.cpp)
   target_link_libraries(test_active_suspension_core active_suspension_core)

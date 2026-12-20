@@ -21,27 +21,30 @@
 namespace umeonigiri_webnav {
 namespace {
 
-// Record active operational topics automatically (TF, LiDAR, IMU, ESP32/FOC state, odom, cmd_vel,
-// SLAM map/pose, Nav2 plans/costmaps, detections, compressed HUD/camera images, camera_info,
-// joint_states, arm telemetry/state, diagnostics, rosout) while excluding uncompressed RGB images,
-// lifecycle/parameter chatter, redundant raw/update costmaps, and RViz/MoveIt/Gazebo display bloat.
+// Record all operational & debugging topics (TF, LiDAR, IMU, ESP32/FOC state, odom, cmd_vel,
+// SLAM map/pose, Nav2 plans/costmaps/action status, ExactPathTracker telemetry, detections,
+// compressed HUD/camera images, camera_info, joint_states, arm telemetry/state/trajectory,
+// sim target ground-truth poses, diagnostics, rosout) while excluding uncompressed images,
+// duplicate Gazebo joint/actuator chatter, redundant costmap/footprint derivatives, and RViz/MoveIt bloat.
 constexpr const char* kCommonExcludeRegex =
     "(^|/)(image_raw|image_rect|detection_image|grasp_image)$"
     "|/transition_event$"
     "|^/parameter_events$"
     "|^/bond$"
+    "|^/model/[^/]+/joint_states$"
+    "|^/map_metadata$"
     "|^/(local|global)_costmap/(costmap_raw|costmap_raw_updates|costmap_updates|"
-    ".*_layer(_raw)?(_updates)?|voxel_grid|clearing_endpoints)$"
+    "published_footprint|.*_layer(_raw)?(_updates)?|voxel_grid|clearing_endpoints)$"
     "|^/slam_toolbox/(update|graph_visualization|scan_visualization)$"
     "|^/auto_grasp/(markers|tcp_path|planned_path)$"
-    "|^/gz/arm/(joint_states|attach/|detach/)"
+    "|^/gz/(chassis|arm)/"
     "|^/gz/world/poses$"
     "|^/(monitored_planning_scene|planning_scene|planning_scene_world|"
     "attached_collision_object|display_contacts|pipeline_state|"
     "trajectory_execution_event|display_planned_path)$"
     "|^/rviz_"
     "|^/events/"
-    "|/_action/"
+    "|/_action/(feedback|send_goal|cancel_goal|get_result)"
     "|/_buf(_cpu|/|$)"
     "|^/rosbag2_recorder/";
 
@@ -101,11 +104,21 @@ std::string RosbagWorker::BuildExcludeRegex(bool sim_mode) {
 std::vector<std::string> RosbagWorker::BuildRecordArgs(const std::filesystem::path& bag_path,
                                                        bool sim_mode) {
   // Use --all-topics (not -a/--all) so ROS 2 Jazzy does not subscribe to service event topics.
+  // MCAP zstd_fast cuts bag size by ~5x with minimal CPU overhead on Orange Pi 5 Max / Gazebo.
   return {
       "ros2",
       "bag",
       "record",
       "--all-topics",
+      "-s",
+      "mcap",
+      "--storage-preset-profile",
+      "zstd_fast",
+      "--max-cache-size",
+      "16777216",
+      "--disable-keyboard-controls",
+      "--custom-data",
+      sim_mode ? "mode=sim" : "mode=real",
       "-o",
       bag_path.string(),
       "--exclude-regex",

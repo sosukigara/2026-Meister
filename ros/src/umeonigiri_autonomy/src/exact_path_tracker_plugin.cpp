@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -19,6 +20,7 @@
 #include "rcl_interfaces/msg/set_parameters_result.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_lifecycle/lifecycle_node.hpp"
+#include "std_msgs/msg/string.hpp"
 #include "tf2/utils.h"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "tf2_ros/buffer.h"
@@ -103,6 +105,9 @@ class ExactPathTracker : public nav2_core::Controller {
     active_cfg_ = base_cfg_;
     core_.SetConfig(active_cfg_);
 
+    telemetry_pub_ = node->create_publisher<std_msgs::msg::String>(
+        "/exact_path_tracker/telemetry", rclcpp::QoS(10).best_effort());
+
     param_cb_handle_ = node->add_on_set_parameters_callback(
         [this](const std::vector<rclcpp::Parameter>& params) {
           rcl_interfaces::msg::SetParametersResult res;
@@ -163,20 +168,31 @@ class ExactPathTracker : public nav2_core::Controller {
     }
     param_cb_handle_.reset();
     std::lock_guard<std::mutex> lock(state_mutex_);
+    telemetry_pub_.reset();
     core_.Reset();
   }
   void activate() override {
     std::lock_guard<std::mutex> lock(state_mutex_);
+    if (telemetry_pub_) {
+      telemetry_pub_->on_activate();
+    }
     if (clock_) {
       last_cmd_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
+      last_telemetry_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
     }
+    last_rot_start_ = false;
+    last_rot_goal_ = false;
   }
   void deactivate() override {
     std::lock_guard<std::mutex> lock(state_mutex_);
+    if (telemetry_pub_) {
+      telemetry_pub_->on_deactivate();
+    }
     clearance_speed_scale_ = 1.0;
     core_.Reset();
     if (clock_) {
       last_cmd_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
+      last_telemetry_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
     }
   }
 
@@ -247,6 +263,7 @@ class ExactPathTracker : public nav2_core::Controller {
 
     TrackerCommand cmd = core_.ComputeVelocity(
         robot, dt, velocity.linear.x, velocity.angular.z);
+    bool goal_checker_nudged = false;
 
     // Prevent deadlock when core_ declares goal_reached but Nav2's GoalChecker disagrees
     // (e.g. minor odom/map TF skew or tighter external GoalChecker tolerances).
@@ -302,6 +319,7 @@ class ExactPathTracker : public nav2_core::Controller {
               std::clamp(2.5 * std::abs(dyaw), 0.06, active_cfg_.start_rotate_vel), dyaw);
         }
         cmd.goal_reached = false;
+        goal_checker_nudged = true;
         core_.OverrideLastCommand(cmd.vx, cmd.wz);
       }
     }
@@ -311,6 +329,7 @@ class ExactPathTracker : public nav2_core::Controller {
           EvaluateForwardClearance(pose, cmd.vx, cmd.wz, cmd.remaining_dist_m);
       if (clearance.blocked) {
         clearance_speed_scale_ = 1.0;
+        PublishTelemetry(now, robot, cmd, velocity, dt, goal_checker_nudged, /*blocked=*/true);
         core_.OnControlAborted();
         throw nav2_core::NoValidControl("ExactPathTracker detected imminent obstacle collision");
       }
@@ -330,6 +349,8 @@ class ExactPathTracker : public nav2_core::Controller {
     } else {
       clearance_speed_scale_ = std::min(1.0, clearance_speed_scale_ + 1.5 * dt);
     }
+
+    PublishTelemetry(now, robot, cmd, velocity, dt, goal_checker_nudged, /*blocked=*/false);
 
     geometry_msgs::msg::TwistStamped out;
     out.header.stamp = now;
@@ -530,6 +551,52 @@ class ExactPathTracker : public nav2_core::Controller {
     return res;
   }
 
+  void PublishTelemetry(const rclcpp::Time& now,
+                        const Pose2D& robot,
+                        const TrackerCommand& cmd,
+                        const geometry_msgs::msg::Twist& velocity,
+                        double dt,
+                        bool goal_checker_nudged,
+                        bool blocked) {
+    if (!telemetry_pub_ || !telemetry_pub_->is_activated() ||
+        telemetry_pub_->get_subscription_count() == 0) {
+      return;
+    }
+    const bool state_changed =
+        blocked || goal_checker_nudged || cmd.goal_reached ||
+        (cmd.rotating_to_start != last_rot_start_) ||
+        (cmd.rotating_to_goal != last_rot_goal_);
+    // Throttle routine frames to 20 Hz while emitting state transitions/blocks immediately.
+    if (!state_changed && last_telemetry_time_.nanoseconds() > 0 &&
+        (now - last_telemetry_time_).seconds() < 0.05) {
+      return;
+    }
+    last_telemetry_time_ = now;
+    last_rot_start_ = cmd.rotating_to_start;
+    last_rot_goal_ = cmd.rotating_to_goal;
+
+    char buf[384];
+    const int n = std::snprintf(
+        buf, sizeof(buf),
+        "{\"x\":%.4f,\"y\":%.4f,\"yaw\":%.4f,\"cte\":%.4f,\"heading_err\":%.4f,"
+        "\"rem_dist\":%.4f,\"vx\":%.4f,\"wz\":%.4f,\"meas_vx\":%.4f,\"meas_wz\":%.4f,"
+        "\"dt\":%.4f,\"clearance_scale\":%.3f,\"rot_start\":%s,\"rot_goal\":%s,"
+        "\"goal_reached\":%s,\"nudge\":%s,\"blocked\":%s}",
+        robot.x, robot.y, robot.yaw, cmd.cross_track_error_m, cmd.heading_error_rad,
+        cmd.remaining_dist_m, cmd.vx, cmd.wz, velocity.linear.x, velocity.angular.z,
+        dt, clearance_speed_scale_,
+        cmd.rotating_to_start ? "true" : "false",
+        cmd.rotating_to_goal ? "true" : "false",
+        cmd.goal_reached ? "true" : "false",
+        goal_checker_nudged ? "true" : "false",
+        blocked ? "true" : "false");
+    if (n > 0) {
+      std_msgs::msg::String msg;
+      msg.data.assign(buf, static_cast<std::size_t>(std::min<int>(n, static_cast<int>(sizeof(buf) - 1))));
+      telemetry_pub_->publish(std::move(msg));
+    }
+  }
+
   rclcpp_lifecycle::LifecycleNode::WeakPtr node_;
   std::string name_;
   std::shared_ptr<tf2_ros::Buffer> tf_;
@@ -545,9 +612,13 @@ class ExactPathTracker : public nav2_core::Controller {
   std::vector<Point2D> plan_pts_scratch_;
   ExactPathTrackerCore core_;
   rclcpp::Time last_cmd_time_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_telemetry_time_{0, 0, RCL_ROS_TIME};
+  bool last_rot_start_{false};
+  bool last_rot_goal_{false};
   double transform_tolerance_{0.15};
   double collision_check_time_s_{0.55};
   double clearance_speed_scale_{1.0};
+  rclcpp_lifecycle::LifecyclePublisher<std_msgs::msg::String>::SharedPtr telemetry_pub_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_handle_;
 };
 
