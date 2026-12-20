@@ -157,6 +157,12 @@ void Arm::enableTorqueAtPresentPos() {
     s.enableTorqueAtPresentPos(config::kBusRespTimeoutUs);
   }
   gripperBusChannel_.enableTorqueAtPresentPos(config::kBusRespTimeoutUs);
+  shoulderPwmServo_.resume();
+#elif !defined(MSTE_SERVO_DRIVER_DEBUG)
+  for (auto& s : armServos_) {
+    s.resume();
+  }
+  gripperServoChannel_.resume();
 #endif
 }
 

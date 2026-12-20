@@ -18,6 +18,7 @@ class PwmServoChannel : public IServoChannel {
   bool setAngleTenths(int16_t tenths) override;
   void neutral() override;
   void disable();
+  void resume();
 
  private:
   int8_t pin_;
@@ -28,6 +29,8 @@ class PwmServoChannel : public IServoChannel {
   uint32_t freqHz_;
   uint8_t resolutionBits_;
   bool attached_ = false;
+  bool has_duty_ = false;
+  uint32_t last_duty_ = 0;
 };
 
 }  // namespace hal

@@ -70,6 +70,8 @@ bool PwmServoChannel::setAngleTenths(int16_t tenths) {
     }
   }
   ledc::write(static_cast<uint8_t>(pin_), duty);
+  last_duty_ = duty;
+  has_duty_ = true;
   return true;
 }
 
@@ -83,6 +85,14 @@ void PwmServoChannel::neutral() {
 void PwmServoChannel::disable() {
   if (pin_ >= 0 && attached_) {
     ledc::write(static_cast<uint8_t>(pin_), 0);
+  }
+}
+
+void PwmServoChannel::resume() {
+  // PWM servos have no position readback. Replaying the last commanded duty is the only
+  // way to restore torque after E-STOP without forcing an unmeasured jump to neutral.
+  if (pin_ >= 0 && attached_ && has_duty_) {
+    ledc::write(static_cast<uint8_t>(pin_), last_duty_);
   }
 }
 
