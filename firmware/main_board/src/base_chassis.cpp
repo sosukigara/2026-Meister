@@ -196,6 +196,15 @@ void BaseChassis::enableTorqueAtPresentPos() {
   for (auto& s : steerBusServos_) {
     s.enableTorqueAtPresentPos(config::kBusRespTimeoutUs);
   }
+#elif !defined(MSTE_SERVO_DRIVER_DEBUG)
+  for (auto& s : steerServos_) {
+    s.resume();
+  }
+#endif
+#if !defined(MSTE_SERVO_DRIVER_DEBUG)
+  for (auto& r : rockerServos_) {
+    r.resume();
+  }
 #endif
 }
 
