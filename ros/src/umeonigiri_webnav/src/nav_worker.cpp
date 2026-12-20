@@ -315,7 +315,7 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
   }
 
   const int leg_len = static_cast<int>(end_idx - start_idx + 1);
-  auto leg_passed = std::make_shared<int>(0);
+  auto leg_passed = std::make_shared<std::atomic<int>>(0);
   auto options = rclcpp_action::Client<NavigateThroughPoses>::SendGoalOptions();
   options.feedback_callback =
       [this, start_idx, leg_len, leg_passed, tour_id](
@@ -326,8 +326,10 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
         }
         const int remaining = static_cast<int>(feedback->number_of_poses_remaining);
         const int passed = std::clamp(leg_len - remaining, 0, leg_len - 1);
-        if (passed > *leg_passed) {
-          *leg_passed = passed;
+        int prev = leg_passed->load(std::memory_order_relaxed);
+        while (passed > prev &&
+               !leg_passed->compare_exchange_weak(prev, passed, std::memory_order_relaxed)) {}
+        if (passed > prev) {
           const int done = static_cast<int>(start_idx) + passed;
           const bool is_last = (passed == leg_len - 1);
           SetTourStatus(tour_id,
@@ -388,7 +390,7 @@ NavWorker::Outcome NavWorker::GoThroughPoses(
     auto cancel_future = through_client_->async_cancel_goal(through_goal_handle_);
     WaitFuture(cancel_future, std::chrono::milliseconds(500));
   }
-  completed = static_cast<int>(start_idx) + *leg_passed;
+  completed = static_cast<int>(start_idx) + leg_passed->load(std::memory_order_relaxed);
   if (!rclcpp::ok() || IsTourCanceled(tour_id)) {
     return Outcome::kCanceled;
   }

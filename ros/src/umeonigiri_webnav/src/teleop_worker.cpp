@@ -135,7 +135,7 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
     drive_active_ = moving;
     if (rising_edge) {
       canceling_autonomy_ = true;
-    } else if (canceling_autonomy_) {
+    } else if (canceling_autonomy_ && moving) {
       wait_cancel_in_progress = true;
     }
     last_drive_cmd_ = std::chrono::steady_clock::now();

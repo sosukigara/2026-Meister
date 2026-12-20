@@ -524,6 +524,11 @@ private:
         umeonigiri_grasp::interpolate_trajectory(times_s, positions, t_query);
       {
         std::lock_guard<std::mutex> lk(mtx_);
+        if (traj_gen_.load() != my_gen) {
+          result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
+          gh->abort(result);
+          return;
+        }
         for (size_t j = 0; j < 4; ++j) {
           cmd_pos_[kArmJoints[j]] = sample[j];
         }

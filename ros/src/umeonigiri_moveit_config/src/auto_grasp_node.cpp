@@ -864,7 +864,9 @@ private:
       tgt = latest_target_xyz_;
       lbl = latest_label_;
     }
-    if (!tgt.has_value()) {
+    if (!tgt.has_value() ||
+      !std::isfinite((*tgt)[0]) || !std::isfinite((*tgt)[1]) || !std::isfinite((*tgt)[2]))
+    {
       res->success = false;
       res->message = "No valid visual landmark localized yet.";
       return;
@@ -1090,9 +1092,15 @@ private:
 
       if (map_wall_avoidance_enabled_) {
         const auto [live_pose, live_grid] = current_map_pose_and_grid();
-        if (live_pose.has_value() && live_grid &&
-          !umeonigiri_grasp::is_live_motion_safe(
-              *live_grid, *live_pose, 0.0, cmd.angular.z, map_safety_cfg_))
+        if (!live_pose.has_value() || !live_grid) {
+          if (require_map_for_base_motion_) {
+            RCLCPP_WARN(
+                this->get_logger(),
+                "Wall-avoidance guard halted in-place rotation: map/TF lost mid-motion.");
+            break;
+          }
+        } else if (!umeonigiri_grasp::is_live_motion_safe(
+                       *live_grid, *live_pose, 0.0, cmd.angular.z, map_safety_cfg_))
         {
           RCLCPP_WARN(
               this->get_logger(),
@@ -1172,9 +1180,15 @@ private:
 
       if (map_wall_avoidance_enabled_) {
         const auto [live_pose, live_grid] = current_map_pose_and_grid();
-        if (live_pose.has_value() && live_grid &&
-          !umeonigiri_grasp::is_live_motion_safe(
-              *live_grid, *live_pose, cmd.linear.x, 0.0, map_safety_cfg_))
+        if (!live_pose.has_value() || !live_grid) {
+          if (require_map_for_base_motion_) {
+            RCLCPP_WARN(
+                this->get_logger(),
+                "Wall-avoidance guard halted base shift: map/TF lost mid-motion.");
+            break;
+          }
+        } else if (!umeonigiri_grasp::is_live_motion_safe(
+                       *live_grid, *live_pose, cmd.linear.x, 0.0, map_safety_cfg_))
         {
           RCLCPP_WARN(
               this->get_logger(),

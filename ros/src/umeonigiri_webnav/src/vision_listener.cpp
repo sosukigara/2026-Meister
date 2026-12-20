@@ -27,7 +27,7 @@ VisionListener::VisionListener(rclcpp::Node::SharedPtr shared_node)
 VisionListener::~VisionListener() { Shutdown(); }
 
 void VisionListener::Shutdown() {
-  shutting_down_.store(true, std::memory_order_relaxed);
+  shutting_down_.store(true, std::memory_order_release);
   if (reconcile_timer_) {
     reconcile_timer_->cancel();
   }
@@ -35,6 +35,9 @@ void VisionListener::Shutdown() {
 }
 
 void VisionListener::TouchClientActivity() noexcept {
+  if (shutting_down_.load(std::memory_order_acquire)) {
+    return;
+  }
   const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                           Clock::now().time_since_epoch())
                           .count();

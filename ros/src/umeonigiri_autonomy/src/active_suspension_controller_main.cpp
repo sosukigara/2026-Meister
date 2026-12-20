@@ -164,6 +164,16 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
     const double dt = (t_now - last_step_time_).seconds();
     last_step_time_ = t_now;
     if (dt <= 0.0) {
+      if (dt < 0.0) {
+        // Simulation clock jumped backwards (world reset): reset gait state and return to neutral.
+        core_.Reset();
+        has_cmd_ = false;
+        has_odom_pose_ = false;
+        has_odom_vel_ = false;
+        susp_msg_.header.stamp = t_now;
+        std::fill(susp_msg_.position.begin(), susp_msg_.position.end(), 0.0);
+        susp_pub_->publish(susp_msg_);
+      }
       return;
     }
 

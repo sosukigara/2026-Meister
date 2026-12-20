@@ -24,8 +24,16 @@ struct RobotGeometry {
 
 struct RockerPosition {
   int16_t servo_angle[2] = {0, 0};  // 0.1 deg (front, rear)
+  // Per-row steering allowance mask (ANDed with WheelGeometry::steerable).
+  // Defaults to true so rows only need to clear wheels locked by that rocker pose.
   bool steerable[config::kNumDriveMotors] = {};
   const char* name = "";
+
+  RockerPosition() {
+    for (uint8_t i = 0; i < config::kNumDriveMotors; ++i) {
+      steerable[i] = true;
+    }
+  }
 };
 
 struct DriveSetpoint {

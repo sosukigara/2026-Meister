@@ -378,6 +378,8 @@ int main(int argc, char **argv) {
   pkg_cache.clear();
   lib_index.clear();
 
+  rclcpp::init(argc, argv);
+
   const unsigned int exec_threads = ResolveExecutorThreads();
   std::vector<std::unique_ptr<class_loader::ClassLoader>> loaded_libs(unique_libs.size());
   std::atomic<std::size_t> next_lib{0};
@@ -407,8 +409,6 @@ int main(int argc, char **argv) {
       });
     }
   }
-
-  rclcpp::init(argc, argv);
 
   for (auto &t : dlopen_threads) {
     if (t.joinable()) t.join();

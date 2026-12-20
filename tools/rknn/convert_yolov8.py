@@ -104,18 +104,17 @@ def main() -> int:
             raise RuntimeError(f"rknn.load_onnx failed for {args.onnx}")
 
         if args.quant == "hybrid":
-            with tempfile.TemporaryDirectory(prefix="rknn_hybrid_") as tmpdir:
-                tmp = Path(tmpdir)
-                stem = Path(args.onnx).stem
+            stem = Path(args.onnx).stem
+            cfg_file = Path(f"{stem}.quantization.cfg")
+            model_file = Path(f"{stem}.model")
+            data_file = Path(f"{stem}.data")
+            try:
                 if rknn.hybrid_quantization_step1(
                     dataset=args.dataset,
                     proposal=False,
                     rknn_batch_size=1,
                 ) != 0:
                     raise RuntimeError("rknn.hybrid_quantization_step1 failed")
-                cfg_file = Path(f"{stem}.quantization.cfg")
-                model_file = Path(f"{stem}.model")
-                data_file = Path(f"{stem}.data")
                 patched = _patch_hybrid_cfg_for_yolo_heads(cfg_file)
                 print(f"hybrid quantization: promoted {patched} head layers to float16")
                 # rknn-toolkit2 requires a fresh RKNN instance (no load_onnx) before step2.
@@ -129,6 +128,7 @@ def main() -> int:
                     model_quantization_cfg=str(cfg_file),
                 ) != 0:
                     raise RuntimeError("rknn.hybrid_quantization_step2 failed")
+            finally:
                 for p in (cfg_file, model_file, data_file):
                     if p.exists():
                         p.unlink()

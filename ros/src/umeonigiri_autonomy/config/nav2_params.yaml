@@ -26,7 +26,7 @@ amcl:
     recovery_alpha_fast: 0.0
     recovery_alpha_slow: 0.0
     resample_interval: 1
-    robot_model_type: "nav2_amcl::HolonomicRobotModel"
+    robot_model_type: "nav2_amcl::DifferentialMotionModel"
     save_pose_rate: 0.5
     sigma_hit: 0.2
     tf_broadcast: true
@@ -85,7 +85,7 @@ controller_server:
 
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
-      desired_linear_vel: 1.0
+      desired_linear_vel: 0.396
       lookahead_dist: 0.6
       min_lookahead_dist: 0.3
       max_lookahead_dist: 0.9
@@ -161,8 +161,8 @@ velocity_smoother:
     smoothing_frequency: 40.0
     scale_velocities: false
     feedback: "OPEN_LOOP"
-    max_velocity: [1.0, 1.0, 2.0]
-    min_velocity: [-1.0, -1.0, -2.0]
+    max_velocity: [0.396, 0.0, 2.0]
+    min_velocity: [-0.396, 0.0, -2.0]
     max_accel: [5.0, 5.0, 4.0]
     max_decel: [-5.0, -5.0, -4.0]
     odom_topic: odom

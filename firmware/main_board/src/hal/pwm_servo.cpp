@@ -32,9 +32,7 @@ bool PwmServoChannel::begin() {
     return true;
   }
   attached_ = ledc::attach(static_cast<uint8_t>(pin_), freqHz_, resolutionBits_);
-  if (attached_) {
-    neutral();
-  }
+  // Leave PWM duty off until an explicit angle command arrives to avoid full-speed whip on boot/brownout.
   return attached_;
 }
 

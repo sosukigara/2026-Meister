@@ -96,7 +96,7 @@ export function createParamPanel({
 }) {
   let rows = [];
   let selectedNode = '';
-  let loadingNodes = false;
+  let loadNodesSeq = 0;
   let loadSeq = 0;
 
   function setStatus(text, tone = '') {
@@ -247,11 +247,11 @@ export function createParamPanel({
   }
 
   async function loadNodes() {
-    if (loadingNodes) return;
-    loadingNodes = true;
+    const seq = ++loadNodesSeq;
     setStatus('ノードを一覧しています…');
     try {
       const payload = await getJson('/api/params/nodes', LIST_TIMEOUT_MS);
+      if (seq !== loadNodesSeq) return;
       const nodes = Array.isArray(payload.nodes) ? payload.nodes : [];
       nodeEl.replaceChildren();
       for (const name of nodes) {
@@ -273,9 +273,8 @@ export function createParamPanel({
       }
       await loadParams();
     } catch (error) {
+      if (seq !== loadNodesSeq) return;
       setStatus(`ノードを取得できません: ${error.message}`, 'error');
-    } finally {
-      loadingNodes = false;
     }
   }
 

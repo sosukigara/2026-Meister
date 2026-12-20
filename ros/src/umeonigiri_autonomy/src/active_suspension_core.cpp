@@ -22,6 +22,8 @@ ActiveSuspensionConfig SanitizeConfig(ActiveSuspensionConfig cfg) {
   cfg.mid_lift_sec = std::max(0.01, finite_or(cfg.mid_lift_sec, 0.90));
   cfg.rear_lift_sec = std::max(0.01, finite_or(cfg.rear_lift_sec, 0.80));
   cfg.settle_sec = std::max(0.01, finite_or(cfg.settle_sec, 0.40));
+  cfg.abort_loss_sec = std::max(0.0, finite_or(cfg.abort_loss_sec, 0.50));
+  cfg.cycle_cooldown_sec = std::max(0.0, finite_or(cfg.cycle_cooldown_sec, 1.50));
   cfg.front_lift_rocker_rad = finite_or(cfg.front_lift_rocker_rad, 0.0);
   cfg.front_lift_bogie_rad = finite_or(cfg.front_lift_bogie_rad, 0.0);
   cfg.mid_lift_rocker_rad = finite_or(cfg.mid_lift_rocker_rad, 0.0);

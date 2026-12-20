@@ -94,9 +94,8 @@ bool Arm::begin() {
   }
   if (!gripperBusChannel_.begin()) {
     ok = false;
-  } else {
-    gripper_.setCommand(proto::kGripperClose);
   }
+  // Keep gripper at its latched present position on boot so a reset while holding an object never crushes/drops it.
 #else
   for (auto& s : armServos_) {
     if (!s.begin()) {
@@ -137,10 +136,12 @@ void Arm::setGripperCommand(proto::GripperCommand cmd) {
 
 void Arm::disableTorque() {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
-  for (auto& s : armBusServos_) {
-    s.setTorqueEnable(false);
+  for (uint8_t attempt = 0; attempt < 2; ++attempt) {
+    for (auto& s : armBusServos_) {
+      s.setTorqueEnable(false);
+    }
+    gripperBusChannel_.setTorqueEnable(false);
   }
-  gripperBusChannel_.setTorqueEnable(false);
   shoulderPwmServo_.disable();
 #elif !defined(MSTE_SERVO_DRIVER_DEBUG)
   for (auto& s : armServos_) {
@@ -150,12 +151,31 @@ void Arm::disableTorque() {
 #endif
 }
 
-void Arm::holdSafeState() {
+void Arm::enableTorqueAtPresentPos() {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
   for (auto& s : armBusServos_) {
-    s.holdPresentPosition(config::kBusRespTimeoutUs);
+    s.enableTorqueAtPresentPos(config::kBusRespTimeoutUs);
   }
-  gripperBusChannel_.holdPresentPosition(config::kBusRespTimeoutUs);
+  gripperBusChannel_.enableTorqueAtPresentPos(config::kBusRespTimeoutUs);
+#endif
+}
+
+void Arm::holdSafeState() {
+#if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
+  static constexpr uint8_t kJointIdxForBus[3] = {0, 2, 3};
+  for (uint8_t i = 0; i < 3; ++i) {
+    if (!armBusServos_[i].holdPresentPosition(config::kBusRespTimeoutUs)) {
+      const int16_t cached = lastFeedbackTenths_[kJointIdxForBus[i]];
+      if (cached >= 0) {
+        armBusServos_[i].setAngleTenths(cached);
+      } else {
+        armBusServos_[i].setTorqueEnable(false);
+      }
+    }
+  }
+  if (!gripperBusChannel_.holdPresentPosition(config::kBusRespTimeoutUs)) {
+    gripperBusChannel_.setTorqueEnable(false);
+  }
 #endif
 }
 

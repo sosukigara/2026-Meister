@@ -122,7 +122,8 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
       const float rocker =
           static_cast<float>(RockerDegForGroup(row, w.rocker_group)) * kTenthsToDeg;
 
-      if (w.steerable) {
+      const bool is_steerable = w.steerable && row.steerable[i];
+      if (is_steerable) {
         if (base_speed[i] == 0.0f) {
           speed[i] = 0.0f;
           rel_steer[i] = 0.0f;

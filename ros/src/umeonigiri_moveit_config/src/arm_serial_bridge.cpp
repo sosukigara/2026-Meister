@@ -133,12 +133,18 @@ private:
     if (!msg || msg->data.size() < 4) {
       return;
     }
+    const auto now_tp = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lk(mtx_);
     for (size_t i = 0; i < 4; ++i) {
       // Negative values (< 0) mark open-loop axes (e.g. J2 PWM) that keep commanded position.
-      if (msg->data[i] >= 0) {
-        feedback_pos_[i] = umeonigiri_grasp::servo_tenths_to_rad(msg->data[i], axis_maps_[i]);
+      const int16_t raw = msg->data[i];
+      if (raw >= 0 &&
+        raw >= axis_maps_[i].min_tenths - 100 &&
+        raw <= axis_maps_[i].max_tenths + 100)
+      {
+        feedback_pos_[i] = umeonigiri_grasp::servo_tenths_to_rad(raw, axis_maps_[i]);
         has_feedback_[i] = true;
+        last_feedback_tp_[i] = now_tp;
       }
     }
   }
@@ -147,9 +153,14 @@ private:
   {
     umeonigiri_grasp::Joint4 q{};
     double grip = 0.0;
+    const auto now_tp = std::chrono::steady_clock::now();
+    constexpr auto kFeedbackStaleTimeout = std::chrono::milliseconds(250);
     {
       std::lock_guard<std::mutex> lk(mtx_);
       for (size_t i = 0; i < 4; ++i) {
+        if (has_feedback_[i] && (now_tp - last_feedback_tp_[i]) > kFeedbackStaleTimeout) {
+          has_feedback_[i] = false;
+        }
         q[i] = has_feedback_[i] ? feedback_pos_[i] : current_pos_[i];
       }
       grip = gripper_pos_;
@@ -283,6 +294,11 @@ private:
           umeonigiri_grasp::interpolate_trajectory(times_s, positions, elapsed);
         {
           std::lock_guard<std::mutex> lk(mtx_);
+          if (traj_gen_.load() != my_gen) {
+            result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
+            gh->abort(result);
+            return;
+          }
           current_pos_ = q;
         }
         send_arm_radians(q);
@@ -366,6 +382,7 @@ private:
   umeonigiri_grasp::Joint4 current_pos_{};
   umeonigiri_grasp::Joint4 feedback_pos_{};
   std::array<bool, 4> has_feedback_{false, false, false, false};
+  std::array<std::chrono::steady_clock::time_point, 4> last_feedback_tp_{};
   double gripper_pos_ = 0.0;
 
   rclcpp::Publisher<std_msgs::msg::Int16MultiArray>::SharedPtr arm_pub_;

@@ -75,6 +75,7 @@ class BridgeCore {
   std::mutex link_mutex_;
   std::mutex rx_mutex_;
   std::shared_ptr<SerialIo> link_;
+  bool opening_ = false;
   double next_open_attempt_s_ = 0.0;
   StreamFrameParser parser_;
   std::vector<meister::proto::Frame> rx_frames_scratch_;

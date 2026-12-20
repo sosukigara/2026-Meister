@@ -133,13 +133,19 @@ public:
       }
     }
 
-    // Spawn tracks for unmatched detections (capped to bound O(N*M) matching cost).
+    // Spawn tracks for unmatched detections (capped on non-expired tracks so expiring tracks do not starve new ones).
     constexpr size_t kMaxTracks = 64;
+    size_t live_tracks = 0;
+    for (const auto & t : tracks_) {
+      if (t.missed <= cfg_.max_missed) {
+        ++live_tracks;
+      }
+    }
     for (size_t di = 0; di < n_det; ++di) {
       if (det_matched_[di]) {
         continue;
       }
-      if (tracks_.size() >= kMaxTracks) {
+      if (live_tracks >= kMaxTracks) {
         break;
       }
       const auto & d = detections[di];
@@ -148,6 +154,7 @@ public:
       }
       det_to_track_[di] = tracks_.size();
       tracks_.push_back(Track{d.cx, d.cy, 0.0, 0.0, 1, 0});
+      ++live_tracks;
     }
 
     // Emit detections preserving caller priority order (e.g. closest-to-robot first).

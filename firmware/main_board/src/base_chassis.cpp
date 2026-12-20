@@ -173,8 +173,11 @@ void BaseChassis::neutral() {
 
 void BaseChassis::disableTorque() {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
-  for (auto& s : steerBusServos_) {
-    s.setTorqueEnable(false);
+  // Send twice to mitigate single-frame half-duplex UART drops during E-stop.
+  for (uint8_t attempt = 0; attempt < 2; ++attempt) {
+    for (auto& s : steerBusServos_) {
+      s.setTorqueEnable(false);
+    }
   }
 #elif !defined(MSTE_SERVO_DRIVER_DEBUG)
   for (auto& s : steerServos_) {
@@ -184,6 +187,14 @@ void BaseChassis::disableTorque() {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG)
   for (auto& r : rockerServos_) {
     r.disable();
+  }
+#endif
+}
+
+void BaseChassis::enableTorqueAtPresentPos() {
+#if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
+  for (auto& s : steerBusServos_) {
+    s.enableTorqueAtPresentPos(config::kBusRespTimeoutUs);
   }
 #endif
 }

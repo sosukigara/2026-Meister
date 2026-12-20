@@ -31,25 +31,50 @@ BridgeCore::BridgeCore(BridgeParams params, LinkFactory factory, Clock clock)
 }
 
 std::shared_ptr<SerialIo> BridgeCore::CurrentLink(std::string* error) {
-  std::lock_guard<std::mutex> lock(link_mutex_);
-  if (link_) {
-    return link_;
+  {
+    std::lock_guard<std::mutex> lock(link_mutex_);
+    if (link_) {
+      return link_;
+    }
+    if (opening_) {
+      if (error) {
+        *error = "serial open already in progress";
+      }
+      return nullptr;
+    }
+    const double now = clock_();
+    if (now < next_open_attempt_s_) {
+      return nullptr;
+    }
+    next_open_attempt_s_ = now + kReopenIntervalS;
+    opening_ = true;
   }
-  const double now = clock_();
-  if (now < next_open_attempt_s_) {
-    return nullptr;
-  }
-  next_open_attempt_s_ = now + kReopenIntervalS;
+  struct OpeningResetGuard {
+    std::mutex& mtx;
+    bool& flag;
+    ~OpeningResetGuard() {
+      std::lock_guard<std::mutex> lk(mtx);
+      flag = false;
+    }
+  } opening_guard{link_mutex_, opening_};
+  std::shared_ptr<SerialIo> opened;
   try {
-    link_ = factory_(params_.serial_port, params_.baud);
+    opened = factory_(params_.serial_port, params_.baud);
   } catch (const std::exception& e) {
     if (error) {
       *error = e.what();
     }
     return nullptr;
   }
-  if (!link_ && error) {
-    *error = "factory returned no link";
+  if (!opened) {
+    if (error) {
+      *error = "factory returned no link";
+    }
+    return nullptr;
+  }
+  std::lock_guard<std::mutex> lock(link_mutex_);
+  if (!link_) {
+    link_ = std::move(opened);
   }
   return link_;
 }

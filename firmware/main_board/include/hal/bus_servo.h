@@ -60,6 +60,7 @@ class BusServoChannel : public IServoChannel {
   void neutral() override;
   void setTorqueEnable(bool enable);
   bool holdPresentPosition(uint32_t timeoutUs = 3000);
+  bool enableTorqueAtPresentPos(uint32_t timeoutUs = 3000);
 
   uint8_t id() const { return id_; }
   uint16_t angleToSteps(int16_t tenths) const;

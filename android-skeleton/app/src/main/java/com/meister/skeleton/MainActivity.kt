@@ -55,6 +55,7 @@ class MainActivity : AppCompatActivity() {
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (destroyed || isDestroyed || isFinishing) return@registerForActivityResult
             if (granted) {
                 startCamera()
             } else {
@@ -240,14 +241,18 @@ class MainActivity : AppCompatActivity() {
                 }
                 val bmpW = bitmap.width
                 val bmpH = bitmap.height
+                val fpsSnap = counter.fps()
+                val inferMsSnap = counter.lastInferenceMs()
+                val cpuSnap = lastCpu
+                val latSnap = lastLatMs
                 runOnUiThread {
                     if (destroyed || isDestroyed || isFinishing) return@runOnUiThread
                     binding.overlay.setHands(results, bmpW, bmpH)
-                    binding.hudFps.text = String.format(Locale.US, "%.1f fps", counter.fps())
-                    binding.hudMs.text = String.format(Locale.US, "%d ms", counter.lastInferenceMs())
+                    binding.hudFps.text = String.format(Locale.US, "%.1f fps", fpsSnap)
+                    binding.hudMs.text = String.format(Locale.US, "%d ms", inferMsSnap)
                     binding.hudCount.text = String.format(Locale.US, "%d hands", results.size)
-                    binding.hudCpu.text = if (lastCpu.isNaN()) "-- cpu" else String.format(Locale.US, "%.1f%% cpu", lastCpu)
-                    binding.hudLat.text = String.format(Locale.US, "%d ms lat", lastLatMs)
+                    binding.hudCpu.text = if (cpuSnap.isNaN()) "-- cpu" else String.format(Locale.US, "%.1f%% cpu", cpuSnap)
+                    binding.hudLat.text = String.format(Locale.US, "%d ms lat", latSnap)
                 }
             } finally {
                 // Recycle per-frame bitmaps explicitly to prevent OOM during long runs.

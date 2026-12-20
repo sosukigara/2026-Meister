@@ -183,17 +183,21 @@ export function createTeleopPanel({
     padEl?.querySelectorAll('.pad-btn.is-pressed').forEach((b) => b.classList.remove('is-pressed'));
     setDriveBadge(false, 0, 0);
 
-    const disablePromise = gamepadArmed ? disableGamepad({ sendRequest }) : null;
-    if (disablePromise) {
-      await disablePromise;
+    const tasks = [];
+    if (gamepadArmed) {
+      tasks.push(disableGamepad({ sendRequest }));
     }
-    if (!sendRequest || !hadDriveActivity) return;
-    try {
-      await postJson('/api/teleop/stop', {}, 1500);
-    } catch (error) {
-      if (wasInFlight || wasActive) {
-        onNotice?.(`手動停止エラー: ${error.message}`, 'error');
-      }
+    if (sendRequest && hadDriveActivity) {
+      tasks.push(
+        postJson('/api/teleop/stop', {}, 1500).catch((error) => {
+          if (wasInFlight || wasActive) {
+            onNotice?.(`手動停止エラー: ${error.message}`, 'error');
+          }
+        }),
+      );
+    }
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
     }
   }
 
@@ -276,19 +280,20 @@ export function createTeleopPanel({
 
   window.addEventListener('keydown', (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
-    if (document.querySelector('dialog[open]')) return;
     const target = event.target instanceof Element ? event.target : null;
     const isTextInput = Boolean(target?.closest(TEXT_INPUT_SELECTOR));
     const key = event.key.toLowerCase();
 
+    // Spacebar emergency stop must remain reachable even if a modal dialog opened mid-drive.
     if (key === ' ') {
       const hasDrive = activePadKey !== null || pressedKeys.size > 0 || lastDriveActive || gamepadArmed;
-      if (hasDrive || (isKeyboardDriveActive() && !isTextInput)) {
+      if (hasDrive || (!document.querySelector('dialog[open]') && isKeyboardDriveActive() && !isTextInput)) {
         event.preventDefault();
         stopDrive();
       }
       return;
     }
+    if (document.querySelector('dialog[open]')) return;
     if (!isKeyboardDriveActive()) return;
     if (isTextInput) return;
     if (!DRIVE_KEYS.has(key)) return;
@@ -600,12 +605,18 @@ export function createTeleopPanel({
   }
 
   gamepadToggleEl?.addEventListener('change', async () => {
-    gamepadSeq += 1;
+    const seq = ++gamepadSeq;
     const want = Boolean(gamepadToggleEl.checked);
     gamepadTogglePending = true;
     gamepadToggleEl.disabled = true;
     try {
       await postJson('/api/teleop/gamepad/enable', { enabled: want }, 2000);
+      if (seq !== gamepadSeq) {
+        if (want) {
+          postJson('/api/teleop/gamepad/enable', { enabled: false }, 1500).catch(() => {});
+        }
+        return;
+      }
       gamepadArmed = want;
       emitTeleopState();
       gamepadHeartbeatAt = Date.now();
@@ -613,13 +624,16 @@ export function createTeleopPanel({
       onNotice?.(want ? 'コントローラ入力を有効化しました' : 'コントローラ入力を無効化しました',
         'info');
     } catch (error) {
+      if (seq !== gamepadSeq) return;
       gamepadToggleEl.checked = !want;
       gamepadArmed = false;
       emitTeleopState();
       onNotice?.(`コントローラ切替エラー: ${error.message}`, 'error');
     } finally {
-      gamepadTogglePending = false;
-      gamepadToggleEl.disabled = !gamepadConnected;
+      if (seq === gamepadSeq) {
+        gamepadTogglePending = false;
+        gamepadToggleEl.disabled = !gamepadConnected;
+      }
     }
   });
 

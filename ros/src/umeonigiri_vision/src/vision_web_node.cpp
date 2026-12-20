@@ -176,6 +176,13 @@ class VisionWebNode final : public rclcpp::Node {
           (class_id >= 0 && class_id < static_cast<int>(labels_.size()))
               ? labels_[static_cast<std::size_t>(class_id)]
               : "class " + hyp.class_id;
+      if (!std::isfinite(hyp.score) ||
+          !std::isfinite(det.bbox.center.position.x) ||
+          !std::isfinite(det.bbox.center.position.y) ||
+          !std::isfinite(det.bbox.size_x) ||
+          !std::isfinite(det.bbox.size_y)) {
+        continue;
+      }
       out.push_back({label, hyp.score, det.bbox.center.position.x,
                      det.bbox.center.position.y, det.bbox.size_x,
                      det.bbox.size_y});

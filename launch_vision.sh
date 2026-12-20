@@ -55,7 +55,7 @@ source ros/install/setup.bash
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 
-VISION_PROCS=(detection_node yolo_grasp_node pc_camera rqt_image_view)
+VISION_PROCS=(detection_node yolo_grasp_node pc_camera rqt_image_view rviz2)
 
 kill_vision() {
   local skip_pids=" $$ "

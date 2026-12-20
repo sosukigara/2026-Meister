@@ -54,6 +54,7 @@
   <xacro:unless value="$(arg with_arm)">
     <gazebo reference="camera_link">
       <sensor name="camera" type="camera">
+        <gz_frame_id>camera_link</gz_frame_id>
         <topic>/camera_image</topic>
         <update_rate>${cam_rate}</update_rate>
         <always_on>1</always_on>

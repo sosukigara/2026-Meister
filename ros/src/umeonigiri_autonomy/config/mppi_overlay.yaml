@@ -43,8 +43,8 @@ controller_server:
       ObstaclesCritic:
         enabled: true
         cost_power: 1
-        # Keep false for fast circular-inscribed cost evaluation on SBC.
-        consider_footprint: false
+        # Evaluate full rectangular chassis footprint to guard front/rear bumper overhang during turns.
+        consider_footprint: true
         repulsion_weight: 1.5
         critical_weight: 20.0
         collision_cost: 10000.0

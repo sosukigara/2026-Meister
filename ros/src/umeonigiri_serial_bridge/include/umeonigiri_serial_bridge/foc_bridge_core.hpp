@@ -140,6 +140,7 @@ class FocBridgeCore {
   mutable std::mutex state_mtx_;
   std::array<std::mutex, kFocBoardCount> io_mtx_{};
   std::array<std::shared_ptr<SerialIo>, kFocBoardCount> links_{};
+  std::array<bool, kFocBoardCount> opening_{};
   std::array<double, kFocBoardCount> next_open_attempt_s_{};
   std::array<std::string, kFocBoardCount> rx_buffers_{};
 

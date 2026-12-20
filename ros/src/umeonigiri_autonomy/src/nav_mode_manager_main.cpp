@@ -248,8 +248,14 @@ class NavModeManager : public rclcpp::Node {
       return;
     }
     if (!ActivateTarget(to_localization)) {
-      DeactivateTarget(to_localization);
-      const bool rolled_back = ActivateCurrent(to_localization);
+      const bool target_deactivated = DeactivateTarget(to_localization);
+      bool rolled_back = false;
+      if (target_deactivated) {
+        rolled_back = ActivateCurrent(to_localization);
+      } else {
+        RCLCPP_ERROR(get_logger(),
+                     "Aborting rollback: failed to deactivate target stack; refusing to run both stacks");
+      }
       response->success = false;
       response->message = std::string(new_side) + "を起動できず、" +
                           (rolled_back ? std::string(old_side) + "に戻しました"
@@ -290,16 +296,16 @@ class NavModeManager : public rclcpp::Node {
     return BringUp(slam_target_);
   }
 
-  void DeactivateTarget(bool to_localization) {
+  bool DeactivateTarget(bool to_localization) {
     if (to_localization) {
-      ApplyTransition(map_server_target_, Transition::TRANSITION_DEACTIVATE,
-                      State::PRIMARY_STATE_INACTIVE);
-      ApplyTransition(amcl_target_, Transition::TRANSITION_DEACTIVATE,
-                      State::PRIMARY_STATE_INACTIVE);
-    } else {
-      ApplyTransition(slam_target_, Transition::TRANSITION_DEACTIVATE,
-                      State::PRIMARY_STATE_INACTIVE);
+      const bool map_ok = ApplyTransition(map_server_target_, Transition::TRANSITION_DEACTIVATE,
+                                          State::PRIMARY_STATE_INACTIVE);
+      const bool amcl_ok = ApplyTransition(amcl_target_, Transition::TRANSITION_DEACTIVATE,
+                                           State::PRIMARY_STATE_INACTIVE);
+      return map_ok && amcl_ok;
     }
+    return ApplyTransition(slam_target_, Transition::TRANSITION_DEACTIVATE,
+                           State::PRIMARY_STATE_INACTIVE);
   }
 
   bool ActivateCurrent(bool to_localization) {

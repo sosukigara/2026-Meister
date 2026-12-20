@@ -115,6 +115,11 @@ inline std::optional<cv::Mat> compute_ground_plane_homography(
   const double fy = intr.fy();
   const double cx = intr.cx();
   const double cy = intr.cy();
+  if (!std::isfinite(fx) || fx <= 0.0 || !std::isfinite(fy) || fy <= 0.0 ||
+    !std::isfinite(cx) || !std::isfinite(cy))
+  {
+    return std::nullopt;
+  }
   cv::Mat k_mat = (cv::Mat_<double>(3, 3) <<
     fx, 0.0, cx,
     0.0, fy, cy,
@@ -336,9 +341,17 @@ inline std::optional<TriangulatedPoint> triangulate_two_view_3d(
   {
     return std::nullopt;
   }
-  const double inv_f = 1.0 / intr.fx();
+  const double fx = intr.fx();
+  const double fy = intr.fy();
+  if (!std::isfinite(fx) || fx <= 0.0 || !std::isfinite(fy) || fy <= 0.0 ||
+    !std::isfinite(intr.cx()) || !std::isfinite(intr.cy()))
+  {
+    return std::nullopt;
+  }
+  const double inv_fx = 1.0 / fx;
+  const double inv_fy = 1.0 / fy;
   auto make_unit_ray = [&](double u, double v, const Mat3 & r_opt) -> Vec3 {
-      const Vec3 ro{(u - intr.cx()) * inv_f, (v - intr.cy()) * inv_f, 1.0};
+      const Vec3 ro{(u - intr.cx()) * inv_fx, (v - intr.cy()) * inv_fy, 1.0};
       const Vec3 rw = mat3_vec(r_opt, ro);
       const double n = std::sqrt(rw[0] * rw[0] + rw[1] * rw[1] + rw[2] * rw[2]);
       return (n > 1e-9) ? Vec3{rw[0] / n, rw[1] / n, rw[2] / n} : Vec3{0.0, 0.0, -1.0};

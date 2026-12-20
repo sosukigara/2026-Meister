@@ -820,6 +820,14 @@ private:
             std::lock_guard<std::mutex> tlock(tracker_mutex_);
             tracker_.Reset();
           }
+          {
+            std::lock_guard<std::mutex> dlock(mutex_);
+            boxes_.clear();
+            grasps_.clear();
+            valid_.clear();
+            has_boxes_stamp_ = false;
+          }
+          last_det_count_.store(0, std::memory_order_relaxed);
           read_failures = 0;
           std::this_thread::sleep_for(std::chrono::milliseconds(100));
         } else {
@@ -891,6 +899,14 @@ private:
             std::lock_guard<std::mutex> tlock(tracker_mutex_);
             tracker_.Reset();
           }
+          {
+            std::lock_guard<std::mutex> dlock(mutex_);
+            boxes_.clear();
+            grasps_.clear();
+            valid_.clear();
+            has_boxes_stamp_ = false;
+          }
+          last_det_count_.store(0, std::memory_order_relaxed);
           read_failures = 0;
           std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
@@ -1364,8 +1380,10 @@ private:
       detection.header = message.header;
       FillDetection2D(identity, detection);
       if (i < valid.size() && valid[i] && i < grasps.size()) {
-        detection.bbox.center.theta =
-          static_cast<double>(grasps[i].angle_deg) * kDegToRad;
+        const double rad = static_cast<double>(grasps[i].angle_deg) * kDegToRad;
+        detection.bbox.center.theta = (sx == sy)
+          ? rad
+          : std::atan2(std::sin(rad) * sy, std::cos(rad) * sx);
       }
       message.detections.push_back(std::move(detection));
     }

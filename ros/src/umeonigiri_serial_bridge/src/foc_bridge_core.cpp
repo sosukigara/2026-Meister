@@ -132,6 +132,12 @@ std::shared_ptr<SerialIo> FocBridgeCore::EnsureLink(std::size_t board_idx, std::
     if (links_[board_idx]) {
       return links_[board_idx];
     }
+    if (opening_[board_idx]) {
+      if (error) {
+        *error = "serial open already in progress";
+      }
+      return nullptr;
+    }
     const double now = clock_();
     if (!force_open && now < next_open_attempt_s_[board_idx]) {
       if (error) {
@@ -140,7 +146,16 @@ std::shared_ptr<SerialIo> FocBridgeCore::EnsureLink(std::size_t board_idx, std::
       return nullptr;
     }
     next_open_attempt_s_[board_idx] = now + kReopenIntervalS;
+    opening_[board_idx] = true;
   }
+  struct OpeningResetGuard {
+    std::mutex& mtx;
+    bool& flag;
+    ~OpeningResetGuard() {
+      std::lock_guard<std::mutex> lk(mtx);
+      flag = false;
+    }
+  } opening_guard{state_mtx_, opening_[board_idx]};
   if (params_.boards[board_idx].port.empty()) {
     if (error) {
       *error = "empty serial port";
@@ -220,6 +235,8 @@ void FocBridgeCore::EmergencyStopAll() {
     std::lock_guard<std::mutex> lock(state_mtx_);
     armed_ = false;
     target_motor_rps_.fill(0.0);
+    measured_motor_rps_.fill(0.0);
+    has_rx_sample_.fill(false);
     wheel_resyncing_.fill(false);
     last_sync_scale_ = 1.0;
     active_links = links_;
@@ -295,6 +312,7 @@ bool FocBridgeCore::ArmAll(std::string* error) {
     }
   }
   std::lock_guard<std::mutex> lock(state_mtx_);
+  target_motor_rps_.fill(0.0);
   armed_ = true;
   armed_at_s_ = clock_();
   last_cmd_time_s_ = armed_at_s_;
@@ -479,7 +497,7 @@ bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* f
     }
   }
 
-  if (!samples.empty()) {
+  if (!saw_fault && !samples.empty()) {
     std::lock_guard<std::mutex> lock(state_mtx_);
     const double rx_now = clock_();
     for (const auto& t : samples) {

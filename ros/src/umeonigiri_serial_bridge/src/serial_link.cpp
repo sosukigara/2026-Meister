@@ -45,7 +45,7 @@ class PosixSerialIo final : public SerialIo {
       throw std::invalid_argument("unsupported baud rate: " + std::to_string(baud));
     }
 
-    fd_ = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
+    fd_ = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
     if (fd_ < 0) {
       throw std::runtime_error(ErrnoMessage("cannot open " + path, errno));
     }
@@ -164,6 +164,8 @@ class PosixSerialIo final : public SerialIo {
       return;
     }
     std::lock_guard<std::mutex> lock(tx_mutex_);
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
     std::size_t written = 0;
     while (written < len) {
       const ssize_t n = ::write(fd_, data + written, len - written);
@@ -172,13 +174,22 @@ class PosixSerialIo final : public SerialIo {
         continue;
       }
       if (n < 0 && errno == EINTR) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+          throw std::runtime_error("write timeout on " + path_);
+        }
         continue;
       }
       if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+          throw std::runtime_error("write timeout on " + path_);
+        }
+        const int rem_ms = static_cast<int>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
         struct pollfd pfd {};
         pfd.fd = fd_;
         pfd.events = POLLOUT;
-        const int rc = ::poll(&pfd, 1, 150);
+        const int rc = ::poll(&pfd, 1, rem_ms > 0 ? rem_ms : 1);
         if (rc < 0) {
           if (errno == EINTR) {
             continue;

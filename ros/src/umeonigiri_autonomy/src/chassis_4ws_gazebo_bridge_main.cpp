@@ -186,10 +186,22 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
     last_step_time_ = t_now;
     if (raw_dt <= 0.0) {
       if (raw_dt < 0.0) {
-        // Sim clock jumped backwards (world reset); clear integrator and stale timestamps.
+        // Sim clock jumped backwards (world reset); clear integrator, commands, and cached states.
         wz_int_ = 0.0;
         has_cmd_ = false;
         has_imu_ = false;
+        has_steer_fb_ = false;
+        actual_steer_.fill(0.0);
+        last_steer_cmd_.fill(0.0);
+        last_wheel_w_.fill(0.0);
+        last_susp_cmd_.fill(0.0);
+        target_susp_.fill(0.0);
+        pub_wheel_w_.fill(0.0);
+        pub_steer_cmd_.fill(0.0);
+        pub_susp_cmd_.fill(0.0);
+        has_cmd_pub_ = false;
+        has_js_pub_ = false;
+        last_js_positions_.clear();
       }
       return;
     }

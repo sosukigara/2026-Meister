@@ -87,9 +87,6 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
 
     case kCmdGripper:
       arm_.setGripperCommand(static_cast<GripperCommand>(FrameGetU8(frame, 0)));
-      hasArmCommand_ = true;
-      armTimedOut_ = false;
-      lastArmCmdMs_ = nowMs;
       break;
 
     case kCmdRockerAngle: {
@@ -105,11 +102,24 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
     }
 
     case kCmdEstop: {
-      estopActive_ = (FrameGetU8(frame, 0) != 0);
-      if (estopActive_) {
+      const bool engage = (FrameGetU8(frame, 0) != 0);
+      if (engage) {
+        estopActive_ = true;
         chassis_.disableTorque();
         arm_.disableTorque();
         MSTE_LOG("[estop] software E-STOP active; bus servo torque disabled\n");
+      } else if (estopActive_) {
+        hasChassisCommand_ = false;
+        chassisTimedOut_ = false;
+        hasArmCommand_ = false;
+        armTimedOut_ = false;
+        hasRockerCommand_ = false;
+        rockerTimedOut_ = false;
+        hal::defaultStsBus().clearBusError();
+        chassis_.enableTorqueAtPresentPos();
+        arm_.enableTorqueAtPresentPos();
+        estopActive_ = false;
+        MSTE_LOG("[estop] software E-STOP cleared; bus torque re-enabled at present pos\n");
       }
       break;
     }

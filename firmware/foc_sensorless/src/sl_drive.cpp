@@ -1063,6 +1063,7 @@ bool SlDrive::setResistance(float ohms) {
   if (!std::isfinite(ohms) || ohms <= 0.01f || ohms > 20.0f) return false;
   motor_.phase_resistance = ohms;
   recomputeObserverFluxLinkage();
+  autoTuneCurrentController();
   Serial.print(F("#R_OHM "));
   Serial.println(ohms, 4);
   return true;
@@ -1074,6 +1075,7 @@ bool SlDrive::setInductanceMilliHenry(float mh) {
   motor_.phase_inductance = h;
   motor_.axis_inductance.q = h;
   recomputeObserverFluxLinkage();
+  autoTuneCurrentController();
   Serial.print(F("#L_MH "));
   Serial.println(mh, 4);
   return true;
@@ -1288,9 +1290,6 @@ bool SlDrive::runIdentifyFluxAndDeadTime() {
 
   Serial.println(F("#ID_FLUX Spinning wheel no-load at 3.0 & 6.0 motor rps (AS5600 ref)..."));
   const float r_eff = motor_.phase_resistance + sl_cfg::kExtraResistanceOhms;
-  const float ld = (std::isfinite(motor_.axis_inductance.d) && motor_.axis_inductance.d > 0.0f)
-                       ? motor_.axis_inductance.d
-                       : sl_cfg::kDefaultLdH;
   const float target_rps[2] = {sl_cfg::kIdLowMotorRps, sl_cfg::kIdHighMotorRps};
   float meas_w[2] = {0.0f, 0.0f};
   float meas_v_bemf[2] = {0.0f, 0.0f};
@@ -1375,7 +1374,10 @@ bool SlDrive::runIdentifyFluxAndDeadTime() {
       // drop lies on +q. Separate the orthogonal axes instead of using hypot().
       const float vq_real = motor_.voltage.q * vin_scale;
       const float vd_real = motor_.voltage.d * vin_scale;
-      const float v_bemf = fabsf(vd_real - r_eff * motor_.current.d) - w_elec * ld * fabsf(motor_.current.q);
+      const float lq = (std::isfinite(motor_.axis_inductance.q) && motor_.axis_inductance.q > 0.0f)
+                           ? motor_.axis_inductance.q
+                           : sl_cfg::kDefaultLqH;
+      const float v_bemf = fabsf(vd_real - r_eff * motor_.current.d + w_elec * lq * motor_.current.q);
       const float v_dt_nom = (vq_real - r_eff * motor_.current.q) / vin_scale;
       if (std::isfinite(v_bemf) && std::isfinite(v_dt_nom) && std::isfinite(w_mech)) {
         sum_v_bemf += static_cast<double>(v_bemf);

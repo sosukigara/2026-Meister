@@ -106,6 +106,7 @@ class FastSamNode : public rclcpp::Node {
       cv::Mat frame;
       if (!cap_.read(frame) || frame.empty()) {
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "フレーム取得に失敗");
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
         continue;
       }
       {

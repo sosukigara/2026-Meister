@@ -179,10 +179,17 @@ void RosbagWorker::ReapIfExitedLocked() const {
   int status = 0;
   const pid_t result = waitpid(pid_, &status, WNOHANG);
   if (result == pid_ || (result < 0 && errno == ECHILD)) {
-    last_bag_ = active_bag_;
-    last_size_bytes_ = DirectorySizeBytes(active_path_);
-    if (result == pid_ && (!WIFEXITED(status) || WEXITSTATUS(status) != 0)) {
+    const bool exited_clean = (result == pid_ && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    const std::uint64_t bytes = DirectorySizeBytes(active_path_);
+    if (exited_clean) {
+      last_bag_ = active_bag_;
+      last_size_bytes_ = bytes;
+    } else {
       last_error_ = "ros2 bag record exited unexpectedly";
+      if (bytes == 0 && !active_path_.empty()) {
+        std::error_code rm_ec;
+        std::filesystem::remove_all(active_path_, rm_ec);
+      }
     }
     pid_ = -1;
     active_bag_.clear();

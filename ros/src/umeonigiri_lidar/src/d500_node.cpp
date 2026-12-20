@@ -443,7 +443,8 @@ private:
 
     uint8_t buffer[1024];
     bool received = false;
-    for (;;) {
+    constexpr int kMaxReadsPerPoll = 8;
+    for (int reads = 0; reads < kMaxReadsPerPoll && !rx_stop_.load(std::memory_order_acquire); ++reads) {
       const ssize_t n = read(serial_fd_, buffer, sizeof(buffer));
       if (n > 0) {
         umeonigiri_lidar::CompactRxBufferIfNeeded(rx_buffer_, rx_head_);

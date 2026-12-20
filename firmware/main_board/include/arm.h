@@ -40,6 +40,7 @@ class Arm {
   void setAngles(const int16_t (&angles)[proto::kNumArmServos]);
   void setGripperCommand(proto::GripperCommand cmd);
   void disableTorque();
+  void enableTorqueAtPresentPos();
   void holdSafeState();
   // Poll one STS3235 arm axis per call (round-robin) to avoid stalling the 100 Hz loop.
   // Returns true once at least one bus axis has been read; open-loop axes (J2 PWM) report -1.

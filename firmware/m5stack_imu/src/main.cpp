@@ -139,10 +139,10 @@ void loop() {
 
     if (g_imu_lost) {
       g_yaw.Reset();
+      g_yaw.ResetBiasAccum();
+      g_yaw_calibrated = false;
+      g_cal_started = false;
       g_imu_lost = false;
-      if (!g_yaw_calibrated) {
-        g_cal_started = false;
-      }
     }
 
     if (!g_yaw_calibrated) {
@@ -183,8 +183,9 @@ void loop() {
       g_last_recovery_ms = now;
       M5.In_I2C.release();
       M5.In_I2C.begin();
-      M5.Imu.begin(&M5.In_I2C);
-      M5.Imu.setCalibration(0, 0, 0);  // YawTracker handles static gyro bias removal without conflicting drift
+      if (M5.Imu.begin(&M5.In_I2C)) {
+        M5.Imu.setCalibration(0, 0, 0);  // YawTracker handles static gyro bias removal without conflicting drift
+      }
     }
   }
   const bool freshness_changed = (is_fresh != g_prev_fresh);

@@ -244,9 +244,29 @@ bool BusServoChannel::begin() {
   // so power-on never whips servos at full speed into mechanical stops.
   constexpr uint16_t kStartupSpeedStepsPerSec = 500;  // ~44 deg/s
   constexpr uint8_t kStartupAccel = 20;
-  bus_.writeMotionProfile(id_, kStartupSpeedStepsPerSec, kStartupAccel);
+  constexpr uint8_t kMaxBootAttempts = 3;
+  bool profileOk = false;
+  for (uint8_t attempt = 0; attempt < kMaxBootAttempts; ++attempt) {
+    if (bus_.writeMotionProfile(id_, kStartupSpeedStepsPerSec, kStartupAccel)) {
+      profileOk = true;
+      break;
+    }
+    delay(5);
+  }
+  if (!profileOk) {
+    ready_ = false;
+    return false;
+  }
   uint16_t presentSteps = 0;
-  if (!bus_.readPresentPos(id_, &presentSteps)) {
+  bool readOk = false;
+  for (uint8_t attempt = 0; attempt < kMaxBootAttempts; ++attempt) {
+    if (bus_.readPresentPos(id_, &presentSteps)) {
+      readOk = true;
+      break;
+    }
+    delay(5);
+  }
+  if (!readOk) {
     ready_ = false;
     return false;
   }
@@ -273,6 +293,16 @@ bool BusServoChannel::holdPresentPosition(uint32_t timeoutUs) {
     return false;
   }
   return bus_.writeGoalPos(id_, presentSteps);
+}
+
+bool BusServoChannel::enableTorqueAtPresentPos(uint32_t timeoutUs) {
+  if (!ready_) {
+    return false;
+  }
+  if (!holdPresentPosition(timeoutUs)) {
+    return false;
+  }
+  return bus_.writeTorqueEnable(id_, true);
 }
 
 uint16_t BusServoChannel::angleToSteps(int16_t tenths) const {
