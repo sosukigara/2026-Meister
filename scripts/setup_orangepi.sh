@@ -30,7 +30,8 @@ apt-get install -y librga-dev ninja-build ccache mold curl
 
 echo "=== 4. Ensure librknnrt 2.x + headers (enables rknn_mem_sync DMA zero-copy) ==="
 if ! grep -q "rknn_mem_sync" /usr/local/include/rknn/rknn_api.h 2>/dev/null; then
-  RKNN_RAW="https://raw.githubusercontent.com/airockchip/rknn-toolkit2/master/rknpu2/runtime/Linux/librknn_api"
+  RKNN_TOOLKIT_TAG="${RKNN_TOOLKIT_TAG:-v2.3.0}"
+  RKNN_RAW="https://raw.githubusercontent.com/airockchip/rknn-toolkit2/${RKNN_TOOLKIT_TAG}/rknpu2/runtime/Linux/librknn_api"
   TMP_RKNN="$(mktemp -d)"
   trap 'rm -rf "$TMP_RKNN"' EXIT
   curl -fsSL -o "$TMP_RKNN/librknnrt.so" "$RKNN_RAW/aarch64/librknnrt.so"

@@ -171,6 +171,14 @@ void BaseChassis::neutral() {
 #endif
 }
 
+void BaseChassis::disableTorque() {
+#if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
+  for (auto& s : steerBusServos_) {
+    s.setTorqueEnable(false);
+  }
+#endif
+}
+
 }  // namespace meister
 
 #endif  // ARDUINO

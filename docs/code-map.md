@@ -214,7 +214,7 @@ main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
 | `ros/src/umeonigiri_description/config/*.yaml` | URDF / Nav2 parameters / bridge (for `ros_gz`; **excludes** serial config) |
 | `build` / `launch` / `launch_arm_gasp.sh` / `launch_vision.sh` / `kill.sh` | Build and launch scripts. `launch` sets `ROS_LOCALHOST_ONLY=1` to avoid VPN multicast issues (**child processes only**; not inherited by `ros2` CLI in separate terminals) |
 | `firmware/foc_rover/`, `firmware/foc_sensorless/`, `firmware/m5stack_imu/` | Independent PlatformIO firmware projects for MKS ESP32 FOC V2.0 drive (sensored & sensorless) and M5Stack Tab5 BMI270 IMU |
-| `android/`, `tools/` | `MeisterVision` Android helper app and utility scripts (`gen_config.py`, `verify_urdf_render.py`, `fastsam/`, `grasp/`, `rknn/`, `voice_cmd_proto/`, `vision/`, `nlu_train/`, `rocker_bogie_sim/`) |
+| `android/`, `android-skeleton/`, `tools/` | `MeisterVision` Android helper app, `android-skeleton/` MediaPipe hand-landmark prototype, and utility scripts (`gen_config.py`, `verify_urdf_render.py`, `fastsam/`, `grasp/`, `rknn/`, `voice_cmd_proto/`, `vision/`, `nlu_train/`, `rocker_bogie_sim/`) |
 
 ---
 
@@ -240,9 +240,9 @@ main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
 
 | Item | Current Value | Status |
 |---|---|---|
-| `MSTE_BUS_RESP_TIMEOUT_US` | 3000 µs | **Datasheet not yet obtained** |
-| `MSTE_BUS_INTER_FRAME_GAP_US` | 200 µs | **Datasheet not yet obtained** |
-| `reg::eprom::*` / `reg::sram::*` addresses | Values in respective tables | **Unverified** |
+| `MSTE_BUS_RESP_TIMEOUT_US` | 3000 µs | **To verify on physical bus** |
+| `MSTE_BUS_INTER_FRAME_GAP_US` | 200 µs | **To verify on physical bus** |
+| `reg::eprom::*` / `reg::sram::*` addresses | Values in respective tables | **Verified** for FEETECH STS3235 12V (`kRegisterMapVerified=true`) |
 | `reg::kStepsPerRev` | 4096 | **Confirmed** from STS3235 datasheet (360°/4096 = 0.088°/step; see `docs/datasheets/README.md`) |
 
-Primary sources (Feetech official Python SDK 1.0.0) only confirm instruction codes, frame structure, checksum calculation `~(sum(tx[2..L-2])) & 0xFF`, error bits, and ID range. Web search is blocked across all providers, and the SDK covers only the protocol layer without model-specific registers. Cross-check against the STS3215 datasheet and update `firmware/main_board/include/meister_config.h` and `firmware/main_board/include/hal/feetech_sts_registers.h`.
+Primary sources (Feetech official Python SDK 1.0.0 and STS3235 datasheet) confirm instruction codes, frame structure, checksum calculation `~(sum(tx[2..L-2])) & 0xFF`, error bits, ID range, and 4096-step resolution. Verify bus timing margins on hardware.

@@ -1128,8 +1128,29 @@ inline BaseAlignmentManeuver compute_oriented_base_alignment(
   const double err_b = wrap_angle_pi(cand_b - cur_heading);
   const double yaw_err = (std::abs(err_a) <= std::abs(err_b)) ? err_a : err_b;
   if (std::abs(yaw_err) > 0.18 && std::abs(yaw_err) <= 0.75 && !m.needed) {
-    m.turn_rad = std::clamp(0.5 * yaw_err, -safe_max_turn, safe_max_turn);
-    m.needed = (std::abs(m.turn_rad) > 0.06);
+    // Limit in-place orientation twist so the target stays inside the arm's reachable radial band
+    // and front hemisphere after the rover rotates.
+    const double eff_max_turn = std::min(safe_max_turn, 0.35);
+    double cand_turn = std::clamp(0.5 * yaw_err, -eff_max_turn, eff_max_turn);
+    const double r_min_safe = workspace_min_r + 0.02;
+    const double r_max_safe = workspace_max_r - 0.02;
+    bool turn_safe = false;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+      const double c = std::cos(cand_turn);
+      const double s = std::sin(cand_turn);
+      const double ax_new = (px * c + py * s) - arm_mount_x;
+      const double ay_new = (-px * s + py * c) - arm_mount_y;
+      const double r_new = std::hypot(ax_new, ay_new);
+      if (ax_new > 0.05 && r_new >= r_min_safe && r_new <= r_max_safe) {
+        turn_safe = true;
+        break;
+      }
+      cand_turn *= 0.5;
+    }
+    if (turn_safe && std::abs(cand_turn) > 0.06) {
+      m.turn_rad = cand_turn;
+      m.needed = true;
+    }
   }
   return m;
 }

@@ -19,7 +19,7 @@ namespace {
 using nlohmann::json;
 
 constexpr char kBoundary[] = "meisterframe";
-constexpr int kMaxMjpegStreams = 8;
+constexpr int kMaxMjpegStreams = 4;
 
 // Bounds wait in Latest() so chunked provider can detect client disconnects.
 constexpr double kFrameWaitSeconds = 1.0;

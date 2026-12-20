@@ -344,6 +344,14 @@ class ExactPathTracker : public nav2_core::Controller {
         // Scale vx and wz together to preserve path curvature while yielding to high-cost cells.
         cmd.vx *= clearance_speed_scale_;
         cmd.wz *= clearance_speed_scale_;
+        // Keep forward/reverse tracking above the 4WS pivot deadband (kEpsilonVx = 0.01 m/s)
+        // so clearance slowdown never flips steering into zero-radius pivot mode mid-path.
+        if (!cmd.rotating_to_start && !cmd.rotating_to_goal &&
+            std::abs(cmd.vx) > 1e-6 && std::abs(cmd.vx) < 0.015) {
+          const double boost = 0.015 / std::abs(cmd.vx);
+          cmd.vx = std::copysign(0.015, cmd.vx);
+          cmd.wz = std::clamp(cmd.wz * boost, -active_cfg_.max_angular_vel, active_cfg_.max_angular_vel);
+        }
         core_.OverrideLastCommand(cmd.vx, cmd.wz);
       }
     } else {
@@ -415,13 +423,13 @@ class ExactPathTracker : public nav2_core::Controller {
     }
     // Clamp forward collision horizon to remaining distance so walls past the goal do not
     // false-trigger; for in-place rotations, simulate rotation sweep directly.
-    const bool pure_rotation = (vx <= 0.02);
+    const bool pure_rotation = (std::abs(vx) <= 0.02);
     double check_time = collision_check_time_s_;
     if (pure_rotation) {
       check_time = std::min(collision_check_time_s_, 0.50);
     } else {
       const double max_check_dist = std::max(0.05, remaining_dist_m - 0.04);
-      check_time = std::min(collision_check_time_s_, max_check_dist / std::max(vx, 0.05));
+      check_time = std::min(collision_check_time_s_, max_check_dist / std::max(std::abs(vx), 0.05));
     }
     if (check_time <= 0.02) {
       return res;
@@ -511,8 +519,8 @@ class ExactPathTracker : public nav2_core::Controller {
           max_cost = c;
         }
       }
-      // Check rectangular footprint corners AND edge midpoints against lethal obstacles so
-      // elongated 6W chassis corners/sides cannot clip obstacles during tight turns or spins.
+      // Sample rectangular footprint perimeter at costmap resolution so elongated 6W chassis
+      // corners and sides cannot clip thin obstacles during tight turns or spins.
       if (!footprint.empty()) {
         const double cy = std::cos(sim_yaw);
         const double sy = std::sin(sim_yaw);
@@ -520,13 +528,14 @@ class ExactPathTracker : public nav2_core::Controller {
         for (std::size_t idx = 0; idx < n_fp; ++idx) {
           const auto& pt = footprint[idx];
           const auto& next_pt = footprint[(idx + 1) % n_fp];
-          const double sample_pts[2][2] = {
-              {pt.x, pt.y},
-              {0.5 * (pt.x + next_pt.x), 0.5 * (pt.y + next_pt.y)},
-          };
-          for (const auto& sp : sample_pts) {
-            const double fx = x + sp[0] * cy - sp[1] * sy;
-            const double fy = y + sp[0] * sy + sp[1] * cy;
+          const double edge_len = std::hypot(next_pt.x - pt.x, next_pt.y - pt.y);
+          const int edge_steps = std::max(1, static_cast<int>(std::ceil(edge_len / resolution)));
+          for (int k = 0; k < edge_steps; ++k) {
+            const double t = static_cast<double>(k) / static_cast<double>(edge_steps);
+            const double px = pt.x + t * (next_pt.x - pt.x);
+            const double py = pt.y + t * (next_pt.y - pt.y);
+            const double fx = x + px * cy - py * sy;
+            const double fy = y + px * sy + py * cy;
             std::size_t fmx = 0;
             std::size_t fmy = 0;
             if (world_to_cell(fx, fy, fmx, fmy)) {

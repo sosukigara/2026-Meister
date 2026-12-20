@@ -358,12 +358,25 @@ class AckermannImuOdometry {
     // Detect wheel slip from same-side wheel speed divergence or encoder-vs-IMU yaw-rate mismatch
     // and inflate translational covariance so downstream AMCL/SLAM trusts LiDAR scans during slip.
     if (enc_fresh && has_enc_diff_) {
+      // During 4WS counter-phase turns, corner wheels travel on a larger radius than middle wheels
+      // (hypot(L/2, W/2) vs W/2), creating a structural same-side speed spread that is not slip.
+      double expected_spread = 0.0;
+      if (cfg_.four_wheel_steering && std::isfinite(cfg_.wheelbase_m) &&
+          std::isfinite(cfg_.track_width_m)) {
+        const double half_l = 0.5 * std::max(cfg_.wheelbase_m, 0.0);
+        const double half_w = 0.5 * std::max(cfg_.track_width_m, 0.0);
+        const double corner_r = std::hypot(half_l, half_w);
+        expected_spread = std::fabs(wz) * std::max(0.0, corner_r - half_w);
+      }
+      const double excess_spread = std::max(0.0, enc_same_side_spread_ - expected_spread);
       const double spread_ratio =
           (std::isfinite(cfg_.slip_wheel_spread_mps) && cfg_.slip_wheel_spread_mps > 1e-6)
-              ? (enc_same_side_spread_ / cfg_.slip_wheel_spread_mps)
+              ? (excess_spread / cfg_.slip_wheel_spread_mps)
               : 0.0;
+      const bool in_place_4ws_turn =
+          cfg_.four_wheel_steering && std::fabs(vx) < 0.05 && std::fabs(wz) > 0.15;
       const double wz_ratio =
-          (imu_fresh && std::isfinite(cfg_.slip_wz_mismatch_rad_s) &&
+          (!in_place_4ws_turn && imu_fresh && std::isfinite(cfg_.slip_wz_mismatch_rad_s) &&
            cfg_.slip_wz_mismatch_rad_s > 1e-6)
               ? (std::fabs(enc_wz_ - imu_wz_corr) / cfg_.slip_wz_mismatch_rad_s)
               : 0.0;

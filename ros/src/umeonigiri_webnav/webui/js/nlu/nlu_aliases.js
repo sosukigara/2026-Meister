@@ -30,11 +30,12 @@ export function loadAliases() {
 }
 
 const FORBIDDEN_ALIAS_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+const RESERVED_STOP_RE = /^(?:止まれ|とまれ|止まって|とまって|ストップ|停止|緊急停止|非常停止|stop|halt|estop|e-stop)$/i;
 
 export function saveAlias(phrase, canonicalCommandText) {
   const key = normalizeAliasKey(phrase);
   const value = typeof canonicalCommandText === 'string' ? canonicalCommandText.trim() : '';
-  if (!key || FORBIDDEN_ALIAS_KEYS.has(key) || !value || normalizeAliasKey(value) === key) return false;
+  if (!key || FORBIDDEN_ALIAS_KEYS.has(key) || RESERVED_STOP_RE.test(key) || !value || normalizeAliasKey(value) === key) return false;
   const storage = getStorage();
   if (!storage) return false;
   try {

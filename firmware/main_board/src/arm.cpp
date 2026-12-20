@@ -125,18 +125,59 @@ void Arm::setAngles(const int16_t (&angles)[proto::kNumArmServos]) {
 #endif
 }
 
-void Arm::setGripperCommand(proto::GripperCommand cmd) { gripper_.setCommand(cmd); }
+void Arm::setGripperCommand(proto::GripperCommand cmd) {
+#if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
+  if (cmd == proto::kGripperStop) {
+    gripperBusChannel_.holdPresentPosition(config::kBusRespTimeoutUs);
+    return;
+  }
+#endif
+  gripper_.setCommand(cmd);
+}
+
+void Arm::disableTorque() {
+#if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
+  for (auto& s : armBusServos_) {
+    s.setTorqueEnable(false);
+  }
+  gripperBusChannel_.setTorqueEnable(false);
+#endif
+}
+
+void Arm::holdSafeState() {
+#if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
+  for (auto& s : armBusServos_) {
+    s.holdPresentPosition(config::kBusRespTimeoutUs);
+  }
+  gripperBusChannel_.holdPresentPosition(config::kBusRespTimeoutUs);
+#endif
+}
 
 bool Arm::pollAngleFeedback(int16_t (&outTenths)[proto::kNumArmServos]) {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
   static constexpr uint8_t kJointIdxForBus[3] = {0, 2, 3};  // J1, J3, J4 (J2 is open-loop PWM)
+  static constexpr uint8_t kBackoffThreshold = 3;
+  static constexpr uint8_t kBackoffTicks = 20;  // ~200 ms at 100 Hz
+
   const uint8_t busIdx = feedbackPollIdx_;
   feedbackPollIdx_ = static_cast<uint8_t>((feedbackPollIdx_ + 1U) % 3U);
 
-  int16_t tenths = -1;
-  if (armBusServos_[busIdx].readAngleTenths(&tenths, config::kBusRespTimeoutUs)) {
-    lastFeedbackTenths_[kJointIdxForBus[busIdx]] = tenths;
-    hasAnyFeedback_ = true;
+  if (feedbackBackoffTicks_[busIdx] > 0) {
+    --feedbackBackoffTicks_[busIdx];
+  } else {
+    int16_t tenths = -1;
+    if (armBusServos_[busIdx].readAngleTenths(&tenths, config::kBusRespTimeoutUs)) {
+      lastFeedbackTenths_[kJointIdxForBus[busIdx]] = tenths;
+      feedbackConsecFail_[busIdx] = 0;
+      hasAnyFeedback_ = true;
+    } else {
+      if (feedbackConsecFail_[busIdx] < 255) {
+        ++feedbackConsecFail_[busIdx];
+      }
+      if (feedbackConsecFail_[busIdx] >= kBackoffThreshold) {
+        feedbackBackoffTicks_[busIdx] = kBackoffTicks;
+      }
+    }
   }
   if (!hasAnyFeedback_) {
     return false;

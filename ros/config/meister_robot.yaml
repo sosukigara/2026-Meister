@@ -83,13 +83,14 @@ uart:
   proto_tx_pin: 17
 
 # ピン割当（ESP32-WROOM-32）
-# 除外: 0/2/12/15=ストラップ、6-11=フラッシュ、34-39=入力のみ、1/3=コンソール
+# 除外: 0/2/5/12/15=ストラップ、6-11=フラッシュ、34-39=入力のみ、1/3=コンソール
 # 16/17=プロトコルUART(Serial2), 27/13=STS3235バスUART(Serial1), 25/26=IMU I2C
 pins:
   # ステアリングは STS3235 シリアルバスへ移行済み（PWM フォールバック無効: -1）。
   steer_pwm: [-1, -1, -1, -1, -1, -1]
   # ロッカーボギー 4 軸（DS 150 kg PWM）: [rocker_left, rocker_right, bogie_left, bogie_right]
-  rocker_pwm: [4, 5, 18, 19]
+  # GPIO5 はストラップピンのため GPIO21 へ割当。
+  rocker_pwm: [4, 21, 18, 19]
   # アーム PWM 軸: J2 (肩ピッチ, DS 150 kg) = GPIO23 のみ
   # J1 (旋回) = STS3235 ID 5, J3 (肘) = STS3235 ID 6, J4 (手首) = STS3235 ID 7
   arm_pwm: [23]
@@ -129,7 +130,7 @@ unused_actuators:
 planned:
   steering_count: 4     # BOM のステアリングは 4 個
   arm_bus_count: 3      # 旋回 / 肘 / 手首（肩は PWM）
-  gripper_count: 2      # 開閉① / 開閉②
+  gripper_count: 1      # 開閉（STS3235 ID 8）
 
 # 運動学（Twist → 各輪の舵角・速度）
 # 展開は ESP32 側（firmware/main_board/src/kinematics.cpp）、ボギー軸は拘束ソルバ + 位置表。

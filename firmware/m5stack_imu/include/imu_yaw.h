@@ -10,6 +10,7 @@ namespace meister_imu {
 class YawTracker {
  public:
   void Reset();  // resets yaw and timestamp; preserves calibrated bias
+  void ResetBiasAccum();
   void SetBias(const float gyro[3]);
   void BiasSample(const float gyro[3]);
   void FinishBias();
@@ -41,6 +42,7 @@ class YawTracker {
   float prev_yaw_rate_ = 0.0f;
   bool has_prev_rate_ = false;
   uint32_t last_us_ = 0;
+  uint32_t still_accum_us_ = 0;
   bool has_last_ = false;
 };
 

@@ -6,15 +6,15 @@
 #include "meister_protocol.h"
 
 #ifndef MSTE_UART_BAUD
-#define MSTE_UART_BAUD 115200
+#define MSTE_UART_BAUD ::meister::config::kProtoBaud
 #endif
 
 // Protocol UART (Serial2) pins; unused when MSTE_UART_BACKEND_USB0=1.
 #ifndef MSTE_UART_RX_PIN
-#define MSTE_UART_RX_PIN 16
+#define MSTE_UART_RX_PIN ::meister::config::kProtoRxPin
 #endif
 #ifndef MSTE_UART_TX_PIN
-#define MSTE_UART_TX_PIN 17
+#define MSTE_UART_TX_PIN ::meister::config::kProtoTxPin
 #endif
 
 // 0 = Serial2 (GPIO16/17), 1 = UART0 (USB, disables MSTE_LOG)
@@ -31,15 +31,16 @@
 #endif
 
 #ifndef MSTE_FEEDBACK_HZ
-#define MSTE_FEEDBACK_HZ 100
+#define MSTE_FEEDBACK_HZ ::meister::config::kFeedbackHz
 #endif
 
 static_assert(1000 % MSTE_FEEDBACK_HZ == 0,
               "MSTE_FEEDBACK_HZ must divide 1000 (1000 % HZ == 0); "
               "e.g. 50/100/125/200/250/500 -- 1000/HZ is integer milliseconds");
 
+// BNO055 I2C IMU is disabled by default (migrated to M5Stack Tab5 BMI270).
 #ifndef MSTE_ENABLE_IMU
-#define MSTE_ENABLE_IMU 1
+#define MSTE_ENABLE_IMU 0
 #endif
 
 // BNO055 I2C pins (non-conflicting with Serial1 bus UART on TX27/RX13).
@@ -67,7 +68,7 @@ static_assert(1000 % MSTE_IMU_HZ == 0,
 #endif
 
 #ifndef MSTE_BUS_BAUD
-#define MSTE_BUS_BAUD 1000000
+#define MSTE_BUS_BAUD ::meister::config::kBusBaud
 #endif
 
 // 0 = Serial1 (TTL/UART), 1 = UART0 (USB)
@@ -76,27 +77,27 @@ static_assert(1000 % MSTE_IMU_HZ == 0,
 #endif
 
 #ifndef MSTE_CONTROL_HZ
-#define MSTE_CONTROL_HZ 100
+#define MSTE_CONTROL_HZ ::meister::config::kControlHz
 #endif
 static_assert(1000 % MSTE_CONTROL_HZ == 0,
               "MSTE_CONTROL_HZ must divide 1000");
 
 // Round-robin read chunk size per cycle to bound half-duplex turnaround latency.
 #ifndef MSTE_BUS_READ_CHUNK
-#define MSTE_BUS_READ_CHUNK 2
+#define MSTE_BUS_READ_CHUNK ::meister::config::kBusReadChunk
 #endif
 
 #ifndef MSTE_BUS_RESP_TIMEOUT_US
-#define MSTE_BUS_RESP_TIMEOUT_US 3000  // TODO: verify against STS3215 datasheet
+#define MSTE_BUS_RESP_TIMEOUT_US ::meister::config::kBusRespTimeoutUs
 #endif
 
 #ifndef MSTE_BUS_INTER_FRAME_GAP_US
-#define MSTE_BUS_INTER_FRAME_GAP_US 200  // TODO: verify against STS3215 datasheet
+#define MSTE_BUS_INTER_FRAME_GAP_US ::meister::config::kBusInterFrameGapUs
 #endif
 
 // Half-duplex TX/RX direction pin (-1 if handled by adapter hardware).
 #ifndef MSTE_BUS_DIR_PIN
-#define MSTE_BUS_DIR_PIN -1
+#define MSTE_BUS_DIR_PIN ::meister::config::kBusDirPin
 #endif
 
 #if MSTE_BUS_UART0
@@ -110,8 +111,8 @@ namespace config {
 
 constexpr const char* kProtoPortName = MSTE_PROTO_PORT_NAME;
 constexpr uint32_t kProtoBaudActive = MSTE_UART_BAUD;
-constexpr int8_t kProtoRxPinActive = MSTE_UART_RX_PIN;
-constexpr int8_t kProtoTxPinActive = MSTE_UART_TX_PIN;
+constexpr int8_t kProtoRxPinActive = static_cast<int8_t>(MSTE_UART_RX_PIN);
+constexpr int8_t kProtoTxPinActive = static_cast<int8_t>(MSTE_UART_TX_PIN);
 constexpr bool kProtoUseUsb0 = (MSTE_UART_BACKEND_USB0 != 0);
 constexpr uint32_t kFeedbackIntervalMsActive = 1000u / MSTE_FEEDBACK_HZ;
 constexpr uint32_t kCommandTimeoutMs = 500;
@@ -125,9 +126,9 @@ constexpr uint32_t kImuIntervalMs = 1000u / MSTE_IMU_HZ;
 constexpr uint8_t kNumArmBus = kPlannedArmBusCount;
 constexpr uint8_t kNumGripper = kPlannedGripperCount;
 
-// Bus servo IDs: 1..4 = steering, 5..7 = arm (TODO: match hardware IDs).
-constexpr uint8_t kSteeringFirstId = 1;
-constexpr uint8_t kArmFirstId      = 5;
+// Bus servo IDs: 1..4 = steering, 5..7 = arm, 8 = gripper (sourced from meister_robot.yaml).
+constexpr uint8_t kSteeringFirstId = kBusSteeringIds[0];
+constexpr uint8_t kArmFirstId      = kBusArmIds[0];
 
 constexpr uint8_t SteeringId(uint8_t index) {
   return kSteeringFirstId + index;
@@ -136,62 +137,60 @@ constexpr uint8_t ArmId(uint8_t index) {
   return kArmFirstId + index;
 }
 
-// Bus UART1 pins (moved to TX27/RX13 to avoid IMU I2C on 25/26).
+// Bus UART1 pins (derived from meister_robot.yaml; overridable via -DMSTE_BUS_*).
 #ifndef MSTE_BUS_TX_PIN
-#define MSTE_BUS_TX_PIN 27
+#define MSTE_BUS_TX_PIN ::meister::config::kBusTxPin
 #endif
 #ifndef MSTE_BUS_RX_PIN
-#define MSTE_BUS_RX_PIN 13
-#endif
-
-#if MSTE_ENABLE_IMU && MSTE_ENABLE_BUS_SERVO && !MSTE_BUS_UART0 && \
-    (MSTE_BUS_TX_PIN == MSTE_IMU_SDA_PIN ||                         \
-     MSTE_BUS_TX_PIN == MSTE_IMU_SCL_PIN ||                         \
-     MSTE_BUS_RX_PIN == MSTE_IMU_SDA_PIN ||                         \
-     MSTE_BUS_RX_PIN == MSTE_IMU_SCL_PIN)
-#error "Bus UART1 pins conflict with IMU I2C pins. Reassign MSTE_BUS_* or MSTE_IMU_*."
-#endif
-
-// Rocker-bogie 4-axis DS 150 kg PWM servos: [rocker_left, rocker_right, bogie_left, bogie_right].
-#ifndef MSTE_ROCKER_PIN0
-#define MSTE_ROCKER_PIN0 4
-#define MSTE_ROCKER_PIN1 5
-#define MSTE_ROCKER_PIN2 18
-#define MSTE_ROCKER_PIN3 19
-#endif
-
-// Steering PWM fallback (unused when MSTE_ENABLE_BUS_SERVO=1).
-#ifndef MSTE_STEER_PIN0
-#define MSTE_STEER_PIN0 -1
-#define MSTE_STEER_PIN1 -1
-#define MSTE_STEER_PIN2 -1
-#define MSTE_STEER_PIN3 -1
-#define MSTE_STEER_PIN4 -1
-#define MSTE_STEER_PIN5 -1
-#endif
-
-// Arm PWM pins: J2 (shoulder pitch) = GPIO23 only.
-// J1 (yaw), J3 (elbow), J4 (wrist) run on STS3235 bus (ID 5, 6, 7) when MSTE_ENABLE_BUS_SERVO=1.
-#ifndef MSTE_ARM_PIN0
-#define MSTE_ARM_PIN0 -1
-#define MSTE_ARM_PIN1 23
-#define MSTE_ARM_PIN2 -1
-#endif
-#ifndef MSTE_ARM_PIN3
-#define MSTE_ARM_PIN3 -1
-#endif
-
-// Gripper runs on STS3235 bus (ID 8) when MSTE_ENABLE_BUS_SERVO=1.
-#ifndef MSTE_GRIPPER_PIN
-#define MSTE_GRIPPER_PIN -1
+#define MSTE_BUS_RX_PIN ::meister::config::kBusRxPin
 #endif
 
 constexpr bool kBusServoEnabledActive = (MSTE_ENABLE_BUS_SERVO != 0);
 constexpr uint32_t kBusBaudActive = MSTE_BUS_BAUD;
-constexpr int8_t kBusTxPinActive = MSTE_BUS_TX_PIN;
-constexpr int8_t kBusRxPinActive = MSTE_BUS_RX_PIN;
-constexpr int8_t kBusDirPinActive = MSTE_BUS_DIR_PIN;
+constexpr int8_t kBusTxPinActive = static_cast<int8_t>(MSTE_BUS_TX_PIN);
+constexpr int8_t kBusRxPinActive = static_cast<int8_t>(MSTE_BUS_RX_PIN);
+constexpr int8_t kBusDirPinActive = static_cast<int8_t>(MSTE_BUS_DIR_PIN);
 constexpr uint32_t kBusInterFrameGapUsActive = MSTE_BUS_INTER_FRAME_GAP_US;
+
+static_assert(!(kImuEnabled && kBusServoEnabledActive && (MSTE_BUS_UART0 == 0) &&
+                (kBusTxPinActive == static_cast<int8_t>(kImuSdaPin) ||
+                 kBusTxPinActive == static_cast<int8_t>(kImuSclPin) ||
+                 kBusRxPinActive == static_cast<int8_t>(kImuSdaPin) ||
+                 kBusRxPinActive == static_cast<int8_t>(kImuSclPin))),
+              "Bus UART1 pins conflict with IMU I2C pins. Reassign MSTE_BUS_* or MSTE_IMU_*.");
+
+// Rocker-bogie 4-axis DS 150 kg PWM servos: derived from meister_robot.yaml.
+#ifndef MSTE_ROCKER_PIN0
+#define MSTE_ROCKER_PIN0 ::meister::config::kRockerPins[0]
+#define MSTE_ROCKER_PIN1 ::meister::config::kRockerPins[1]
+#define MSTE_ROCKER_PIN2 ::meister::config::kRockerPins[2]
+#define MSTE_ROCKER_PIN3 ::meister::config::kRockerPins[3]
+#endif
+
+// Steering PWM fallback (derived from meister_robot.yaml).
+#ifndef MSTE_STEER_PIN0
+#define MSTE_STEER_PIN0 ::meister::config::kSteerPins[0]
+#define MSTE_STEER_PIN1 ::meister::config::kSteerPins[1]
+#define MSTE_STEER_PIN2 ::meister::config::kSteerPins[2]
+#define MSTE_STEER_PIN3 ::meister::config::kSteerPins[3]
+#define MSTE_STEER_PIN4 ::meister::config::kSteerPins[4]
+#define MSTE_STEER_PIN5 ::meister::config::kSteerPins[5]
+#endif
+
+// Arm PWM pins: J2 (shoulder pitch) = GPIO23 only (derived from meister_robot.yaml).
+#ifndef MSTE_ARM_PIN0
+#define MSTE_ARM_PIN0 ::meister::config::kArmPins[0]
+#define MSTE_ARM_PIN1 ::meister::config::kArmPins[1]
+#define MSTE_ARM_PIN2 ::meister::config::kArmPins[2]
+#endif
+#ifndef MSTE_ARM_PIN3
+#define MSTE_ARM_PIN3 ::meister::config::kArmPins[3]
+#endif
+
+// Gripper runs on STS3235 bus (ID 8) when MSTE_ENABLE_BUS_SERVO=1.
+#ifndef MSTE_GRIPPER_PIN
+#define MSTE_GRIPPER_PIN ::meister::config::kGripperPin
+#endif
 
 constexpr int8_t kRockerPinsActive[kNumRockerAxes] = {
     MSTE_ROCKER_PIN0, MSTE_ROCKER_PIN1, MSTE_ROCKER_PIN2, MSTE_ROCKER_PIN3,

@@ -351,7 +351,9 @@ void ExactPathTrackerCore::RebuildVelocityProfile() {
     }
   }
 
-  const double v0 = std::max(eff_min_v, std::min(prev_vx_, samples_.front().v_ref));
+  const double v0 = (prev_vx_ > 1e-4)
+                        ? std::max(eff_min_v, std::min(prev_vx_, samples_.front().v_ref))
+                        : samples_.front().v_ref;
   samples_.front().v_ref = std::min(samples_.front().v_ref, std::max(v0, eff_min_v));
   const double two_accel = 2.0 * cfg_.max_linear_accel;
   for (std::size_t i = 1; i < n; ++i) {
@@ -801,7 +803,11 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
   double wz_cmd = std::clamp(target_wz, prev_wz_ - max_dw, prev_wz_ + max_dw);
   if (!in_place_pivot && cfg_.min_turning_radius_m > 1e-3) {
     const double max_wz_radius = std::max(0.0, vx_cmd) / cfg_.min_turning_radius_m;
-    wz_cmd = std::clamp(wz_cmd, -max_wz_radius, max_wz_radius);
+    if (std::abs(wz_cmd) > max_wz_radius) {
+      wz_cmd = std::copysign(max_wz_radius, wz_cmd);
+      // Bleed lateral integrator when post-slew radius clamping saturates steering.
+      lat_integral_ *= std::exp(-2.0 * dt);
+    }
   }
 
   prev_vx_ = vx_cmd;

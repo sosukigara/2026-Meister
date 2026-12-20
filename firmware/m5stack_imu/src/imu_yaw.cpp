@@ -57,6 +57,13 @@ void YawTracker::SetBias(const float gyro[3]) {
   }
 }
 
+void YawTracker::ResetBiasAccum() {
+  for (size_t i = 0; i < 3; ++i) {
+    bias_sum_[i] = 0.0;
+  }
+  bias_samples_ = 0;
+}
+
 void YawTracker::BiasSample(const float gyro[3]) {
   if (gyro == nullptr || bias_samples_ >= kMaxBiasSamples) {
     return;
@@ -147,8 +154,11 @@ void YawTracker::Update(const RawImu& raw) {
       std::fabs(magnitude - 1.0f) <= config::kYawAccelValidTolerance;
 
   if (still) {
-    for (size_t i = 0; i < 3; ++i) {
-      bias_[i] += config::kYawBiasAdaptRate * (filtered_gyro_[i] - bias_[i]);
+    still_accum_us_ += (elapsed_us > 1000000u) ? 1000000u : elapsed_us;
+    if (still_accum_us_ >= config::kYawStillHoldUs) {
+      for (size_t i = 0; i < 3; ++i) {
+        bias_[i] += config::kYawBiasAdaptRate * (filtered_gyro_[i] - bias_[i]);
+      }
     }
     // Keep roll/pitch initialized and converged while stationary (cleanest gravity observation).
     if (accel_valid) {
@@ -170,6 +180,7 @@ void YawTracker::Update(const RawImu& raw) {
     has_prev_rate_ = true;
     return;
   }
+  still_accum_us_ = 0;
 
   if (!tilt_initialized_) {
     if (accel_valid) {

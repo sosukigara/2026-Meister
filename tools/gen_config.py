@@ -76,6 +76,10 @@ def gen_header(cfg: object) -> str:
     control_hz = int(proto['control_hz'])  # type: ignore[arg-type]
     if feedback_hz <= 0 or control_hz <= 0:
         raise ValueError('protocol.feedback_hz and protocol.control_hz must be > 0')
+    if 1000 % feedback_hz != 0:
+        raise ValueError(f'protocol.feedback_hz ({feedback_hz}) must divide 1000')
+    if 1000 % control_hz != 0:
+        raise ValueError(f'protocol.control_hz ({control_hz}) must divide 1000')
 
     steer_axes = int(axes['steering'])  # type: ignore[arg-type]
     arm_axes = int(axes['arm'])  # type: ignore[arg-type]
@@ -107,7 +111,9 @@ def gen_header(cfg: object) -> str:
 
     bus_steer_ids = _require_int_seq(ids, 'steering')
     bus_arm_ids = _require_int_seq(ids, 'arm')
-    bus_gripper_id = int(ids.get('gripper', 7))  # type: ignore[arg-type]
+    if 'gripper' not in ids:
+        raise ValueError('bus.servo_ids.gripper is required (no implicit default)')
+    bus_gripper_id = int(ids['gripper'])  # type: ignore[arg-type]
     if not bus_steer_ids:
         raise ValueError('bus.servo_ids.steering must not be empty')
     if len(bus_steer_ids) > steer_axes:
@@ -118,6 +124,34 @@ def gen_header(cfg: object) -> str:
         raise ValueError(
             f'bus.servo_ids.arm length ({len(bus_arm_ids)}) < protocol.axes.arm ({arm_axes})'
         )
+    if len(set(bus_steer_ids)) != len(bus_steer_ids):
+        raise ValueError(f'duplicate IDs in bus.servo_ids.steering: {bus_steer_ids}')
+    if len(set(bus_arm_ids)) != len(bus_arm_ids):
+        raise ValueError(f'duplicate IDs in bus.servo_ids.arm: {bus_arm_ids}')
+    if set(bus_steer_ids) & set(bus_arm_ids):
+        raise ValueError(
+            f'overlapping IDs between steering {bus_steer_ids} and arm {bus_arm_ids}'
+        )
+    if bus_gripper_id in set(bus_steer_ids):
+        raise ValueError(f'bus.servo_ids.gripper ({bus_gripper_id}) overlaps steering IDs')
+    if bus_gripper_id in set(bus_arm_ids[:3]):
+        raise ValueError(f'bus.servo_ids.gripper ({bus_gripper_id}) overlaps arm joint IDs')
+
+    wheel_radius = float(kin['wheel_radius'])  # type: ignore[arg-type]
+    max_linear_mm_s = float(kin['max_linear_mm_per_sec'])  # type: ignore[arg-type]
+    if wheel_radius <= 0.0:
+        raise ValueError(f'kinematics.wheel_radius must be > 0, got {wheel_radius}')
+    if max_linear_mm_s <= 0.0:
+        raise ValueError(f'kinematics.max_linear_mm_per_sec must be > 0, got {max_linear_mm_s}')
+    robot_cfg = cfg.get('robot')
+    if isinstance(robot_cfg, Mapping):
+        drive_cfg = robot_cfg.get('drive')
+        if isinstance(drive_cfg, Mapping) and 'wheel_diameter_mm' in drive_cfg:
+            expected_r = float(drive_cfg['wheel_diameter_mm']) / 2000.0  # type: ignore[arg-type]
+            if abs(wheel_radius - expected_r) > 1e-6:
+                raise ValueError(
+                    f'kinematics.wheel_radius ({wheel_radius}) != wheel_diameter_mm/2000 ({expected_r})'
+                )
 
     servo_freq_hz = int(pwm['servo_freq_hz'])  # type: ignore[arg-type]
     servo_min_us = int(pwm['servo_min_us'])  # type: ignore[arg-type]
@@ -140,6 +174,10 @@ def gen_header(cfg: object) -> str:
         lo_val, hi_val = int(pair[0]), int(pair[1])
         if lo_val > hi_val:
             raise ValueError(f'protocol.ranges.{name} invalid: lo ({lo_val}) > hi ({hi_val})')
+        if lo_val < -32768 or hi_val > 32767:
+            raise ValueError(
+                f'protocol.ranges.{name} out of int16_t range [-32768, 32767]: [{lo_val}, {hi_val}]'
+            )
         return lo_val, hi_val
 
     vel_lo, vel_hi = range_pair('velocity')

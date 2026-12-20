@@ -50,3 +50,6 @@ tools/voice_cmd_proto/assets/*.tar.gz
 tools/voice_cmd_proto/assets/transformers.min.js
 tools/voice_cmd_proto/assets/ort/
 tools/voice_cmd_proto/assets/models/
+
+# Android APK build outputs
+*.apk

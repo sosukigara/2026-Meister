@@ -131,9 +131,18 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(yaw)) {
       return;
     }
-    if (has_odom_pose_) {
-      const double dt = (t_now - last_odom_time_).seconds();
-      if (dt > 1e-3 && dt < kOdomTimeoutSec) {
+    const rclcpp::Time msg_stamp =
+        (msg.header.stamp.sec != 0 || msg.header.stamp.nanosec != 0)
+            ? rclcpp::Time(msg.header.stamp, t_now.get_clock_type())
+            : t_now;
+    const double twist_vx = msg.twist.twist.linear.x;
+    if (std::isfinite(twist_vx)) {
+      meas_vx_ = twist_vx;
+      last_odom_vel_time_ = t_now;
+      has_odom_vel_ = true;
+    } else if (has_odom_pose_) {
+      const double dt = (msg_stamp - last_odom_time_).seconds();
+      if (dt > 5e-3 && dt < kOdomTimeoutSec) {
         const double dx = x - last_odom_x_;
         const double dy = y - last_odom_y_;
         meas_vx_ = (dx * std::cos(yaw) + dy * std::sin(yaw)) / dt;
@@ -146,7 +155,7 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
     }
     last_odom_x_ = x;
     last_odom_y_ = y;
-    last_odom_time_ = t_now;
+    last_odom_time_ = msg_stamp;
     has_odom_pose_ = true;
   }
 

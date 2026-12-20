@@ -164,7 +164,7 @@
     <inertial>
       <mass value="6.0"/>
       <origin xyz="-0.04 0 -0.03" rpy="0 0 0"/>
-      <inertia ixx="0.14" ixy="0" ixz="0" iyy="0.32" iyz="0" izz="0.38"/>
+      <inertia ixx="0.044" ixy="0" ixz="0" iyy="0.156" iyz="0" izz="0.180"/>
     </inertial>
   </link>
 

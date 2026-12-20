@@ -53,6 +53,8 @@ void ActiveSuspensionCore::Reset() {
   phase_ = SuspensionPhase::kIdle;
   phase_elapsed_sec_ = 0.0;
   stall_accum_sec_ = 0.0;
+  abort_accum_sec_ = 0.0;
+  cooldown_rem_sec_ = 0.0;
   filtered_vx_mps_ = 0.0;
   need_neutral_publish_ = false;
 }
@@ -79,7 +81,10 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
       std::abs(in.cmd_wz_rads) <= cfg_.max_turn_rate_rads;
 
   if (phase_ == SuspensionPhase::kIdle) {
-    if (in.has_odom && forward_driving &&
+    if (cooldown_rem_sec_ > 0.0) {
+      cooldown_rem_sec_ = std::max(0.0, cooldown_rem_sec_ - dt);
+    }
+    if (cooldown_rem_sec_ <= 0.0 && in.has_odom && forward_driving &&
         filtered_vx_mps_ < cfg_.stall_speed_ratio * in.cmd_vx_mps) {
       stall_accum_sec_ += dt;
     } else {
@@ -90,11 +95,25 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
       phase_ = SuspensionPhase::kFrontLift;
       phase_elapsed_sec_ = 0.0;
       stall_accum_sec_ = 0.0;
+      abort_accum_sec_ = 0.0;
       need_neutral_publish_ = true;
       ++climb_cycles_;
     }
   } else {
     phase_elapsed_sec_ += dt;
+    // Abort active lift phases back to neutral settle if forward drive or odom is lost.
+    if (phase_ != SuspensionPhase::kSettle) {
+      if (!in.has_odom || !forward_driving) {
+        abort_accum_sec_ += dt;
+        if (abort_accum_sec_ >= cfg_.abort_loss_sec) {
+          phase_ = SuspensionPhase::kSettle;
+          phase_elapsed_sec_ = 0.0;
+          abort_accum_sec_ = 0.0;
+        }
+      } else {
+        abort_accum_sec_ = 0.0;
+      }
+    }
     if (phase_ == SuspensionPhase::kFrontLift && phase_elapsed_sec_ >= cfg_.front_lift_sec) {
       phase_ = SuspensionPhase::kMidLift;
       phase_elapsed_sec_ = 0.0;
@@ -107,6 +126,7 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
     } else if (phase_ == SuspensionPhase::kSettle && phase_elapsed_sec_ >= cfg_.settle_sec) {
       phase_ = SuspensionPhase::kIdle;
       phase_elapsed_sec_ = 0.0;
+      cooldown_rem_sec_ = cfg_.cycle_cooldown_sec;
     }
   }
 

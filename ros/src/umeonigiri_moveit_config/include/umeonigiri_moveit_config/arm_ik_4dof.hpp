@@ -465,7 +465,11 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
       return std::nullopt;
     }
     for (int i = 0; i < 4; ++i) {
-      max_joint_step[i] = std::max(max_joint_step[i], std::abs((*sol)[i] - prev_q[i]));
+      const double dq = std::abs((*sol)[i] - prev_q[i]);
+      if (dq > 0.55) {
+        return std::nullopt;
+      }
+      max_joint_step[i] = std::max(max_joint_step[i], dq);
     }
     waypoints.push_back(*sol);
     prev_q = *sol;

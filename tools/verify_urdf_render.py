@@ -219,7 +219,7 @@ def build_robot_scene(
         frames["finger_right"] = T_fr
         meshes.append((transform_tris(load_stl("arm_finger_right.stl"), T_fr @ tf_matrix((0, 0.011, 0))), (0.95, 0.42, 0.12), "finger_right"))
 
-        T_acam = T_j4 @ tf_matrix((-0.045, 0.0, 0.030), (0, -math.pi / 2, 0))
+        T_acam = T_j4 @ tf_matrix((-0.062, 0.0, 0.030), (0, -math.pi / 2, 0))
         frames["arm_camera"] = T_acam
         meshes.append((transform_tris(make_box(0.024, 0.044, 0.024), T_acam), (0.15, 0.17, 0.20), "acam_body"))
         meshes.append((transform_tris(make_cylinder(0.009, 0.012), T_acam @ tf_matrix((0.016, 0, 0), (0, math.pi / 2, 0))), (0.05, 0.80, 0.92), "acam_lens"))

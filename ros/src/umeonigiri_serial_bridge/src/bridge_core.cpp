@@ -13,22 +13,11 @@ namespace {
 constexpr std::size_t kRxBufBytes = 256;
 constexpr double kReopenIntervalS = 2.0;  // [s]
 
-/// Marks an I/O exception whose failing link was already quarantined with identity verification.
+/// Marks an I/O exception whose failing link was already dropped with identity verification.
 class HandledSerialIoError final : public std::runtime_error {
  public:
   explicit HandledSerialIoError(const char* what) : std::runtime_error(what) {}
 };
-
-/// Keep broken libserial ports alive until exit; ~SerialPort() throws in noexcept destructor on hangup.
-std::vector<std::shared_ptr<SerialIo>>& QuarantinedLinks() {
-  static auto* links = new std::vector<std::shared_ptr<SerialIo>>();
-  return *links;
-}
-
-std::mutex& QuarantineMutex() {
-  static auto* mutex = new std::mutex();
-  return *mutex;
-}
 
 }  // namespace
 
@@ -75,11 +64,8 @@ void BridgeCore::DropLink() {
     std::lock_guard<std::mutex> lock(rx_mutex_);
     parser_.Clear();
   }
-  if (!broken) {
-    return;
-  }
-  std::lock_guard<std::mutex> lock(QuarantineMutex());
-  QuarantinedLinks().push_back(std::move(broken));
+  // Destroy outside locks so PosixSerialIo::~PosixSerialIo() closes fd cleanly without leaking.
+  broken.reset();
 }
 
 void BridgeCore::DropLinkIfActive(const std::shared_ptr<SerialIo>& expected) {
@@ -98,8 +84,7 @@ void BridgeCore::DropLinkIfActive(const std::shared_ptr<SerialIo>& expected) {
     std::lock_guard<std::mutex> lock(rx_mutex_);
     parser_.Clear();
   }
-  std::lock_guard<std::mutex> lock(QuarantineMutex());
-  QuarantinedLinks().push_back(std::move(broken));
+  broken.reset();
 }
 
 bool BridgeCore::WriteBytesLocked(const uint8_t* data, std::size_t len) {
@@ -109,7 +94,6 @@ bool BridgeCore::WriteBytesLocked(const uint8_t* data, std::size_t len) {
   }
   try {
     link->Write(data, len);
-    link->Flush();
   } catch (const std::exception& e) {
     DropLinkIfActive(link);
     throw HandledSerialIoError(e.what());

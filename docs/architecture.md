@@ -107,7 +107,7 @@ hal/bus_protocol ← Arduino-independent (testable with pio test -e native)
 - **Generated artifacts**: `ros/config/meister_robot.yaml` → `tools/gen_config.py` → `hal/generated_config.h`. Mechanisms read the generated constant tables.
 - **Bidirectional protocol parity**: Both PC and firmware compile the same `meister_protocol.*`. When changing axis counts, update the firmware config and both test suites.
 - **No static globals**: Construct an aggregate in a single location inside `setup()` (R11). Static initialization order across translation units is unspecified.
-- **Gating unverified values**: Do not drive the bus while `MSTE_ENABLE_BUS_SERVO=0`. Use unreachable sentinel values (`0xFF`) for unretrieved items, and gate `WRITE` operations while `kRegisterMapVerified=false` (R4).
+- **Gating unverified values**: `MSTE_ENABLE_BUS_SERVO=1` and `kRegisterMapVerified=true` are enabled for the confirmed FEETECH STS3235 12V bus; use unreachable sentinel values (`0xFF`) for any future unverified items (R4).
 - **Fail-closed on unverified geometry**: As with `kGeometryNotFilled` in `kinematics.cpp`, `Solve()` must fail and emit no commands until geometry is populated (extension of R4).
 
 ## 7. Actuator Configuration (Summary — see [docs/hardware-configuration.md](hardware-configuration.md))
@@ -115,23 +115,23 @@ hal/bus_protocol ← Arduino-independent (testable with pio test -e native)
 | Section | Type | Count | Control Method |
 |---|---|---|---|
 | Wheel drive | Eaglepower LA8308 90KV (1:20) + AS5600 | 6 | 3x MKS ESP32 FOC V2.0 (USB) |
-| Rocker / bogie axes | DS servo 150kg | 4 | PWM (user-confirmed) |
-| Steering | FEETECH STS3235 12V | 4 | Bus (Waveshare 25514 / Akizuki 131227) |
-| Arm J1 / J2 | 150kg servo (J1 tentative) / DS 150kg or RDS5160 (J2 TBD) | 2 | PWM |
-| Arm J3 / J4 / Gripper | FEETECH STS3235 12V | 1 + 1 + (1 or 2 TBD) | Bus (Waveshare 25514 / Akizuki 131227) |
+| Rocker / bogie axes | DS servo 150kg | 4 | PWM (`GPIO 4, 21, 18, 19`) |
+| Steering | FEETECH STS3235 12V | 4 | Bus IDs 1–4 (Waveshare 25514 / Akizuki 131227) |
+| Arm J1 / J2 | FEETECH STS3235 12V (J1, ID 5) / RDS51150 or RDS5160 (J2, `GPIO 23`) | 2 | Bus (J1) + PWM (J2) |
+| Arm J3 / J4 / Gripper | FEETECH STS3235 12V | 1 + 1 + 1 | Bus IDs 6, 7, 8 (Waveshare 25514 / Akizuki 131227) |
 
-> The current protocol uses `steering 6ch` / `arm 4ch` / `gripper 1ch`, which mismatches the BOM. Axis counts are derived from constants in `meister_config.h` (R7).
+> Protocol axis counts (`steering 4ch` / `arm 4ch` / `gripper 1ch` / `rocker 4ch`) are derived from `ros/config/meister_robot.yaml` → `hal/generated_config.h` (R7).
 
 ## 8. Unverified Values (Not Filled In by Guesswork)
 
 | Item | Current Value | Status |
 |---|---|---|
-| `MSTE_BUS_RESP_TIMEOUT_US` | 3000 µs | Datasheet not yet obtained |
-| `MSTE_BUS_INTER_FRAME_GAP_US` | 200 µs | Datasheet not yet obtained |
-| `reg::eprom::*` / `reg::sram::*` addresses | Values in respective tables | Unverified against datasheet |
+| `MSTE_BUS_RESP_TIMEOUT_US` | 3000 µs | Timing margin to verify on physical bus |
+| `MSTE_BUS_INTER_FRAME_GAP_US` | 200 µs | Timing margin to verify on physical bus |
+| `reg::eprom::*` / `reg::sram::*` addresses | Values in respective tables | Verified for STS3235 (`kRegisterMapVerified=true`) |
 | `reg::kStepsPerRev` | 4096 | Confirmed from STS3235 datasheet (0.088°/step, 360°/4096); see `docs/datasheets/README.md` |
 
-Primary sources (Feetech official Python SDK 1.0.0) only confirm instruction codes, frame structure, checksum `~(sum(tx[2..L-2])) & 0xFF`, error bits, and ID range. Cross-check against the STS3215 datasheet.
+Primary sources (Feetech official Python SDK 1.0.0 and STS3235 datasheet) confirm instruction codes, frame structure, checksum `~(sum(tx[2..L-2])) & 0xFF`, error bits, ID range, and 4096-step resolution. Verify bus timing margins on hardware.
 
 ## 9. Checklist for Configuration Changes
 

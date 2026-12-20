@@ -26,6 +26,7 @@ class BaseChassis {
   void setSteering(const int16_t (&angles)[proto::kNumSteeringServos]);
   void setRocker(const int16_t (&angles)[proto::kNumRockerAxes]);
   void neutral();
+  void disableTorque();
 
  private:
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO

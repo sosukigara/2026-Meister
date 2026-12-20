@@ -309,10 +309,10 @@ unsigned int ResolveExecutorThreads() {
   if (sched_getaffinity(0, sizeof(mask), &mask) == 0) {
     const int allowed = CPU_COUNT(&mask);
     if (allowed > 0) {
-      return std::clamp(static_cast<unsigned int>(allowed), 4u, 8u);
+      return std::clamp(static_cast<unsigned int>(allowed), 1u, 8u);
     }
   }
-  return std::clamp(std::thread::hardware_concurrency(), 4u, 8u);
+  return std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
 }
 
 struct ThreadJoinGuard {

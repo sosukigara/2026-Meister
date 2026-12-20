@@ -133,15 +133,11 @@ Additional NGs:
 
 - Protocol: `firmware/main_board/include/meister_protocol.h` / `src/meister_protocol.cpp` is the single implementation. `ros/src/umeonigiri_serial_bridge/CMakeLists.txt` compiles the same source, so PC and firmware stay byte-identical. Change the axis count in the firmware config and both test suites.
 - Timing: PC→ESP32 on arrival, ESP32 applies at 100 Hz, FB_STATE at 100 Hz, STS read-back round-robin at 30–40 ms.
-- Part datasheets are in `docs/datasheets/` (LA8308, STS3235, STS3215). `kStepsPerRev=4096` and the
-  0.088°/step resolution are confirmed there; the `reg::*` addresses are **not** in those PDFs, so
-  `MSTE_BUS_RESP_TIMEOUT_US=3000µs`, `MSTE_BUS_INTER_FRAME_GAP_US=200µs` and the register map stay ★要確認★.
-- The robot's steering servo is **STS3225**, but only STS3235/STS3215 datasheets exist here. Never
-  substitute STS3235 torque/current numbers for the STS3225.
+- Part datasheets are in `docs/datasheets/` (LA8308, STS3235, STS3215). All bus servos are unified on **FEETECH STS3235 12V** (`MSTE_ENABLE_BUS_SERVO=1`, `kStepsPerRev=4096`, `kRegisterMapVerified=true`); `MSTE_BUS_RESP_TIMEOUT_US=3000µs` and `MSTE_BUS_INTER_FRAME_GAP_US=200µs` stay ★要確認★.
 - Network: HTTPS is reachable (curl / urllib to GitHub, PyPI, feetechrc, S3 all return 200, 2026-11-22).
   Search engines still return empty result pages, so fetch known URLs directly instead of searching.
   pip is available.
-- GPIO12 is a strapping pin (gripper PWM). Change it when wiring the real machine.
+- Avoid ESP32 strapping pins (GPIO 5 / GPIO 12): gripper moved to STS3235 ID 8, rocker PWM uses GPIO 4, 21, 18, 19, and arm J2 PWM uses GPIO 23.
 - Specify `upload_port` by-id (prevents misflashing the M5Stack).
 - `ROS_LOCALHOST_ONLY=1` in `launch` applies to child processes only.
 

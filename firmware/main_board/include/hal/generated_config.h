@@ -54,7 +54,7 @@ constexpr uint8_t  kProtoTxPin = 17;
 constexpr uint8_t kNumSteerPwm = 6;
 constexpr uint8_t kNumArmPwm = 4;
 constexpr int8_t  kSteerPins[kNumSteerPwm] = {-1, -1, -1, -1, -1, -1};
-constexpr int8_t  kRockerPins[kNumRockerAxes] = {4, 5, 18, 19};
+constexpr int8_t  kRockerPins[kNumRockerAxes] = {4, 21, 18, 19};
 constexpr int8_t  kArmPins[kNumArmPwm] = {-1, 23, -1, -1};
 constexpr int8_t  kGripperPin = -1;
 constexpr uint8_t kBusTxPin = 27;
@@ -103,7 +103,7 @@ constexpr bool kBusLittleEndian = true;
 // 実用の軸数（kNumSteeringServos など）とは別で管理する。
 constexpr uint8_t kPlannedSteeringCount = 4;
 constexpr uint8_t kPlannedArmBusCount   = 3;
-constexpr uint8_t kPlannedGripperCount  = 2;
+constexpr uint8_t kPlannedGripperCount  = 1;
 
 }  // namespace config
 }  // namespace meister

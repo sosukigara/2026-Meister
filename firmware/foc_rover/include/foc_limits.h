@@ -15,9 +15,9 @@ constexpr float kAlignVoltageMin = 0.10f;
 constexpr float kAlignVoltageMax = 0.50f;
 
 constexpr float kOpenLoopVoltageMin = 0.10f;
-// 0.50 V / 0.14 ohm ~ 3.57 A max; keeps open-loop well below 6 A burnout.
-constexpr float kOpenLoopVoltageMax = 0.50f;
-constexpr float kOpenLoopVoltageWarn = 0.40f;
+// 0.40 V / 0.14 ohm ~ 2.86 A max; stays below +/-3.30 A INA240A2 ADC clip ceiling.
+constexpr float kOpenLoopVoltageMax = 0.40f;
+constexpr float kOpenLoopVoltageWarn = 0.35f;
 
 constexpr float kOpenLoopMaxRps = 5.0f;
 // Leaves back-EMF headroom below the ~13.8 rps 12 V plateau to prevent saturation desync.

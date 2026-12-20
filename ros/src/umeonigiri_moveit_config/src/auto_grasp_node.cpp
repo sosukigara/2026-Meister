@@ -683,10 +683,12 @@ private:
     bool stop_detect_snapshot = true;
     std::string state_copy;
     std::vector<Vec3> picked_pos_copy;
+    std::vector<Vec3> failed_pos_copy;
     {
       std::lock_guard<std::mutex> lk(mtx_);
+      const double now_mono = monotonic_sec();
       latest_detections_ = items;
-      latest_det_stamp_ = monotonic_sec();
+      latest_det_stamp_ = now_mono;
       latest_det_ros_sec_ = det_ros_sec;
       joints = joint_interp_.lookup(det_ros_sec, current_joints_);
       stationary = joint_interp_.is_stationary(0.05, 0.005);
@@ -695,6 +697,15 @@ private:
       stop_detect_snapshot = stop_on_detect_;
       state_copy = state_;
       picked_pos_copy = picked_positions_;
+      failed_positions_.erase(
+          std::remove_if(
+              failed_positions_.begin(), failed_positions_.end(),
+              [now_mono](const FailedPosition & fp) {return now_mono >= fp.expires_at_s;}),
+          failed_positions_.end());
+      failed_pos_copy.reserve(failed_positions_.size());
+      for (const auto & fp : failed_positions_) {
+        failed_pos_copy.push_back(fp.xyz);
+      }
     }
 
     if (cam_cfg_.eye_in_hand && !joints_ready) {return;}
@@ -742,8 +753,11 @@ private:
           proj_max_r);
       if (!proj.has_value()) {continue;}
 
-      const bool already_picked = umeonigiri_grasp::is_position_excluded(
-          proj->xyz, picked_pos_copy, grasp_cfg_.picked_exclusion_radius_m);
+      const bool already_picked =
+          umeonigiri_grasp::is_position_excluded(
+              proj->xyz, picked_pos_copy, grasp_cfg_.picked_exclusion_radius_m) ||
+          umeonigiri_grasp::is_position_excluded(
+              proj->xyz, failed_pos_copy, grasp_cfg_.picked_exclusion_radius_m);
       if (!already_picked && !busy && stationary) {
         std::pair<std::string, Vec3> updated;
         {
@@ -862,6 +876,7 @@ private:
       busy_ = true;
       picked_models_.clear();
       picked_positions_.clear();
+      failed_positions_.clear();
       tcp_trail_.clear();
       planned_waypoints_.clear();
       planned_tcp_pts_.clear();
@@ -945,7 +960,10 @@ private:
   {
     // Abort any active Nav2 NavigateToPose goal so controller_server stops fighting /cmd_vel.
     if (nav2_client_ && nav2_client_->action_server_is_ready()) {
-      nav2_client_->async_cancel_all_goals();
+      auto fut = nav2_client_->async_cancel_all_goals();
+      if (fut.valid()) {
+        fut.wait_for(std::chrono::milliseconds(400));
+      }
     }
   }
 
@@ -2009,6 +2027,11 @@ private:
             this->get_logger(),
             "Skipping descent for %s because overhead alignment did not converge.",
             label.c_str());
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          failed_positions_.push_back(FailedPosition{refined_xyz, monotonic_sec() + 30.0});
+          spatial_tracker_.remove_near(refined_xyz, grasp_cfg_.picked_exclusion_radius_m);
+        }
         goto cleanup;
       }
       {
@@ -2028,7 +2051,7 @@ private:
       update_planned_visuals(final_plan);
 
       // Strictly horizontal translation from camera-hover to TCP-over-target pre_grasp (pitch = pi).
-      if (grasp_cfg_.visual_align_enabled && plan->inspect_joints.has_value()) {
+      if (grasp_cfg_.visual_align_enabled && final_plan.inspect_joints.has_value()) {
         if (!move_cartesian_linear(
                 final_plan.pre_grasp_xyz,
                 grasp_cfg_.tip_pitch_rad,
@@ -2124,6 +2147,8 @@ private:
         set_state("GRASP_MISSED");
         {
           std::lock_guard<std::mutex> lk(mtx_);
+          // Cooldown failed grasp location so unreachable/ungraspable targets do not spin-loop.
+          failed_positions_.push_back(FailedPosition{refined_xyz, monotonic_sec() + 30.0});
           spatial_tracker_.remove_near(refined_xyz, grasp_cfg_.picked_exclusion_radius_m);
         }
         command_gripper(grasp_cfg_.gripper_open_m);
@@ -2174,6 +2199,14 @@ private:
         std::nullopt;
 
       if (drop_above_q.has_value() && drop_place_q.has_value()) {
+        // Insert high-clearance intermediate waypoint when elbow flips across vertical so the
+        // forearm clears the top-mounted LiDAR (z=0.417 m) on the way to the rear bin.
+        if (std::abs((*drop_above_q)[2] - final_plan.lift_joints[2]) > 1.5) {
+          const umeonigiri_grasp::Joint4 clear_q{(*drop_above_q)[0], -0.15, 0.35, 0.50};
+          if (!move_joint_quintic(clear_q)) {
+            goto cleanup;
+          }
+        }
         if (!move_joint_quintic(*drop_above_q)) {
           goto cleanup;
         }
@@ -2561,7 +2594,13 @@ cleanup:
   SpatialTargetTracker spatial_tracker_{0.055, 12};
 
   std::vector<std::string> picked_models_;
+  struct FailedPosition
+  {
+    Vec3 xyz;
+    double expires_at_s{0.0};
+  };
   std::vector<Vec3> picked_positions_;
+  std::vector<FailedPosition> failed_positions_;
   std::vector<std::pair<std::string, Vec3>> planned_waypoints_;
   std::vector<Vec3> planned_tcp_pts_;
   std::deque<Vec3> tcp_trail_;

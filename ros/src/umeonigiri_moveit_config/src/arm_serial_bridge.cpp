@@ -168,10 +168,14 @@ private:
 
   void send_arm_radians(const umeonigiri_grasp::Joint4 & q)
   {
+    // Clamp to URDF mechanical limits before converting to servo tenths-of-degree.
+    static constexpr std::array<double, 4> kMinLim = {-2.50, -1.57, -2.60, -2.60};
+    static constexpr std::array<double, 4> kMaxLim = {2.50, 1.85, 2.60, 2.60};
     std_msgs::msg::Int16MultiArray msg;
     msg.data.resize(4);
     for (size_t i = 0; i < 4; ++i) {
-      msg.data[i] = umeonigiri_grasp::rad_to_servo_tenths(q[i], axis_maps_[i]);
+      const double safe_q = std::isfinite(q[i]) ? std::clamp(q[i], kMinLim[i], kMaxLim[i]) : 0.0;
+      msg.data[i] = umeonigiri_grasp::rad_to_servo_tenths(safe_q, axis_maps_[i]);
     }
     arm_pub_->publish(msg);
   }
@@ -302,6 +306,33 @@ private:
       result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
       gh->abort(result);
       return;
+    }
+    // Wait briefly for closed-loop bus servos (axes with feedback) to settle within tolerance.
+    if (!positions.empty()) {
+      const auto & goal_q = positions.back();
+      const auto settle_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(350);
+      while (rclcpp::ok() && std::chrono::steady_clock::now() < settle_deadline) {
+        if (gh->is_canceling() || traj_gen_.load() != my_gen) {
+          break;
+        }
+        bool any_fb = false;
+        bool settled = true;
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          for (size_t i = 0; i < 4; ++i) {
+            if (has_feedback_[i]) {
+              any_fb = true;
+              if (std::abs(feedback_pos_[i] - goal_q[i]) > 0.12) {
+                settled = false;
+              }
+            }
+          }
+        }
+        if (!any_fb || settled) {
+          break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      }
     }
     result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
     gh->succeed(result);

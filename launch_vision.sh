@@ -14,9 +14,9 @@ THREADS="${THREADS:-4}"
 CONF="${CONF:-0.25}"
 RVIZ="${RVIZ:-0}"
 BACKEND="${BACKEND:-}"
-# Pin inference to RK3588 big cores (4-7 A76; 0-3 A55 is ~4x slower) when >= 8 cores exist. Empty disables taskset.
+# Pin inference to RK3588 big cores (4-7 A76; 0-3 A55 is ~4x slower) on aarch64 with >= 8 cores. Empty disables taskset.
 if [ -z "${AFFINITY+x}" ]; then
-    if [ "$(nproc 2>/dev/null || echo 1)" -ge 8 ]; then
+    if [ "$(uname -m 2>/dev/null || true)" = "aarch64" ] && [ "$(nproc 2>/dev/null || echo 1)" -ge 8 ]; then
         AFFINITY="4-7"
     else
         AFFINITY=""
@@ -67,7 +67,7 @@ kill_vision() {
     skip_pids="${skip_pids}${ppid} "
     cur="$ppid"
   done
-  local name pid
+  local name pid matched=()
   for name in "${VISION_PROCS[@]}"; do
     for pid in $(pgrep -f "$name" 2>/dev/null || true); do
       case "$skip_pids" in
@@ -76,9 +76,29 @@ kill_vision() {
       [ -r "/proc/$pid/environ" ] || continue
       if grep -qzxF "ROS_DOMAIN_ID=$ROS_DOMAIN_ID" "/proc/$pid/environ" 2>/dev/null; then
         kill "$pid" 2>/dev/null || true
+        matched+=("$pid")
       fi
     done
   done
+  if [ "${#matched[@]}" -gt 0 ]; then
+    local i still_alive
+    for i in $(seq 1 20); do
+      still_alive=0
+      for pid in "${matched[@]}"; do
+        if kill -0 "$pid" 2>/dev/null; then
+          still_alive=1
+          break
+        fi
+      done
+      [ "$still_alive" -eq 0 ] && break
+      sleep 0.1
+    done
+    for pid in "${matched[@]}"; do
+      if kill -0 "$pid" 2>/dev/null; then
+        kill -9 "$pid" 2>/dev/null || true
+      fi
+    done
+  fi
 }
 
 echo "=== 既存の画像認識プロセスを終了します ==="

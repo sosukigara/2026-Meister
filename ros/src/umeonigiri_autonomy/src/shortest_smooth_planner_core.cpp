@@ -1046,7 +1046,7 @@ PlanResult PlanShortestSmoothPath(
     }
   }
 
-  CollapseChamferedCorners(grid, poly, cfg.obstacle_cost, cfg.allow_unknown);
+  CollapseChamferedCorners(grid, poly, cfg.safety_cost, cfg.allow_unknown);
 
   // Rubber-band vertex tightening: slide intermediate vertices toward the chord connecting
   // their neighbors while preserving safety_cost line-of-sight to approach Euclidean optimum.
@@ -1161,10 +1161,14 @@ PlanResult PlanShortestSmoothPath(
           continue;
         }
         const uint8_t cand_cost = CellCost(grid, mx, my);
+        const uint8_t los_limit =
+            IsTraversable(best_cost, cfg.safety_cost, cfg.allow_unknown)
+                ? cfg.safety_cost
+                : cfg.obstacle_cost;
         if (IsTraversable(cand_cost, cfg.safety_cost, cfg.allow_unknown) &&
             (!have_neighbors ||
-             (LineOfSightClear(grid, pmx, pmy, mx, my, cfg.obstacle_cost, cfg.allow_unknown) &&
-              LineOfSightClear(grid, mx, my, nmx, nmy, cfg.obstacle_cost, cfg.allow_unknown)))) {
+             (LineOfSightClear(grid, pmx, pmy, mx, my, los_limit, cfg.allow_unknown) &&
+              LineOfSightClear(grid, mx, my, nmx, nmy, los_limit, cfg.allow_unknown)))) {
           const uint8_t eff_cost = (cand_cost == kUnknownCost) ? 0 : cand_cost;
           const uint8_t eff_best = (best_cost == kUnknownCost) ? 0 : best_cost;
           if (!found_better || eff_cost < eff_best) {
@@ -1541,11 +1545,11 @@ PlanResult PlanWithPathHysteresis(
               const double join_gap = std::hypot(
                   next_pose.x - detour.poses.back().x, next_pose.y - detour.poses.back().y);
               const bool join_clear =
-                  join_gap < 0.35 &&
+                  join_gap < 0.15 &&
                   WorldToMap(grid, detour.poses.back().x, detour.poses.back().y, dmx, dmy) &&
                   WorldToMap(grid, next_pose.x, next_pose.y, rmx, rmy) &&
-                  LineOfSightClear(grid, dmx, dmy, rmx, rmy, cfg.obstacle_cost, cfg.allow_unknown);
-              if (std::abs(yaw_diff) < 0.75 && join_clear) {
+                  LineOfSightClear(grid, dmx, dmy, rmx, rmy, cfg.safety_cost, cfg.allow_unknown);
+              if (std::abs(yaw_diff) < 0.45 && join_clear) {
                 PlanResult stitched;
                 stitched.success = true;
                 stitched.poses.reserve(detour.poses.size() + (prev_poses.size() - rejoin_idx));

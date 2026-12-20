@@ -159,6 +159,6 @@ The following items currently conflict across repository files or remain **TBD**
 | Serial bus servo model | `meister_robot.yaml` & `main_board` firmware unified on `STS3235 12V` (`MSTE_ENABLE_BUS_SERVO=1`) | Verify physical servo IDs (`1..4` steer, `5` J1, `6` J3, `7` J4, `8` gripper) and midpoint calibration (`addr 40 = 128`) |
 | Arm J2 servo | J2 (`GPIO 23`) configured for 50 Hz PWM (`1000–2000 µs`); J1 moved to STS3235 `ID 5` | Verify physical J2 servo model (`RDS51150` vs `RDS5160`) and 3S (12.6 V) voltage compatibility |
 | Gripper servo count | Driven via STS3235 `ID 8` (`kOpenTenths = 600`, `kCloseTenths = 0`) | Tune `Gripper::kOpenTenths` / `kCloseTenths` on physical fingers |
-| Rocker-bogie axes | 4× DS 150 kg on `GPIO 4, 5, 18, 19` (`[rocker_l, rocker_r, bogie_l, bogie_r]`, `±60°`) via `0x05` | Verify L/R sign and mechanical zero (`1500 µs`) on hardware |
+| Rocker-bogie axes | 4× DS 150 kg on `GPIO 4, 21, 18, 19` (`[rocker_l, rocker_r, bogie_l, bogie_r]`, `±60°`, GPIO 5 strapping pin avoided) via `0x05` | Verify L/R sign and mechanical zero (`1500 µs`) on hardware |
 | Power details | 3S LiPo direct (no DC-DC) confirmed; battery capacity/C-rating & Orange Pi 5 V supply unrecorded | Record battery specs, SBC 5 V source, and fuse / E-stop wiring |
 | Active FOC firmware | `foc_sensorless` (Plan B) bench-verified; `foc_rover` also present | Verify `kInvertM0`/`kInvertM1` per axle on physical chassis |

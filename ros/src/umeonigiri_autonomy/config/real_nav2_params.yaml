@@ -91,7 +91,8 @@ controller_server:
     # Unified custom C++17 tracker tuned for 6W 4WS (front 2 + rear 2 steered, in-place pivot capable).
     FollowPath:
       plugin: "umeonigiri_autonomy::ExactPathTracker"
-      max_linear_vel: 0.25
+      # Matched to foc_max_motor_rps: 6.0 (6.0 / 20 * pi * 0.180 = 0.170 m/s).
+      max_linear_vel: 0.17
       min_linear_vel: 0.025
       max_angular_vel: 1.00
       max_linear_accel: 0.45
@@ -167,7 +168,7 @@ velocity_smoother:
     # Scale vx and wz proportionally under slew-rate clamping to preserve turning curvature.
     scale_velocities: true
     feedback: "OPEN_LOOP"
-    max_velocity: [0.30, 0.0, 1.10]
+    max_velocity: [0.17, 0.0, 1.10]
     min_velocity: [-0.15, 0.0, -1.10]
     max_accel: [0.80, 0.0, 2.40]
     max_decel: [-1.20, 0.0, -3.60]

@@ -131,7 +131,7 @@ bool RknnFastSam::QueryShapes()
     if (rknn_query(*ctx, RKNN_QUERY_OUTPUT_ATTR, &out, sizeof(out)) != RKNN_SUCC) {
       return false;
     }
-    if (out.n_dims == 4 && out.type == RKNN_TENSOR_INT8 &&
+    if (out.n_dims == 4 && out.fmt == RKNN_TENSOR_NCHW && out.type == RKNN_TENSOR_INT8 &&
         out.dims[1] == 32 && out.dims[2] >= 40 && out.dims[3] >= 40) {
       if (!std::isfinite(out.scale) || out.scale <= 0.0F) {
         return false;
@@ -283,6 +283,7 @@ bool RknnFastSam::SegmentBestMask(
   }
 
   proto_logits_buf_.create(proto_h_, proto_w_, CV_32FC1);
+  CV_Assert(proto_logits_buf_.isContinuous());
   proto_logits_buf_.setTo(cv::Scalar(zp_bias));
   for (int c = 0; c < proto_c_; ++c) {
     const float w_c = scaled_w_buf_[static_cast<size_t>(c)];

@@ -44,8 +44,16 @@ void RegisterCommandRoutes(httplib::Server& server, CommandSink* command_sink,
                   SendJson(res, json{{"error", "invalid json object"}}, 400);
                   return;
                 }
-                // Disarm gamepad and stop manual teleop before executing stop or motion commands
-                // so active 20Hz/100Hz teleop loops cannot overwrite /cmd_vel.
+                if (body.value("needs_confirmation", false)) {
+                  SendJson(res, json{{"error", "command requires user confirmation"}}, 400);
+                  return;
+                }
+                if (!body.contains("command") && !body.contains("intent") && !body.contains("steps")) {
+                  SendJson(res, json{{"error", "missing command payload"}}, 400);
+                  return;
+                }
+                // Disarm gamepad and stop manual teleop only after payload validation succeeds
+                // so malformed requests cannot interrupt active manual control.
                 if (gamepad_sink != nullptr) {
                   gamepad_sink->SetEnabled(false);
                 }

@@ -96,6 +96,11 @@ size_t EncodeRockerAngle(uint8_t* buf, size_t cap,
   return BuildFrame(buf, cap, kCmdRockerAngle, payload, sizeof(payload));
 }
 
+size_t EncodeEstop(uint8_t* buf, size_t cap, uint8_t reason) {
+  const uint8_t payload[1] = {reason};
+  return BuildFrame(buf, cap, kCmdEstop, payload, sizeof(payload));
+}
+
 size_t EncodeState(uint8_t* buf, size_t cap,
                    const int16_t (&encoder)[kNumDriveMotors],
                    uint8_t state, uint8_t errorFlags) {

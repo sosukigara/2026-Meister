@@ -21,17 +21,6 @@ namespace {
 
 constexpr char kNodeName[] = "umeonigiri_imu_bridge";
 
-/// Keep broken libserial ports alive until exit; ~SerialPort() throws in noexcept destructor on hangup.
-void QuarantineImuLink(std::shared_ptr<SerialIo> broken) {
-  if (!broken) {
-    return;
-  }
-  static auto* links = new std::vector<std::shared_ptr<SerialIo>>();
-  static auto* mutex = new std::mutex();
-  std::lock_guard<std::mutex> lock(*mutex);
-  links->push_back(std::move(broken));
-}
-
 }  // namespace
 
 class ImuBridgeNode final : public rclcpp::Node {
@@ -100,7 +89,7 @@ class ImuBridgeNode final : public rclcpp::Node {
       } catch (const std::exception& e) {
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
                              "M5Stack IMU read error: %s", e.what());
-        QuarantineImuLink(std::move(link));
+        link.reset();
         parser.Clear();
         SleepInterruptibleMs(500);
         continue;

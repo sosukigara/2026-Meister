@@ -164,5 +164,31 @@ inline int16_t CenteredStepsToTenths(uint16_t steps, int16_t rangeMinTenths,
   return static_cast<int16_t>(rounded);
 }
 
+// Wrap-safe variant for full 0..3600 ranges: prevents a 1-step overshoot across the 0/4095
+// encoder boundary from jumping 0 <-> 3600 by keeping the candidate closest to prevTenths.
+inline int16_t CenteredStepsToTenthsUnwrapped(uint16_t steps, int16_t prevTenths,
+                                              int16_t rangeMinTenths,
+                                              int16_t rangeMaxTenths,
+                                              int8_t direction = 1,
+                                              int16_t offsetSteps = 0) {
+  const int16_t cur = CenteredStepsToTenths(steps, rangeMinTenths, rangeMaxTenths,
+                                            direction, offsetSteps);
+  if (prevTenths < rangeMinTenths || prevTenths > rangeMaxTenths) {
+    return cur;
+  }
+  const int32_t span = static_cast<int32_t>(rangeMaxTenths) - rangeMinTenths;
+  if (span < 3500) {
+    return cur;
+  }
+  const int32_t diff = static_cast<int32_t>(cur) - static_cast<int32_t>(prevTenths);
+  if (diff > 1800) {
+    return rangeMinTenths;
+  }
+  if (diff < -1800) {
+    return rangeMaxTenths;
+  }
+  return cur;
+}
+
 }  // namespace feetech
 }  // namespace meister

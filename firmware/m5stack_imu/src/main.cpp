@@ -146,15 +146,27 @@ void loop() {
     }
 
     if (!g_yaw_calibrated) {
-      if (!g_cal_started) {
-        g_cal_start_ms = now;
-        g_cal_started = true;
-      }
-      g_yaw.BiasSample(g_latest.gyro);
-      if (now - g_cal_start_ms >= meister_imu::config::kYawCalibrationMs) {
-        g_yaw.FinishBias();
-        g_yaw.Reset();
-        g_yaw_calibrated = true;
+      const float a_mag = std::hypot(g_latest.accel[0],
+                                     std::hypot(g_latest.accel[1], g_latest.accel[2]));
+      const bool cal_still =
+          std::fabs(a_mag - 1.0f) <= meister_imu::config::kYawAccelValidTolerance &&
+          std::fabs(g_latest.gyro[0]) <= meister_imu::config::kYawCalibStillGyroMax &&
+          std::fabs(g_latest.gyro[1]) <= meister_imu::config::kYawCalibStillGyroMax &&
+          std::fabs(g_latest.gyro[2]) <= meister_imu::config::kYawCalibStillGyroMax;
+      if (!cal_still) {
+        g_cal_started = false;
+        g_yaw.ResetBiasAccum();
+      } else {
+        if (!g_cal_started) {
+          g_cal_start_ms = now;
+          g_cal_started = true;
+        }
+        g_yaw.BiasSample(g_latest.gyro);
+        if (now - g_cal_start_ms >= meister_imu::config::kYawCalibrationMs) {
+          g_yaw.FinishBias();
+          g_yaw.Reset();
+          g_yaw_calibrated = true;
+        }
       }
     } else {
       g_yaw.Update(g_latest);
@@ -196,7 +208,7 @@ void loop() {
 
     meister_imu::protocol::Sample sample;
     meister_imu::ConvertSample(raw, &sample);
-    sample.yaw_centideg = YawDegToCentiDeg(g_yaw.yaw_deg());
+    sample.yaw_centideg = raw.present ? YawDegToCentiDeg(g_yaw.yaw_deg()) : 0;
 
     portENTER_CRITICAL(&g_sample_mux);
     g_tx_sample = sample;

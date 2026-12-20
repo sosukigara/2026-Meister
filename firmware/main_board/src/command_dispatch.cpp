@@ -25,6 +25,10 @@ bool CommandDispatch::begin() {
   hasArmCommand_ = false;
   armTimedOut_ = false;
   lastArmCmdMs_ = 0;
+  hasRockerCommand_ = false;
+  rockerTimedOut_ = false;
+  lastRockerCmdMs_ = 0;
+  estopActive_ = false;
   protocolErrorActive_ = false;
   lastProtocolErrorMs_ = 0;
   hasLoggedRxError_ = false;
@@ -91,6 +95,19 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
         angles[i] = FrameGetInt16(frame, i * 2);
       }
       chassis_.setRocker(angles);
+      hasRockerCommand_ = true;
+      rockerTimedOut_ = false;
+      lastRockerCmdMs_ = nowMs;
+      break;
+    }
+
+    case kCmdEstop: {
+      estopActive_ = (FrameGetU8(frame, 0) != 0);
+      if (estopActive_) {
+        chassis_.disableTorque();
+        arm_.disableTorque();
+        MSTE_LOG("[estop] software E-STOP active; bus servo torque disabled\n");
+      }
       break;
     }
 
@@ -122,8 +139,14 @@ void CommandDispatch::tick(uint32_t nowMs) {
   if (hasArmCommand_ && !armTimedOut_ &&
       nowMs - lastArmCmdMs_ >= config::kCommandTimeoutMs) {
     armTimedOut_ = true;
-    arm_.setGripperCommand(proto::kGripperStop);
-    MSTE_LOG("[failsafe] arm command timeout (%lu ms); gripper stop\n",
+    arm_.holdSafeState();
+    MSTE_LOG("[failsafe] arm command timeout (%lu ms); holding present position\n",
+             static_cast<unsigned long>(config::kCommandTimeoutMs));
+  }
+  if (hasRockerCommand_ && !rockerTimedOut_ &&
+      nowMs - lastRockerCmdMs_ >= config::kCommandTimeoutMs) {
+    rockerTimedOut_ = true;
+    MSTE_LOG("[failsafe] rocker command timeout (%lu ms); holding posture\n",
              static_cast<unsigned long>(config::kCommandTimeoutMs));
   }
 }
@@ -133,7 +156,7 @@ uint8_t CommandDispatch::errorFlags() const {
   if (protocolErrorActive_) {
     flags |= proto::kFbErrorProtocol;
   }
-  if (!servoInitOk_) {
+  if (!servoInitOk_ || estopActive_ || hal::defaultStsBus().hasBusError()) {
     flags |= proto::kFbErrorServo;
   }
   return flags;

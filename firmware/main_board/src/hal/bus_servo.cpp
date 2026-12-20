@@ -56,6 +56,20 @@ bool StsBus::writeTorqueEnable(uint8_t id, bool enable) {
   return sendPacket(pkt, n);
 }
 
+bool StsBus::writeMotionProfile(uint8_t id, uint16_t speedStepsPerSec, uint8_t accel) {
+  uint8_t pkt[16];
+  const size_t nAcc = bus::BuildWrite(pkt, sizeof(pkt), id,
+                                      feetech::reg::eprom::kAcceleration, &accel, 1,
+                                      feetech::kEndianness);
+  const bool accOk = sendPacket(pkt, nAcc);
+  uint8_t spd[2];
+  bus::SplitWord(speedStepsPerSec, spd, feetech::kEndianness);
+  const size_t nSpd = bus::BuildWrite(pkt, sizeof(pkt), id,
+                                      feetech::reg::eprom::kGoalSpeed, spd, 2,
+                                      bus::Endianness::kLittle);
+  return accOk && sendPacket(pkt, nSpd);
+}
+
 bool StsBus::writeGoalPos(uint8_t id, uint16_t steps) {
   uint8_t data[2];
   bus::SplitWord(steps, data, feetech::kEndianness);
@@ -86,9 +100,15 @@ bool StsBus::readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs) 
   const size_t n = bus::BuildRead(pkt, sizeof(pkt), id,
                                   feetech::reg::sram::kPresentPosL, 2);
   if (n == 0 || !sendPacket(pkt, n)) {
+    ++consecutiveFailures_;
     return false;
   }
+  // Buffer candidate echo bytes; only discard if all n bytes match the TX packet exactly.
+  // If divergence occurs mid-way (e.g. adapter suppresses echo so Status header arrives first),
+  // replay the buffered bytes into StatusParser instead of swallowing the Status frame.
+  uint8_t echoBuf[16];
   size_t echoMatched = 0;
+  bool echoDone = (dirPin_ >= 0);
   bus::StatusParser parser;
   const uint32_t start = micros();
   while (micros() - start < timeoutUs) {
@@ -98,22 +118,34 @@ bool StsBus::readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs) 
         break;
       }
       const uint8_t byte = static_cast<uint8_t>(b);
-      if (dirPin_ < 0 && echoMatched < n) {
+      if (!echoDone) {
         if (byte == pkt[echoMatched]) {
-          ++echoMatched;
+          echoBuf[echoMatched++] = byte;
+          if (echoMatched == n) {
+            echoDone = true;  // Full TX echo matched and discarded.
+          }
           continue;
         }
-        echoMatched = n;
+        // Diverged before full TX echo: replay buffered prefix into parser.
+        echoDone = true;
+        if (echoMatched > 0) {
+          parser.feed(echoBuf, echoMatched);
+        }
       }
       parser.feed(&byte, 1);
       bus::Status st;
       if (parser.drain(&st, 1) > 0 && st.id == id && st.data_length >= 2) {
+        if (st.has_error()) {
+          lastServoError_ |= st.error;
+        }
+        consecutiveFailures_ = 0;
         *outSteps = bus::JoinWord(st.data, feetech::kEndianness) &
                     static_cast<uint16_t>(feetech::reg::kStepsPerRev - 1);
         return true;
       }
     }
   }
+  ++consecutiveFailures_;
   return false;
 }
 
@@ -127,11 +159,12 @@ bool StsBus::ping(uint8_t id, uint32_t timeoutUs) {
   uint8_t pkt[16];
   const size_t n = bus::BuildPing(pkt, sizeof(pkt), id);
   if (!sendPacket(pkt, n)) {
+    ++consecutiveFailures_;
     return false;
   }
-  // On 1-wire half-duplex TTL buses (dirPin_ < 0), every TX byte echoes into Serial1 RX.
-  // Discard the exact n echoed bytes so the PING echo is not misparsed as a Status frame.
+  uint8_t echoBuf[16];
   size_t echoMatched = 0;
+  bool echoDone = (dirPin_ >= 0);
   bus::StatusParser parser;
   const uint32_t start = micros();
   while (micros() - start < timeoutUs) {
@@ -141,21 +174,31 @@ bool StsBus::ping(uint8_t id, uint32_t timeoutUs) {
         break;
       }
       const uint8_t byte = static_cast<uint8_t>(b);
-      if (dirPin_ < 0 && echoMatched < n) {
+      if (!echoDone) {
         if (byte == pkt[echoMatched]) {
-          ++echoMatched;
+          echoBuf[echoMatched++] = byte;
+          if (echoMatched == n) {
+            echoDone = true;
+          }
           continue;
         }
-        // Echo did not match; stop discarding and feed this byte to the status parser.
-        echoMatched = n;
+        echoDone = true;
+        if (echoMatched > 0) {
+          parser.feed(echoBuf, echoMatched);
+        }
       }
       parser.feed(&byte, 1);
       bus::Status st;
       if (parser.drain(&st, 1) > 0 && st.id == id) {
+        if (st.has_error()) {
+          lastServoError_ |= st.error;
+        }
+        consecutiveFailures_ = 0;
         return true;
       }
     }
   }
+  ++consecutiveFailures_;
   return false;
 }
 
@@ -180,9 +223,37 @@ bool BusServoChannel::begin() {
     return false;
   }
   ready_ = true;
+  // Soft-start: cap startup slew rate and pre-load current position before enabling torque
+  // so power-on never whips servos at full speed into mechanical stops.
+  constexpr uint16_t kStartupSpeedStepsPerSec = 500;  // ~44 deg/s
+  constexpr uint8_t kStartupAccel = 20;
+  bus_.writeMotionProfile(id_, kStartupSpeedStepsPerSec, kStartupAccel);
+  uint16_t presentSteps = 0;
+  if (bus_.readPresentPos(id_, &presentSteps)) {
+    lastReadTenths_ = feetech::CenteredStepsToTenths(presentSteps, rangeMinTenths_,
+                                                     rangeMaxTenths_, direction_, offsetSteps_);
+    bus_.writeGoalPos(id_, presentSteps);
+  }
   bus_.writeTorqueEnable(id_, true);
-  neutral();
   return true;
+}
+
+void BusServoChannel::setTorqueEnable(bool enable) {
+  if (!ready_) {
+    return;
+  }
+  bus_.writeTorqueEnable(id_, enable);
+}
+
+bool BusServoChannel::holdPresentPosition(uint32_t timeoutUs) {
+  if (!ready_) {
+    return false;
+  }
+  uint16_t presentSteps = 0;
+  if (!bus_.readPresentPos(id_, &presentSteps, timeoutUs)) {
+    return false;
+  }
+  return bus_.writeGoalPos(id_, presentSteps);
 }
 
 uint16_t BusServoChannel::angleToSteps(int16_t tenths) const {
@@ -212,8 +283,10 @@ bool BusServoChannel::readAngleTenths(int16_t* outTenths, uint32_t timeoutUs) co
   if (!bus_.readPresentPos(id_, &steps, timeoutUs)) {
     return false;
   }
-  *outTenths = feetech::CenteredStepsToTenths(steps, rangeMinTenths_, rangeMaxTenths_,
-                                              direction_, offsetSteps_);
+  const int16_t tenths = feetech::CenteredStepsToTenthsUnwrapped(
+      steps, lastReadTenths_, rangeMinTenths_, rangeMaxTenths_, direction_, offsetSteps_);
+  lastReadTenths_ = tenths;
+  *outTenths = tenths;
   return true;
 }
 

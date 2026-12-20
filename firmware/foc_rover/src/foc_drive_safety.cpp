@@ -194,12 +194,14 @@ bool FocDrive::checkHealth(uint32_t now) {
   }
 
   if (ready_ && sensor_ok_) {
-    if (!board_.as5600Alive()) {
+    const As5600MagnetStatus st = board_.readAs5600MagnetStatus();
+    if (!st.i2c_ok || !st.detected) {
       if (++sensor_fail_count_ >= 3) {
         ready_ = false;
         emergencyStop();
         printPrefix();
-        Serial.println(F("SENSOR_LOST AS5600 NACK, recalibrate with C"));
+        Serial.println(st.i2c_ok ? F("SENSOR_LOST AS5600 magnet missing (MD=0)")
+                                 : F("SENSOR_LOST AS5600 NACK, recalibrate with C"));
         return false;
       }
     } else {
@@ -221,7 +223,8 @@ void FocDrive::poll() {
 
   if (openLoopActive()) {
     if (motor_.enabled &&
-        foc::timeoutElapsed(now, openloop_t0ms_, foc_cfg::kOpenLoopTimeoutMs)) {
+        (foc::timeoutElapsed(now, openloop_t0ms_, foc_cfg::kOpenLoopTimeoutMs) ||
+         foc::timeoutElapsed(now, last_motion_cmd_ms_, foc_cfg::kCommandTimeoutMs))) {
       stop();
       printPrefix();
       Serial.println(F("TIMEOUT open loop stopped"));

@@ -178,7 +178,7 @@ class PosixSerialIo final : public SerialIo {
         struct pollfd pfd {};
         pfd.fd = fd_;
         pfd.events = POLLOUT;
-        const int rc = ::poll(&pfd, 1, 1000);
+        const int rc = ::poll(&pfd, 1, 150);
         if (rc < 0) {
           if (errno == EINTR) {
             continue;

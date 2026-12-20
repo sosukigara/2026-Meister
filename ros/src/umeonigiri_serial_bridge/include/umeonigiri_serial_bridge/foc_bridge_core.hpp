@@ -128,16 +128,17 @@ class FocBridgeCore {
                                            const std::array<double, 6>& cmd_rps) const;
   std::shared_ptr<SerialIo> EnsureLink(std::size_t board_idx, std::string* error = nullptr,
                                        bool force_open = false);
-  void DropLink(std::size_t board_idx);
+  void DropLink(std::size_t board_idx, const std::shared_ptr<SerialIo>& expected = nullptr);
   bool WriteBoard(std::size_t board_idx, std::string_view text, std::string* error = nullptr,
                   bool force_open = false);
-  void EmergencyStopAllLocked();
+  void EmergencyStopAll();
 
   FocBridgeParams params_;
   LinkFactory factory_;
   Clock clock_;
 
-  mutable std::mutex mtx_;
+  mutable std::mutex state_mtx_;
+  std::array<std::mutex, kFocBoardCount> io_mtx_{};
   std::array<std::shared_ptr<SerialIo>, kFocBoardCount> links_{};
   std::array<double, kFocBoardCount> next_open_attempt_s_{};
   std::array<std::string, kFocBoardCount> rx_buffers_{};

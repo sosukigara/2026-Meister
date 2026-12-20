@@ -638,11 +638,12 @@ def main() -> None:
     env_vars: OrderedDict[str, str] = OrderedDict()
     container_delay = 0.0
     container_prefix: list[str] = []
+    seen_container = False
     container_param_files: list[str] = []
     container_inline_params: OrderedDict[str, ParamValue] = OrderedDict()
 
     def walk(entity: LaunchDescriptionEntity | None, delay_s: float = 0.0) -> None:
-        nonlocal container_delay, container_prefix
+        nonlocal container_delay, container_prefix, seen_container
         if entity is None:
             return
         cond = getattr(entity, "condition", None)
@@ -662,9 +663,19 @@ def main() -> None:
 
         if isinstance(entity, (ComposableNodeContainer, LoadComposableNodes)):
             if isinstance(entity, ComposableNodeContainer):
-                container_delay = max(container_delay, delay_s)
                 pfx = _extract_prefix(context, entity)
-                if pfx:
+                if seen_container:
+                    if abs(delay_s - container_delay) > 1e-6:
+                        raise RuntimeError(
+                            f"conflicting ComposableNodeContainer delays: {container_delay}s vs {delay_s}s"
+                        )
+                    if pfx != container_prefix:
+                        raise RuntimeError(
+                            f"conflicting ComposableNodeContainer prefixes: {container_prefix!r} vs {pfx!r}"
+                        )
+                else:
+                    seen_container = True
+                    container_delay = delay_s
                     container_prefix = pfx
                 raw_cparams = getattr(
                     entity,

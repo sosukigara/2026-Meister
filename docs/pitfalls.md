@@ -67,16 +67,16 @@
 
 - `protocol.py` must match `meister_protocol.h` **byte-for-byte**.
 - Update both when changing axis counts (`test_protocol.py` / `test_protocol.cpp` verify identical output for identical input).
-- Current protocol (`steering 6ch` / `arm 4ch` / `gripper 1ch`) mismatches the BOM (steering 4 / arm shoulder PWM 1 + bus 5 / gripper 2). Axis counts are derived from `meister_config.h` constants.
+- Protocol axis counts (`steering 4ch` / `arm 4ch` / `gripper 1ch` / `rocker 4ch`) are generated from `ros/config/meister_robot.yaml` into `hal/generated_config.h`.
 
 ## P10. Unverified Values (Not Filled In by Guesswork)
 
-- `MSTE_BUS_RESP_TIMEOUT_US = 3000 µs` (datasheet not obtained)
-- `MSTE_BUS_INTER_FRAME_GAP_US = 200 µs` (datasheet not obtained)
-- `reg::eprom::*` / `reg::sram::*` addresses (unverified)
-- `reg::kStepsPerRev = 4096` (unverified whether 360° type)
+- `MSTE_BUS_RESP_TIMEOUT_US = 3000 µs` (timing margin to verify on physical bus)
+- `MSTE_BUS_INTER_FRAME_GAP_US = 200 µs` (timing margin to verify on physical bus)
+- `reg::kStepsPerRev = 4096` (confirmed from STS3235 datasheet: 360°/4096 = 0.088°/step)
+- `reg::eprom::*` / `reg::sram::*` addresses (verified for FEETECH STS3235 12V; `kRegisterMapVerified = true`)
 
-Primary sources (Feetech official Python SDK 1.0.0 and the STS3235 datasheet in `docs/datasheets/`) confirm only instruction codes, frame structure, checksum, error bits, ID range, 360°/4096 resolution, half-duplex 8N1, and 38400–1 Mbps (default 1 Mbps). Register address tables are missing from the datasheet and remain unverified. The physical servos are STS3225 while the datasheet on hand is for STS3235 — **never reuse values across model numbers**.
+All bus servos (steering IDs 1–4, arm J1/J3/J4 IDs 5–7, gripper ID 8) are unified on **FEETECH STS3235 12V** (`MSTE_ENABLE_BUS_SERVO = 1`). Never reuse values across unrelated servo models without verifying the datasheet.
 
 ## P11. Mojibake Scan Pitfalls
 

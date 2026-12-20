@@ -204,7 +204,9 @@ bool RknnYolo::QueryShapes()
     attr.type = RKNN_TENSOR_UINT8;
     attr.fmt = RKNN_TENSOR_NHWC;
     attr.pass_through = 0;
-    rknn_tensor_mem * mem = rknn_create_mem(*ctx, attr.size_with_stride);
+    const uint32_t dma_bytes = std::max<uint32_t>(
+      attr.size_with_stride, static_cast<uint32_t>(input_buffer_.size()));
+    rknn_tensor_mem * mem = rknn_create_mem(*ctx, dma_bytes);
     if (mem != nullptr) {
       if (mem->size >= input_buffer_.size() && rknn_set_io_mem(*ctx, mem, &attr) == RKNN_SUCC) {
         input_mem_ = mem;
@@ -225,9 +227,10 @@ bool RknnYolo::QueryShapes()
     }
     const bool is_float_type =
       (out.type == RKNN_TENSOR_FLOAT16 || out.type == RKNN_TENSOR_FLOAT32);
-    if (out.n_dims != 4 || (out.type != RKNN_TENSOR_INT8 && !is_float_type)) {
-      std::fprintf(stderr, "想定外の出力テンソル形式です: idx=%d n_dims=%u type=%d\n",
-        i, out.n_dims, static_cast<int>(out.type));
+    if (out.n_dims != 4 || out.fmt != RKNN_TENSOR_NCHW ||
+        (out.type != RKNN_TENSOR_INT8 && !is_float_type)) {
+      std::fprintf(stderr, "想定外の出力テンソル形式です: idx=%d n_dims=%u fmt=%d type=%d\n",
+        i, out.n_dims, static_cast<int>(out.fmt), static_cast<int>(out.type));
       return false;
     }
     auto & tensor = outputs_[static_cast<size_t>(i)];
@@ -703,6 +706,10 @@ std::vector<YoloBox> RknnYolo::Detect(
   if (input_mem_ != nullptr) {
     input_ok = rknn_mem_sync(
       *ctx, static_cast<rknn_tensor_mem *>(input_mem_), RKNN_MEMORY_SYNC_TO_DEVICE) == RKNN_SUCC;
+    if (!input_ok) {
+      // Fallback to standard input copy if DMA cache sync fails on this runtime.
+      input_ok = rknn_inputs_set(*ctx, 1, &input) == RKNN_SUCC;
+    }
   } else {
     input_ok = rknn_inputs_set(*ctx, 1, &input) == RKNN_SUCC;
   }

@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.meister.skeleton.databinding.ActivityMainBinding
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
@@ -91,7 +92,7 @@ class MainActivity : AppCompatActivity() {
         binding.thresholdBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
                 threshold = value / 100f
-                binding.thresholdLabel.text = "thr %.2f".format(threshold)
+                binding.thresholdLabel.text = String.format(Locale.US, "thr %.2f", threshold)
             }
             override fun onStartTrackingTouch(bar: SeekBar?) = Unit
             override fun onStopTrackingTouch(bar: SeekBar?) = Unit
@@ -151,7 +152,7 @@ class MainActivity : AppCompatActivity() {
         }
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
-            if (isDestroyed || isFinishing) return@addListener
+            if (destroyed || isDestroyed || isFinishing) return@addListener
             try {
                 val provider = providerFuture.get()
                 cameraProvider = provider
@@ -223,30 +224,30 @@ class MainActivity : AppCompatActivity() {
                     lastCpu = cpu.sample()
                     val top = results.firstOrNull()
                     val topStr = if (top != null) {
-                        " top=${top.janken.label} ${"%.2f".format(top.score)}"
+                        " top=${top.janken.label} ${String.format(Locale.US, "%.2f", top.score)}"
                     } else {
                         " top=none"
                     }
                     Log.i(
                         LOG_TAG,
-                        "det=$detectorStatus fps=${"%.1f".format(counter.fps())}" +
+                        "det=$detectorStatus fps=${String.format(Locale.US, "%.1f", counter.fps())}" +
                             " ms=${counter.lastInferenceMs()}" +
                             " jpeg=$tJpeg infer=$tInfer" +
                             " lat=$lastLatMs" +
-                            " cpu=${if (lastCpu.isNaN()) "--" else "%.1f".format(lastCpu)}" +
+                            " cpu=${if (lastCpu.isNaN()) "--" else String.format(Locale.US, "%.1f", lastCpu)}" +
                             " hands=${results.size}$topStr thr=$threshold",
                     )
                 }
                 val bmpW = bitmap.width
                 val bmpH = bitmap.height
                 runOnUiThread {
-                    if (isDestroyed || isFinishing) return@runOnUiThread
+                    if (destroyed || isDestroyed || isFinishing) return@runOnUiThread
                     binding.overlay.setHands(results, bmpW, bmpH)
-                    binding.hudFps.text = "%.1f fps".format(counter.fps())
-                    binding.hudMs.text = "%d ms".format(counter.lastInferenceMs())
-                    binding.hudCount.text = "%d hands".format(results.size)
-                    binding.hudCpu.text = if (lastCpu.isNaN()) "-- cpu" else "%.1f%% cpu".format(lastCpu)
-                    binding.hudLat.text = "%d ms lat".format(lastLatMs)
+                    binding.hudFps.text = String.format(Locale.US, "%.1f fps", counter.fps())
+                    binding.hudMs.text = String.format(Locale.US, "%d ms", counter.lastInferenceMs())
+                    binding.hudCount.text = String.format(Locale.US, "%d hands", results.size)
+                    binding.hudCpu.text = if (lastCpu.isNaN()) "-- cpu" else String.format(Locale.US, "%.1f%% cpu", lastCpu)
+                    binding.hudLat.text = String.format(Locale.US, "%d ms lat", lastLatMs)
                 }
             } finally {
                 // Recycle per-frame bitmaps explicitly to prevent OOM during long runs.
@@ -271,11 +272,13 @@ class MainActivity : AppCompatActivity() {
         cameraProvider = null
         // Queue native close on the single-threaded executor so it runs strictly after
         // any in-flight initDetector()/analyze() without blocking the UI thread.
-        analysisExecutor.execute {
-            detector?.close()
-            detector = null
+        if (!analysisExecutor.isShutdown) {
+            analysisExecutor.execute {
+                detector?.close()
+                detector = null
+            }
+            analysisExecutor.shutdown()
         }
-        analysisExecutor.shutdown()
         super.onDestroy()
     }
 }

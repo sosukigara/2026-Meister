@@ -20,7 +20,7 @@ struct WheelSpec {
 // CAD-verified 6W 4WS geometry (ros/config/meister_robot.yaml / A0000_2026マイスター_全体.STEP).
 inline constexpr double kChassisWheelRadiusM = 0.090;
 inline constexpr double kChassisInvWheelRadiusM = 1.0 / kChassisWheelRadiusM;
-inline constexpr double kChassisMaxSteerRad = M_PI_2;
+inline constexpr double kChassisMaxSteerRad = 85.0 * (M_PI / 180.0);
 inline constexpr std::array<WheelSpec, 6> kChassisWheels = {{
     {"wheel_fl", "steer_fl", "steer_fl_joint",  0.3037,  0.1713},
     {"wheel_fr", "steer_fr", "steer_fr_joint",  0.3037, -0.1713},

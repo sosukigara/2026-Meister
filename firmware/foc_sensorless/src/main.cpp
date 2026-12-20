@@ -185,7 +185,8 @@ void handleLine(const char* line) {
       activeDrive().runStep2CharacteriseMotor(has_arg ? val : sl_cfg::kCharVoltageDefaultV);
       break;
     case '3':
-      bridge_cmd_active[activeChannelIdx()] = false;
+      bridge_cmd_active[activeChannelIdx()] = true;
+      last_bridge_cmd_ms[activeChannelIdx()] = millis();
       if (!has_arg) {
         Serial.println(F("#ERR usage: 3 <motor_rps>"));
       } else {
@@ -193,7 +194,8 @@ void handleLine(const char* line) {
       }
       break;
     case '4':
-      bridge_cmd_active[activeChannelIdx()] = false;
+      bridge_cmd_active[activeChannelIdx()] = true;
+      last_bridge_cmd_ms[activeChannelIdx()] = millis();
       if (!has_arg) {
         Serial.println(F("#ERR usage: 4 <wheel_rps>"));
       } else {

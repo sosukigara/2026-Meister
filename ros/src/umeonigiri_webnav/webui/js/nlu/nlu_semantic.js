@@ -439,7 +439,7 @@ export function classifySemanticEnsemble(maskedText, opts = {}) {
   // Require minimum TF-IDF or strong linear evidence so random unseen tokens cannot fire.
   if (best.tfidf_sim < 0.12 && best.linear_prob < 0.72) return null;
 
-  const confident = best.score >= minAuto && margin >= minMargin && oodProb < 0.25;
+  const confident = best.score >= minAuto && best.tfidf_sim >= 0.35 && margin >= minMargin && oodProb < 0.25;
   return {
     best,
     candidates: ranked.slice(0, 2),

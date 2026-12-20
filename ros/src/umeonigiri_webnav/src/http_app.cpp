@@ -111,8 +111,42 @@ void ConfigureServer(httplib::Server& server) {
   server.set_tcp_nodelay(true);
   server.set_keep_alive_max_count(kKeepAliveMaxCount);
   server.set_keep_alive_timeout(kKeepAliveTimeoutSec);
-  // Set thread pool before listen so MJPEG streams do not starve polling.
-  server.new_task_queue = [] { return new httplib::ThreadPool(kThreadPoolSize); };
+  // Preserve caller-configured thread pool (e.g. MEISTER_WEBUI_THREADS) if already set.
+  if (!server.new_task_queue) {
+    server.new_task_queue = [] { return new httplib::ThreadPool(kThreadPoolSize); };
+  }
+  // Same-origin CSRF guard + optional Bearer token auth on state-changing requests.
+  server.set_pre_routing_handler([](const httplib::Request& req, httplib::Response& res) {
+    if (req.method == "GET" || req.method == "HEAD" || req.method == "OPTIONS") {
+      return httplib::Server::HandlerResponse::Unhandled;
+    }
+    if (req.has_header("Sec-Fetch-Site")) {
+      const std::string sfs = req.get_header_value("Sec-Fetch-Site");
+      if (sfs == "cross-site") {
+        SendJson(res, json{{"error", "cross-site request blocked"}}, 403);
+        return httplib::Server::HandlerResponse::Handled;
+      }
+    }
+    if (req.has_header("Origin") && req.has_header("Host")) {
+      const std::string origin = req.get_header_value("Origin");
+      const std::string host = req.get_header_value("Host");
+      const auto scheme_end = origin.find("://");
+      const std::string origin_host =
+          (scheme_end != std::string::npos) ? origin.substr(scheme_end + 3) : origin;
+      if (!origin_host.empty() && origin_host != host) {
+        SendJson(res, json{{"error", "origin mismatch"}}, 403);
+        return httplib::Server::HandlerResponse::Handled;
+      }
+    }
+    if (const char* tok = std::getenv("MEISTER_WEBUI_TOKEN"); tok != nullptr && tok[0] != '\0') {
+      const std::string expected = std::string("Bearer ") + tok;
+      if (req.get_header_value("Authorization") != expected) {
+        SendJson(res, json{{"error", "unauthorized"}}, 401);
+        return httplib::Server::HandlerResponse::Handled;
+      }
+    }
+    return httplib::Server::HandlerResponse::Unhandled;
+  });
 }
 
 void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_dir,

@@ -3,6 +3,7 @@
 
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -44,7 +45,7 @@ constexpr const char* kCommonExcludeRegex =
     "trajectory_execution_event|display_planned_path)$"
     "|^/rviz_"
     "|^/events/"
-    "|/_action/(feedback|send_goal|cancel_goal|get_result)"
+    "|/_action/(feedback|send_goal|cancel_goal|get_result)(/|$)"
     "|/_buf(_cpu|/|$)"
     "|^/rosbag2_recorder/";
 
@@ -245,6 +246,12 @@ std::string RosbagWorker::Start(const std::string& label) {
     last_error_ = "failed to create ROSBAG directory: " + ec.message();
     return last_error_;
   }
+  const auto sp = std::filesystem::space(bag_root_, ec);
+  constexpr std::uintmax_t kMinFreeBytes = 2ULL * 1024ULL * 1024ULL * 1024ULL;
+  if (!ec && sp.available < kMinFreeBytes) {
+    last_error_ = "insufficient disk space for rosbag recording (< 2 GiB free)";
+    return last_error_;
+  }
 
   const bool sim_mode = IsSimModeFromEnv();
   const std::string base_name = TimestampBagName(label, sim_mode);
@@ -276,8 +283,10 @@ std::string RosbagWorker::Start(const std::string& label) {
     return last_error_;
   }
   if (child == 0) {
-    // Isolate process group so SIGINT cleanly flushes ros2 bag record and its children.
+    // Isolate process group so SIGINT cleanly flushes ros2 bag record and its children,
+    // and ensure the recorder stops cleanly if the parent webnav server crashes.
     setpgid(0, 0);
+    prctl(PR_SET_PDEATHSIG, SIGINT);
     const int devnull = open("/dev/null", O_RDONLY);
     if (devnull >= 0) {
       dup2(devnull, STDIN_FILENO);

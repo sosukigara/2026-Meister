@@ -223,9 +223,26 @@ inline ParallaxEvidence compute_parallax_evidence(
   cv::cvtColor(curr_blur, curr_lab, cv::COLOR_BGR2Lab);
   cv::cvtColor(warp_blur, warp_lab, cv::COLOR_BGR2Lab);
 
+  // Compensate global exposure/luminance shift across valid pixels before Lab residual.
+  int64_t l_diff_sum = 0;
+  int64_t valid_count = 0;
+  for (int y = 0; y < curr_lab.rows; ++y) {
+    const cv::Vec3b * cp = curr_lab.ptr<cv::Vec3b>(y);
+    const cv::Vec3b * wp = warp_lab.ptr<cv::Vec3b>(y);
+    const uint8_t * vp = valid.ptr<uint8_t>(y);
+    for (int x = 0; x < curr_lab.cols; ++x) {
+      if (vp[x] != 0) {
+        l_diff_sum += static_cast<int>(cp[x][0]) - static_cast<int>(wp[x][0]);
+        ++valid_count;
+      }
+    }
+  }
+  const int mean_dl = (valid_count > 0) ? static_cast<int>(l_diff_sum / valid_count) : 0;
+
   // Single-pass integer weighted Lab residual avoids 6 temporary cv::Mat allocations per frame.
   cv::Mat mask(curr_lab.rows, curr_lab.cols, CV_8UC1);
   const int thresh_q = static_cast<int>(std::lround(diff_thresh * 20.0));
+  int64_t changed_count = 0;
   for (int y = 0; y < curr_lab.rows; ++y) {
     const cv::Vec3b * cp = curr_lab.ptr<cv::Vec3b>(y);
     const cv::Vec3b * wp = warp_lab.ptr<cv::Vec3b>(y);
@@ -236,12 +253,20 @@ inline ParallaxEvidence compute_parallax_evidence(
         mp[x] = 0;
         continue;
       }
-      const int dl = std::abs(static_cast<int>(cp[x][0]) - static_cast<int>(wp[x][0]));
+      const int dl = std::abs(static_cast<int>(cp[x][0]) - static_cast<int>(wp[x][0]) - mean_dl);
       const int da = std::abs(static_cast<int>(cp[x][1]) - static_cast<int>(wp[x][1]));
       const int db = std::abs(static_cast<int>(cp[x][2]) - static_cast<int>(wp[x][2]));
       // 13/20 = 0.65, 27/20 = 1.35 (exact fixed-point equivalent).
-      mp[x] = ((13 * dl + 27 * (da + db)) > thresh_q) ? 255 : 0;
+      const bool changed = ((13 * dl + 27 * (da + db)) > thresh_q);
+      mp[x] = changed ? 255 : 0;
+      if (changed) {
+        ++changed_count;
+      }
     }
+  }
+  // Reject frame if >50% of valid floor pixels changed (global lighting / severe homography error).
+  if (valid_count == 0 || (changed_count * 2) > valid_count) {
+    return out;
   }
 
   static const cv::Mat kOpen = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(3, 3));

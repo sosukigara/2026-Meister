@@ -18,10 +18,18 @@ class StsBus {
   bool isReady() const { return ready_; }
 
   bool writeTorqueEnable(uint8_t id, bool enable);
+  bool writeMotionProfile(uint8_t id, uint16_t speedStepsPerSec, uint8_t accel);
   bool writeGoalPos(uint8_t id, uint16_t steps);
   bool syncWriteGoalPos(const uint8_t* ids, const uint16_t* steps, size_t count);
   bool readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs = 3000);
   bool ping(uint8_t id, uint32_t timeoutUs = 3000);
+
+  uint8_t lastServoError() const { return lastServoError_; }
+  bool hasBusError() const { return lastServoError_ != 0 || consecutiveFailures_ >= 5; }
+  void clearBusError() {
+    lastServoError_ = 0;
+    consecutiveFailures_ = 0;
+  }
 
  private:
   bool sendPacket(const uint8_t* data, size_t len);
@@ -29,6 +37,8 @@ class StsBus {
   bool ready_ = false;
   int8_t dirPin_ = -1;
   uint32_t interFrameGapUs_ = 200;
+  uint8_t lastServoError_ = 0;
+  uint16_t consecutiveFailures_ = 0;
 };
 
 // Function-local singleton avoids static initialization order dependency (R11).
@@ -43,6 +53,8 @@ class BusServoChannel : public IServoChannel {
   bool begin() override;
   bool setAngleTenths(int16_t tenths) override;
   void neutral() override;
+  void setTorqueEnable(bool enable);
+  bool holdPresentPosition(uint32_t timeoutUs = 3000);
 
   uint8_t id() const { return id_; }
   uint16_t angleToSteps(int16_t tenths) const;
@@ -57,6 +69,7 @@ class BusServoChannel : public IServoChannel {
   int8_t direction_;
   int16_t offsetSteps_;
   bool ready_ = false;
+  mutable int16_t lastReadTenths_ = -1;
 };
 
 }  // namespace hal

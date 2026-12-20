@@ -32,6 +32,10 @@ class CommandDispatch {
   bool hasArmCommand_ = false;
   bool armTimedOut_ = false;
   uint32_t lastArmCmdMs_ = 0;
+  bool hasRockerCommand_ = false;
+  bool rockerTimedOut_ = false;
+  uint32_t lastRockerCmdMs_ = 0;
+  bool estopActive_ = false;
   bool protocolErrorActive_ = false;
   uint32_t lastProtocolErrorMs_ = 0;
   bool hasLoggedRxError_ = false;

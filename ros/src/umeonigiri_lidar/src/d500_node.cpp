@@ -255,7 +255,11 @@ private:
             if (!std::isfinite(roll) || !std::isfinite(pitch)) {
               return;
             }
-            const int64_t stamp_ns = this->now().nanoseconds();
+            const rclcpp::Time now_t = this->now();
+            const int64_t stamp_ns =
+              (msg->header.stamp.sec != 0 || msg->header.stamp.nanosec != 0)
+                ? rclcpp::Time(msg->header.stamp, now_t.get_clock_type()).nanoseconds()
+                : now_t.nanoseconds();
             std::lock_guard<std::mutex> lock(imu_mutex_);
             latest_roll_ = roll;
             latest_pitch_ = pitch;
@@ -271,7 +275,11 @@ private:
             if (!std::isfinite(vx) || !std::isfinite(wz)) {
               return;
             }
-            const int64_t stamp_ns = this->now().nanoseconds();
+            const rclcpp::Time now_t = this->now();
+            const int64_t stamp_ns =
+              (msg->header.stamp.sec != 0 || msg->header.stamp.nanosec != 0)
+                ? rclcpp::Time(msg->header.stamp, now_t.get_clock_type()).nanoseconds()
+                : now_t.nanoseconds();
             std::lock_guard<std::mutex> lock(odom_mutex_);
             latest_vx_ = vx;
             latest_wz_ = wz;
@@ -486,8 +494,16 @@ private:
         publishScan(frame.speed_dps);
         resetScan();
       }
+      if (!has_scan_start_angle_) {
+        scan_start_angle_deg_ = pt.angle_deg;
+        has_scan_start_angle_ = true;
+      }
 
-      const double frac = pt.angle_deg * (1.0 / 360.0);
+      double rel_deg = std::fmod(pt.angle_deg - scan_start_angle_deg_, 360.0);
+      if (rel_deg < 0.0) {
+        rel_deg += 360.0;
+      }
+      const double frac = rel_deg * (1.0 / 360.0);
       addPoint(pt.angle_deg, frac, scan_time_s, vx_lidar, vy_lidar, wz, apply_tilt, tilt, pt.distance_mm, pt.intensity);
       last_point_angle_deg_ = pt.angle_deg;
       has_last_angle_ = true;
@@ -617,6 +633,7 @@ private:
   {
     std::fill(ranges_.begin(), ranges_.end(), std::numeric_limits<float>::infinity());
     std::fill(intensities_.begin(), intensities_.end(), 0.0f);
+    has_scan_start_angle_ = false;
   }
 
 private:
@@ -657,6 +674,8 @@ private:
 
   bool has_last_angle_{false};
   double last_point_angle_deg_{0.0};
+  bool has_scan_start_angle_{false};
+  double scan_start_angle_deg_{0.0};
   uint64_t publish_counter_{0};
 
   size_t rx_head_{0};

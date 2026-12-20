@@ -53,8 +53,12 @@ public:
   // When false (e.g. VISUAL_ALIGN IBVS), detections emit immediately with adaptive EMA smoothing.
   std::vector<VisualLandmark> update(
     const std::vector<VisualLandmark> & detections,
-    bool require_confirmation)
+    bool require_confirmation,
+    double dt_sec = -1.0)
   {
+    if (std::isfinite(dt_sec) && dt_sec > 0.3) {
+      tracks_.clear();
+    }
     const size_t n_det = detections.size();
     constexpr size_t kNoTrack = std::numeric_limits<size_t>::max();
     det_matched_.assign(n_det, 0);
@@ -107,7 +111,10 @@ public:
       const double prev_cy = tr.cy;
       tr.cx = pred_x + gain * dx;
       tr.cy = pred_y + gain * dy;
-      if (dist > cfg_.jitter_radius_px) {
+      if (!require_confirmation) {
+        tr.vx = 0.0;
+        tr.vy = 0.0;
+      } else if (dist > cfg_.jitter_radius_px) {
         constexpr double kBetaVel = 0.20;
         tr.vx = std::clamp(tr.vx + kBetaVel * (tr.cx - prev_cx - tr.vx), -30.0, 30.0);
         tr.vy = std::clamp(tr.vy + kBetaVel * (tr.cy - prev_cy - tr.vy), -30.0, 30.0);
@@ -126,10 +133,14 @@ public:
       }
     }
 
-    // Spawn tracks for unmatched detections.
+    // Spawn tracks for unmatched detections (capped to bound O(N*M) matching cost).
+    constexpr size_t kMaxTracks = 64;
     for (size_t di = 0; di < n_det; ++di) {
       if (det_matched_[di]) {
         continue;
+      }
+      if (tracks_.size() >= kMaxTracks) {
+        break;
       }
       const auto & d = detections[di];
       if (!std::isfinite(d.cx) || !std::isfinite(d.cy)) {

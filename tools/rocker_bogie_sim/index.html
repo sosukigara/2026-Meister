@@ -526,7 +526,7 @@
 
     // 幾何定数 (mm): CAD (A0000_2026マイスター_全体.STEP) 準拠のピボット高さと後輪-ボギー間スパン
     const hb = 163;
-    const L3B = 303;
+    const L3B = 222.4;
     const xStart = 380;
 
     function el(tag, attrs, parent) {
@@ -586,7 +586,7 @@
       const alpha = Math.atan2(H, D);
       valAlpha.textContent = fmtDeg(alpha, false);
 
-      const tr0 = Math.asin(hb / L3B);
+      const tr0 = Math.atan2(162.6, 151.7);
       const x2Min = 60;
       const x2Max = xStart + 2.3 * D;
       const x2 = x2Min + progress * (x2Max - x2Min);

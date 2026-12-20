@@ -350,12 +350,12 @@ TEST(BridgeCore, DropLinkQuarantinesBrokenLinkAndReopens) {
   ASSERT_EQ(opens, 1);
 
   core.DropLink();
-  EXPECT_EQ(*destroyed, 0);
+  EXPECT_EQ(*destroyed, 1);
 
   clock.Advance(2.1);
   core.OnCmdVel(0.5, 0.0);
   EXPECT_EQ(opens, 2);
-  EXPECT_EQ(*destroyed, 0);
+  EXPECT_EQ(*destroyed, 1);
   ASSERT_EQ(links.size(), 2u);
   EXPECT_FALSE(links[1]->written().empty());
 }

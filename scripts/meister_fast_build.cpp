@@ -758,9 +758,14 @@ int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view c
   bool custom_re_ok = false;
   if (!custom_pat.empty()) {
     const std::string pat_str(custom_pat);
-    if (::regcomp(&custom_re, pat_str.c_str(), REG_EXTENDED | REG_NOSUB) == 0) {
-      custom_re_ok = true;
+    const int reg_rc = ::regcomp(&custom_re, pat_str.c_str(), REG_EXTENDED | REG_NOSUB);
+    if (reg_rc != 0) {
+      char errbuf[256];
+      ::regerror(reg_rc, &custom_re, errbuf, sizeof(errbuf));
+      std::cerr << "meister_fast_build: invalid --pattern regex '" << pat_str << "': " << errbuf << "\n";
+      return 2;
     }
+    custom_re_ok = true;
   }
   struct RegexGuard {
     regex_t *re;
@@ -789,7 +794,9 @@ int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view c
     other_ros_alive = false;
     DIR *dp = ::opendir("/proc");
     if (!dp) return;
-    char buf[4096];
+    char chunk[4096];
+    std::string cmd_buf;
+    cmd_buf.reserve(4096);
     while (struct dirent *ent = ::readdir(dp)) {
       const char *dname = ent->d_name;
       if (dname[0] < '0' || dname[0] > '9') continue;
@@ -803,13 +810,20 @@ int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view c
       std::snprintf(path, sizeof(path), "/proc/%ld/cmdline", pid_l);
       const int fd = ::open(path, O_RDONLY);
       if (fd < 0) continue;
-      const ssize_t n = ::read(fd, buf, sizeof(buf) - 1);
-      ::close(fd);
-      if (n <= 0) continue;
-      for (ssize_t i = 0; i < n; ++i) {
-        if (buf[i] == '\0') buf[i] = ' ';
+      cmd_buf.clear();
+      constexpr std::size_t kMaxCmdlineBytes = 128 * 1024;
+      while (cmd_buf.size() < kMaxCmdlineBytes) {
+        const ssize_t n = ::read(fd, chunk, sizeof(chunk));
+        if (n <= 0) break;
+        const std::size_t take = std::min<std::size_t>(static_cast<std::size_t>(n), kMaxCmdlineBytes - cmd_buf.size());
+        cmd_buf.append(chunk, take);
       }
-      const std::string_view cmd(buf, static_cast<std::size_t>(n));
+      ::close(fd);
+      if (cmd_buf.empty()) continue;
+      for (char &ch : cmd_buf) {
+        if (ch == '\0') ch = ' ';
+      }
+      const std::string_view cmd(cmd_buf);
 
       if (collect_targets && is_target_cmd(cmd)) {
         if (ProcessInDomain(pid_l, domain_kv)) {
@@ -825,12 +839,15 @@ int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view c
     ::closedir(dp);
   };
 
+  const char *clean_shm_env = std::getenv("MEISTER_CLEAN_SHM");
+  const bool clean_shm = (clean_shm_env != nullptr && std::strcmp(clean_shm_env, "1") == 0);
+
   scan_proc(true);
   if (targets.empty()) {
     if (!quiet) {
       std::cout << "==> domain " << target_domain << " に残存プロセスはありません\n";
     }
-    if (!other_ros_alive) {
+    if (clean_shm && !other_ros_alive) {
       DIR *shm = ::opendir("/dev/shm");
       if (shm) {
         while (struct dirent *ent = ::readdir(shm)) {
@@ -897,7 +914,7 @@ int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view c
   }
 
   scan_proc(false);
-  if (!other_ros_alive) {
+  if (clean_shm && !other_ros_alive) {
     DIR *shm = ::opendir("/dev/shm");
     if (shm) {
       while (struct dirent *ent = ::readdir(shm)) {
@@ -1195,7 +1212,29 @@ int main(int argc, char **argv) {
   ::setenv("CCACHE_SLOPPINESS", "include_file_ctime,include_file_mtime,time_macros,file_stat_matches,pch_defines", 0);
   ::setenv("CCACHE_COMPILERCHECK", "content", 0);
 
-  const int total_cpus = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+  int total_cpus = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+  if (const char *env_workers = std::getenv("MEISTER_WORKERS");
+      env_workers != nullptr && env_workers[0] != '\0') {
+    char *end = nullptr;
+    const long parsed = std::strtol(env_workers, &end, 10);
+    if (end != env_workers && *end == '\0' && parsed >= 1 && parsed <= 128) {
+      total_cpus = static_cast<int>(parsed);
+    }
+  } else {
+    // Cap parallel C++ build workers on <= 9 GiB RAM boards (e.g. Orange Pi 5 Max 8 GiB) to avoid OOM.
+    std::ifstream meminfo("/proc/meminfo");
+    std::string key;
+    unsigned long long kb = 0;
+    while (meminfo >> key >> kb) {
+      if (key == "MemTotal:") {
+        if (kb <= 9ULL * 1024ULL * 1024ULL) {
+          total_cpus = std::min(total_cpus, 4);
+        }
+        break;
+      }
+      meminfo.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+    }
+  }
 
   for (int lvl = 0; lvl <= max_level; ++lvl) {
     std::vector<int> dirty_in_lvl;

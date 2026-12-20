@@ -535,17 +535,6 @@ function parseSingleClause(clause, context) {
 }
 
 function parseCommandUncached(rawText, context) {
-  const aliasTarget = lookupAlias(rawText, context.aliases);
-  if (aliasTarget) {
-    const resolved = parseCommandUncached(aliasTarget, { ...context, aliases: {} });
-    return {
-      ...resolved,
-      raw_text: rawText,
-      nlu_tier: 'alias',
-      alias_target: aliasTarget,
-    };
-  }
-
   const normalized = normalizeText(rawText);
   if (!normalized) {
     return {
@@ -560,7 +549,7 @@ function parseCommandUncached(rawText, context) {
     };
   }
 
-  // Emergency stop bypass runs before everything else, EXCEPT explicit wait commands (e.g. "3秒待って", "ちょっと待ってて").
+  // Emergency stop bypass runs before everything else (including user aliases), EXCEPT explicit wait commands (e.g. "3秒待って", "ちょっと待ってて").
   if (!TIMED_WAIT_PATTERN.test(normalized) && !EXPLICIT_WAIT_PATTERN.test(normalized) && matchesAny(STOP_PATTERNS, normalized)) {
     return {
       schema_version: CONFIG.schemaVersion,
@@ -570,6 +559,17 @@ function parseCommandUncached(rawText, context) {
       normalized_text: normalized,
       confidence: 1.0,
       nlu_tier: 'rule',
+    };
+  }
+
+  const aliasTarget = lookupAlias(rawText, context.aliases);
+  if (aliasTarget) {
+    const resolved = parseCommandUncached(aliasTarget, { ...context, aliases: {} });
+    return {
+      ...resolved,
+      raw_text: rawText,
+      nlu_tier: 'alias',
+      alias_target: aliasTarget,
     };
   }
 

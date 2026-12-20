@@ -29,6 +29,8 @@ struct ActiveSuspensionConfig {
   double mid_lift_sec{0.90};
   double rear_lift_sec{0.80};
   double settle_sec{0.40};
+  double abort_loss_sec{0.50};
+  double cycle_cooldown_sec{1.50};
 
   // Equal-and-opposite rocker/bogie keeps bogie flat on ground while lifting front wheels ~105 mm.
   double front_lift_rocker_rad{-0.36};
@@ -70,6 +72,8 @@ class ActiveSuspensionCore {
   SuspensionPhase phase_{SuspensionPhase::kIdle};
   double phase_elapsed_sec_{0.0};
   double stall_accum_sec_{0.0};
+  double abort_accum_sec_{0.0};
+  double cooldown_rem_sec_{0.0};
   double filtered_vx_mps_{0.0};
   bool need_neutral_publish_{false};
   int climb_cycles_{0};

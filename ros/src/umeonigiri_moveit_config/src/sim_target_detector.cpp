@@ -420,8 +420,12 @@ private:
     const auto now_tp = std::chrono::steady_clock::now();
     const double dt = std::chrono::duration<double>(now_tp - last_frame_tp_).count();
     last_frame_tp_ = now_tp;
-    if (dt > 1e-4) {
+    if (dt > 1e-3 && dt < 2.0) {
       fps_ema_ = 0.85 * fps_ema_ + 0.15 * (1.0 / dt);
+    } else if (dt >= 1.0) {
+      // Camera stall / long frame gap: drop stale temporal tracks and parallax reference.
+      temporal_filter_.reset();
+      ref_bgr_.release();
     }
 
     vision_msgs::msg::Detection2DArray yolo_copy;

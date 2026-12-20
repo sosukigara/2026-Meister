@@ -157,7 +157,10 @@ void SlDrive::applyClosedLoopLimits(float iq_target_a) {
   vq_ff = sl_ctrl::clampValue(vq_ff, -ff_cap, ff_cap);
 
   motor_.feed_forward_voltage = {vd_ff, vq_ff};
-  const float pid_q_lim = user_voltage_limit_ - fabsf(vq_ff);
+  // Preserve full voltage authority when decelerating/braking against BEMF (iq_target * vq_ff <= 0);
+  // only shrink PID_current_q.limit by |vq_ff| when driving in the same direction as BEMF.
+  const bool same_dir_q = (iq_target_a * vq_ff) > 0.0f;
+  const float pid_q_lim = same_dir_q ? (user_voltage_limit_ - fabsf(vq_ff)) : user_voltage_limit_;
   const float pid_d_lim = user_voltage_limit_ - fabsf(vd_ff);
   motor_.PID_current_q.limit = pid_q_lim > 0.25f ? pid_q_lim : 0.25f;
   motor_.PID_current_d.limit = pid_d_lim > 0.25f ? pid_d_lim : 0.25f;
