@@ -37,7 +37,7 @@
       <geometry><cylinder radius="0.009" length="0.006"/></geometry>
       <material name="cam_glass"><color rgba="0.04 0.08 0.14 1"/></material>
     </visual>
-    <collision>
+    <collision name="camera_collision">
       <geometry><box size="0.036 0.095 0.032"/></geometry>
     </collision>
   </link>

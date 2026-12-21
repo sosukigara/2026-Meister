@@ -122,15 +122,36 @@ def _resolve_world(context):
         suffix = f'step_{physics_step}' if physics_step else 'nominal'
         if vision_target:
             suffix += '_vision'
-        with tempfile.NamedTemporaryFile(
-            mode='w',
-            encoding='utf-8',
+        # Deterministic per world/suffix/domain path instead of a fresh NamedTemporaryFile:
+        # the fast-launch plan cache reuses this path, and random files leaked in /tmp.
+        # Random object placement (grasp_arena) happens when the plan is compiled and is
+        # kept fixed while the cached plan is reused.
+        domain = os.environ.get('ROS_DOMAIN_ID', '0')
+        target_path = f'/tmp/meister_{world_key}_{suffix}_d{domain}.sdf'
+        fd, tmp_path = tempfile.mkstemp(
             prefix=f'meister_{world_key}_{suffix}_',
-            suffix='.sdf',
-            delete=False,
-        ) as handle:
-            handle.write(text)
-            world_path = handle.name
+            suffix='.tmp',
+            dir='/tmp',
+        )
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+                handle.write(text)
+            os.replace(tmp_path, target_path)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+        world_path = target_path
+        # Sweep older randomized / previous-run copies for this world.
+        for name in os.listdir('/tmp'):
+            if (name.startswith(f'meister_{world_key}_') and name.endswith('.sdf')
+                    and name != os.path.basename(target_path)):
+                try:
+                    os.unlink(os.path.join('/tmp', name))
+                except OSError:
+                    pass
     # '-s' runs headless server only (avoids GUI software-rendering overhead).
     gz_args = f'-r {world_path}' if gui else f'-s -r {world_path}'
     # Only pass -z when explicitly requested (throttles sensor updates).

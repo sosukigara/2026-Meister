@@ -102,7 +102,9 @@ _source_cached_env() {
   trap 'rm -f "${env_out:-}"' RETURN
   if env -i PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" HOME="$HOME" \
     bash -c '
-      set -eo pipefail
+      # Do not use -e: setup.bash calls optional completion builtins (e.g. `complete`)
+      # that are absent in non-interactive shells on some hosts.
+      set -o pipefail
       out="$1"; shift
       before="$(mktemp)"
       trap "rm -f \"\$before\"" EXIT
@@ -113,7 +115,8 @@ _source_cached_env() {
       while IFS= read -r -d "" kv; do
         k="${kv%%=*}"; v="${kv#*=}"
         [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
-        case "$k" in SHLVL|PWD|OLDPWD|_) continue;; esac
+        # ROS setup.bash stamps SUBNET; launch owns discovery range (LOCALHOST by default).
+        case "$k" in SHLVL|PWD|OLDPWD|_|ROS_AUTOMATIC_DISCOVERY_RANGE) continue;; esac
         if [[ "${old[$k]+set}" != set || "${old[$k]}" != "$v" ]]; then
           printf "export %s=%q\n" "$k" "$v" >> "$out"
         fi

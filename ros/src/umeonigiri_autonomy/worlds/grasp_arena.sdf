@@ -113,12 +113,12 @@
     <!-- Target 1: red beverage can (randomized per launch by simulation.launch.py) -->
     <model name="grasp_red_can">
       <pose>1.25 0.00 0.045 0 0 0</pose>
-      <link name="body">
+      <link name="grasp_red_can_body">
         <inertial>
           <mass>0.08</mass>
           <inertia><ixx>0.00006</ixx><ixy>0</ixy><ixz>0</ixz><iyy>0.00006</iyy><iyz>0</iyz><izz>0.00003</izz></inertia>
         </inertial>
-        <collision name="collision">
+        <collision name="grasp_red_can_collision">
           <geometry><cylinder><radius>0.022</radius><length>0.090</length></cylinder></geometry>
           <surface><friction><ode><mu>1.4</mu><mu2>1.4</mu2></ode></friction></surface>
         </collision>
@@ -148,12 +148,12 @@
     <!-- Target 2: green bottle at (0.24, -0.095) relative to virtual_arm_base_link -->
     <model name="grasp_green_bottle">
       <pose>0.50 -0.095 0.050 0 0 0</pose>
-      <link name="body">
+      <link name="grasp_green_bottle_body">
         <inertial>
           <mass>0.09</mass>
           <inertia><ixx>0.00008</ixx><ixy>0</ixy><ixz>0</ixz><iyy>0.00008</iyy><iyz>0</iyz><izz>0.00003</izz></inertia>
         </inertial>
-        <collision name="collision">
+        <collision name="grasp_green_bottle_collision">
           <geometry><cylinder><radius>0.022</radius><length>0.100</length></cylinder></geometry>
           <surface><friction><ode><mu>1.4</mu><mu2>1.4</mu2></ode></friction></surface>
         </collision>
@@ -184,12 +184,12 @@
     <!-- Target 3: orange box at (0.23, 0.095) relative to virtual_arm_base_link -->
     <model name="grasp_orange_box">
       <pose>0.49 0.095 0.042 0 0 0</pose>
-      <link name="body">
+      <link name="grasp_orange_box_body">
         <inertial>
           <mass>0.085</mass>
           <inertia><ixx>0.00005</ixx><ixy>0</ixy><ixz>0</ixz><iyy>0.00005</iyy><iyz>0</iyz><izz>0.00004</izz></inertia>
         </inertial>
-        <collision name="collision">
+        <collision name="grasp_orange_box_collision">
           <geometry><box><size>0.046 0.046 0.084</size></box></geometry>
           <surface><friction><ode><mu>1.4</mu><mu2>1.4</mu2></ode></friction></surface>
         </collision>

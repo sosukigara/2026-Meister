@@ -2,9 +2,25 @@
 #include "umeonigiri_webnav/webui_bind.hpp"
 
 #include <algorithm>
+#include <cerrno>
+#include <cstdlib>
 #include <thread>
 
 namespace umeonigiri_webnav {
+
+int ResolveWebUiPort() {
+  const char* env = std::getenv("MEISTER_WEBUI_PORT");
+  if (env == nullptr || env[0] == '\0') {
+    return kWebUiPort;
+  }
+  char* end = nullptr;
+  errno = 0;
+  const long parsed = std::strtol(env, &end, 10);
+  if (errno == 0 && end != env && *end == '\0' && parsed >= 1 && parsed <= 65535) {
+    return static_cast<int>(parsed);
+  }
+  return kWebUiPort;
+}
 
 bool RetryUntilSucceeds(const std::function<bool()>& attempt,
                         std::chrono::milliseconds timeout,

@@ -10,6 +10,7 @@
 //   4. Spins on MultiThreadedExecutor with guaranteed reverse-order teardown.
 
 #include <sched.h>
+#include <unistd.h>
 
 #include <ament_index_cpp/get_resource.hpp>
 #include <class_loader/class_loader.hpp>
@@ -21,6 +22,7 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -324,6 +326,15 @@ struct ThreadJoinGuard {
   }
 };
 
+// Handle SIGINT/SIGTERM ourselves instead of letting rclcpp shut down the context while
+// lifecycle nodes are still running: a context shutdown mid-teardown makes nav2 nodes
+// race their bond timers (CRITICAL FAILURE / invalid lifecycle transitions).
+volatile std::sig_atomic_t g_stop_signal = 0;
+
+void HandleStopSignal(int) {
+  g_stop_signal = 1;
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -378,7 +389,9 @@ int main(int argc, char **argv) {
   pkg_cache.clear();
   lib_index.clear();
 
-  rclcpp::init(argc, argv);
+  rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
+  std::signal(SIGINT, HandleStopSignal);
+  std::signal(SIGTERM, HandleStopSignal);
 
   const unsigned int exec_threads = ResolveExecutorThreads();
   std::vector<std::unique_ptr<class_loader::ClassLoader>> loaded_libs(unique_libs.size());
@@ -431,24 +444,37 @@ int main(int argc, char **argv) {
   }
 
   const std::size_t n_nodes = specs.size();
+  std::vector<std::string> node_plugins;
+  node_plugins.reserve(n_nodes);
+  for (const auto &spec : specs) node_plugins.push_back(spec.plugin);
   std::vector<std::shared_ptr<rclcpp_components::NodeFactory>> factories(n_nodes);
   std::vector<rclcpp_components::NodeInstanceWrapper> wrappers(n_nodes);
   rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), exec_threads);
   std::size_t added_nodes = 0;
 
-  auto teardown = [&]() {
+  auto teardown = [&](int exit_code) {
+    executor.cancel();
     for (std::size_t i = added_nodes; i-- > 0;) {
       if (auto base_iface = wrappers[i].get_node_base_interface()) {
         executor.remove_node(base_iface);
       }
     }
     added_nodes = 0;
-    // Destroy node instances in strict reverse creation order, shut down rclcpp/DDS
-    // before unloading component shared libraries (prevents SIGSEGV on dlclose).
-    while (!wrappers.empty()) wrappers.pop_back();
+    // Run rclcpp's shutdown while every node is still referenced by its wrapper.
+    // Nav2's LifecycleManager::onRclPreshutdown() resets its own service thread, whose
+    // executor holds a shared_ptr back to the node; without the wrapper reference the
+    // callback would drop the last reference to itself and double-free mid-callback.
+    // Creating LifecycleManagers before other nodes also registers their pre-shutdown
+    // callbacks first (FIFO), so bond timers are dropped before nodes deactivate.
     if (rclcpp::ok()) rclcpp::shutdown();
-    while (!factories.empty()) factories.pop_back();
-    while (!loaded_libs.empty()) loaded_libs.pop_back();
+    // Do not destroy nav2 node instances after shutdown: bt_navigator's callback groups
+    // crash in CallbackGroup::~CallbackGroup() once the context is shut down. rclcpp
+    // pre-shutdown callbacks have already deactivated/cleaned every managed node, and the
+    // OS reclaims the remaining process memory on _exit.
+    std::cout.flush();
+    std::cerr.flush();
+    std::fflush(nullptr);
+    ::_exit(exit_code);
   };
 
   try {
@@ -475,6 +501,68 @@ int main(int argc, char **argv) {
     std::atomic<bool> create_failed{false};
     std::mutex err_mu;
     std::exception_ptr first_err;
+
+    auto create_node_at = [&](std::size_t i) {
+      if (create_failed.load(std::memory_order_relaxed)) return;
+      const auto &spec = specs[i];
+      try {
+        rclcpp::NodeOptions options;
+        options.use_intra_process_comms(spec.use_intra_process);
+
+        std::vector<std::string> ros_args;
+        ros_args.reserve(5 + spec.param_files.size() * 2 + spec.remappings.size() * 2);
+        ros_args.emplace_back("--ros-args");
+        if (!spec.name.empty()) {
+          ros_args.emplace_back("-r");
+          ros_args.emplace_back("__node:=" + spec.name);
+        }
+        if (!spec.ns.empty()) {
+          ros_args.emplace_back("-r");
+          ros_args.emplace_back("__ns:=" + spec.ns);
+        }
+        for (const auto &pf : spec.param_files) {
+          if (!pf.empty()) {
+            ros_args.emplace_back("--params-file");
+            ros_args.emplace_back(pf);
+          }
+        }
+        for (const auto &rm : spec.remappings) {
+          ros_args.emplace_back("-r");
+          ros_args.emplace_back(rm.first + ":=" + rm.second);
+        }
+        options.arguments(std::move(ros_args));
+
+        for (const auto &p : spec.params) {
+          options.append_parameter_override(p.name, p.value);
+        }
+        wrappers[i] = factories[i]->create_node_instance(options);
+      } catch (const std::exception &e) {
+        create_failed.store(true, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lk(err_mu);
+        if (!first_err) {
+          first_err = std::make_exception_ptr(std::runtime_error(
+              "[" + spec.package + "/" + spec.plugin + " (" + spec.name + ")] " + e.what()));
+        }
+      } catch (...) {
+        create_failed.store(true, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lk(err_mu);
+        if (!first_err) {
+          first_err = std::make_exception_ptr(std::runtime_error(
+              "[" + spec.package + "/" + spec.plugin + " (" + spec.name + ")] unknown exception"));
+        }
+      }
+    };
+
+    // Lifecycle managers must register their pre-shutdown callbacks before managed
+    // lifecycle nodes (rclcpp runs pre-shutdown callbacks in registration/FIFO order).
+    std::vector<bool> precreated(n_nodes, false);
+    for (std::size_t i = 0; i < n_nodes; ++i) {
+      if (node_plugins[i].find("LifecycleManager") != std::string::npos) {
+        create_node_at(i);
+        precreated[i] = true;
+      }
+    }
+
     const std::size_t worker_count =
         std::max<std::size_t>(1, std::min<std::size_t>(exec_threads, n_nodes));
     std::vector<std::thread> workers;
@@ -485,53 +573,8 @@ int main(int argc, char **argv) {
       while (!create_failed.load(std::memory_order_relaxed)) {
         const std::size_t i = next_idx.fetch_add(1, std::memory_order_relaxed);
         if (i >= n_nodes) break;
-        const auto &spec = specs[i];
-        try {
-          rclcpp::NodeOptions options;
-          options.use_intra_process_comms(spec.use_intra_process);
-
-          std::vector<std::string> ros_args;
-          ros_args.reserve(5 + spec.param_files.size() * 2 + spec.remappings.size() * 2);
-          ros_args.emplace_back("--ros-args");
-          if (!spec.name.empty()) {
-            ros_args.emplace_back("-r");
-            ros_args.emplace_back("__node:=" + spec.name);
-          }
-          if (!spec.ns.empty()) {
-            ros_args.emplace_back("-r");
-            ros_args.emplace_back("__ns:=" + spec.ns);
-          }
-          for (const auto &pf : spec.param_files) {
-            if (!pf.empty()) {
-              ros_args.emplace_back("--params-file");
-              ros_args.emplace_back(pf);
-            }
-          }
-          for (const auto &rm : spec.remappings) {
-            ros_args.emplace_back("-r");
-            ros_args.emplace_back(rm.first + ":=" + rm.second);
-          }
-          options.arguments(std::move(ros_args));
-
-          for (const auto &p : spec.params) {
-            options.append_parameter_override(p.name, p.value);
-          }
-          wrappers[i] = factories[i]->create_node_instance(options);
-        } catch (const std::exception &e) {
-          create_failed.store(true, std::memory_order_relaxed);
-          std::lock_guard<std::mutex> lk(err_mu);
-          if (!first_err) {
-            first_err = std::make_exception_ptr(std::runtime_error(
-                "[" + spec.package + "/" + spec.plugin + " (" + spec.name + ")] " + e.what()));
-          }
-        } catch (...) {
-          create_failed.store(true, std::memory_order_relaxed);
-          std::lock_guard<std::mutex> lk(err_mu);
-          if (!first_err) {
-            first_err = std::make_exception_ptr(std::runtime_error(
-                "[" + spec.package + "/" + spec.plugin + " (" + spec.name + ")] unknown exception"));
-          }
-        }
+        if (precreated[i]) continue;
+        create_node_at(i);
       }
     };
 
@@ -549,11 +592,11 @@ int main(int argc, char **argv) {
     }
   } catch (const std::exception &e) {
     std::cerr << "[meister_fast_container] node creation failed: " << e.what() << "\n";
-    teardown();
+    teardown(1);
     return 1;
   } catch (...) {
     std::cerr << "[meister_fast_container] node creation failed: unknown exception\n";
-    teardown();
+    teardown(1);
     return 1;
   }
 
@@ -569,18 +612,30 @@ int main(int argc, char **argv) {
               << " nodes instantiated & ready to spin: " << ElapsedMs(t_start) << " ms\n";
   }
 
+  // Signal handler only sets g_stop_signal; cancel the executor from a normal thread so
+  // the shutdown path never runs inside a signal handler.
+  std::thread stop_watcher([&executor]() {
+    while (!g_stop_signal) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    executor.cancel();
+  });
   try {
     executor.spin();
   } catch (const std::exception &e) {
+    g_stop_signal = 1;
+    stop_watcher.join();
     std::cerr << "[meister_fast_container] executor error: " << e.what() << "\n";
-    teardown();
-    return 1;
+    teardown(1);
   } catch (...) {
+    g_stop_signal = 1;
+    stop_watcher.join();
     std::cerr << "[meister_fast_container] executor error: unknown exception\n";
-    teardown();
-    return 1;
+    teardown(1);
   }
+  g_stop_signal = 1;
+  stop_watcher.join();
 
-  teardown();
+  teardown(0);
   return 0;
 }

@@ -95,7 +95,9 @@ else
     _env_out="$(mktemp "${ENV_CACHE}.XXXXXX")"
     if env -i PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" HOME="$HOME" \
       bash -c '
-        set -eo pipefail
+        # Do not use -e: setup.bash calls optional completion builtins (e.g. `complete`)
+        # that are absent in non-interactive shells on some hosts.
+        set -o pipefail
         out="$1"; shift
         before="$(mktemp)"
         trap "rm -f \"\$before\"" EXIT
@@ -106,7 +108,7 @@ else
         while IFS= read -r -d "" kv; do
           k="${kv%%=*}"; v="${kv#*=}"
           [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
-          case "$k" in SHLVL|PWD|OLDPWD|_) continue;; esac
+          case "$k" in SHLVL|PWD|OLDPWD|_|ROS_AUTOMATIC_DISCOVERY_RANGE) continue;; esac
           if [[ "${old[$k]+set}" != set || "${old[$k]}" != "$v" ]]; then
             printf "export %s=%q\n" "$k" "$v" >> "$out"
           fi
@@ -142,18 +144,28 @@ fi
 # Force TCP localhost; UDP multicast discovery fails when VPN (tun0) is active.
 export GZ_IP=127.0.0.1
 
-# Restrict DDS to localhost by default; allow override (e.g. SUBNET / OFF + ROS_STATIC_PEERS).
-export ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}"
+# Restrict DDS to localhost. ROS 2 Jazzy setup.bash sets SUBNET by default and the cached
+# env inherits it; with CycloneDDS on a multi-NIC/VPN host SUBNET breaks discovery, so
+# LOCALHOST must win regardless of the inherited ROS setup value. Opt into SUBNET
+# explicitly with MEISTER_DISCOVERY_RANGE=SUBNET (or OFF + ROS_STATIC_PEERS).
+export ROS_AUTOMATIC_DISCOVERY_RANGE="${MEISTER_DISCOVERY_RANGE:-LOCALHOST}"
 
 # Clean orphaned /dev/shm/fastrtps_* segments when no other ROS processes are running.
 export MEISTER_CLEAN_SHM="${MEISTER_CLEAN_SHM:-1}"
 
 # Fixed default domain to isolate from other ROS stacks; override via ROS_DOMAIN_ID.
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
+WEBUI_PORT="${MEISTER_WEBUI_PORT:-8088}"
+export MEISTER_WEBUI_PORT="$WEBUI_PORT"
 
 # FastDDS fast-discovery profile (10 ms initial announcements vs default ~100 ms+).
+# Only meaningful for FastDDS; CycloneDDS ignores these env vars.
 FASTDDS_PROFILE="$WS/install/.meister_fastdds_profile.xml"
 _ensure_fastdds_profile() {
+    case "${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}" in
+        rmw_fastrtps_cpp|rmw_fastrtps_dynamic_cpp) ;;
+        *) return 0 ;;
+    esac
     [[ -n "${FASTRTPS_DEFAULT_PROFILES_FILE:-}" || -n "${FASTDDS_DEFAULT_PROFILES_FILE:-}" ]] && return 0
     if [[ ( ! -s "$FASTDDS_PROFILE" || "$WORKSPACE_ROOT/launch" -nt "$FASTDDS_PROFILE" ) && -d "$WS/install" ]]; then
         local tmp
@@ -209,6 +221,22 @@ if [[ -x "$_FAST_CLEANER" ]]; then
     "$_FAST_CLEANER" --clean-stale "$ROS_DOMAIN_ID" || true
 else
     "$WORKSPACE_ROOT/kill.sh" || true
+fi
+
+echo "=== DDS: domain=${ROS_DOMAIN_ID} / range=${ROS_AUTOMATIC_DISCOVERY_RANGE} / rmw=${RMW_IMPLEMENTATION:-default} ==="
+
+# Warn when sources are newer than ros/install/setup.bash so stale binaries are never
+# presented as the result of the current tree. One-shot find keeps startup fast (<5 ms).
+if [[ -f "$WS/install/setup.bash" ]]; then
+    _newer_src="$(find "$WS/src" -maxdepth 6 -type f \
+        \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' -o -name '*.c' -o -name '*.py' \
+           -o -name '*.yaml' -o -name '*.yml' -o -name '*.xacro' -o -name '*.urdf' \
+           -o -name '*.sdf' -o -name 'CMakeLists.txt' \) \
+        -newer "$WS/install/setup.bash" -print -quit 2>/dev/null || true)"
+    if [[ -n "$_newer_src" ]]; then
+        echo "WARNING: ros/src に未ビルドの変更があります (例: ${_newer_src#"$WS/src/"}). 先に ./build を実行してください。" >&2
+    fi
+    unset _newer_src
 fi
 
 # Fallback Python LaunchService driver when MEISTER_FAST_LAUNCH=0 or fast launch fails.
@@ -305,7 +333,7 @@ _ensure_fast_container() {
 
 # Web UI が上がらなかった時の案内。シミュレーション/実機の両方から呼ぶ。
 warn_webui_missing() {
-    local port="${MEISTER_WEBUI_PORT:-8088}"
+    local port="${WEBUI_PORT}"
     echo "   警告: Web UI (http://localhost:${port}) が応答しません。"
     echo "         占有元の確認: ss -ltnp 'sport = :${port}'"
     echo "         残存サーバの停止: pkill -f umeonigiri_webnav_server"
@@ -417,7 +445,7 @@ if (( SIM )); then
         MEISTER_SIM_PROFILE="${MEISTER_SIM_PROFILE:-lite}"
         _eco_cam_rate="${MEISTER_ARM_CAMERA_RATE:-6}"
         ECO_LAUNCH_ARGS+=("arm_camera_rate:=$_eco_cam_rate")
-        echo "=== ECO モード有効: ヘッドレス Gazebo + RViz オフ + arm_camera ${_eco_cam_rate}Hz (Web UI: http://localhost:8088) ==="
+        echo "=== ECO モード有効: ヘッドレス Gazebo + RViz オフ + arm_camera ${_eco_cam_rate}Hz (Web UI: http://localhost:${WEBUI_PORT}) ==="
         unset _eco_cam_rate
     elif [[ -n "${MEISTER_ARM_CAMERA_RATE:-}" ]]; then
         ECO_LAUNCH_ARGS+=("arm_camera_rate:=$MEISTER_ARM_CAMERA_RATE")
@@ -426,6 +454,7 @@ if (( SIM )); then
     fi
     SIM_PROFILE="${MEISTER_SIM_PROFILE:-lite}"
     WITH_ARM="${MEISTER_WITH_ARM:-true}"
+    WITH_YOLO="${MEISTER_WITH_YOLO:-false}"
     GUI_BOOL="true"; [[ "${MEISTER_GUI:-1}" = "0" ]] && GUI_BOOL="false"
     echo "=== センサ: $SIM_PROFILE / アーム統合: $WITH_ARM ==="
     LAUNCH_FILE="mapping_nav.launch.py"
@@ -434,10 +463,11 @@ if (( SIM )); then
         "gui:=$GUI_BOOL"
         "sensor_profile:=$SIM_PROFILE"
         "with_arm:=$WITH_ARM"
+        "with_yolo:=$WITH_YOLO"
         "${ECO_LAUNCH_ARGS[@]}"
         "${EXTRA_LAUNCH_ARGS[@]}"
     )
-    PLAN_KEY="sim_${WORLD}_gui${GUI_BOOL}_${SIM_PROFILE}_arm${WITH_ARM}"
+    PLAN_KEY="sim_${WORLD}_gui${GUI_BOOL}_${SIM_PROFILE}_arm${WITH_ARM}_yolo${WITH_YOLO}"
 else
     echo "=== 実機配線モード (SLAM + Nav2 + センサ/ドライバ + Web UI) を起動します ==="
     echo "=== Mode: real robot wiring (LD-D500: $MEISTAR_LIDAR_PORT / ESP32: $MEISTAR_SERIAL_PORT / IMU: $MEISTER_IMU_PORT) ==="
@@ -462,8 +492,11 @@ else
         VISION_MODEL="$_VISION_MODELS_DIR/yolov8n-320.onnx"
         VISION_THREADS="2"
         echo "=== Vision: yolov8n-320 + 2 threads (10Hz eco) ==="
-    elif [[ "$VISION_BACKEND" = "onnx" ]]; then
+    elif [[ "$VISION_BACKEND" = "onnx" ]] && [[ -f "$_VISION_MODELS_DIR/yolov8n.onnx" ]]; then
+        VISION_MODEL="$_VISION_MODELS_DIR/yolov8n.onnx"
         echo "=== Vision: yolov8n-640 既定 (320 が無いため。5Hz 級) ==="
+    elif [[ "$VISION_BACKEND" = "onnx" ]]; then
+        echo "=== Vision: ONNX モデル無し ($_VISION_MODELS_DIR)。detection_node は起動しません (ros2 run umeonigiri_vision download_model で取得可) ==="
     fi
     unset _VISION_MODELS_DIR
     LAUNCH_FILE="real_robot.launch.py"
@@ -553,22 +586,41 @@ cleanup() {
     trap - SIGINT SIGTERM EXIT
     echo ""
     echo "システムを終了しています..."
-    local pid _i _alive
+    local pid _i _alive _alive_procs _p _g
+    # Signal the container first. It owns the Nav2 lifecycle manager; if the standalone
+    # behavior_server got SIGINT first, the manager sees a lost bond and fires a bogus
+    # CRITICAL FAILURE mid-shutdown. Give the container ~0.3s of lead time.
+    if [[ -n "${LAUNCH_PID:-}" ]]; then
+        kill -INT -- -"$LAUNCH_PID" 2>/dev/null || kill -INT "$LAUNCH_PID" 2>/dev/null || true
+        sleep 0.3
+    fi
     for pid in "${ALL_PIDS[@]}"; do
+        [[ -n "${LAUNCH_PID:-}" && "$pid" == "$LAUNCH_PID" ]] && continue
         kill -INT -- -"$pid" 2>/dev/null || kill -INT "$pid" 2>/dev/null || true
     done
-    for (( _i = 0; _i < 150; ++_i )); do
+    # Wait up to 5s, ignoring zombies (kill -0 succeeds on unreaped zombies and would
+    # falsely report live processes until SIGKILL).
+    for (( _i = 0; _i < 100; ++_i )); do
         _alive=0
-        for pid in "${ALL_PIDS[@]}"; do
-            if kill -0 -- -"$pid" 2>/dev/null || kill -0 "$pid" 2>/dev/null; then _alive=1; break; fi
-        done
+        _alive_procs="$(ps -eo pid=,pgid=,stat= 2>/dev/null | awk '$3 !~ /^Z/ {print $1, $2}')"
+        if [[ -n "$_alive_procs" ]]; then
+            while read -r _p _g; do
+                for pid in "${ALL_PIDS[@]}"; do
+                    if [[ "$_p" == "$pid" || "$_g" == "$pid" ]]; then _alive=1; break; fi
+                done
+                (( _alive )) && break
+            done <<< "$_alive_procs"
+        fi
         (( _alive )) || break
-        sleep 0.01
+        sleep 0.05
     done
-    for pid in "${ALL_PIDS[@]}"; do
-        kill -KILL -- -"$pid" 2>/dev/null || true
-        kill -KILL "$pid" 2>/dev/null || true
-    done
+    if (( _alive )); then
+        for pid in "${ALL_PIDS[@]}"; do
+            kill -KILL -- -"$pid" 2>/dev/null || true
+            kill -KILL "$pid" 2>/dev/null || true
+        done
+    fi
+    wait 2>/dev/null || true
     if [[ -x "$_FAST_CLEANER" ]]; then
         "$_FAST_CLEANER" --clean-stale "$ROS_DOMAIN_ID" --quiet || true
     else
@@ -656,7 +708,7 @@ if (( SIM )); then
         echo "ERROR: Gazebo (gz sim) が予期せず終了しました。GL/DISPLAY 設定 (MEISTER_GL=software 等) と上のログを確認してください。" >&2
         exit 1
       fi
-      STATUS_JSON=$(curl -sf --max-time 0.5 http://127.0.0.1:8088/api/status 2>/dev/null || true)
+      STATUS_JSON=$(curl -sf --max-time 0.5 "http://127.0.0.1:${WEBUI_PORT}/api/status" 2>/dev/null || true)
       if [[ -n "$STATUS_JSON" ]]; then
         WEBUI_SEEN=1
       fi
@@ -696,7 +748,7 @@ else
       fi
       sleep 1
     done
-    if ! curl -sf --max-time 1 http://127.0.0.1:8088/api/status >/dev/null 2>&1; then
+    if ! curl -sf --max-time 1 "http://127.0.0.1:${WEBUI_PORT}/api/status" >/dev/null 2>&1; then
         warn_webui_missing
     fi
 fi
@@ -711,8 +763,16 @@ else
 fi
 echo "- 手動操作: 別ターミナルで teleop を実行。"
 echo "- 自動移動: RVizで '2D Nav Goal' を指定。"
-echo "- Web UI: http://localhost:8088 で地図上に複数地点を指定して移動できます。"
-echo "- 画像認識: /detection_imageをRVizで確認"
+echo "- Web UI: http://localhost:${WEBUI_PORT} で地図上に複数地点を指定して移動できます。"
+if (( SIM )); then
+    if [[ "${WITH_YOLO:-false}" = "true" ]]; then
+        echo "- 画像認識: with_yolo=true (/detection_image を RViz で確認)"
+    else
+        echo "- 画像認識: 無効 (有効化は MEISTER_WITH_YOLO=true; ONNX モデルが必要)"
+    fi
+else
+    echo "- 画像認識: backend=${VISION_BACKEND} (/detection_image を RViz で確認)"
+fi
 if (( SIM )); then
     echo "- ロボット目線カメラ: Gazebo映像を使用 (PCカメラはuse_pc_camera:=trueで切替可)"
 else

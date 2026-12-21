@@ -29,8 +29,8 @@
         </geometry>
         <material name="tire_rubber"/>
       </visual>
-      <!-- Unnamed single cylinder collision so sdformat applies EPDM tire mu1/mu2. -->
-      <collision>
+      <!-- Single cylinder collision (unique name avoids DART duplicate shape names). -->
+      <collision name="${name}_collision">
         <origin xyz="0 0 0" rpy="1.57079632679 0 0"/>
         <geometry>
           <cylinder radius="0.090" length="0.038"/>
@@ -157,7 +157,7 @@
     </visual>
 
     <!-- Upper chassis body collision in z_world=[0.148, 0.288]: clears floor by 14.8 cm and arm shoulder (z>=0.295) by 7 mm. -->
-    <collision>
+    <collision name="chassis_body_collision">
       <origin xyz="0 0 -0.085" rpy="0 0 0"/>
       <geometry><box size="0.54 0.26 0.14"/></geometry>
     </collision>

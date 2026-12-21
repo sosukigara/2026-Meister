@@ -862,6 +862,13 @@ int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view c
   const char *clean_shm_env = std::getenv("MEISTER_CLEAN_SHM");
   const bool clean_shm = (clean_shm_env != nullptr && std::strcmp(clean_shm_env, "1") == 0);
 
+  // FastDDS leaves both shared-memory segments (fastrtps_*) and their mutex semaphores
+  // (sem.fastrtps_*); clean both when no other ROS stack is alive.
+  auto is_stale_shm_name = [](const char *name) {
+    return std::strncmp(name, "fastrtps_", 9) == 0 ||
+           std::strncmp(name, "sem.fastrtps_", 13) == 0;
+  };
+
   scan_proc(true);
   if (targets.empty()) {
     if (!quiet) {
@@ -871,7 +878,7 @@ int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view c
       DIR *shm = ::opendir("/dev/shm");
       if (shm) {
         while (struct dirent *ent = ::readdir(shm)) {
-          if (std::strncmp(ent->d_name, "fastrtps_", 9) == 0) {
+          if (is_stale_shm_name(ent->d_name)) {
             std::string full = std::string("/dev/shm/") + ent->d_name;
             ::unlink(full.c_str());
           }
@@ -938,7 +945,7 @@ int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view c
     DIR *shm = ::opendir("/dev/shm");
     if (shm) {
       while (struct dirent *ent = ::readdir(shm)) {
-        if (std::strncmp(ent->d_name, "fastrtps_", 9) == 0) {
+        if (is_stale_shm_name(ent->d_name)) {
           std::string full = std::string("/dev/shm/") + ent->d_name;
           ::unlink(full.c_str());
         }

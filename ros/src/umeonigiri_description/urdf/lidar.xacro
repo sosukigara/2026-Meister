@@ -17,7 +17,7 @@
       </geometry>
       <material name="lidar_dark"><color rgba="0.14 0.16 0.20 1"/></material>
     </visual>
-    <collision>
+    <collision name="lidar_collision">
       <origin xyz="0 0 -0.010" rpy="0 0 0"/>
       <geometry><cylinder radius="0.027" length="0.032"/></geometry>
     </collision>
