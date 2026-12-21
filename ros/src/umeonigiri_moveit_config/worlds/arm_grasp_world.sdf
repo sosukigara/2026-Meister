@@ -112,7 +112,7 @@
     <!-- Target 1: metallic red beverage can (center z = 0.045) -->
     <model name="grasp_red_can">
       <pose>0.26 0.00 0.045 0 0 0</pose>
-      <link name="body">
+      <link name="grasp_red_can_body">
         <inertial>
           <mass>0.08</mass>
           <inertia>
@@ -120,7 +120,7 @@
             <iyy>0.00006</iyy><iyz>0</iyz><izz>0.00003</izz>
           </inertia>
         </inertial>
-        <collision name="collision">
+        <collision name="grasp_red_can_collision">
           <geometry><cylinder><radius>0.024</radius><length>0.090</length></cylinder></geometry>
           <surface>
             <friction><ode><mu>1.5</mu><mu2>1.5</mu2></ode></friction>
@@ -167,7 +167,7 @@
     <!-- Target 2: emerald green bottle with neck and cap (center z = 0.050) -->
     <model name="grasp_green_bottle">
       <pose>0.24 -0.095 0.050 0 0 0</pose>
-      <link name="body">
+      <link name="grasp_green_bottle_body">
         <inertial>
           <mass>0.08</mass>
           <inertia>
@@ -175,7 +175,7 @@
             <iyy>0.00008</iyy><iyz>0</iyz><izz>0.00003</izz>
           </inertia>
         </inertial>
-        <collision name="collision">
+        <collision name="grasp_green_bottle_collision">
           <geometry><cylinder><radius>0.022</radius><length>0.100</length></cylinder></geometry>
           <surface>
             <friction><ode><mu>1.5</mu><mu2>1.5</mu2></ode></friction>
@@ -223,7 +223,7 @@
     <!-- Target 3: orange utility box with center tape band (center z = 0.032) -->
     <model name="grasp_orange_box">
       <pose>0.23 0.095 0.032 0 0 0</pose>
-      <link name="body">
+      <link name="grasp_orange_box_body">
         <inertial>
           <mass>0.08</mass>
           <inertia>
@@ -231,7 +231,7 @@
             <iyy>0.00004</iyy><iyz>0</iyz><izz>0.00003</izz>
           </inertia>
         </inertial>
-        <collision name="collision">
+        <collision name="grasp_orange_box_collision">
           <geometry><box><size>0.046 0.046 0.064</size></box></geometry>
           <surface>
             <friction>

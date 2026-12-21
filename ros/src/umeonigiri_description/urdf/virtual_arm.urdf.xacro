@@ -63,7 +63,7 @@
       </geometry>
       <material name="anodized_dark"/>
     </visual>
-    <collision>
+    <collision name="virtual_arm_base_collision">
       <origin xyz="0 0 0.0235"/>
       <geometry><cylinder radius="0.060" length="0.047"/></geometry>
     </collision>
@@ -91,7 +91,7 @@
       </geometry>
       <material name="machined_silver"/>
     </visual>
-    <collision>
+    <collision name="virtual_arm_shoulder_collision">
       <origin xyz="0 0 0.042"/>
       <geometry><cylinder radius="0.045" length="0.084"/></geometry>
     </collision>
@@ -119,7 +119,7 @@
       </geometry>
       <material name="carbon_matte"/>
     </visual>
-    <collision>
+    <collision name="virtual_arm_upper_collision">
       <origin xyz="0 0 0.1430"/>
       <geometry><box size="0.045 0.050 0.286"/></geometry>
     </collision>
@@ -147,7 +147,7 @@
       </geometry>
       <material name="carbon_matte"/>
     </visual>
-    <collision>
+    <collision name="virtual_arm_forearm_collision">
       <origin xyz="0 0 0.1402"/>
       <geometry><box size="0.040 0.045 0.280"/></geometry>
     </collision>
@@ -175,7 +175,7 @@
       </geometry>
       <material name="anodized_dark"/>
     </visual>
-    <collision>
+    <collision name="virtual_arm_wrist_collision">
       <!-- Matched to arm_wrist.stl (Z=[-0.0067, 0.0904]) so collision does not intrude into finger pinch zone. -->
       <origin xyz="-0.014 0 0.042"/>
       <geometry><box size="0.072 0.052 0.096"/></geometry>
@@ -212,7 +212,7 @@
       </geometry>
       <material name="servo_cobalt"/>
     </visual>
-    <collision>
+    <collision name="virtual_arm_tcp_collision">
       <origin xyz="0 0 0"/>
       <geometry><box size="0.014 0.016 0.064"/></geometry>
     </collision>
@@ -242,7 +242,7 @@
       </geometry>
       <material name="servo_cobalt"/>
     </visual>
-    <collision>
+    <collision name="virtual_arm_right_finger_collision">
       <origin xyz="0 0 0"/>
       <geometry><box size="0.014 0.016 0.064"/></geometry>
     </collision>
@@ -283,7 +283,7 @@
       <geometry><box size="0.003 0.006 0.004"/></geometry>
       <material name="optic_cyan"/>
     </visual>
-    <collision>
+    <collision name="virtual_arm_camera_collision">
       <origin xyz="0.004 0.0 0.0"/>
       <geometry><box size="0.036 0.044 0.026"/></geometry>
     </collision>
@@ -416,7 +416,7 @@
               name="gz::sim::systems::DetachableJoint">
         <parent_link>virtual_arm_wrist_link</parent_link>
         <child_model>grasp_red_can</child_model>
-        <child_link>body</child_link>
+        <child_link>grasp_red_can_body</child_link>
         <attach_topic>/gz/arm/attach/grasp_red_can</attach_topic>
         <detach_topic>/gz/arm/detach/grasp_red_can</detach_topic>
         <suppress_child_warning>true</suppress_child_warning>
@@ -425,7 +425,7 @@
               name="gz::sim::systems::DetachableJoint">
         <parent_link>virtual_arm_wrist_link</parent_link>
         <child_model>grasp_green_bottle</child_model>
-        <child_link>body</child_link>
+        <child_link>grasp_green_bottle_body</child_link>
         <attach_topic>/gz/arm/attach/grasp_green_bottle</attach_topic>
         <detach_topic>/gz/arm/detach/grasp_green_bottle</detach_topic>
         <suppress_child_warning>true</suppress_child_warning>
@@ -434,7 +434,7 @@
               name="gz::sim::systems::DetachableJoint">
         <parent_link>virtual_arm_wrist_link</parent_link>
         <child_model>grasp_orange_box</child_model>
-        <child_link>body</child_link>
+        <child_link>grasp_orange_box_body</child_link>
         <attach_topic>/gz/arm/attach/grasp_orange_box</attach_topic>
         <detach_topic>/gz/arm/detach/grasp_orange_box</detach_topic>
         <suppress_child_warning>true</suppress_child_warning>
