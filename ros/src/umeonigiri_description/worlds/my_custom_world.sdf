@@ -2,10 +2,14 @@
 <sdf version="1.10">
   <world name="my_custom_world">
 
-    <physics name="1ms" type="ignored">
-      <max_step_size>0.001</max_step_size>
+    <physics name="2ms" type="ignored">
+      <max_step_size>0.002</max_step_size>
       <real_time_factor>1.0</real_time_factor>
     </physics>
+
+    <scene>
+      <shadows>false</shadows>
+    </scene>
 
     <plugin filename="gz-sim-physics-system"
             name="gz::sim::systems::Physics"/>
@@ -21,7 +25,7 @@
             name="gz::sim::systems::Imu"/>
 
     <light type="directional" name="sun">
-      <cast_shadows>true</cast_shadows>
+      <cast_shadows>false</cast_shadows>
       <pose>0 0 10 0 0 0</pose>
       <diffuse>0.95 0.95 0.95 1</diffuse>
       <specular>0.25 0.25 0.25 1</specular>

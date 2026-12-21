@@ -8,7 +8,7 @@ namespace umeonigiri_serial_bridge {
 FeedbackPublisher::FeedbackPublisher(rclcpp::Node& node, const std::string& imu_topic)
     : node_(node) {
   state_pub_ = node_.create_publisher<std_msgs::msg::Int16MultiArray>("/esp32/state", 10);
-  imu_pub_ = node_.create_publisher<sensor_msgs::msg::Imu>(imu_topic, 10);
+  imu_pub_ = node_.create_publisher<sensor_msgs::msg::Imu>(imu_topic, rclcpp::SensorDataQoS());
   arm_fb_pub_ = node_.create_publisher<std_msgs::msg::Int16MultiArray>("/arm_joint_feedback", 10);
 }
 

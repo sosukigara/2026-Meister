@@ -26,7 +26,7 @@ constexpr double kDefaultFps = 5.0;
 class PcCameraNode final : public rclcpp::Node {
  public:
   PcCameraNode()
-      : rclcpp::Node(kNodeName),
+      : rclcpp::Node(kNodeName, rclcpp::NodeOptions().use_intra_process_comms(true)),
         device_(declare_parameter<std::string>("device", "/dev/video0")),
         width_(static_cast<int>(
             std::max<int64_t>(1, declare_parameter<int>("width", kDefaultWidth)))),
@@ -119,7 +119,7 @@ class PcCameraNode final : public rclcpp::Node {
 
   void PublishFrame(const cv::Mat& frame) {
     try {
-      sensor_msgs::msg::Image msg = ImageMsgFromBgr(frame);
+      auto msg = std::make_unique<sensor_msgs::msg::Image>(ImageMsgFromBgr(frame));
       // Reconstruct capture time from V4L2 monotonic buffer timestamp.
       double age_s = 0.0;
       const double pos_ms = capture_.get(cv::CAP_PROP_POS_MSEC);
@@ -134,10 +134,10 @@ class PcCameraNode final : public rclcpp::Node {
       }
       const rclcpp::Time current = now();
       const rclcpp::Duration age = rclcpp::Duration::from_seconds(age_s);
-      msg.header.stamp =
+      msg->header.stamp =
           (current.nanoseconds() > age.nanoseconds()) ? (current - age) : current;
-      msg.header.frame_id = frame_id_;
-      pub_->publish(msg);
+      msg->header.frame_id = frame_id_;
+      pub_->publish(std::move(msg));
     } catch (const std::exception& e) {
       RCLCPP_ERROR(get_logger(), "フレーム配信に失敗しました: %s", e.what());
     }

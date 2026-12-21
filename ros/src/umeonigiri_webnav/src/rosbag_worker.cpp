@@ -222,7 +222,23 @@ nlohmann::json RosbagWorker::Status() const {
     }
   }
   if (recording && !active_path.empty()) {
-    size_bytes = DirectorySizeBytes(active_path);
+    const auto now = std::chrono::steady_clock::now();
+    bool need_scan = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (last_size_check_.time_since_epoch().count() == 0 ||
+          std::chrono::duration<double>(now - last_size_check_).count() >= 2.0) {
+        need_scan = true;
+      } else {
+        size_bytes = cached_active_size_bytes_;
+      }
+    }
+    if (need_scan) {
+      size_bytes = DirectorySizeBytes(active_path);
+      std::lock_guard<std::mutex> lock(mutex_);
+      cached_active_size_bytes_ = size_bytes;
+      last_size_check_ = now;
+    }
   }
   const bool sim_mode = IsSimModeFromEnv();
   return nlohmann::json{

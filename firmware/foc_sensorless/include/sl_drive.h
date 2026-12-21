@@ -134,6 +134,8 @@ class SlDrive {
   uint32_t last_outer_ms_ = 0;
   uint32_t last_telem_ms_ = 0;
   uint32_t ctrl_downsample_cnt_ = sl_cfg::kMotionDownsample;
+  uint16_t foc_warmup_ticks_ = 0;
+  bool cur_autotuned_from_meas_ = false;
 
   sl_ctrl::LeakyDebounce oc_db_;
   sl_ctrl::LeakyDebounce hard_oc_db_;

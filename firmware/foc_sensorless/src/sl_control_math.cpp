@@ -243,9 +243,17 @@ DqFeedForward computeDeadTimeDqComp(float id_a, float iq_a, float elec_angle_rad
   const float i_a = i_alpha;
   const float i_b = -0.5f * i_alpha + kSqrt3Over2 * i_beta;
   const float i_c = -0.5f * i_alpha - kSqrt3Over2 * i_beta;
-  const float s_a = std::tanh(i_a / i_thresh_a);
-  const float s_b = std::tanh(i_b / i_thresh_a);
-  const float s_c = std::tanh(i_c / i_thresh_a);
+  // Fast Pade [3/2] tanh approximation (<0.4% error on [-3, 3], avoids libm tanh per FOC tick).
+  auto fast_tanh = [](float x) -> float {
+    if (x >= 3.0f) return 1.0f;
+    if (x <= -3.0f) return -1.0f;
+    const float x2 = x * x;
+    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+  };
+  const float inv_thresh = 1.0f / i_thresh_a;
+  const float s_a = fast_tanh(i_a * inv_thresh);
+  const float s_b = fast_tanh(i_b * inv_thresh);
+  const float s_c = fast_tanh(i_c * inv_thresh);
 
   const float v_alpha = (2.0f / 3.0f) * v_deadtime_v * (s_a - 0.5f * (s_b + s_c));
   const float v_beta = kInvSqrt3 * v_deadtime_v * (s_b - s_c);

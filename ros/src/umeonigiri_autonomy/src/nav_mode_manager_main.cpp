@@ -2,6 +2,7 @@
 /// Single-owner map->odom switcher via direct /change_state calls (avoids nav2_lifecycle_manager bond tears).
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -84,6 +85,7 @@ class NavModeManager : public rclcpp::Node {
     // wait_for_service() inside ApplyTransition blocks only until the target node appears.
     startup_timer_ = create_wall_timer(std::chrono::milliseconds(50), [this] {
       startup_timer_->cancel();
+      std::lock_guard<std::mutex> lock(switch_mutex_);
       const bool ok = mode_ == NavMode::kMapping
                           ? BringUp(slam_target_)
                           : (BringUp(map_server_target_) && BringUp(amcl_target_));
@@ -228,6 +230,12 @@ class NavModeManager : public rclcpp::Node {
   /// Deactivate current owner before activating target to prevent dual map->odom publishers.
   void SwitchMode(NavMode target,
                   const std::shared_ptr<Trigger::Response>& response) {
+    std::unique_lock<std::mutex> lock(switch_mutex_, std::try_to_lock);
+    if (!lock.owns_lock()) {
+      response->success = false;
+      response->message = "モード切替中です";
+      return;
+    }
     if (mode_ == target) {
       response->success = false;
       response->message = "既にそのモードです";
@@ -337,6 +345,7 @@ class NavModeManager : public rclcpp::Node {
   std::string map_server_node_;
   std::string amcl_node_;
   std::string initial_mode_;
+  std::mutex switch_mutex_;
   NavMode mode_{NavMode::kMapping};
   rclcpp::CallbackGroup::SharedPtr client_group_;
   LifecycleTarget slam_target_;

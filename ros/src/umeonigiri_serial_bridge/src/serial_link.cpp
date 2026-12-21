@@ -8,6 +8,9 @@
 #include <string>
 
 #include <fcntl.h>
+#ifdef __linux__
+#include <linux/serial.h>
+#endif
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <termios.h>
@@ -68,6 +71,15 @@ class PosixSerialIo final : public SerialIo {
       if (::tcsetattr(fd_, TCSANOW, &tty) != 0) {
         throw std::runtime_error(ErrnoMessage("tcsetattr failed on " + path, errno));
       }
+
+#ifdef __linux__
+      // Cut FTDI/USB-UART 16 ms kernel latency timer to ~1 ms (best-effort; cdc_acm ignores it).
+      struct serial_struct ser {};
+      if (::ioctl(fd_, TIOCGSERIAL, &ser) == 0) {
+        ser.flags |= ASYNC_LOW_LATENCY;
+        (void)::ioctl(fd_, TIOCSSERIAL, &ser);
+      }
+#endif
 
       // Deassert DTR/RTS on open; caller manages ESP32 reset.
       if (control_modem_lines) {

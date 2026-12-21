@@ -106,7 +106,8 @@ inline Chassis4wsKinematicsResult ComputeChassis4wsKinematics(
     }
   }
 
-  // Cosine-attenuate wheel speed while 4WS forks slew across large angle changes to avoid tire scrub.
+  // Continuous cosine attenuation while 4WS forks slew across large angle changes avoids tire scrub
+  // without a step discontinuity at 0.25 rad or residual creep at extreme misalignment.
   if (has_steer_fb) {
     double max_err = 0.0;
     for (std::size_t i = 0; i < kChassisWheels.size(); ++i) {
@@ -114,9 +115,8 @@ inline Chassis4wsKinematicsResult ComputeChassis4wsKinematics(
         max_err = std::max(max_err, std::abs(out.steer_rad[i] - actual_steer[i]));
       }
     }
-    if (max_err > 0.25) {
-      const double min_scale = (max_err > 1.0) ? 0.05 : 0.35;
-      const double align_scale = std::max(min_scale, std::cos(std::min(max_err, M_PI_2)));
+    if (max_err > 1e-4) {
+      const double align_scale = std::clamp(std::cos(std::min(max_err, M_PI_2)), 0.0, 1.0);
       for (double& v : out.wheel_vel_mps) {
         v *= align_scale;
       }

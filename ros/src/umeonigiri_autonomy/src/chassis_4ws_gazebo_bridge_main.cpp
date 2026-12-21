@@ -167,6 +167,7 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
             msg.name[k] == kChassisWheels[i].steer_joint_name) {
           actual_steer_[i] = msg.position[k];
           has_steer_fb_ = true;
+          last_steer_fb_time_ = now();
         }
       }
     }
@@ -233,8 +234,20 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
       }
     }
 
+    // Expire stale steer feedback if joint_states drops out so cosine scaling doesn't lock on old angles.
+    const double steer_fb_age = has_steer_fb_ ? (t_now - last_steer_fb_time_).seconds() : -1.0;
+    const bool steer_fb_fresh = has_steer_fb_ && steer_fb_age >= 0.0 && steer_fb_age <= 0.25;
+    double max_steer_err = 0.0;
+    if (steer_fb_fresh) {
+      for (size_t i = 0; i < kChassisWheels.size(); ++i) {
+        if (kChassisWheels[i].steer_name != nullptr && std::isfinite(actual_steer_[i])) {
+          max_steer_err = std::max(max_steer_err, std::abs(last_steer_cmd_[i] - actual_steer_[i]));
+        }
+      }
+    }
+
     // Closed-loop IMU yaw-rate PI trim compensates middle-wheel scrub during 4WS turns
-    // with smooth authority ramp and anti-windup to prevent step jumps near low |wz|.
+    // with smooth authority ramp, anti-windup, and slew freeze while forks are turning.
     double wz_eff = wz;
     const double imu_age = has_imu_ ? (t_now - last_imu_time_).seconds() : -1.0;
     const double abs_wz = std::abs(wz);
@@ -246,7 +259,7 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
       const bool saturated =
           (raw_trim >= max_trim && wz_err > 0.0) ||
           (raw_trim <= -max_trim && wz_err < 0.0);
-      if (!saturated) {
+      if (!saturated && max_steer_err <= 0.25) {
         wz_int_ = std::clamp(wz_int_ + wz_err * dt * blend, -0.35, 0.35);
       }
       const double trim = std::clamp(0.45 * wz_err + 2.20 * wz_int_, -max_trim, max_trim);
@@ -256,7 +269,7 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
     }
 
     const auto kin = umeonigiri_autonomy::ComputeChassis4wsKinematics(
-        vx, wz_eff, max_wheel_speed_mps_, last_steer_cmd_, has_steer_fb_, actual_steer_);
+        vx, wz_eff, max_wheel_speed_mps_, last_steer_cmd_, steer_fb_fresh, actual_steer_);
     if (kin.moving) {
       last_steer_cmd_ = kin.steer_rad;
     }
@@ -328,6 +341,7 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
   double imu_wz_{0.0};
   double wz_int_{0.0};
   rclcpp::Time last_imu_time_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_steer_fb_time_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_step_time_{0, 0, RCL_ROS_TIME};
 
   std::array<rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr, 6> wheel_pubs_;

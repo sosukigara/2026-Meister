@@ -142,8 +142,11 @@ fi
 # Force TCP localhost; UDP multicast discovery fails when VPN (tun0) is active.
 export GZ_IP=127.0.0.1
 
-# Restrict DDS to localhost (replaces deprecated ROS_LOCALHOST_ONLY=1).
-export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+# Restrict DDS to localhost by default; allow override (e.g. SUBNET / OFF + ROS_STATIC_PEERS).
+export ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}"
+
+# Clean orphaned /dev/shm/fastrtps_* segments when no other ROS processes are running.
+export MEISTER_CLEAN_SHM="${MEISTER_CLEAN_SHM:-1}"
 
 # Fixed default domain to isolate from other ROS stacks; override via ROS_DOMAIN_ID.
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
@@ -158,8 +161,25 @@ _ensure_fastdds_profile() {
         cat > "$tmp" <<'XML'
 <?xml version="1.0" encoding="UTF-8"?>
 <profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>meister_shm_transport</transport_id>
+      <type>SHM</type>
+      <!-- 16 MiB SHM ring avoids >512 KB fragmentation stalls on Image/PointCloud2 topics. -->
+      <segment_size>16777216</segment_size>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>meister_udpv4_transport</transport_id>
+      <type>UDPv4</type>
+    </transport_descriptor>
+  </transport_descriptors>
   <participant profile_name="meister_fast_participant" is_default_profile="true">
     <rtps>
+      <userTransports>
+        <transport_id>meister_shm_transport</transport_id>
+        <transport_id>meister_udpv4_transport</transport_id>
+      </userTransports>
+      <useBuiltinTransports>false</useBuiltinTransports>
       <builtin>
         <discovery_config>
           <initialAnnouncements>

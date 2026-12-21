@@ -82,8 +82,8 @@ constexpr uint32_t kHardOcTripMs = 5;
 constexpr float kTotalBoardOcTripAmps = 5.8f;
 constexpr uint32_t kTotalBoardOcTripMs = 100;
 
-// Measured 2026-11-09: 0.30 V drew 2.13 A (~0.14 ohm effective path; 0.186 ohm is line-to-line).
-constexpr float kPhaseResistanceOhms = 0.14f;
+// Measured Y-equivalent phase resistance (0.074 ohm per phase on LA8308 90KV).
+constexpr float kPhaseResistanceOhms = 0.074f;
 
 constexpr int kVinSensePin = 13;
 constexpr float kVinDividerRatio = 8.5f;
@@ -130,7 +130,7 @@ constexpr float kCsCheckMinRatio = 0.25f;
 constexpr float kCsLossVoltageVolts = 6.0f;  // > half 12 V rail with ~0 A indicates dead sense
 constexpr float kCsLossResistiveVolts = 2.0f; // resistive drop (vq - back_emf) threshold
 constexpr float kCsLossCurrentAmps = 0.2f;
-constexpr float kBackEmfVPerRps = 0.67f;     // LA8308 90KV (~0.67 V/rps line-to-line peak)
+constexpr float kBackEmfVPerRps = 0.387f;    // LA8308 90KV phase-peak (~0.67 / sqrt(3) V/rps)
 constexpr uint32_t kCsCheckMs = 200;
 constexpr uint32_t kSensorPollIdleMs = 10;
 
@@ -141,9 +141,9 @@ constexpr uint32_t kDesyncMs = 150;
 constexpr uint32_t kHealthPeriodMs = 50;
 constexpr uint32_t kDiagnoseCooldownMs = 2000;
 
-// Current & velocity loop tuning for LA8308 KV90 on MKS ESP32 FOC V2.0 (12 V).
-constexpr float kPidCurrentP = 1.0f;
-constexpr float kPidCurrentI = 500.0f;
+// Current & velocity loop tuning for LA8308 KV90 (Lq=72.2 uH, R=0.074 ohm) targeting ~150 Hz BW.
+constexpr float kPidCurrentP = 0.068f;
+constexpr float kPidCurrentI = 70.0f;
 constexpr float kPidCurrentRampVps = 500.0f;  // V/s voltage slew limit curbs current spikes
 constexpr float kPidCurrentDLimitV = 2.0f;    // d-axis only cancels stray flux; never needs 12 V
 constexpr float kPidVelP = 0.2f;
@@ -151,7 +151,7 @@ constexpr float kPidVelI = 2.0f;
 constexpr float kPidVelD = 0.0f;       // TODO: bench-tune on LA8308 KV90
 constexpr float kPidVelRamp = 25.0f;   // rad/s^2 accel ramp prevents torque/inrush spikes
 constexpr float kPidAngleP = 8.0f;
-constexpr float kLpfCurrentTf = 0.002f;
+constexpr float kLpfCurrentTf = 0.0002f;  // ~800 Hz cutoff avoids phase lag at 140+ Hz electrical
 constexpr float kLpfVelTf = 0.010f;    // 10 ms smooths AS5600 I2C velocity quantization noise
 constexpr unsigned int kMotionDownsample = 4;  // keep loopFOC() fast for 20-pole-pair sync
 

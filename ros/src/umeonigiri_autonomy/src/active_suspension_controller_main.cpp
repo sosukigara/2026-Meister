@@ -85,6 +85,20 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
         "/chassis/suspension_cmd", 10,
         [this](const sensor_msgs::msg::JointState::SharedPtr msg) {
           if (msg->header.frame_id == kAutoFrameId || msg->position.empty()) return;
+          // Ignore messages that do not reference any suspension joint when names are provided.
+          if (!msg->name.empty()) {
+            bool matches_susp = false;
+            for (const auto& name : msg->name) {
+              for (const char* jn : kJointNames) {
+                if (name == jn) {
+                  matches_susp = true;
+                  break;
+                }
+              }
+              if (matches_susp) break;
+            }
+            if (!matches_susp) return;
+          }
           bool all_zero = true;
           for (double p : msg->position) {
             if (!std::isfinite(p) || std::abs(p) > 1e-3) {

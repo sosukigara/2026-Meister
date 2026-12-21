@@ -58,6 +58,8 @@ class RosbagWorker : public RosbagSink {
   mutable std::string last_bag_;
   mutable std::uint64_t last_size_bytes_ = 0;
   mutable std::string last_error_;
+  mutable std::chrono::steady_clock::time_point last_size_check_{};
+  mutable std::uint64_t cached_active_size_bytes_{0};
 };
 
 }  // namespace umeonigiri_webnav

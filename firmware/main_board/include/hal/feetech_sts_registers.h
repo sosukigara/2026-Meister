@@ -62,6 +62,7 @@ constexpr uint8_t kAddrUnknown = 0xFF;
 namespace eprom {
 constexpr uint8_t kServoId      = 5;
 constexpr uint8_t kBaud         = 6;   // 0..7 -> 1M/500k/250k/128k/115200/76800/57600/38400
+constexpr uint8_t kResponseLevel = 8;  // 0=reply to READ/PING only, 1=reply to all instructions
 constexpr uint8_t kMaxTempLimit = 13;  // deg C
 constexpr uint8_t kMaxVoltLimit = 14;  // 0.1 V
 constexpr uint8_t kMinVoltLimit = 15;  // 0.1 V
@@ -85,6 +86,8 @@ constexpr uint8_t kPresentSpeed = 58;
 constexpr uint8_t kPresentLoad  = 60;
 constexpr uint8_t kPresentVolt  = 62;  // 0.1 V
 constexpr uint8_t kRealTemp     = 63;  // deg C
+constexpr uint8_t kServoStatus  = 65;  // 0x41 fault/status flags
+constexpr uint8_t kPresentCurrent = 69;  // 0x45 2B LE (6.5 mA/step)
 }  // namespace sram
 
 constexpr uint8_t kTorqueOff = 0;

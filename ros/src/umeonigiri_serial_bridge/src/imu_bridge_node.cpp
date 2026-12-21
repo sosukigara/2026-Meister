@@ -35,7 +35,7 @@ class ImuBridgeNode final : public rclcpp::Node {
     frame_id_ = declare_parameter<std::string>("frame_id", "imu_link");
     topic_ = declare_parameter<std::string>("imu_topic", "/imu/data");
 
-    imu_pub_ = create_publisher<sensor_msgs::msg::Imu>(topic_, 10);
+    imu_pub_ = create_publisher<sensor_msgs::msg::Imu>(topic_, rclcpp::SensorDataQoS());
     rx_stop_ = false;
     rx_thread_ = std::thread([this] { RxLoop(); });
 

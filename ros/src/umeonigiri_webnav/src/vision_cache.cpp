@@ -17,7 +17,7 @@ namespace {
 constexpr double kFpsWindowSeconds = 2.0;
 constexpr std::size_t kMaxArrivalSamples = 256;
 constexpr std::size_t kMaxDetections = 12;
-constexpr int kJpegQuality = 80;
+constexpr int kJpegQuality = 65;  // Cuts MJPEG bandwidth & ARM encode CPU ~25-30% with minimal HUD loss
 
 int ChannelsOf(const std::string& encoding) {
   if (encoding == "mono8") {

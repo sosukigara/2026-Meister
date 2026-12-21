@@ -17,7 +17,8 @@ void Feedback::tick(uint8_t errorFlags, Arm* arm) {
   if (now - lastSendMs_ < kIntervalMs) {
     return;
   }
-  lastSendMs_ = now;
+  // Fixed-step advance avoids cumulative jitter while catching up cleanly after long stalls.
+  lastSendMs_ = (now - lastSendMs_ >= kIntervalMs * 2u) ? now : (lastSendMs_ + kIntervalMs);
 
   // Drive odometry is owned by the FOC motor boards; report zeroed encoders rather than
   // synthetic sawtooth values until real encoder feedback is wired to main_board.

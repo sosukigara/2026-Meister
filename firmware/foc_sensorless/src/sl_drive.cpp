@@ -963,6 +963,15 @@ void SlDrive::poll(bool peer_active) {
   cs_.invalidateCache();
   motor_.loopFOC();
 
+  // Re-tune current loop once after warmup so 1ch/2ch modes use measured loopFOC() Hz
+  // instead of staying pinned at the boot-time 150 Hz fallback.
+  if (!cur_autotuned_from_meas_) {
+    if (++foc_warmup_ticks_ >= 256u) {
+      cur_autotuned_from_meas_ = true;
+      autoTuneCurrentController(0.0f);
+    }
+  }
+
   const bool run_motion_ctrl = (++ctrl_downsample_cnt_ >= sl_cfg::kMotionDownsample);
   if (run_motion_ctrl) {
     ctrl_downsample_cnt_ = 0;

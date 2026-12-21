@@ -114,9 +114,16 @@ bool Arm::begin() {
 
 void Arm::setAngles(const int16_t (&angles)[proto::kNumArmServos]) {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
-  for (size_t i = 0; i < proto::kNumArmServos; ++i) {
-    armChannels_[i]->setAngleTenths(angles[i]);
+  // Batch J1/J3/J4 into a single SYNC_WRITE frame to cut bus airtime and avoid half-duplex reply collisions.
+  shoulderPwmServo_.setAngleTenths(angles[1]);
+  constexpr size_t kArmBusFrameIndex[config::kBusArmCount] = {0, 2, 3};
+  uint8_t ids[config::kBusArmCount];
+  uint16_t steps[config::kBusArmCount];
+  for (size_t i = 0; i < config::kBusArmCount; ++i) {
+    ids[i] = armBusServos_[i].id();
+    steps[i] = armBusServos_[i].angleToSteps(angles[kArmBusFrameIndex[i]]);
   }
+  hal::defaultStsBus().syncWriteGoalPos(ids, steps, config::kBusArmCount);
 #else
   for (size_t i = 0; i < proto::kNumArmServos; ++i) {
     armServos_[i].setAngleTenths(angles[i]);

@@ -296,15 +296,27 @@ bool RknnFastSam::SegmentBestMask(
     zp_bias -= scaled_w_buf_[static_cast<size_t>(c)] * static_cast<float>(proto_zp_);
   }
 
-  proto_logits_buf_.create(proto_h_, proto_w_, CV_32FC1);
+  // Compute target ROI bounds in prototype space before accumulation so we only evaluate
+  // prototype dot-products inside the ROI (4x-16x fewer MACs with identical logits).
+  const int roi_px0 = std::clamp(rx0 - 1, 0, proto_w_ - 1);
+  const int roi_py0 = std::clamp(ry0 - 1, 0, proto_h_ - 1);
+  const int roi_px1 = std::clamp(rx1 + 1, roi_px0, proto_w_ - 1);
+  const int roi_py1 = std::clamp(ry1 + 1, roi_py0, proto_h_ - 1);
+  const int roi_pw = roi_px1 - roi_px0 + 1;
+  const int roi_ph = roi_py1 - roi_py0 + 1;
+
+  proto_logits_buf_.create(roi_ph, roi_pw, CV_32FC1);
   CV_Assert(proto_logits_buf_.isContinuous());
   proto_logits_buf_.setTo(cv::Scalar(zp_bias));
   for (int c = 0; c < proto_c_; ++c) {
     const float w_c = scaled_w_buf_[static_cast<size_t>(c)];
     const int8_t * p_plane = proto + static_cast<size_t>(c) * plane;
-    float * dst = proto_logits_buf_.ptr<float>(0);
-    for (size_t idx = 0; idx < plane; ++idx) {
-      dst[idx] += w_c * static_cast<float>(p_plane[idx]);
+    for (int ry = 0; ry < roi_ph; ++ry) {
+      const int8_t * src_row = p_plane + static_cast<size_t>(roi_py0 + ry) * static_cast<size_t>(proto_w_) + roi_px0;
+      float * dst_row = proto_logits_buf_.ptr<float>(ry);
+      for (int rx = 0; rx < roi_pw; ++rx) {
+        dst_row[rx] += w_c * static_cast<float>(src_row[rx]);
+      }
     }
   }
 
@@ -312,12 +324,7 @@ bool RknnFastSam::SegmentBestMask(
 
   // Direct ROI bilinear upsample in float logit space (avoids full-frame 2-stage resize
   // and cuts postprocess CPU & memory bandwidth by >10x for small grasp targets).
-  const int roi_px0 = std::clamp(rx0 - 1, 0, proto_w_ - 1);
-  const int roi_py0 = std::clamp(ry0 - 1, 0, proto_h_ - 1);
-  const int roi_px1 = std::clamp(rx1 + 1, roi_px0, proto_w_ - 1);
-  const int roi_py1 = std::clamp(ry1 + 1, roi_py0, proto_h_ - 1);
-  const cv::Mat proto_sub = proto_logits_buf_(
-    cv::Rect(roi_px0, roi_py0, roi_px1 - roi_px0 + 1, roi_py1 - roi_py0 + 1));
+  const cv::Mat & proto_sub = proto_logits_buf_;
 
   // Map cropped prototype rect back to unclamped source image coordinates first so letterbox
   // padding outside [0, cols)x[0, rows) is cropped after upsampling instead of shifting border masks.

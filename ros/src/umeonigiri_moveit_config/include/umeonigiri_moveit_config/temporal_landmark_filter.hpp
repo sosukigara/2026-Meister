@@ -24,6 +24,7 @@ struct TemporalFilterConfig
   double match_radius_px = 48.0;
   double ema_alpha = 0.45;      // Upper EMA gain on fast motion
   double jitter_radius_px = 6.0;
+  double max_dt_reset_sec = 1.2;  // Must exceed 1/idle_detect_rate_hz (0.5 s at 2 Hz)
 };
 
 class TemporalLandmarkFilter
@@ -40,6 +41,8 @@ public:
       std::clamp(cfg_.ema_alpha, 0.05, 1.0) : 0.45;
     cfg_.jitter_radius_px = std::isfinite(cfg_.jitter_radius_px) ?
       std::max(1.0, cfg_.jitter_radius_px) : 6.0;
+    cfg_.max_dt_reset_sec = std::isfinite(cfg_.max_dt_reset_sec) ?
+      std::max(0.1, cfg_.max_dt_reset_sec) : 1.2;
   }
 
   void reset()
@@ -56,7 +59,7 @@ public:
     bool require_confirmation,
     double dt_sec = -1.0)
   {
-    if (std::isfinite(dt_sec) && dt_sec > 0.3) {
+    if (std::isfinite(dt_sec) && dt_sec > cfg_.max_dt_reset_sec) {
       tracks_.clear();
     }
     const size_t n_det = detections.size();

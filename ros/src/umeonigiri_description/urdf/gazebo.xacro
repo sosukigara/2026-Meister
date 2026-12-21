@@ -9,15 +9,16 @@
       <always_on>1</always_on>
       <gz_frame_id>imu_link</gz_frame_id>
       <imu>
+        <!-- Calibrated to Bosch BMI270 datasheet noise density at 50 Hz (BW=25 Hz) + realistic bias. -->
         <angular_velocity>
-          <x><noise type="gaussian"><mean>0.0</mean><stddev>0.002</stddev></noise></x>
-          <y><noise type="gaussian"><mean>0.0</mean><stddev>0.002</stddev></noise></y>
-          <z><noise type="gaussian"><mean>0.0</mean><stddev>0.002</stddev></noise></z>
+          <x><noise type="gaussian"><mean>0.0</mean><stddev>0.00099</stddev><bias_mean>0.001</bias_mean><bias_stddev>0.0002</bias_stddev></noise></x>
+          <y><noise type="gaussian"><mean>0.0</mean><stddev>0.00099</stddev><bias_mean>0.001</bias_mean><bias_stddev>0.0002</bias_stddev></noise></y>
+          <z><noise type="gaussian"><mean>0.0</mean><stddev>0.00099</stddev><bias_mean>0.001</bias_mean><bias_stddev>0.0002</bias_stddev></noise></z>
         </angular_velocity>
         <linear_acceleration>
-          <x><noise type="gaussian"><mean>0.0</mean><stddev>0.02</stddev></noise></x>
-          <y><noise type="gaussian"><mean>0.0</mean><stddev>0.02</stddev></noise></y>
-          <z><noise type="gaussian"><mean>0.0</mean><stddev>0.02</stddev></noise></z>
+          <x><noise type="gaussian"><mean>0.0</mean><stddev>0.0111</stddev><bias_mean>0.01</bias_mean><bias_stddev>0.002</bias_stddev></noise></x>
+          <y><noise type="gaussian"><mean>0.0</mean><stddev>0.0111</stddev><bias_mean>0.01</bias_mean><bias_stddev>0.002</bias_stddev></noise></y>
+          <z><noise type="gaussian"><mean>0.0</mean><stddev>0.0111</stddev><bias_mean>0.01</bias_mean><bias_stddev>0.002</bias_stddev></noise></z>
         </linear_acceleration>
       </imu>
     </sensor>

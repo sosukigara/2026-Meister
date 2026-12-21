@@ -1826,6 +1826,11 @@ private:
           {
             refined[2] = umeonigiri_grasp::compute_safe_grasp_z_from_top(
                 tri->xyz[2], 0.032, 0.026 + z_shift, 0.066 + z_shift, z_shift);
+            height_estimated = true;
+            {
+              std::lock_guard<std::mutex> lk(mtx_);
+              latest_target_xyz_ = refined;
+            }
             RCLCPP_INFO(
                 this->get_logger(),
                 "Active-parallax triangulation: height=%.1f mm (gap=%.1f mm) -> grasp Z=%.1f mm",

@@ -888,8 +888,10 @@ std::vector<YoloBox> RknnYoloPool::DetectDualScale(
       right_x = std::max(0, (image_bgr.cols - margin_x - tile_w) & ~3);
     }
 
-    cv::Mat left_crop = image_bgr(cv::Rect(left_x, tile_y, tile_w, tile_h)).clone();
-    cv::Mat right_crop = image_bgr(cv::Rect(right_x, tile_y, tile_w, tile_h)).clone();
+    // Non-owning ROI views avoid two full-tile heap allocations + memcpys per frame;
+    // DetectOnWorker reads image_bgr read-only and cv::resize handles strided views natively.
+    const cv::Mat left_crop = image_bgr(cv::Rect(left_x, tile_y, tile_w, tile_h));
+    const cv::Mat right_crop = image_bgr(cv::Rect(right_x, tile_y, tile_w, tile_h));
 
     const size_t p_idx = primary_worker % workers_.size();
     const size_t l_idx = (p_idx + 1) % workers_.size();
@@ -924,7 +926,7 @@ std::vector<YoloBox> RknnYoloPool::DetectDualScale(
     roi_h &= ~3;
     const int roi_x = (image_bgr.cols - roi_w) / 2;
     const int roi_y = (image_bgr.rows - roi_h) / 2;
-    cv::Mat cropped = image_bgr(cv::Rect(roi_x, roi_y, roi_w, roi_h)).clone();
+    const cv::Mat cropped = image_bgr(cv::Rect(roi_x, roi_y, roi_w, roi_h));
 
     const size_t sec_idx = (secondary_worker % workers_.size() == primary_worker % workers_.size())
       ? ((primary_worker + 1) % workers_.size())
