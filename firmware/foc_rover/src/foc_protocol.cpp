@@ -31,7 +31,8 @@ Command verbOf(char c) {
     case 'P': return Command::kSetPolePairs;
     case 'V': return Command::kSetOpenLoopVoltage;
     case 'M': return Command::kSelectChannel;
-    case 'S': return Command::kStop;
+    case 'S':
+    case 's': return Command::kStop;
     case '?': return Command::kHelp;
     default: return Command::kError;
   }

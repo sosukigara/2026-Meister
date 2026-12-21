@@ -102,11 +102,11 @@ int main(int argc, char** argv) {
 
   httplib::Server server;
   // Keep worker headroom above kMaxMjpegStreams so emergency stop / teleop stop never starve.
-  std::size_t http_threads = 8;
+  std::size_t http_threads = 12;
   if (const char* env = std::getenv("MEISTER_WEBUI_THREADS"); env != nullptr && env[0] != '\0') {
     char* end = nullptr;
     const long parsed = std::strtol(env, &end, 10);
-    if (end != env && *end == '\0' && parsed >= 6 && parsed <= 16) {
+    if (end != env && *end == '\0' && parsed >= 8 && parsed <= 24) {
       http_threads = static_cast<std::size_t>(parsed);
     }
   }

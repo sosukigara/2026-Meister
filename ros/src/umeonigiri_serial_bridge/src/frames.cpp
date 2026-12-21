@@ -37,8 +37,12 @@ size_t EncodeVelocity(uint8_t* buf, std::size_t cap, const VelocityArray& permil
 
 size_t EncodeArm(uint8_t* buf, std::size_t cap, const ArmArray& tenths) {
   ArmArray clamped = tenths;
-  // Use kMinArmAngle/kMaxArmAngle to match PwmServoChannel::setAngleTenths in firmware.
+  // Use kMinArmAngle/kMaxArmAngle for 360-deg bus joints and kMinShoulder/kMaxShoulder for J2.
   ClampAll(&clamped, meister::config::kMinArmAngle, meister::config::kMaxArmAngle);
+  if (clamped.size() > 1) {
+    clamped[1] = std::clamp(clamped[1], meister::config::kMinShoulder,
+                            meister::config::kMaxShoulder);
+  }
   int16_t channels[kArmChannels];
   CopyChannels(clamped, channels);
   return meister::proto::EncodeArmAngle(buf, cap, channels);
@@ -55,6 +59,10 @@ size_t EncodeRocker(uint8_t* buf, std::size_t cap, const RockerArray& tenths) {
   int16_t channels[kRockerChannels];
   CopyChannels(clamped, channels);
   return meister::proto::EncodeRockerAngle(buf, cap, channels);
+}
+
+size_t EncodeEstop(uint8_t* buf, std::size_t cap, bool engage) {
+  return meister::proto::EncodeEstop(buf, cap, engage ? 1 : 0);
 }
 
 }  // namespace umeonigiri_serial_bridge

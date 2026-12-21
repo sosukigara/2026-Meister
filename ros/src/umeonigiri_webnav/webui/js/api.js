@@ -87,9 +87,19 @@ function markUnreachable() {
 async function request(path, options, timeoutMs = TIMEOUT_MS, externalSignal) {
   const { signal, cleanup } = buildSignal(timeoutMs, externalSignal);
   try {
+    let token = '';
+    try {
+      token = window.sessionStorage?.getItem('meister_webui_token') || '';
+    } catch {
+      token = '';
+    }
+    const headers = { ...(options?.headers || {}) };
+    if (token && !headers.Authorization) {
+      headers.Authorization = `Bearer ${token}`;
+    }
     let response;
     try {
-      response = await fetch(path, { ...options, signal });
+      response = await fetch(path, { ...options, headers, signal });
     } catch (error) {
       if (!externalSignal?.aborted) {
         markUnreachable();

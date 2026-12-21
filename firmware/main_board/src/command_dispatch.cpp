@@ -25,6 +25,9 @@ bool CommandDispatch::begin() {
   hasArmCommand_ = false;
   armTimedOut_ = false;
   lastArmCmdMs_ = 0;
+  hasGripperCommand_ = false;
+  gripperTimedOut_ = false;
+  lastGripperCmdMs_ = 0;
   hasRockerCommand_ = false;
   rockerTimedOut_ = false;
   lastRockerCmdMs_ = 0;
@@ -87,6 +90,9 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
 
     case kCmdGripper:
       arm_.setGripperCommand(static_cast<GripperCommand>(FrameGetU8(frame, 0)));
+      hasGripperCommand_ = true;
+      gripperTimedOut_ = false;
+      lastGripperCmdMs_ = nowMs;
       break;
 
     case kCmdRockerAngle: {
@@ -113,22 +119,27 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
         chassisTimedOut_ = false;
         hasArmCommand_ = false;
         armTimedOut_ = false;
+        hasGripperCommand_ = false;
+        gripperTimedOut_ = false;
         hasRockerCommand_ = false;
         rockerTimedOut_ = false;
         hal::defaultStsBus().clearBusError();
-        chassis_.enableTorqueAtPresentPos();
-        arm_.enableTorqueAtPresentPos();
-        estopActive_ = false;
-        MSTE_LOG("[estop] software E-STOP cleared; bus torque re-enabled at present pos\n");
+        const bool chassisOk = chassis_.enableTorqueAtPresentPos();
+        const bool armOk = arm_.enableTorqueAtPresentPos();
+        if (chassisOk && armOk) {
+          estopActive_ = false;
+          MSTE_LOG("[estop] software E-STOP cleared; bus torque re-enabled at present pos\n");
+        } else {
+          estopActive_ = true;
+          MSTE_LOG("[estop] failed to re-enable torque on all servos; keeping E-STOP active\n");
+        }
       }
       break;
     }
 
     case kCmdMotorVelocity:
-      // Drive velocity is handled by the FOC boards; accept for protocol compatibility & chassis keepalive.
-      hasChassisCommand_ = true;
-      chassisTimedOut_ = false;
-      lastChassisCmdMs_ = nowMs;
+      // Drive velocity is handled by the FOC boards; accept for protocol compatibility without
+      // refreshing steering failsafe watchdog so a dead steering publisher still times out.
       break;
 
     default:
@@ -157,6 +168,13 @@ void CommandDispatch::tick(uint32_t nowMs) {
     armTimedOut_ = true;
     arm_.holdSafeState();
     MSTE_LOG("[failsafe] arm command timeout (%lu ms); holding present position\n",
+             static_cast<unsigned long>(config::kCommandTimeoutMs));
+  }
+  if (hasGripperCommand_ && !gripperTimedOut_ &&
+      nowMs - lastGripperCmdMs_ >= config::kCommandTimeoutMs) {
+    gripperTimedOut_ = true;
+    arm_.holdGripperSafeState();
+    MSTE_LOG("[failsafe] gripper command timeout (%lu ms); holding present position\n",
              static_cast<unsigned long>(config::kCommandTimeoutMs));
   }
   if (hasRockerCommand_ && !rockerTimedOut_ &&

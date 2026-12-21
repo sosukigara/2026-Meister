@@ -191,10 +191,13 @@ void BaseChassis::disableTorque() {
 #endif
 }
 
-void BaseChassis::enableTorqueAtPresentPos() {
+bool BaseChassis::enableTorqueAtPresentPos() {
+  bool allOk = true;
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
   for (auto& s : steerBusServos_) {
-    s.enableTorqueAtPresentPos(config::kBusRespTimeoutUs);
+    if (!s.enableTorqueAtPresentPos(config::kBusRespTimeoutUs)) {
+      allOk = false;
+    }
   }
 #elif !defined(MSTE_SERVO_DRIVER_DEBUG)
   for (auto& s : steerServos_) {
@@ -206,6 +209,7 @@ void BaseChassis::enableTorqueAtPresentPos() {
     r.resume();
   }
 #endif
+  return allOk;
 }
 
 }  // namespace meister

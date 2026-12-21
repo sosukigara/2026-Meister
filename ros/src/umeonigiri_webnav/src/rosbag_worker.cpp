@@ -284,15 +284,23 @@ std::string RosbagWorker::Start(const std::string& label) {
     max_fd = 4096;
   }
 
+  int exec_pipe[2] = {-1, -1};
+  if (pipe2(exec_pipe, O_CLOEXEC) != 0) {
+    last_error_ = std::string("pipe2 failed: ") + std::strerror(errno);
+    return last_error_;
+  }
   const pid_t parent_pid = getpid();
   const pid_t child = fork();
   if (child < 0) {
+    close(exec_pipe[0]);
+    close(exec_pipe[1]);
     last_error_ = std::string("fork failed: ") + std::strerror(errno);
     return last_error_;
   }
   if (child == 0) {
     // Isolate process group so SIGINT cleanly flushes ros2 bag record and its children,
     // and ensure the recorder stops cleanly if the parent webnav server crashes.
+    close(exec_pipe[0]);
     setpgid(0, 0);
     prctl(PR_SET_PDEATHSIG, SIGINT);
     if (getppid() != parent_pid) {
@@ -306,10 +314,27 @@ std::string RosbagWorker::Start(const std::string& label) {
       }
     }
     for (int fd = 3; fd < static_cast<int>(max_fd); ++fd) {
-      close(fd);
+      if (fd != exec_pipe[1]) {
+        close(fd);
+      }
     }
     execvp(argv[0], argv.data());
+    const int exec_err = errno;
+    const ssize_t ignored = write(exec_pipe[1], &exec_err, sizeof(exec_err));
+    (void)ignored;
+    close(exec_pipe[1]);
     _exit(127);
+  }
+
+  close(exec_pipe[1]);
+  int child_exec_err = 0;
+  const ssize_t nread = read(exec_pipe[0], &child_exec_err, sizeof(child_exec_err));
+  close(exec_pipe[0]);
+  if (nread == static_cast<ssize_t>(sizeof(child_exec_err)) && child_exec_err != 0) {
+    int st = 0;
+    waitpid(child, &st, 0);
+    last_error_ = std::string("execvp(ros2) failed: ") + std::strerror(child_exec_err);
+    return last_error_;
   }
 
   setpgid(child, child);

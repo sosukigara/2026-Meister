@@ -33,6 +33,7 @@ void test_no_arg_commands() {
   expectNoArg("D", foc::Command::kDiagnose);
   expectNoArg("I", foc::Command::kProbeCurrent);
   expectNoArg("S", foc::Command::kStop);
+  expectNoArg("s", foc::Command::kStop);
   expectNoArg("?", foc::Command::kHelp);
   expectNoArg("c", foc::Command::kError);
 }

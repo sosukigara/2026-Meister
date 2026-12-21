@@ -71,13 +71,23 @@ def _require_bool(parent: Mapping[str, object], key: str) -> bool:
     return val
 
 
-def _require_pin(value: int, name: str, allow_disconnected: bool = False) -> int:
+_FORBIDDEN_ESP32_PINS = frozenset({1, 3, 6, 7, 8, 9, 10, 11})
+_INPUT_ONLY_ESP32_PINS = frozenset({34, 35, 36, 37, 38, 39})
+
+
+def _require_pin(
+    value: int, name: str, allow_disconnected: bool = False, output_only: bool = True
+) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f'{name} must be an integer GPIO, got {value!r}')
     if allow_disconnected and value == -1:
         return value
     if not 0 <= value <= 39:
         raise ValueError(f'{name} must be a GPIO in 0..39 (or -1 if optional), got {value}')
+    if value in _FORBIDDEN_ESP32_PINS:
+        raise ValueError(f'{name} uses forbidden ESP32 console/flash GPIO {value}')
+    if output_only and value in _INPUT_ONLY_ESP32_PINS:
+        raise ValueError(f'{name} uses input-only ESP32 GPIO {value}')
     return value
 
 
@@ -269,13 +279,35 @@ def gen_header(cfg: object) -> str:
         raise ValueError('bus timing values must be >= 0')
 
     proto_baud = _require_int(uart, 'proto_baud')
-    proto_rx_pin = _require_pin(_require_int(uart, 'proto_rx_pin'), 'uart.proto_rx_pin')
+    proto_rx_pin = _require_pin(
+        _require_int(uart, 'proto_rx_pin'), 'uart.proto_rx_pin', output_only=False
+    )
     proto_tx_pin = _require_pin(_require_int(uart, 'proto_tx_pin'), 'uart.proto_tx_pin')
     if proto_baud <= 0:
         raise ValueError('uart.proto_baud must be > 0')
     bus_tx_pin = _require_pin(_require_int(pins, 'bus_tx'), 'pins.bus_tx')
-    bus_rx_pin = _require_pin(_require_int(pins, 'bus_rx'), 'pins.bus_rx')
+    bus_rx_pin = _require_pin(_require_int(pins, 'bus_rx'), 'pins.bus_rx', output_only=False)
     bus_dir_pin = _require_pin(_require_int(pins, 'bus_dir'), 'pins.bus_dir', allow_disconnected=True)
+
+    assigned_pins: dict[int, str] = {}
+    for label, pin in (
+        [(f'pins.steer_pwm[{i}]', p) for i, p in enumerate(steer_pwm)]
+        + [(f'pins.rocker_pwm[{i}]', p) for i, p in enumerate(rocker_pwm)]
+        + [(f'pins.arm_pwm_provisional[{i}]', p) for i, p in enumerate(arm_pwm)]
+        + [
+            ('pins.gripper_pwm', gripper_pwm),
+            ('uart.proto_rx_pin', proto_rx_pin),
+            ('uart.proto_tx_pin', proto_tx_pin),
+            ('pins.bus_tx', bus_tx_pin),
+            ('pins.bus_rx', bus_rx_pin),
+            ('pins.bus_dir', bus_dir_pin),
+        ]
+    ):
+        if pin < 0:
+            continue
+        if pin in assigned_pins:
+            raise ValueError(f'duplicate GPIO {pin} assigned to {assigned_pins[pin]} and {label}')
+        assigned_pins[pin] = label
 
     def range_pair(name: str) -> tuple[int, int]:
         pair = ranges[name]

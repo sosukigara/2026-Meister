@@ -151,12 +151,17 @@ void Arm::disableTorque() {
 #endif
 }
 
-void Arm::enableTorqueAtPresentPos() {
+bool Arm::enableTorqueAtPresentPos() {
+  bool allOk = true;
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
   for (auto& s : armBusServos_) {
-    s.enableTorqueAtPresentPos(config::kBusRespTimeoutUs);
+    if (!s.enableTorqueAtPresentPos(config::kBusRespTimeoutUs)) {
+      allOk = false;
+    }
   }
-  gripperBusChannel_.enableTorqueAtPresentPos(config::kBusRespTimeoutUs);
+  if (!gripperBusChannel_.enableTorqueAtPresentPos(config::kBusRespTimeoutUs)) {
+    allOk = false;
+  }
   shoulderPwmServo_.resume();
 #elif !defined(MSTE_SERVO_DRIVER_DEBUG)
   for (auto& s : armServos_) {
@@ -164,13 +169,33 @@ void Arm::enableTorqueAtPresentPos() {
   }
   gripperServoChannel_.resume();
 #endif
+  return allOk;
+}
+
+void Arm::holdGripperSafeState() {
+#if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
+  for (uint8_t attempt = 0; attempt < 3; ++attempt) {
+    if (gripperBusChannel_.holdPresentPosition(config::kBusRespTimeoutUs)) {
+      return;
+    }
+  }
+  // Keep torque enabled rather than dropping a held object on a transient read timeout.
+  MSTE_LOG("[failsafe] gripper holdPresentPosition failed after 3 retries\n");
+#endif
 }
 
 void Arm::holdSafeState() {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
   static constexpr uint8_t kJointIdxForBus[3] = {0, 2, 3};
   for (uint8_t i = 0; i < 3; ++i) {
-    if (!armBusServos_[i].holdPresentPosition(config::kBusRespTimeoutUs)) {
+    bool held = false;
+    for (uint8_t attempt = 0; attempt < 3; ++attempt) {
+      if (armBusServos_[i].holdPresentPosition(config::kBusRespTimeoutUs)) {
+        held = true;
+        break;
+      }
+    }
+    if (!held) {
       const int16_t cached = lastFeedbackTenths_[kJointIdxForBus[i]];
       if (cached >= 0) {
         armBusServos_[i].setAngleTenths(cached);
@@ -179,9 +204,7 @@ void Arm::holdSafeState() {
       }
     }
   }
-  if (!gripperBusChannel_.holdPresentPosition(config::kBusRespTimeoutUs)) {
-    gripperBusChannel_.setTorqueEnable(false);
-  }
+  holdGripperSafeState();
 #endif
 }
 

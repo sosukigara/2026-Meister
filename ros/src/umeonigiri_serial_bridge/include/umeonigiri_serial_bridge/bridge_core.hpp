@@ -48,6 +48,8 @@ class BridgeCore {
 
   void SendStop();
 
+  void SendEstop(bool engage);
+
   WatchdogVerdict OnWatchdog(double now_s);
 
   /// Read and decode available RX bytes (returns false if link is down).

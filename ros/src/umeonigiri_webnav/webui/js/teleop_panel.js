@@ -142,6 +142,7 @@ export function createTeleopPanel({
     driveInFlight = true;
     const controller = new AbortController();
     driveAbortController = controller;
+    setDriveBadge(Math.abs(vx) > 1e-4 || Math.abs(wz) > 1e-4, vx, wz);
     try {
       await postJson('/api/teleop/cmd', { vx, wz }, 1500, controller.signal);
       if (seq === driveSeq) {
@@ -377,11 +378,15 @@ export function createTeleopPanel({
     });
   }
 
+  let suspAbortController = null;
+
   async function flushSuspension() {
     if (suspInFlight || !suspDirty) return;
     const seq = suspSeq;
     suspInFlight = true;
     suspDirty = false;
+    const controller = new AbortController();
+    suspAbortController = controller;
     try {
       await postJson(
         '/api/teleop/suspension',
@@ -393,12 +398,16 @@ export function createTeleopPanel({
           mode: suspMode,
         },
         2000,
+        controller.signal,
       );
     } catch (error) {
-      if (seq === suspSeq) {
+      if (!controller.signal.aborted && seq === suspSeq) {
         onNotice?.(`ロッカー・ボギー角度送信エラー: ${error.message}`, 'error');
       }
     } finally {
+      if (suspAbortController === controller) {
+        suspAbortController = null;
+      }
       suspInFlight = false;
       if (suspDirty && seq === suspSeq) flushSuspension();
     }
@@ -482,6 +491,10 @@ export function createTeleopPanel({
 
   resetSuspBtn?.addEventListener('click', async () => {
     suspSeq += 1;
+    if (suspAbortController) {
+      suspAbortController.abort();
+      suspAbortController = null;
+    }
     if (suspTimer) {
       clearTimeout(suspTimer);
       suspTimer = null;

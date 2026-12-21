@@ -29,8 +29,14 @@ apt-get update
 apt-get install -y librga-dev ninja-build ccache mold curl
 
 echo "=== 4. Ensure librknnrt 2.x + headers (enables rknn_mem_sync DMA zero-copy) ==="
-if ! grep -q "rknn_mem_sync" /usr/local/include/rknn/rknn_api.h 2>/dev/null; then
+if [[ "$(uname -m)" != "aarch64" ]]; then
+  echo "  -> Skipping librknnrt install (architecture is $(uname -m), not aarch64)"
+elif ! grep -q "rknn_mem_sync" /usr/local/include/rknn/rknn_api.h 2>/dev/null; then
   RKNN_TOOLKIT_TAG="${RKNN_TOOLKIT_TAG:-v2.3.0}"
+  if [[ ! "$RKNN_TOOLKIT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "ERROR: Invalid RKNN_TOOLKIT_TAG: $RKNN_TOOLKIT_TAG (expected vX.Y.Z)" >&2
+    exit 1
+  fi
   RKNN_RAW="https://raw.githubusercontent.com/airockchip/rknn-toolkit2/${RKNN_TOOLKIT_TAG}/rknpu2/runtime/Linux/librknn_api"
   TMP_RKNN="$(mktemp -d)"
   trap 'rm -rf "$TMP_RKNN"' EXIT

@@ -554,6 +554,9 @@
     function solveRearWheel(jx, jy, H, D, R) {
       let lo = jx - L3B;
       let hi = jx - 40;
+      if (Math.hypot(jx - hi, jy - wheelCenterY(hi, H, D, R)) > L3B) {
+        hi = jx;
+      }
       for (let i = 0; i < 24; i++) {
         const mid = 0.5 * (lo + hi);
         const ym = wheelCenterY(mid, H, D, R);

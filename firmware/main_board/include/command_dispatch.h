@@ -32,6 +32,9 @@ class CommandDispatch {
   bool hasArmCommand_ = false;
   bool armTimedOut_ = false;
   uint32_t lastArmCmdMs_ = 0;
+  bool hasGripperCommand_ = false;
+  bool gripperTimedOut_ = false;
+  uint32_t lastGripperCmdMs_ = 0;
   bool hasRockerCommand_ = false;
   bool rockerTimedOut_ = false;
   uint32_t lastRockerCmdMs_ = 0;

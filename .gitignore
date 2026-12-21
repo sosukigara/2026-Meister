@@ -53,3 +53,6 @@ tools/voice_cmd_proto/assets/models/
 
 # Android APK build outputs
 *.apk
+
+# Local rosbag recordings
+ROSBAG/

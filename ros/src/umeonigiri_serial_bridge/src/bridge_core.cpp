@@ -192,6 +192,15 @@ void BridgeCore::SendStop() {
   }
 }
 
+void BridgeCore::SendEstop(bool engage) {
+  uint8_t buf[proto::kMaxFrameSize];
+  const std::size_t n = EncodeEstop(buf, sizeof(buf), engage);
+  std::lock_guard<std::mutex> lock(tx_mutex_);
+  if (WriteBytesLocked(buf, n) && engage) {
+    zero_sent_ = true;
+  }
+}
+
 WatchdogVerdict BridgeCore::OnWatchdog(double now_s) {
   WatchdogVerdict verdict;
   std::lock_guard<std::mutex> lock(tx_mutex_);

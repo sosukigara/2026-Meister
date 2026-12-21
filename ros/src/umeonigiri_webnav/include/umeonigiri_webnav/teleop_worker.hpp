@@ -70,6 +70,7 @@ class TeleopWorker : public TeleopSink {
   mutable std::mutex mutex_;
   bool drive_active_ = false;
   bool canceling_autonomy_ = false;
+  std::uint64_t cancel_epoch_ = 0;
   double cmd_vx_ = 0.0;
   double cmd_wz_ = 0.0;
   std::chrono::steady_clock::time_point last_drive_cmd_{};

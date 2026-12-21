@@ -675,7 +675,10 @@ bool SlDrive::runStep4WheelRps(float wheel_rps, bool peer_active) {
     return false;
   }
   if (!ensureCurrentSenseAligned(peer_active)) return false;
-  if (!board_.as5600Ok() && !board_.as5600Alive()) {
+  if (!board_.as5600Ok()) {
+    board_.updateWheelEncoder(millis());
+  }
+  if (!board_.as5600Ok()) {
     Serial.println(F("#ERR STEP4 AS5600 not responding on I2C"));
     return false;
   }

@@ -12,8 +12,8 @@
   gz_type_name: "gz.msgs.IMU"
   direction: GZ_TO_ROS
 
-# シャーシの関節状態を Gazebo から ROS 2 へ流す設定
-- ros_topic_name: "/joint_states"
+# シャーシの関節状態を Gazebo から ROS 2 へ流す設定 (chassis_4ws_gazebo_bridge が /joint_states へ再配信)
+- ros_topic_name: "/model/umeonigiri_bot/joint_states"
   gz_topic_name: "/model/umeonigiri_bot/joint_states"
   ros_type_name: "sensor_msgs/msg/JointState"
   gz_type_name: "gz.msgs.Model"

@@ -288,9 +288,14 @@ class GraspNode(Node):
                     self.get_logger().warn("カメラを開き直します")
                     self._cap.release()
                     self._cap = cv2.VideoCapture(self._device, cv2.CAP_V4L2)
-                    self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, self._capture_w)
-                    self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self._capture_h)
-                    self._cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                    if self._cap.isOpened():
+                        self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, self._capture_w)
+                        self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self._capture_h)
+                        self._cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                    else:
+                        self._cap.release()
+                        time.sleep(0.2)
+                        continue
                 time.sleep(0.005)
                 continue
             self._read_failures = 0

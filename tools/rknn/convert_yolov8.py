@@ -52,6 +52,8 @@ def _patch_hybrid_cfg_for_yolo_heads(cfg_path: Path) -> int:
     import yaml
 
     data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Hybrid quantization cfg must be a YAML mapping: {cfg_path}")
     custom = data.get("custom_quantize_layers")
     if not isinstance(custom, dict):
         custom = {}

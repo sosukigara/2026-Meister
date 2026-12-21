@@ -57,7 +57,6 @@ bool StsBus::writeTorqueEnable(uint8_t id, bool enable) {
     recordFailure();
     return false;
   }
-  recordSuccess();
   return true;
 }
 
@@ -77,7 +76,6 @@ bool StsBus::writeMotionProfile(uint8_t id, uint16_t speedStepsPerSec, uint8_t a
     recordFailure();
     return false;
   }
-  recordSuccess();
   return true;
 }
 
@@ -93,7 +91,6 @@ bool StsBus::writeGoalPos(uint8_t id, uint16_t steps) {
     recordFailure();
     return false;
   }
-  recordSuccess();
   return true;
 }
 
@@ -106,7 +103,6 @@ bool StsBus::syncWriteGoalPos(const uint8_t* ids, const uint16_t* steps,
     recordFailure();
     return false;
   }
-  recordSuccess();
   return true;
 }
 
@@ -288,7 +284,10 @@ bool BusServoChannel::begin() {
 }
 
 void BusServoChannel::setTorqueEnable(bool enable) {
-  if (!ready_) {
+  if (enable && !ready_) {
+    return;
+  }
+  if (!bus_.isReady()) {
     return;
   }
   bus_.writeTorqueEnable(id_, enable);

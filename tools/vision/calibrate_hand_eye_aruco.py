@@ -76,6 +76,8 @@ def main() -> int:
             super().__init__("hand_eye_aruco_calibrator")
             self.latest_bgr: np.ndarray | None = None
             self.latest_q: list[float] | None = None
+            self.latest_img_stamp_ns: int | None = None
+            self.latest_js_stamp_ns: int | None = None
             self.create_subscription(Image, image_topic, self._on_img, 5)
             self.create_subscription(JointState, "/joint_states", self._on_js, 20)
 
@@ -92,6 +94,7 @@ def main() -> int:
             ).reshape((msg.height, msg.step))
             arr = arr[:, :row_bytes].reshape((msg.height, msg.width, 3))
             self.latest_bgr = arr.copy() if msg.encoding == "bgr8" else cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+            self.latest_img_stamp_ns = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
 
         def _on_js(self, msg: JointState) -> None:
             vals: dict[str, float] = {}
@@ -100,6 +103,7 @@ def main() -> int:
                     vals[name] = float(pos)
             if len(vals) == 4:
                 self.latest_q = [vals[n] for n in JOINT_NAMES]
+                self.latest_js_stamp_ns = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
 
     rclpy.init()
     node = HandEyeCollector(args.image_topic)
@@ -126,12 +130,22 @@ def main() -> int:
             # Clear cached state so each sample uses a freshly synchronized image & joint state.
             node.latest_bgr = None
             node.latest_q = None
+            node.latest_img_stamp_ns = None
+            node.latest_js_stamp_ns = None
             for _ in range(15):
                 rclpy.spin_once(node, timeout_sec=0.05)
                 if node.latest_bgr is not None and node.latest_q is not None:
                     break
             if node.latest_bgr is None or node.latest_q is None:
                 print(f"  Waiting for fresh {args.image_topic} and /joint_states...")
+                continue
+            if (
+                node.latest_img_stamp_ns
+                and node.latest_js_stamp_ns
+                and abs(node.latest_img_stamp_ns - node.latest_js_stamp_ns) > 500_000_000
+            ):
+                skew_ms = abs(node.latest_img_stamp_ns - node.latest_js_stamp_ns) / 1e6
+                print(f"  Image/joint stamp skew too large ({skew_ms:.0f} ms > 500 ms); retry.")
                 continue
             h, w = node.latest_bgr.shape[:2]
             fx = w / (2.0 * math.tan(args.hfov_rad * 0.5))
@@ -159,6 +173,9 @@ def main() -> int:
         R_cam2wrist, t_cam2wrist = cv2.calibrateHandEye(
             R_base2wrist, t_base2wrist, R_target2cam, t_target2cam, method=cv2.CALIB_HAND_EYE_TSAI
         )
+        if not (np.all(np.isfinite(R_cam2wrist)) and np.all(np.isfinite(t_cam2wrist))):
+            print("ERR: calibrateHandEye produced non-finite result (degenerate poses?)", file=sys.stderr)
+            return 1
         # Convert optical frame (+Z forward, +X right, +Y down) back to camera_link (+X forward, +Z up)
         R_cam_opt = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
         R_wrist_cam = R_cam2wrist @ R_cam_opt.T

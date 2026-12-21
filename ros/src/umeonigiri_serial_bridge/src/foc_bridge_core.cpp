@@ -23,6 +23,22 @@ FocParsedLine ParseFocLineView(std::string_view line) {
   if (line.empty()) {
     return out;
   }
+  auto starts_with = [](std::string_view s, std::string_view prefix) {
+    return s.size() >= prefix.size() && s.substr(0, prefix.size()) == prefix;
+  };
+  std::string_view token = line;
+  if (starts_with(token, "#M0 ") || starts_with(token, "#M1 ")) {
+    token.remove_prefix(4);
+    if (token == "FAULT" || starts_with(token, "FAULT ") ||
+        token == "GUARD" || starts_with(token, "GUARD ") ||
+        token == "OC_TOTAL" || starts_with(token, "OC_TOTAL ") ||
+        token == "CAL_FAIL" || starts_with(token, "CAL_FAIL ") ||
+        token == "ALIGN_FAIL" || starts_with(token, "ALIGN_FAIL ")) {
+      out.is_fault = true;
+      out.fault_text.assign(line.data(), line.size());
+      return out;
+    }
+  }
   if (line == "#FAULT" || line.rfind("#FAULT ", 0) == 0 ||
       line == "#GUARD" || line.rfind("#GUARD ", 0) == 0 ||
       line == "#OC_TOTAL" || line.rfind("#OC_TOTAL ", 0) == 0 ||

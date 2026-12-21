@@ -838,8 +838,9 @@ private:
     if (monotonic_sec() - last_cycle_end_.load() < cooldown_sec_) {return;}
 
     // Pre-brake on the very first detection frame (streak >= 1) only when mobile stop_on_detect is active.
+    // Never block the SingleThreadedExecutor inside on_detections().
     if (stop_detect_enabled && streak >= 1) {
-      cancel_nav2_goals();
+      cancel_nav2_goals(/*wait=*/false);
       cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
       if (state_copy != "STOPPING") {
         set_state("STOPPING");
@@ -976,12 +977,12 @@ private:
 
   // Continuously publish zero cmd_vel until the mobile base settles to rest so Nav2 or
   // momentum does not carry the object out of the eye-in-hand camera FOV before pre-grasp.
-  void cancel_nav2_goals()
+  void cancel_nav2_goals(bool wait = true)
   {
     // Abort any active Nav2 NavigateToPose goal so controller_server stops fighting /cmd_vel.
     if (nav2_client_ && nav2_client_->action_server_is_ready()) {
       auto fut = nav2_client_->async_cancel_all_goals();
-      if (fut.valid()) {
+      if (wait && fut.valid()) {
         fut.wait_for(std::chrono::milliseconds(400));
       }
     }
@@ -2320,6 +2321,18 @@ private:
 cleanup:
     if (!cycle_completed && !mission_done && rclcpp::ok()) {
       set_state("RECOVERY");
+      cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
+      Joint4 q_now{};
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        q_now = current_joints_;
+      }
+      // Route through a high-clearance waypoint if returning from a flipped elbow (e.g. drop pose)
+      // so the forearm clears the top-mounted LiDAR.
+      if (std::abs(grasp_cfg_.look_floor_joints[2] - q_now[2]) > 1.5) {
+        const Joint4 clear_q{q_now[0], 0.0, 0.0, 0.0};
+        move_joint_quintic(clear_q);
+      }
       command_gripper(grasp_cfg_.gripper_open_m);
       move_joint_quintic(grasp_cfg_.look_floor_joints);
     }

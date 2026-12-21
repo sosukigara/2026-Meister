@@ -5,7 +5,17 @@ set -euo pipefail
 
 TARGET_DOMAIN="${ROS_DOMAIN_ID:-5}"
 export ROS_DOMAIN_ID="$TARGET_DOMAIN"
-CUSTOM_PAT="${1:-}"
+CUSTOM_PAT=""
+if [[ $# -gt 0 ]]; then
+  if [[ "$1" == "--" ]]; then
+    CUSTOM_PAT="${2:-}"
+  elif [[ "$1" == -* ]]; then
+    echo "Usage: ./kill.sh [--] [custom_pattern]" >&2
+    exit 2
+  else
+    CUSTOM_PAT="$1"
+  fi
+fi
 
 # Fast native single-pass /proc cleaner (~1-2 ms vs ~50-200 ms bash+pgrep+grep) when available.
 if [[ "$0" == /* && ! -L "$0" ]]; then

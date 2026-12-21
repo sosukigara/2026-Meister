@@ -221,14 +221,14 @@ if [ "$HAS_DISPLAY" = "1" ]; then
         wait "$LAUNCH_PID" || exit $?
         exit 1
       fi
-      if timeout 3 ros2 topic info --no-daemon /detection_image 2>/dev/null \
-           | grep -q "Subscription count: [1-9]"; then
+      _topic_info="$(timeout 3 ros2 topic info --no-daemon /detection_image 2>/dev/null || true)"
+      if [[ "$_topic_info" =~ Subscription\ count:\ [1-9] ]]; then
         break
       fi
       sleep 1
     done
-    if ! timeout 3 ros2 topic info --no-daemon /detection_image 2>/dev/null \
-         | grep -q "Subscription count: [1-9]"; then
+    _topic_info="$(timeout 3 ros2 topic info --no-daemon /detection_image 2>/dev/null || true)"
+    if [[ ! "$_topic_info" =~ Subscription\ count:\ [1-9] ]]; then
       echo "ERROR: rqt_image_view が /detection_image を購読していません。" >&2
       echo "       映像窓が開いていないか、rqt_image_view が入っていない可能性があります。" >&2
     fi

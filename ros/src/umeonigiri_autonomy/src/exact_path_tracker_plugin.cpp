@@ -357,6 +357,10 @@ class ExactPathTracker : public nav2_core::Controller {
           const double boost = 0.015 / std::abs(cmd.vx);
           cmd.vx = std::copysign(0.015, cmd.vx);
           cmd.wz = std::clamp(cmd.wz * boost, -active_cfg_.max_angular_vel, active_cfg_.max_angular_vel);
+          if (active_cfg_.min_turning_radius_m > 1e-3) {
+            const double max_w = std::abs(cmd.vx) / active_cfg_.min_turning_radius_m;
+            cmd.wz = std::clamp(cmd.wz, -max_w, max_w);
+          }
         }
         core_.OverrideLastCommand(cmd.vx, cmd.wz);
       }

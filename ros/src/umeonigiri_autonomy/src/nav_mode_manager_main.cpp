@@ -296,16 +296,24 @@ class NavModeManager : public rclcpp::Node {
     return BringUp(slam_target_);
   }
 
+  bool EnsureDeactivated(const LifecycleTarget& target) {
+    const auto state = QueryState(target);
+    if (state && (*state == State::PRIMARY_STATE_UNCONFIGURED ||
+                  *state == State::PRIMARY_STATE_INACTIVE ||
+                  *state == State::PRIMARY_STATE_FINALIZED)) {
+      return true;
+    }
+    return ApplyTransition(target, Transition::TRANSITION_DEACTIVATE,
+                           State::PRIMARY_STATE_INACTIVE);
+  }
+
   bool DeactivateTarget(bool to_localization) {
     if (to_localization) {
-      const bool map_ok = ApplyTransition(map_server_target_, Transition::TRANSITION_DEACTIVATE,
-                                          State::PRIMARY_STATE_INACTIVE);
-      const bool amcl_ok = ApplyTransition(amcl_target_, Transition::TRANSITION_DEACTIVATE,
-                                           State::PRIMARY_STATE_INACTIVE);
+      const bool map_ok = EnsureDeactivated(map_server_target_);
+      const bool amcl_ok = EnsureDeactivated(amcl_target_);
       return map_ok && amcl_ok;
     }
-    return ApplyTransition(slam_target_, Transition::TRANSITION_DEACTIVATE,
-                           State::PRIMARY_STATE_INACTIVE);
+    return EnsureDeactivated(slam_target_);
   }
 
   bool ActivateCurrent(bool to_localization) {

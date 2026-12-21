@@ -62,6 +62,16 @@ def test_gen_config_validation_rejects_bad_inputs() -> None:
     with pytest.raises(ValueError, match="endianness"):
         gen_config.gen_header(bad_endian)
 
+    bad_gpio = copy.deepcopy(base_cfg)
+    bad_gpio["uart"]["proto_rx_pin"] = 6
+    with pytest.raises(ValueError, match="forbidden"):
+        gen_config.gen_header(bad_gpio)
+
+    bad_input_only = copy.deepcopy(base_cfg)
+    bad_input_only["uart"]["proto_tx_pin"] = 34
+    with pytest.raises(ValueError, match="input-only"):
+        gen_config.gen_header(bad_input_only)
+
 
 # ---------------------------------------------------------------------------
 # tools/foc_spin_test.py
@@ -96,6 +106,10 @@ def test_foc_parse_ramp_validation() -> None:
     for bad in ("", " , ", "13", "-12.1", "nan", "inf", "abc"):
         with pytest.raises(ValueError):
             foc.parse_ramp(bad)
+
+    assert foc._has_fault("#FAULT overcurrent")
+    assert foc._has_fault("ERR timeout")
+    assert not foc._has_fault("CURRENT=1.2A INTERRUPT=0")
 
 
 def test_foc_run_aborts_on_open_loop_fault(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -223,6 +237,11 @@ def test_rknn_convert_arg_validation(tmp_path: pathlib.Path) -> None:
 
     with pytest.raises(SystemExit):
         conv.parse_args(["--onnx", str(onnx_file), "--out", str(out_file), "--quant", "i8"])
+
+    bad_cfg = tmp_path / "bad_hybrid.yaml"
+    bad_cfg.write_text("- not-a-mapping\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="mapping"):
+        conv._patch_hybrid_cfg_for_yolo_heads(bad_cfg)
 
 
 # ---------------------------------------------------------------------------

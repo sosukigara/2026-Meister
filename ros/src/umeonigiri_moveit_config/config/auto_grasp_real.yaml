@@ -72,7 +72,7 @@ auto_grasp_node:
     gripper_empty_threshold_m: -1.0
     lift_height_m: 0.17
     tip_pitch_rad: 3.14159265
-    strict_vertical_pitch: false
+    strict_vertical_pitch: true
     pitch_search_deg: 0.0
     workspace_min_r: 0.18
     workspace_max_r: 0.54

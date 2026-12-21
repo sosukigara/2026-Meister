@@ -709,10 +709,7 @@ std::vector<YoloBox> RknnYolo::Detect(
   if (input_mem_ != nullptr) {
     input_ok = rknn_mem_sync(
       *ctx, static_cast<rknn_tensor_mem *>(input_mem_), RKNN_MEMORY_SYNC_TO_DEVICE) == RKNN_SUCC;
-    if (!input_ok) {
-      // Fallback to standard input copy if DMA cache sync fails on this runtime.
-      input_ok = rknn_inputs_set(*ctx, 1, &input) == RKNN_SUCC;
-    }
+    // Do not fall back to rknn_inputs_set() on a context bound via rknn_set_io_mem().
   } else {
     input_ok = rknn_inputs_set(*ctx, 1, &input) == RKNN_SUCC;
   }

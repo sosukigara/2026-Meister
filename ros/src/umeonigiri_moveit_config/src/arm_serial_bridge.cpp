@@ -301,8 +301,8 @@ private:
             return;
           }
           current_pos_ = q;
+          send_arm_radians(q);
         }
-        send_arm_radians(q);
       }
       if (elapsed >= total_s) {
         break;
@@ -380,6 +380,17 @@ private:
     {
       std::lock_guard<std::mutex> lk(mtx_);
       gripper_pos_ = target;
+    }
+    const auto settle_end = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
+    while (rclcpp::ok() && std::chrono::steady_clock::now() < settle_end) {
+      if (gh->is_canceling()) {
+        auto res = std::make_shared<GripperCommand::Result>();
+        res->position = target;
+        res->reached_goal = false;
+        gh->canceled(res);
+        return;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     auto res = std::make_shared<GripperCommand::Result>();
     res->position = target;

@@ -434,7 +434,8 @@ function refreshActions() {
         ? `通過済みを飛ばして地点 ${resumeIndex + 1}（残り ${count - resumeIndex} 地点）から再開`
         : '登録したルートへ出発 (Enter)';
 
-  el('btn-cancel').disabled = !busy && !cmdBusy && !teleopBusy && !tourSubmitted && !tourSending;
+  // Emergency stop must always remain clickable even while commands are in flight or after reload.
+  el('btn-cancel').disabled = false;
   el('btn-undo').disabled = count === 0 || navLocked;
   el('btn-clear').disabled = count === 0 || navLocked;
   el('btn-reverse').disabled = count < 2 || navLocked;
@@ -677,7 +678,7 @@ async function startCoverage() {
 }
 
 async function cancelTour() {
-  if (!busy && !cmdBusy && !teleopBusy && !tourSubmitted && !tourSending) return;
+  // Always allow emergency /api/cancel regardless of client-side activity flags.
   // Clear local teleop loop immediately without delaying emergency /api/cancel.
   teleopPanel.stopDrive({ sendRequest: false });
   try {

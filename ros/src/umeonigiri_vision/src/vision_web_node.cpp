@@ -146,7 +146,7 @@ class VisionWebNode final : public rclcpp::Node {
         if (frame_times_.size() > kMaxSamples) {
           frame_times_.pop_front();
         }
-        if (stamp_ns > 0) {
+        if (stamp_ns > 0 && received_ns >= stamp_ns && (received_ns - stamp_ns) < 10000000000LL) {
           latencies_ms_.push_back(
               static_cast<double>(received_ns - stamp_ns) / 1e6);
           if (latencies_ms_.size() > kMaxSamples) {
@@ -169,13 +169,14 @@ class VisionWebNode final : public rclcpp::Node {
       }
       const auto& hyp = det.results.front().hypothesis;
       int class_id = -1;
-      try {
-        const double parsed = std::stod(hyp.class_id);
-        if (std::isfinite(parsed) && parsed >= -2147483648.0 && parsed <= 2147483647.0) {
+      if (!hyp.class_id.empty()) {
+        char* end = nullptr;
+        errno = 0;
+        const long parsed = std::strtol(hyp.class_id.c_str(), &end, 10);
+        if (errno == 0 && end == hyp.class_id.c_str() + hyp.class_id.size() &&
+            parsed >= -2147483648L && parsed <= 2147483647L) {
           class_id = static_cast<int>(parsed);
         }
-      } catch (const std::exception&) {
-        class_id = -1;
       }
       const std::string label =
           (class_id >= 0 && class_id < static_cast<int>(labels_.size()))

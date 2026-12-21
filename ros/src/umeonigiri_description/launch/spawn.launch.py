@@ -43,7 +43,7 @@ def generate_launch_description():
         package='ros_gz_sim',
         executable='create',
         output='screen',
-        arguments=['-topic', 'robot_description', '-name', 'umeonigiri_bot', '-z', '0.2'],
+        arguments=['-topic', 'robot_description', '-name', 'umeonigiri_bot', '-z', '0.1'],
         parameters=[{'use_sim_time': use_sim_time}]
     )
 
@@ -57,10 +57,18 @@ def generate_launch_description():
         }]
     )
 
+    node_chassis_bridge = Node(
+        package='umeonigiri_autonomy',
+        executable='chassis_4ws_gazebo_bridge',
+        output='screen',
+        parameters=[{'use_sim_time': use_sim_time}]
+    )
+
     return LaunchDescription([
         declare_use_sim_time_cmd,
         node_robot_state_publisher,
         node_gz_sim,
         node_spawn_entity,
-        node_gz_bridge
+        node_gz_bridge,
+        node_chassis_bridge,
     ])

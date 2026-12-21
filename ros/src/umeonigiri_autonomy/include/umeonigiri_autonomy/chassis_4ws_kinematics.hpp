@@ -83,8 +83,10 @@ inline Chassis4wsKinematicsResult ComputeChassis4wsKinematics(
       // Hysteresis near +/-pi/2 boundary to prevent 180-deg servo chattering when vx ~= 0.
       if (std::abs(std::abs(angle) - M_PI_2) < 0.08) {
         const double flipped = (angle >= 0.0) ? (angle - M_PI) : (angle + M_PI);
-        if (std::abs(flipped) <= kChassisMaxSteerRad + 0.08 &&
-            std::abs(flipped - out.steer_rad[i]) < std::abs(angle - out.steer_rad[i])) {
+        const double clamped_angle = std::clamp(angle, -kChassisMaxSteerRad, kChassisMaxSteerRad);
+        const double clamped_flipped = std::clamp(flipped, -kChassisMaxSteerRad, kChassisMaxSteerRad);
+        if (std::abs(flipped) <= M_PI_2 + 0.08 &&
+            std::abs(clamped_flipped - out.steer_rad[i]) < std::abs(clamped_angle - out.steer_rad[i])) {
           angle = flipped;
           dir = -dir;
         }

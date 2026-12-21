@@ -25,7 +25,8 @@ export const ASR_REPLACEMENTS = Object.freeze([
   [/位置(?:メートル|m(?![a-z]))/gi, '1メートル'],
   [/名取る|目取る|面取る|メードル|メートール|メトル|メートる|メーター|メータ|めーとる|めとる/g, 'メートル'],
   [/センチメートル|センヂ|線地|戦地|専知|先知|産地|せんち/g, 'センチ'],
-  [/ミリメートル|みりめーとる|見り|みり/g, 'ミリ'],
+  [/ミリメートル|みりめーとる/g, 'ミリ'],
+  [/([0-9０-９一二三四五六七八九十百千])(?:見り|みり)/g, '$1ミリ'],
   [/びょう|ビョウ/g, '秒'],
 
   // Stop misrecognitions
@@ -110,7 +111,7 @@ export const STOP_PATTERNS = Object.freeze([
   /止まれ|止まって|止めて|停止/,
   /動くな|やめて|待って|ブレーキ|危ない|あぶない|ホールド|ストップして/,
   /キャンセル|取り消し|取り消して|中止|中断/,
-  /\b(?:stop|halt|abort|emergency|cancel|freeze)\b/i,
+  /\b(?:stop|halt|abort|emergency|cancel|freeze|e-?stop)\b/i,
 ]);
 
 // Negated action patterns that must NOT execute motion/work commands.

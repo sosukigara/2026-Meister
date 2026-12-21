@@ -303,22 +303,26 @@ function scoreTfidf(maskedText) {
   const len = clean.length;
   if (len < 2) return 0;
 
-  let qNormSq = 0;
-  let touchedCount = 0;
+  const qCounts = new Map();
   for (let n = 2; n <= 3; n += 1) {
     const end = len - n;
     for (let i = 0; i <= end; i += 1) {
       const g = clean.slice(i, i + n);
-      const idfW = INDEX.idf.get(g);
-      if (idfW === undefined) continue;
-      qNormSq += idfW * idfW;
-      const post = INDEX.postings.get(g);
-      if (!post) continue;
-      for (let p = 0; p < post.length; p += 2) {
-        const dIdx = post[p] | 0;
-        if (docDots[dIdx] === 0) touchedDocs[touchedCount++] = dIdx;
-        docDots[dIdx] += idfW * post[p + 1];
-      }
+      if (!INDEX.idf.has(g)) continue;
+      qCounts.set(g, (qCounts.get(g) || 0) + 1);
+    }
+  }
+  let qNormSq = 0;
+  let touchedCount = 0;
+  for (const [g, tf] of qCounts) {
+    const w = tf * INDEX.idf.get(g);
+    qNormSq += w * w;
+    const post = INDEX.postings.get(g);
+    if (!post) continue;
+    for (let p = 0; p < post.length; p += 2) {
+      const dIdx = post[p] | 0;
+      if (docDots[dIdx] === 0) touchedDocs[touchedCount++] = dIdx;
+      docDots[dIdx] += w * post[p + 1];
     }
   }
   if (qNormSq === 0 || touchedCount === 0) return 0;

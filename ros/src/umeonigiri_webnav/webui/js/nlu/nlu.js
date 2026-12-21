@@ -551,7 +551,7 @@ function parseCommandUncached(rawText, context) {
 
   // Emergency stop bypass runs before everything else (including user aliases).
   // Explicit high-priority emergency stop words always win even if a wait phrase is also present.
-  const HIGH_PRIORITY_STOP_RE = /緊急停止|非常停止|ストップ|\b(?:stop|halt|abort|emergency)\b/i;
+  const HIGH_PRIORITY_STOP_RE = /緊急停止|非常停止|ストップ|\b(?:stop|halt|abort|emergency|e-?stop)\b/i;
   if (
     HIGH_PRIORITY_STOP_RE.test(normalized) ||
     (!TIMED_WAIT_PATTERN.test(normalized) && !EXPLICIT_WAIT_PATTERN.test(normalized) && matchesAny(STOP_PATTERNS, normalized))

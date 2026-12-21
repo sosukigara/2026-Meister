@@ -395,10 +395,13 @@ std::string CommandWorker::Execute(const nlohmann::json& payload) {
     return err;
   }
 
-  const std::string raw_text =
+  std::string raw_text =
       (payload.contains("raw_text") && payload["raw_text"].is_string())
           ? payload["raw_text"].get<std::string>()
           : "";
+  if (raw_text.size() > 512) {
+    raw_text.resize(512);
+  }
   const std::string intent =
       (payload.contains("intent") && payload["intent"].is_string())
           ? payload["intent"].get<std::string>()
@@ -738,6 +741,9 @@ std::string CommandWorker::ExecuteNavigateStep(const MotionStep& step, std::uint
     return "自律移動機能 (Nav2) が利用できません";
   }
   PublishZeroBurst();
+  if (IsCanceled(job_id) || !rclcpp::ok()) {
+    return "";
+  }
   const std::uint64_t prev_tour_id = nav_sink_->Status().value("tour_id", std::uint64_t{0});
   nav_sink_->Submit({Waypoint{step.x, step.y, step.yaw, true}});
   const auto start = std::chrono::steady_clock::now();

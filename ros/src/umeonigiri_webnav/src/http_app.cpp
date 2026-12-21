@@ -117,7 +117,27 @@ void ConfigureServer(httplib::Server& server) {
   }
   // Same-origin CSRF guard + optional Bearer token auth on state-changing requests.
   server.set_pre_routing_handler([](const httplib::Request& req, httplib::Response& res) {
+    auto constant_time_equals = [](const std::string& a, const std::string& b) -> bool {
+      const std::size_t max_len = std::max(a.size(), b.size());
+      unsigned char diff = static_cast<unsigned char>(a.size() != b.size());
+      for (std::size_t i = 0; i < max_len; ++i) {
+        const unsigned char ca = i < a.size() ? static_cast<unsigned char>(a[i]) : 0;
+        const unsigned char cb = i < b.size() ? static_cast<unsigned char>(b[i]) : 0;
+        diff |= static_cast<unsigned char>(ca ^ cb);
+      }
+      return diff == 0;
+    };
+    const char* tok = std::getenv("MEISTER_WEBUI_TOKEN");
+    const bool has_token = (tok != nullptr && tok[0] != '\0');
     if (req.method == "GET" || req.method == "HEAD" || req.method == "OPTIONS") {
+      // Protect /api/* GET endpoints when MEISTER_WEBUI_TOKEN is configured while keeping static UI assets loadable.
+      if (has_token && req.method == "GET" && req.path.rfind("/api/", 0) == 0) {
+        const std::string expected = std::string("Bearer ") + tok;
+        if (!constant_time_equals(req.get_header_value("Authorization"), expected)) {
+          SendJson(res, json{{"error", "unauthorized"}}, 401);
+          return httplib::Server::HandlerResponse::Handled;
+        }
+      }
       return httplib::Server::HandlerResponse::Unhandled;
     }
     if (req.has_header("Sec-Fetch-Site")) {
@@ -151,9 +171,9 @@ void ConfigureServer(httplib::Server& server) {
         return httplib::Server::HandlerResponse::Handled;
       }
     }
-    if (const char* tok = std::getenv("MEISTER_WEBUI_TOKEN"); tok != nullptr && tok[0] != '\0') {
+    if (has_token) {
       const std::string expected = std::string("Bearer ") + tok;
-      if (req.get_header_value("Authorization") != expected) {
+      if (!constant_time_equals(req.get_header_value("Authorization"), expected)) {
         SendJson(res, json{{"error", "unauthorized"}}, 401);
         return httplib::Server::HandlerResponse::Handled;
       }

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import re
 import sys
 import time
 from typing import Protocol
@@ -89,8 +90,11 @@ def send(ser: SerialPortLike, cmd: str, quiet: bool = False) -> None:
     ser.write((cmd + "\n").encode("ascii"))
 
 
+_FAULT_RE = re.compile(r"(?:^|\s|#)(?:FAULT|ERR)\b")
+
+
 def _has_fault(line: str) -> bool:
-    return "#FAULT" in line or "ERR" in line
+    return bool(_FAULT_RE.search(line))
 
 
 def run(
@@ -112,7 +116,18 @@ def run(
         return 1
 
     send(ser, "O 1")
-    open_loop_lines = drain(ser, hold_s)
+    open_loop_lines: list[str] = []
+    ol_end = time.monotonic() + hold_s
+    while time.monotonic() < ol_end:
+        raw = ser.readline()
+        if not raw:
+            continue
+        line = raw.decode("ascii", "replace").strip()
+        if line:
+            print(f"< {line}", flush=True)
+            open_loop_lines.append(line)
+            if _has_fault(line):
+                break
     send(ser, "S")
     if not expect(ser, "#STOP", 2.0, observed=open_loop_lines):
         print("ERR: board did not acknowledge #STOP after open-loop spin", file=sys.stderr)
@@ -156,6 +171,7 @@ def run(
                     if _has_fault(line):
                         print(f"ERR: board faulted during W {rps}", file=sys.stderr)
                         send(ser, "S")
+                        expect(ser, "#STOP", 2.0)
                         return 1
         send(ser, "S")
         if not expect(ser, "#STOP", 2.0):

@@ -16,10 +16,10 @@ inline constexpr std::size_t kMaxBodyBytes = 1000000;
 
 // Default is 5, which forces frequent TCP reconnects under UI polling.
 inline constexpr std::size_t kKeepAliveMaxCount = 1000;
-inline constexpr time_t kKeepAliveTimeoutSec = 10;
+inline constexpr time_t kKeepAliveTimeoutSec = 3;
 
 // Must exceed clients * (polling connections + MJPEG stream) since each holds a thread.
-inline constexpr std::size_t kThreadPoolSize = 10;
+inline constexpr std::size_t kThreadPoolSize = 12;
 
 // Call before registering routes. Enables TCP_NODELAY to avoid Nagle/delayed-ACK stalls.
 void ConfigureServer(httplib::Server& server);

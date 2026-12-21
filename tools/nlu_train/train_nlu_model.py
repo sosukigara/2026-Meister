@@ -49,7 +49,7 @@ SYNONYM_RULES = [
 ]
 
 SLOT_PATTERNS = [
-    ("__HAS_DIST__", re.compile(r"<DIST>|\d+(?:\.\d+)?\s*(?:メートル|センチ|ミリ|m|cm|mm|歩)")),
+    ("__HAS_DIST__", re.compile(r"<DIST>|\d+(?:\.\d+)?\s*(?:メートル|センチ|ミリ|m|cm|mm|歩)", re.IGNORECASE)),
     ("__HAS_ANGLE__", re.compile(r"<ANGLE>|\d+(?:\.\d+)?\s*(?:度|°)")),
     ("__HAS_TIME__", re.compile(r"<TIME>|\d+(?:\.\d+)?\s*(?:秒|分)")),
     ("__HAS_PLACE__", re.compile(r"<PLACE>|原点|目的地\d+|\d+番目")),

@@ -52,7 +52,7 @@ struct FocBridgeParams {
   }();
   double wheel_diameter_m = 0.180;
   double gear_ratio = 20.0;
-  double max_motor_rps = 14.0;   // Matches foc_rover W command limit (87.96 rad/s).
+  double max_motor_rps = 12.0;   // Matches foc_rover kClosedLoopMaxRps (12.0 rps).
   double current_limit_a = 1.0;  // Safe default matching foc_rover L command.
   double cmd_timeout_s = 0.5;
   double arm_settle_s = 2.5;     // Post-arm calibration settle window before streaming W commands.

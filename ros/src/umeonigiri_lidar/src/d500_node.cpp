@@ -230,6 +230,7 @@ private:
             // tilt projection does not run useless per-point trig on zero roll/pitch.
             if (msg->orientation_covariance[0] < 0.0 ||
                 msg->orientation_covariance[0] > 100.0 ||
+                msg->orientation_covariance[4] < 0.0 ||
                 msg->orientation_covariance[4] > 100.0) {
               return;
             }

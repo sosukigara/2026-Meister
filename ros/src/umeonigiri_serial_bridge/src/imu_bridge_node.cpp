@@ -104,6 +104,11 @@ class ImuBridgeNode final : public rclcpp::Node {
         if ((s.status & meister_imu::protocol::kImuMissing) != 0) {
           continue;
         }
+        const bool clamped = (s.status & meister_imu::protocol::kClamped) != 0;
+        if (clamped) {
+          RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                               "M5Stack IMU sample clamped (rate/accel exceeded fixed-point range)");
+        }
         msg.header.stamp = now();
         const ImuYawQuat q = CentiDegYawToQuat(s.yaw_centideg);
         msg.orientation.z = q.z;
@@ -114,6 +119,14 @@ class ImuBridgeNode final : public rclcpp::Node {
         msg.linear_acceleration.x = MilliGToMps2(s.accel[0]);
         msg.linear_acceleration.y = MilliGToMps2(s.accel[1]);
         msg.linear_acceleration.z = MilliGToMps2(s.accel[2]);
+        const double gyro_cov = clamped ? 1e3 : 0.002;
+        const double accel_cov = clamped ? 1e3 : 0.05;
+        msg.angular_velocity_covariance[0] = gyro_cov;
+        msg.angular_velocity_covariance[4] = gyro_cov;
+        msg.angular_velocity_covariance[8] = gyro_cov;
+        msg.linear_acceleration_covariance[0] = accel_cov;
+        msg.linear_acceleration_covariance[4] = accel_cov;
+        msg.linear_acceleration_covariance[8] = accel_cov;
         imu_pub_->publish(msg);
       }
     }

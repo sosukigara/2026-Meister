@@ -18,6 +18,7 @@
 #include <geometry_msgs/msg/twist.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/int16_multi_array.hpp>
 #include <std_msgs/msg/u_int8.hpp>
 
@@ -278,6 +279,14 @@ class SerialBridgeNode final : public rclcpp::Node {
                                   "serial bridge I/O error: %s", error.c_str());
           }
         });
+    estop_sub_ = create_subscription<std_msgs::msg::Bool>(
+        "/estop", 10, [this](const std_msgs::msg::Bool& msg) {
+          const std::string error = RunSerialOp(*core_, [&] { core_->SendEstop(msg.data); });
+          if (!error.empty()) {
+            RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
+                                  "serial bridge E-STOP I/O error: %s", error.c_str());
+          }
+        });
     susp_sub_ = create_subscription<sensor_msgs::msg::JointState>(
         "/chassis/suspension_cmd", 10,
         [this](const sensor_msgs::msg::JointState& msg) { OnSuspensionCmd(msg); });
@@ -343,6 +352,9 @@ class SerialBridgeNode final : public rclcpp::Node {
       for (std::size_t k = 0; k < n; ++k) {
         const double pos_rad = msg.position[k];
         if (!std::isfinite(pos_rad)) {
+          RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                               "ignoring non-finite suspension position for joint '%s'",
+                               msg.name[k].c_str());
           continue;
         }
         for (std::size_t i = 0; i < kJointNames.size(); ++i) {
@@ -496,6 +508,7 @@ class SerialBridgeNode final : public rclcpp::Node {
   double wz_trim_int_{0.0};
   rclcpp::Subscription<std_msgs::msg::Int16MultiArray>::SharedPtr arm_sub_;
   rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr gripper_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr estop_sub_;
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr susp_sub_;
   std::mutex rocker_mutex_;
   RockerArray target_rocker_tenths_{};

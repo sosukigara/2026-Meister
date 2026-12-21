@@ -1115,7 +1115,8 @@ private:
             b.y0 += static_cast<float>(roi_y);
             b.y1 += static_cast<float>(roi_y);
           }
-        } else if (dual_scale_enabled_.load(std::memory_order_relaxed) &&
+        } else if (worker_idx == 0 &&
+                   dual_scale_enabled_.load(std::memory_order_relaxed) &&
                    detector_.worker_count() >= 2) {
           raw_boxes = detector_.DetectDualScale(
             worker_idx, worker_idx + 1, frame, detect_conf, cur_iou,

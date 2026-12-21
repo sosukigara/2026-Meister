@@ -52,9 +52,6 @@ class FastSamNode : public rclcpp::Node {
       throw std::runtime_error("RKNN モデルを読めません: " + model_path);
     }
     cap_.open(device_, cv::CAP_V4L2);
-    cap_.set(cv::CAP_PROP_FRAME_WIDTH, kCaptureWidth);
-    cap_.set(cv::CAP_PROP_FRAME_HEIGHT, kCaptureHeight);
-    cap_.set(cv::CAP_PROP_BUFFERSIZE, 1);
     if (!cap_.isOpened()) {
       if (ctx_ != 0) {
         rknn_destroy(ctx_);
@@ -62,6 +59,9 @@ class FastSamNode : public rclcpp::Node {
       }
       throw std::runtime_error("カメラを開けません: " + device_);
     }
+    cap_.set(cv::CAP_PROP_FRAME_WIDTH, kCaptureWidth);
+    cap_.set(cv::CAP_PROP_FRAME_HEIGHT, kCaptureHeight);
+    cap_.set(cv::CAP_PROP_BUFFERSIZE, 1);
     input_.index = 0;
     input_.type = RKNN_TENSOR_UINT8;
     input_.size = input_w_ * input_h_ * 3;

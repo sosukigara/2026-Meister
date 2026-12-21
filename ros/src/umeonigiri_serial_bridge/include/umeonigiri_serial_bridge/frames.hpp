@@ -32,5 +32,6 @@ size_t EncodeVelocity(uint8_t* buf, std::size_t cap, const VelocityArray& permil
 size_t EncodeArm(uint8_t* buf, std::size_t cap, const ArmArray& tenths);
 size_t EncodeGripper(uint8_t* buf, std::size_t cap, uint8_t cmd);
 size_t EncodeRocker(uint8_t* buf, std::size_t cap, const RockerArray& tenths);
+size_t EncodeEstop(uint8_t* buf, std::size_t cap, bool engage);
 
 }  // namespace umeonigiri_serial_bridge

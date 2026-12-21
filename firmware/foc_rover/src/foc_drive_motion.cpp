@@ -40,11 +40,13 @@ bool FocDrive::prepareClosedLoop(MotionControlType type) {
     Serial.println(F("ERR stop open loop first"));
     return false;
   }
-  // Probe AS5600 before enabling so a sensor lost while idle is caught immediately.
-  if (!board_.as5600Alive()) {
+  // Probe AS5600 + magnet presence before enabling so a lost sensor or slipped magnet is caught immediately.
+  const auto mag = board_.readAs5600MagnetStatus();
+  if (!mag.i2c_ok || !mag.detected) {
     ready_ = false;
     printPrefix();
-    Serial.println(F("ERR AS5600 not responding, recalibrate with C"));
+    Serial.println(!mag.i2c_ok ? F("ERR AS5600 not responding, recalibrate with C")
+                               : F("ERR AS5600 magnet not detected, check magnet & recalibrate with C"));
     if (motor_.enabled) emergencyStop();
     return false;
   }

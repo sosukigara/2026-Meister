@@ -81,17 +81,25 @@ export function createVisionPanel({
     }
   }
 
+  let streamErrorCount = 0;
+
+  imageEl.addEventListener('load', () => {
+    streamErrorCount = 0;
+  });
+
   imageEl.addEventListener('error', () => {
     streaming = false;
     imageEl.hidden = true;
     imageEl.removeAttribute('src');
     if (retryTimer === null) {
+      const delayMs = Math.min(30000, RETRY_MS * (2 ** Math.min(streamErrorCount, 4)));
+      streamErrorCount += 1;
       retryTimer = setTimeout(() => {
         retryTimer = null;
         if (!document.hidden && current) {
           ensureStream(Boolean(current.monitor && current.has_frame));
         }
-      }, RETRY_MS);
+      }, delayMs);
     }
   });
 

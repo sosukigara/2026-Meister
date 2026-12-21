@@ -126,6 +126,7 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
 
   bool rising_edge = false;
   bool wait_cancel_in_progress = false;
+  std::uint64_t my_epoch = 0;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     rising_edge = moving && !drive_active_;
@@ -133,6 +134,7 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
     cmd_wz_ = moving ? clamped_wz : 0.0;
     drive_active_ = moving;
     if (rising_edge) {
+      my_epoch = ++cancel_epoch_;
       canceling_autonomy_ = true;
     } else if (canceling_autonomy_ && moving) {
       wait_cancel_in_progress = true;
@@ -153,6 +155,9 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
       command_sink_->Cancel();
     }
     std::lock_guard<std::mutex> lock(mutex_);
+    if (cancel_epoch_ != my_epoch) {
+      return "";
+    }
     canceling_autonomy_ = false;
     if (!drive_active_) {
       return "";

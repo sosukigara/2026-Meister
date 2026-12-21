@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.util.AttributeSet
 import android.view.View
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
+import java.util.Locale
 import kotlin.math.max
 
 // Draws normalized HandResult landmarks scaled to match PreviewView FILL (centerCrop).
@@ -50,6 +51,7 @@ class SkeletonOverlayView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (width <= 0 || height <= 0 || items.isEmpty()) return
         val scale = max(width / frameW, height / frameH)
         val dx = (width - frameW * scale) / 2f
         val dy = (height - frameH * scale) / 2f
@@ -69,10 +71,11 @@ class SkeletonOverlayView @JvmOverloads constructor(
                 canvas.drawCircle(mapNX(p.x), mapNY(p.y), 11f, dotPaint)
             }
             val labelNx = if (mirror) hand.bbox.right / frameW else hand.bbox.left / frameW
+            val labelY = (mapNY(hand.bbox.top / frameH) - 8f).coerceAtLeast(textPaint.textSize)
             canvas.drawText(
-                "${hand.janken.label} ${"%.2f".format(hand.score)}",
+                "${hand.janken.label} ${String.format(Locale.US, "%.2f", hand.score)}",
                 mapNX(labelNx),
-                mapNY(hand.bbox.top / frameH) - 8f,
+                labelY,
                 textPaint,
             )
         }
