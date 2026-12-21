@@ -39,7 +39,7 @@ struct FocBoardConfig {
 
 struct FocBridgeParams {
   std::array<FocBoardConfig, kFocBoardCount> boards;
-  int baud = 115200;
+  int baud = 460800;
   TwistKinematics kinematics = [] {
     TwistKinematics k;
     k.wheelbase_m = 0.6075;

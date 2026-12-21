@@ -8,6 +8,15 @@
 namespace meister {
 namespace hal {
 
+struct StsTelemetry {
+  uint16_t position_steps = 0;
+  int16_t speed_raw = 0;     // bit15 sign (★要確認★ FT STS spec)
+  int16_t load_raw = 0;      // bit10 sign, lower 10 bits 0..1000 (★要確認★ FT STS spec)
+  uint8_t voltage_dv = 0;    // 0.1 V
+  uint8_t temperature_c = 0;
+  uint8_t status = 0;        // ErrorBit mask (register 65)
+};
+
 // Half-duplex UART transport for FEETECH STS3235 serial bus servos (Serial1).
 // Waveshare 25514 (Akizuki 131227) handles TX/RX direction automatically (dirPin = -1).
 class StsBus {
@@ -22,9 +31,12 @@ class StsBus {
   bool writeGoalPos(uint8_t id, uint16_t steps);
   bool syncWriteGoalPos(const uint8_t* ids, const uint16_t* steps, size_t count);
   bool readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs = 3000);
+  // Burst-read SRAM 56..65 (10 bytes): position, speed, load, voltage, temp, status.
+  bool readServoTelemetry(uint8_t id, StsTelemetry* out, uint32_t timeoutUs = 3000);
   bool ping(uint8_t id, uint32_t timeoutUs = 3000);
 
   uint8_t lastServoError() const { return lastServoError_; }
+  uint16_t consecutiveFailures() const { return consecutiveFailures_; }
   bool hasBusError() const { return lastServoError_ != 0 || consecutiveFailures_ >= 5; }
   void clearBusError() {
     lastServoError_ = 0;

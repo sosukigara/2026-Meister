@@ -8,6 +8,10 @@
 
 namespace meister {
 
+void Gripper::setAngleTenths(int16_t tenths) {
+  servo_.setAngleTenths(tenths);
+}
+
 void Gripper::setCommand(proto::GripperCommand cmd) {
   switch (cmd) {
     case proto::kGripperOpen:
@@ -116,18 +120,30 @@ void Arm::setAngles(const int16_t (&angles)[proto::kNumArmServos]) {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
   // Batch J1/J3/J4 into a single SYNC_WRITE frame to cut bus airtime and avoid half-duplex reply collisions.
   shoulderPwmServo_.setAngleTenths(angles[1]);
-  constexpr size_t kArmBusFrameIndex[config::kBusArmCount] = {0, 2, 3};
-  uint8_t ids[config::kBusArmCount];
-  uint16_t steps[config::kBusArmCount];
-  for (size_t i = 0; i < config::kBusArmCount; ++i) {
+  constexpr size_t kArmBusFrameIndex[config::kPlannedArmBusCount] = {0, 2, 3};
+  uint8_t ids[config::kPlannedArmBusCount];
+  uint16_t steps[config::kPlannedArmBusCount];
+  for (size_t i = 0; i < config::kPlannedArmBusCount; ++i) {
     ids[i] = armBusServos_[i].id();
     steps[i] = armBusServos_[i].angleToSteps(angles[kArmBusFrameIndex[i]]);
   }
-  hal::defaultStsBus().syncWriteGoalPos(ids, steps, config::kBusArmCount);
+  hal::defaultStsBus().syncWriteGoalPos(ids, steps, config::kPlannedArmBusCount);
 #else
   for (size_t i = 0; i < proto::kNumArmServos; ++i) {
     armServos_[i].setAngleTenths(angles[i]);
   }
+#endif
+}
+
+void Arm::setGripperAngle(int16_t angleTenths) {
+  const int16_t clamped = angleTenths < Gripper::kCloseTenths
+                              ? Gripper::kCloseTenths
+                              : (angleTenths > Gripper::kOpenTenths ? Gripper::kOpenTenths
+                                                                    : angleTenths);
+#if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
+  gripperBusChannel_.setAngleTenths(clamped);
+#else
+  gripperServoChannel_.setAngleTenths(clamped);
 #endif
 }
 

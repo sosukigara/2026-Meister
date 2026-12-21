@@ -86,12 +86,12 @@ std::vector<std::vector<uint8_t>> NeutralCommandFrames(bool include_arm) {
   uint8_t buf[proto::kMaxFrameSize];
   auto add = [&out, &buf](std::size_t n) { out.emplace_back(buf, buf + n); };
 
-  add(EncodeVelocity(buf, sizeof(buf), Uniform<VelocityArray>(0)));
-  add(EncodeSteering(buf, sizeof(buf), Uniform<SteeringArray>(0)));
+  add(EncodeHeartbeat(buf, sizeof(buf), 1, 0, 0));
+  add(EncodeSteering(buf, sizeof(buf), 2, Uniform<SteeringArray>(0)));
   if (include_arm) {
-    add(EncodeArm(buf, sizeof(buf), Uniform<ArmArray>(0)));
+    add(EncodeArm(buf, sizeof(buf), 3, Uniform<ArmArray>(0)));
   }
-  add(EncodeGripper(buf, sizeof(buf), proto::kGripperStop));
+  add(EncodeGripper(buf, sizeof(buf), include_arm ? 4 : 3, proto::kGripperStop));
   return out;
 }
 
@@ -129,8 +129,8 @@ CheckResult RunCommCheck(const std::string& port, int baud, double timeout_s, bo
   }
 
   const std::string names =
-      include_arm ? "CMD_MOTOR_VELOCITY, CMD_STEERING_ANGLE, CMD_ARM_ANGLE, CMD_GRIPPER"
-                  : "CMD_MOTOR_VELOCITY, CMD_STEERING_ANGLE, CMD_GRIPPER";
+      include_arm ? "CMD_HEARTBEAT, CMD_STEERING_ANGLE, CMD_ARM_ANGLE, CMD_GRIPPER"
+                  : "CMD_HEARTBEAT, CMD_STEERING_ANGLE, CMD_GRIPPER";
   // Flush stale 10 Hz FB_STATE before sending neutral commands.
   link->ResetInputBuffer();
   parser.Clear();
@@ -148,7 +148,7 @@ CheckResult RunCommCheck(const std::string& port, int baud, double timeout_s, bo
 
   // Send corrupted checksum frame to verify err_flag latches.
   uint8_t broken[proto::kMaxFrameSize];
-  const std::size_t good_n = EncodeVelocity(broken, sizeof(broken), Uniform<VelocityArray>(0));
+  const std::size_t good_n = EncodeSteering(broken, sizeof(broken), 5, Uniform<SteeringArray>(0));
   broken[good_n - 1] ^= 0xFF;
   std::this_thread::sleep_for(std::chrono::milliseconds(150));
   link->ResetInputBuffer();

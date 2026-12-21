@@ -340,6 +340,57 @@ TEST(AckermannImuOdometryTest, SingleSpinningFocWheelIsExcludedByResidual) {
   EXPECT_NEAR(st.x, 0.017, 1e-3);
 }
 
+TEST(AckermannImuOdometryTest, MultiWheelSlipInflatesCovariance) {
+  OdometryConfig cfg{};
+  cfg.slip_max_cov_scale = 10.0;
+  AckermannImuOdometry odom(cfg);
+  odom.Step(0.0);
+  odom.UpdateTwistCommand(0.17, 0.0, 0.0);
+  const std::array<double, 6> slip = {0.50, 0.50, 0.17, 0.17, 0.50, 0.50};
+  odom.UpdateWheelVelocitiesMps(slip, 0.0);
+  odom.UpdateImuSample(0.0, 0.0, 0.0);
+  const auto& st = odom.Step(0.1);
+  EXPECT_TRUE(st.slip_detected);
+  EXPECT_GE(st.slip_cov_scale, 4.0);
+}
+
+TEST(AckermannImuOdometryTest, FocWheelTimeoutFallsBackGracefully) {
+  OdometryConfig cfg{};
+  cfg.encoder_timeout_s = 0.25;
+  AckermannImuOdometry odom(cfg);
+  odom.Step(1.0);
+  odom.UpdateTwistCommand(0.15, 0.0, 1.0);
+  const std::array<double, 6> wheels = {0.15, 0.15, 0.15, 0.15, 0.15, 0.15};
+  odom.UpdateWheelVelocitiesMps(wheels, 1.0);
+  odom.UpdateImuSample(0.0, 0.0, 1.0);
+  const auto& st1 = odom.Step(1.1);
+  EXPECT_TRUE(st1.using_encoder_feedback);
+  EXPECT_NEAR(st1.vx, 0.15, 1e-6);
+
+  odom.UpdateTwistCommand(0.15, 0.0, 1.35);
+  const auto& st2 = odom.Step(1.4);
+  EXPECT_FALSE(st2.using_encoder_feedback);
+  EXPECT_NEAR(st2.vx, 0.15, 1e-6);
+  EXPECT_NEAR(st2.x, 0.06, 1e-3);
+}
+
+TEST(AckermannImuOdometryTest, InPlace4wsPivotDoesNotFalseTriggerSlip) {
+  OdometryConfig cfg{};
+  cfg.four_wheel_steering = true;
+  cfg.wheelbase_m = 0.6075;
+  cfg.track_width_m = 0.3425;
+  AckermannImuOdometry odom(cfg);
+  odom.Step(0.0);
+  odom.UpdateTwistCommand(0.0, 0.8, 0.0);
+  const std::array<double, 6> pivot = {-0.279, 0.279, -0.137, 0.137, -0.279, 0.279};
+  odom.UpdateWheelVelocitiesMps(pivot, 0.0);
+  const auto& st = odom.Step(0.1);
+  EXPECT_FALSE(st.slip_detected);
+  EXPECT_EQ(st.wheel_outliers, 0);
+  EXPECT_NEAR(st.vx, 0.0, 1e-3);
+  EXPECT_GT(st.yaw, 0.05);
+}
+
 TEST(AckermannImuOdometryTest, FocWheelVelocitiesOverrideOpenLoopScaleError) {
   OdometryConfig cfg{};
   cfg.use_encoder_feedback = false;  // Teensy STM32 encoder absent in Plan B FOC.

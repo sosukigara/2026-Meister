@@ -19,25 +19,17 @@ void CopyChannels(const std::array<int16_t, N>& src, int16_t (&dst)[N]) {
 
 }  // namespace
 
-size_t EncodeSteering(uint8_t* buf, std::size_t cap, const SteeringArray& tenths) {
+size_t EncodeSteering(uint8_t* buf, std::size_t cap, uint8_t seq,
+                      const SteeringArray& tenths) {
   SteeringArray clamped = tenths;
   ClampAll(&clamped, meister::proto::kMinSteering, meister::proto::kMaxSteering);
   int16_t channels[kSteerChannels];
   CopyChannels(clamped, channels);
-  return meister::proto::EncodeSteeringAngle(buf, cap, channels);
+  return meister::proto::EncodeSteeringAngle(buf, cap, seq, channels);
 }
 
-size_t EncodeVelocity(uint8_t* buf, std::size_t cap, const VelocityArray& permille) {
-  VelocityArray clamped = permille;
-  ClampAll(&clamped, meister::proto::kMinVelocity, meister::proto::kMaxVelocity);
-  int16_t channels[kDriveChannels];
-  CopyChannels(clamped, channels);
-  return meister::proto::EncodeMotorVelocity(buf, cap, channels);
-}
-
-size_t EncodeArm(uint8_t* buf, std::size_t cap, const ArmArray& tenths) {
+size_t EncodeArm(uint8_t* buf, std::size_t cap, uint8_t seq, const ArmArray& tenths) {
   ArmArray clamped = tenths;
-  // Use kMinArmAngle/kMaxArmAngle for 360-deg bus joints and kMinShoulder/kMaxShoulder for J2.
   ClampAll(&clamped, meister::config::kMinArmAngle, meister::config::kMaxArmAngle);
   if (clamped.size() > 1) {
     clamped[1] = std::clamp(clamped[1], meister::config::kMinShoulder,
@@ -45,24 +37,32 @@ size_t EncodeArm(uint8_t* buf, std::size_t cap, const ArmArray& tenths) {
   }
   int16_t channels[kArmChannels];
   CopyChannels(clamped, channels);
-  return meister::proto::EncodeArmAngle(buf, cap, channels);
+  return meister::proto::EncodeArmAngle(buf, cap, seq, channels);
 }
 
-size_t EncodeGripper(uint8_t* buf, std::size_t cap, uint8_t cmd) {
-  const auto value = static_cast<meister::proto::GripperCommand>(std::clamp<int>(cmd, 0, 2));
-  return meister::proto::EncodeGripper(buf, cap, value);
+size_t EncodeGripper(uint8_t* buf, std::size_t cap, uint8_t seq, uint8_t cmd,
+                     int16_t angleTenths) {
+  const uint8_t safe = std::min<uint8_t>(cmd, static_cast<uint8_t>(meister::proto::kGripperAngle));
+  return meister::proto::EncodeGripper(
+      buf, cap, seq, static_cast<meister::proto::GripperCommand>(safe), angleTenths);
 }
 
-size_t EncodeRocker(uint8_t* buf, std::size_t cap, const RockerArray& tenths) {
+size_t EncodeRocker(uint8_t* buf, std::size_t cap, uint8_t seq, const RockerArray& tenths) {
   RockerArray clamped = tenths;
   ClampAll(&clamped, meister::proto::kMinRocker, meister::proto::kMaxRocker);
   int16_t channels[kRockerChannels];
   CopyChannels(clamped, channels);
-  return meister::proto::EncodeRockerAngle(buf, cap, channels);
+  return meister::proto::EncodeRockerAngle(buf, cap, seq, channels);
 }
 
-size_t EncodeEstop(uint8_t* buf, std::size_t cap, bool engage) {
-  return meister::proto::EncodeEstop(buf, cap, engage ? 1 : 0);
+size_t EncodeEstop(uint8_t* buf, std::size_t cap, uint8_t seq, bool engage,
+                   uint8_t sourceMask) {
+  return meister::proto::EncodeEstop(buf, cap, seq, engage, sourceMask);
+}
+
+size_t EncodeHeartbeat(uint8_t* buf, std::size_t cap, uint8_t seq, uint32_t uptimeMs,
+                       uint8_t flags) {
+  return meister::proto::EncodeHeartbeat(buf, cap, seq, uptimeMs, flags);
 }
 
 }  // namespace umeonigiri_serial_bridge

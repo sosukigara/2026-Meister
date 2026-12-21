@@ -48,14 +48,17 @@ class BridgeCore {
 
   void SendStop();
 
-  void SendEstop(bool engage);
+  void SendEstop(bool engage, uint8_t sourceMask = meister::proto::kEstopSourceOperator);
+  void SendHeartbeat(uint32_t uptimeMs, bool armedRequest = false);
 
   WatchdogVerdict OnWatchdog(double now_s);
 
   /// Read and decode available RX bytes (returns false if link is down).
   bool RxOnce(std::vector<Feedback>* states, std::vector<uint8_t>* fb_errors,
               int timeout_ms, std::vector<ImuReport>* imus = nullptr,
-              std::vector<ArmFeedback>* arm_fbs = nullptr);
+              std::vector<ArmFeedback>* arm_fbs = nullptr,
+              std::vector<SteerFeedback>* steer_fbs = nullptr,
+              std::vector<ServoHealth>* servo_healths = nullptr);
 
   /// Return active link or nullptr; error is populated only on failed open attempts.
   std::shared_ptr<SerialIo> CurrentLink(std::string* error = nullptr);
@@ -85,6 +88,9 @@ class BridgeCore {
   double last_arm_time_s_ = 0.0;
   bool zero_sent_ = false;
   bool arm_idle_logged_ = false;
+  uint8_t tx_seq_ = 0;
+
+  uint8_t NextSeq() { return tx_seq_++; }
 };
 
 /// Convert serial I/O exceptions into link quarantine; returns error string or empty on success.

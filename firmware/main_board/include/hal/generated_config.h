@@ -9,13 +9,14 @@ namespace meister {
 namespace config {
 
 // ---- プロトコル ----
+constexpr uint8_t  kProtocolVersion = 2;
 constexpr uint32_t kFeedbackHz  = 100;
 constexpr uint32_t kControlHz    = 100;
 constexpr uint32_t kFeedbackIntervalMs = 1000u / kFeedbackHz;
 constexpr uint32_t kControlIntervalUs = 1000000u / kControlHz;
 
 constexpr uint8_t  kNumDriveMotors    = 6;
-constexpr uint8_t  kNumSteeringServos = 6;
+constexpr uint8_t  kNumSteeringServos = 4;
 constexpr uint8_t  kNumArmServos      = 4;
 constexpr uint8_t  kNumGripperServos = 1;
 constexpr uint8_t  kNumShoulderPitch = 1;
@@ -51,9 +52,9 @@ constexpr uint8_t  kProtoTxPin = 17;
 // ---- ピン ----
 // DC モータの PWM 駆動は廃止（foc drive 基板）。駆動ピン定数は作らない。
 // -1 は未接続 / シリアルバス移行済みチャネル。
-constexpr uint8_t kNumSteerPwm = 6;
+constexpr uint8_t kNumSteerPwm = 4;
 constexpr uint8_t kNumArmPwm = 4;
-constexpr int8_t  kSteerPins[kNumSteerPwm] = {-1, -1, -1, -1, -1, -1};
+constexpr int8_t  kSteerPins[kNumSteerPwm] = {-1, -1, -1, -1};
 constexpr int8_t  kRockerPins[kNumRockerAxes] = {4, 21, 18, 19};
 constexpr int8_t  kArmPins[kNumArmPwm] = {-1, 23, -1, -1};
 constexpr int8_t  kGripperPin = -1;

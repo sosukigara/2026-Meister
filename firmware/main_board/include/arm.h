@@ -27,6 +27,7 @@ class Gripper {
   explicit Gripper(hal::IServoChannel& servo) : servo_(servo) {}
 
   void setCommand(proto::GripperCommand cmd);
+  void setAngleTenths(int16_t tenths);
 
  private:
   hal::IServoChannel& servo_;
@@ -39,6 +40,7 @@ class Arm {
   bool begin();
   void setAngles(const int16_t (&angles)[proto::kNumArmServos]);
   void setGripperCommand(proto::GripperCommand cmd);
+  void setGripperAngle(int16_t angleTenths);
   void disableTorque();
   bool enableTorqueAtPresentPos();
   void holdSafeState();

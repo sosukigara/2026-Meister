@@ -45,6 +45,11 @@ TrackerConfig SanitizeConfig(TrackerConfig cfg) {
   cfg.actuator_lag_s = std::clamp(finite_or(cfg.actuator_lag_s, 0.08), 0.0, 0.25);
   cfg.curvature_lookahead_m = std::max(0.0, finite_or(cfg.curvature_lookahead_m, 0.0));
   cfg.min_turning_radius_m = std::max(0.0, finite_or(cfg.min_turning_radius_m, 0.0));
+  cfg.max_steer_rate_rad_s = std::max(0.05, finite_or(cfg.max_steer_rate_rad_s, 2.2));
+  cfg.steer_align_tolerance_rad =
+      std::max(0.005, finite_or(cfg.steer_align_tolerance_rad, 0.10));
+  cfg.steer_align_timeout_s =
+      std::max(0.0, finite_or(cfg.steer_align_timeout_s, 0.6));
   cfg.start_rotate_enter_rad = std::max(0.05, finite_or(cfg.start_rotate_enter_rad, 1.15));
   cfg.start_rotate_exit_rad = std::clamp(finite_or(cfg.start_rotate_exit_rad, 0.10), 0.01,
                                          cfg.start_rotate_enter_rad);
@@ -326,6 +331,12 @@ void ExactPathTrackerCore::RebuildVelocityProfile() {
     const double dk_ds = std::abs(samples_[i].dk_ds);
     if (dk_ds > 1e-3) {
       v_cap = std::min(v_cap, std::sqrt((0.85 * cfg_.max_angular_accel) / dk_ds));
+      // STS3235 steering-rate feasibility: delta = atan((L/2)*kappa),
+      // delta_dot = (L/2)*dk_ds*v / (1 + (L/2)^2*kappa^2) <= max_steer_rate_rad_s.
+      const double half_l = 0.5 * 0.6075;
+      const double denom = half_l * dk_ds + 1e-9;
+      const double v_steer = cfg_.max_steer_rate_rad_s * (1.0 + half_l * half_l * ak * ak) / denom;
+      v_cap = std::min(v_cap, v_steer);
     }
     samples_[i].v_ref = std::min(cfg_.max_linear_vel, std::max(eff_min_v, v_cap));
   }

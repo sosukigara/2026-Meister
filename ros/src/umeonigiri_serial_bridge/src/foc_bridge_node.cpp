@@ -41,7 +41,7 @@ class FocBridgeNode final : public rclcpp::Node {
     params.boards[1].invert_m1 = declare_parameter<bool>("mid_invert_m1", false);
     params.boards[2].invert_m0 = declare_parameter<bool>("rear_invert_m0", false);
     params.boards[2].invert_m1 = declare_parameter<bool>("rear_invert_m1", false);
-    params.baud = declare_parameter<int>("baud", 115200);
+    params.baud = declare_parameter<int>("baud", 460800);
     params.kinematics.wheelbase_m = declare_parameter<double>("wheelbase", 0.6075);
     params.kinematics.track_width_m = declare_parameter<double>("track_width", 0.3425);
     params.kinematics.use_4ws_ackermann = declare_parameter<bool>("use_4ws_ackermann", true);

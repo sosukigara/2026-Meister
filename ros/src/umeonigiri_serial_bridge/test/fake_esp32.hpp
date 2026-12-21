@@ -119,9 +119,8 @@ class FakeEsp32 final : public SerialIo {
   }
 
   void AppendState() {
-    int16_t encoders[proto::kNumDriveMotors] = {};
     uint8_t buf[proto::kMaxFrameSize];
-    const auto n = proto::EncodeState(buf, sizeof(buf), encoders, 0, error_flags_);
+    const auto n = proto::EncodeState(buf, sizeof(buf), tx_seq_++, 0, error_flags_);
     rx_.insert(rx_.end(), buf, buf + n);
   }
 
@@ -132,6 +131,7 @@ class FakeEsp32 final : public SerialIo {
   bool dtr_;
   bool app_running_ = false;
   uint8_t error_flags_ = 0;
+  uint8_t tx_seq_ = 0;
   int rts_high_count_ = 0;
   std::vector<uint8_t> rx_;
   std::vector<uint8_t> written_;

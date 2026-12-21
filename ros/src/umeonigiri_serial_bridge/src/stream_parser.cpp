@@ -43,17 +43,23 @@ void StreamFrameParser::Feed(const uint8_t* data, std::size_t len,
     offset += chunk;
 
     while (buf_.size() > head_) {
+      const std::size_t avail = buf_.size() - head_;
       if (buf_[head_] != proto::kHeaderByte) {
         ++head_;
         continue;
       }
-
-      const std::size_t avail = buf_.size() - head_;
       if (avail < 2) {
         break;
       }
+      if (buf_[head_ + 1] != proto::kHeaderByte2) {
+        ++head_;
+        continue;
+      }
+      if (avail < 3) {
+        break;
+      }
 
-      const auto type = static_cast<proto::TypeId>(buf_[head_ + 1]);
+      const auto type = static_cast<proto::TypeId>(buf_[head_ + 2]);
       if (proto::PayloadSize(type) == 0) {
         // Unknown frame type: advance 1 byte and resync.
         ++head_;

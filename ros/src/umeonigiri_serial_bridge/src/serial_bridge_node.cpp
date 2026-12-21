@@ -447,6 +447,8 @@ class SerialBridgeNode final : public rclcpp::Node {
     std::vector<uint8_t> fb_errors;
     std::vector<ImuReport> imus;
     std::vector<ArmFeedback> arm_fbs;
+    std::vector<SteerFeedback> steer_fbs;
+    std::vector<ServoHealth> servo_healths;
     std::string error;
 
     while (!rx_stop_.load(std::memory_order_acquire) && rclcpp::ok()) {
@@ -454,6 +456,8 @@ class SerialBridgeNode final : public rclcpp::Node {
       fb_errors.clear();
       imus.clear();
       arm_fbs.clear();
+      steer_fbs.clear();
+      servo_healths.clear();
       error.clear();
       if (!core_->CurrentLink(&error)) {
         // error is empty while waiting for next reopen interval.
@@ -467,7 +471,10 @@ class SerialBridgeNode final : public rclcpp::Node {
       }
       bool rx_ok = false;
       const std::string rx_error = RunSerialOp(
-          *core_, [&] { rx_ok = core_->RxOnce(&states, &fb_errors, kRxTimeoutMs, &imus, &arm_fbs); });
+          *core_, [&] {
+            rx_ok = core_->RxOnce(&states, &fb_errors, kRxTimeoutMs, &imus, &arm_fbs,
+                                  &steer_fbs, &servo_healths);
+          });
       if (!rx_error.empty()) {
         RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
                               "serial bridge I/O error: %s", rx_error.c_str());
@@ -489,6 +496,12 @@ class SerialBridgeNode final : public rclcpp::Node {
       }
       for (const auto& arm_fb : arm_fbs) {
         feedback_publisher_->PublishArmFeedback(arm_fb);
+      }
+      for (const auto& steer_fb : steer_fbs) {
+        feedback_publisher_->PublishSteerFeedback(steer_fb);
+      }
+      for (const auto& health : servo_healths) {
+        feedback_publisher_->PublishServoHealth(health);
       }
       for (uint8_t code : fb_errors) {
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,

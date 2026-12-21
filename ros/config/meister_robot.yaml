@@ -47,6 +47,7 @@ robot:
     scope: 3S LiPo direct (no DC-DC on actuator rail)
 
 protocol:
+  version: 2
   # FB_STATE の送信周期 [Hz]。1000 の約数のみ（firmware の static_assert で強制）
   feedback_hz: 100
   # ESP32 が最新の指令を適用する周期 [Hz]
@@ -55,10 +56,8 @@ protocol:
   # 軸数。プロトコルのフレーム長はここから決まる
   axes:
     drive_motors: 6
-    # フレーム長は 6ch で凍結（実装は 6 本の PWM サーボを組み立てる）。
-    # 実機構成（ステアリングは前後 4 輪）は robot.chassis.steering.wheels を参照。
-    # ★Phase 2★ フレームを 4ch に縮めるかは未決（破壊的変更。R7）。
-    steering: 6
+    # Protocol v2: 実機 4WS（FL, FR, RL, RR）に一致。
+    steering: 4
     # Phase 1 の実態（arm.cpp が 4 本の PWM サーボを組み立てる: 旋回 / 肩 / 肘 / 手首）。
     # ★Phase 2★ 4 軸構成（旋回・肩・肘・手首）＋ハンド（グリッパー）へ移行する。
     # 移行時は pins.arm_pwm_provisional も同時に見直す。
@@ -87,7 +86,7 @@ uart:
 # 16/17=プロトコルUART(Serial2), 27/13=STS3235バスUART(Serial1), 25/26=IMU I2C
 pins:
   # ステアリングは STS3235 シリアルバスへ移行済み（PWM フォールバック無効: -1）。
-  steer_pwm: [-1, -1, -1, -1, -1, -1]
+  steer_pwm: [-1, -1, -1, -1]
   # ロッカーボギー 4 軸（DS 150 kg PWM）: [rocker_left, rocker_right, bogie_left, bogie_right]
   # GPIO5 はストラップピンのため GPIO21 へ割当。
   rocker_pwm: [4, 21, 18, 19]

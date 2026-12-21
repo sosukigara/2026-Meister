@@ -5,6 +5,9 @@
 #include "sl_config.h"
 #include "sl_control_math.h"
 #include "sl_observer.h"
+#include "sl_power_profile.h"
+#include "sl_protocol.h"
+#include "sl_safety_math.h"
 #include "sl_state_machine.h"
 
 using sl_ctrl::DriveState;
@@ -1002,6 +1005,106 @@ void test_low_speed_if_slip_slowback_reduces_frequency() {
   TEST_ASSERT_TRUE(scale >= sl_cfg::kIfSlipSlowbackMinScale);
 }
 
+
+void test_power_profiles_enforce_hardware_limits() {
+  const auto& bench = sl_cfg::kProfileBench12V6A;
+  const auto& lipo = sl_cfg::kProfileLiPo3SProd;
+  TEST_ASSERT_LESS_OR_EQUAL_FLOAT(sl_cfg::kAbsolutePhaseLimitA, lipo.phase_current_limit_a);
+  TEST_ASSERT_LESS_OR_EQUAL_FLOAT(sl_cfg::kAbsoluteOcTripA, bench.oc_trip_a);
+  TEST_ASSERT_LESS_OR_EQUAL_FLOAT(sl_cfg::kAbsoluteOcTripA, lipo.oc_trip_a);
+  TEST_ASSERT_LESS_OR_EQUAL_FLOAT(sl_cfg::kAbsoluteHardOcTripA, bench.hard_oc_trip_a);
+  TEST_ASSERT_LESS_OR_EQUAL_FLOAT(sl_cfg::kAbsoluteHardOcTripA, lipo.hard_oc_trip_a);
+  TEST_ASSERT_EQUAL_FLOAT(9.9f, lipo.vin_uvlo_trip_v);
+  TEST_ASSERT_EQUAL_FLOAT(0.85f, bench.max_bus_current_a);
+  TEST_ASSERT_EQUAL_FLOAT(2.0f, lipo.max_bus_current_a);
+}
+
+void test_thermal_i2t_derates_then_trips() {
+  sl_ctrl::ThermalI2tGuard guard;
+  auto u = guard.update(2.2f, 0.01f);
+  TEST_ASSERT_FALSE(u.warn);
+  TEST_ASSERT_FALSE(u.trip);
+  for (int i = 0; i < 2000; ++i) u = guard.update(2.2f, 0.01f);
+  TEST_ASSERT_TRUE(u.warn);
+  TEST_ASSERT_FALSE(u.trip);
+  TEST_ASSERT_LESS_THAN_FLOAT(1.0f, u.current_scale);
+  for (int i = 0; i < 3000 && !u.trip; ++i) u = guard.update(2.2f, 0.01f);
+  TEST_ASSERT_TRUE(u.trip);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, u.current_scale);
+  guard.reset();
+  TEST_ASSERT_FALSE(guard.tripped());
+}
+
+void test_sl_protocol_roundtrip_and_stream() {
+  uint8_t buf[sl_proto::kMaxFrameSize];
+  sl_proto::DualVelCommand cmd{325, -450, static_cast<uint8_t>(sl_proto::kCmdDualVelArm | sl_proto::kCmdDualVelSync)};
+  const size_t n = sl_proto::EncodeDualVel(buf, sizeof(buf), 0x2A, cmd);
+  TEST_ASSERT_EQUAL_UINT(sl_proto::FrameSize(sl_proto::kCmdDualVel), n);
+  TEST_ASSERT_EQUAL_UINT8(0xAA, buf[0]);
+  TEST_ASSERT_EQUAL_UINT8(0x55, buf[1]);
+  TEST_ASSERT_TRUE(sl_proto::CheckChecksum(buf, n));
+  sl_proto::Frame f;
+  TEST_ASSERT_TRUE(sl_proto::ParseFrame(buf, n, &f));
+  TEST_ASSERT_EQUAL_UINT8(0x2A, f.seq);
+  sl_proto::DualVelCommand decoded;
+  TEST_ASSERT_TRUE(sl_proto::DecodeDualVel(f, &decoded));
+  TEST_ASSERT_EQUAL_INT16(325, decoded.m0_rps_x100);
+  TEST_ASSERT_EQUAL_INT16(-450, decoded.m1_rps_x100);
+
+  sl_proto::DualStateFeedback fb;
+  fb.m0.wheel_mrad = 12345;
+  fb.m0.vel_rps_x100 = 600;
+  fb.m0.iq_ma = 850;
+  fb.m0.id_ma = -220;
+  fb.m0.st_flags = 3;
+  fb.m1 = fb.m0;
+  fb.vin_mv = 11800;
+  fb.ibus_ma = 2400;
+  fb.thermal_pct = 42;
+  fb.fault_code = 0;
+  fb.rx_crc_err = 0;
+  const size_t sn = sl_proto::EncodeDualState(buf, sizeof(buf), 5, fb);
+  TEST_ASSERT_EQUAL_UINT(sl_proto::FrameSize(sl_proto::kFbDualState), sn);
+  sl_proto::DualStateFeedback out;
+  TEST_ASSERT_TRUE(sl_proto::ParseFrame(buf, sn, &f));
+  TEST_ASSERT_TRUE(sl_proto::DecodeDualState(f, &out));
+  TEST_ASSERT_EQUAL_INT32(12345, out.m0.wheel_mrad);
+  TEST_ASSERT_EQUAL_UINT16(11800, out.vin_mv);
+  TEST_ASSERT_EQUAL_UINT8(42, out.thermal_pct);
+
+  const size_t vel_n = sl_proto::EncodeDualVel(buf, sizeof(buf), 0x2A, cmd);
+  sl_proto::StreamDecoder dec;
+  const uint8_t garbage[] = {0x00, 0xAA, 0x11, 0xAA};
+  bool got = false;
+  for (uint8_t b : garbage) got = dec.feedByte(b, &f) || got;
+  for (size_t i = 0; i < vel_n; ++i) got = dec.feedByte(buf[i], &f) || got;
+  TEST_ASSERT_TRUE(got);
+  TEST_ASSERT_TRUE(sl_proto::DecodeDualVel(f, &decoded));
+  TEST_ASSERT_EQUAL_INT16(325, decoded.m0_rps_x100);
+}
+
+void test_sl_protocol_fault_event_and_calib_ack() {
+  uint8_t buf[sl_proto::kMaxFrameSize];
+  sl_proto::FaultEvent ev{1, sl_proto::kFaultThermalI2t, 2200, 11200, 98765};
+  size_t n = sl_proto::EncodeFaultEvent(buf, sizeof(buf), 9, ev);
+  sl_proto::Frame f;
+  TEST_ASSERT_TRUE(sl_proto::ParseFrame(buf, n, &f));
+  sl_proto::FaultEvent out;
+  TEST_ASSERT_TRUE(sl_proto::DecodeFaultEvent(f, &out));
+  TEST_ASSERT_EQUAL_UINT8(1, out.ch);
+  TEST_ASSERT_EQUAL_UINT8(sl_proto::kFaultThermalI2t, out.fault_code);
+  TEST_ASSERT_EQUAL_UINT16(2200, out.peak_ma);
+  TEST_ASSERT_EQUAL_UINT32(98765, out.uptime_ms);
+
+  sl_proto::CalibAck ack{sl_proto::kCalibIdFlux, 0, 0, 3060, 200};
+  n = sl_proto::EncodeCalibAck(buf, sizeof(buf), 10, ack);
+  sl_proto::CalibAck aout;
+  TEST_ASSERT_TRUE(sl_proto::ParseFrame(buf, n, &f));
+  TEST_ASSERT_TRUE(sl_proto::DecodeCalibAck(f, &aout));
+  TEST_ASSERT_EQUAL_INT32(3060, aout.val0_x1000);
+  TEST_ASSERT_EQUAL_INT32(200, aout.val1_x1000);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_plan_a_startup_handoff_to_closed_loop);
@@ -1043,5 +1146,9 @@ int main() {
   RUN_TEST(test_handoff_gated_by_flux_norm_and_as5600_speed_match);
   RUN_TEST(test_preemptive_desync_guard_falls_back_before_oc);
   RUN_TEST(test_low_speed_if_slip_slowback_reduces_frequency);
+  RUN_TEST(test_power_profiles_enforce_hardware_limits);
+  RUN_TEST(test_thermal_i2t_derates_then_trips);
+  RUN_TEST(test_sl_protocol_roundtrip_and_stream);
+  RUN_TEST(test_sl_protocol_fault_event_and_calib_ack);
   return UNITY_END();
 }

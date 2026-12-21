@@ -243,7 +243,9 @@ constexpr float kDesyncVelErrRadS = 12.0f;        // Observer vs AS5600*gear div
 constexpr uint32_t kDesyncDetectMs = 80;          // Fast debounce for pre-emptive soft fallback
 constexpr float kHandoffCurrentFfMaxRatio = 0.85f;
 constexpr uint32_t kHandoffCurrentFfDecayMs = 300;  // Linearly hand torque from FF to PID_velocity integrator
-constexpr uint32_t kMaxClimbingOpenLoopMs = 15000;  // Emit warning if observer never locks during sustained I/f climb
+constexpr uint32_t kMaxClimbingOpenLoopMs = 15000;
+// F1: low-speed heavy climb progress threshold (was 0.15; 0.04 = ~0.38 wheel RPM).
+constexpr float kClimbingProgressWheelRadS = 0.04f;  // Emit warning if observer never locks during sustained I/f climb
 
 // Outer wheel-side AS5600 loop (100 Hz) & stall/desync detection.
 // Low-bandwidth outer PI (~3-6 Hz) avoids exciting 1/20 gearbox backlash while driving steady error to 0.
@@ -298,7 +300,7 @@ constexpr int kIoTaskPriority = 1;
 
 // Watchdog & telemetry.
 constexpr uint32_t kGuardTimeoutMs = 500;
-constexpr uint32_t kSerialBaud = 115200;
+constexpr uint32_t kSerialBaud = 460800;  // Binary CRC protocol (CLI still works at 460800)
 constexpr uint32_t kTelemetryPeriodMs = 50;  // 20 Hz non-blocking telemetry
 
 }  // namespace sl_cfg

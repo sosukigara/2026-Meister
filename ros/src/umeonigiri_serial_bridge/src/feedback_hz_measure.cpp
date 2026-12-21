@@ -77,8 +77,7 @@ Measurement MeasureFeedbackHz(const std::string& port, int baud, double duration
           continue;
         }
         stamps.push_back(NowSeconds());
-        const std::size_t enc_end = proto::kNumDriveMotors * sizeof(int16_t);
-        if (proto::FrameGetU8(frame, enc_end + 1) & proto::kFbErrorProtocol) {
+        if (proto::FrameGetU8(frame, 1) & proto::kFbErrorProtocol) {
           ++protocol_errors;
         }
       }

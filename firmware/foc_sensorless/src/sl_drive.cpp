@@ -1,5 +1,7 @@
 #include "sl_drive.h"
 
+#include <algorithm>
+
 #include <cmath>
 
 SlDrive::SlDrive(SlBoard& board, const sl_cfg::ChannelPins& pins, int channel_id)
@@ -166,7 +168,7 @@ void SlDrive::applyClosedLoopLimits(float iq_target_a) {
   motor_.PID_current_d.limit = pid_d_lim > 0.25f ? pid_d_lim : 0.25f;
 
   // MTPA optimal negative d-axis current for salient LA8308 (Ld < Lq) within active_current_limit_.
-  last_id_cmd_ = sl_cfg::kEnableMtpaDefault
+  last_id_cmd_ = mtpa_enabled_
                      ? sl_ctrl::computeMtpaId(iq_target_a, psi_m, ld, lq, sl_cfg::kMtpaMaxNegIdA,
                                               active_current_limit_)
                      : 0.0f;
@@ -392,12 +394,14 @@ float SlDrive::readPhaseCurrentMax(PhaseCurrent_s& out_raw) {
 bool SlDrive::checkOverCurrent(uint32_t now_ms, float peak_a) {
   const bool hard_active = !std::isfinite(peak_a) || peak_a >= sl_cfg::kHardOcTripAmps;
   if (hard_oc_db_.update(now_ms, hard_active, sl_cfg::kHardOcTripMs)) {
+    fault_code_ = sl_proto::kFaultOverCurrent;
     emergencyStop("OC_HARD (>3.15A, near +/-3.3A INA240 clip)");
     return false;
   }
 
   const bool soft_active = !std::isfinite(peak_a) || peak_a >= sl_cfg::kOcTripAmps;
   if (oc_db_.update(now_ms, soft_active, sl_cfg::kOcTripMs)) {
+    fault_code_ = sl_proto::kFaultOverCurrent;
     emergencyStop("OC_TRIP (>2.95A / 50ms)");
     return false;
   }
@@ -405,30 +409,49 @@ bool SlDrive::checkOverCurrent(uint32_t now_ms, float peak_a) {
 }
 
 bool SlDrive::checkVinRun(uint32_t now_ms) {
-  if (board_.undervoltageRun()) {
+  const float vin = board_.vinVolts();
+  const bool low = !std::isfinite(vin) || vin < power_profile_.vin_uvlo_trip_v;
+  if (low) {
     if (!vin_low_) {
       vin_low_ = true;
       vin_low_since_ms_ = now_ms;
-    } else if (static_cast<uint32_t>(now_ms - vin_low_since_ms_) >= sl_cfg::kUndervoltageRunMs) {
-      emergencyStop("VIN_LOW (<9.0V / 500ms)");
+    } else if (static_cast<uint32_t>(now_ms - vin_low_since_ms_) >= power_profile_.vin_uvlo_ms) {
+      fault_code_ = sl_proto::kFaultVoltage;
+      emergencyStop("VIN_LOW (UVLO)");
       return false;
     }
   } else {
     vin_low_ = false;
   }
 
-  if (board_.overvoltageTrip()) {
+  const bool high = !std::isfinite(vin) || vin > power_profile_.vin_ovp_hard_v;
+  if (high) {
     if (!vin_high_) {
       vin_high_ = true;
       vin_high_since_ms_ = now_ms;
-    } else if (static_cast<uint32_t>(now_ms - vin_high_since_ms_) >= sl_cfg::kVinOvpTripMs) {
-      emergencyStop("VIN_OVP (>14.5V / 50ms)");
+    } else if (static_cast<uint32_t>(now_ms - vin_high_since_ms_) >= power_profile_.vin_ovp_ms) {
+      fault_code_ = sl_proto::kFaultVoltage;
+      emergencyStop("VIN_OVP");
       return false;
     }
   } else {
     vin_high_ = false;
   }
   return true;
+}
+
+void SlDrive::setPowerProfile(uint8_t profile_code) {
+  power_profile_ = sl_cfg::ProfileByCode(profile_code);
+  max_bus_current_a_ = power_profile_.max_bus_current_a;
+  user_current_limit_ = std::min(user_current_limit_, power_profile_.phase_current_limit_a);
+  Serial.print(F("#PROFILE "));
+  Serial.println(power_profile_.name);
+}
+
+void SlDrive::setMtpaEnabled(bool enabled) {
+  mtpa_enabled_ = enabled;
+  Serial.print(F("#MTPA "));
+  Serial.println(enabled ? 1 : 0);
 }
 
 bool SlDrive::runStep1CurrentSenseCheck() {
@@ -785,6 +808,15 @@ void SlDrive::poll(bool peer_active) {
     observer_.setVinScale(vin_v / sl_cfg::kSupplyVolts);
 #endif
     if (motor_.enabled && !checkVinRun(now_ms)) return;
+    const float phase_rms = std::isfinite(last_peak_a_) ? last_peak_a_ * 0.70710678f : 0.0f;
+    const sl_ctrl::ThermalUpdate thermal =
+        thermal_guard_.update(phase_rms, static_cast<float>(sl_cfg::kOuterLoopPeriodMs) * 1e-3f);
+    thermal_scale_ = thermal.current_scale;
+    if (thermal.trip) {
+      fault_code_ = sl_proto::kFaultThermalI2t;
+      emergencyStop("THERMAL_I2T");
+      return;
+    }
 
     sl_ctrl::StateInput in;
     in.now_ms = now_ms;
@@ -873,14 +905,16 @@ void SlDrive::poll(bool peer_active) {
       const float prev_active_cur = active_current_limit_;
       const float requested_cur = out.closed_loop ? user_current_limit_ : out.openloop_current_a;
       active_current_limit_ =
-          sl_ctrl::computeEffectiveCurrentLimit(requested_cur, v_mag, vin_v, max_bus_current_a_);
+          sl_ctrl::computeEffectiveCurrentLimit(requested_cur * thermal_scale_, v_mag, vin_v,
+                                                max_bus_current_a_);
       // Regenerative OVP foldback: taper braking current smoothly above 13.0 V before hitting 14.5 V OVP.
       // Use signed electrical power (Vq*Iq + Vd*Id < 0) so regen is detected accurately in both
       // closed-loop and open-loop I/f (where forced open-loop Iq is always positive regardless of sign).
       const float p_elec =
           motor_.voltage.q * motor_.current.q + motor_.voltage.d * motor_.current.d;
       const bool regenerating = !std::isfinite(p_elec) || p_elec < 0.0f;
-      if (regenerating && (!std::isfinite(vin_v) || vin_v > sl_cfg::kVinOvpFoldbackStartV)) {
+      if (regenerating &&
+          (!std::isfinite(vin_v) || vin_v > power_profile_.vin_ovp_foldback_v)) {
         active_current_limit_ *= sl_ctrl::computeOvpRegenScale(vin_v);
       }
 
@@ -1596,6 +1630,37 @@ void SlDrive::printTelemetryIfDue(uint32_t now_ms) {
 #else
   Serial.println(F("0.000,0.000"));
 #endif
+}
+
+void SlDrive::fillBinaryTelemetry(sl_proto::DualStateFeedback* fb, int channel_index) const {
+  if (fb == nullptr) return;
+  sl_proto::DualStateM0& m = (channel_index == 0) ? fb->m0 : fb->m1;
+  m.wheel_mrad = static_cast<int32_t>(lroundf(board_.wheelAngleRad() * 1000.0f));
+  const float wheel_rad_s = board_.wheelVelocityRadS();
+  m.vel_rps_x100 = static_cast<int16_t>(
+      lroundf(wheel_rad_s / _2PI * sl_cfg::kGearRatio * 100.0f));
+  m.iq_ma = static_cast<int16_t>(lroundf(motor_.current.q * 1000.0f));
+  m.id_ma = static_cast<int16_t>(lroundf(motor_.current.d * 1000.0f));
+  uint8_t flags = 0;
+  if (faulted()) flags |= 0x01;
+  if (enabled()) flags |= 0x02;
+  if (last_out_.closed_loop) flags |= 0x04;
+  if (last_out_.resync_triggered || resync_telem_pending_) flags |= 0x08;
+  if (sl_ctrl::driveStateName(last_out_.state) != nullptr &&
+      last_out_.state == sl_ctrl::DriveState::OPENLOOP_RAMP) {
+    flags |= 0x10;
+  }
+  m.st_flags = flags;
+  if (channel_index == 0) {
+    fb->vin_mv = static_cast<uint16_t>(std::max(0.0f, board_.vinVolts()) * 1000.0f);
+    fb->ibus_ma = static_cast<uint16_t>(std::max(0.0f, last_bus_current_est_) * 1000.0f);
+    const float e_trip = thermal_guard_.config().e_trip_a2s > 0.0f
+                             ? thermal_guard_.config().e_trip_a2s
+                             : 1.0f;
+    const float pct = 100.0f * thermal_guard_.energy() / e_trip;
+    fb->thermal_pct = static_cast<uint8_t>(std::min(100.0f, std::max(0.0f, pct)));
+    fb->fault_code = fault_code_;
+  }
 }
 
 void SlDrive::printBridgeTelemetryIfDue(uint32_t now_ms) {

@@ -85,9 +85,15 @@ def generate_launch_description():
         'max_linear_vel', default_value='0.396',
         description='駆動上限速度 [m/s]（foc_rover 閉ループ上限 14 rps / 20:1 / φ180mm -> 0.396）')
 
+    drive_profile_arg = DeclareLaunchArgument(
+        'drive_profile', default_value='mainboard_only',
+        description='foc_production (enable_foc_bridge=true, 460800 bps, FOC wheel feedback) または mainboard_only (ベンチ互換)')
     enable_foc_bridge_arg = DeclareLaunchArgument(
         'enable_foc_bridge', default_value='false',
         description='foc_rover 3基板ブリッジ (umeonigiri_foc_bridge) を起動するか')
+    foc_baud_arg = DeclareLaunchArgument(
+        'foc_baud', default_value='460800',
+        description='FOC 3基板のバイナリ CRC 通信ボーレート')
     foc_front_port_arg = DeclareLaunchArgument('foc_front_port', default_value='')
     foc_mid_port_arg = DeclareLaunchArgument('foc_mid_port', default_value='')
     foc_rear_port_arg = DeclareLaunchArgument('foc_rear_port', default_value='')
@@ -227,7 +233,10 @@ def generate_launch_description():
         executable='umeonigiri_foc_bridge',
         name='umeonigiri_foc_bridge',
         prefix=little_core_prefix,
-        condition=IfCondition(LaunchConfiguration('enable_foc_bridge')),
+        condition=IfCondition(PythonExpression([
+            "'true' if ('", LaunchConfiguration('drive_profile'),
+            "' == 'foc_production' or '", LaunchConfiguration('enable_foc_bridge'),
+            "'.lower() == 'true') else 'false'"])),
         output='screen',
         parameters=[{
             'front_port': LaunchConfiguration('foc_front_port'),
@@ -237,6 +246,7 @@ def generate_launch_description():
             'max_linear_vel': LaunchConfiguration('max_linear_vel'),
             'max_motor_rps': LaunchConfiguration('foc_max_motor_rps'),
             'cmd_vel_topic': '/chassis/cmd_vel_eff',
+            'baud': LaunchConfiguration('foc_baud'),
         }],
     )
 
@@ -497,7 +507,9 @@ def generate_launch_description():
         map_arg,
         wheelbase_arg,
         max_linear_vel_arg,
+        drive_profile_arg,
         enable_foc_bridge_arg,
+        foc_baud_arg,
         foc_front_port_arg,
         foc_mid_port_arg,
         foc_rear_port_arg,
