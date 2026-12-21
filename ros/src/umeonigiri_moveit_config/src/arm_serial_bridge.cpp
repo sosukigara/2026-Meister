@@ -179,13 +179,13 @@ private:
 
   void send_arm_radians(const umeonigiri_grasp::Joint4 & q)
   {
-    // Clamp to URDF mechanical limits before converting to servo tenths-of-degree.
-    static constexpr std::array<double, 4> kMinLim = {-2.50, -1.57, -2.60, -2.60};
-    static constexpr std::array<double, 4> kMaxLim = {2.50, 1.85, 2.60, 2.60};
+    // Clamp to the single-source URDF mechanical limits from ArmGeometry.
+    static const umeonigiri_grasp::ArmGeometry kGeom{};
     std_msgs::msg::Int16MultiArray msg;
     msg.data.resize(4);
     for (size_t i = 0; i < 4; ++i) {
-      const double safe_q = std::isfinite(q[i]) ? std::clamp(q[i], kMinLim[i], kMaxLim[i]) : 0.0;
+      const auto [lo, hi] = kGeom.limits[i];
+      const double safe_q = std::isfinite(q[i]) ? std::clamp(q[i], lo, hi) : 0.0;
       msg.data[i] = umeonigiri_grasp::rad_to_servo_tenths(safe_q, axis_maps_[i]);
     }
     arm_pub_->publish(msg);

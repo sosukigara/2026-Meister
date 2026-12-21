@@ -26,6 +26,7 @@ find_package(std_srvs REQUIRED)
 find_package(rcl_interfaces REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgcodecs imgproc)
 find_package(nlohmann_json REQUIRED)
+find_package(ZLIB REQUIRED)
 find_package(ament_cmake_gtest REQUIRED)
 
 # cpp-httplib は CMake config を同梱しない (0.14.3 時点) ので pkg-config で引く。
@@ -72,6 +73,7 @@ ament_target_dependencies(umeonigiri_webnav_core
 target_link_libraries(umeonigiri_webnav_core
   ${OpenCV_LIBS}
   nlohmann_json::nlohmann_json
+  ZLIB::ZLIB
   PkgConfig::HTTPLIB
 )
 

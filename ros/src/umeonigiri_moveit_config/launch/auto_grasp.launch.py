@@ -509,17 +509,21 @@ def launch_setup(context, *args, **kwargs):
         )
     )
 
-    move_group_params = moveit_config.to_dict()
-    move_group_params['use_sim_time'] = use_sim_time
-    actions.append(
-        Node(
-            package='moveit_ros_move_group',
-            executable='move_group',
-            prefix=big_prefix,
-            output='screen',
-            parameters=[move_group_params],
-        )
+    use_move_group = (
+        LaunchConfiguration('use_move_group').perform(context).lower() in ('true', '1', 'yes')
     )
+    if use_move_group:
+        move_group_params = moveit_config.to_dict()
+        move_group_params['use_sim_time'] = use_sim_time
+        actions.append(
+            Node(
+                package='moveit_ros_move_group',
+                executable='move_group',
+                prefix=big_prefix,
+                output='screen',
+                parameters=[move_group_params],
+            )
+        )
 
     if is_sim and with_gazebo:
         actions.append(
@@ -684,6 +688,14 @@ def generate_launch_description():
                 'base_link',
                 default_value='virtual_arm_base_link',
                 description='Root link of the arm attached to world frame.',
+            ),
+            DeclareLaunchArgument(
+                'use_move_group',
+                default_value='false',
+                description=(
+                    'Launch MoveIt move_group (optional; auto_grasp_node uses '
+                    'analytical 4-DOF IK directly).'
+                ),
             ),
             DeclareLaunchArgument(
                 'rk3588_affinity',

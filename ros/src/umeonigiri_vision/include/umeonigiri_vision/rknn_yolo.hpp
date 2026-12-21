@@ -3,9 +3,14 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
+#include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
+#include <queue>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -93,6 +98,10 @@ class RknnYoloPool
 {
 public:
   RknnYoloPool(const std::string & model_path, int workers = 3, int input_size = 640);
+  ~RknnYoloPool();
+
+  RknnYoloPool(const RknnYoloPool &) = delete;
+  RknnYoloPool & operator=(const RknnYoloPool &) = delete;
 
   bool ok() const {return !workers_.empty();}
   size_t worker_count() const {return workers_.size();}
@@ -112,8 +121,16 @@ public:
   std::vector<YoloBox> Detect(const cv::Mat & image_bgr, float conf_thres, float iou_thres);
 
 private:
+  std::future<std::vector<YoloBox>> EnqueueDetect(
+    size_t worker_idx, cv::Mat image_bgr, float conf_thres, float iou_thres);
+
   std::vector<std::unique_ptr<RknnYolo>> workers_;
   std::vector<std::unique_ptr<std::mutex>> worker_mutexes_;
+  std::vector<std::thread> task_threads_;
+  std::mutex task_mutex_;
+  std::condition_variable task_cv_;
+  std::queue<std::function<void()>> task_queue_;
+  bool stop_tasks_ = false;
   std::atomic<double> last_infer_ms_{0.0};
   std::atomic<uint64_t> tile_phase_{0};
 };

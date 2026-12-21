@@ -82,6 +82,17 @@ public:
     if (!std::isfinite(lidar_offset_y_)) {
       lidar_offset_y_ = 0.0;
     }
+    // Optional chassis self-occlusion box mask in lidar frame (CAD defaults around offset x=-0.0577).
+    mask_box_enabled_ = this->declare_parameter<bool>("mask_box_enabled", false);
+    mask_box_min_x_ = this->declare_parameter<double>("mask_box_min_x", -0.336);
+    mask_box_max_x_ = this->declare_parameter<double>("mask_box_max_x", 0.452);
+    mask_box_min_y_ = this->declare_parameter<double>("mask_box_min_y", -0.224);
+    mask_box_max_y_ = this->declare_parameter<double>("mask_box_max_y", 0.224);
+    if (!std::isfinite(mask_box_min_x_) || !std::isfinite(mask_box_max_x_) ||
+        !std::isfinite(mask_box_min_y_) || !std::isfinite(mask_box_max_y_) ||
+        mask_box_min_x_ >= mask_box_max_x_ || mask_box_min_y_ >= mask_box_max_y_) {
+      mask_box_enabled_ = false;
+    }
     filter_cfg_ = umeonigiri_lidar::SanitizeScanFilterConfig(filter_cfg_);
 
     if (bins_ < 90 || bins_ > 7200) {
@@ -581,6 +592,15 @@ private:
         range_m < range_min_ || range_m > range_max_) {
       return;
     }
+    if (mask_box_enabled_) {
+      const double rad = final_deg * kDegToRad;
+      const double px = range_m * std::cos(rad);
+      const double py = range_m * std::sin(rad);
+      if (px >= mask_box_min_x_ && px <= mask_box_max_x_ &&
+          py >= mask_box_min_y_ && py <= mask_box_max_y_) {
+        return;
+      }
+    }
 
     const int index = umeonigiri_lidar::ComputeScanBinIndex(final_deg, bins_);
     if (index < 0) {
@@ -675,6 +695,11 @@ private:
   double angle_offset_deg_;
   double lidar_offset_x_{-0.0577};
   double lidar_offset_y_{0.0};
+  bool mask_box_enabled_{false};
+  double mask_box_min_x_{-0.336};
+  double mask_box_max_x_{0.452};
+  double mask_box_min_y_{-0.224};
+  double mask_box_max_y_{0.224};
 
   bool clockwise_;
   umeonigiri_lidar::ScanFilterConfig filter_cfg_{};

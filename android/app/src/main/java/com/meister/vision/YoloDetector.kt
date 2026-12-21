@@ -59,6 +59,7 @@ class YoloDetector(
     private val inputBuffer: FloatBuffer
     private val inputPixels: IntArray
     private val inputShape: LongArray
+    private var outputFlat: FloatArray = FloatArray(0)
     private val paddedBitmap: Bitmap
     private val paddedCanvas: Canvas
     private val srcRect = Rect()
@@ -157,13 +158,29 @@ class YoloDetector(
 
         lastPreMs = (System.nanoTime() - tPre0) / 1_000_000
         val tInfer0 = System.nanoTime()
-        val channels: Array<FloatArray> = try {
+        val gridCells: Int = try {
             OnnxTensor.createTensor(env, inputBuffer, inputShape).use { tensor ->
                 session.run(mapOf(inputName to tensor)).use { result ->
-                    @Suppress("UNCHECKED_CAST")
-                    val batch = result[0].value as Array<Array<FloatArray>>
-                    if (batch.isEmpty()) return emptyList()
-                    batch[0]
+                    val outTensor = result[0] as OnnxTensor
+                    val shape = outTensor.info.shape
+                    if (shape.size != 3 || shape[0] < 1L || shape[1].toInt() != YoloPostprocess.CHANNELS) {
+                        Log.e(TAG, "unexpected output shape: ${shape.contentToString()}")
+                        return emptyList()
+                    }
+                    val cells = shape[2].toInt()
+                    val needed = YoloPostprocess.CHANNELS * cells
+                    if (cells <= 0) {
+                        Log.e(TAG, "malformed output grid cells: $cells")
+                        return emptyList()
+                    }
+                    if (outputFlat.size < needed) {
+                        outputFlat = FloatArray(needed)
+                    }
+                    // Copy flat FloatBuffer into a reusable array to avoid 85+ nested array allocations/frame.
+                    val fb = outTensor.floatBuffer
+                    fb.rewind()
+                    fb.get(outputFlat, 0, needed)
+                    cells
                 }
             }
         } catch (e: Exception) {
@@ -171,17 +188,8 @@ class YoloDetector(
             return emptyList()
         }
         lastInferMs = (System.nanoTime() - tInfer0) / 1_000_000
-        if (channels.size != YoloPostprocess.CHANNELS) {
-            Log.e(TAG, "unexpected channels: ${channels.size}")
-            return emptyList()
-        }
-        val gridCells = channels[0].size
-        if (gridCells == 0 || channels.any { it.size != gridCells }) {
-            Log.e(TAG, "malformed output grid cells: $gridCells")
-            return emptyList()
-        }
         return YoloPostprocess.postprocess(
-            channels, gridCells, lb, input.width, input.height, threshold, IOU_THRESHOLD,
+            outputFlat, gridCells, lb, input.width, input.height, threshold, IOU_THRESHOLD,
         )
     }
 

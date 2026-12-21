@@ -817,6 +817,56 @@ RknnYoloPool::RknnYoloPool(const std::string & model_path, int workers, int inpu
     workers_.push_back(std::move(inst));
     worker_mutexes_.push_back(std::make_unique<std::mutex>());
   }
+  // Persistent worker threads avoid spawning 1-2 std::async threads per frame in DetectDualScale.
+  const size_t bg_threads = workers_.size() > 1 ? (workers_.size() - 1) : 0;
+  task_threads_.reserve(bg_threads);
+  for (size_t i = 0; i < bg_threads; ++i) {
+    task_threads_.emplace_back([this]() {
+      for (;;) {
+        std::function<void()> task;
+        {
+          std::unique_lock<std::mutex> lock(task_mutex_);
+          task_cv_.wait(lock, [this]() {return stop_tasks_ || !task_queue_.empty();});
+          if (stop_tasks_ && task_queue_.empty()) {
+            return;
+          }
+          task = std::move(task_queue_.front());
+          task_queue_.pop();
+        }
+        task();
+      }
+    });
+  }
+}
+
+RknnYoloPool::~RknnYoloPool()
+{
+  {
+    std::lock_guard<std::mutex> lock(task_mutex_);
+    stop_tasks_ = true;
+  }
+  task_cv_.notify_all();
+  for (auto & t : task_threads_) {
+    if (t.joinable()) {
+      t.join();
+    }
+  }
+}
+
+std::future<std::vector<YoloBox>> RknnYoloPool::EnqueueDetect(
+  size_t worker_idx, cv::Mat image_bgr, float conf_thres, float iou_thres)
+{
+  auto task = std::make_shared<std::packaged_task<std::vector<YoloBox>()>>(
+    [this, worker_idx, img = std::move(image_bgr), conf_thres, iou_thres]() {
+      return DetectOnWorker(worker_idx, img, conf_thres, iou_thres);
+    });
+  auto fut = task->get_future();
+  {
+    std::lock_guard<std::mutex> lock(task_mutex_);
+    task_queue_.push([task]() {(*task)();});
+  }
+  task_cv_.notify_one();
+  return fut;
 }
 
 std::vector<YoloBox> RknnYoloPool::DetectOnWorker(
@@ -897,16 +947,8 @@ std::vector<YoloBox> RknnYoloPool::DetectDualScale(
     const size_t l_idx = (p_idx + 1) % workers_.size();
     const size_t r_idx = (p_idx + 2) % workers_.size();
 
-    auto left_future = std::async(
-      std::launch::async,
-      [this, l_idx, left_crop, conf_thres, iou_thres]() {
-        return DetectOnWorker(l_idx, left_crop, conf_thres, iou_thres);
-      });
-    auto right_future = std::async(
-      std::launch::async,
-      [this, r_idx, right_crop, conf_thres, iou_thres]() {
-        return DetectOnWorker(r_idx, right_crop, conf_thres, iou_thres);
-      });
+    auto left_future = EnqueueDetect(l_idx, left_crop, conf_thres, iou_thres);
+    auto right_future = EnqueueDetect(r_idx, right_crop, conf_thres, iou_thres);
     const auto full_boxes = DetectOnWorker(p_idx, image_bgr, conf_thres, iou_thres);
     const auto left_boxes = left_future.get();
     const auto right_boxes = right_future.get();
@@ -932,11 +974,7 @@ std::vector<YoloBox> RknnYoloPool::DetectDualScale(
       ? ((primary_worker + 1) % workers_.size())
       : (secondary_worker % workers_.size());
 
-    auto crop_future = std::async(
-      std::launch::async,
-      [this, sec_idx, cropped, conf_thres, iou_thres]() {
-        return DetectOnWorker(sec_idx, cropped, conf_thres, iou_thres);
-      });
+    auto crop_future = EnqueueDetect(sec_idx, cropped, conf_thres, iou_thres);
     const auto full_boxes = DetectOnWorker(primary_worker, image_bgr, conf_thres, iou_thres);
     const auto crop_boxes = crop_future.get();
 

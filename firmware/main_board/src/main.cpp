@@ -1,6 +1,10 @@
 #ifdef ARDUINO
 
 #include <Arduino.h>
+#ifdef ESP32
+#include <esp_system.h>
+#include <esp_task_wdt.h>
+#endif
 
 #include "command_dispatch.h"
 #include "feedback.h"
@@ -14,6 +18,9 @@ namespace {
 meister::CommandDispatch gDispatch;
 meister::Feedback gFeedback;
 meister::ImuReporter gImu;
+#ifdef ESP32
+bool gWdtSubscribed = false;
+#endif
 
 }  // namespace
 
@@ -25,12 +32,23 @@ void setup() {
   const bool servoOk = gDispatch.begin();
   gImu.begin();
 
+#ifdef ESP32
+  MSTE_LOG("[meister-esp] reset_reason=%d\n", static_cast<int>(esp_reset_reason()));
+  const esp_err_t wdtErr = esp_task_wdt_add(nullptr);
+  gWdtSubscribed = (wdtErr == ESP_OK || wdtErr == ESP_ERR_INVALID_ARG);
+#endif
+
   MSTE_LOG("[meister-esp] boot OK (servos=%s)\n", servoOk ? "ok" : "FAIL");
   MSTE_LOG("[meister-esp] uart=%s baud=%lu\n", meister::config::kProtoPortName,
            static_cast<unsigned long>(meister::config::kProtoBaudActive));
 }
 
 void loop() {
+#ifdef ESP32
+  if (gWdtSubscribed) {
+    esp_task_wdt_reset();
+  }
+#endif
   const uint32_t now = millis();
   constexpr size_t kMaxRxBytesPerLoop = 64;
   size_t rxCount = 0;

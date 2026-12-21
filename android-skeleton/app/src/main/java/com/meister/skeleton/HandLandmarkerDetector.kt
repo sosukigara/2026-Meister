@@ -3,9 +3,11 @@ package com.meister.skeleton
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RectF
+import android.os.Build
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
+import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 
@@ -63,12 +65,14 @@ class HandLandmarkerDetector(
         } catch (e: Exception) {
             throw IllegalStateException("model asset missing: $modelAssetPath", e)
         }
-        // Try delegates in order NPU -> GPU -> CPU, probing inference to catch runtime failures.
-        val delegates = listOf(
-            Delegate.NPU to "NPU",
-            Delegate.GPU to "GPU",
-            Delegate.CPU to "CPU",
-        )
+        // Try delegates in order NPU (Android 12+) -> GPU -> CPU, probing inference to catch runtime failures.
+        val delegates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Delegate.NPU to "NPU")
+            }
+            add(Delegate.GPU to "GPU")
+            add(Delegate.CPU to "CPU")
+        }
         var chosen: Pair<HandLandmarker, String>? = null
         var lastError: Throwable? = null
         for ((delegate, name) in delegates) {
@@ -93,11 +97,27 @@ class HandLandmarkerDetector(
     fun label(): String = "HandLandmarker+$delegateName"
 
     // Synchronous inference; timestampMs must be monotonically increasing (CameraX frame timestamp).
-    fun detectHands(input: Bitmap, threshold: Float, timestampMs: Long): List<HandResult> {
+    // Passing rotationDegrees lets MediaPipe rotate inside its GPU/native graph without CPU Bitmap copy.
+    fun detectHands(
+        input: Bitmap,
+        threshold: Float,
+        timestampMs: Long,
+        rotationDegrees: Int = 0,
+    ): List<HandResult> {
         val mpImage = BitmapImageBuilder(input).build()
         try {
-            val result = landmarker.detectForVideo(mpImage, timestampMs)
-            return mapResult(result, threshold, input.width, input.height)
+            val result = if (rotationDegrees != 0) {
+                val opts = ImageProcessingOptions.builder()
+                    .setRotationDegrees(rotationDegrees)
+                    .build()
+                landmarker.detectForVideo(mpImage, opts, timestampMs)
+            } else {
+                landmarker.detectForVideo(mpImage, timestampMs)
+            }
+            val swapped = rotationDegrees == 90 || rotationDegrees == 270
+            val outW = if (swapped) input.height else input.width
+            val outH = if (swapped) input.width else input.height
+            return mapResult(result, threshold, outW, outH)
         } finally {
             mpImage.close()
         }

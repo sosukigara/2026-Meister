@@ -204,9 +204,13 @@ class MainActivity : AppCompatActivity() {
             val activeFake = fake
             if (activeDetector == null && activeFake == null) return
             val tJpeg0 = System.nanoTime()
-            val bitmap = image.toRgbBitmap()
+            val rotation = image.imageInfo.rotationDegrees
+            val bitmap = image.toBitmap()
             val tJpeg = (System.nanoTime() - tJpeg0) / 1_000_000
             try {
+                val swapped = rotation == 90 || rotation == 270
+                val bmpW = if (swapped) bitmap.height else bitmap.width
+                val bmpH = if (swapped) bitmap.width else bitmap.height
                 val rawTsMs = image.imageInfo.timestamp / 1_000_000
                 val tsMs = maxOf(rawTsMs, lastTimestampMs + 1L)
                 lastTimestampMs = tsMs
@@ -214,8 +218,9 @@ class MainActivity : AppCompatActivity() {
                     bitmap,
                     threshold,
                     tsMs,
+                    rotation,
                 )
-                    ?: activeFake?.detectHands(bitmap.width, bitmap.height, threshold)
+                    ?: activeFake?.detectHands(bmpW, bmpH, threshold)
                     ?: return
                 val ms = (System.nanoTime() - t0) / 1_000_000
                 val tInfer = ms - tJpeg
@@ -241,8 +246,6 @@ class MainActivity : AppCompatActivity() {
                             " hands=${results.size}$topStr thr=$threshold",
                     )
                 }
-                val bmpW = bitmap.width
-                val bmpH = bitmap.height
                 val fpsSnap = counter.fps()
                 val inferMsSnap = counter.lastInferenceMs()
                 val cpuSnap = lastCpu
