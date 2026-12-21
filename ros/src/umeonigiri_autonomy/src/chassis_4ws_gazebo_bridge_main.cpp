@@ -126,6 +126,22 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
                 kChassisWheelRadiusM, max_wheel_speed_mps_);
   }
 
+  void PublishZeroVelocity() {
+    std_msgs::msg::Float64 zero_msg;
+    zero_msg.data = 0.0;
+    for (size_t i = 0; i < kChassisWheels.size(); ++i) {
+      if (wheel_pubs_[i]) {
+        wheel_pubs_[i]->publish(zero_msg);
+        last_wheel_w_[i] = 0.0;
+        pub_wheel_w_[i] = 0.0;
+      }
+    }
+  }
+
+  ~Chassis4wsGazeboBridge() override {
+    PublishZeroVelocity();
+  }
+
  private:
   void OnSuspensionCmd(const sensor_msgs::msg::JointState& msg) {
     const size_t n = std::min(msg.name.size(), msg.position.size());
@@ -327,7 +343,10 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
 
 int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<Chassis4wsGazeboBridge>());
+  auto node = std::make_shared<Chassis4wsGazeboBridge>();
+  rclcpp::on_shutdown([node]() { node->PublishZeroVelocity(); });
+  rclcpp::spin(node);
+  node->PublishZeroVelocity();
   rclcpp::shutdown();
   return 0;
 }

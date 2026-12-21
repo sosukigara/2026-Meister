@@ -461,18 +461,21 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
       const bool climbing_progress = in.outer_loop_enabled && in.as5600_ok &&
                                      sameSign(in.wheel_meas_rad_s, cmd) &&
                                      std::fabs(in.wheel_meas_rad_s) >= 0.15f;
-      if (climbing_progress) {
+      const uint32_t openloop_total_ms =
+          static_cast<uint32_t>(in.now_ms - openloop_total_enter_ms_);
+      const bool hard_openloop_expired =
+          openloop_total_ms >= (sl_cfg::kMaxClimbingOpenLoopMs * 2u);
+      if (climbing_progress && !hard_openloop_expired) {
         state_enter_ms_ = in.now_ms;
-        if (!slow_lock_warned_ &&
-            static_cast<uint32_t>(in.now_ms - openloop_total_enter_ms_) >=
-                sl_cfg::kMaxClimbingOpenLoopMs) {
+        if (!slow_lock_warned_ && openloop_total_ms >= sl_cfg::kMaxClimbingOpenLoopMs) {
           slow_lock_warned_ = true;
           out.observer_lock_slow = true;
         }
       }
 
       if (state_ == DriveState::OPENLOOP_RAMP &&
-          static_cast<uint32_t>(in.now_ms - state_enter_ms_) >= sl_cfg::kStartupTimeoutMs) {
+          (hard_openloop_expired ||
+           static_cast<uint32_t>(in.now_ms - state_enter_ms_) >= sl_cfg::kStartupTimeoutMs)) {
         if (++resync_count_ > sl_cfg::kMaxResyncAttempts) {
           fault_ = FaultReason::STARTUP_TIMEOUT;
           enterState(DriveState::FAULT, in.now_ms, out);

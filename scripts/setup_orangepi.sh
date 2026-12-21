@@ -9,6 +9,10 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
 fi
 
 TARGET_USER="${1:-${SUDO_USER:-so}}"
+if [[ ! "$TARGET_USER" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]] || ! id -u "$TARGET_USER" >/dev/null 2>&1; then
+  echo "ERROR: Invalid or unknown user: $TARGET_USER" >&2
+  exit 1
+fi
 
 echo "=== 1. Add $TARGET_USER to dialout group (ESP32 / LD-D500 / M5Stack IMU serial access) ==="
 if id -nG "$TARGET_USER" | tr ' ' '\n' | grep -qx dialout; then
@@ -41,6 +45,9 @@ elif ! grep -q "rknn_mem_sync" /usr/local/include/rknn/rknn_api.h 2>/dev/null; t
   TMP_RKNN="$(mktemp -d)"
   trap 'rm -rf "$TMP_RKNN"' EXIT
   curl -fsSL -o "$TMP_RKNN/librknnrt.so" "$RKNN_RAW/aarch64/librknnrt.so"
+  if [[ -n "${RKNN_SHA256:-}" ]]; then
+    echo "${RKNN_SHA256}  $TMP_RKNN/librknnrt.so" | sha256sum -c -
+  fi
   curl -fsSL -o "$TMP_RKNN/rknn_api.h" "$RKNN_RAW/include/rknn_api.h"
   curl -fsSL -o "$TMP_RKNN/rknn_matmul_api.h" "$RKNN_RAW/include/rknn_matmul_api.h"
   curl -fsSL -o "$TMP_RKNN/rknn_custom_op.h" "$RKNN_RAW/include/rknn_custom_op.h"

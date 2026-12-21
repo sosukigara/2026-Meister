@@ -87,7 +87,10 @@ def expect(
 def send(ser: SerialPortLike, cmd: str, quiet: bool = False) -> None:
     if not quiet:
         print(f"> {cmd}", flush=True)
-    ser.write((cmd + "\n").encode("ascii"))
+    payload = (cmd + "\n").encode("ascii")
+    written = ser.write(payload)
+    if written is not None and written != len(payload):
+        raise OSError(f"short serial write for {cmd!r}: {written}/{len(payload)} bytes")
 
 
 _FAULT_RE = re.compile(r"(?:^|\s|#)(?:FAULT|ERR)\b")
@@ -116,71 +119,77 @@ def run(
         return 1
 
     send(ser, "O 1")
-    open_loop_lines: list[str] = []
-    ol_end = time.monotonic() + hold_s
-    while time.monotonic() < ol_end:
-        raw = ser.readline()
-        if not raw:
-            continue
-        line = raw.decode("ascii", "replace").strip()
-        if line:
-            print(f"< {line}", flush=True)
-            open_loop_lines.append(line)
-            if _has_fault(line):
-                break
-    send(ser, "S")
-    if not expect(ser, "#STOP", 2.0, observed=open_loop_lines):
-        print("ERR: board did not acknowledge #STOP after open-loop spin", file=sys.stderr)
-        return 1
-    if any(_has_fault(line) for line in open_loop_lines):
-        print("ERR: board reported fault/error during open-loop spin", file=sys.stderr)
-        return 1
-    time.sleep(11.0)  # open-loop 10 s cooldown before next motion
-
-    if not skip_probe:
-        send(ser, "I")
-        if not expect(ser, "CUR_DRIVE_C", 5.0):
-            print("ERR: 3-phase current probe did not complete", file=sys.stderr)
-            return 1
-        time.sleep(2.5)  # 2 s probe cooldown
-
-    send(ser, "C")
-    if not expect(ser, "CAL_OK", 10.0):
-        print("ERR: alignment failed (magnet gap / wiring / 12 V supply?)", file=sys.stderr)
-        return 1
-
-    send(ser, f"L {current_limit:.2f}")
-    if not expect(ser, "CUR_LIM", 2.0):
-        print(f"ERR: L {current_limit:.2f} refused", file=sys.stderr)
-        return 1
-
-    for rps in ramp:
-        print(f"> W {rps} (holding {hold_s:.1f}s at 10 Hz deadman)", flush=True)
-        end = time.monotonic() + hold_s
-        next_tx = time.monotonic()
-        while time.monotonic() < end:
-            now = time.monotonic()
-            if now >= next_tx:
-                send(ser, f"W {rps}", quiet=True)
-                next_tx = now + DEADMAN_PERIOD_S
+    try:
+        open_loop_lines: list[str] = []
+        ol_end = time.monotonic() + hold_s
+        while time.monotonic() < ol_end:
             raw = ser.readline()
-            if raw:
-                line = raw.decode("ascii", "replace").strip()
-                if line:
-                    print(f"< {line}", flush=True)
-                    if _has_fault(line):
-                        print(f"ERR: board faulted during W {rps}", file=sys.stderr)
-                        send(ser, "S")
-                        expect(ser, "#STOP", 2.0)
-                        return 1
+            if not raw:
+                continue
+            line = raw.decode("ascii", "replace").strip()
+            if line:
+                print(f"< {line}", flush=True)
+                open_loop_lines.append(line)
+                if _has_fault(line):
+                    break
         send(ser, "S")
-        if not expect(ser, "#STOP", 2.0):
-            print(f"ERR: board did not acknowledge #STOP after W {rps}", file=sys.stderr)
+        if not expect(ser, "#STOP", 2.0, observed=open_loop_lines):
+            print("ERR: board did not acknowledge #STOP after open-loop spin", file=sys.stderr)
             return 1
-        time.sleep(1.0)
+        if any(_has_fault(line) for line in open_loop_lines):
+            print("ERR: board reported fault/error during open-loop spin", file=sys.stderr)
+            return 1
+        time.sleep(11.0)  # open-loop 10 s cooldown before next motion
 
-    print("OK: sequence complete, check #IOL / CSV telemetry above", flush=True)
-    return 0
+        if not skip_probe:
+            send(ser, "I")
+            if not expect(ser, "CUR_DRIVE_C", 5.0):
+                print("ERR: 3-phase current probe did not complete", file=sys.stderr)
+                return 1
+            time.sleep(2.5)  # 2 s probe cooldown
+
+        send(ser, "C")
+        if not expect(ser, "CAL_OK", 10.0):
+            print("ERR: alignment failed (magnet gap / wiring / 12 V supply?)", file=sys.stderr)
+            return 1
+
+        send(ser, f"L {current_limit:.2f}")
+        if not expect(ser, "CUR_LIM", 2.0):
+            print(f"ERR: L {current_limit:.2f} refused", file=sys.stderr)
+            return 1
+
+        for rps in ramp:
+            print(f"> W {rps} (holding {hold_s:.1f}s at 10 Hz deadman)", flush=True)
+            end = time.monotonic() + hold_s
+            next_tx = time.monotonic()
+            while time.monotonic() < end:
+                now = time.monotonic()
+                if now >= next_tx:
+                    send(ser, f"W {rps}", quiet=True)
+                    next_tx = now + DEADMAN_PERIOD_S
+                raw = ser.readline()
+                if raw:
+                    line = raw.decode("ascii", "replace").strip()
+                    if line:
+                        print(f"< {line}", flush=True)
+                        if _has_fault(line):
+                            print(f"ERR: board faulted during W {rps}", file=sys.stderr)
+                            send(ser, "S")
+                            expect(ser, "#STOP", 2.0)
+                            return 1
+            send(ser, "S")
+            if not expect(ser, "#STOP", 2.0):
+                print(f"ERR: board did not acknowledge #STOP after W {rps}", file=sys.stderr)
+                return 1
+            time.sleep(1.0)
+
+        print("OK: sequence complete, check #IOL / CSV telemetry above", flush=True)
+        return 0
+    finally:
+        try:
+            send(ser, "S", quiet=True)
+        except Exception:
+            pass
 
 
 def main() -> int:

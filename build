@@ -99,6 +99,7 @@ _source_cached_env() {
   fi
   local env_out
   env_out="$([[ -d "${cache_file%/*}" ]] && mktemp "${cache_file}.XXXXXX" || mktemp)"
+  trap 'rm -f "${env_out:-}"' RETURN
   if env -i PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" HOME="$HOME" \
     bash -c '
       set -eo pipefail
@@ -146,6 +147,7 @@ _ensure_fast_build_bin() {
   command -v ccache >/dev/null 2>&1 && _fb_cxx=(ccache g++)
   command -v mold >/dev/null 2>&1 && _fb_ld=(-fuse-ld=mold)
   _fb_tmp="$(mktemp "${_FAST_BUILD_BIN}.XXXXXX")"
+  trap 'rm -f "${_fb_tmp:-}"' RETURN
   if "${_fb_cxx[@]}" -O3 -march=native -pipe -std=c++17 "$_FAST_BUILD_SRC" "${_fb_ld[@]}" -lpthread -o "$_fb_tmp"; then
     chmod 0755 "$_fb_tmp"
     mv "$_fb_tmp" "$_FAST_BUILD_BIN"

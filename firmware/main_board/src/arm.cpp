@@ -162,7 +162,9 @@ bool Arm::enableTorqueAtPresentPos() {
   if (!gripperBusChannel_.enableTorqueAtPresentPos(config::kBusRespTimeoutUs)) {
     allOk = false;
   }
-  shoulderPwmServo_.resume();
+  if (allOk) {
+    shoulderPwmServo_.resume();
+  }
 #elif !defined(MSTE_SERVO_DRIVER_DEBUG)
   for (auto& s : armServos_) {
     s.resume();

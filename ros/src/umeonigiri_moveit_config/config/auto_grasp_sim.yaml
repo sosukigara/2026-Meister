@@ -41,7 +41,7 @@ auto_grasp_node:
     camera_wrist_rpy: [0.0, -1.57079632679, 0.0]
 
     # Target picking plane & vertical clearance [m] in virtual_arm_base_link.
-    # strict_vertical_pitch: true + pitch_search_deg: 0.0 locks wrist straight down (pitch = pi).
+    # tip_pitch_rad: pi targets downward grasp; pitch_search_deg: 0.0 keeps pitch fixed.
     grasp_plane_z: 0.066
     approach_height_m: 0.09
     inspect_height_m: 0.14

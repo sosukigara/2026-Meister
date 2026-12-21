@@ -385,6 +385,8 @@ private:
 
   void pollLoop()
   {
+    auto last_rx_tp = std::chrono::steady_clock::now();
+    constexpr auto kRxStallTimeout = std::chrono::seconds(2);
     while (!rx_stop_.load(std::memory_order_acquire) && rclcpp::ok()) {
       if (serial_fd_ < 0) {
         if (!openSerial()) {
@@ -394,6 +396,7 @@ private:
           interruptibleSleepMs(500);
           continue;
         }
+        last_rx_tp = std::chrono::steady_clock::now();
         RCLCPP_INFO(this->get_logger(), "Reconnected LiDAR on %s", port_.c_str());
       }
 
@@ -413,6 +416,13 @@ private:
         continue;
       }
       if (ret == 0) {
+        if (std::chrono::steady_clock::now() - last_rx_tp >= kRxStallTimeout) {
+          RCLCPP_WARN_THROTTLE(
+            this->get_logger(), *this->get_clock(), 5000,
+            "LiDAR serial RX stall (>2s with no data); reconnecting");
+          closeSerial();
+          interruptibleSleepMs(500);
+        }
         continue;
       }
       if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
@@ -431,6 +441,8 @@ private:
             "LiDAR serial read error/EOF; reconnecting");
           closeSerial();
           interruptibleSleepMs(500);
+        } else {
+          last_rx_tp = std::chrono::steady_clock::now();
         }
       }
     }

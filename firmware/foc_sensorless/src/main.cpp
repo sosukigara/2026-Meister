@@ -382,12 +382,17 @@ void loop() {
   drive1.setPeerSpeedScale(drive0.needsPeerSlowdown() ? sl_cfg::kDualPeerFallbackScale : 1.0f);
 
   drive0.poll(drive1.enabled());
-  drive1.poll(drive0.enabled());
-  // M0 and M1 share GPIO12 ENABLE: fault on either channel must immediately stop the peer.
-  if (drive0.faulted() && !drive1.faulted()) {
-    drive1.emergencyStop("PEER_FAULT_M0");
-  } else if (drive1.faulted() && !drive0.faulted()) {
-    drive0.emergencyStop("PEER_FAULT_M1");
+  // M0 and M1 share GPIO12 ENABLE: if M0 faults, cut shared ENABLE and stop M1 before M1 runs another cycle.
+  if (drive0.faulted()) {
+    if (!drive1.faulted()) {
+      drive1.emergencyStop("PEER_FAULT_M0");
+    }
+    digitalWrite(sl_cfg::kSharedEnablePin, LOW);
+  } else {
+    drive1.poll(drive0.enabled());
+    if (drive1.faulted() && !drive0.faulted()) {
+      drive0.emergencyStop("PEER_FAULT_M1");
+    }
   }
   serviceGuardTrip();
   const bool any_enabled = (drive0.enabled() || drive1.enabled()) && !guard.tripped();

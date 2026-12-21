@@ -115,7 +115,8 @@ inline Chassis4wsKinematicsResult ComputeChassis4wsKinematics(
       }
     }
     if (max_err > 0.25) {
-      const double align_scale = std::max(0.35, std::cos(std::min(max_err, M_PI_2)));
+      const double min_scale = (max_err > 1.0) ? 0.05 : 0.35;
+      const double align_scale = std::max(min_scale, std::cos(std::min(max_err, M_PI_2)));
       for (double& v : out.wheel_vel_mps) {
         v *= align_scale;
       }

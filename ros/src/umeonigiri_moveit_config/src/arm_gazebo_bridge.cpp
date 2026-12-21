@@ -137,12 +137,6 @@ public:
       [this](const sensor_msgs::msg::JointState::SharedPtr msg) {on_gz_joint_states(*msg);},
         sub_opts);
 
-    world_poses_sub_ = this->create_subscription<tf2_msgs::msg::TFMessage>(
-        "/gz/world/poses",
-        10,
-      [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) {on_world_poses(*msg);},
-        sub_opts);
-
     // Per-model PoseStamped subscriptions avoid ros_gz_bridge's empty child_frame_id bug (#172).
     for (const auto & model : graspable_models_) {
       auto sub = this->create_subscription<geometry_msgs::msg::PoseStamped>(
@@ -182,15 +176,16 @@ public:
           {
             return;
           }
-          const double siny = 2.0 * (q.w * q.z + q.x * q.y);
-          const double cosy = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
-          const double yaw = std::atan2(siny, cosy);
-          if (!std::isfinite(yaw)) {return;}
+          const double norm = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+          if (!(norm > 1e-6)) {return;}
           std::lock_guard<std::mutex> lk(mtx_);
           base_x_ = p.x;
           base_y_ = p.y;
           base_z_ = p.z;
-          base_yaw_ = yaw;
+          base_qx_ = q.x / norm;
+          base_qy_ = q.y / norm;
+          base_qz_ = q.z / norm;
+          base_qw_ = q.w / norm;
           },
           sub_opts);
     }
@@ -300,18 +295,6 @@ private:
     }
     if (any_valid) {
       gz_received_ = true;
-    }
-  }
-
-  void on_world_poses(const tf2_msgs::msg::TFMessage & msg)
-  {
-    std::lock_guard<std::mutex> lk(mtx_);
-    for (const auto & tf : msg.transforms) {
-      auto model = umeonigiri_grasp::resolve_gz_pose_model(tf.child_frame_id, graspable_models_);
-      const auto & t = tf.transform.translation;
-      if (model.has_value() && std::isfinite(t.x) && std::isfinite(t.y) && std::isfinite(t.z)) {
-        model_poses_[*model] = umeonigiri_grasp::Vec3{t.x, t.y, t.z};
-      }
     }
   }
 
@@ -735,7 +718,8 @@ private:
     if (target <= gripper_close_threshold_) {
       umeonigiri_grasp::Joint4 joints{};
       std::unordered_map<std::string, umeonigiri_grasp::Vec3> poses;
-      double bx = 0.0, by = 0.0, bz = 0.0, byaw = 0.0;
+      double bx = 0.0, by = 0.0, bz = 0.0;
+      double qx = 0.0, qy = 0.0, qz = 0.0, qw = 1.0;
       {
         std::lock_guard<std::mutex> lk(mtx_);
         const auto & src = gz_received_ ? gz_pos_ : cmd_pos_;
@@ -746,20 +730,24 @@ private:
         bx = base_x_;
         by = base_y_;
         bz = base_z_;
-        byaw = base_yaw_;
+        qx = base_qx_;
+        qy = base_qy_;
+        qz = base_qz_;
+        qw = base_qw_;
       }
 
       const auto fk = umeonigiri_grasp::forward_kinematics_4dof(joints, arm_geom_);
-      // Transform TCP from virtual_arm_base_link into Gazebo world frame when mounted on a mobile base.
-      const double local_x = arm_mount_xyz_[0] + fk.x;
-      const double local_y = arm_mount_xyz_[1] + fk.y;
-      const double local_z = arm_mount_xyz_[2] + fk.z;
-      const double cy = std::cos(byaw);
-      const double sy = std::sin(byaw);
+      // Transform TCP from virtual_arm_base_link into Gazebo world frame using full 3D orientation.
+      const double lx = arm_mount_xyz_[0] + fk.x;
+      const double ly = arm_mount_xyz_[1] + fk.y;
+      const double lz = arm_mount_xyz_[2] + fk.z;
+      const double tx = 2.0 * (qy * lz - qz * ly);
+      const double ty = 2.0 * (qz * lx - qx * lz);
+      const double tz = 2.0 * (qx * ly - qy * lx);
       const umeonigiri_grasp::Vec3 tcp_world{
-        bx + cy * local_x - sy * local_y,
-        by + sy * local_x + cy * local_y,
-        bz + local_z};
+        bx + lx + qw * tx + (qy * tz - qz * ty),
+        by + ly + qw * ty + (qz * tx - qx * tz),
+        bz + lz + qw * tz + (qx * ty - qy * tx)};
       const double pitch_err_deg =
         std::abs(umeonigiri_grasp::wrist_pitch_error_rad(joints, umeonigiri_grasp::kPi)) *
         (180.0 / umeonigiri_grasp::kPi);
@@ -895,7 +883,10 @@ private:
   double base_x_ = 0.0;
   double base_y_ = 0.0;
   double base_z_ = 0.0;
-  double base_yaw_ = 0.0;
+  double base_qx_ = 0.0;
+  double base_qy_ = 0.0;
+  double base_qz_ = 0.0;
+  double base_qw_ = 1.0;
 
   std::unordered_map<std::string, double> cmd_pos_;
   std::unordered_map<std::string, double> gz_pos_;
@@ -912,7 +903,6 @@ private:
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr grasp_res_pub_;
 
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr gz_js_sub_;
-  rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr world_poses_sub_;
   std::vector<rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr> model_pose_subs_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr active_target_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;

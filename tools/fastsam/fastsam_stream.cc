@@ -154,7 +154,18 @@ class FastSamNode : public rclcpp::Node {
       const double t0 = NowMs();
       cv::Mat mask;
       std::vector<Rect> rects;
-      if (!RunInference(frame, mask, rects)) {
+      try {
+        if (frame.empty() || frame.type() != CV_8UC3) {
+          continue;
+        }
+        if (!RunInference(frame, mask, rects)) {
+          continue;
+        }
+      } catch (const std::exception& ex) {
+        RCLCPP_ERROR(get_logger(), "FastSAM inference exception: %s", ex.what());
+        continue;
+      } catch (...) {
+        RCLCPP_ERROR(get_logger(), "FastSAM inference unknown exception");
         continue;
       }
       const double t1 = NowMs();
@@ -246,7 +257,8 @@ class FastSamNode : public rclcpp::Node {
 
     rknn_tensor_attr in_attr {};
     in_attr.index = 0;
-    if (rknn_query(ctx_, RKNN_QUERY_INPUT_ATTR, &in_attr, sizeof(in_attr)) != 0) {
+    if (rknn_query(ctx_, RKNN_QUERY_INPUT_ATTR, &in_attr, sizeof(in_attr)) != 0 ||
+        in_attr.n_dims < 4) {
       return fail_model();
     }
     if (in_attr.fmt == RKNN_TENSOR_NCHW) {

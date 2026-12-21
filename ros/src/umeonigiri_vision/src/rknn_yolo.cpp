@@ -90,7 +90,9 @@ bool TryRgaResizeBgrToRgb(const cv::Mat & src_bgr, cv::Mat & dst_rgb_roi)
   if (src_bgr.cols == dst_rgb_roi.cols && src_bgr.rows == dst_rgb_roi.rows) {
     return imcvtcolor(src, dst, RK_FORMAT_BGR_888, RK_FORMAT_RGB_888) == IM_STATUS_SUCCESS;
   }
-  return imresize(src, dst) == IM_STATUS_SUCCESS;
+  // imresize() alone does not guarantee BGR->RGB conversion across librga versions;
+  // fall back to NEON OpenCV resize+cvtColor when scaling is required.
+  return false;
 }
 #endif
 
@@ -208,7 +210,8 @@ bool RknnYolo::QueryShapes()
       attr.size_with_stride, static_cast<uint32_t>(input_buffer_.size()));
     rknn_tensor_mem * mem = rknn_create_mem(*ctx, dma_bytes);
     if (mem != nullptr) {
-      if (mem->size >= input_buffer_.size() && rknn_set_io_mem(*ctx, mem, &attr) == RKNN_SUCC) {
+      if (mem->virt_addr != nullptr && mem->size >= input_buffer_.size() &&
+          rknn_set_io_mem(*ctx, mem, &attr) == RKNN_SUCC) {
         input_mem_ = mem;
       } else {
         rknn_destroy_mem(*ctx, mem);
@@ -529,17 +532,24 @@ void RknnYolo::DecodeScaleFloat(
     }
 
     float dist[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+    bool reg_valid = true;
     for (int side = 0; side < 4; ++side) {
       float vals[kDflBins];
       const size_t side_offset = static_cast<size_t>(side * kDflBins);
-      float vmax = reg_data[side_offset * cells + base];
-      vals[0] = vmax;
-      for (int bin = 1; bin < kDflBins; ++bin) {
+      float vmax = -std::numeric_limits<float>::infinity();
+      for (int bin = 0; bin < kDflBins; ++bin) {
         const float v = reg_data[(side_offset + static_cast<size_t>(bin)) * cells + base];
+        if (!std::isfinite(v)) {
+          reg_valid = false;
+          break;
+        }
         vals[bin] = v;
         if (v > vmax) {
           vmax = v;
         }
+      }
+      if (!reg_valid) {
+        break;
       }
       float sum = 0.0F;
       float weighted = 0.0F;
@@ -549,6 +559,9 @@ void RknnYolo::DecodeScaleFloat(
         weighted += e * static_cast<float>(bin);
       }
       dist[side] = sum > 0.0F ? (weighted / sum) : 0.0F;
+    }
+    if (!reg_valid) {
+      continue;
     }
 
     const int gy = static_cast<int>(base / static_cast<size_t>(grid_w));

@@ -614,6 +614,7 @@ async function pollPose() {
 async function sendTour() {
   const all = waypoints.list();
   if (all.length === 0 || busy || tourSending || !navReady) return;
+  teleopPanel.stopDrive({ sendRequest: false });
   const startIdx = resumeIndex > 0 && resumeIndex < all.length ? resumeIndex : 0;
   const slice = all.slice(startIdx);
   const prevBaseOffset = runBaseOffset;
@@ -646,6 +647,7 @@ async function sendTour() {
 
 async function startCoverage() {
   if (busy || tourSending || coverageBusy || !mapView.hasMap()) return;
+  teleopPanel.stopDrive({ sendRequest: false });
   coverageBusy = true;
   refreshActions();
   try {
@@ -678,14 +680,16 @@ async function startCoverage() {
 }
 
 async function cancelTour() {
-  // Always allow emergency /api/cancel regardless of client-side activity flags.
-  // Clear local teleop loop immediately without delaying emergency /api/cancel.
+  // Always allow emergency /api/cancel and /api/teleop/stop regardless of client-side flags.
   teleopPanel.stopDrive({ sendRequest: false });
-  try {
-    await postJson('/api/cancel');
+  const results = await Promise.allSettled([
+    postJson('/api/cancel'),
+    postJson('/api/teleop/stop', {}, 1500),
+  ]);
+  if (results[0].status === 'fulfilled') {
     log.warn('停止を要求しました');
-  } catch (error) {
-    log.error(`停止を要求できません: ${error.message}`);
+  } else {
+    log.error(`停止を要求できません: ${results[0].reason?.message || results[0].reason}`);
   }
 }
 
@@ -799,7 +803,10 @@ createShortcuts({
     cancel: cancelTour,
     toggleVision: () => vision.toggle(),
     toggleRosbag: () => rosbag.toggle(),
-    openParams: () => params.open(),
+    openParams: () => {
+      teleopPanel.stopDrive();
+      params.open();
+    },
     tabRoute: () => dock.setTab('route'),
     tabTeleop: () => dock.setTab('teleop'),
     tabArm: () => dock.setTab('arm'),
@@ -809,13 +816,14 @@ createShortcuts({
     },
     tabLog: () => dock.setTab('log'),
     openHelp: () => {
+      teleopPanel.stopDrive();
       if (!helpDialog.open) helpDialog.showModal();
     },
   },
   sendButton: el('btn-send'),
   cancelButton: el('btn-cancel'),
   isTeleopKeyBlocked: (key) =>
-    teleopPanel.isKeyboardDriveActive() && (key === 'w' || key === 'a' || key === 's' || key === 'd'),
+    teleopPanel.isKeyboardDriveActive() && key !== 'Escape' && key !== ' ',
 });
 
 const arm = createArmPanel({

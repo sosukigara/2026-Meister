@@ -135,6 +135,9 @@ inline std::optional<cv::Mat> compute_ground_plane_homography(
     return std::nullopt;
   }
   h_pix /= scale;
+  if (!cv::checkRange(h_pix)) {
+    return std::nullopt;
+  }
   return h_pix;
 }
 

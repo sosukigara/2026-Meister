@@ -285,8 +285,9 @@ _ensure_fast_container() {
 
 # Web UI が上がらなかった時の案内。シミュレーション/実機の両方から呼ぶ。
 warn_webui_missing() {
-    echo "   警告: Web UI (http://localhost:8088) が応答しません。"
-    echo "         占有元の確認: ss -ltnp 'sport = :8088'"
+    local port="${MEISTER_WEBUI_PORT:-8088}"
+    echo "   警告: Web UI (http://localhost:${port}) が応答しません。"
+    echo "         占有元の確認: ss -ltnp 'sport = :${port}'"
     echo "         残存サーバの停止: pkill -f umeonigiri_webnav_server"
 }
 
@@ -301,7 +302,9 @@ LAUNCH_FILE=""
 LAUNCH_ARGS=()
 EXTRA_LAUNCH_ARGS=()
 if [[ -n "${MEISTER_LAUNCH_ARGS:-}" ]]; then
-    read -r -a EXTRA_LAUNCH_ARGS <<< "$MEISTER_LAUNCH_ARGS"
+    mapfile -d '' -t EXTRA_LAUNCH_ARGS < <(
+        python3 -c 'import os, shlex, sys; sys.stdout.write("\0".join(shlex.split(os.environ.get("MEISTER_LAUNCH_ARGS", ""))))'
+    )
 fi
 
 if (( SIM )); then

@@ -56,3 +56,5 @@ tools/voice_cmd_proto/assets/models/
 
 # Local rosbag recordings
 ROSBAG/
+rosbag/
+*.orig

@@ -96,10 +96,13 @@ def main() -> int:
     if "dynamo" in inspect.signature(torch.onnx.export).parameters:
         export_kwargs["dynamo"] = False
 
-    with torch.no_grad():
-        outs = wrapper(dummy)
-        print("Output shapes:", [tuple(t.shape) for t in outs])
-        torch.onnx.export(wrapper, dummy, str(out_path), **export_kwargs)
+    try:
+        with torch.no_grad():
+            outs = wrapper(dummy)
+            print("Output shapes:", [tuple(t.shape) for t in outs])
+            torch.onnx.export(wrapper, dummy, str(out_path), **export_kwargs)
+    finally:
+        wrapper._hook.remove()
 
     print(f"Exported Rockchip 9-output ONNX: {out_path} ({out_path.stat().st_size / 1e6:.2f} MB)")
     return 0

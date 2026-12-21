@@ -130,8 +130,9 @@ void ConfigureServer(httplib::Server& server) {
     const char* tok = std::getenv("MEISTER_WEBUI_TOKEN");
     const bool has_token = (tok != nullptr && tok[0] != '\0');
     if (req.method == "GET" || req.method == "HEAD" || req.method == "OPTIONS") {
-      // Protect /api/* GET endpoints when MEISTER_WEBUI_TOKEN is configured while keeping static UI assets loadable.
-      if (has_token && req.method == "GET" && req.path.rfind("/api/", 0) == 0) {
+      // Protect /api/* GET and HEAD endpoints when MEISTER_WEBUI_TOKEN is configured while keeping static UI assets loadable.
+      if (has_token && (req.method == "GET" || req.method == "HEAD") &&
+          req.path.rfind("/api/", 0) == 0) {
         const std::string expected = std::string("Bearer ") + tok;
         if (!constant_time_equals(req.get_header_value("Authorization"), expected)) {
           SendJson(res, json{{"error", "unauthorized"}}, 401);
@@ -139,6 +140,34 @@ void ConfigureServer(httplib::Server& server) {
         }
       }
       return httplib::Server::HandlerResponse::Unhandled;
+    }
+    if (!req.body.empty()) {
+      constexpr int kMaxJsonDepth = 32;
+      int depth = 0;
+      bool in_string = false;
+      bool escaped = false;
+      for (char ch : req.body) {
+        if (in_string) {
+          if (escaped) {
+            escaped = false;
+          } else if (ch == '\\') {
+            escaped = true;
+          } else if (ch == '"') {
+            in_string = false;
+          }
+          continue;
+        }
+        if (ch == '"') {
+          in_string = true;
+        } else if (ch == '{' || ch == '[') {
+          if (++depth > kMaxJsonDepth) {
+            SendJson(res, json{{"error", "json nesting too deep"}}, 400);
+            return httplib::Server::HandlerResponse::Handled;
+          }
+        } else if (ch == '}' || ch == ']') {
+          if (depth > 0) --depth;
+        }
+      }
     }
     if (req.has_header("Sec-Fetch-Site")) {
       std::string sfs = req.get_header_value("Sec-Fetch-Site");

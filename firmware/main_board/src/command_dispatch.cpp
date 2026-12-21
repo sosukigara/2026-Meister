@@ -88,12 +88,19 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
       break;
     }
 
-    case kCmdGripper:
-      arm_.setGripperCommand(static_cast<GripperCommand>(FrameGetU8(frame, 0)));
+    case kCmdGripper: {
+      const uint8_t raw = FrameGetU8(frame, 0);
+      if (raw > kGripperStop) {
+        protocolErrorActive_ = true;
+        lastProtocolErrorMs_ = nowMs;
+        break;
+      }
+      arm_.setGripperCommand(static_cast<GripperCommand>(raw));
       hasGripperCommand_ = true;
       gripperTimedOut_ = false;
       lastGripperCmdMs_ = nowMs;
       break;
+    }
 
     case kCmdRockerAngle: {
       int16_t angles[kNumRockerAxes];
@@ -130,8 +137,11 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
           estopActive_ = false;
           MSTE_LOG("[estop] software E-STOP cleared; bus torque re-enabled at present pos\n");
         } else {
+          // Roll back any partially re-enabled bus/PWM servos so E-STOP remains fail-safe.
+          chassis_.disableTorque();
+          arm_.disableTorque();
           estopActive_ = true;
-          MSTE_LOG("[estop] failed to re-enable torque on all servos; keeping E-STOP active\n");
+          MSTE_LOG("[estop] failed to re-enable torque on all servos; rolled back and keeping E-STOP active\n");
         }
       }
       break;

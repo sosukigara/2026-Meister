@@ -36,7 +36,8 @@ const SPEED_HINT_MASK_PATTERNS = SPEED_HINTS.map(
 const RE_SELF_CORRECTION =
   /^(?:.+?)(?:じゃなくて|ではなくて|じゃなく|ではなく|いや、?|やっぱり|やっぱ|違う、?|ちがう、?)(.+)$/;
 const RE_NEGATION_CONTRAST =
-  /^(?:.+?)(?:進ま|動か|曲がら|回ら|下がら|戻ら|行か|近づか|離れ|寄ら|避け)ないで[、,\s]*(.+)$/;
+  /^(?:.+?)(?:進ま|動か|曲がら|回ら|下がら|戻ら|行か|近づか|離れ|寄ら|避け|し|せ)ないで[、,\s]*(.+)$/;
+const RE_POLITE_TAIL_ONLY = /^(?:ください|くれ|お願い(?:します|いたします|ね)?|ね|よ|ほしい|欲しい)[。.!！?？]*$/;
 
 const RE_KANA_ONLY = /^[\u3041-\u3096ー]+$/;
 const VAGUE_DIST_ENTRIES = Object.entries(CONFIG.vagueDistancesM);
@@ -141,11 +142,11 @@ export function resolveSelfCorrection(text) {
     const tail = replaceMatch[1].trim();
     if (tail.length >= 2) return tail;
   }
-  // Handle "前に行かないで後ろに下がって" while leaving standalone "前に行かないで" negated.
+  // Handle "前に行かないで後ろに下がって" while leaving standalone "前に行かないでください" negated.
   const contrastMatch = text.match(RE_NEGATION_CONTRAST);
   if (contrastMatch) {
     const tail = contrastMatch[1].trim();
-    if (tail.length >= 2) return tail;
+    if (tail.length >= 2 && !RE_POLITE_TAIL_ONLY.test(tail)) return tail;
   }
   return text;
 }

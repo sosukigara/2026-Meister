@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>MoveIt 2 configuration and C++17 Sim/Real vision-guided auto-grasp nodes</description>
   <maintainer email="s25089@tokyo.kosen-ac.jp">so</maintainer>
-  <license>TODO: License declaration</license>
+  <license>MIT</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 

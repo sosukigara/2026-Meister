@@ -58,6 +58,7 @@ class GamepadWorker : public GamepadSink {
   std::atomic<bool> running_{false};
 
   mutable std::mutex mutex_;
+  std::mutex drive_mutex_;
   bool connected_ = false;
   bool enabled_ = false;
   std::string device_;

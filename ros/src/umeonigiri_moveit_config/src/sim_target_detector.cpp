@@ -417,6 +417,17 @@ private:
 
   void on_image(const sensor_msgs::msg::Image & msg)
   {
+    try {
+      on_image_impl(msg);
+    } catch (const std::exception & e) {
+      RCLCPP_ERROR_THROTTLE(
+        get_logger(), *get_clock(), 5000,
+        "on_image exception: %s", e.what());
+    }
+  }
+
+  void on_image_impl(const sensor_msgs::msg::Image & msg)
+  {
     const auto now_tp = std::chrono::steady_clock::now();
     const double dt = std::chrono::duration<double>(now_tp - last_frame_tp_).count();
     last_frame_tp_ = now_tp;
@@ -734,7 +745,7 @@ private:
       // passing through low-latency smoothed centroids during VISUAL_ALIGN IBVS.
       const bool require_confirm =
         !in_visual_align && (state_copy.rfind("SEARCHING", 0) == 0);
-      landmarks = temporal_filter_.update(filtered, require_confirm);
+      landmarks = temporal_filter_.update(filtered, require_confirm, dt);
 
       // Compute detailed Lab grasp geometry only when needed (VISUAL_ALIGN, strict width gate,
       // or top-1 priority target) to avoid O(N) full-res Lab segmentation per frame.
@@ -940,7 +951,13 @@ int main(int argc, char ** argv)
 {
   cv::setNumThreads(1);
   rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<SimTargetDetectorNode>());
+  try {
+    rclcpp::spin(std::make_shared<SimTargetDetectorNode>());
+  } catch (const std::exception & e) {
+    RCLCPP_FATAL(rclcpp::get_logger("sim_target_detector"), "Unhandled exception: %s", e.what());
+    rclcpp::shutdown();
+    return 1;
+  }
   rclcpp::shutdown();
   return 0;
 }

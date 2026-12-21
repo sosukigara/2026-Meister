@@ -132,9 +132,11 @@ class MainActivity : AppCompatActivity() {
             }
             detectorStatus = d.label()
             detector = d
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
+            if (t is Error && t !is LinkageError) throw t
             if (destroyed) return
-            detectorStatus = "FAKE (${e.message})"
+            Log.e(LOG_TAG, "HandLandmarkerDetector init failed; falling back to FakeSkeleton", t)
+            detectorStatus = "FAKE (${t.message})"
             fake = FakeSkeleton()
         }
         Log.i(LOG_TAG, "detector ready: $detectorStatus")

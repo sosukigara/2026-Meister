@@ -10,6 +10,10 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+// Matches ros/config/meister_robot.yaml (396 mm/s) and TeleopWorker limits.
+constexpr double kGamepadMaxLinearMps = 0.396;
+constexpr double kGamepadMaxAngularRadS = 1.5;
+
 double ClampLimit(double value, double upper) {
   if (!std::isfinite(value)) return 0.0;
   return std::clamp(value, 0.0, upper);
@@ -90,6 +94,7 @@ bool GamepadWorker::SetEnabled(bool enabled) {
     error_.clear();
     return true;
   }
+  std::lock_guard<std::mutex> drive_lock(drive_mutex_);
   {
     std::lock_guard<std::mutex> lock(mutex_);
     enabled_ = false;
@@ -109,11 +114,12 @@ void GamepadWorker::Heartbeat() {
 
 void GamepadWorker::SetSpeedLimits(double max_vx, double max_wz) {
   std::lock_guard<std::mutex> lock(mutex_);
-  options_.mapping.max_vx = ClampLimit(max_vx, 1.0);
-  options_.mapping.max_wz = ClampLimit(max_wz, 2.0);
+  options_.mapping.max_vx = ClampLimit(max_vx, kGamepadMaxLinearMps);
+  options_.mapping.max_wz = ClampLimit(max_wz, kGamepadMaxAngularRadS);
 }
 
 void GamepadWorker::MarkDisconnected(const std::string& error, bool stop_drive) {
+  std::lock_guard<std::mutex> drive_lock(drive_mutex_);
   {
     std::lock_guard<std::mutex> lock(mutex_);
     connected_ = false;
@@ -209,9 +215,13 @@ void GamepadWorker::Loop() {
     if (stop_pressed && (!prev_stop_held || was_armed || drive_sent)) {
       if (nav_ != nullptr) nav_->Cancel();
       if (command_ != nullptr) command_->Cancel();
-      if (teleop_ != nullptr) teleop_->StopDrive();
+      {
+        std::lock_guard<std::mutex> drive_lock(drive_mutex_);
+        if (teleop_ != nullptr) teleop_->StopDrive();
+      }
       drive_sent = false;
     } else if (was_armed && !armed) {
+      std::lock_guard<std::mutex> drive_lock(drive_mutex_);
       if (teleop_ != nullptr) teleop_->StopDrive();
       drive_sent = false;
     }
@@ -219,9 +229,21 @@ void GamepadWorker::Loop() {
 
     const bool moving = std::abs(command.vx) > 1e-4 || std::abs(command.wz) > 1e-4;
     if (armed && !stop_pressed && moving) {
-      if (teleop_ != nullptr) teleop_->SetVelocity(command.vx, command.wz);
-      drive_sent = true;
+      std::lock_guard<std::mutex> drive_lock(drive_mutex_);
+      bool still_armed = false;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        still_armed = enabled_ && !stop_held_;
+      }
+      if (still_armed) {
+        if (teleop_ != nullptr) teleop_->SetVelocity(command.vx, command.wz);
+        drive_sent = true;
+      } else if (drive_sent) {
+        if (teleop_ != nullptr) teleop_->StopDrive();
+        drive_sent = false;
+      }
     } else if (drive_sent) {
+      std::lock_guard<std::mutex> drive_lock(drive_mutex_);
       if (teleop_ != nullptr) teleop_->StopDrive();
       drive_sent = false;
     }

@@ -77,6 +77,7 @@ void TxTask(void*) {
     uint8_t frame[meister_imu::protocol::kFrameSize];
     const size_t n = meister_imu::protocol::EncodeFrame(frame, sizeof(frame), sample);
     const bool ok = (n == meister_imu::protocol::kFrameSize) &&
+                    (Serial.availableForWrite() >= static_cast<int>(n)) &&
                     (Serial.write(frame, n) == n);
     g_tx_ok.store(ok, std::memory_order_relaxed);
 

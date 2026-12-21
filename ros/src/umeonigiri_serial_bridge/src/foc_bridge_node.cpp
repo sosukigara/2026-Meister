@@ -12,6 +12,7 @@
 #include <geometry_msgs/msg/twist.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <std_srvs/srv/trigger.hpp>
 
 #include "umeonigiri_serial_bridge/foc_bridge_core.hpp"
@@ -132,6 +133,17 @@ class FocBridgeNode final : public rclcpp::Node {
         });
     cmd_vel_topic_ = cmd_vel_topic;
 
+    estop_sub_ = create_subscription<std_msgs::msg::Bool>(
+        "/estop", 10, [this](const std_msgs::msg::Bool& msg) {
+          estop_active_.store(msg.data, std::memory_order_release);
+          if (msg.data) {
+            core_->StopAll();
+            RCLCPP_WARN(get_logger(), "FOC E-STOP asserted via /estop -> all boards stopped");
+          } else {
+            RCLCPP_INFO(get_logger(), "FOC E-STOP cleared via /estop (re-arm via /foc/arm required)");
+          }
+        });
+
     wheel_pub_ = create_publisher<sensor_msgs::msg::JointState>("/foc/wheel_states", 10);
     wheel_state_msg_.name = {"fl_wheel", "fr_wheel", "ml_wheel",
                              "mr_wheel", "rl_wheel", "rr_wheel"};
@@ -141,6 +153,11 @@ class FocBridgeNode final : public rclcpp::Node {
         "/foc/arm",
         [this](const std::shared_ptr<std_srvs::srv::Trigger::Request>,
                std::shared_ptr<std_srvs::srv::Trigger::Response> res) {
+          if (estop_active_.load(std::memory_order_acquire)) {
+            res->success = false;
+            res->message = "E-STOP is active; clear /estop before arming";
+            return;
+          }
           std::string err;
           res->success = core_->ArmAll(&err);
           res->message = res->success ? "All 3 FOC boards armed (C + L)" : err;
@@ -188,6 +205,9 @@ class FocBridgeNode final : public rclcpp::Node {
 
  private:
   void PublishWheelStates() {
+    if (!core_->has_fresh_wheel_feedback(NowSeconds())) {
+      return;
+    }
     const auto rad_s = core_->measured_wheel_rad_s();
     wheel_state_msg_.header.stamp = now();
     std::copy(rad_s.begin(), rad_s.end(), wheel_state_msg_.velocity.begin());
@@ -212,9 +232,11 @@ class FocBridgeNode final : public rclcpp::Node {
 
   std::unique_ptr<FocBridgeCore> core_;
   std::atomic<bool> rx_stop_{false};
+  std::atomic<bool> estop_active_{false};
   std::array<std::thread, kFocBoardCount> rx_threads_;
   std::string cmd_vel_topic_{"/cmd_vel"};
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr estop_sub_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr wheel_pub_;
   sensor_msgs::msg::JointState wheel_state_msg_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr arm_srv_;

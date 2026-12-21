@@ -70,7 +70,7 @@ class HandLandmarkerDetector(
             Delegate.CPU to "CPU",
         )
         var chosen: Pair<HandLandmarker, String>? = null
-        var lastError: Exception? = null
+        var lastError: Throwable? = null
         for ((delegate, name) in delegates) {
             var candidate: HandLandmarker? = null
             try {
@@ -78,10 +78,11 @@ class HandLandmarkerDetector(
                 probe(candidate)
                 chosen = candidate to name
                 break
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
                 candidate?.close()
-                lastError = e
-                android.util.Log.w(TAG, "$name delegate unavailable", e)
+                if (t is Error && t !is LinkageError) throw t
+                lastError = t
+                android.util.Log.w(TAG, "$name delegate unavailable", t)
             }
         }
         val ready = chosen ?: throw IllegalStateException("all delegates failed", lastError)

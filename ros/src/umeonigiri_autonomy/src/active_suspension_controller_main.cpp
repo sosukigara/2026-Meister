@@ -223,6 +223,20 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr susp_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
+
+ public:
+  void PublishNeutral() {
+    if (!susp_pub_) {
+      return;
+    }
+    susp_msg_.header.stamp = now();
+    std::fill(susp_msg_.position.begin(), susp_msg_.position.end(), 0.0);
+    susp_pub_->publish(susp_msg_);
+  }
+
+  ~ActiveSuspensionControllerNode() override {
+    PublishNeutral();
+  }
 };
 
 }  // namespace umeonigiri_autonomy
@@ -233,7 +247,10 @@ RCLCPP_COMPONENTS_REGISTER_NODE(umeonigiri_autonomy::ActiveSuspensionControllerN
 #else
 int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<umeonigiri_autonomy::ActiveSuspensionControllerNode>());
+  auto node = std::make_shared<umeonigiri_autonomy::ActiveSuspensionControllerNode>();
+  rclcpp::on_shutdown([node]() { node->PublishNeutral(); });
+  rclcpp::spin(node);
+  node->PublishNeutral();
   rclcpp::shutdown();
   return 0;
 }

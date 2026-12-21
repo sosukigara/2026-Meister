@@ -197,13 +197,26 @@ bool RknnFastSam::SegmentBestMask(
     return false;
   }
 
+  struct OutputsReleaseGuard {
+    rknn_context ctx;
+    uint32_t count;
+    rknn_output * ptr;
+    bool released{false};
+    void release() {
+      if (!released) {
+        released = true;
+        rknn_outputs_release(ctx, count, ptr);
+      }
+    }
+    ~OutputsReleaseGuard() { release(); }
+  } outputs_guard{*ctx, static_cast<uint32_t>(n_output_), outputs.data()};
+
   // Synthesize foreground mask weighted by prototype activations at ROI center.
   const size_t plane = static_cast<size_t>(proto_h_) * static_cast<size_t>(proto_w_);
   const size_t required_proto_bytes = static_cast<size_t>(proto_c_) * plane;
   const auto & proto_out = outputs[static_cast<size_t>(proto_idx_)];
   const auto * proto = static_cast<const int8_t *>(proto_out.buf);
   if (proto == nullptr || proto_out.size < required_proto_bytes) {
-    rknn_outputs_release(*ctx, static_cast<uint32_t>(n_output_), outputs.data());
     return false;
   }
 
@@ -211,7 +224,6 @@ bool RknnFastSam::SegmentBestMask(
     ? cv::Rect(image_bgr.cols / 4, image_bgr.rows / 4, image_bgr.cols / 2, image_bgr.rows / 2)
     : (roi & cv::Rect(0, 0, image_bgr.cols, image_bgr.rows));
   if (target.empty()) {
-    rknn_outputs_release(*ctx, static_cast<uint32_t>(n_output_), outputs.data());
     return false;
   }
   // Average prototypes across an inner ROI core and subtract border background prototypes
@@ -296,7 +308,7 @@ bool RknnFastSam::SegmentBestMask(
     }
   }
 
-  rknn_outputs_release(*ctx, static_cast<uint32_t>(n_output_), outputs.data());
+  outputs_guard.release();
 
   // Direct ROI bilinear upsample in float logit space (avoids full-frame 2-stage resize
   // and cuts postprocess CPU & memory bandwidth by >10x for small grasp targets).

@@ -8,9 +8,16 @@ export ROS_DOMAIN_ID="$TARGET_DOMAIN"
 CUSTOM_PAT=""
 if [[ $# -gt 0 ]]; then
   if [[ "$1" == "--" ]]; then
-    CUSTOM_PAT="${2:-}"
+    if [[ $# -lt 2 || -z "${2:-}" ]]; then
+      echo "ERROR: custom_pattern cannot be empty" >&2
+      exit 2
+    fi
+    CUSTOM_PAT="$2"
   elif [[ "$1" == -* ]]; then
     echo "Usage: ./kill.sh [--] [custom_pattern]" >&2
+    exit 2
+  elif [[ -z "$1" ]]; then
+    echo "ERROR: custom_pattern cannot be empty" >&2
     exit 2
   else
     CUSTOM_PAT="$1"
@@ -51,12 +58,17 @@ fi
 
 list_target_pids() {
   local pid
-  for pid in $(pgrep -f -- "$PATTERN" 2>/dev/null || true); do
+  local -a matched=()
+  mapfile -t matched < <(pgrep -f -- "$PATTERN" 2>/dev/null || true)
+  for pid in "${matched[@]}"; do
+    [[ -n "$pid" ]] || continue
     case "$SKIP_PIDS" in
       *" $pid "*) continue ;;
     esac
     [ -r "/proc/$pid/environ" ] || continue
     if grep -qzxF "ROS_DOMAIN_ID=${TARGET_DOMAIN}" "/proc/$pid/environ" 2>/dev/null; then
+      echo "$pid"
+    elif [[ "$TARGET_DOMAIN" == "0" ]] && ! grep -qz '^ROS_DOMAIN_ID=' "/proc/$pid/environ" 2>/dev/null; then
       echo "$pid"
     fi
   done

@@ -283,7 +283,10 @@ class NavModeManager : public rclcpp::Node {
     const bool amcl_ok = ApplyTransition(amcl_target_, Transition::TRANSITION_DEACTIVATE,
                                          State::PRIMARY_STATE_INACTIVE);
     if (!amcl_ok) {
-      BringUp(map_server_target_);
+      if (!BringUp(map_server_target_)) {
+        RCLCPP_ERROR(get_logger(),
+                     "Rollback failed: map_server remained INACTIVE while amcl is still ACTIVE");
+      }
       return false;
     }
     return true;

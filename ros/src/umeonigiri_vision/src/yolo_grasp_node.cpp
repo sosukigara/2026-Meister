@@ -563,29 +563,36 @@ public:
       return;
     }
 
-    if (fastsam_ && fastsam_->ok()) {
-      cv::Mat mask;
-      bool seg_ok = false;
-      {
-        std::lock_guard<std::mutex> fslock(fastsam_mutex_);
-        seg_ok = fastsam_->SegmentBestMask(frame, roi, mask);
-      }
-      if (seg_ok &&
-          mask.cols >= roi.x + roi.width && mask.rows >= roi.y + roi.height) {
-        const cv::Mat sub = mask(roi);
-        ok = ExtractBestGraspFromMask(
-          sub, roi.x, roi.y, static_cast<float>(roi.area()), target);
-        if (ok) {
-          mode = "fastsam";
+    try {
+      if (fastsam_ && fastsam_->ok()) {
+        cv::Mat mask;
+        bool seg_ok = false;
+        {
+          std::lock_guard<std::mutex> fslock(fastsam_mutex_);
+          seg_ok = fastsam_->SegmentBestMask(frame, roi, mask);
+        }
+        if (seg_ok &&
+            mask.cols >= roi.x + roi.width && mask.rows >= roi.y + roi.height) {
+          const cv::Mat sub = mask(roi);
+          ok = ExtractBestGraspFromMask(
+            sub, roi.x, roi.y, static_cast<float>(roi.area()), target);
+          if (ok) {
+            mode = "fastsam";
+          }
         }
       }
-    }
-    if (!ok) {
-      YoloBox roi_box{
-        static_cast<float>(roi.x), static_cast<float>(roi.y),
-        static_cast<float>(roi.x + roi.width), static_cast<float>(roi.y + roi.height),
-        1.0F, boxes.empty() ? -1 : boxes.front().class_id};
-      ok = ComputeGrasp(frame, roi_box, target);
+      if (!ok) {
+        YoloBox roi_box{
+          static_cast<float>(roi.x), static_cast<float>(roi.y),
+          static_cast<float>(roi.x + roi.width), static_cast<float>(roi.y + roi.height),
+          1.0F, boxes.empty() ? -1 : boxes.front().class_id};
+        ok = ComputeGrasp(frame, roi_box, target);
+      }
+    } catch (const std::exception & e) {
+      RCLCPP_ERROR(get_logger(), "OnGraspOnce failed: %s", e.what());
+      res->success = false;
+      res->message = std::string("grasp error: ") + e.what();
+      return;
     }
 
     if (!ok) {

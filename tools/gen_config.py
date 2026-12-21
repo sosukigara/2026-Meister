@@ -32,6 +32,8 @@ def _array(values: Sequence[int]) -> str:
 
 
 def _require_mapping(parent: Mapping[str, object], key: str) -> Mapping[str, object]:
+    if key not in parent:
+        raise ValueError(f'{key} is required')
     val = parent[key]
     if not isinstance(val, Mapping):
         raise ValueError(f'{key} must be a mapping')
@@ -55,6 +57,8 @@ def _require_int(parent: Mapping[str, object], key: str, default: object = _MISS
 
 
 def _require_number(parent: Mapping[str, object], key: str) -> float:
+    if key not in parent:
+        raise ValueError(f'{key} is required')
     val = parent[key]
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise ValueError(f'{key} must be a number, got {val!r}')
@@ -199,6 +203,10 @@ def gen_header(cfg: object) -> str:
         raise ValueError('planned counts must be >= 0')
     if not bus_steer_ids:
         raise ValueError('bus.servo_ids.steering must not be empty')
+    if len(bus_steer_ids) != planned_steering_count:
+        raise ValueError(
+            f'bus.servo_ids.steering length ({len(bus_steer_ids)}) != planned.steering_count ({planned_steering_count})'
+        )
     if len(bus_steer_ids) > steer_axes:
         raise ValueError(
             f'bus.servo_ids.steering length ({len(bus_steer_ids)}) > protocol.axes.steering ({steer_axes})'

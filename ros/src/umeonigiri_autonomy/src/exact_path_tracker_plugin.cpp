@@ -158,7 +158,7 @@ class ExactPathTracker : public nav2_core::Controller {
           if (updated) {
             core_.SetConfig(base_cfg_);
             base_cfg_ = core_.Config();
-            active_cfg_ = base_cfg_;
+            ApplySpeedLimitLocked();
           }
           return res;
         });
@@ -350,17 +350,11 @@ class ExactPathTracker : public nav2_core::Controller {
         // Scale vx and wz together to preserve path curvature while yielding to high-cost cells.
         cmd.vx *= clearance_speed_scale_;
         cmd.wz *= clearance_speed_scale_;
-        // Keep forward/reverse tracking above the 4WS pivot deadband (kEpsilonVx = 0.01 m/s)
-        // so clearance slowdown never flips steering into zero-radius pivot mode mid-path.
+        // Avoid boosting vx back up when yielding to nearby obstacles; clamp to clean stop below pivot deadband.
         if (!cmd.rotating_to_start && !cmd.rotating_to_goal &&
             std::abs(cmd.vx) > 1e-6 && std::abs(cmd.vx) < 0.015) {
-          const double boost = 0.015 / std::abs(cmd.vx);
-          cmd.vx = std::copysign(0.015, cmd.vx);
-          cmd.wz = std::clamp(cmd.wz * boost, -active_cfg_.max_angular_vel, active_cfg_.max_angular_vel);
-          if (active_cfg_.min_turning_radius_m > 1e-3) {
-            const double max_w = std::abs(cmd.vx) / active_cfg_.min_turning_radius_m;
-            cmd.wz = std::clamp(cmd.wz, -max_w, max_w);
-          }
+          cmd.vx = 0.0;
+          cmd.wz = 0.0;
         }
         core_.OverrideLastCommand(cmd.vx, cmd.wz);
       }
@@ -380,17 +374,14 @@ class ExactPathTracker : public nav2_core::Controller {
 
   void setSpeedLimit(const double& speed_limit, const bool& percentage) override {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    active_cfg_ = base_cfg_;
     if (std::isfinite(speed_limit) && speed_limit > 0.0) {
-      if (percentage) {
-        active_cfg_.max_linear_vel = base_cfg_.max_linear_vel * std::clamp(speed_limit / 100.0, 0.1, 1.0);
-      } else {
-        active_cfg_.max_linear_vel = std::min(base_cfg_.max_linear_vel, speed_limit);
-      }
-      active_cfg_.min_linear_vel = std::min(base_cfg_.min_linear_vel, active_cfg_.max_linear_vel);
+      has_speed_limit_ = true;
+      speed_limit_value_ = speed_limit;
+      speed_limit_percentage_ = percentage;
+    } else {
+      has_speed_limit_ = false;
     }
-    core_.SetConfig(active_cfg_);
-    active_cfg_ = core_.Config();
+    ApplySpeedLimitLocked();
   }
 
   void reset() override {
@@ -486,9 +477,10 @@ class ExactPathTracker : public nav2_core::Controller {
     const std::size_t stride_x = static_cast<std::size_t>(size_x);
     std::size_t mx0 = 0;
     std::size_t my0 = 0;
+    unsigned char c0 = 0;
     bool start_in_collision = false;
     if (world_to_cell(x, y, mx0, my0)) {
-      const unsigned char c0 = char_map[my0 * stride_x + mx0];
+      c0 = char_map[my0 * stride_x + mx0];
       start_in_collision =
           (c0 != nav2_costmap_2d::NO_INFORMATION) &&
           (c0 >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE);
@@ -522,8 +514,8 @@ class ExactPathTracker : public nav2_core::Controller {
       const unsigned char c = char_map[my * stride_x + mx];
       if (c != nav2_costmap_2d::NO_INFORMATION) {
         if (c >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE) {
-          // Allow escaping if robot started slightly inside inflated boundary and is moving away.
-          if (!(start_in_collision && i <= 2)) {
+          // Only allow escaping when strictly moving toward lower cost (away from obstacle).
+          if (!(start_in_collision && i <= 2 && c < c0)) {
             res.blocked = true;
             res.speed_scale = 0.0;
             return res;
@@ -554,11 +546,9 @@ class ExactPathTracker : public nav2_core::Controller {
             if (world_to_cell(fx, fy, fmx, fmy)) {
               const unsigned char fc = char_map[fmy * stride_x + fmx];
               if (fc != nav2_costmap_2d::NO_INFORMATION && fc >= nav2_costmap_2d::LETHAL_OBSTACLE) {
-                if (!(start_in_collision && i <= 2)) {
-                  res.blocked = true;
-                  res.speed_scale = 0.0;
-                  return res;
-                }
+                res.blocked = true;
+                res.speed_scale = 0.0;
+                return res;
               }
             }
           }
@@ -619,6 +609,21 @@ class ExactPathTracker : public nav2_core::Controller {
     }
   }
 
+  void ApplySpeedLimitLocked() {
+    active_cfg_ = base_cfg_;
+    if (has_speed_limit_ && std::isfinite(speed_limit_value_) && speed_limit_value_ > 0.0) {
+      if (speed_limit_percentage_) {
+        active_cfg_.max_linear_vel =
+            base_cfg_.max_linear_vel * std::clamp(speed_limit_value_ / 100.0, 0.1, 1.0);
+      } else {
+        active_cfg_.max_linear_vel = std::min(base_cfg_.max_linear_vel, speed_limit_value_);
+      }
+      active_cfg_.min_linear_vel = std::min(base_cfg_.min_linear_vel, active_cfg_.max_linear_vel);
+    }
+    core_.SetConfig(active_cfg_);
+    active_cfg_ = core_.Config();
+  }
+
   rclcpp_lifecycle::LifecycleNode::WeakPtr node_;
   std::string name_;
   std::shared_ptr<tf2_ros::Buffer> tf_;
@@ -631,6 +636,9 @@ class ExactPathTracker : public nav2_core::Controller {
   bool has_goal_pose_{false};
   TrackerConfig base_cfg_;
   TrackerConfig active_cfg_;
+  bool has_speed_limit_{false};
+  double speed_limit_value_{0.0};
+  bool speed_limit_percentage_{false};
   std::vector<Point2D> plan_pts_scratch_;
   ExactPathTrackerCore core_;
   rclcpp::Time last_cmd_time_{0, 0, RCL_ROS_TIME};

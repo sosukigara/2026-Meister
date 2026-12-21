@@ -27,9 +27,12 @@ VisionListener::VisionListener(rclcpp::Node::SharedPtr shared_node)
 VisionListener::~VisionListener() { Shutdown(); }
 
 void VisionListener::Shutdown() {
-  shutting_down_.store(true, std::memory_order_release);
-  if (reconcile_timer_) {
-    reconcile_timer_->cancel();
+  {
+    std::lock_guard<std::mutex> lock(timer_mutex_);
+    shutting_down_.store(true, std::memory_order_release);
+    if (reconcile_timer_) {
+      reconcile_timer_->cancel();
+    }
   }
   cache_.Shutdown();
 }
@@ -42,6 +45,10 @@ void VisionListener::TouchClientActivity() noexcept {
                           Clock::now().time_since_epoch())
                           .count();
   last_client_access_ns_.store(now_ns, std::memory_order_relaxed);
+  std::lock_guard<std::mutex> lock(timer_mutex_);
+  if (shutting_down_.load(std::memory_order_acquire)) {
+    return;
+  }
   if (reconcile_timer_ && reconcile_timer_->is_canceled()) {
     reconcile_timer_->reset();
   }
@@ -63,8 +70,11 @@ bool VisionListener::IsClientRecentlyActive() const noexcept {
 void VisionListener::ApplyEnabled() {
   const bool want = enabled_.load(std::memory_order_relaxed) && IsClientRecentlyActive();
   if (want == subscribed_) {
-    if (!subscribed_ && reconcile_timer_ && !reconcile_timer_->is_canceled()) {
-      reconcile_timer_->cancel();
+    if (!subscribed_) {
+      std::lock_guard<std::mutex> lock(timer_mutex_);
+      if (reconcile_timer_ && !reconcile_timer_->is_canceled()) {
+        reconcile_timer_->cancel();
+      }
     }
     return;
   }
@@ -83,6 +93,7 @@ void VisionListener::ApplyEnabled() {
   } else {
     image_sub_.reset();
     detections_sub_.reset();
+    std::lock_guard<std::mutex> lock(timer_mutex_);
     if (reconcile_timer_) {
       reconcile_timer_->cancel();
     }

@@ -183,8 +183,9 @@ class SerialBridgeNode final : public rclcpp::Node {
           {
             std::lock_guard<std::mutex> lock(ext_imu_mutex_);
             const double imu_age = now_s - last_ext_imu_s_;
+            const double raw_dt = (last_cmd_trim_s_ > 0.0) ? std::max(0.0, now_s - last_cmd_trim_s_) : 0.02;
             const double dt = (last_cmd_trim_s_ > 0.0)
-                                  ? std::clamp(now_s - last_cmd_trim_s_, 0.002, 0.1)
+                                  ? std::clamp(raw_dt, 0.002, 0.1)
                                   : 0.02;
             const double abs_wz = std::fabs(msg.angular.z);
             const double blend = std::clamp((abs_wz - 0.02) / 0.06, 0.0, 1.0);
@@ -201,8 +202,8 @@ class SerialBridgeNode final : public rclcpp::Node {
               const double trim = std::clamp(0.40 * wz_err + 1.80 * wz_trim_int_, -max_trim, max_trim);
               wz_eff = msg.angular.z + trim;
             } else {
-              // Smooth exponential decay avoids step discontinuities when crossing low |wz|.
-              wz_trim_int_ *= std::exp(-5.0 * dt);
+              // Smooth exponential decay over actual elapsed time avoids stale windup after pauses.
+              wz_trim_int_ *= std::exp(-5.0 * raw_dt);
             }
             last_cmd_trim_s_ = now_s;
           }
@@ -281,6 +282,11 @@ class SerialBridgeNode final : public rclcpp::Node {
         });
     estop_sub_ = create_subscription<std_msgs::msg::Bool>(
         "/estop", 10, [this](const std_msgs::msg::Bool& msg) {
+          if (msg.data) {
+            std::lock_guard<std::mutex> lock(ext_imu_mutex_);
+            wz_trim_int_ = 0.0;
+            last_cmd_trim_s_ = -1.0;
+          }
           const std::string error = RunSerialOp(*core_, [&] { core_->SendEstop(msg.data); });
           if (!error.empty()) {
             RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
@@ -413,6 +419,11 @@ class SerialBridgeNode final : public rclcpp::Node {
                            "arm command timeout -> holding last target");
     }
     if (verdict.send_stop) {
+      {
+        std::lock_guard<std::mutex> lock(ext_imu_mutex_);
+        wz_trim_int_ = 0.0;
+        last_cmd_trim_s_ = -1.0;
+      }
       if (cmd_vel_eff_pub_) {
         cmd_vel_eff_pub_->publish(geometry_msgs::msg::Twist{});
       }

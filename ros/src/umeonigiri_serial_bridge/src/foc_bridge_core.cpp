@@ -515,6 +515,9 @@ bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* f
 
   if (!saw_fault && !samples.empty()) {
     std::lock_guard<std::mutex> lock(state_mtx_);
+    if (links_[board_idx] != link) {
+      return false;
+    }
     const double rx_now = clock_();
     for (const auto& t : samples) {
       const std::size_t wheel_idx = board_idx * 2 + static_cast<std::size_t>(t.ch);
@@ -549,6 +552,27 @@ bool FocBridgeCore::is_armed() const {
 bool FocBridgeCore::is_faulted() const {
   std::lock_guard<std::mutex> lock(state_mtx_);
   return faulted_;
+}
+
+bool FocBridgeCore::has_fresh_wheel_feedback(double now_s) const {
+  std::lock_guard<std::mutex> lock(state_mtx_);
+  if (!armed_ || !std::isfinite(now_s)) {
+    return false;
+  }
+  const double stale_timeout =
+      (std::isfinite(params_.sync_stale_timeout_s) && params_.sync_stale_timeout_s > 0.0)
+          ? params_.sync_stale_timeout_s
+          : 0.5;
+  for (std::size_t i = 0; i < 6; ++i) {
+    if (!has_rx_sample_[i]) {
+      continue;
+    }
+    const double age = now_s - last_rx_time_s_[i];
+    if (std::isfinite(age) && age >= 0.0 && age <= stale_timeout) {
+      return true;
+    }
+  }
+  return false;
 }
 
 std::array<double, 6> FocBridgeCore::target_motor_rps() const {

@@ -159,13 +159,21 @@ bool FocDrive::diagnose() {
   for (int i = 0; i < kSamples; ++i) {
     const PhaseCurrent_s c = cs_.getPhaseCurrents();
     const float peak = foc::clarkePhaseCurrentAmps(c.a, c.b);
-    // Blocking loop bypasses poll(), so check OC per sample.
+    // Blocking loop bypasses poll(), so check OC and bus voltage per sample.
     if (!std::isfinite(peak) || peak >= foc_cfg::kOpenLoopOcTripAmps || peak >= foc_cfg::kHardOcTripAmps) {
       emergencyStop();
       printPrefix();
       Serial.print(F("DIAG OC aborted, I="));
       Serial.print(peak, 2);
       Serial.println(F(" A"));
+      return false;
+    }
+    if (board_.overvoltage() || board_.undervoltage()) {
+      emergencyStop();
+      printPrefix();
+      Serial.print(F("DIAG VIN fault aborted, Vin="));
+      Serial.print(board_.vinVolts(), 2);
+      Serial.println(F(" V"));
       return false;
     }
     ia += c.a;

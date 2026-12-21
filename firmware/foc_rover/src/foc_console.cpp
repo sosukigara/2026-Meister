@@ -115,6 +115,7 @@ void FocConsole::dispatch(const foc::Request& req) {
     case foc::Command::kStop:
       stopBoth(true);
       guard_.clearTrip();
+      fault_reported_ = false;
       Serial.println(F("#STOP both"));
       return;
     case foc::Command::kCalibrate:

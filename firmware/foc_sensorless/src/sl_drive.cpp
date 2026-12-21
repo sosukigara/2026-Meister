@@ -551,7 +551,7 @@ bool SlDrive::runStep2CharacteriseMotor(float voltage_v) {
   const float prev_r_ph = motor_.phase_resistance;
   const float prev_l_ph = motor_.phase_inductance;
   const auto prev_axis_l = motor_.axis_inductance;
-  motor_.voltage_limit = sl_cfg::kVoltageLimitMaxV;
+  motor_.voltage_limit = std::min(user_voltage_limit_, sl_cfg::kVoltageLimitMaxV);
   setSharedEnableForBenchOp(true);
   motor_.enable();
   const int rc = motor_.characteriseMotor(v);
@@ -1064,6 +1064,7 @@ bool SlDrive::setPolePairs(int pp) {
 
 bool SlDrive::setResistance(float ohms) {
   if (!std::isfinite(ohms) || ohms <= 0.01f || ohms > 20.0f) return false;
+  stop();
   motor_.phase_resistance = ohms;
   recomputeObserverFluxLinkage();
   autoTuneCurrentController();
@@ -1074,6 +1075,7 @@ bool SlDrive::setResistance(float ohms) {
 
 bool SlDrive::setInductanceMilliHenry(float mh) {
   if (!std::isfinite(mh) || mh <= 0.001f || mh > 100.0f) return false;
+  stop();
   const float h = mh * 1e-3f;
   motor_.phase_inductance = h;
   motor_.axis_inductance.q = h;
@@ -1086,6 +1088,7 @@ bool SlDrive::setInductanceMilliHenry(float mh) {
 
 bool SlDrive::setKvRating(float kv) {
   if (!std::isfinite(kv) || kv < 5.0f || kv > 5000.0f) return false;
+  stop();
   motor_.KV_rating = kv;
   recomputeObserverFluxLinkage();
   Serial.print(F("#KV "));

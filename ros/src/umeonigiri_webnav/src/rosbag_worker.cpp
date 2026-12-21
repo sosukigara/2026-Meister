@@ -2,6 +2,7 @@
 #include "umeonigiri_webnav/rosbag_worker.hpp"
 
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
@@ -313,9 +314,21 @@ std::string RosbagWorker::Start(const std::string& label) {
         close(devnull);
       }
     }
-    for (int fd = 3; fd < static_cast<int>(max_fd); ++fd) {
-      if (fd != exec_pipe[1]) {
-        close(fd);
+    bool closed_fast = false;
+#if defined(__linux__) && defined(__GLIBC__) && \
+    (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
+    if (exec_pipe[1] == 3) {
+      closed_fast = (close_range(4, ~0U, 0) == 0);
+    } else if (exec_pipe[1] > 3) {
+      closed_fast = (close_range(3, static_cast<unsigned int>(exec_pipe[1] - 1), 0) == 0 &&
+                     close_range(static_cast<unsigned int>(exec_pipe[1] + 1), ~0U, 0) == 0);
+    }
+#endif
+    if (!closed_fast) {
+      for (int fd = 3; fd < static_cast<int>(max_fd); ++fd) {
+        if (fd != exec_pipe[1]) {
+          close(fd);
+        }
       }
     }
     execvp(argv[0], argv.data());
@@ -328,8 +341,27 @@ std::string RosbagWorker::Start(const std::string& label) {
 
   close(exec_pipe[1]);
   int child_exec_err = 0;
-  const ssize_t nread = read(exec_pipe[0], &child_exec_err, sizeof(child_exec_err));
+  ssize_t nread = 0;
+  struct pollfd pfd{};
+  pfd.fd = exec_pipe[0];
+  pfd.events = POLLIN;
+  int pr = 0;
+  do {
+    pr = poll(&pfd, 1, 3000);
+  } while (pr < 0 && errno == EINTR);
+  if (pr > 0) {
+    nread = read(exec_pipe[0], &child_exec_err, sizeof(child_exec_err));
+  }
   close(exec_pipe[0]);
+  if (pr == 0) {
+    kill(-child, SIGKILL);
+    kill(child, SIGKILL);
+    int st = 0;
+    while (waitpid(child, &st, 0) < 0 && errno == EINTR) {
+    }
+    last_error_ = "timed out waiting for ros2 bag exec";
+    return last_error_;
+  }
   if (nread == static_cast<ssize_t>(sizeof(child_exec_err)) && child_exec_err != 0) {
     int st = 0;
     waitpid(child, &st, 0);
@@ -385,12 +417,14 @@ std::string RosbagWorker::Stop() {
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
+  bool forced_kill = false;
   if (!exited) {
     send_signal(SIGTERM);
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
     int status = 0;
     const pid_t term_res = waitpid(target, &status, WNOHANG);
     if (term_res != target && !(term_res < 0 && errno == ECHILD)) {
+      forced_kill = true;
       send_signal(SIGKILL);
       while (waitpid(target, &status, 0) < 0 && errno == EINTR) {
       }
@@ -402,6 +436,9 @@ std::string RosbagWorker::Stop() {
     std::lock_guard<std::mutex> lock(mutex_);
     last_bag_ = std::move(bag_name);
     last_size_bytes_ = size_bytes;
+    if (forced_kill) {
+      last_error_ = "rosbag recorder required SIGKILL (metadata may be incomplete)";
+    }
     pid_ = -1;
     active_bag_.clear();
     active_path_.clear();

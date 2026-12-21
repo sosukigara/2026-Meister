@@ -119,6 +119,7 @@ class FocBridgeCore {
 
   bool is_armed() const;
   bool is_faulted() const;
+  bool has_fresh_wheel_feedback(double now_s) const;
   std::array<double, 6> target_motor_rps() const;
   std::array<double, 6> measured_wheel_rad_s() const;
   double last_sync_scale() const;

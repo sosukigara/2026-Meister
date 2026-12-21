@@ -14,8 +14,8 @@ amcl:
     global_frame_id: "map"
     lambda_short: 0.1
     laser_likelihood_max_dist: 2.0
-    laser_max_range: 100.0
-    laser_min_range: -1.0
+    laser_max_range: 12.0
+    laser_min_range: 0.36
     laser_model_type: "likelihood_field"
     max_beams: 60
     max_particles: 2000
@@ -113,7 +113,7 @@ controller_server:
       vx_max: 0.396
       vx_min: -0.35
       vy_max: 0.0
-      wz_max: 1.9
+      wz_max: 1.5
       iteration_count: 1
       prune_distance: 1.7
       transform_tolerance: 0.1
@@ -374,8 +374,8 @@ velocity_smoother:
     stamp_smoothed_velocity_with_smoothing_time: False
     scale_velocities: False
     feedback: "OPEN_LOOP"
-    max_velocity: [0.396, 0.0, 2.0]
-    min_velocity: [-0.396, 0.0, -2.0]
+    max_velocity: [0.396, 0.0, 1.5]
+    min_velocity: [-0.35, 0.0, -1.5]
     max_accel: [2.5, 2.5, 3.2]
     max_decel: [-2.5, -2.5, -3.2]
     odom_topic: "odom"

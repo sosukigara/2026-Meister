@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <mutex>
 #include <optional>
 
 #include <rclcpp/rclcpp.hpp>
@@ -41,6 +42,7 @@ class VisionListener : public VisionSource {
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
   rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr detections_sub_;
   rclcpp::TimerBase::SharedPtr reconcile_timer_;
+  std::mutex timer_mutex_;
   std::atomic<bool> enabled_{true};
   std::atomic<bool> shutting_down_{false};
   std::atomic<bool> subscribed_atomic_{false};

@@ -173,6 +173,12 @@ class PosixSerialIo final : public SerialIo {
         written += static_cast<std::size_t>(n);
         continue;
       }
+      if (n == 0) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+          throw std::runtime_error("write timeout on " + path_);
+        }
+        throw std::runtime_error("write returned 0 on " + path_);
+      }
       if (n < 0 && errno == EINTR) {
         if (std::chrono::steady_clock::now() >= deadline) {
           throw std::runtime_error("write timeout on " + path_);

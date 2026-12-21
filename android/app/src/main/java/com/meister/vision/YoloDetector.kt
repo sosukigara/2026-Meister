@@ -79,8 +79,9 @@ class YoloDetector(
         val created = if (useNnapi) {
             try {
                 createSession(modelBytes, threads, nnapi = true) to true
-            } catch (e: Exception) {
-                Log.w(TAG, "NNAPI session failed, falling back to CPU", e)
+            } catch (t: Throwable) {
+                if (t is Error && t !is LinkageError) throw t
+                Log.w(TAG, "NNAPI session failed, falling back to CPU", t)
                 createSession(modelBytes, threads, nnapi = false) to false
             }
         } else {

@@ -179,28 +179,40 @@ def _build_vision_actions(
                 )
             )
         else:
-            actions.append(
-                LogInfo(msg='[auto_grasp] RKNN model not found; falling back to ONNX.')
+            onnx_candidates = (
+                os.environ.get('MEISTER_VISION_MODEL', ''),
+                os.path.join(vision_share, 'models', 'yolov8n.onnx'),
             )
-            actions.append(
-                Node(
-                    package='umeonigiri_vision',
-                    executable='detection_node',
-                    name='umeonigiri_vision',
-                    output='screen',
-                    remappings=yolo_remaps,
-                    parameters=[
-                        {
-                            'image_topic': '/arm_camera/image_raw',
-                            'conf_threshold': 0.35,
-                            'iou_threshold': 0.45,
-                            'rate': 5.0,
-                            'inference_threads': 1,
-                            'use_sim_time': use_sim_time,
-                        }
-                    ],
+            if any(p and os.path.isfile(p) for p in onnx_candidates):
+                actions.append(
+                    LogInfo(msg='[auto_grasp] RKNN model not found; falling back to ONNX.')
                 )
-            )
+                actions.append(
+                    Node(
+                        package='umeonigiri_vision',
+                        executable='detection_node',
+                        name='umeonigiri_vision',
+                        output='screen',
+                        remappings=yolo_remaps,
+                        parameters=[
+                            {
+                                'image_topic': '/arm_camera/image_raw',
+                                'conf_threshold': 0.35,
+                                'iou_threshold': 0.45,
+                                'rate': 5.0,
+                                'inference_threads': 1,
+                                'use_sim_time': use_sim_time,
+                            }
+                        ],
+                    )
+                )
+            else:
+                actions.append(
+                    LogInfo(
+                        msg='[auto_grasp] Neither RKNN nor ONNX model found; using '
+                        'grayscale structural landmark detection.'
+                    )
+                )
     else:
         onnx_candidates = (
             os.environ.get('MEISTER_VISION_MODEL', ''),

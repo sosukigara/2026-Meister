@@ -205,8 +205,10 @@ bool BaseChassis::enableTorqueAtPresentPos() {
   }
 #endif
 #if !defined(MSTE_SERVO_DRIVER_DEBUG)
-  for (auto& r : rockerServos_) {
-    r.resume();
+  if (allOk) {
+    for (auto& r : rockerServos_) {
+      r.resume();
+    }
   }
 #endif
   return allOk;

@@ -120,7 +120,9 @@ bool IsInterfaceFile(std::string_view name) {
 
 bool IsCompiledFile(std::string_view name) {
   return EndsWith(name, ".c") || EndsWith(name, ".cc") || EndsWith(name, ".cpp") ||
-         EndsWith(name, ".cxx") || EndsWith(name, ".cu") || IsInterfaceFile(name);
+         EndsWith(name, ".cxx") || EndsWith(name, ".cu") || EndsWith(name, ".tpp") ||
+         EndsWith(name, ".ipp") || EndsWith(name, ".inc") || EndsWith(name, ".s") ||
+         EndsWith(name, ".S") || IsInterfaceFile(name);
 }
 
 bool IsCmakeInputFile(std::string_view name) {
@@ -687,6 +689,8 @@ bool ProcessInDomain(long pid_l, std::string_view domain_kv) {
   char buf[32768];
   std::string carry;
   bool skip_until_nul = false;
+  bool saw_domain_var = false;
+  constexpr std::string_view kDomainPrefix = "ROS_DOMAIN_ID=";
   while (true) {
     const ssize_t n = ::read(fd, buf, sizeof(buf));
     if (n <= 0) break;
@@ -697,15 +701,24 @@ bool ProcessInDomain(long pid_l, std::string_view domain_kv) {
           skip_until_nul = false;
           carry.clear();
         } else if (carry.empty()) {
-          if (std::string_view(buf + start, static_cast<std::size_t>(i) - start) == domain_kv) {
+          const std::string_view entry(buf + start, static_cast<std::size_t>(i) - start);
+          if (entry == domain_kv) {
             ::close(fd);
             return true;
+          }
+          if (entry.size() >= kDomainPrefix.size() &&
+              entry.compare(0, kDomainPrefix.size(), kDomainPrefix) == 0) {
+            saw_domain_var = true;
           }
         } else {
           carry.append(buf + start, static_cast<std::size_t>(i) - start);
           if (carry == domain_kv) {
             ::close(fd);
             return true;
+          }
+          if (carry.size() >= kDomainPrefix.size() &&
+              carry.compare(0, kDomainPrefix.size(), kDomainPrefix) == 0) {
+            saw_domain_var = true;
           }
           carry.clear();
         }
@@ -723,7 +736,14 @@ bool ProcessInDomain(long pid_l, std::string_view domain_kv) {
     }
   }
   ::close(fd);
-  return !skip_until_nul && !carry.empty() && carry == domain_kv;
+  if (!skip_until_nul && !carry.empty()) {
+    if (carry == domain_kv) return true;
+    if (carry.size() >= kDomainPrefix.size() &&
+        carry.compare(0, kDomainPrefix.size(), kDomainPrefix) == 0) {
+      saw_domain_var = true;
+    }
+  }
+  return domain_kv == "ROS_DOMAIN_ID=0" && !saw_domain_var;
 }
 
 int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view custom_pat) {

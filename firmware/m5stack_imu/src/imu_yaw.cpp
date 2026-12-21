@@ -111,12 +111,17 @@ void YawTracker::Update(const RawImu& raw) {
   const uint32_t elapsed_us = now_us - last_us_;
   if (elapsed_us == 0 || elapsed_us > 0x80000000u) {
     // Reject zero or backwards timestamp jumps without integrating bogus dt.
-    // Keep last_us_ at the previous valid sample so the next valid dt is not inflated.
+    // Re-sync last_us_ if backwards jumps persist (e.g. after a one-off future glitch).
     if (elapsed_us > 0x80000000u) {
       has_prev_rate_ = false;
+      if (++backwards_ts_count_ >= 5u) {
+        last_us_ = now_us;
+        backwards_ts_count_ = 0;
+      }
     }
     return;
   }
+  backwards_ts_count_ = 0;
   last_us_ = now_us;
   float dt = static_cast<float>(elapsed_us) / 1000000.0f;
   if (dt > config::kYawMaxDtS) {

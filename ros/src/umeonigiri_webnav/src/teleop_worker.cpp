@@ -242,15 +242,20 @@ void TeleopWorker::OnTimer() {
         drive_active_ = false;
         cmd_vx_ = 0.0;
         cmd_wz_ = 0.0;
+        watchdog_zero_ticks_ = 3;
         PublishTwistLocked(0.0, 0.0);
       } else {
+        watchdog_zero_ticks_ = 0;
         PublishTwistLocked(cmd_vx_, cmd_wz_);
       }
+    } else if (watchdog_zero_ticks_ > 0) {
+      --watchdog_zero_ticks_;
+      PublishTwistLocked(0.0, 0.0);
     }
     if (suspension_commanded_ && (tick_count_ % kSuspRepublishDiv == 0)) {
       PublishSuspensionLocked(target_susp_);
     }
-    idle_now = !drive_active_ && !suspension_commanded_;
+    idle_now = !drive_active_ && watchdog_zero_ticks_ == 0 && !suspension_commanded_;
     if (idle_now) timer_copy = timer_;
   }
   if (idle_now && timer_copy && !timer_copy->is_canceled()) {
@@ -261,7 +266,7 @@ void TeleopWorker::OnTimer() {
     bool reactivated = false;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      reactivated = drive_active_ || suspension_commanded_;
+      reactivated = drive_active_ || watchdog_zero_ticks_ > 0 || suspension_commanded_;
       if (reactivated) timer_copy = timer_;
     }
     if (reactivated && timer_copy && timer_copy->is_canceled()) {

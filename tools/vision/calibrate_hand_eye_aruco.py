@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import sys
 from collections.abc import Sequence
 
 import cv2
@@ -140,8 +141,8 @@ def main() -> int:
                 print(f"  Waiting for fresh {args.image_topic} and /joint_states...")
                 continue
             if (
-                node.latest_img_stamp_ns
-                and node.latest_js_stamp_ns
+                node.latest_img_stamp_ns is not None
+                and node.latest_js_stamp_ns is not None
                 and abs(node.latest_img_stamp_ns - node.latest_js_stamp_ns) > 500_000_000
             ):
                 skew_ms = abs(node.latest_img_stamp_ns - node.latest_js_stamp_ns) / 1e6

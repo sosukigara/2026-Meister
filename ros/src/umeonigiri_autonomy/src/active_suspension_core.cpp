@@ -74,6 +74,12 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
   if (in.has_odom && std::isfinite(in.meas_vx_mps)) {
     const double a = cfg_.speed_filter_alpha;
     filtered_vx_mps_ = (1.0 - a) * filtered_vx_mps_ + a * in.meas_vx_mps;
+  } else if (dt > 0.0) {
+    // Decay stale velocity estimate toward zero when odom drops out so stall detection stays accurate.
+    filtered_vx_mps_ *= std::exp(-3.0 * dt);
+    if (std::abs(filtered_vx_mps_) < 1e-3) {
+      filtered_vx_mps_ = 0.0;
+    }
   }
 
   const bool cmd_finite = std::isfinite(in.cmd_vx_mps) && std::isfinite(in.cmd_wz_rads);

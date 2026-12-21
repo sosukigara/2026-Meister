@@ -74,6 +74,7 @@ class TeleopWorker : public TeleopSink {
   double cmd_vx_ = 0.0;
   double cmd_wz_ = 0.0;
   std::chrono::steady_clock::time_point last_drive_cmd_{};
+  int watchdog_zero_ticks_ = 0;
 
   bool suspension_commanded_ = false;
   std::string suspension_mode_ = "sync";

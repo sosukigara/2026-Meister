@@ -43,7 +43,7 @@ def generate_launch_description():
         package='ros_gz_sim',
         executable='create',
         output='screen',
-        arguments=['-topic', 'robot_description', '-name', 'umeonigiri_bot', '-z', '0.1'],
+        arguments=['-topic', 'robot_description', '-name', 'umeonigiri_bot', '-z', '0.002'],
         parameters=[{'use_sim_time': use_sim_time}]
     )
 

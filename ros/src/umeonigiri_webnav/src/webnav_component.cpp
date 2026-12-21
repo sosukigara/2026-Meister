@@ -37,7 +37,7 @@ namespace umeonigiri_webnav {
 namespace {
 
 constexpr const char* kDefaultBindAddress = "0.0.0.0";
-constexpr std::size_t kDefaultHttpThreads = 8;
+constexpr std::size_t kDefaultHttpThreads = 16;
 
 const char* ResolveBindAddress() {
   const char* from_env = std::getenv("MEISTER_WEBUI_BIND");

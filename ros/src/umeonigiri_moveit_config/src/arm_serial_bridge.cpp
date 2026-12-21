@@ -372,6 +372,7 @@ private:
 
   void execute_gripper(const std::shared_ptr<GoalHandleGrip> gh)
   {
+    const uint64_t my_gen = grip_gen_.fetch_add(1) + 1;
     const double raw_pos = gh->get_goal()->command.position;
     const double target = std::isfinite(raw_pos) ? std::clamp(raw_pos, 0.0, 0.04) : 0.04;
     std_msgs::msg::UInt8 msg;
@@ -390,7 +391,24 @@ private:
         gh->canceled(res);
         return;
       }
+      if (grip_gen_.load() != my_gen) {
+        auto res = std::make_shared<GripperCommand::Result>();
+        res->position = target;
+        res->reached_goal = false;
+        gh->abort(res);
+        return;
+      }
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (!rclcpp::ok()) {
+      return;
+    }
+    if (grip_gen_.load() != my_gen) {
+      auto res = std::make_shared<GripperCommand::Result>();
+      res->position = target;
+      res->reached_goal = false;
+      gh->abort(res);
+      return;
     }
     auto res = std::make_shared<GripperCommand::Result>();
     res->position = target;
@@ -401,6 +419,7 @@ private:
   rclcpp::CallbackGroup::SharedPtr cb_group_;
   std::mutex mtx_;
   std::atomic<uint64_t> traj_gen_{0};
+  std::atomic<uint64_t> grip_gen_{0};
   double rate_hz_ = 100.0;
   double gripper_close_threshold_ = 0.015;
   std::array<umeonigiri_grasp::ServoAxisMap, 4> axis_maps_{};

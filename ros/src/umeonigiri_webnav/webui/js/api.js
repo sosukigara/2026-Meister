@@ -84,19 +84,24 @@ function markUnreachable() {
   if (consecutiveFailures >= 2) notify(false);
 }
 
+function getAuthHeaders(extra = {}) {
+  let token = '';
+  try {
+    token = window.sessionStorage?.getItem('meister_webui_token') || '';
+  } catch {
+    token = '';
+  }
+  const headers = { ...extra };
+  if (token && !headers.Authorization) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
 async function request(path, options, timeoutMs = TIMEOUT_MS, externalSignal) {
   const { signal, cleanup } = buildSignal(timeoutMs, externalSignal);
   try {
-    let token = '';
-    try {
-      token = window.sessionStorage?.getItem('meister_webui_token') || '';
-    } catch {
-      token = '';
-    }
-    const headers = { ...(options?.headers || {}) };
-    if (token && !headers.Authorization) {
-      headers.Authorization = `Bearer ${token}`;
-    }
+    const headers = getAuthHeaders(options?.headers || {});
     let response;
     try {
       response = await fetch(path, { ...options, headers, signal });
@@ -165,7 +170,7 @@ export function deleteJson(path, timeoutMs) {
 // zero-byte ETag/304 revalidation so live SLAM updates render without reload.
 export async function fetchMapImage(url, lastEtag, timeoutMs = TIMEOUT_MS) {
   const { signal, cleanup } = buildSignal(timeoutMs, undefined);
-  const headers = lastEtag ? { 'If-None-Match': lastEtag } : {};
+  const headers = getAuthHeaders(lastEtag ? { 'If-None-Match': lastEtag } : {});
   try {
     let response;
     try {

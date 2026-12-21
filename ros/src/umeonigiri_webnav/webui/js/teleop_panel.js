@@ -136,6 +136,8 @@ export function createTeleopPanel({
     }
   }
 
+  let consecutiveDriveErrors = 0;
+
   async function sendDriveCommand(vx, wz) {
     if (driveInFlight) return;
     const seq = driveSeq;
@@ -145,12 +147,17 @@ export function createTeleopPanel({
     setDriveBadge(Math.abs(vx) > 1e-4 || Math.abs(wz) > 1e-4, vx, wz);
     try {
       await postJson('/api/teleop/cmd', { vx, wz }, 1500, controller.signal);
+      consecutiveDriveErrors = 0;
       if (seq === driveSeq) {
         setDriveBadge(Math.abs(vx) > 1e-4 || Math.abs(wz) > 1e-4, vx, wz);
       }
     } catch (error) {
       if (!controller.signal.aborted && seq === driveSeq) {
+        consecutiveDriveErrors += 1;
         onNotice?.(`手動操作エラー: ${error.message}`, 'error');
+        if (consecutiveDriveErrors >= 3) {
+          stopDrive({ sendRequest: false });
+        }
       }
     } finally {
       if (driveAbortController === controller) {
@@ -591,7 +598,10 @@ export function createTeleopPanel({
       if (!gamepadTogglePending) gamepadToggleEl.checked = gamepadArmed;
     }
     if (!gamepadConnected) gamepadLimitsKey = '';
-    if (gamepadConnected) await pushGamepadLimits();
+    if (gamepadConnected) {
+      await pushGamepadLimits();
+      if (seq !== gamepadSeq) return;
+    }
 
     const mapping = status?.mapping || {};
     if (gamepadNameEl) {
