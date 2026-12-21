@@ -34,6 +34,15 @@ struct OdometryConfig {
   double slip_wz_mismatch_rad_s = 0.35;  // [rad/s] encoder-vs-IMU yaw-rate discrepancy threshold
   double slip_wheel_spread_mps = 0.15;   // [m/s] same-side wheel velocity spread threshold
   double slip_max_cov_scale = 6.0;       // Max translational covariance inflation during wheel slip
+  // Per-wheel geometry [FL, FR, ML, MR, RL, RR] from ros/config/meister_robot.yaml.
+  std::array<double, 6> wheel_x_m{0.3037, 0.3037, -0.0004, -0.0004, -0.3037, -0.3037};
+  std::array<double, 6> wheel_y_m{0.1713, -0.1713, 0.1713, -0.1713, 0.1713, -0.1713};
+  // A wheel deviating more than this from its 4WS kinematic prediction is excluded from the
+  // forward-speed mean (up to slip_max_excluded_wheels) so one spinning wheel does not skew odom.
+  double slip_wheel_residual_mps = 0.20;
+  int slip_max_excluded_wheels = 2;
+  // Body pitch beyond this is treated as a sensor glitch; horizontal integration stays finite.
+  double max_slope_pitch_rad = 0.7853981633974483;  // 45 deg
 };
 
 struct OdometryState {
@@ -49,6 +58,8 @@ struct OdometryState {
   bool slip_detected = false;
   double slip_cov_scale = 1.0;
   uint32_t imu_rejected_jumps = 0;
+  double pitch_rad = 0.0;
+  int wheel_outliers = 0;
 };
 
 class AckermannImuOdometry {
@@ -144,7 +155,7 @@ class AckermannImuOdometry {
   }
 
   /// Update linear/yaw velocity from 6-wheel linear speeds [FL, FR, ML, MR, RL, RR] in m/s
-  /// (e.g. from /foc/wheel_states) using a slip-resistant trimmed mean.
+  /// (e.g. from /foc/wheel_states). Uses a trimmed mean plus per-wheel 4WS residual rejection.
   void UpdateWheelVelocitiesMps(const std::array<double, 6>& wheel_mps, double now_s) noexcept {
     if (!std::isfinite(now_s)) {
       return;
@@ -160,7 +171,44 @@ class AckermannImuOdometry {
     if (!std::isfinite(trimmed_mean)) {
       return;
     }
-    enc_vx_ = trimmed_mean;
+
+    // Predict each wheel's signed speed from the robust forward speed estimate and commanded
+    // yaw rate, then exclude up to slip_max_excluded_wheels residual outliers.
+    double wz_ref = 0.0;
+    const double cmd_age = now_s - last_cmd_time_s_;
+    if (last_cmd_time_s_ >= 0.0 && cmd_age >= 0.0 && cmd_age <= cfg_.cmd_timeout_s) {
+      wz_ref = cmd_wz_;
+    }
+    const int max_excluded = std::max(0, std::min(cfg_.slip_max_excluded_wheels, 3));
+    std::array<bool, 6> outlier{};
+    int excluded = 0;
+    double inlier_sum = 0.0;
+    int inlier_count = 0;
+    for (std::size_t i = 0; i < 6; ++i) {
+      const double v_long = trimmed_mean - wz_ref * cfg_.wheel_y_m[i];
+      const double v_lat = wz_ref * cfg_.wheel_x_m[i];
+      const double predicted = std::copysign(std::hypot(v_long, v_lat), v_long);
+      if (std::fabs(wheel_mps[i] - predicted) > cfg_.slip_wheel_residual_mps) {
+        outlier[i] = true;
+        ++excluded;
+      }
+    }
+    if (excluded > 0 && excluded <= max_excluded && (6 - excluded) >= 4) {
+      for (std::size_t i = 0; i < 6; ++i) {
+        if (!outlier[i]) {
+          inlier_sum += wheel_mps[i];
+          ++inlier_count;
+        }
+      }
+      enc_vx_ = (inlier_count > 0) ? (inlier_sum / static_cast<double>(inlier_count))
+                                   : trimmed_mean;
+    } else {
+      enc_vx_ = trimmed_mean;
+      if (excluded > max_excluded) {
+        excluded = max_excluded;  // Report capped count when too many wheels disagree.
+      }
+    }
+    state_.wheel_outliers = excluded;
     has_enc_ = true;
     has_foc_wheel_ = true;
     last_enc_time_s_ = now_s;
@@ -199,10 +247,18 @@ class AckermannImuOdometry {
   }
 
   /// Update IMU state from high-precision sensor_msgs/Imu (0.01 deg yaw + direct gyro_z rad/s).
-  void UpdateImuSample(double raw_yaw_rad, double gyro_z_rad_s, double now_s) noexcept {
+  /// Optional pitch/roll project forward travel onto the horizontal plane on slopes.
+  void UpdateImuSample(double raw_yaw_rad, double gyro_z_rad_s, double now_s,
+                       double pitch_rad = std::numeric_limits<double>::quiet_NaN(),
+                       double roll_rad = std::numeric_limits<double>::quiet_NaN()) noexcept {
     if (!std::isfinite(now_s) || !std::isfinite(raw_yaw_rad)) {
       return;
     }
+    if (std::isfinite(pitch_rad)) {
+      pitch_rad_ = std::clamp(pitch_rad, -cfg_.max_slope_pitch_rad, cfg_.max_slope_pitch_rad);
+      state_.pitch_rad = pitch_rad_;
+    }
+    (void)roll_rad;
     const double raw_yaw = WrapAngle(raw_yaw_rad);
     const bool has_direct_gyro = std::isfinite(gyro_z_rad_s);
 
@@ -353,7 +409,9 @@ class AckermannImuOdometry {
             ? (1.0 - half_sq / 6.0 + (half_sq * half_sq) / 120.0)
             : (std::sin(half) / half);
     const double mid_yaw = state_.yaw + half;
-    const double chord = vx_int * dt * sinc_half;
+    // Project body-forward travel onto the horizontal plane when IMU reports a slope pitch.
+    const double slope_scale = std::cos(pitch_rad_);
+    const double chord = vx_int * slope_scale * dt * sinc_half;
 
     // Detect wheel slip from same-side wheel speed divergence or encoder-vs-IMU yaw-rate mismatch
     // and inflate translational covariance so downstream AMCL/SLAM trusts LiDAR scans during slip.
@@ -467,6 +525,7 @@ class AckermannImuOdometry {
   double imu_wz_ = 0.0;
   double imu_wz_bias_ = 0.0;
   bool has_direct_gyro_ = false;
+  double pitch_rad_ = 0.0;
   bool has_enc_ = false;
   bool has_foc_wheel_ = false;
   double enc_vx_ = 0.0;

@@ -29,7 +29,12 @@ def generate_launch_description():
             output='screen',
             parameters=[{
                 'use_sim_time': use_sim_time,
-                'maps_dir': os.path.join(
+                # Writable directory outside install/ so clean builds never delete user maps.
+                'maps_dir': os.environ.get(
+                    'MEISTER_MAPS_DIR',
+                    os.path.join(os.path.expanduser('~'), '.local', 'share',
+                                 'meister', 'maps')),
+                'builtin_maps_dir': os.path.join(
                     get_package_share_directory('umeonigiri_autonomy'), 'maps'),
                 'world': world,
             }],

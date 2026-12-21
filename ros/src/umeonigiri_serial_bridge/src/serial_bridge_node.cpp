@@ -243,8 +243,12 @@ class SerialBridgeNode final : public rclcpp::Node {
             if (!std::isfinite(yaw)) {
               return;
             }
+            // Extract pitch for horizontal-plane travel projection on slopes.
+            const double sin_pitch =
+                std::clamp(2.0 * (qw * qy - qz * qx), -1.0, 1.0);
+            const double pitch = std::asin(sin_pitch);
             const double now_s = NowSeconds();
-            odometry_->UpdateImuSample(yaw, gz, now_s);
+            odometry_->UpdateImuSample(yaw, gz, now_s, pitch);
             std::lock_guard<std::mutex> lock(ext_imu_mutex_);
             ext_imu_wz_ = gz;
             last_ext_imu_s_ = now_s;

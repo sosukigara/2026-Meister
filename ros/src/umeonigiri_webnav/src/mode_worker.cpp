@@ -37,14 +37,19 @@ rclcpp::ExecutorOptions MakeExecutorOptions(const rclcpp::Node::SharedPtr& node)
 }  // namespace
 
 ModeWorker::ModeWorker(const std::string& maps_dir,
-                       rclcpp::Node::SharedPtr shared_node)
+                       rclcpp::Node::SharedPtr shared_node,
+                       const std::string& builtin_maps_dir)
     : node_(shared_node ? shared_node
                         : std::make_shared<rclcpp::Node>("umeonigiri_webnav_mode")),
       owns_executor_(shared_node == nullptr),
       executor_(MakeExecutorOptions(shared_node)) {
   maps_dir_ = maps_dir.empty()
-                  ? node_->declare_parameter<std::string>("maps_dir", "maps")
+                  ? node_->declare_parameter<std::string>("maps_dir", DefaultMapsDir())
                   : maps_dir;
+  builtin_maps_dir_ =
+      builtin_maps_dir.empty()
+          ? node_->declare_parameter<std::string>("builtin_maps_dir", "")
+          : builtin_maps_dir;
   world_ = node_->declare_parameter<std::string>("world", "");
 
   mode_client_ = node_->create_client<Trigger>("get_mode");
@@ -128,7 +133,11 @@ std::string ModeWorker::SwitchVia(const rclcpp::Client<Trigger>::SharedPtr& clie
   return response->message;
 }
 
-std::vector<std::string> ModeWorker::ListMaps() { return ListMapNames(maps_dir_); }
+std::vector<std::string> ModeWorker::ListMaps() {
+  // User-saved maps live outside install/ so `rm -rf install` never deletes them.
+  return builtin_maps_dir_.empty() ? ListMapNames(maps_dir_)
+                                   : ListMapNamesMerged(maps_dir_, builtin_maps_dir_);
+}
 
 std::string ModeWorker::SaveMap(const std::string& name) {
   if (!name.empty() && !IsValidMapName(name)) {
@@ -179,6 +188,11 @@ std::string ModeWorker::SaveMap(const std::string& name) {
 }
 
 std::string ModeWorker::DeleteMap(const std::string& name) {
+  if (!builtin_maps_dir_.empty() && MapExistsInDir(builtin_maps_dir_, name) &&
+      !MapExistsInDir(maps_dir_, name)) {
+    // Built-in maps are read-only; deleting them would break clean installs.
+    return "builtin map cannot be deleted";
+  }
   return DeleteMapFiles(maps_dir_, name);
 }
 

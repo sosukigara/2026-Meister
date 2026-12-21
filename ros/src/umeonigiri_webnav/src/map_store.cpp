@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
 
 namespace umeonigiri_webnav {
@@ -61,6 +62,36 @@ std::vector<std::string> ListMapNames(const std::string& dir) {
   }
   std::sort(names.begin(), names.end());
   return names;
+}
+
+std::vector<std::string> ListMapNamesMerged(const std::string& user_dir,
+                                            const std::string& builtin_dir) {
+  std::vector<std::string> names = ListMapNames(user_dir);
+  const std::vector<std::string> builtin = ListMapNames(builtin_dir);
+  names.insert(names.end(), builtin.begin(), builtin.end());
+  std::sort(names.begin(), names.end());
+  names.erase(std::unique(names.begin(), names.end()), names.end());
+  return names;
+}
+
+bool MapExistsInDir(const std::string& dir, const std::string& name) {
+  if (!IsValidMapName(name)) {
+    return false;
+  }
+  std::error_code error;
+  return std::filesystem::is_regular_file(
+      std::filesystem::path(dir) / (name + ".yaml"), error);
+}
+
+std::string DefaultMapsDir() {
+  if (const char* override_dir = std::getenv("MEISTER_MAPS_DIR");
+      override_dir != nullptr && override_dir[0] != '\0') {
+    return override_dir;
+  }
+  if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+    return (std::filesystem::path(home) / ".local" / "share" / "meister" / "maps").string();
+  }
+  return "maps";
 }
 
 std::string DeleteMapFiles(const std::string& dir, const std::string& name) {

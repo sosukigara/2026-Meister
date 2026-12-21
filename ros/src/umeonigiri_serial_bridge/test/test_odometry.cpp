@@ -310,6 +310,36 @@ TEST(AckermannImuOdometryTest, DetectsWheelSlipFromSpreadAndImuMismatchAndDecays
   EXPECT_LT(odom.state().slip_cov_scale, 1.3);
 }
 
+TEST(AckermannImuOdometryTest, SlopePitchProjectsTravelOntoHorizontalPlane) {
+  OdometryConfig cfg{};
+  AckermannImuOdometry odom(cfg);
+  const double pitch = 20.0 * M_PI / 180.0;
+  odom.Step(0.0);
+  odom.UpdateTwistCommand(0.20, 0.0, 0.0);
+  odom.UpdateImuSample(0.0, 0.0, 0.0, pitch);
+  const auto& st = odom.Step(0.5);
+  EXPECT_NEAR(st.pitch_rad, pitch, 1e-6);
+  EXPECT_NEAR(st.x, 0.20 * 0.5 * std::cos(pitch), 1e-4);
+  EXPECT_NEAR(st.vx, 0.20, 1e-6);
+}
+
+TEST(AckermannImuOdometryTest, SingleSpinningFocWheelIsExcludedByResidual) {
+  OdometryConfig cfg{};
+  cfg.use_encoder_feedback = false;
+  cfg.slip_wheel_residual_mps = 0.20;
+  cfg.slip_max_excluded_wheels = 2;
+  AckermannImuOdometry odom(cfg);
+  odom.Step(0.0);
+  odom.UpdateTwistCommand(0.17, 0.0, 0.0);
+  const std::array<double, 6> spin_fl = {0.50, 0.17, 0.17, 0.17, 0.17, 0.17};
+  odom.UpdateWheelVelocitiesMps(spin_fl, 0.0);
+  odom.UpdateImuSample(0.0, 0.0, 0.0);
+  const auto& st = odom.Step(0.1);
+  EXPECT_EQ(st.wheel_outliers, 1);
+  EXPECT_NEAR(st.vx, 0.17, 1e-3);
+  EXPECT_NEAR(st.x, 0.017, 1e-3);
+}
+
 TEST(AckermannImuOdometryTest, FocWheelVelocitiesOverrideOpenLoopScaleError) {
   OdometryConfig cfg{};
   cfg.use_encoder_feedback = false;  // Teensy STM32 encoder absent in Plan B FOC.

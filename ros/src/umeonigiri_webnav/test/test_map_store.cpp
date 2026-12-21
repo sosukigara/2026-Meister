@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -110,6 +111,63 @@ TEST(MapStore, DefaultNameCapsAt64Chars) {
   const std::string name = DefaultMapName(long_world, "20261118-110000");
   EXPECT_LE(name.size(), 64u);
   EXPECT_TRUE(IsValidMapName(name));
+}
+
+TEST(MapStore, MergedListUnionsUserAndBuiltinWithoutDuplicates) {
+  const auto base =
+      std::filesystem::temp_directory_path() /
+      ("meister_map_merged_test_" +
+       std::string(testing::UnitTest::GetInstance()->current_test_info()->name()));
+  std::filesystem::remove_all(base);
+  const auto user_dir = base / "user";
+  const auto builtin_dir = base / "builtin";
+  std::filesystem::create_directories(user_dir);
+  std::filesystem::create_directories(builtin_dir);
+  for (const char* name : {"nav_world.yaml", "user_lab.yaml"}) {
+    std::ofstream(user_dir / name) << "x";
+  }
+  for (const char* name : {"nav_world.yaml", "maze_builtin.yaml"}) {
+    std::ofstream(builtin_dir / name) << "x";
+  }
+
+  const auto maps = ListMapNamesMerged(user_dir.string(), builtin_dir.string());
+  ASSERT_EQ(maps.size(), 3u);
+  EXPECT_EQ(maps[0], "maze_builtin");
+  EXPECT_EQ(maps[1], "nav_world");
+  EXPECT_EQ(maps[2], "user_lab");
+
+  std::filesystem::remove_all(base);
+}
+
+TEST(MapStore, MapExistsInDirChecksYamlAndRejectsTraversal) {
+  const auto dir =
+      std::filesystem::temp_directory_path() /
+      ("meister_map_exists_test_" +
+       std::string(testing::UnitTest::GetInstance()->current_test_info()->name()));
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  std::ofstream(dir / "lab.yaml") << "x";
+
+  EXPECT_TRUE(MapExistsInDir(dir.string(), "lab"));
+  EXPECT_FALSE(MapExistsInDir(dir.string(), "missing"));
+  EXPECT_FALSE(MapExistsInDir(dir.string(), "../etc/passwd"));
+  std::filesystem::remove_all(dir);
+}
+
+TEST(MapStore, DefaultMapsDirUsesEnvironmentOverride) {
+  const char* previous = std::getenv("MEISTER_MAPS_DIR");
+  const std::string saved = previous ? previous : "";
+  const bool had_previous = (previous != nullptr);
+
+  setenv("MEISTER_MAPS_DIR", "/tmp/meister_custom_maps", 1);
+  EXPECT_EQ(DefaultMapsDir(), "/tmp/meister_custom_maps");
+
+  if (had_previous) {
+    setenv("MEISTER_MAPS_DIR", saved.c_str(), 1);
+  } else {
+    unsetenv("MEISTER_MAPS_DIR");
+  }
+  EXPECT_FALSE(DefaultMapsDir().empty());
 }
 
 }  // namespace

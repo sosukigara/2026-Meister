@@ -46,9 +46,10 @@ void OdometryPublisher::UpdateImuReport(const ImuReport& imu, double now_s) {
   odometry_.UpdateImuReport(imu, now_s);
 }
 
-void OdometryPublisher::UpdateImuSample(double raw_yaw_rad, double gyro_z_rad_s, double now_s) {
+void OdometryPublisher::UpdateImuSample(double raw_yaw_rad, double gyro_z_rad_s, double now_s,
+                                        double pitch_rad, double roll_rad) {
   std::lock_guard<std::mutex> lock(mutex_);
-  odometry_.UpdateImuSample(raw_yaw_rad, gyro_z_rad_s, now_s);
+  odometry_.UpdateImuSample(raw_yaw_rad, gyro_z_rad_s, now_s, pitch_rad, roll_rad);
 }
 
 void OdometryPublisher::StepAndPublish(double now_s) {

@@ -25,7 +25,9 @@ class OdometryPublisher {
   void UpdateWheelFeedback(const Feedback& fb, double now_s);
   void UpdateWheelVelocitiesMps(const std::array<double, 6>& wheel_mps, double now_s);
   void UpdateImuReport(const ImuReport& imu, double now_s);
-  void UpdateImuSample(double raw_yaw_rad, double gyro_z_rad_s, double now_s);
+  void UpdateImuSample(double raw_yaw_rad, double gyro_z_rad_s, double now_s,
+                       double pitch_rad = std::numeric_limits<double>::quiet_NaN(),
+                       double roll_rad = std::numeric_limits<double>::quiet_NaN());
 
   /// Integrate one step and publish /odom and /tf; now_s is monotonic [s].
   void StepAndPublish(double now_s);
