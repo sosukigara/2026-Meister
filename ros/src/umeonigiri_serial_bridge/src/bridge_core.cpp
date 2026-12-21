@@ -128,22 +128,20 @@ bool BridgeCore::WriteBytesLocked(const uint8_t* data, std::size_t len) {
 
 void BridgeCore::OnCmdVel(double vx, double wz) {
   SteeringArray steer_arr{};
-  VelocityArray vel_arr{};
   if (params_.kinematics.use_4ws_ackermann) {
     const SixWheelCommand sw = TwistToSixWheelActuators(vx, wz, params_.kinematics);
     steer_arr = sw.steering_tenths;
-    vel_arr = sw.velocity_permille;
   } else {
     const ActuatorCommand cmd = TwistToActuators(vx, wz, params_.kinematics);
     steer_arr = Uniform<SteeringArray>(cmd.steering_tenths);
-    vel_arr = Uniform<VelocityArray>(cmd.velocity_permille);
   }
 
-  uint8_t joined[proto::kMaxFrameSize * 2];
-  const std::size_t steer = EncodeSteering(joined, proto::kMaxFrameSize, steer_arr);
-  const std::size_t vel = EncodeVelocity(joined + steer, sizeof(joined) - steer, vel_arr);
+  uint8_t buf[proto::kMaxFrameSize];
   std::lock_guard<std::mutex> lock(tx_mutex_);
-  WriteBytesLocked(joined, steer + vel);
+  const std::size_t steer = EncodeSteering(buf, sizeof(buf), NextSeq(), steer_arr);
+  if (steer > 0) {
+    WriteBytesLocked(buf, steer);
+  }
   last_cmd_time_s_ = clock_();
   zero_sent_ = false;
 }
@@ -158,8 +156,8 @@ bool BridgeCore::OnArmJoint(const std::vector<int16_t>& angles) {
   }
   // Clamped at frame boundary in frames.hpp using firmware limits.
   uint8_t buf[proto::kMaxFrameSize];
-  const auto n = EncodeArm(buf, sizeof(buf), arr);
   std::lock_guard<std::mutex> lock(tx_mutex_);
+  const auto n = EncodeArm(buf, sizeof(buf), NextSeq(), arr);
   WriteBytesLocked(buf, n);
   last_arm_time_s_ = clock_();
   arm_idle_logged_ = false;
@@ -168,36 +166,44 @@ bool BridgeCore::OnArmJoint(const std::vector<int16_t>& angles) {
 
 void BridgeCore::OnGripper(uint8_t cmd) {
   uint8_t buf[proto::kMaxFrameSize];
-  const auto n = EncodeGripper(buf, sizeof(buf), cmd);
   std::lock_guard<std::mutex> lock(tx_mutex_);
+  const auto n = EncodeGripper(buf, sizeof(buf), NextSeq(), cmd);
   WriteBytesLocked(buf, n);
 }
 
 void BridgeCore::OnRocker(const RockerArray& angles) {
   uint8_t buf[proto::kMaxFrameSize];
-  const auto n = EncodeRocker(buf, sizeof(buf), angles);
   std::lock_guard<std::mutex> lock(tx_mutex_);
+  const auto n = EncodeRocker(buf, sizeof(buf), NextSeq(), angles);
   WriteBytesLocked(buf, n);
 }
 
 void BridgeCore::SendStop() {
-  uint8_t joined[proto::kMaxFrameSize * 2];
-  const std::size_t steer =
-      EncodeSteering(joined, proto::kMaxFrameSize, Uniform<SteeringArray>(0));
-  const std::size_t vel =
-      EncodeVelocity(joined + steer, sizeof(joined) - steer, Uniform<VelocityArray>(0));
+  uint8_t buf[proto::kMaxFrameSize];
   std::lock_guard<std::mutex> lock(tx_mutex_);
-  if (WriteBytesLocked(joined, steer + vel)) {
+  const std::size_t steer =
+      EncodeSteering(buf, sizeof(buf), NextSeq(), Uniform<SteeringArray>(0));
+  if (steer > 0 && WriteBytesLocked(buf, steer)) {
     zero_sent_ = true;
   }
 }
 
-void BridgeCore::SendEstop(bool engage) {
+void BridgeCore::SendEstop(bool engage, uint8_t sourceMask) {
   uint8_t buf[proto::kMaxFrameSize];
-  const std::size_t n = EncodeEstop(buf, sizeof(buf), engage);
   std::lock_guard<std::mutex> lock(tx_mutex_);
-  if (WriteBytesLocked(buf, n) && engage) {
+  const std::size_t n = EncodeEstop(buf, sizeof(buf), NextSeq(), engage, sourceMask);
+  if (n > 0 && WriteBytesLocked(buf, n) && engage) {
     zero_sent_ = true;
+  }
+}
+
+void BridgeCore::SendHeartbeat(uint32_t uptimeMs, bool armedRequest) {
+  uint8_t buf[proto::kMaxFrameSize];
+  std::lock_guard<std::mutex> lock(tx_mutex_);
+  const std::size_t n =
+      EncodeHeartbeat(buf, sizeof(buf), NextSeq(), uptimeMs, armedRequest ? 1u : 0u);
+  if (n > 0) {
+    WriteBytesLocked(buf, n);
   }
 }
 
@@ -214,12 +220,10 @@ WatchdogVerdict BridgeCore::OnWatchdog(double now_s) {
   if (zero_sent_ || (valid_timing && now_s < last_cmd_time_s_ + params_.cmd_timeout_s)) {
     return verdict;
   }
-  uint8_t joined[proto::kMaxFrameSize * 2];
+  uint8_t buf[proto::kMaxFrameSize];
   const std::size_t steer =
-      EncodeSteering(joined, proto::kMaxFrameSize, Uniform<SteeringArray>(0));
-  const std::size_t vel =
-      EncodeVelocity(joined + steer, sizeof(joined) - steer, Uniform<VelocityArray>(0));
-  if (WriteBytesLocked(joined, steer + vel)) {
+      EncodeSteering(buf, sizeof(buf), NextSeq(), Uniform<SteeringArray>(0));
+  if (steer > 0 && WriteBytesLocked(buf, steer)) {
     zero_sent_ = true;
     verdict.send_stop = true;
   }
@@ -228,7 +232,9 @@ WatchdogVerdict BridgeCore::OnWatchdog(double now_s) {
 
 bool BridgeCore::RxOnce(std::vector<Feedback>* states, std::vector<uint8_t>* fb_errors,
                         int timeout_ms, std::vector<ImuReport>* imus,
-                        std::vector<ArmFeedback>* arm_fbs) {
+                        std::vector<ArmFeedback>* arm_fbs,
+                        std::vector<SteerFeedback>* steer_fbs,
+                        std::vector<ServoHealth>* servo_healths) {
   const std::shared_ptr<SerialIo> link = CurrentLink();
   if (!link) {
     return false;
@@ -270,6 +276,14 @@ bool BridgeCore::RxOnce(std::vector<Feedback>* states, std::vector<uint8_t>* fb_
     } else if (frame.type == proto::kFbArmAngle) {
       if (arm_fbs) {
         arm_fbs->push_back(DecodeArmFeedbackFrame(frame));
+      }
+    } else if (frame.type == proto::kFbSteerAngle) {
+      if (steer_fbs) {
+        steer_fbs->push_back(DecodeSteerFeedbackFrame(frame));
+      }
+    } else if (frame.type == proto::kFbServoHealth) {
+      if (servo_healths) {
+        servo_healths->push_back(DecodeServoHealthFrame(frame));
       }
     }
   }

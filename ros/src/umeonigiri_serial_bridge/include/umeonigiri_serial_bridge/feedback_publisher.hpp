@@ -18,12 +18,16 @@ class FeedbackPublisher {
   void PublishState(const Feedback& feedback);
   void PublishImu(const ImuReport& imu);
   void PublishArmFeedback(const ArmFeedback& arm_fb);
+  void PublishSteerFeedback(const SteerFeedback& steer_fb);
+  void PublishServoHealth(const ServoHealth& health);
 
  private:
   rclcpp::Node& node_;
   rclcpp::Publisher<std_msgs::msg::Int16MultiArray>::SharedPtr state_pub_;
   rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
   rclcpp::Publisher<std_msgs::msg::Int16MultiArray>::SharedPtr arm_fb_pub_;
+  rclcpp::Publisher<std_msgs::msg::Int16MultiArray>::SharedPtr steer_fb_pub_;
+  rclcpp::Publisher<std_msgs::msg::Int16MultiArray>::SharedPtr servo_health_pub_;
 };
 
 }  // namespace umeonigiri_serial_bridge

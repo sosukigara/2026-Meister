@@ -143,6 +143,7 @@ def gen_header(cfg: object) -> str:
     ranges = _require_mapping(proto, 'ranges')
     ids = _require_mapping(bus, 'servo_ids')
 
+    proto_version = _require_int(proto, 'version', 2)
     feedback_hz = _require_int(proto, 'feedback_hz')
     control_hz = _require_int(proto, 'control_hz')
     if feedback_hz <= 0 or control_hz <= 0:
@@ -351,6 +352,7 @@ def gen_header(cfg: object) -> str:
         'namespace config {',
         '',
         '// ---- プロトコル ----',
+        f'constexpr uint8_t  kProtocolVersion = {proto_version};',
         f'constexpr uint32_t kFeedbackHz  = {feedback_hz};',
         f'constexpr uint32_t kControlHz    = {control_hz};',
         f'constexpr uint32_t kFeedbackIntervalMs = 1000u / kFeedbackHz;',

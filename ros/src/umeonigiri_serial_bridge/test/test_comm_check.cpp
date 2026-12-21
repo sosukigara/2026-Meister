@@ -63,7 +63,7 @@ TEST(CommCheck, SendsOnlyNeutralCommands) {
   std::vector<proto::Frame> frames;
   parser.Feed(esp.written().data(), esp.written().size(), &frames);
   ASSERT_EQ(frames.size(), 4u);
-  EXPECT_EQ(frames[0].type, proto::kCmdMotorVelocity);
+  EXPECT_EQ(frames[0].type, proto::kCmdHeartbeat);
   EXPECT_EQ(frames[1].type, proto::kCmdSteeringAngle);
   EXPECT_EQ(frames[2].type, proto::kCmdArmAngle);
   EXPECT_EQ(frames[3].type, proto::kCmdGripper);
@@ -89,14 +89,14 @@ TEST(CommCheck, ReleasesDtrBeforeAnyIo) {
 TEST(CommCheck, NeutralFramesAreAllZero) {
   const auto frames = msb::NeutralCommandFrames();
   ASSERT_EQ(frames.size(), 4u);
-  EXPECT_EQ(frames[0].size(), proto::FrameSize(proto::kCmdMotorVelocity));
+  EXPECT_EQ(frames[0].size(), proto::FrameSize(proto::kCmdHeartbeat));
   EXPECT_EQ(frames[1].size(), proto::FrameSize(proto::kCmdSteeringAngle));
   EXPECT_EQ(frames[2].size(), proto::FrameSize(proto::kCmdArmAngle));
   EXPECT_EQ(frames[3].size(), proto::FrameSize(proto::kCmdGripper));
   for (const auto& frame : frames) {
     EXPECT_EQ(proto::CheckChecksum(frame.data(), frame.size()), true);
   }
-  EXPECT_EQ(frames[3][2], proto::kGripperStop);
+  EXPECT_EQ(frames[3][4], proto::kGripperStop);
 }
 
 TEST(CommCheck, ResetsAgainAfterErrFlagStepWhenResetEnabled) {
@@ -132,9 +132,9 @@ TEST(CommCheck, ClearsProtocolErrorFlagAfterFinalReset) {
 TEST(CommCheck, SkipArmOmitsArmCommandFrame) {
   const auto frames = msb::NeutralCommandFrames(/*include_arm=*/false);
   ASSERT_EQ(frames.size(), 3u);
-  EXPECT_EQ(frames[0][1], static_cast<uint8_t>(proto::kCmdMotorVelocity));
-  EXPECT_EQ(frames[1][1], static_cast<uint8_t>(proto::kCmdSteeringAngle));
-  EXPECT_EQ(frames[2][1], static_cast<uint8_t>(proto::kCmdGripper));
+  EXPECT_EQ(frames[0][2], static_cast<uint8_t>(proto::kCmdHeartbeat));
+  EXPECT_EQ(frames[1][2], static_cast<uint8_t>(proto::kCmdSteeringAngle));
+  EXPECT_EQ(frames[2][2], static_cast<uint8_t>(proto::kCmdGripper));
 
   msb::test::FakeEsp32 esp;
   const auto result = msb::RunCommCheck("fake", msb::kDefaultBaud, 0.2, /*reset=*/false,

@@ -173,14 +173,12 @@ static_assert(!(kImuEnabled && kBusServoEnabledActive && (MSTE_BUS_UART0 == 0) &
 #define MSTE_ROCKER_PIN3 ::meister::config::kRockerPins[3]
 #endif
 
-// Steering PWM fallback (derived from meister_robot.yaml).
+// Steering PWM fallback (derived from meister_robot.yaml; 4WS -> 4 channels).
 #ifndef MSTE_STEER_PIN0
 #define MSTE_STEER_PIN0 ::meister::config::kSteerPins[0]
 #define MSTE_STEER_PIN1 ::meister::config::kSteerPins[1]
 #define MSTE_STEER_PIN2 ::meister::config::kSteerPins[2]
 #define MSTE_STEER_PIN3 ::meister::config::kSteerPins[3]
-#define MSTE_STEER_PIN4 ::meister::config::kSteerPins[4]
-#define MSTE_STEER_PIN5 ::meister::config::kSteerPins[5]
 #endif
 
 // Arm PWM pins: J2 (shoulder pitch) = GPIO23 only (derived from meister_robot.yaml).
@@ -202,8 +200,7 @@ constexpr int8_t kRockerPinsActive[kNumRockerAxes] = {
     MSTE_ROCKER_PIN0, MSTE_ROCKER_PIN1, MSTE_ROCKER_PIN2, MSTE_ROCKER_PIN3,
 };
 constexpr int8_t kSteerPinsActive[kNumSteeringServos] = {
-    MSTE_STEER_PIN0, MSTE_STEER_PIN1, MSTE_STEER_PIN2,
-    MSTE_STEER_PIN3, MSTE_STEER_PIN4, MSTE_STEER_PIN5,
+    MSTE_STEER_PIN0, MSTE_STEER_PIN1, MSTE_STEER_PIN2, MSTE_STEER_PIN3,
 };
 constexpr int8_t kArmPinsActive[kNumArmServos] = {
     MSTE_ARM_PIN0, MSTE_ARM_PIN1, MSTE_ARM_PIN2, MSTE_ARM_PIN3,

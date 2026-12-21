@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Headless autonomy benchmark wrapper (S1-S4). See docs/superpowers/plans/2026-12-21-quality-100x/01-TRACK-AUTONOMY.md.
+# Usage: tools/run_autonomy_bench.sh [--all] [--scenario S1_maze_precision] [--self-test]
+set -eo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+# P13: software GL avoids frozen 0.092-0.130 m LiDAR on Panfrost.
+export LIBGL_ALWAYS_SOFTWARE=1
+export GALLIUM_DRIVER=llvmpipe
+export MEISTER_GL=software
+export MEISTER_SENSOR_PROFILE=lite
+export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
+export ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}"
+export GZ_IP=127.0.0.1
+
+ROS_SETUP="/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash"
+if [[ -f "$ROS_SETUP" ]]; then
+  # shellcheck disable=SC1090
+  source "$ROS_SETUP"
+fi
+if [[ -f "$ROOT/ros/install/setup.bash" ]]; then
+  # shellcheck disable=SC1091
+  source "$ROOT/ros/install/setup.bash"
+fi
+
+SCRIPT="$ROOT/ros/src/umeonigiri_autonomy/scripts/benchmark_autonomy.py"
+if [[ "$#" -eq 0 ]]; then
+  set -- --all
+fi
+python3 "$SCRIPT" "$@"

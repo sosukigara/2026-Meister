@@ -64,7 +64,13 @@ void loop() {
   gImu.tick();
   const uint8_t errors = static_cast<uint8_t>(
       gDispatch.errorFlags() | (gImu.ok() ? 0 : meister::proto::kFbErrorSensor));
-  gFeedback.tick(errors, &gDispatch.arm());
+  meister::FeedbackTelemetry telemetry;
+  telemetry.estopReason = gDispatch.estopActive() ? gDispatch.estopReason() : 0;
+  telemetry.lastRxSeq = gDispatch.lastRxSeq();
+  telemetry.rxCrcErr = gDispatch.rxCrcErr();
+  telemetry.busErrCnt = gDispatch.busErrCnt();
+  telemetry.uptimeMs = now;
+  gFeedback.tick(errors, &gDispatch.arm(), telemetry);
 }
 
 #endif  // ARDUINO

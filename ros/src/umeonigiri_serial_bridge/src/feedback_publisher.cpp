@@ -10,6 +10,9 @@ FeedbackPublisher::FeedbackPublisher(rclcpp::Node& node, const std::string& imu_
   state_pub_ = node_.create_publisher<std_msgs::msg::Int16MultiArray>("/esp32/state", 10);
   imu_pub_ = node_.create_publisher<sensor_msgs::msg::Imu>(imu_topic, rclcpp::SensorDataQoS());
   arm_fb_pub_ = node_.create_publisher<std_msgs::msg::Int16MultiArray>("/arm_joint_feedback", 10);
+  steer_fb_pub_ = node_.create_publisher<std_msgs::msg::Int16MultiArray>("/esp32/steer_angles", 10);
+  servo_health_pub_ =
+      node_.create_publisher<std_msgs::msg::Int16MultiArray>("/esp32/servo_health", 10);
 }
 
 void FeedbackPublisher::PublishState(const Feedback& feedback) {
@@ -47,6 +50,20 @@ void FeedbackPublisher::PublishArmFeedback(const ArmFeedback& arm_fb) {
   auto msg = std::make_unique<std_msgs::msg::Int16MultiArray>();
   msg->data.assign(arm_fb.angles_tenths.begin(), arm_fb.angles_tenths.end());
   arm_fb_pub_->publish(std::move(msg));
+}
+
+void FeedbackPublisher::PublishSteerFeedback(const SteerFeedback& steer_fb) {
+  auto msg = std::make_unique<std_msgs::msg::Int16MultiArray>();
+  msg->data.assign(steer_fb.angles_tenths.begin(), steer_fb.angles_tenths.end());
+  steer_fb_pub_->publish(std::move(msg));
+}
+
+void FeedbackPublisher::PublishServoHealth(const ServoHealth& h) {
+  auto msg = std::make_unique<std_msgs::msg::Int16MultiArray>();
+  msg->data = {static_cast<int16_t>(h.servo_id), h.pos_tenths, h.load_permille,
+               static_cast<int16_t>(h.volt_dv), static_cast<int16_t>(h.temp_c),
+               static_cast<int16_t>(h.hw_error)};
+  servo_health_pub_->publish(std::move(msg));
 }
 
 }  // namespace umeonigiri_serial_bridge

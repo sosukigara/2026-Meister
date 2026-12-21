@@ -9,6 +9,9 @@ warehouse:
 maze:
   sdf: maze.sdf
   world_name: my_custom_world
+dynamic_obstacle:
+  sdf: dynamic_obstacle.sdf
+  world_name: dynamic_obstacle
 empty:
   sdf: empty.sdf
   world_name: empty

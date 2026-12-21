@@ -31,8 +31,8 @@ class BaseChassis {
 
  private:
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
-  // 4WS steering uses STS3235 bus (FL, FR, RL, RR -> 6-wheel indices 0, 1, 4, 5).
-  static constexpr uint8_t kSteerBusFrameIndex[config::kBusSteeringCount] = {0, 1, 4, 5};
+  // Protocol v2: 4WS steering channels are directly FL, FR, RL, RR (indices 0..3).
+  static constexpr uint8_t kSteerBusFrameIndex[config::kBusSteeringCount] = {0, 1, 2, 3};
   hal::BusServoChannel steerBusServos_[config::kBusSteeringCount];
 #else
   SteerServoImpl steerServos_[proto::kNumSteeringServos];

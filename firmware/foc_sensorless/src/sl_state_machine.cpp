@@ -460,7 +460,7 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
 
       const bool climbing_progress = in.outer_loop_enabled && in.as5600_ok &&
                                      sameSign(in.wheel_meas_rad_s, cmd) &&
-                                     std::fabs(in.wheel_meas_rad_s) >= 0.15f;
+                                     std::fabs(in.wheel_meas_rad_s) >= sl_cfg::kClimbingProgressWheelRadS;
       const uint32_t openloop_total_ms =
           static_cast<uint32_t>(in.now_ms - openloop_total_enter_ms_);
       const bool hard_openloop_expired =

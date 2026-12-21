@@ -69,7 +69,7 @@ void ImuReporter::tick() {
   }
 
   uint8_t buf[proto::kMaxFrameSize];
-  const size_t n = proto::EncodeImu(buf, sizeof(buf), yaw, calib);
+  const size_t n = proto::EncodeImu(buf, sizeof(buf), txSeq_++, yaw, calib);
   if (n == 0) {
     return;
   }

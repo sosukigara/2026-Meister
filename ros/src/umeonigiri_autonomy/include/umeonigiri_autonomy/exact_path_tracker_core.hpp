@@ -33,6 +33,10 @@ struct TrackerConfig {
   double curvature_lookahead_m{0.0};
   // Optional minimum turning radius [m] (0 = unconstrained, >0 enforces |wz| <= vx / R_min).
   double min_turning_radius_m{0.0};
+  // STS3235 steering rate limit (default 2.2 rad/s loaded estimate; ★要確認★ hardware measurement).
+  double max_steer_rate_rad_s{2.2};
+  double steer_align_tolerance_rad{0.10};
+  double steer_align_timeout_s{0.6};
   // Allow zero-radius in-place pivot turns at start/goal even when min_turning_radius_m > 0
   // (e.g. counter-phase 6W 4WS that has finite R_min while driving but pivots at vx == 0).
   bool allow_in_place_rotation_with_min_radius{false};

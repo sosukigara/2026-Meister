@@ -18,7 +18,6 @@ using SteeringArray = std::array<int16_t, kSteerChannels>;
 using ArmArray = std::array<int16_t, kArmChannels>;
 using RockerArray = std::array<int16_t, kRockerChannels>;
 
-/// Fill all channels with the same value (uniform 6W broadcast).
 template <typename Array>
 Array Uniform(int16_t v) {
   Array a{};
@@ -26,12 +25,15 @@ Array Uniform(int16_t v) {
   return a;
 }
 
-/// Encode command frames clamped to firmware limits; returns 0 if buffer is too small.
-size_t EncodeSteering(uint8_t* buf, std::size_t cap, const SteeringArray& tenths);
-size_t EncodeVelocity(uint8_t* buf, std::size_t cap, const VelocityArray& permille);
-size_t EncodeArm(uint8_t* buf, std::size_t cap, const ArmArray& tenths);
-size_t EncodeGripper(uint8_t* buf, std::size_t cap, uint8_t cmd);
-size_t EncodeRocker(uint8_t* buf, std::size_t cap, const RockerArray& tenths);
-size_t EncodeEstop(uint8_t* buf, std::size_t cap, bool engage);
+/// Protocol v2 encoders; `seq` is the caller-owned rolling sequence number.
+size_t EncodeSteering(uint8_t* buf, std::size_t cap, uint8_t seq, const SteeringArray& tenths);
+size_t EncodeArm(uint8_t* buf, std::size_t cap, uint8_t seq, const ArmArray& tenths);
+size_t EncodeGripper(uint8_t* buf, std::size_t cap, uint8_t seq, uint8_t cmd,
+                     int16_t angleTenths = 0);
+size_t EncodeRocker(uint8_t* buf, std::size_t cap, uint8_t seq, const RockerArray& tenths);
+size_t EncodeEstop(uint8_t* buf, std::size_t cap, uint8_t seq, bool engage,
+                   uint8_t sourceMask = meister::proto::kEstopSourceOperator);
+size_t EncodeHeartbeat(uint8_t* buf, std::size_t cap, uint8_t seq, uint32_t uptimeMs,
+                       uint8_t flags = 0);
 
 }  // namespace umeonigiri_serial_bridge

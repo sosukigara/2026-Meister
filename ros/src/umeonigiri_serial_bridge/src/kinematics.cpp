@@ -29,6 +29,18 @@ struct WheelGeom {
   bool steerable;
 };
 
+// Protocol v2 has 4 steering channels: [0]FL, [1]FR, [2]RL, [3]RR.
+// 6-wheel drive order is [0]FL, [1]FR, [2]ML, [3]MR, [4]RL, [5]RR.
+inline int SteerSlot(std::size_t wheel_index) {
+  switch (wheel_index) {
+    case 0: return 0;
+    case 1: return 1;
+    case 4: return 2;
+    case 5: return 3;
+    default: return -1;
+  }
+}
+
 }  // namespace
 
 ActuatorCommand TwistToActuators(double vx, double wz, const TwistKinematics& kin) {
@@ -125,7 +137,8 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
         const double v_sign = (y >= 0.0) ? -1.0 : 1.0;
         double v_i = v_sign * wz * r;
 
-        if (wheels[i].steerable && i < kSteerChannels && std::fabs(y) > 1e-6) {
+        const int slot = SteerSlot(i);
+        if (wheels[i].steerable && slot >= 0 && std::fabs(y) > 1e-6) {
           // Tangent angle to circle centered at (0, 0): delta = -atan(x / y).
           const double ideal_rad = -std::atan(x / y);
           const double max_rad = std::min(kin.max_steering_deg, 85.0) * kDegToRad;
@@ -137,9 +150,9 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
           if (kin.steer_invert) {
             tenths = -tenths;
           }
-          out.steering_tenths[i] = static_cast<int16_t>(tenths);
-        } else if (i < kSteerChannels) {
-          out.steering_tenths[i] = 0;
+          out.steering_tenths[slot] = static_cast<int16_t>(tenths);
+        } else if (slot >= 0) {
+          out.steering_tenths[slot] = 0;
         }
 
         wheel_v[i] = v_i;
@@ -193,14 +206,15 @@ SixWheelCommand TwistToSixWheelActuators(double vx, double wz, const TwistKinema
     const double dy = R - wheels[i].y;  // Signed lateral distance from ICR to wheel
 
     // Front (dx > 0) and rear (dx < 0) naturally steer counter-phase with Ackermann geometry
-    if (wheels[i].steerable && i < kSteerChannels) {
+    const int slot = SteerSlot(i);
+    if (wheels[i].steerable && slot >= 0) {
       const double delta_rad = std::atan(dx / dy);
       int tenths = RoundClamped(
           delta_rad * kRadToTenthsDeg, -max_steer_tenths, max_steer_tenths);
       if (kin.steer_invert) {
         tenths = -tenths;
       }
-      out.steering_tenths[i] = static_cast<int16_t>(tenths);
+      out.steering_tenths[slot] = static_cast<int16_t>(tenths);
     }
 
     // Exact rolling speed: v_i = vx * sqrt(dx^2 + dy^2) / |R|

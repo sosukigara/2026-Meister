@@ -179,10 +179,8 @@ TEST(TwistToSixWheelActuators, LeftTurnCounterSteersWithAckermannAndDifferential
   const auto sw = msb::TwistToSixWheelActuators(0.20, 0.20, k);
   EXPECT_GT(sw.steering_tenths[0], 0);
   EXPECT_GT(sw.steering_tenths[1], 0);
-  EXPECT_EQ(sw.steering_tenths[2], 0);
-  EXPECT_EQ(sw.steering_tenths[3], 0);
-  EXPECT_LT(sw.steering_tenths[4], 0);
-  EXPECT_LT(sw.steering_tenths[5], 0);
+  EXPECT_LT(sw.steering_tenths[2], 0);
+  EXPECT_LT(sw.steering_tenths[3], 0);
   EXPECT_GT(sw.steering_tenths[0], sw.steering_tenths[1]);
   EXPECT_GT(sw.velocity_permille[1], sw.velocity_permille[0]);
   EXPECT_GT(sw.velocity_permille[3], sw.velocity_permille[2]);
@@ -215,12 +213,10 @@ TEST(TwistToSixWheelActuators, InPlacePivotTurnSteersTangentAndCounterRotatesLef
   const auto sw = msb::TwistToSixWheelActuators(0.0, 0.5, k);
   EXPECT_LT(sw.steering_tenths[0], 0);
   EXPECT_GT(sw.steering_tenths[1], 0);
-  EXPECT_EQ(sw.steering_tenths[2], 0);
-  EXPECT_EQ(sw.steering_tenths[3], 0);
-  EXPECT_GT(sw.steering_tenths[4], 0);
-  EXPECT_LT(sw.steering_tenths[5], 0);
+  EXPECT_GT(sw.steering_tenths[2], 0);
+  EXPECT_LT(sw.steering_tenths[3], 0);
   EXPECT_EQ(sw.steering_tenths[0], -sw.steering_tenths[1]);
-  EXPECT_EQ(sw.steering_tenths[0], sw.steering_tenths[5]);
+  EXPECT_EQ(sw.steering_tenths[0], sw.steering_tenths[3]);
 
   EXPECT_LT(sw.velocity_permille[0], 0);
   EXPECT_GT(sw.velocity_permille[1], 0);

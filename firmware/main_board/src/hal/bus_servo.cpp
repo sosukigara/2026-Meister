@@ -166,6 +166,59 @@ bool StsBus::readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs) 
   return false;
 }
 
+bool StsBus::readServoTelemetry(uint8_t id, StsTelemetry* out, uint32_t timeoutUs) {
+  if (!ready_ || out == nullptr) {
+    return false;
+  }
+  while (Serial1.available() > 0) {
+    Serial1.read();
+  }
+  uint8_t pkt[16];
+  const size_t n = bus::BuildRead(pkt, sizeof(pkt), id, feetech::reg::sram::kPresentPosL, 10);
+  if (n == 0 || !sendPacket(pkt, n)) {
+    recordFailure();
+    return false;
+  }
+  uint8_t echoBuf[16];
+  size_t echoMatched = 0;
+  bool echoDone = (dirPin_ >= 0);
+  bus::StatusParser parser;
+  const uint32_t start = micros();
+  while (micros() - start < timeoutUs) {
+    while (Serial1.available() > 0) {
+      const int b = Serial1.read();
+      if (b < 0) break;
+      const uint8_t byte = static_cast<uint8_t>(b);
+      if (!echoDone) {
+        if (byte == pkt[echoMatched]) {
+          echoBuf[echoMatched++] = byte;
+          if (echoMatched == n) echoDone = true;
+          continue;
+        }
+        echoDone = true;
+        if (echoMatched > 0) parser.feed(echoBuf, echoMatched);
+      }
+      parser.feed(&byte, 1);
+      bus::Status st;
+      if (parser.drain(&st, 1) > 0 && st.id == id && st.data_length >= 10) {
+        if (st.has_error()) lastServoError_ |= st.error;
+        consecutiveFailures_ = 0;
+        const uint8_t* d = st.data;
+        out->position_steps = bus::JoinWord(&d[0], feetech::kEndianness) &
+                              static_cast<uint16_t>(feetech::reg::kStepsPerRev - 1);
+        out->speed_raw = static_cast<int16_t>(bus::JoinWord(&d[2], feetech::kEndianness));
+        out->load_raw = static_cast<int16_t>(bus::JoinWord(&d[4], feetech::kEndianness));
+        out->voltage_dv = d[6];
+        out->temperature_c = d[7];
+        out->status = d[9];
+        return true;
+      }
+    }
+  }
+  recordFailure();
+  return false;
+}
+
 bool StsBus::ping(uint8_t id, uint32_t timeoutUs) {
   if (!ready_) {
     return false;

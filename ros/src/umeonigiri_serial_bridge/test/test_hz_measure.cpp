@@ -63,15 +63,14 @@ class ScriptedEsp32 final : public msb::SerialIo {
 };
 
 std::vector<uint8_t> StateFrame(uint8_t error_flags) {
-  int16_t encoders[proto::kNumDriveMotors] = {};
   uint8_t buf[proto::kMaxFrameSize];
-  const auto n = proto::EncodeState(buf, sizeof(buf), encoders, 0, error_flags);
+  const auto n = proto::EncodeState(buf, sizeof(buf), 0, 0, error_flags);
   return {buf, buf + n};
 }
 
 std::vector<uint8_t> ImuFrame(int16_t yaw_tenths) {
   uint8_t buf[proto::kMaxFrameSize];
-  const auto n = proto::EncodeImu(buf, sizeof(buf), yaw_tenths, 0xFF);
+  const auto n = proto::EncodeImu(buf, sizeof(buf), 0, yaw_tenths, 0xFF);
   return {buf, buf + n};
 }
 
@@ -135,8 +134,10 @@ TEST(FeedbackHz, SendsNeutralCommandsWhenRequested) {
   parser.Feed(esp.written().data(), esp.written().size(), &frames);
   ASSERT_FALSE(frames.empty());
   for (const auto& frame : frames) {
-    for (std::size_t ch = 0; ch * 2 < frame.payloadSize; ++ch) {
-      EXPECT_EQ(proto::FrameGetInt16(frame, ch * 2), 0);
+    if (frame.type == proto::kCmdSteeringAngle) {
+      for (std::size_t ch = 0; ch < proto::kNumSteeringServos; ++ch) {
+        EXPECT_EQ(proto::FrameGetInt16(frame, ch * 2), 0);
+      }
     }
   }
 }

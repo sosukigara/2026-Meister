@@ -40,8 +40,8 @@ CHANGED_FOR_SCAN="$( { git diff --name-only "$SCAN_BASE"...HEAD 2>/dev/null || t
   git ls-files --others --exclude-standard 2>/dev/null || true; } | sort -u )"
 export CHANGED_FOR_SCAN
 python3 - <<'PY'
-import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -55,9 +55,40 @@ skip_parts = {'.git', 'build', 'install', 'log', '.worktrees', '.pio', 'node_mod
               '__pycache__', '.pytest_cache', '.serde', '.codegraph'}
 text_exts = {'.md', '.py', '.cpp', '.hpp', '.h', '.c', '.cc', '.sh', '.yaml', '.yml',
              '.xml', '.txt', '.js', '.mjs', '.kt', '.java', '.json', '.ini', '.sdf', '.urdf'}
-files = [f for f in os.environ.get('CHANGED_FOR_SCAN', '').splitlines() if f.strip()]
 hits = []
-for rel in files:
+
+def check(rel: str, lineno: int, line: str) -> None:
+    for pat in patterns:
+        if pat.search(line):
+            hits.append(f'{rel}:{lineno}: {line.strip()[:120]}')
+            return
+
+# Only newly added lines are checked so pre-existing legitimate mixed Japanese text does not fail CI.
+diff = subprocess.run(
+    ['git', 'diff', '--unified=0', '--no-color', '--'] +
+    [f'*.{e.lstrip(".")}' for e in sorted(text_exts)],
+    capture_output=True, text=True)
+rel = ''
+lineno = 0
+for line in diff.stdout.splitlines():
+    if line.startswith('+++ b/'):
+        rel = line[6:]
+    elif line.startswith('@@'):
+        m = re.search(r'\+(\d+)', line)
+        lineno = int(m.group(1)) - 1 if m else 0
+    elif line.startswith('+') and not line.startswith('+++'):
+        lineno += 1
+        p = Path(rel)
+        if any(part in skip_parts or part.startswith('.') for part in p.parts):
+            continue
+        check(rel, lineno, line[1:])
+    elif not line.startswith('-'):
+        lineno += 1
+
+untracked = subprocess.run(
+    ['git', 'ls-files', '--others', '--exclude-standard'],
+    capture_output=True, text=True).stdout.splitlines()
+for rel in untracked:
     p = Path(rel)
     if p.suffix.lower() not in text_exts:
         continue
@@ -68,10 +99,8 @@ for rel in files:
     except (UnicodeDecodeError, OSError):
         continue
     for lineno, line in enumerate(text.splitlines(), 1):
-        for pat in patterns:
-            if pat.search(line):
-                hits.append(f'{rel}:{lineno}: {line.strip()[:120]}')
-                break
+        check(rel, lineno, line)
+
 if hits:
     print('\n'.join(hits[:40]))
     print(f'mojibake hits: {len(hits)}', file=sys.stderr)

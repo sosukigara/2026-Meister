@@ -23,6 +23,7 @@ pkg_check_modules(SERIAL REQUIRED IMPORTED_TARGET libserial)
 # Include firmware protocol headers directly (firmware is a PlatformIO tree, not an ament package).
 set(FIRMWARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../firmware/main_board")
 set(M5IMU_FIRMWARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../firmware/m5stack_imu")
+set(FOC_FIRMWARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../firmware/foc_sensorless")
 
 add_library(meister_proto STATIC
   ${FIRMWARE_DIR}/src/meister_protocol.cpp)
@@ -42,12 +43,15 @@ add_library(umeonigiri_serial_bridge_core STATIC
   src/foc_bridge_core.cpp
   src/frames.cpp
   src/m5stack_imu_parser.cpp
+  ${FOC_FIRMWARE_DIR}/src/sl_protocol.cpp
   src/kinematics.cpp
   src/port_name.cpp
+  src/safety_supervisor.cpp
   src/serial_link.cpp
   src/stream_parser.cpp)
 target_include_directories(umeonigiri_serial_bridge_core PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  ${FOC_FIRMWARE_DIR}/include)
 target_link_libraries(umeonigiri_serial_bridge_core
   PUBLIC meister_proto m5stack_imu_proto
   PRIVATE PkgConfig::SERIAL)
@@ -124,6 +128,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_foc_bridge_core umeonigiri_serial_bridge_core)
   ament_add_gtest(test_m5stack_imu_parser test/test_m5stack_imu_parser.cpp)
   target_link_libraries(test_m5stack_imu_parser umeonigiri_serial_bridge_core)
+  ament_add_gtest(test_sl_protocol test/test_sl_protocol.cpp)
+  target_link_libraries(test_sl_protocol umeonigiri_serial_bridge_core)
+  ament_add_gtest(test_safety_supervisor test/test_safety_supervisor.cpp)
+  target_link_libraries(test_safety_supervisor umeonigiri_serial_bridge_core)
 endif()
 
 ament_package()

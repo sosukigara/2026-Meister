@@ -40,16 +40,42 @@ struct Feedback {
   std::array<int16_t, meister::proto::kNumDriveMotors> encoders{};
   uint8_t state = 0;
   uint8_t error_flags = 0;
+  uint8_t estop_reason = 0;
+  uint8_t last_rx_seq = 0;
+  uint16_t rx_crc_err = 0;
+  uint16_t bus_err_cnt = 0;
+  uint32_t uptime_ms = 0;
+  uint8_t seq = 0;
 
   bool HasProtocolError() const {
     return (error_flags & meister::proto::kFbErrorProtocol) != 0;
   }
+  bool EstopActive() const { return estop_reason != 0; }
 
-  /// Format human-readable summary (encoders may be firmware placeholders).
+  /// Format human-readable summary.
   std::string Describe() const;
 };
 
 Feedback DecodeStateFrame(const meister::proto::Frame& frame);
+
+/// Decoded kFbSteerAngle (4WS actual steering angle, 0.1 deg; < -9000 means unread).
+struct SteerFeedback {
+  std::array<int16_t, meister::proto::kNumSteeringServos> angles_tenths{};
+};
+
+SteerFeedback DecodeSteerFeedbackFrame(const meister::proto::Frame& frame);
+
+/// Decoded kFbServoHealth for one STS3235 ID (1..8).
+struct ServoHealth {
+  uint8_t servo_id = 0;
+  int16_t pos_tenths = 0;
+  int16_t load_permille = 0;
+  uint8_t volt_dv = 0;
+  uint8_t temp_c = 0;
+  uint8_t hw_error = 0;
+};
+
+ServoHealth DecodeServoHealthFrame(const meister::proto::Frame& frame);
 
 /// Decoded FB_IMU frame; yaw_tenths is raw BNO055 heading [0.1 deg].
 struct ImuReport {

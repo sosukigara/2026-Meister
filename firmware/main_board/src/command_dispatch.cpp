@@ -32,6 +32,11 @@ bool CommandDispatch::begin() {
   rockerTimedOut_ = false;
   lastRockerCmdMs_ = 0;
   estopActive_ = false;
+  estopReason_ = 0;
+  lastRxSeq_ = 0;
+  hasRxSeq_ = false;
+  armedRequested_ = false;
+  lastHeartbeatMs_ = 0;
   protocolErrorActive_ = false;
   lastProtocolErrorMs_ = 0;
   hasLoggedRxError_ = false;
@@ -54,6 +59,8 @@ void CommandDispatch::feedRxByte(uint8_t byte, uint32_t nowMs) {
     }
   }
   if (decoded) {
+    lastRxSeq_ = frame.seq;
+    hasRxSeq_ = true;
     dispatchFrame(frame, nowMs);
   }
 }
@@ -90,12 +97,16 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
 
     case kCmdGripper: {
       const uint8_t raw = FrameGetU8(frame, 0);
-      if (raw > kGripperStop) {
+      if (raw > kGripperAngle) {
         protocolErrorActive_ = true;
         lastProtocolErrorMs_ = nowMs;
         break;
       }
-      arm_.setGripperCommand(static_cast<GripperCommand>(raw));
+      if (raw == kGripperAngle) {
+        arm_.setGripperAngle(FrameGetInt16(frame, 1));
+      } else {
+        arm_.setGripperCommand(static_cast<GripperCommand>(raw));
+      }
       hasGripperCommand_ = true;
       gripperTimedOut_ = false;
       lastGripperCmdMs_ = nowMs;
@@ -118,6 +129,7 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
       const bool engage = (FrameGetU8(frame, 0) != 0);
       if (engage) {
         estopActive_ = true;
+        estopReason_ = FrameGetU8(frame, 1);
         chassis_.disableTorque();
         arm_.disableTorque();
         MSTE_LOG("[estop] software E-STOP active; bus servo torque disabled\n");
@@ -135,6 +147,7 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
         const bool armOk = arm_.enableTorqueAtPresentPos();
         if (chassisOk && armOk) {
           estopActive_ = false;
+          estopReason_ = 0;
           MSTE_LOG("[estop] software E-STOP cleared; bus torque re-enabled at present pos\n");
         } else {
           // Roll back any partially re-enabled bus/PWM servos so E-STOP remains fail-safe.
@@ -147,9 +160,9 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
       break;
     }
 
-    case kCmdMotorVelocity:
-      // Drive velocity is handled by the FOC boards; accept for protocol compatibility without
-      // refreshing steering failsafe watchdog so a dead steering publisher still times out.
+    case kCmdHeartbeat:
+      lastHeartbeatMs_ = nowMs;
+      armedRequested_ = (FrameGetU8(frame, 4) & 0x01u) != 0;
       break;
 
     default:
@@ -193,6 +206,15 @@ void CommandDispatch::tick(uint32_t nowMs) {
     MSTE_LOG("[failsafe] rocker command timeout (%lu ms); holding posture\n",
              static_cast<unsigned long>(config::kCommandTimeoutMs));
   }
+}
+
+uint16_t CommandDispatch::rxCrcErr() const {
+  const uint32_t count = decoder_.errorCount();
+  return count > 0xFFFFu ? 0xFFFFu : static_cast<uint16_t>(count);
+}
+
+uint16_t CommandDispatch::busErrCnt() const {
+  return hal::defaultStsBus().consecutiveFailures();
 }
 
 uint8_t CommandDispatch::errorFlags() const {

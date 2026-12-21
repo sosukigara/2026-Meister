@@ -11,21 +11,12 @@ namespace proto = meister::proto;
 
 namespace {
 
-std::vector<uint8_t> VelocityFrame(std::initializer_list<int16_t> vals) {
-  msb::VelocityArray a{};
-  std::size_t i = 0;
-  for (int16_t v : vals) a[i++] = v;
-  uint8_t buf[proto::kMaxFrameSize];
-  const auto n = msb::EncodeVelocity(buf, sizeof(buf), a);
-  return {buf, buf + n};
-}
-
-std::vector<uint8_t> SteeringFrame(std::initializer_list<int16_t> vals) {
+std::vector<uint8_t> SteeringFrame(std::initializer_list<int16_t> vals, uint8_t seq = 0) {
   msb::SteeringArray a{};
   std::size_t i = 0;
   for (int16_t v : vals) a[i++] = v;
   uint8_t buf[proto::kMaxFrameSize];
-  const auto n = msb::EncodeSteering(buf, sizeof(buf), a);
+  const auto n = msb::EncodeSteering(buf, sizeof(buf), seq, a);
   return {buf, buf + n};
 }
 
@@ -39,99 +30,83 @@ std::vector<int16_t> ReadChannels(const proto::Frame& f, std::size_t count) {
 
 }  // namespace
 
-TEST(Frames, MotorVelocityLayout) {
-  const auto frame = VelocityFrame({1000, 500, 0, -500, -1000, 321});
-  EXPECT_EQ(frame.size(), 15u);
-  EXPECT_EQ(frame[0], proto::kHeaderByte);
-  EXPECT_EQ(frame[1], static_cast<uint8_t>(proto::kCmdMotorVelocity));
-  EXPECT_EQ(frame[2], 0xE8);
-  EXPECT_EQ(frame[3], 0x03);
-  EXPECT_EQ(frame[4], 0xF4);
-  EXPECT_EQ(frame[5], 0x01);
-  EXPECT_EQ(frame[6], 0x00);
-  EXPECT_EQ(frame[7], 0x00);
-  EXPECT_EQ(frame[8], 0x0C);
-  EXPECT_EQ(frame[9], 0xFE);
-  EXPECT_EQ(proto::ComputeChecksum(frame.data(), frame.size()), 0u);
+TEST(ProtocolV2, Crc8MaximKnownVector) {
+  const uint8_t data[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+  EXPECT_EQ(proto::Crc8Maxim(data, sizeof(data)), 0xA1);
 }
 
-TEST(Frames, SteeringClampsToFirmwareRange) {
-  const auto frame = SteeringFrame({900, -900, 2000, -2000, 123, -123});
-  EXPECT_EQ(frame.size(), 15u);
-  EXPECT_EQ(frame[1], static_cast<uint8_t>(proto::kCmdSteeringAngle));
+TEST(Frames, HeaderCrcAndSequenceLayout) {
+  msb::SteeringArray steer{900, -900, 2000, -2000};
+  uint8_t buf[proto::kMaxFrameSize];
+  const auto n = msb::EncodeSteering(buf, sizeof(buf), 0x7A, steer);
+  ASSERT_EQ(n, 13u);
+  EXPECT_EQ(buf[0], 0xA5);
+  EXPECT_EQ(buf[1], 0x5A);
+  EXPECT_EQ(buf[2], static_cast<uint8_t>(proto::kCmdSteeringAngle));
+  EXPECT_EQ(buf[3], 0x7A);
+  EXPECT_EQ(proto::FrameGetInt16(proto::Frame{}, 0), 0);
 
-  msb::StreamFrameParser parser;
-  std::vector<proto::Frame> out;
-  parser.Feed(frame.data(), frame.size(), &out);
-  ASSERT_EQ(out.size(), 1u);
-  EXPECT_EQ(ReadChannels(out[0], 6),
-            (std::vector<int16_t>{900, -900, 900, -900, 123, -123}));
+  proto::Frame f;
+  ASSERT_EQ(proto::ParseFrame(buf, n, &f), proto::ParseResult::kOk);
+  EXPECT_EQ(f.seq, 0x7A);
+  EXPECT_EQ(ReadChannels(f, 4), (std::vector<int16_t>{900, -900, 900, -900}));
+  EXPECT_TRUE(proto::CheckChecksum(buf, n));
 }
 
 TEST(Frames, ArmAndGripperLayout) {
-  msb::ArmArray arm{};
-  arm = {0, 600, 1200, 2500};
+  msb::ArmArray arm{0, 600, 1200, 2500};
   uint8_t buf[proto::kMaxFrameSize];
-  const auto arm_n = msb::EncodeArm(buf, sizeof(buf), arm);
-  EXPECT_EQ(arm_n, 11u);
-  EXPECT_EQ(buf[1], static_cast<uint8_t>(proto::kCmdArmAngle));
+  const auto arm_n = msb::EncodeArm(buf, sizeof(buf), 1, arm);
+  EXPECT_EQ(arm_n, proto::FrameSize(proto::kCmdArmAngle));
+  EXPECT_EQ(buf[2], static_cast<uint8_t>(proto::kCmdArmAngle));
 
-  const auto gripper_n = msb::EncodeGripper(buf, sizeof(buf), proto::kGripperOpen);
-  EXPECT_EQ(gripper_n, 4u);
-  EXPECT_EQ(buf[0], proto::kHeaderByte);
-  EXPECT_EQ(buf[1], static_cast<uint8_t>(proto::kCmdGripper));
-  EXPECT_EQ(buf[2], proto::kGripperOpen);
-  EXPECT_EQ(proto::ComputeChecksum(buf, gripper_n), 0u);
+  const auto gripper_n = msb::EncodeGripper(buf, sizeof(buf), 2, proto::kGripperOpen);
+  EXPECT_EQ(gripper_n, proto::FrameSize(proto::kCmdGripper));
+  EXPECT_EQ(buf[2], static_cast<uint8_t>(proto::kCmdGripper));
+  EXPECT_EQ(buf[4], proto::kGripperOpen);
+  EXPECT_TRUE(proto::CheckChecksum(buf, gripper_n));
 }
 
 TEST(Frames, ArmClampsToJointRange) {
   msb::ArmArray arm{-50, 600, 1800, 4000};
   uint8_t buf[proto::kMaxFrameSize];
-  msb::EncodeArm(buf, sizeof(buf), arm);
-  msb::StreamFrameParser parser;
-  std::vector<proto::Frame> out;
-  parser.Feed(buf, 11, &out);
-  ASSERT_EQ(out.size(), 1u);
-  EXPECT_EQ(ReadChannels(out[0], 4), (std::vector<int16_t>{0, 600, 1800, 3600}));
+  msb::EncodeArm(buf, sizeof(buf), 0, arm);
+  proto::Frame f;
+  ASSERT_EQ(proto::ParseFrame(buf, proto::FrameSize(proto::kCmdArmAngle), &f),
+            proto::ParseResult::kOk);
+  EXPECT_EQ(ReadChannels(f, 4), (std::vector<int16_t>{0, 600, 1800, 3600}));
 }
 
 TEST(Frames, RockerLayoutAndClamping) {
   msb::RockerArray rocker{-900, -300, 350, 900};
   uint8_t buf[proto::kMaxFrameSize];
-  const auto n = msb::EncodeRocker(buf, sizeof(buf), rocker);
-  EXPECT_EQ(n, 11u);
-  EXPECT_EQ(buf[1], static_cast<uint8_t>(proto::kCmdRockerAngle));
-  msb::StreamFrameParser parser;
-  std::vector<proto::Frame> out;
-  parser.Feed(buf, n, &out);
-  ASSERT_EQ(out.size(), 1u);
-  EXPECT_EQ(ReadChannels(out[0], 4), (std::vector<int16_t>{-600, -300, 350, 600}));
+  const auto n = msb::EncodeRocker(buf, sizeof(buf), 0, rocker);
+  EXPECT_EQ(n, proto::FrameSize(proto::kCmdRockerAngle));
+  proto::Frame f;
+  ASSERT_EQ(proto::ParseFrame(buf, n, &f), proto::ParseResult::kOk);
+  EXPECT_EQ(ReadChannels(f, 4), (std::vector<int16_t>{-600, -300, 350, 600}));
 }
 
 TEST(StreamParser, RestoresFramesSplitByteByByte) {
   msb::StreamFrameParser parser;
-  const auto f1 = VelocityFrame({100, -200, 300, -400, 500, -600});
-  const auto f2 = SteeringFrame({10, 20, 30, 40, 50, 60});
+  const auto f1 = SteeringFrame({10, 20, 30, 40}, 1);
+  const auto f2 = SteeringFrame({50, 60, 70, 80}, 2);
   std::vector<uint8_t> stream = f1;
   stream.insert(stream.end(), f2.begin(), f2.end());
 
   std::vector<proto::Frame> out;
-  for (uint8_t b : stream) {
-    parser.Feed(&b, 1, &out);
-  }
+  for (uint8_t b : stream) parser.Feed(&b, 1, &out);
   ASSERT_EQ(out.size(), 2u);
-  EXPECT_EQ(out[0].type, proto::kCmdMotorVelocity);
-  EXPECT_EQ(ReadChannels(out[0], 6),
-            (std::vector<int16_t>{100, -200, 300, -400, 500, -600}));
-  EXPECT_EQ(out[1].type, proto::kCmdSteeringAngle);
+  EXPECT_EQ(out[0].seq, 1);
+  EXPECT_EQ(ReadChannels(out[0], 4), (std::vector<int16_t>{10, 20, 30, 40}));
+  EXPECT_EQ(out[1].seq, 2);
 }
 
 TEST(StreamParser, DropsCorruptFrameAndResyncs) {
   msb::StreamFrameParser parser;
-  auto corrupt = VelocityFrame({1, 2, 3, 4, 5, 6});
+  auto corrupt = SteeringFrame({1, 2, 3, 4});
   corrupt[5] ^= 0xFF;
-  const auto good = VelocityFrame({1, 2, 3, 4, 5, 6});
-
+  const auto good = SteeringFrame({1, 2, 3, 4});
   std::vector<uint8_t> stream = corrupt;
   stream.insert(stream.end(), good.begin(), good.end());
 
@@ -139,69 +114,69 @@ TEST(StreamParser, DropsCorruptFrameAndResyncs) {
   parser.Feed(stream.data(), stream.size(), &out);
   ASSERT_EQ(out.size(), 1u);
   EXPECT_EQ(proto::FrameGetInt16(out[0], 0), 1);
-  EXPECT_TRUE(proto::CheckChecksum(good.data(), good.size()));
 }
 
 TEST(StreamParser, ResyncsAfterGarbageBeforeHeader) {
   msb::StreamFrameParser parser;
   std::vector<uint8_t> stream = {0x00, 0xFF, 0xA5, 0x11, 0x22};
-  const auto good = VelocityFrame({7, 8, 9, 10, 11, 12});
+  const auto good = SteeringFrame({7, 8, 9, 10});
   stream.insert(stream.end(), good.begin(), good.end());
-
   std::vector<proto::Frame> out;
   parser.Feed(stream.data(), stream.size(), &out);
   ASSERT_EQ(out.size(), 1u);
-  EXPECT_EQ(ReadChannels(out[0], 6), (std::vector<int16_t>{7, 8, 9, 10, 11, 12}));
+  EXPECT_EQ(ReadChannels(out[0], 4), (std::vector<int16_t>{7, 8, 9, 10}));
 }
 
 TEST(StreamParser, BoundsBufferOnLargeMalformedBurstAndRecovers) {
   msb::StreamFrameParser parser;
   std::vector<uint8_t> stream(20000, 0x55);
-  const auto good = VelocityFrame({11, 22, 33, 44, 55, 66});
+  const auto good = SteeringFrame({11, 22, 33, 44});
   stream.insert(stream.end(), good.begin(), good.end());
-
   std::vector<proto::Frame> out;
   parser.Feed(stream.data(), stream.size(), &out);
   EXPECT_EQ(parser.buffered(), 0u);
   ASSERT_EQ(out.size(), 1u);
-  EXPECT_EQ(ReadChannels(out[0], 6), (std::vector<int16_t>{11, 22, 33, 44, 55, 66}));
+  EXPECT_EQ(ReadChannels(out[0], 4), (std::vector<int16_t>{11, 22, 33, 44}));
 }
 
 TEST(StreamParser, PreservesPendingPartialFrameAcrossLargeChunk) {
   msb::StreamFrameParser parser;
-  const auto good = VelocityFrame({21, 22, 23, 24, 25, 26});
-
+  const auto good = SteeringFrame({21, 22, 23, 24});
   std::vector<proto::Frame> out;
   parser.Feed(good.data(), 7, &out);
   EXPECT_TRUE(out.empty());
   EXPECT_EQ(parser.buffered(), 7u);
-
   std::vector<uint8_t> tail(good.begin() + 7, good.end());
   tail.insert(tail.end(), 5000, 0x55);
   parser.Feed(tail.data(), tail.size(), &out);
   EXPECT_EQ(parser.buffered(), 0u);
   ASSERT_EQ(out.size(), 1u);
-  EXPECT_EQ(ReadChannels(out[0], 6), (std::vector<int16_t>{21, 22, 23, 24, 25, 26}));
+  EXPECT_EQ(ReadChannels(out[0], 4), (std::vector<int16_t>{21, 22, 23, 24}));
 }
 
-TEST(Feedback, DecodesStateAndFlags) {
+TEST(Feedback, DecodesStateTelemetry) {
   uint8_t buf[proto::kMaxFrameSize];
-  int16_t encoders[proto::kNumDriveMotors] = {1, 2, 3, 4, 5, 6};
-  const auto n = proto::EncodeState(buf, sizeof(buf), encoders, 0x03,
-                                    proto::kFbErrorProtocol);
+  const auto n = proto::EncodeState(buf, sizeof(buf), 0x33, 0x03, proto::kFbErrorProtocol,
+                                    0x02, 0x32, 7, 9, 123456u);
   proto::Frame f;
   ASSERT_EQ(proto::ParseFrame(buf, n, &f), proto::ParseResult::kOk);
-
   const auto fb = msb::DecodeStateFrame(f);
+  EXPECT_EQ(fb.seq, 0x33);
   EXPECT_EQ(fb.state, 0x03);
   EXPECT_EQ(fb.error_flags, proto::kFbErrorProtocol);
+  EXPECT_EQ(fb.estop_reason, 0x02);
+  EXPECT_EQ(fb.last_rx_seq, 0x32);
+  EXPECT_EQ(fb.rx_crc_err, 7);
+  EXPECT_EQ(fb.bus_err_cnt, 9);
+  EXPECT_EQ(fb.uptime_ms, 123456u);
   EXPECT_TRUE(fb.HasProtocolError());
-  EXPECT_NE(fb.Describe().find("error=0x08"), std::string::npos);
+  EXPECT_TRUE(fb.EstopActive());
+  EXPECT_NE(fb.Describe().find("estop=2"), std::string::npos);
 }
 
 TEST(Feedback, IgnoresNonStateFrame) {
   uint8_t buf[proto::kMaxFrameSize];
-  const auto n = msb::EncodeGripper(buf, sizeof(buf), proto::kGripperStop);
+  const auto n = msb::EncodeGripper(buf, sizeof(buf), 0, proto::kGripperStop);
   proto::Frame f;
   ASSERT_EQ(proto::ParseFrame(buf, n, &f), proto::ParseResult::kOk);
   const auto fb = msb::DecodeStateFrame(f);
@@ -211,24 +186,33 @@ TEST(Feedback, IgnoresNonStateFrame) {
 
 TEST(Feedback, DecodesImuFrame) {
   uint8_t buf[proto::kMaxFrameSize];
-  const auto n = proto::EncodeImu(buf, sizeof(buf), 900, 0xFF);
+  const auto n = proto::EncodeImu(buf, sizeof(buf), 0, 900, 0xFF);
   proto::Frame f;
   ASSERT_EQ(proto::ParseFrame(buf, n, &f), proto::ParseResult::kOk);
-
   const auto imu = msb::DecodeImuFrame(f);
   EXPECT_EQ(imu.yaw_tenths, 900);
   EXPECT_EQ(imu.calib, 0xFF);
 }
 
-TEST(Feedback, IgnoresNonImuFrame) {
+TEST(Feedback, DecodesSteerAndServoHealthFrames) {
   uint8_t buf[proto::kMaxFrameSize];
-  int16_t encoders[proto::kNumDriveMotors] = {};
-  const auto n = proto::EncodeState(buf, sizeof(buf), encoders, 0, 0);
+  int16_t steer[4] = {100, -200, 300, -400};
+  const auto n = proto::EncodeSteerFeedback(buf, sizeof(buf), 3, steer);
   proto::Frame f;
   ASSERT_EQ(proto::ParseFrame(buf, n, &f), proto::ParseResult::kOk);
+  const auto sf = msb::DecodeSteerFeedbackFrame(f);
+  EXPECT_EQ(sf.angles_tenths[0], 100);
+  EXPECT_EQ(sf.angles_tenths[3], -400);
 
-  const auto imu = msb::DecodeImuFrame(f);
-  EXPECT_EQ(imu.yaw_tenths, 0);
+  const auto hn = proto::EncodeServoHealth(buf, sizeof(buf), 4, 8, -150, 420, 118, 41, 0x04);
+  ASSERT_EQ(proto::ParseFrame(buf, hn, &f), proto::ParseResult::kOk);
+  const auto h = msb::DecodeServoHealthFrame(f);
+  EXPECT_EQ(h.servo_id, 8);
+  EXPECT_EQ(h.pos_tenths, -150);
+  EXPECT_EQ(h.load_permille, 420);
+  EXPECT_EQ(h.volt_dv, 118);
+  EXPECT_EQ(h.temp_c, 41);
+  EXPECT_EQ(h.hw_error, 0x04);
 }
 
 TEST(Imu, YawTenthsToQuat) {

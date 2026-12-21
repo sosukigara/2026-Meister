@@ -109,18 +109,17 @@ TEST(BridgeCore, RunSerialOpDropsLinkAndReturnsError) {
   EXPECT_EQ(opens, 2);
 }
 
-TEST(BridgeCore, CmdVelWritesSteeringThenVelocity) {
+TEST(BridgeCore, CmdVelWritesSteeringFrameOnly) {
   Harness h;
   h.core->OnCmdVel(0.5, 0.0);
   EXPECT_EQ(h.WrittenTypes(),
-            (std::vector<proto::TypeId>{proto::kCmdSteeringAngle, proto::kCmdMotorVelocity}));
+            (std::vector<proto::TypeId>{proto::kCmdSteeringAngle}));
 
   msb::StreamFrameParser parser;
   std::vector<proto::Frame> frames;
   parser.Feed(h.esp.written().data(), h.esp.written().size(), &frames);
-  ASSERT_EQ(frames.size(), 2u);
+  ASSERT_EQ(frames.size(), 1u);
   EXPECT_EQ(proto::FrameGetInt16(frames[0], 0), 0);
-  EXPECT_EQ(proto::FrameGetInt16(frames[1], 0), 500);
 }
 
 TEST(BridgeCore, ArmMessageWritesOneArmFrame) {
@@ -160,7 +159,7 @@ TEST(BridgeCore, ArmFeedbackFrameDecodesAngles) {
   Harness h;
   const int16_t raw[proto::kNumArmServos] = {1800, -1, 2831, 619};
   uint8_t buf[proto::kMaxFrameSize];
-  const auto n = proto::EncodeArmFeedback(buf, sizeof(buf), raw);
+  const auto n = proto::EncodeArmFeedback(buf, sizeof(buf), 0, raw);
   h.esp.InjectRx(buf, n);
 
   std::vector<msb::Feedback> states;
@@ -234,29 +233,25 @@ TEST(BridgeCore, ArmCommandClearsIdleWarning) {
   EXPECT_TRUE(h.core->OnWatchdog(h.clock.now()).arm_idle_started);
 }
 
-TEST(BridgeCore, SendStopWritesZeroFrames) {
+TEST(BridgeCore, SendStopWritesNeutralSteering) {
   Harness h;
   h.core->SendStop();
   EXPECT_EQ(h.WrittenTypes(),
-            (std::vector<proto::TypeId>{proto::kCmdSteeringAngle, proto::kCmdMotorVelocity}));
+            (std::vector<proto::TypeId>{proto::kCmdSteeringAngle}));
 
   msb::StreamFrameParser parser;
   std::vector<proto::Frame> frames;
   parser.Feed(h.esp.written().data(), h.esp.written().size(), &frames);
-  ASSERT_EQ(frames.size(), 2u);
+  ASSERT_EQ(frames.size(), 1u);
   for (std::size_t ch = 0; ch * 2 < frames[0].payloadSize; ++ch) {
     EXPECT_EQ(proto::FrameGetInt16(frames[0], ch * 2), 0);
-  }
-  for (std::size_t ch = 0; ch * 2 < frames[1].payloadSize; ++ch) {
-    EXPECT_EQ(proto::FrameGetInt16(frames[1], ch * 2), 0);
   }
 }
 
 TEST(BridgeCore, RxOnceDecodesStateFrames) {
   Harness h;
-  int16_t encoders[proto::kNumDriveMotors] = {1, 2, 3, 4, 5, 6};
   uint8_t buf[proto::kMaxFrameSize];
-  const auto n = proto::EncodeState(buf, sizeof(buf), encoders, 0x02, 0);
+  const auto n = proto::EncodeState(buf, sizeof(buf), 0, 0x02, 0, 0, 0, 0, 0, 100u);
   h.esp.InjectRx(buf, n);
 
   std::vector<msb::Feedback> states;
@@ -264,14 +259,14 @@ TEST(BridgeCore, RxOnceDecodesStateFrames) {
   ASSERT_TRUE(h.core->RxOnce(&states, &errors, 0));
   ASSERT_EQ(states.size(), 1u);
   EXPECT_EQ(states[0].state, 0x02);
-  EXPECT_EQ(states[0].encoders[5], 6);
+  EXPECT_EQ(states[0].uptime_ms, 100u);
   EXPECT_TRUE(errors.empty());
 }
 
 TEST(BridgeCore, RxOnceReportsErrorFrames) {
   Harness h;
   uint8_t buf[proto::kMaxFrameSize];
-  const auto n = proto::EncodeError(buf, sizeof(buf), 0x07);
+  const auto n = proto::EncodeError(buf, sizeof(buf), 0, 0x07);
   h.esp.InjectRx(buf, n);
 
   std::vector<msb::Feedback> states;
@@ -285,7 +280,7 @@ TEST(BridgeCore, RxOnceReportsErrorFrames) {
 TEST(BridgeCore, RxOnceDecodesImuFrames) {
   Harness h;
   uint8_t buf[proto::kMaxFrameSize];
-  const auto n = proto::EncodeImu(buf, sizeof(buf), 1800, 0xC0);
+  const auto n = proto::EncodeImu(buf, sizeof(buf), 0, 1800, 0xC0);
   h.esp.InjectRx(buf, n);
 
   std::vector<msb::Feedback> states;
@@ -301,9 +296,8 @@ TEST(BridgeCore, RxOnceDecodesImuFrames) {
 
 TEST(BridgeCore, RxOnceKeepsPartialFrameAcrossCalls) {
   Harness h;
-  int16_t encoders[proto::kNumDriveMotors] = {7, 7, 7, 7, 7, 7};
   uint8_t frame[proto::kMaxFrameSize];
-  const auto n = proto::EncodeState(frame, sizeof(frame), encoders, 0, 0);
+  const auto n = proto::EncodeState(frame, sizeof(frame), 0, 0, 0);
 
   h.esp.InjectRx(frame, 5);
   std::vector<msb::Feedback> states;
@@ -314,7 +308,7 @@ TEST(BridgeCore, RxOnceKeepsPartialFrameAcrossCalls) {
   h.esp.InjectRx(frame + 5, n - 5);
   ASSERT_TRUE(h.core->RxOnce(&states, &errors, 0));
   ASSERT_EQ(states.size(), 1u);
-  EXPECT_EQ(states[0].encoders[0], 7);
+  EXPECT_EQ(states[0].seq, 0);
 }
 
 TEST(BridgeCore, DropLinkQuarantinesBrokenLinkAndReopens) {
@@ -379,9 +373,8 @@ TEST(BridgeCore, DropLinkClearsPartialRxBuffer) {
       },
       [&] { return clock.now(); });
 
-  int16_t encoders[proto::kNumDriveMotors] = {9, 9, 9, 9, 9, 9};
   uint8_t frame[proto::kMaxFrameSize];
-  const auto n = proto::EncodeState(frame, sizeof(frame), encoders, 0x01, 0);
+  const auto n = proto::EncodeState(frame, sizeof(frame), 0, 0x01, 0);
 
   // Feed first 4 bytes before disconnect.
   esp1.InjectRx(frame, 4);
@@ -397,7 +390,7 @@ TEST(BridgeCore, DropLinkClearsPartialRxBuffer) {
   esp2.InjectRx(frame, n);
   ASSERT_TRUE(core.RxOnce(&states, &errors, 0));
   ASSERT_EQ(states.size(), 1u);
-  EXPECT_EQ(states[0].encoders[0], 9);
+  EXPECT_EQ(states[0].state, 0x01);
 }
 
 TEST(BridgeCore, WatchdogRetriesStopAfterLinkBecomesAvailable) {
@@ -463,13 +456,12 @@ TEST(BridgeCore, DropLinkIfActiveIgnoresStaleLinkAfterReconnect) {
 
 TEST(BridgeCore, RxOnceHandlesNullOutputPointersSafely) {
   Harness h;
-  int16_t encoders[proto::kNumDriveMotors] = {1, 2, 3, 4, 5, 6};
   uint8_t buf[proto::kMaxFrameSize];
-  const auto n1 = proto::EncodeState(buf, sizeof(buf), encoders, 0x01, 0);
+  const auto n1 = proto::EncodeState(buf, sizeof(buf), 0, 0x01, 0);
   h.esp.InjectRx(buf, n1);
-  const auto n2 = proto::EncodeError(buf, sizeof(buf), 0x05);
+  const auto n2 = proto::EncodeError(buf, sizeof(buf), 0, 0x05);
   h.esp.InjectRx(buf, n2);
-  const auto n3 = proto::EncodeImu(buf, sizeof(buf), 900, 0xFF);
+  const auto n3 = proto::EncodeImu(buf, sizeof(buf), 0, 900, 0xFF);
   h.esp.InjectRx(buf, n3);
 
   EXPECT_TRUE(h.core->RxOnce(nullptr, nullptr, 0, nullptr));

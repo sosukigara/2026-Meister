@@ -16,6 +16,13 @@ class CommandDispatch {
   void feedRxByte(uint8_t byte, uint32_t nowMs);
   void tick(uint32_t nowMs);
   uint8_t errorFlags() const;
+  bool estopActive() const { return estopActive_; }
+  uint8_t estopReason() const { return estopReason_; }
+  uint8_t lastRxSeq() const { return lastRxSeq_; }
+  uint16_t rxCrcErr() const;
+  uint16_t busErrCnt() const;
+  bool armedRequested() const { return armedRequested_; }
+  uint32_t lastHeartbeatMs() const { return lastHeartbeatMs_; }
   Arm& arm() { return arm_; }
 
  private:
@@ -39,6 +46,11 @@ class CommandDispatch {
   bool rockerTimedOut_ = false;
   uint32_t lastRockerCmdMs_ = 0;
   bool estopActive_ = false;
+  uint8_t estopReason_ = 0;
+  uint8_t lastRxSeq_ = 0;
+  bool hasRxSeq_ = false;
+  bool armedRequested_ = false;
+  uint32_t lastHeartbeatMs_ = 0;
   bool protocolErrorActive_ = false;
   uint32_t lastProtocolErrorMs_ = 0;
   bool hasLoggedRxError_ = false;

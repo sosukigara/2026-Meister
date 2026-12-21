@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: ./launch [--sim|--gazebo [grasp_arena|warehouse|maze|empty|stairs]]
+# Usage: ./launch [--sim|--gazebo [grasp_arena|warehouse|maze|dynamic_obstacle|empty|stairs]]
 # Default (no args): real-hardware wiring mode (requires LD-D500 + ESP32). Run ./build first.
 # Set MEISTER_FAST_LAUNCH=0 to force legacy Python LaunchService; MEISTER_LAUNCH_PROFILE=1 prints timings.
 # No `set -u`: ROS setup.bash reads unset vars (AMENT_TRACE_SETUP_FILES).
@@ -8,7 +8,7 @@ set -eo pipefail
 ulimit -n 65536 2>/dev/null || true
 
 usage() {
-    echo "Usage: $0 [--sim|--gazebo [grasp_arena|warehouse|maze|empty|stairs]]"
+    echo "Usage: $0 [--sim|--gazebo [grasp_arena|warehouse|maze|dynamic_obstacle|empty|stairs]]"
     echo "  (no args) : 実機配線モード (real_robot.launch.py)"
     echo "  --sim     : シミュレーションモード (Gazebo full stack)"
 }
@@ -38,7 +38,7 @@ if (( SIM )); then
     fi
     WORLD="${1:-grasp_arena}"
     case "$WORLD" in
-        grasp_arena|warehouse|maze|empty|stairs) ;;
+        grasp_arena|warehouse|maze|dynamic_obstacle|empty|stairs) ;;
         *)
             usage >&2
             exit 1

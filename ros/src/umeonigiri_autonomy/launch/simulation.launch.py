@@ -17,6 +17,7 @@ SPAWN = {
     'grasp_arena': (0.0, 0.0, 0.1),
     'warehouse': (0, 0, 0.1),
     'maze': (-4.0, -4.0, 0.1),
+    'dynamic_obstacle': (-4.0, -4.0, 0.1),
     'empty': (0, 0, 0.1),
     'stairs': (0.0, 0.0, 0.1),
 }
@@ -241,7 +242,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument('world', default_value='grasp_arena',
-                              description='World to load: grasp_arena, warehouse, maze, empty, or stairs'),
+                              description='World to load: grasp_arena, warehouse, maze, dynamic_obstacle, empty, or stairs'),
         DeclareLaunchArgument('gui', default_value='true',
                               description='Gazebo GUI を出すか。false でサーバ単体 (ヘッドレス)'),
         DeclareLaunchArgument('with_arm', default_value='false',

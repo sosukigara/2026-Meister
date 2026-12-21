@@ -13,7 +13,10 @@
 #include "sl_config.h"
 #include "sl_control_math.h"
 #include "sl_observer.h"
+#include "sl_power_profile.h"
+#include "sl_safety_math.h"
 #include "sl_state_machine.h"
+#include "sl_protocol.h"
 #include "sl_storage.h"
 
 class SlDrive {
@@ -54,6 +57,12 @@ class SlDrive {
   bool setMaxBusCurrent(float amps);
   bool setDeadTimeVolts(float volts);
   bool setOrtegaGain(float gain_rad_s);
+  void setPowerProfile(uint8_t profile_code);
+  void setMtpaEnabled(bool enabled);
+  const sl_cfg::PowerProfile& powerProfile() const { return power_profile_; }
+  float thermalScale() const { return thermal_scale_; }
+  uint8_t faultCode() const { return fault_code_; }
+  void fillBinaryTelemetry(sl_proto::DualStateFeedback* fb, int channel_index) const;
   bool runPulseIpd(bool verbose = true);
   bool runIdentifyFluxAndDeadTime();
   bool saveCalibrationToNvs();
@@ -146,6 +155,11 @@ class SlDrive {
   bool ipd_ran_for_start_ = false;
   float last_ipd_angle_rad_ = 0.0f;
   bool last_ipd_valid_ = false;
+  sl_cfg::PowerProfile power_profile_ = sl_cfg::kProfileBench12V6A;
+  sl_ctrl::ThermalI2tGuard thermal_guard_;
+  float thermal_scale_ = 1.0f;
+  uint8_t fault_code_ = sl_proto::kFaultNone;
+  bool mtpa_enabled_ = sl_cfg::kEnableMtpaDefault;
 };
 
 #endif  // SL_DRIVE_H

@@ -7,6 +7,7 @@
 #include "sl_config.h"
 #include "sl_drive.h"
 #include "sl_guard.h"
+#include "sl_protocol.h"
 
 namespace {
 
@@ -63,6 +64,12 @@ bool rx_overflow = false;
 bool telem_on = true;
 bool bridge_cmd_active[kNumChannels] = {};
 uint32_t last_bridge_cmd_ms[kNumChannels] = {};
+sl_proto::StreamDecoder bin_decoder;
+bool binary_mode = false;
+bool binary_telem = false;
+uint32_t last_bin_telem_ms = 0;
+uint8_t bin_tx_seq = 0;
+bool fault_reported[kNumChannels] = {};
 
 void clearAllBridgeCmdActive() {
   for (int i = 0; i < kNumChannels; ++i) bridge_cmd_active[i] = false;
@@ -291,6 +298,115 @@ void handleLine(const char* line) {
   }
 }
 
+void sendFaultEvent(int ch, uint8_t code) {
+  sl_proto::FaultEvent ev;
+  ev.ch = static_cast<uint8_t>(ch);
+  ev.fault_code = code;
+  ev.peak_ma = 0;
+  ev.vin_mv = static_cast<uint16_t>(sl_cfg::kSupplyVolts * 1000.0f);
+  ev.uptime_ms = millis();
+  uint8_t buf[sl_proto::kMaxFrameSize];
+  const size_t n = sl_proto::EncodeFaultEvent(buf, sizeof(buf), bin_tx_seq++, ev);
+  if (n > 0) Serial.write(buf, n);
+}
+
+void handleBinaryFrame(const sl_proto::Frame& f) {
+  binary_mode = true;
+  binary_telem = true;
+  switch (f.type) {
+    case sl_proto::kCmdDualVel: {
+      sl_proto::DualVelCommand cmd;
+      if (!sl_proto::DecodeDualVel(f, &cmd)) return;
+      const bool arm = (cmd.flags & sl_proto::kCmdDualVelArm) != 0;
+      const float m0 = static_cast<float>(cmd.m0_rps_x100) * 0.01f;
+      const float m1 = static_cast<float>(cmd.m1_rps_x100) * 0.01f;
+      if (!arm || (fabsf(m0) < 0.01f && fabsf(m1) < 0.01f)) {
+        stopAllDrives();
+        clearAllBridgeCmdActive();
+        return;
+      }
+#if FOC_DUAL_CHANNEL
+      if (drive0.runBridgeMotorRps(m0, drive1.enabled())) {
+        bridge_cmd_active[0] = true;
+        last_bridge_cmd_ms[0] = millis();
+      }
+      if (drive1.runBridgeMotorRps(m1, drive0.enabled())) {
+        bridge_cmd_active[1] = true;
+        last_bridge_cmd_ms[1] = millis();
+      }
+#else
+      if (activeDrive().runBridgeMotorRps(m0, false)) {
+        bridge_cmd_active[0] = true;
+        last_bridge_cmd_ms[0] = millis();
+      }
+#endif
+      break;
+    }
+    case sl_proto::kCmdConfig: {
+      sl_proto::ConfigCommand cfg;
+      if (!sl_proto::DecodeConfig(f, &cfg)) return;
+      drive0.setPowerProfile(cfg.power_profile);
+#if FOC_DUAL_CHANNEL
+      drive1.setPowerProfile(cfg.power_profile);
+#endif
+      if (cfg.bus_lim_ma > 0) {
+        const float bus_a = static_cast<float>(cfg.bus_lim_ma) * 0.001f;
+        drive0.setMaxBusCurrent(bus_a);
+#if FOC_DUAL_CHANNEL
+        drive1.setMaxBusCurrent(bus_a);
+#endif
+      }
+      if (cfg.phase_lim_ma > 0) {
+        const float phase_a = static_cast<float>(cfg.phase_lim_ma) * 0.001f;
+        drive0.setCurrentLimit(phase_a);
+#if FOC_DUAL_CHANNEL
+        drive1.setCurrentLimit(phase_a);
+#endif
+      }
+      break;
+    }
+    case sl_proto::kCmdEstop: {
+      bool engage = false;
+      uint8_t reason = 0;
+      if (!sl_proto::DecodeEstop(f, &engage, &reason)) return;
+      if (engage) {
+        clearAllBridgeCmdActive();
+        emergencyStopAll("CMD_ESTOP");
+      } else {
+        clearAllFaults();
+        guard.clearTrip();
+        guard.disarm();
+      }
+      break;
+    }
+    case sl_proto::kCmdCalib: {
+      sl_proto::CalibOp op;
+      uint8_t mask = 0;
+      if (!sl_proto::DecodeCalib(f, &op, &mask)) return;
+      (void)mask;
+      switch (op) {
+        case sl_proto::kCalibCurrentSense:
+          activeDrive().calibrateCurrentSense();
+          break;
+        case sl_proto::kCalibStep2:
+          activeDrive().runStep2CharacteriseMotor(sl_cfg::kCharVoltageDefaultV);
+          break;
+        case sl_proto::kCalibIdFlux:
+          activeDrive().runIdentifyFluxAndDeadTime();
+          break;
+        case sl_proto::kCalibSaveNvs:
+          activeDrive().saveCalibrationToNvs();
+          break;
+        default:
+          break;
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
 void pollSerial() {
   constexpr size_t kMaxRxBytesPerLoop = 64;
   size_t rx_count = 0;
@@ -298,6 +414,19 @@ void pollSerial() {
     const int raw = Serial.read();
     if (raw < 0) break;
     ++rx_count;
+    const uint8_t b = static_cast<uint8_t>(raw);
+    // Binary frames start with 0xAA 0x55; ASCII CLI lines never contain 0xAA.
+    if (binary_mode || b == sl_proto::kHeader0) {
+      binary_mode = true;
+      sl_proto::Frame frame;
+      if (bin_decoder.feedByte(b, &frame)) {
+        handleBinaryFrame(frame);
+      }
+      if (bin_decoder.errorCount() > 255 && rx_len == 0) {
+        bin_decoder.reset();
+      }
+      continue;
+    }
     const char c = static_cast<char>(raw);
     if (c == '\0') {
       rx_overflow = true;
@@ -417,10 +546,52 @@ void loop() {
     guard.disarm();
   }
 
+  if (binary_telem) {
+    if (static_cast<uint32_t>(now_ms - last_bin_telem_ms) >= 10u) {
+      last_bin_telem_ms = now_ms;
+      sl_proto::DualStateFeedback fb;
+      drive0.fillBinaryTelemetry(&fb, 0);
 #if FOC_DUAL_CHANNEL
-  drive0.printBridgeTelemetryIfDue(now_ms);
-  drive1.printBridgeTelemetryIfDue(now_ms);
-#else
-  drive0.printTelemetryIfDue(now_ms);
+      drive1.fillBinaryTelemetry(&fb, 1);
 #endif
+      fb.rx_crc_err = static_cast<uint8_t>(bin_decoder.errorCount() > 255 ? 255
+                                                                           : bin_decoder.errorCount());
+      uint8_t out[sl_proto::kMaxFrameSize];
+      const size_t n = sl_proto::EncodeDualState(out, sizeof(out), bin_tx_seq++, fb);
+      if (n > 0 && Serial.availableForWrite() >= static_cast<int>(n)) {
+        Serial.write(out, n);
+      }
+    }
+    for (int ch = 0; ch < kNumChannels; ++ch) {
+      const bool f = (ch == 0) ? drive0.faulted() : (
+#if FOC_DUAL_CHANNEL
+          drive1.faulted()
+#else
+          false
+#endif
+      );
+      if (f && !fault_reported[ch]) {
+        fault_reported[ch] = true;
+        const uint8_t code = (ch == 0) ? drive0.faultCode() : (
+#if FOC_DUAL_CHANNEL
+            drive1.faultCode()
+#else
+            static_cast<uint8_t>(0)
+#endif
+        );
+        sendFaultEvent(ch, code);
+        sendFaultEvent(ch, code);
+        sendFaultEvent(ch, code);
+      } else if (!f) {
+        fault_reported[ch] = false;
+      }
+    }
+  } else {
+#if FOC_DUAL_CHANNEL
+    drive0.printBridgeTelemetryIfDue(now_ms);
+    drive1.printBridgeTelemetryIfDue(now_ms);
+#else
+    drive0.printTelemetryIfDue(now_ms);
+#endif
+  }
 }

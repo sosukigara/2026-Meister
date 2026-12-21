@@ -33,7 +33,7 @@ struct OdometryConfig {
   double twist_cov_wz = 0.0010;          // [(rad/s)^2]
   double slip_wz_mismatch_rad_s = 0.35;  // [rad/s] encoder-vs-IMU yaw-rate discrepancy threshold
   double slip_wheel_spread_mps = 0.15;   // [m/s] same-side wheel velocity spread threshold
-  double slip_max_cov_scale = 6.0;       // Max translational covariance inflation during wheel slip
+  double slip_max_cov_scale = 10.0;       // Max translational covariance inflation during wheel slip
   // Per-wheel geometry [FL, FR, ML, MR, RL, RR] from ros/config/meister_robot.yaml.
   std::array<double, 6> wheel_x_m{0.3037, 0.3037, -0.0004, -0.0004, -0.3037, -0.3037};
   std::array<double, 6> wheel_y_m{0.1713, -0.1713, 0.1713, -0.1713, 0.1713, -0.1713};
@@ -442,7 +442,7 @@ class AckermannImuOdometry {
       const double max_scale =
           (std::isfinite(cfg_.slip_max_cov_scale) && cfg_.slip_max_cov_scale >= 1.0)
               ? cfg_.slip_max_cov_scale
-              : 6.0;
+              : 10.0;
       if (slip_metric > 1.0) {
         state_.slip_detected = true;
         const double target_scale = std::clamp(slip_metric * slip_metric, 1.0, max_scale);

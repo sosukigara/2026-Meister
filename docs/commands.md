@@ -293,3 +293,15 @@ Run the whole-repository gate before merging (`AGENTS.md` R6):
 
 - Saved maps are written to `$MEISTER_MAPS_DIR` (default `~/.local/share/meister/maps`) and are no longer deleted by `rm -rf ros/install`. Read-only built-in maps are loaded from the package share directory.
 
+
+## 17. Autonomy Benchmark & Odometry Replay
+
+```bash
+tools/run_autonomy_bench.sh --self-test       # metrics pipeline self-check
+tools/run_autonomy_bench.sh --all             # S1-S4 headless Gazebo regression (software GL)
+python3 ros/src/umeonigiri_autonomy/scripts/replay_odom_bag.py --bag ROSBAG_DIR --self-test
+```
+
+- The benchmark forces `LIBGL_ALWAYS_SOFTWARE=1`, `GALLIUM_DRIVER=llvmpipe`, `MEISTER_GL=software`,
+  `MEISTER_SENSOR_PROFILE=lite` and rejects a frozen `0.092-0.130 m` `/scan` (P13).
+- Results are written to `docs/perf/autonomy/<scenario>.json` and `summary.md`.
