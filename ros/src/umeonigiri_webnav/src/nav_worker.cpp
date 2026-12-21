@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "lifecycle_msgs/srv/get_state.hpp"
+#include "std_srvs/srv/trigger.hpp"
 
 namespace umeonigiri_webnav {
 namespace {
@@ -176,28 +177,61 @@ void NavWorker::Run() {
 }
 
 void NavWorker::WaitUntilNav2Active() {
-  // map->odom is provided by slam_toolbox; wait only for bt_navigator (no AMCL at startup).
-  auto client =
+  // bt_navigator turns active before velocity_smoother/map_saver finish. Requiring the
+  // lifecycle manager's is_active (true only after every managed node + bond is up)
+  // closes that window so the Web UI does not report ready too early. Sim uses
+  // lifecycle_manager_navigation; the real stack uses lifecycle_manager.
+  auto bt_client =
       node_->create_client<lifecycle_msgs::srv::GetState>("bt_navigator/get_state");
-  bool logged_wait = false;
-  while (rclcpp::ok() && !stop_requested_.load()) {
-    if (!client->wait_for_service(std::chrono::milliseconds(200))) {
-      if (!logged_wait) {
-        RCLCPP_INFO(node_->get_logger(), "bt_navigator/get_state を待っています...");
-        logged_wait = true;
-      }
-      continue;
+  auto sim_manager =
+      node_->create_client<std_srvs::srv::Trigger>("lifecycle_manager_navigation/is_active");
+  auto real_manager =
+      node_->create_client<std_srvs::srv::Trigger>("lifecycle_manager/is_active");
+  auto try_manager = [&](const rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr& client) {
+    if (!client->wait_for_service(std::chrono::milliseconds(50))) {
+      return false;
     }
-    auto request = std::make_shared<lifecycle_msgs::srv::GetState::Request>();
+    auto request = std::make_shared<std_srvs::srv::Trigger::Request>();
     auto future = client->async_send_request(request);
     const auto rc = WaitFuture(future, kNavigationWait);
-    if (rc == rclcpp::FutureReturnCode::SUCCESS &&
-        future.get()->current_state.label == "active") {
+    if (rc == rclcpp::FutureReturnCode::SUCCESS) {
+      return future.get()->success;
+    }
+    client->remove_pending_request(future);
+    return false;
+  };
+  bool logged_wait = false;
+  bool logged_manager = false;
+  bool bt_active = false;
+  while (rclcpp::ok() && !stop_requested_.load()) {
+    if (!bt_active) {
+      if (!bt_client->wait_for_service(std::chrono::milliseconds(200))) {
+        if (!logged_wait) {
+          RCLCPP_INFO(node_->get_logger(), "bt_navigator/get_state を待っています...");
+          logged_wait = true;
+        }
+        continue;
+      }
+      auto request = std::make_shared<lifecycle_msgs::srv::GetState::Request>();
+      auto future = bt_client->async_send_request(request);
+      const auto rc = WaitFuture(future, kNavigationWait);
+      if (rc == rclcpp::FutureReturnCode::SUCCESS) {
+        bt_active = future.get()->current_state.label == "active";
+      } else {
+        bt_client->remove_pending_request(future);
+      }
+      if (!bt_active) {
+        WaitFor(kNavigationPoll);
+        continue;
+      }
+    }
+    if (try_manager(sim_manager) || try_manager(real_manager)) {
       RCLCPP_INFO(node_->get_logger(), "Nav2 が起動しました");
       return;
     }
-    if (rc != rclcpp::FutureReturnCode::SUCCESS) {
-      client->remove_pending_request(future);
+    if (!logged_manager) {
+      RCLCPP_INFO(node_->get_logger(), "Nav2 管理ノードの active を待っています...");
+      logged_manager = true;
     }
     WaitFor(kNavigationPoll);
   }

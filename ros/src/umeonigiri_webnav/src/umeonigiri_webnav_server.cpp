@@ -30,7 +30,7 @@
 
 namespace {
 
-using umeonigiri_webnav::kWebUiPort;
+using umeonigiri_webnav::ResolveWebUiPort;
 
 // Bind all interfaces for LAN access; override with MEISTER_WEBUI_BIND=127.0.0.1 if needed.
 constexpr const char* kBindAddress = "0.0.0.0";
@@ -131,17 +131,18 @@ int main(int argc, char** argv) {
   });
 
   const char* const bind_address = BindAddress();
+  const int webui_port = ResolveWebUiPort();
   const bool bound = umeonigiri_webnav::RetryUntilSucceeds(
-      [&server, bind_address] { return server.bind_to_port(bind_address, kWebUiPort); },
+      [&server, bind_address, webui_port] { return server.bind_to_port(bind_address, webui_port); },
       umeonigiri_webnav::kBindRetryTimeout, umeonigiri_webnav::kBindRetryInterval,
       [] { return !rclcpp::ok(); });
   if (!bound) {
     // 原因はほぼ常に他プロセスによる 8088 の占有。ここで落ちると Web UI 無しで
     // 動き続けてしまうので、次に何を見ればよいかまで出す。
-    std::cerr << "[umeonigiri_webnav] " << bind_address << ":" << kWebUiPort << " を listen できない"
+    std::cerr << "[umeonigiri_webnav] " << bind_address << ":" << webui_port << " を listen できない"
               << " (" << umeonigiri_webnav::kBindRetryTimeout.count() << " ms 再試行しても空かない)"
               << std::endl
-              << "  占有元の確認: ss -ltnp 'sport = :" << kWebUiPort << "'" << std::endl
+              << "  占有元の確認: ss -ltnp 'sport = :" << webui_port << "'" << std::endl
               << "  残存サーバの停止: pkill -f umeonigiri_webnav_server" << std::endl;
     teleop_worker.StopDrive();
     command_worker.Cancel();
@@ -157,8 +158,8 @@ int main(int argc, char** argv) {
     rclcpp::shutdown();
     return 1;
   }
-  std::cout << "[umeonigiri_webnav] Web UI ready at http://localhost:" << kWebUiPort
-            << " (bind " << bind_address << ":" << kWebUiPort << ")" << std::endl;
+  std::cout << "[umeonigiri_webnav] Web UI ready at http://localhost:" << webui_port
+            << " (bind " << bind_address << ":" << webui_port << ")" << std::endl;
 
   server.listen_after_bind();
 

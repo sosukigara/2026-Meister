@@ -1,11 +1,11 @@
 """Launch file for vision detection with NPU (RKNN) or ONNX backend."""
 import os
 
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch import conditions
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
-from launch.substitutions import EqualsSubstitution, LaunchConfiguration, PythonExpression
+from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction
+from launch.substitutions import EqualsSubstitution, LaunchConfiguration
 from launch_ros.actions import Node
 
 
@@ -29,12 +29,91 @@ def default_rknn_model(share):
     return os.path.join(share, "models", "yolo11s-zoo.rknn")
 
 
-def _validate_backend(context):
+def _default_onnx_candidates(share):
+    candidates = [
+        os.path.join(share, "models", "yolov8n-320.onnx"),
+        os.path.join(share, "models", "yolov8n.onnx"),
+    ]
+    try:
+        prefix = get_package_prefix("umeonigiri_vision")
+        ws = os.path.dirname(os.path.dirname(prefix))
+        candidates.append(
+            os.path.join(ws, "src", "umeonigiri_vision", "models", "yolov8n.onnx"))
+    except Exception:
+        pass
+    return candidates
+
+
+def _onnx_model_search(context, share):
+    explicit = LaunchConfiguration("model_path").perform(context).strip()
+    if explicit:
+        return (explicit if os.path.isfile(explicit) else ""), [explicit]
+    tried = []
+    env_path = os.environ.get("MEISTER_VISION_MODEL", "")
+    if env_path:
+        tried.append(env_path)
+        if os.path.isfile(env_path):
+            return env_path, tried
+    tried.extend(_default_onnx_candidates(share))
+    for path in tried:
+        if os.path.isfile(path):
+            return path, tried
+    return "", tried
+
+
+def _build_onnx_nodes(context):
     backend = LaunchConfiguration("backend").perform(context)
     if backend not in ("npu", "onnx"):
         raise RuntimeError(
             f"Unsupported backend='{backend}'. Expected 'npu' or 'onnx'.")
-    return []
+    if backend != "onnx":
+        return []
+    share = get_package_share_directory("umeonigiri_vision")
+    nodes = []
+    # Keep /camera/image_raw alive even without a model: the Web UI can still preview the
+    # camera, and pc_camera now backs off logging when /dev/video0 is absent.
+    if LaunchConfiguration("use_pc_camera").perform(context).lower() == "true":
+        nodes.append(Node(
+            package="umeonigiri_vision",
+            executable="pc_camera",
+            name="pc_camera",
+            output="screen",
+            parameters=[{
+                "device": LaunchConfiguration("device"),
+                "width": LaunchConfiguration("camera_width"),
+                "height": LaunchConfiguration("camera_height"),
+                "fps": LaunchConfiguration("camera_fps"),
+            }],
+        ))
+    model, tried = _onnx_model_search(context, share)
+    if not model:
+        tried_lines = "\n  - ".join(tried) if tried else "(候補なし)"
+        nodes.append(LogInfo(msg=(
+            "[vision] ONNX モデルが見つからないため detection_node を起動しません。"
+            " `ros2 run umeonigiri_vision download_model` で取得するか model_path を指定してください。\n"
+            f"  探索したパス:\n  - {tried_lines}")))
+        return nodes
+    nodes.append(Node(
+        package="umeonigiri_vision",
+        executable="detection_node",
+        name="umeonigiri_vision",
+        output="screen",
+        additional_env={
+            "OMP_NUM_THREADS": "2",
+            "OPENBLAS_NUM_THREADS": "2",
+        },
+        parameters=[{
+            "image_topic": LaunchConfiguration("image_topic"),
+            "model_path": model,
+            "conf_threshold": LaunchConfiguration("conf_threshold"),
+            "iou_threshold": LaunchConfiguration("iou_threshold"),
+            "rate": LaunchConfiguration("rate"),
+            "inference_threads": LaunchConfiguration("inference_threads"),
+            "target_class": LaunchConfiguration("target_class"),
+            "target_lock_radius": LaunchConfiguration("target_lock_radius"),
+        }],
+    ))
+    return nodes
 
 
 def generate_launch_description():
@@ -42,13 +121,6 @@ def generate_launch_description():
     labels = os.path.join(share, "config", "coco_labels.txt")
     on_npu = conditions.IfCondition(
         EqualsSubstitution(LaunchConfiguration("backend"), "npu"))
-    on_onnx = conditions.IfCondition(
-        EqualsSubstitution(LaunchConfiguration("backend"), "onnx"))
-    # NPU node opens /dev/video0 directly; only start pc_camera for ONNX to avoid V4L2 contention.
-    camera_on = conditions.IfCondition(PythonExpression([
-        "'", LaunchConfiguration("use_pc_camera"), "'.lower() == 'true' and '",
-        LaunchConfiguration("backend"), "' == 'onnx'"
-    ]))
 
     return LaunchDescription([
         DeclareLaunchArgument(
@@ -157,21 +229,8 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "node_prefix", default_value="",
             description="yolo_grasp_node に適用する起動プレフィックス (例: taskset -c 4-7)"),
-        OpaqueFunction(function=_validate_backend),
+        OpaqueFunction(function=_build_onnx_nodes),
 
-        Node(
-            package="umeonigiri_vision",
-            executable="pc_camera",
-            name="pc_camera",
-            output="screen",
-            parameters=[{
-                "device": LaunchConfiguration("device"),
-                "width": LaunchConfiguration("camera_width"),
-                "height": LaunchConfiguration("camera_height"),
-                "fps": LaunchConfiguration("camera_fps"),
-            }],
-            condition=camera_on,
-        ),
         Node(
             package="umeonigiri_vision",
             executable="yolo_grasp_node",
@@ -212,26 +271,5 @@ def generate_launch_description():
                 "camera_backlight_comp": LaunchConfiguration("camera_backlight_comp"),
             }],
             condition=on_npu,
-        ),
-        Node(
-            package="umeonigiri_vision",
-            executable="detection_node",
-            name="umeonigiri_vision",
-            output="screen",
-            additional_env={
-                "OMP_NUM_THREADS": "2",
-                "OPENBLAS_NUM_THREADS": "2",
-            },
-            parameters=[{
-                "image_topic": LaunchConfiguration("image_topic"),
-                "model_path": LaunchConfiguration("model_path"),
-                "conf_threshold": LaunchConfiguration("conf_threshold"),
-                "iou_threshold": LaunchConfiguration("iou_threshold"),
-                "rate": LaunchConfiguration("rate"),
-                "inference_threads": LaunchConfiguration("inference_threads"),
-                "target_class": LaunchConfiguration("target_class"),
-                "target_lock_radius": LaunchConfiguration("target_lock_radius"),
-            }],
-            condition=on_onnx,
         ),
     ])

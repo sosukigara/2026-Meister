@@ -22,6 +22,11 @@ constexpr char kTopic[] = "/camera/image_raw";
 constexpr int kDefaultWidth = 640;
 constexpr int kDefaultHeight = 480;
 constexpr double kDefaultFps = 5.0;
+// Bound reconnect log spam when the camera is unplugged: back off up to 5 s and log at most every 5 s.
+constexpr auto kRetryInitialDelay = std::chrono::milliseconds(500);
+constexpr auto kRetryMaxDelay = std::chrono::milliseconds(5000);
+constexpr auto kRetrySleepSlice = std::chrono::milliseconds(50);
+constexpr int kOpenErrorLogThrottleMs = 5000;
 
 class PcCameraNode final : public rclcpp::Node {
  public:
@@ -73,11 +78,14 @@ class PcCameraNode final : public rclcpp::Node {
         capture_.open(device_, cv::CAP_V4L2);
       }
     } catch (const std::exception& e) {
-      RCLCPP_ERROR(get_logger(), "デバイス '%s' を開けません: %s", device_.c_str(), e.what());
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kOpenErrorLogThrottleMs,
+                           "カメラデバイス '%s' を開けません: %s", device_.c_str(), e.what());
       return false;
     }
     if (!capture_.isOpened()) {
-      RCLCPP_ERROR(get_logger(), "open failed (backend=%d)", cv::CAP_V4L2);
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kOpenErrorLogThrottleMs,
+                           "カメラデバイス '%s' を開けません (open failed, backend=%d)",
+                           device_.c_str(), cv::CAP_V4L2);
       return false;
     }
     // Request MJPEG for 30fps over USB 2.0 (YUYV caps 640x480 at 10-15fps).
@@ -98,23 +106,42 @@ class PcCameraNode final : public rclcpp::Node {
   void CaptureLoop() {
     while (running_) {
       if (!capture_.isOpened()) {
-        // Retry periodically if camera is disconnected.
-        OpenDevice();
-        if (!capture_.isOpened()) {
-          std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        // Retry with exponential backoff so an unplugged camera does not flood logs.
+        if (OpenDevice()) {
+          if (retry_pending_) {
+            RCLCPP_INFO(get_logger(), "カメラデバイス '%s' を開きました", device_.c_str());
+            retry_pending_ = false;
+          }
+          retry_delay_ = kRetryInitialDelay;
+        } else {
+          retry_pending_ = true;
+          SleepBeforeRetry();
         }
         continue;
       }
       cv::Mat frame;
       if (!capture_.read(frame) || frame.empty()) {
-        RCLCPP_ERROR(get_logger(), "フレーム取得に失敗しました、再接続します");
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kOpenErrorLogThrottleMs,
+                             "カメラデバイス '%s' のフレーム取得に失敗しました、再接続します",
+                             device_.c_str());
         CloseCapture();
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        retry_pending_ = true;
+        SleepBeforeRetry();
         continue;
       }
       // Rely on CAP_PROP_FPS for pacing; software drop loops beat against camera phase and halve FPS.
       PublishFrame(frame);
     }
+  }
+
+  // Sleep in short slices so rclcpp shutdown never waits out the full backoff.
+  void SleepBeforeRetry() {
+    const auto delay = retry_delay_;
+    for (auto slept = std::chrono::milliseconds::zero(); slept < delay && running_;
+         slept += kRetrySleepSlice) {
+      std::this_thread::sleep_for(std::min(kRetrySleepSlice, delay - slept));
+    }
+    retry_delay_ = std::min(retry_delay_ * 2, kRetryMaxDelay);
   }
 
   void PublishFrame(const cv::Mat& frame) {
@@ -153,6 +180,9 @@ class PcCameraNode final : public rclcpp::Node {
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_;
   std::thread capture_thread_;
   std::atomic<bool> running_{true};
+  // Touched only by capture_thread_ after construction.
+  std::chrono::milliseconds retry_delay_{kRetryInitialDelay};
+  bool retry_pending_{false};
 };
 
 }  // namespace

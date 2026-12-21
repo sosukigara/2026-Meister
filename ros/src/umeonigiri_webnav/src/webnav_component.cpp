@@ -133,6 +133,7 @@ class WebnavNode : public rclcpp::Node {
                    *mode_worker_, *param_worker_, arm_worker_.get(), rosbag_worker_.get(),
                    command_worker_.get(), teleop_worker_.get(), gamepad_worker_.get());
 
+    const int webui_port = ResolveWebUiPort();
     // Wake MJPEG stream handlers and stop httplib immediately when rclcpp shuts down.
     auto weak_vision = std::weak_ptr<VisionListener>(vision_listener_);
     auto weak_server = std::weak_ptr<httplib::Server>(server_);
@@ -147,21 +148,21 @@ class WebnavNode : public rclcpp::Node {
       }
     });
 
-    http_thread_ = std::thread([this] {
+    http_thread_ = std::thread([this, webui_port] {
       const char* const bind_address = ResolveBindAddress();
       const bool bound = RetryUntilSucceeds(
-          [this, bind_address] { return server_->bind_to_port(bind_address, kWebUiPort); },
+          [this, bind_address, webui_port] { return server_->bind_to_port(bind_address, webui_port); },
           kBindRetryTimeout, kBindRetryInterval,
           [this] { return stopping_->load(std::memory_order_acquire) || !rclcpp::ok(); });
       if (!bound) {
         if (!stopping_->load(std::memory_order_acquire)) {
-          std::cerr << "[umeonigiri_webnav] " << bind_address << ":" << kWebUiPort
+          std::cerr << "[umeonigiri_webnav] " << bind_address << ":" << webui_port
                     << " を listen できない" << std::endl;
         }
         return;
       }
-      std::cout << "[umeonigiri_webnav] Web UI ready at http://localhost:" << kWebUiPort
-                << " (bind " << bind_address << ":" << kWebUiPort << ")" << std::endl;
+      std::cout << "[umeonigiri_webnav] Web UI ready at http://localhost:" << webui_port
+                << " (bind " << bind_address << ":" << webui_port << ")" << std::endl;
       server_->listen_after_bind();
     });
   }

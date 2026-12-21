@@ -6,8 +6,12 @@
 
 namespace umeonigiri_webnav {
 
-// Web UI の listen ポート。サーバ本体と bind 再試行で同じ値を使う。
+// Web UI の listen ポート既定値。サーバ本体と bind 再試行で同じ値を使う。
 constexpr int kWebUiPort = 8088;
+
+// MEISTER_WEBUI_PORT (1..65535) を優先し、未設定・不正値なら kWebUiPort を返す。
+// 起動スクリプトのヘルスチェックと実際の listen ポートを一致させる。
+int ResolveWebUiPort();
 
 // 再起動直後は前のスタックがまだポートを手放していないことがある。
 // 一度の失敗でプロセスごと落ちると Web UI が無いまま動作し続けるので、期限まで粘る。

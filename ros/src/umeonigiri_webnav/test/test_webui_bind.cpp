@@ -2,6 +2,9 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdlib>
+#include <optional>
+#include <string>
 
 #include "umeonigiri_webnav/webui_bind.hpp"
 
@@ -68,6 +71,48 @@ TEST(RetryUntilSucceeds, AbortsEarlyWhenStopRequested) {
   EXPECT_FALSE(ok);
   EXPECT_EQ(calls, 1);
   EXPECT_LT(std::chrono::steady_clock::now() - started, 200ms);
+}
+
+class ScopedWebUiPort {
+ public:
+  explicit ScopedWebUiPort(const char* value) {
+    if (const char* old = std::getenv("MEISTER_WEBUI_PORT")) {
+      old_ = old;
+    }
+    if (value == nullptr) {
+      ::unsetenv("MEISTER_WEBUI_PORT");
+    } else {
+      ::setenv("MEISTER_WEBUI_PORT", value, 1);
+    }
+  }
+  ~ScopedWebUiPort() {
+    if (old_) {
+      ::setenv("MEISTER_WEBUI_PORT", old_->c_str(), 1);
+    } else {
+      ::unsetenv("MEISTER_WEBUI_PORT");
+    }
+  }
+
+ private:
+  std::optional<std::string> old_;
+};
+
+TEST(ResolveWebUiPort, UsesDefaultWhenUnset) {
+  ScopedWebUiPort scope(nullptr);
+  EXPECT_EQ(umeonigiri_webnav::ResolveWebUiPort(), umeonigiri_webnav::kWebUiPort);
+}
+
+TEST(ResolveWebUiPort, HonorsValidOverride) {
+  ScopedWebUiPort scope("8099");
+  EXPECT_EQ(umeonigiri_webnav::ResolveWebUiPort(), 8099);
+}
+
+TEST(ResolveWebUiPort, RejectsInvalidValues) {
+  for (const char* bad : {"", "0", "65536", "-1", "8088x"}) {
+    ScopedWebUiPort scope(bad);
+    EXPECT_EQ(umeonigiri_webnav::ResolveWebUiPort(), umeonigiri_webnav::kWebUiPort)
+        << "value='" << bad << "'";
+  }
 }
 
 }  // namespace
