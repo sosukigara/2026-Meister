@@ -281,3 +281,15 @@ A gamepad plugged into the PC drives the same `/cmd_vel` path as the on-screen p
 - Inspect from a shell: `curl -s http://localhost:8088/api/teleop/gamepad` shows connection, axes, button state, and the applied limits.
 - The stick limits follow the 並進速度 / 旋回速度 sliders in the 手動 tab.
 
+## 16. Integrated Quality Gate
+
+Run the whole-repository gate before merging (`AGENTS.md` R6):
+
+```bash
+./tools/ci_quality_gate.sh --fast          # config check + mojibake + huge-file guard only
+./tools/ci_quality_gate.sh                 # + firmware builds/Unity + ROS 2 colcon test + tools/WebUI tests
+./tools/ci_quality_gate.sh --with-sim-bench  # + headless autonomy benchmark (Track 1 T1.4)
+```
+
+- Saved maps are written to `$MEISTER_MAPS_DIR` (default `~/.local/share/meister/maps`) and are no longer deleted by `rm -rf ros/install`. Read-only built-in maps are loaded from the package share directory.
+

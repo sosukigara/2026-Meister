@@ -163,6 +163,7 @@ All bus servos (steering IDs 1–4, arm J1/J3/J4 IDs 5–7, gripper ID 8) are un
 
 - `umeonigiri_webnav.launch.py` passes `install/.../umeonigiri_autonomy/maps` as `maps_dir`. Even with `--symlink-install`, the directory itself is not a symlink — only pre-existing `nav_world.*` files are symlinked to source. Newly saved maps via `/api/map/save` become real files in `install/` (verified: `launch_test_tmp.png/yaml` was created in `ros/install/umeonigiri_autonomy/share/umeonigiri_autonomy/maps/`, not `ros/src/.../maps/`).
 - Impact: **`[NEEDS VERIFICATION]`** `rm -rf install` or a clean build deletes saved maps. If maps must persist in source, `maps_dir` design needs revisiting. Currently save → list → delete all operate within `install/` so it functions end-to-end.
+- **Fix (2026-12-21)**: `maps_dir` now defaults to `$MEISTER_MAPS_DIR` (`~/.local/share/meister/maps`). The package share directory is passed separately as read-only `builtin_maps_dir`; list merges both and built-in maps cannot be deleted (see Track 4 T4.1).
 
 ## P22. Pitfalls for Achieving 30 fps in Simulation (Measured 2026-11-25)
 
