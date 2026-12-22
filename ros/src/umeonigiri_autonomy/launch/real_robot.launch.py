@@ -63,6 +63,9 @@ def generate_launch_description():
     controller_profile_arg = DeclareLaunchArgument(
         'controller_profile', default_value='mppi',
         description='追従コントローラ: mppi（Ackermann MPPI・動的回避）または rpp（超低CPU切り返しRPP）')
+    use_smoother_path_arg = DeclareLaunchArgument(
+        'use_smoother_path', default_value='false',
+        description='ExactPathTracker 選択時は velocity_smoother をバイパスする (true で従来経路)')
 
     # Only enable RK3588 big.LITTLE pinning by default on 8+ core ARM64 hosts (Orange Pi 5 Max).
     default_rk3588_affinity = (
@@ -184,6 +187,18 @@ def generate_launch_description():
     little_core_prefix = PythonExpression([
         "'taskset -c 0-3' if '", rk3588_affinity, "' == 'true' else ''"
     ])
+    nav_rt_prefix = PythonExpression([
+        "'taskset -c 4-6' if '", rk3588_affinity, "' == 'true' else ''"
+    ])
+    io_bridge_prefix = PythonExpression([
+        "'taskset -c 0-2' if '", rk3588_affinity, "' == 'true' else ''"
+    ])
+    aux_ui_prefix = PythonExpression([
+        "'taskset -c 3' if '", rk3588_affinity, "' == 'true' else ''"
+    ])
+    vision_core_prefix = PythonExpression([
+        "'taskset -c 7' if '", rk3588_affinity, "' == 'true' else ''"
+    ])
 
     urdf_file = os.path.join(pkg_share, 'urdf', 'my_robot_cpu.urdf')
 
@@ -258,9 +273,16 @@ def generate_launch_description():
     )
 
     intra = [{'use_intra_process_comms': True}]
-    ctrl_remaps = [('cmd_vel', 'cmd_vel_nav')]
+    smoother_enabled_expr = PythonExpression([
+        "'", LaunchConfiguration('use_smoother_path'), "'.lower() == 'true'"
+    ])
+    ctrl_remaps = [('cmd_vel', PythonExpression([
+        "'cmd_vel_nav' if '", LaunchConfiguration('use_smoother_path'),
+        "'.lower() == 'true' else 'cmd_vel'"
+    ]))]
     smoother_remaps = [('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel')]
-    shared_composed_nodes = [
+
+    io_composed_nodes = [
         ComposableNode(
             package='robot_state_publisher',
             plugin='robot_state_publisher::RobotStatePublisher',
@@ -313,9 +335,7 @@ def generate_launch_description():
             package='umeonigiri_serial_bridge',
             plugin='umeonigiri_serial_bridge::ImuBridgeNode',
             name='umeonigiri_imu_bridge',
-            parameters=[{
-                'serial_port': LaunchConfiguration('imu_port'),
-            }],
+            parameters=[{'serial_port': LaunchConfiguration('imu_port')}],
             extra_arguments=intra,
             condition=IfCondition(LaunchConfiguration('enable_m5_imu'))),
         ComposableNode(
@@ -324,42 +344,9 @@ def generate_launch_description():
             name='active_suspension_controller',
             parameters=[{'use_sim_time': False}],
             extra_arguments=intra),
-        ComposableNode(
-            package='umeonigiri_autonomy',
-            plugin='umeonigiri_autonomy::NavModeManager',
-            name='nav_mode_manager',
-            parameters=[{
-                'slam_node': '/slam_toolbox',
-                'map_server_node': '/map_server',
-                'amcl_node': '/amcl',
-                'initial_mode': nav_mode,
-                'use_sim_time': False,
-            }],
-            extra_arguments=intra,
-            condition=use_nav_mode_manager),
-        ComposableNode(
-            package='nav2_map_server', plugin='nav2_map_server::MapServer',
-            name='map_server',
-            parameters=[nav2_params_file, {'yaml_filename': map_path}],
-            extra_arguments=intra, condition=use_nav_mode_manager),
-        ComposableNode(
-            package='nav2_amcl', plugin='nav2_amcl::AmclNode',
-            name='amcl', parameters=[nav2_params_file],
-            extra_arguments=intra, condition=use_nav_mode_manager),
-        ComposableNode(
-            package='slam_toolbox',
-            plugin='slam_toolbox::AsynchronousSlamToolbox',
-            name='slam_toolbox',
-            parameters=[slam_mapping_params, {'use_sim_time': False}],
-            extra_arguments=intra,
-            condition=is_mapping),
-        ComposableNode(
-            package='slam_toolbox',
-            plugin='slam_toolbox::LocalizationSlamToolbox',
-            name='slam_toolbox',
-            parameters=[slam_loc_params, {'use_sim_time': False, 'map_file_name': map_path}],
-            extra_arguments=intra,
-            condition=is_slam_loc),
+    ]
+
+    aux_composed_nodes = [
         ComposableNode(
             package='umeonigiri_moveit_config',
             plugin='umeonigiri_moveit_config::AutoGraspNode',
@@ -407,89 +394,116 @@ def generate_launch_description():
             extra_arguments=intra,
             condition=is_vision_npu),
     ]
-    nav2_container_mppi = ComposableNodeContainer(
-        name='nav2_container',
+
+    nav_localization_nodes = [
+        ComposableNode(
+            package='umeonigiri_autonomy',
+            plugin='umeonigiri_autonomy::NavModeManager',
+            name='nav_mode_manager',
+            parameters=[{
+                'slam_node': '/slam_toolbox',
+                'map_server_node': '/map_server',
+                'amcl_node': '/amcl',
+                'initial_mode': nav_mode,
+                'use_sim_time': False,
+            }],
+            extra_arguments=intra,
+            condition=use_nav_mode_manager),
+        ComposableNode(
+            package='nav2_map_server', plugin='nav2_map_server::MapServer',
+            name='map_server',
+            parameters=[nav2_params_file, {'yaml_filename': map_path}],
+            extra_arguments=intra, condition=use_nav_mode_manager),
+        ComposableNode(
+            package='nav2_amcl', plugin='nav2_amcl::AmclNode',
+            name='amcl', parameters=[nav2_params_file],
+            extra_arguments=intra, condition=use_nav_mode_manager),
+        ComposableNode(
+            package='slam_toolbox',
+            plugin='slam_toolbox::AsynchronousSlamToolbox',
+            name='slam_toolbox',
+            parameters=[slam_mapping_params, {'use_sim_time': False}],
+            extra_arguments=intra,
+            condition=is_mapping),
+        ComposableNode(
+            package='slam_toolbox',
+            plugin='slam_toolbox::LocalizationSlamToolbox',
+            name='slam_toolbox',
+            parameters=[slam_loc_params, {'use_sim_time': False, 'map_file_name': map_path}],
+            extra_arguments=intra,
+            condition=is_slam_loc),
+    ]
+
+    def make_nav_rt_container(condition, controller_params, rpp):
+        return ComposableNodeContainer(
+            name='nav_rt_container',
+            namespace='',
+            package='rclcpp_components',
+            executable='component_container_mt',
+            parameters=[nav2_params_file, {'thread_num': 3}],
+            prefix=nav_rt_prefix,
+            output='screen',
+            condition=condition,
+            composable_node_descriptions=nav_localization_nodes + [
+                ComposableNode(
+                    package='nav2_controller', plugin='nav2_controller::ControllerServer',
+                    name='controller_server', parameters=controller_params,
+                    remappings=ctrl_remaps, extra_arguments=intra),
+                ComposableNode(
+                    package='nav2_planner', plugin='nav2_planner::PlannerServer',
+                    name='planner_server', parameters=[nav2_params_file], extra_arguments=intra),
+                ComposableNode(
+                    package='nav2_bt_navigator', plugin='nav2_bt_navigator::BtNavigator',
+                    name='bt_navigator',
+                    parameters=[nav2_params_file, {
+                        'default_nav_to_pose_bt_xml': bt_xml_file,
+                        'default_nav_through_poses_bt_xml': bt_through_xml_file,
+                    }],
+                    extra_arguments=intra),
+                ComposableNode(
+                    package='nav2_velocity_smoother',
+                    plugin='nav2_velocity_smoother::VelocitySmoother',
+                    name='velocity_smoother', parameters=[nav2_params_file],
+                    remappings=smoother_remaps, extra_arguments=intra),
+                ComposableNode(
+                    package='nav2_behaviors', plugin='behavior_server::BehaviorServer',
+                    name='behavior_server', parameters=[nav2_params_file],
+                    remappings=ctrl_remaps, extra_arguments=intra),
+                ComposableNode(
+                    package='nav2_map_server', plugin='nav2_map_server::MapSaver',
+                    name='map_saver', parameters=[nav2_params_file], extra_arguments=intra),
+                ComposableNode(
+                    package='nav2_lifecycle_manager',
+                    plugin='nav2_lifecycle_manager::LifecycleManager',
+                    name='lifecycle_manager', parameters=[nav2_params_file], extra_arguments=intra),
+            ],
+        )
+
+    io_bridge_container = ComposableNodeContainer(
+        name='io_bridge_container',
         namespace='',
         package='rclcpp_components',
         executable='component_container_mt',
-        parameters=[nav2_params_file],
-        prefix=big_core_prefix,
+        parameters=[{'thread_num': 3}],
+        prefix=io_bridge_prefix,
         output='screen',
-        condition=use_mppi,
-        composable_node_descriptions=shared_composed_nodes + [
-            ComposableNode(
-                package='nav2_controller', plugin='nav2_controller::ControllerServer',
-                name='controller_server', parameters=[nav2_params_file],
-                remappings=ctrl_remaps, extra_arguments=intra),
-            ComposableNode(
-                package='nav2_planner', plugin='nav2_planner::PlannerServer',
-                name='planner_server', parameters=[nav2_params_file], extra_arguments=intra),
-            ComposableNode(
-                package='nav2_bt_navigator', plugin='nav2_bt_navigator::BtNavigator',
-                name='bt_navigator',
-                parameters=[nav2_params_file, {
-                    'default_nav_to_pose_bt_xml': bt_xml_file,
-                    'default_nav_through_poses_bt_xml': bt_through_xml_file,
-                }],
-                extra_arguments=intra),
-            ComposableNode(
-                package='nav2_velocity_smoother', plugin='nav2_velocity_smoother::VelocitySmoother',
-                name='velocity_smoother', parameters=[nav2_params_file],
-                remappings=smoother_remaps, extra_arguments=intra),
-            ComposableNode(
-                package='nav2_behaviors', plugin='behavior_server::BehaviorServer',
-                name='behavior_server', parameters=[nav2_params_file],
-                remappings=ctrl_remaps, extra_arguments=intra),
-            ComposableNode(
-                package='nav2_map_server', plugin='nav2_map_server::MapSaver',
-                name='map_saver', parameters=[nav2_params_file], extra_arguments=intra),
-            ComposableNode(
-                package='nav2_lifecycle_manager', plugin='nav2_lifecycle_manager::LifecycleManager',
-                name='lifecycle_manager', parameters=[nav2_params_file], extra_arguments=intra),
-        ],
+        composable_node_descriptions=io_composed_nodes,
     )
 
-    nav2_container_rpp = ComposableNodeContainer(
-        name='nav2_container',
+    aux_ui_container = ComposableNodeContainer(
+        name='aux_ui_container',
         namespace='',
         package='rclcpp_components',
         executable='component_container_mt',
-        parameters=[nav2_params_file, rpp_overlay_file],
-        prefix=big_core_prefix,
+        parameters=[{'thread_num': 2}],
+        prefix=aux_ui_prefix,
         output='screen',
-        condition=use_rpp,
-        composable_node_descriptions=shared_composed_nodes + [
-            ComposableNode(
-                package='nav2_controller', plugin='nav2_controller::ControllerServer',
-                name='controller_server', parameters=[nav2_params_file, rpp_overlay_file],
-                remappings=ctrl_remaps, extra_arguments=intra),
-            ComposableNode(
-                package='nav2_planner', plugin='nav2_planner::PlannerServer',
-                name='planner_server', parameters=[nav2_params_file], extra_arguments=intra),
-            ComposableNode(
-                package='nav2_bt_navigator', plugin='nav2_bt_navigator::BtNavigator',
-                name='bt_navigator',
-                parameters=[nav2_params_file, {
-                    'default_nav_to_pose_bt_xml': bt_xml_file,
-                    'default_nav_through_poses_bt_xml': bt_through_xml_file,
-                }],
-                extra_arguments=intra),
-            ComposableNode(
-                package='nav2_velocity_smoother', plugin='nav2_velocity_smoother::VelocitySmoother',
-                name='velocity_smoother', parameters=[nav2_params_file],
-                remappings=smoother_remaps, extra_arguments=intra),
-            ComposableNode(
-                package='nav2_behaviors', plugin='behavior_server::BehaviorServer',
-                name='behavior_server', parameters=[nav2_params_file],
-                remappings=ctrl_remaps, extra_arguments=intra),
-            ComposableNode(
-                package='nav2_map_server', plugin='nav2_map_server::MapSaver',
-                name='map_saver', parameters=[nav2_params_file], extra_arguments=intra),
-            ComposableNode(
-                package='nav2_lifecycle_manager', plugin='nav2_lifecycle_manager::LifecycleManager',
-                name='lifecycle_manager', parameters=[nav2_params_file], extra_arguments=intra),
-        ],
+        composable_node_descriptions=aux_composed_nodes,
     )
+
+    nav_rt_container_mppi = make_nav_rt_container(use_mppi, [nav2_params_file], False)
+    nav_rt_container_rpp = make_nav_rt_container(
+        use_rpp, [nav2_params_file, rpp_overlay_file], True)
 
     vision = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_vision, 'launch', 'pc_vision.launch.py')),
@@ -502,7 +516,7 @@ def generate_launch_description():
             'output_fps': LaunchConfiguration('vision_output_fps'),
             'annotated_width': LaunchConfiguration('vision_annotated_width'),
             'npu_workers': LaunchConfiguration('vision_npu_workers'),
-            'node_prefix': big_core_prefix,
+            'node_prefix': vision_core_prefix,
         }.items()
     )
 
@@ -515,6 +529,7 @@ def generate_launch_description():
         nav_mode_arg,
         localization_backend_arg,
         controller_profile_arg,
+        use_smoother_path_arg,
         rk3588_affinity_arg,
         map_arg,
         wheelbase_arg,
@@ -545,8 +560,10 @@ def generate_launch_description():
 
         foc_bridge,
 
-        nav2_container_mppi,
-        nav2_container_rpp,
+        io_bridge_container,
+        nav_rt_container_mppi,
+        nav_rt_container_rpp,
+        aux_ui_container,
 
         vision,
     ])
