@@ -9,6 +9,7 @@ from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import ComposableNodeContainer, Node, LifecycleNode
 from launch_ros.descriptions import ComposableNode
+from launch_ros.parameter_descriptions import ParameterValue
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from ament_index_python.packages import get_package_share_directory
 
@@ -111,6 +112,9 @@ def generate_launch_description():
     use_encoder_feedback_arg = DeclareLaunchArgument(
         'use_encoder_feedback', default_value='false',
         description='FB_STATE の実測車輪エンコーダをオドメトリに使用するか')
+    use_foc_wheel_feedback_arg = DeclareLaunchArgument(
+        'use_foc_wheel_feedback', default_value='true',
+        description='FOC /foc/wheel_states フィードバックをオドメトリに使用するか（foc_production 時は常に true）')
 
     use_pc_camera_arg = DeclareLaunchArgument(
         'use_pc_camera', default_value='true',
@@ -246,7 +250,10 @@ def generate_launch_description():
             'max_linear_vel': LaunchConfiguration('max_linear_vel'),
             'max_motor_rps': LaunchConfiguration('foc_max_motor_rps'),
             'cmd_vel_topic': '/chassis/cmd_vel_eff',
-            'baud': LaunchConfiguration('foc_baud'),
+            'baud': ParameterValue(PythonExpression([
+                "'460800' if '", LaunchConfiguration('drive_profile'),
+                "' == 'foc_production' else '", LaunchConfiguration('foc_baud'), "'"
+            ]), value_type=int),
         }],
     )
 
@@ -286,6 +293,11 @@ def generate_launch_description():
                 'wheelbase': LaunchConfiguration('wheelbase'),
                 'max_linear_vel': LaunchConfiguration('max_linear_vel'),
                 'use_encoder_feedback': LaunchConfiguration('use_encoder_feedback'),
+                'use_foc_wheel_feedback': ParameterValue(PythonExpression([
+                    "'true' if '", LaunchConfiguration('drive_profile'),
+                    "' == 'foc_production' else '", LaunchConfiguration('use_foc_wheel_feedback'),
+                    "'"
+                ]), value_type=bool),
                 'imu_topic': PythonExpression([
                     "'/esp32/imu/data' if '", LaunchConfiguration('enable_m5_imu'),
                     "'.lower() == 'true' else '/imu/data'"
@@ -517,6 +529,7 @@ def generate_launch_description():
         enable_m5_imu_arg,
         imu_port_arg,
         use_encoder_feedback_arg,
+        use_foc_wheel_feedback_arg,
         use_pc_camera_arg,
         vision_model_arg,
         vision_backend_arg,

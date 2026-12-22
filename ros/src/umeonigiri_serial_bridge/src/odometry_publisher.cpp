@@ -55,6 +55,12 @@ void OdometryPublisher::UpdateImuSample(double raw_yaw_rad, double gyro_z_rad_s,
   odometry_.UpdateImuSample(raw_yaw_rad, gyro_z_rad_s, now_s, pitch_rad, roll_rad);
 }
 
+void OdometryPublisher::UpdateSteerAnglesRad(const std::array<double, 4>& delta_rad,
+                                             double now_s) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  odometry_.UpdateSteerAnglesRad(delta_rad, now_s);
+}
+
 void OdometryPublisher::StepAndPublish(double now_s) {
   const rclcpp::Time stamp = node_.now();
   OdometryState st{};
@@ -113,8 +119,16 @@ void OdometryPublisher::StepAndPublish(double now_s) {
     const double base_cov_scale = st.using_encoder_feedback ? 1.0 : 4.0;
     const double cov_scale = base_cov_scale * std::max(1.0, st.slip_cov_scale);
     const double yaw_cov_scale = st.using_imu_yaw ? 1.0 : base_cov_scale;
-    odom->pose.covariance[0] = cfg.pose_cov_xy * cov_scale;
-    odom->pose.covariance[7] = cfg.pose_cov_xy * cov_scale;
+    double cov_xx = 0.0;
+    double cov_xy = 0.0;
+    double cov_yy = 0.0;
+    ComputeRotatedPoseCovariance(st.yaw, cfg.pose_cov_xy * cov_scale,
+                                 cfg.pose_cov_xy_lateral * cov_scale,
+                                 cov_xx, cov_xy, cov_yy);
+    odom->pose.covariance[0] = cov_xx;
+    odom->pose.covariance[1] = cov_xy;
+    odom->pose.covariance[6] = cov_xy;
+    odom->pose.covariance[7] = cov_yy;
     odom->pose.covariance[14] = 1e-6;
     odom->pose.covariance[21] = 1e-6;
     odom->pose.covariance[28] = 1e-6;
@@ -131,6 +145,7 @@ void OdometryPublisher::StepAndPublish(double now_s) {
     odom->twist.covariance[35] = cfg.twist_cov_wz * yaw_cov_scale;
     odom_pub_->publish(std::move(odom));
   }
+  degraded_flags_.store(st.degraded_flags, std::memory_order_relaxed);
 }
 
 }  // namespace umeonigiri_serial_bridge

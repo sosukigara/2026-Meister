@@ -196,3 +196,84 @@ def test_stability_test_writes_custom_output(monkeypatch, tmp_path):
     assert len(results) == 2
     assert all(result["state"] == "succeeded" and result["err_m"] == 0.0
                for result in results)
+
+
+def test_real_robot_foc_production_forces_foc_feedback_and_baud(monkeypatch):
+    """drive_profile:=foc_production forces use_foc_wheel_feedback=true and baud=460800."""
+    import ament_index_python.packages as ament_packages
+    from launch import LaunchContext
+    from launch_ros.actions import ComposableNodeContainer
+    from launch_ros.descriptions import ComposableNode
+    from launch_ros.parameter_descriptions import ParameterValue
+
+    shares = {
+        "umeonigiri_autonomy": PKG,
+        "umeonigiri_vision": PKG.parent / "umeonigiri_vision",
+        "umeonigiri_moveit_config": PKG.parent / "umeonigiri_moveit_config",
+    }
+    monkeypatch.setattr(
+        ament_packages, "get_package_share_directory",
+        lambda pkg: str(shares.get(pkg, PKG)))
+    module = load(LAUNCH / "real_robot.launch.py", "real_robot_launch")
+    entities = module.generate_launch_description().entities
+
+    def eval_value(value, ctx):
+        if isinstance(value, ParameterValue):
+            return value.evaluate(ctx)
+        if hasattr(value, "perform"):
+            return value.perform(ctx)
+        if isinstance(value, (list, tuple)):
+            return "".join(str(eval_value(v, ctx)) for v in value)
+        return value
+
+    def param_dicts(entity):
+        if isinstance(entity, ComposableNodeContainer):
+            descs = entity._ComposableNodeContainer__composable_node_descriptions
+        elif isinstance(entity, ComposableNode):
+            descs = [entity]
+        else:
+            return []
+        out = []
+        for desc in descs:
+            for group in desc.parameters or []:
+                if isinstance(group, dict):
+                    out.append(group)
+        return out
+
+    def node_param_dicts(entity):
+        if isinstance(entity, Node):
+            return [group for group in entity._Node__parameters if isinstance(group, dict)]
+        return []
+
+    def collect_groups(ents):
+        serial, foc = [], []
+        for entity in ents:
+            for group in param_dicts(entity):
+                if any("use_foc_wheel_feedback" == unwrap(k) for k in group):
+                    serial.append(group)
+            for group in node_param_dicts(entity):
+                if any("baud" == unwrap(k) for k in group):
+                    foc.append(group)
+        return serial, foc
+
+    def check_launch(drive_profile, requested_feedback, requested_baud):
+        ents = module.generate_launch_description().entities
+        serial, foc = collect_groups(ents)
+        assert serial, "serial bridge parameter group with use_foc_wheel_feedback not found"
+        assert foc, "foc bridge parameter group with baud not found"
+        ctx = LaunchContext()
+        ctx.launch_configurations.update({
+            "drive_profile": drive_profile,
+            "use_foc_wheel_feedback": requested_feedback,
+            "foc_baud": requested_baud,
+        })
+        serial_key = next(k for k in serial[0] if unwrap(k) == "use_foc_wheel_feedback")
+        foc_key = next(k for k in foc[0] if unwrap(k) == "baud")
+        return eval_value(serial[0][serial_key], ctx), int(eval_value(foc[0][foc_key], ctx))
+
+    feedback, baud = check_launch("foc_production", "false", "115200")
+    assert feedback is True
+    assert baud == 460800
+    feedback, baud = check_launch("mainboard_only", "false", "115200")
+    assert feedback is False
+    assert baud == 115200

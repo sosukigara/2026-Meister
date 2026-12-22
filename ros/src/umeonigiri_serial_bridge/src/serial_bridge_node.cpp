@@ -21,6 +21,9 @@
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/int16_multi_array.hpp>
 #include <std_msgs/msg/u_int8.hpp>
+#include <diagnostic_msgs/msg/diagnostic_array.hpp>
+#include <diagnostic_msgs/msg/diagnostic_status.hpp>
+#include <diagnostic_msgs/msg/key_value.hpp>
 
 #include "umeonigiri_serial_bridge/ackermann_imu_odometry.hpp"
 #include "umeonigiri_serial_bridge/bridge_core.hpp"
@@ -279,6 +282,22 @@ class SerialBridgeNode final : public rclcpp::Node {
             odometry_->UpdateWheelVelocitiesMps(wheel_mps, NowSeconds());
           });
     }
+    steer_fb_sub_ = create_subscription<std_msgs::msg::Int16MultiArray>(
+        "/esp32/steer_angles", 10,
+        [this](const std_msgs::msg::Int16MultiArray& msg) {
+          if (msg.data.size() < 4) {
+            return;
+          }
+          std::array<double, 4> delta{};
+          for (std::size_t i = 0; i < 4; ++i) {
+            const int16_t tenths = msg.data[i];
+            if (tenths < -9000) {
+              return;  // unread steering servo sentinel
+            }
+            delta[i] = static_cast<double>(tenths) * (M_PI / 1800.0);
+          }
+          odometry_->UpdateSteerAnglesRad(delta, NowSeconds());
+        });
     arm_sub_ = create_subscription<std_msgs::msg::Int16MultiArray>(
         "/cmd_arm_joint", 10,
         [this](const std_msgs::msg::Int16MultiArray& msg) { OnArmJoint(msg); });
@@ -308,6 +327,8 @@ class SerialBridgeNode final : public rclcpp::Node {
         [this](const sensor_msgs::msg::JointState& msg) { OnSuspensionCmd(msg); });
 
     watchdog_ = create_wall_timer(std::chrono::milliseconds(100), [this] { OnWatchdog(); });
+    diag_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics", 10);
+    diag_timer_ = create_wall_timer(std::chrono::milliseconds(500), [this] { PublishDiagnostics(); });
 
     if (publish_odom_ || publish_odom_tf_) {
       const auto period = std::chrono::duration<double>(1.0 / odom_rate_hz);
@@ -413,6 +434,33 @@ class SerialBridgeNode final : public rclcpp::Node {
                            "cmd_arm_joint: expected %zu values, got %zu; ignored",
                            kArmChannels, msg.data.size());
     }
+  }
+
+  void PublishDiagnostics() {
+    if (!diag_pub_ || diag_pub_->get_subscription_count() == 0 || !odometry_) {
+      return;
+    }
+    const uint8_t flags = odometry_->DegradedFlags();
+    diagnostic_msgs::msg::DiagnosticStatus status;
+    status.name = "umeonigiri_serial_bridge: odometry";
+    status.hardware_id = "odometry";
+    status.level = (flags == 0) ? diagnostic_msgs::msg::DiagnosticStatus::OK
+                                : diagnostic_msgs::msg::DiagnosticStatus::WARN;
+    status.message = (flags == 0) ? "ok" : "degraded";
+    auto add_kv = [&](const char* key, bool active) {
+      diagnostic_msgs::msg::KeyValue kv;
+      kv.key = key;
+      kv.value = active ? "1" : "0";
+      status.values.push_back(std::move(kv));
+    };
+    add_kv("degraded_foc_timeout", (flags & 1u) != 0);
+    add_kv("degraded_imu_timeout", (flags & 2u) != 0);
+    add_kv("degraded_steer_feedback_missing", (flags & 4u) != 0);
+    add_kv("degraded_multi_wheel_slip", (flags & 8u) != 0);
+    diagnostic_msgs::msg::DiagnosticArray arr;
+    arr.header.stamp = now();
+    arr.status.push_back(std::move(status));
+    diag_pub_->publish(arr);
   }
 
   void OnWatchdog() {
@@ -532,6 +580,9 @@ class SerialBridgeNode final : public rclcpp::Node {
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_sub_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_eff_pub_;
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr foc_wheel_sub_;
+  rclcpp::Subscription<std_msgs::msg::Int16MultiArray>::SharedPtr steer_fb_sub_;
+  rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diag_pub_;
+  rclcpp::TimerBase::SharedPtr diag_timer_;
   double wheel_radius_m_{0.090};
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr external_imu_sub_;
   std::mutex ext_imu_mutex_;

@@ -49,6 +49,7 @@ class ExactPathTracker : public nav2_core::Controller {
     clock_ = node->get_clock();
     logger_ = node->get_logger();
 
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".wheelbase_m", rclcpp::ParameterValue(0.6075));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_linear_vel", rclcpp::ParameterValue(0.50));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".min_linear_vel", rclcpp::ParameterValue(0.08));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_angular_vel", rclcpp::ParameterValue(1.40));
@@ -63,6 +64,12 @@ class ExactPathTracker : public nav2_core::Controller {
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".damping_ratio", rclcpp::ParameterValue(1.00));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".actuator_lag_s", rclcpp::ParameterValue(0.08));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".curvature_lookahead_m", rclcpp::ParameterValue(0.0));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".max_steer_rate_rad_s", rclcpp::ParameterValue(2.2));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".steer_align_tolerance_rad", rclcpp::ParameterValue(0.10));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".steer_align_timeout_s", rclcpp::ParameterValue(0.6));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".steer_time_constant_s", rclcpp::ParameterValue(0.04));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".enable_bidirectional_terminal", rclcpp::ParameterValue(false));
+    nav2_util::declare_parameter_if_not_declared(node, name_ + ".terminal_max_reverse_m", rclcpp::ParameterValue(0.15));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".min_turning_radius_m", rclcpp::ParameterValue(0.0));
     nav2_util::declare_parameter_if_not_declared(
         node, name_ + ".allow_in_place_rotation_with_min_radius", rclcpp::ParameterValue(false));
@@ -74,6 +81,7 @@ class ExactPathTracker : public nav2_core::Controller {
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".transform_tolerance", rclcpp::ParameterValue(0.15));
     nav2_util::declare_parameter_if_not_declared(node, name_ + ".collision_check_time_s", rclcpp::ParameterValue(0.55));
 
+    node->get_parameter(name_ + ".wheelbase_m", base_cfg_.wheelbase_m);
     node->get_parameter(name_ + ".max_linear_vel", base_cfg_.max_linear_vel);
     node->get_parameter(name_ + ".min_linear_vel", base_cfg_.min_linear_vel);
     node->get_parameter(name_ + ".max_angular_vel", base_cfg_.max_angular_vel);
@@ -88,6 +96,12 @@ class ExactPathTracker : public nav2_core::Controller {
     node->get_parameter(name_ + ".damping_ratio", base_cfg_.damping_ratio);
     node->get_parameter(name_ + ".actuator_lag_s", base_cfg_.actuator_lag_s);
     node->get_parameter(name_ + ".curvature_lookahead_m", base_cfg_.curvature_lookahead_m);
+    node->get_parameter(name_ + ".max_steer_rate_rad_s", base_cfg_.max_steer_rate_rad_s);
+    node->get_parameter(name_ + ".steer_align_tolerance_rad", base_cfg_.steer_align_tolerance_rad);
+    node->get_parameter(name_ + ".steer_align_timeout_s", base_cfg_.steer_align_timeout_s);
+    node->get_parameter(name_ + ".steer_time_constant_s", base_cfg_.steer_time_constant_s);
+    node->get_parameter(name_ + ".enable_bidirectional_terminal", base_cfg_.enable_bidirectional_terminal);
+    node->get_parameter(name_ + ".terminal_max_reverse_m", base_cfg_.terminal_max_reverse_m);
     node->get_parameter(name_ + ".min_turning_radius_m", base_cfg_.min_turning_radius_m);
     node->get_parameter(
         name_ + ".allow_in_place_rotation_with_min_radius",
@@ -129,7 +143,8 @@ class ExactPathTracker : public nav2_core::Controller {
           };
           for (const auto& p : params) {
             const std::string& pname = p.get_name();
-            if (pname == name_ + ".max_linear_vel") apply_finite(p, base_cfg_.max_linear_vel);
+            if (pname == name_ + ".wheelbase_m") apply_finite(p, base_cfg_.wheelbase_m);
+            else if (pname == name_ + ".max_linear_vel") apply_finite(p, base_cfg_.max_linear_vel);
             else if (pname == name_ + ".min_linear_vel") apply_finite(p, base_cfg_.min_linear_vel);
             else if (pname == name_ + ".max_angular_vel") apply_finite(p, base_cfg_.max_angular_vel);
             else if (pname == name_ + ".max_linear_accel") apply_finite(p, base_cfg_.max_linear_accel);
@@ -143,6 +158,14 @@ class ExactPathTracker : public nav2_core::Controller {
             else if (pname == name_ + ".damping_ratio") apply_finite(p, base_cfg_.damping_ratio);
             else if (pname == name_ + ".actuator_lag_s") apply_finite(p, base_cfg_.actuator_lag_s);
             else if (pname == name_ + ".curvature_lookahead_m") apply_finite(p, base_cfg_.curvature_lookahead_m);
+            else if (pname == name_ + ".max_steer_rate_rad_s") apply_finite(p, base_cfg_.max_steer_rate_rad_s);
+            else if (pname == name_ + ".steer_align_tolerance_rad") apply_finite(p, base_cfg_.steer_align_tolerance_rad);
+            else if (pname == name_ + ".steer_align_timeout_s") apply_finite(p, base_cfg_.steer_align_timeout_s);
+            else if (pname == name_ + ".steer_time_constant_s") apply_finite(p, base_cfg_.steer_time_constant_s);
+            else if (pname == name_ + ".enable_bidirectional_terminal") {
+              base_cfg_.enable_bidirectional_terminal = p.as_bool();
+              updated = true;
+            } else if (pname == name_ + ".terminal_max_reverse_m") apply_finite(p, base_cfg_.terminal_max_reverse_m);
             else if (pname == name_ + ".min_turning_radius_m") apply_finite(p, base_cfg_.min_turning_radius_m);
             else if (pname == name_ + ".allow_in_place_rotation_with_min_radius") {
               base_cfg_.allow_in_place_rotation_with_min_radius = p.as_bool();

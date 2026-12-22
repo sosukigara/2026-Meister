@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include "umeonigiri_lidar/motion_history_buffer.hpp"
+#include "umeonigiri_lidar/point_transform.hpp"
 #include "umeonigiri_lidar/scan_processor.hpp"
 
 namespace umeonigiri_lidar {
@@ -129,4 +131,113 @@ TEST(ScanProcessorTest, DeskewSE2AppliesLateralLeverArmVelocity) {
 }
 
 }  // namespace
+
+double LineFitRmse(const std::vector<std::pair<double, double>>& pts) {
+  if (pts.size() < 3) return 0.0;
+  double mx = 0.0, my = 0.0;
+  for (const auto& p : pts) { mx += p.first; my += p.second; }
+  mx /= static_cast<double>(pts.size());
+  my /= static_cast<double>(pts.size());
+  double sxx = 0.0, syy = 0.0, sxy = 0.0;
+  for (const auto& p : pts) {
+    const double dx = p.first - mx, dy = p.second - my;
+    sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
+  }
+  // Smallest eigenvalue of the 2x2 covariance -> RMS perpendicular distance.
+  const double tr = sxx + syy;
+  const double disc = std::sqrt(std::max(0.0, (sxx - syy) * (sxx - syy) + 4.0 * sxy * sxy));
+  const double lambda_min = 0.5 * (tr - disc);
+  return std::sqrt(std::max(0.0, lambda_min) / static_cast<double>(pts.size()));
+}
+
+TEST(ScanProcessorTest, AngularAccelDeskewEliminatesWallSmear) {
+  const double kT = 0.1;
+  const double kT0Ns = 1.0e9;
+  const double vx = 0.10;
+  // Linear angular acceleration 0 -> 1.0 rad/s across the 100 ms scan.
+  auto wz_at = [&](double t) { return 10.0 * t; };
+  // High-resolution true pose history for synthetic raw point generation.
+  const int kFine = 1000;
+  std::array<double, 5001> px{}, py{}, th{};
+  (void)kFine;
+  double x = 0.0, y = 0.0, theta = 0.0;
+  const double dt = kT / 1000.0;
+  for (int i = 0; i <= 1000; ++i) {
+    const double t = i * dt;
+    px[static_cast<std::size_t>(i)] = x;
+    py[static_cast<std::size_t>(i)] = y;
+    th[static_cast<std::size_t>(i)] = theta;
+    const double w = wz_at(t + 0.5 * dt);
+    const double thm = theta + 0.5 * w * dt;
+    x += dt * vx * std::cos(thm);
+    y += dt * vx * std::sin(thm);
+    theta += w * dt;
+  }
+  std::vector<PendingPoint> pending;
+  std::vector<std::pair<double, double>> raw_pts;
+  for (int i = 0; i < 180; ++i) {
+    const double f = static_cast<double>(i) / 179.0;
+    const int ti = std::min(1000, static_cast<int>(f * 1000.0 + 0.5));
+    const double oy = py[static_cast<std::size_t>(ti)];
+    const double ot = th[static_cast<std::size_t>(ti)];
+    // World wall y = 2.0; scan beams in sensor frame within the front arc.
+    const double phi = -0.5 + 1.0 * f;
+    const double denom = std::sin(ot + phi);
+    if (denom < 0.15) continue;
+    const double range = (2.0 - oy) / denom;
+    if (range < 0.5 || range > 20.0) continue;
+    const double rx = range * std::cos(phi);
+    const double ry = range * std::sin(phi);
+    pending.push_back({static_cast<float>(rx), static_cast<float>(ry),
+                       static_cast<float>(f), 100});
+    raw_pts.emplace_back(rx, ry);
+  }
+  ASSERT_GT(pending.size(), 30U);
+
+  MotionHistoryBuffer history;
+  for (int i = 0; i <= 10; ++i) {
+    const double t = 0.01 * i;
+    history.Push({static_cast<int64_t>(kT0Ns + 1e9 * t), vx, 0.0, wz_at(t), 0.0, 0.0});
+  }
+  MotionDeskewTable table;
+  ASSERT_TRUE(history.BuildDeskewTable(static_cast<int64_t>(kT0Ns + 1e9 * kT), kT,
+                                       0.0, 0.0, 0.3, table));
+  ASSERT_TRUE(table.active);
+
+  std::vector<std::pair<double, double>> fixed_pts;
+  std::vector<std::pair<double, double>> const_pts;
+  for (const auto& p : pending) {
+    const DeskewKnot d = InterpolateMotion(table, static_cast<double>(p.fraction));
+    const double c = std::cos(d.dtheta), sn = std::sin(d.dtheta);
+    const double ax = static_cast<double>(p.x) - d.dx;
+    const double ay = static_cast<double>(p.y) - d.dy;
+    fixed_pts.emplace_back(c * ax + sn * ay, -sn * ax + c * ay);
+    // Baseline fixed-velocity deskew uses the latest snapshot (wz=1.0) for the whole scan.
+    const DeskewedPoint old_p = DeskewPointSE2(
+        std::hypot(p.x, p.y), std::atan2(p.y, p.x), p.fraction, kT, vx, 1.0, 0.02, 0.05, 1.0);
+    const_pts.emplace_back(old_p.range_m * std::cos(old_p.angle_rad),
+                           old_p.range_m * std::sin(old_p.angle_rad));
+  }
+  const double fixed_rmse = LineFitRmse(fixed_pts);
+  const double old_rmse = LineFitRmse(const_pts);
+  EXPECT_GT(old_rmse, 0.002);
+  EXPECT_LT(fixed_rmse, 0.0005);
+  EXPECT_LE(fixed_rmse * 10.0, old_rmse);
+}
+
+TEST(ScanProcessorTest, UartLatencyCompensationShiftsStampMonotonically) {
+  const int64_t latency_ns = 3000000;
+  const int64_t s0 = CompensateLatencyNs(2000000000LL, latency_ns);
+  const int64_t s1 = CompensateLatencyNs(2100000000LL, latency_ns);
+  const int64_t s2 = CompensateLatencyNs(2200000000LL, latency_ns);
+  EXPECT_EQ(s0, 1997000000LL);
+  EXPECT_EQ(s1, s0 + 100000000LL);
+  EXPECT_EQ(s2, s1 + 100000000LL);
+  EXPECT_GT(s1, s0);
+  EXPECT_GT(s2, s1);
+  EXPECT_EQ(CompensateLatencyNs(1000000LL, latency_ns), 0);
+  EXPECT_EQ(CompensateLatencyNs(0LL, latency_ns), 0);
+  EXPECT_EQ(CompensateLatencyNs(-5LL, latency_ns), 0);
+}
+
 }  // namespace umeonigiri_lidar

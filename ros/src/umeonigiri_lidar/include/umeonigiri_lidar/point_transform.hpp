@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "umeonigiri_lidar/d500_protocol.hpp"
+#include "umeonigiri_lidar/motion_history_buffer.hpp"
 #include "umeonigiri_lidar/scan_processor.hpp"
 
 namespace umeonigiri_lidar {
@@ -74,6 +75,13 @@ struct PointTransformConfig {
   double mask_box_max_x{0.452};
   double mask_box_min_y{-0.224};
   double mask_box_max_y{0.224};
+};
+
+struct PendingPoint {
+  float x{0.0f};
+  float y{0.0f};
+  float fraction{0.0f};
+  uint8_t intensity{0};
 };
 
 /// Cartesian-integrated Tilt + SE(2) Deskew point transformer (Track L3).
@@ -171,6 +179,80 @@ class ScanPointTransformer {
     if (!std::isfinite(ranges[u]) || final_range < static_cast<double>(ranges[u])) {
       ranges[u] = static_cast<float>(final_range);
       intensities[u] = static_cast<float>(intensity);
+    }
+  }
+
+  /// Tilt-correct a raw point into Cartesian lidar coordinates and buffer it for the
+  /// continuous-time motion deskew performed once at scan wrap.
+  void AddPendingPoint(double angle_deg, double point_fraction, bool apply_tilt,
+                       const TiltTransform& tilt, uint16_t distance_mm, uint8_t intensity,
+                       std::vector<PendingPoint>& pending) const {
+    if (distance_mm == 0) {
+      return;
+    }
+    if (cfg_.filter.min_intensity > 0 &&
+        static_cast<int>(intensity) < cfg_.filter.min_intensity) {
+      return;
+    }
+    const double flipped_deg = cfg_.clockwise ? (360.0 - angle_deg) : angle_deg;
+    double c = 0.0;
+    double s = 0.0;
+    detail::CosSinDeg(flipped_deg + cfg_.angle_offset_deg, c, s);
+    const double range_m = static_cast<double>(distance_mm) * 0.001;
+    double x = range_m * c;
+    double y = range_m * s;
+    if (apply_tilt) {
+      if (!tilt.valid) {
+        return;
+      }
+      x = range_m * (tilt.r00 * c + tilt.r01 * s);
+      y = range_m * (tilt.r11 * s);
+      if (!std::isfinite(x) || !std::isfinite(y)) {
+        return;
+      }
+    }
+    const double f = std::isfinite(point_fraction)
+                         ? std::clamp(point_fraction, 0.0, 1.0)
+                         : 1.0;
+    pending.push_back({static_cast<float>(x), static_cast<float>(y),
+                       static_cast<float>(f), intensity});
+  }
+
+  /// Apply the pre-integrated per-scan motion deskew table to all buffered points.
+  void ProcessPendingScan(const std::vector<PendingPoint>& pending,
+                          const MotionDeskewTable& table, std::vector<float>& ranges,
+                          std::vector<float>& intensities) const {
+    for (const PendingPoint& p : pending) {
+      double x = static_cast<double>(p.x);
+      double y = static_cast<double>(p.y);
+      if (table.active) {
+        const DeskewKnot d = InterpolateMotion(table, static_cast<double>(p.fraction));
+        const double c = std::cos(d.dtheta);
+        const double s = std::sin(d.dtheta);
+        const double ax = x - d.dx;
+        const double ay = y - d.dy;
+        x = c * ax + s * ay;
+        y = -s * ax + c * ay;
+      }
+      const double final_range = std::sqrt(x * x + y * y);
+      if (!std::isfinite(final_range) || !std::isfinite(x) || !std::isfinite(y) ||
+          final_range < cfg_.range_min || final_range > cfg_.range_max) {
+        continue;
+      }
+      if (cfg_.mask_box_enabled && x >= cfg_.mask_box_min_x && x <= cfg_.mask_box_max_x &&
+          y >= cfg_.mask_box_min_y && y <= cfg_.mask_box_max_y) {
+        continue;
+      }
+      const double final_deg = std::atan2(y, x) * (180.0 / M_PI);
+      const int index = ComputeScanBinIndex(final_deg, cfg_.bins);
+      if (index < 0) {
+        continue;
+      }
+      const std::size_t u = static_cast<std::size_t>(index);
+      if (!std::isfinite(ranges[u]) || final_range < static_cast<double>(ranges[u])) {
+        ranges[u] = static_cast<float>(final_range);
+        intensities[u] = static_cast<float>(p.intensity);
+      }
     }
   }
 

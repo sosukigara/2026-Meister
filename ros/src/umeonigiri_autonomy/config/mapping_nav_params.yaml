@@ -88,6 +88,13 @@ controller_server:
 
     FollowPath:
       plugin: "umeonigiri_autonomy::ExactPathTracker"
+      wheelbase_m: 0.6075
+      max_steer_rate_rad_s: 2.2
+      steer_align_tolerance_rad: 0.10
+      steer_align_timeout_s: 0.6
+      steer_time_constant_s: 0.04
+      enable_bidirectional_terminal: false
+      terminal_max_reverse_m: 0.15
       max_linear_vel: 0.39
       min_linear_vel: 0.025
       max_angular_vel: 1.40

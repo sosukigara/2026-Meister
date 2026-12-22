@@ -423,3 +423,96 @@ TEST(AckermannImuOdometryTest, FocWheelVelocitiesOverrideOpenLoopScaleError) {
 
 }  // namespace
 }  // namespace umeonigiri_serial_bridge
+
+namespace umeonigiri_serial_bridge {
+namespace {
+TEST(AckermannImuOdometryTest, WlsSixWheelWithActualSteerCapturesTransientTurn) {
+  OdometryConfig cfg{};
+  cfg.wheelbase_m = 0.6075;
+  cfg.track_width_m = 0.3425;
+  cfg.four_wheel_steering = true;
+  cfg.use_steer_angle_wls = true;
+  cfg.max_linear_vel_mps = 0.396;
+  const double true_vx = 0.20;
+  const double true_wz = 2.0 * true_vx * std::tan(10.0 * M_PI / 180.0) / cfg.wheelbase_m;
+  const double cmd_wz = 2.0 * true_vx * std::tan(25.0 * M_PI / 180.0) / cfg.wheelbase_m;
+  std::array<double, 4> steer{};
+  static constexpr int kSteerWheel[4] = {0, 1, 4, 5};
+  std::array<double, 6> wheels{};
+  for (int i = 0; i < 6; ++i) {
+    const double vx_i = true_vx - true_wz * cfg.wheel_y_m[i];
+    const double vy_i = true_wz * cfg.wheel_x_m[i];
+    wheels[i] = std::hypot(vx_i, vy_i);
+  }
+  for (int k = 0; k < 4; ++k) {
+    const int i = kSteerWheel[k];
+    const double vx_i = true_vx - true_wz * cfg.wheel_y_m[i];
+    const double vy_i = true_wz * cfg.wheel_x_m[i];
+    steer[k] = std::atan2(vy_i, vx_i);
+  }
+  AckermannImuOdometry odom(cfg);
+  odom.Step(1.0);
+  odom.UpdateTwistCommand(true_vx, cmd_wz, 1.0);
+  odom.UpdateWheelVelocitiesMps(wheels, 1.0);
+  odom.UpdateSteerAnglesRad(steer, 1.0);
+  const auto& st = odom.Step(1.1);
+  EXPECT_TRUE(st.using_steer_feedback);
+  EXPECT_NEAR(st.vx, true_vx, 2e-3);
+  EXPECT_NEAR(st.wz, true_wz, 2e-3);
+  EXPECT_NEAR(st.vy, 0.0, 1e-3);
+
+  OdometryConfig legacy_cfg = cfg;
+  legacy_cfg.use_steer_angle_wls = false;
+  AckermannImuOdometry legacy(legacy_cfg);
+  legacy.Step(1.0);
+  legacy.UpdateTwistCommand(true_vx, cmd_wz, 1.0);
+  legacy.UpdateWheelVelocitiesMps(wheels, 1.0);
+  const auto& old_st = legacy.Step(1.1);
+  const double new_err = std::abs(st.wz - true_wz) + std::abs(st.vx - true_vx);
+  const double old_err = std::abs(old_st.wz - true_wz) + std::abs(old_st.vx - true_vx);
+  EXPECT_GT(old_err, 0.05);
+  EXPECT_LT(new_err, old_err / 5.0);
+}
+
+TEST(AckermannImuOdometryTest, AnisotropicCovarianceRotatesWithYaw) {
+  double cxx = 0.0, cxy = 0.0, cyy = 0.0;
+  ComputeRotatedPoseCovariance(M_PI / 2.0, 4.0, 1.0, cxx, cxy, cyy);
+  EXPECT_NEAR(cxx, 1.0, 1e-9);
+  EXPECT_NEAR(cyy, 4.0, 1e-9);
+  EXPECT_NEAR(cxy, 0.0, 1e-9);
+  ComputeRotatedPoseCovariance(M_PI / 4.0, 4.0, 1.0, cxx, cxy, cyy);
+  EXPECT_NEAR(cxx, 2.5, 1e-9);
+  EXPECT_NEAR(cyy, 2.5, 1e-9);
+  EXPECT_NEAR(cxy, 1.5, 1e-9);
+  EXPECT_NEAR(cxy, cxy, 0.0);
+}
+
+TEST(AckermannImuOdometryTest, DegradedFlagsReportFocAndSteerTimeout) {
+  OdometryConfig cfg{};
+  cfg.four_wheel_steering = true;
+  cfg.use_steer_angle_wls = false;
+  AckermannImuOdometry odom(cfg);
+  odom.Step(1.0);
+  odom.UpdateTwistCommand(0.0, 0.0, 1.0);
+  odom.UpdateWheelVelocitiesMps({0, 0, 0, 0, 0, 0}, 1.0);
+  odom.UpdateImuReport(ImuReport{0, 0x33}, 1.0);
+  odom.UpdateSteerAnglesRad({0.0, 0.0, 0.0, 0.0}, 1.0);
+  const auto& ok = odom.Step(1.05);
+  EXPECT_EQ(ok.degraded_flags & (kDegradedFocTimeout | kDegradedImuTimeout |
+                                 kDegradedSteerFeedbackMissing), 0);
+
+  const auto& stale = odom.Step(1.40);
+  EXPECT_NE(stale.degraded_flags & kDegradedFocTimeout, 0);
+  EXPECT_NE(stale.degraded_flags & kDegradedImuTimeout, 0);
+  EXPECT_NE(stale.degraded_flags & kDegradedSteerFeedbackMissing, 0);
+
+  odom.UpdateWheelVelocitiesMps({0, 0, 0, 0, 0, 0}, 1.40);
+  odom.UpdateImuReport(ImuReport{0, 0x33}, 1.40);
+  odom.UpdateSteerAnglesRad({0.0, 0.0, 0.0, 0.0}, 1.40);
+  const auto& recovered = odom.Step(1.41);
+  EXPECT_EQ(recovered.degraded_flags & (kDegradedFocTimeout | kDegradedImuTimeout |
+                                       kDegradedSteerFeedbackMissing), 0);
+}
+
+}  // namespace
+}  // namespace umeonigiri_serial_bridge
