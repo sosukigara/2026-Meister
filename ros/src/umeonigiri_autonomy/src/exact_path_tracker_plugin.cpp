@@ -21,6 +21,7 @@
 #include "rcl_interfaces/msg/set_parameters_result.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_lifecycle/lifecycle_node.hpp"
+#include "std_msgs/msg/int16_multi_array.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "tf2/utils.h"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
@@ -127,6 +128,23 @@ class ExactPathTracker : public nav2_core::Controller {
 
     telemetry_pub_ = node->create_publisher<std_msgs::msg::String>(
         "/exact_path_tracker/telemetry", rclcpp::QoS(10).best_effort());
+    steer_fb_sub_ = node->create_subscription<std_msgs::msg::Int16MultiArray>(
+        "/esp32/steer_angles", 10,
+        [this](const std_msgs::msg::Int16MultiArray::SharedPtr msg) {
+          if (msg->data.size() < 4) return;
+          for (std::size_t i = 0; i < 4; ++i) {
+            if (msg->data[i] < -9000) return;
+          }
+          constexpr double kTenthsDegToRad = M_PI / 1800.0;
+          const double fl = msg->data[0] * kTenthsDegToRad;
+          const double fr = msg->data[1] * kTenthsDegToRad;
+          const double rl = msg->data[2] * kTenthsDegToRad;
+          const double rr = msg->data[3] * kTenthsDegToRad;
+          std::lock_guard<std::mutex> slock(steer_mutex_);
+          latest_steer_avg_rad_ = 0.25 * (fl + fr - rl - rr);
+          latest_steer_time_ = clock_ ? clock_->now() : rclcpp::Time(0, 0, RCL_ROS_TIME);
+          has_steer_feedback_ = true;
+        });
 
     param_cb_handle_ = node->add_on_set_parameters_callback(
         [this](const std::vector<rclcpp::Parameter>& params) {
@@ -199,6 +217,7 @@ class ExactPathTracker : public nav2_core::Controller {
     param_cb_handle_.reset();
     std::lock_guard<std::mutex> lock(state_mutex_);
     telemetry_pub_.reset();
+    steer_fb_sub_.reset();
     core_.Reset();
   }
   void activate() override {
@@ -219,6 +238,7 @@ class ExactPathTracker : public nav2_core::Controller {
       telemetry_pub_->on_deactivate();
     }
     clearance_speed_scale_ = 1.0;
+    lateral_bias_m_ = 0.0;
     core_.Reset();
     if (clock_) {
       last_cmd_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
@@ -291,6 +311,14 @@ class ExactPathTracker : public nav2_core::Controller {
     }
     last_cmd_time_ = now;
 
+    double steer_meas = std::numeric_limits<double>::quiet_NaN();
+    {
+      std::lock_guard<std::mutex> slock(steer_mutex_);
+      if (has_steer_feedback_ && (now - latest_steer_time_).seconds() <= 0.25) {
+        steer_meas = latest_steer_avg_rad_;
+      }
+    }
+    core_.SetSteerAngleMeasurementRad(steer_meas);
     TrackerCommand cmd = core_.ComputeVelocity(
         robot, dt, velocity.linear.x, velocity.angular.z);
     bool goal_checker_nudged = false;
@@ -358,7 +386,7 @@ class ExactPathTracker : public nav2_core::Controller {
       }
     }
 
-    if ((std::abs(cmd.vx) > 0.02 || std::abs(cmd.wz) > 0.02) && collision_check_time_s_ > 0.0) {
+    if ((std::abs(cmd.vx) > 0.005 || std::abs(cmd.wz) > 0.005) && collision_check_time_s_ > 0.0) {
       const ForwardClearance clearance =
           EvaluateForwardClearance(pose, cmd.vx, cmd.wz, cmd.remaining_dist_m);
       if (clearance.blocked) {
@@ -386,8 +414,18 @@ class ExactPathTracker : public nav2_core::Controller {
         }
         core_.OverrideLastCommand(cmd.vx, cmd.wz);
       }
+      if (clearance.max_cost >= 220 && clearance.max_cost < 253) {
+        lateral_bias_m_ += (clearance.lateral_bias_m - lateral_bias_m_) *
+                           std::min(1.0, 4.0 * dt);
+        const double lookahead = 0.30;
+        cmd.wz = std::clamp(cmd.wz + cmd.vx * lateral_bias_m_ / (lookahead * lookahead),
+                            -active_cfg_.max_angular_vel, active_cfg_.max_angular_vel);
+      } else {
+        lateral_bias_m_ *= std::exp(-2.0 * dt);
+      }
     } else {
       clearance_speed_scale_ = std::min(1.0, clearance_speed_scale_ + 1.5 * dt);
+      lateral_bias_m_ *= std::exp(-2.0 * dt);
     }
 
     PublishTelemetry(now, robot, cmd, velocity, dt, goal_checker_nudged, /*blocked=*/false);
@@ -415,6 +453,7 @@ class ExactPathTracker : public nav2_core::Controller {
   void reset() override {
     std::lock_guard<std::mutex> lock(state_mutex_);
     clearance_speed_scale_ = 1.0;
+    lateral_bias_m_ = 0.0;
     core_.Reset();
     if (clock_) {
       last_cmd_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
@@ -425,6 +464,8 @@ class ExactPathTracker : public nav2_core::Controller {
   struct ForwardClearance {
     bool blocked{false};
     double speed_scale{1.0};
+    unsigned char max_cost{0};
+    double lateral_bias_m{0.0};
   };
 
   ForwardClearance EvaluateForwardClearance(const geometry_msgs::msg::PoseStamped& local_pose,
@@ -462,6 +503,11 @@ class ExactPathTracker : public nav2_core::Controller {
     } else {
       const double max_check_dist = std::max(0.05, remaining_dist_m - 0.04);
       check_time = std::min(collision_check_time_s_, max_check_dist / std::max(std::abs(vx), 0.05));
+    }
+    if (vx < -0.005) {
+      // Bidirectional terminal micro-reverse requires an explicit 0.20 m rear clearance sweep.
+      const double reverse_time = 0.20 / std::max(std::abs(vx), 0.05);
+      check_time = std::max(check_time, std::min(reverse_time, 20.0));
     }
     if (check_time <= 0.02) {
       return res;
@@ -524,6 +570,8 @@ class ExactPathTracker : public nav2_core::Controller {
         char_map, size_x, size_y, origin_x, origin_y, x, y, yaw, vx, wz, check_time);
     res.blocked = out.blocked;
     res.speed_scale = out.speed_scale;
+    res.max_cost = out.max_cost;
+    res.lateral_bias_m = out.lateral_bias_m;
     return res;
   }
 
@@ -617,7 +665,13 @@ class ExactPathTracker : public nav2_core::Controller {
   mutable ForwardClearanceChecker clearance_checker_;
   mutable std::vector<Point2D> footprint_scratch_;
   double clearance_speed_scale_{1.0};
+  double lateral_bias_m_{0.0};
+  std::mutex steer_mutex_;
+  double latest_steer_avg_rad_{0.0};
+  rclcpp::Time latest_steer_time_{0, 0, RCL_ROS_TIME};
+  bool has_steer_feedback_{false};
   rclcpp_lifecycle::LifecyclePublisher<std_msgs::msg::String>::SharedPtr telemetry_pub_;
+  rclcpp::Subscription<std_msgs::msg::Int16MultiArray>::SharedPtr steer_fb_sub_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_handle_;
 };
 

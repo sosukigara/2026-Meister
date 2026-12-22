@@ -58,6 +58,7 @@ add_library(umeonigiri_nav_core SHARED
   src/exact_path_tracker_core.cpp
   src/tracker_velocity_profile.cpp
   src/tracker_kinematics_guard.cpp
+  src/tracker_steer_gate.cpp
   src/tracker_config_sanitize.cpp
   src/forward_clearance_checker.cpp)
 target_include_directories(umeonigiri_nav_core PUBLIC
@@ -145,6 +146,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_forward_clearance_checker test/test_forward_clearance_checker.cpp)
   target_link_libraries(test_forward_clearance_checker umeonigiri_nav_core)
+
+  ament_add_gtest(test_precision_ctrl test/test_precision_ctrl.cpp)
+  target_link_libraries(test_precision_ctrl umeonigiri_nav_core)
 
   ament_add_gtest(test_nav_plugins test/test_nav_plugins.cpp)
   ament_target_dependencies(test_nav_plugins

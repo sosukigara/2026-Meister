@@ -11,7 +11,7 @@ from launch_ros.descriptions import ComposableNode
 def generate_launch_description():
     pkg_nav = get_package_share_directory('umeonigiri_autonomy')
     nav2_params_file = os.path.join(pkg_nav, 'config', 'mapping_nav_params.yaml')
-    bt_xml_file = os.path.join(pkg_nav, 'config', 'bt_precision_replan.xml')
+    bt_xml_file = os.path.join(pkg_nav, 'config', 'bt_lowspeed_replan.xml')
     bt_through_xml_file = os.path.join(pkg_nav, 'config', 'bt_through_poses_precision.xml')
     default_map = os.path.join(pkg_nav, 'maps', 'nav_world.yaml')
     mppi_overlay = os.path.join(pkg_nav, 'config', 'mppi_overlay.yaml')

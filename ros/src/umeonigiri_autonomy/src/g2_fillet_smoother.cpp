@@ -96,7 +96,11 @@ bool FilletIsCollisionFree(const CostGridView& g, const std::array<Point2D, 6>& 
 
 void BuildSmoothedPoses(const CostGridView& grid, const std::vector<Point2D>& poly,
                         const PlannerConfig& cfg, PlanResult& result) {
-  const double spacing = std::max(0.005, cfg.sample_spacing_m);
+  const bool adaptive_sampling = cfg.sample_spacing_m <= 0.02;
+  const double straight_spacing =
+      adaptive_sampling ? 0.05 : std::max(0.005, cfg.sample_spacing_m);
+  const double fillet_spacing =
+      adaptive_sampling ? 0.005 : std::max(0.005, cfg.sample_spacing_m);
   struct CornerFillet {
     bool active{false};
     std::array<Point2D, 6> q{};
@@ -198,7 +202,7 @@ void BuildSmoothedPoses(const CostGridView& grid, const std::vector<Point2D>& po
   }
 
   // Emit uniformly sampled poses with exact analytical tangent headings (skip micro-chords).
-  const double min_step2 = (0.25 * spacing) * (0.25 * spacing);
+  const double min_step2 = (0.25 * fillet_spacing) * (0.25 * fillet_spacing);
   auto append_pose = [&](double x, double y, double yaw, bool force = false) {
     if (!result.poses.empty()) {
       const double dx = x - result.poses.back().x;
@@ -223,7 +227,7 @@ void BuildSmoothedPoses(const CostGridView& grid, const std::vector<Point2D>& po
       return;
     }
     const double yaw = std::atan2(dy, dx);
-    const int segs = std::max(1, static_cast<int>(std::ceil(len / spacing)));
+    const int segs = std::max(1, static_cast<int>(std::ceil(len / straight_spacing)));
     const double inv_s = 1.0 / static_cast<double>(segs);
     for (int k = 0; k <= segs; ++k) {
       const double t = static_cast<double>(k) * inv_s;
@@ -248,7 +252,7 @@ void BuildSmoothedPoses(const CostGridView& grid, const std::vector<Point2D>& po
           const double ddy = q[k + 1].y - q[k].y;
           approx_len += std::sqrt(ddx * ddx + ddy * ddy);
         }
-        const int segs = std::max(8, static_cast<int>(std::ceil(approx_len / spacing)));
+        const int segs = std::max(8, static_cast<int>(std::ceil(approx_len / fillet_spacing)));
         const double inv_s = 1.0 / static_cast<double>(segs);
         for (int k = 1; k <= segs; ++k) {
           const double u = static_cast<double>(k) * inv_s;

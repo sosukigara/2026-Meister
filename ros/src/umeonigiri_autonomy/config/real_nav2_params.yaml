@@ -85,8 +85,8 @@ controller_server:
     general_goal_checker:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.030
-      yaw_goal_tolerance: 0.050
+      xy_goal_tolerance: 0.008
+      yaw_goal_tolerance: 0.015
 
     # Unified custom C++17 tracker tuned for 6W 4WS (front 2 + rear 2 steered, in-place pivot capable).
     FollowPath:
@@ -96,7 +96,7 @@ controller_server:
       steer_align_tolerance_rad: 0.10
       steer_align_timeout_s: 0.6
       steer_time_constant_s: 0.04
-      enable_bidirectional_terminal: false
+      enable_bidirectional_terminal: true
       terminal_max_reverse_m: 0.15
       # Matched to foc_max_motor_rps: 6.0 (6.0 / 20 * pi * 0.180 = 0.170 m/s).
       max_linear_vel: 0.17
@@ -120,8 +120,8 @@ controller_server:
       start_rotate_exit_rad: 0.04
       start_rotate_vel: 0.85
       # Strictly tighter than SimpleGoalChecker (0.030 m / 0.050 rad) to prevent goal-check deadlock.
-      goal_xy_tolerance: 0.024
-      goal_yaw_tolerance: 0.040
+      goal_xy_tolerance: 0.005
+      goal_yaw_tolerance: 0.010
       transform_tolerance: 0.15
       collision_check_time_s: 0.65
 
@@ -210,6 +210,7 @@ local_costmap:
           max_obstacle_height: 2.0
           clearing: true
           marking: true
+          inf_is_valid: true
           data_type: "LaserScan"
           raytrace_max_range: 4.0
           raytrace_min_range: 0.12
@@ -246,6 +247,7 @@ global_costmap:
           max_obstacle_height: 2.0
           clearing: true
           marking: true
+          inf_is_valid: true
           data_type: "LaserScan"
           raytrace_max_range: 4.0
           raytrace_min_range: 0.12

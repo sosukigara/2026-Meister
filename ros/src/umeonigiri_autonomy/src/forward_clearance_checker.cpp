@@ -11,7 +11,7 @@ namespace {
 constexpr uint8_t kNoInformation = 255;
 constexpr uint8_t kInscribedInflated = 253;
 constexpr uint8_t kLethalObstacle = 254;
-constexpr uint8_t kSlowdownCostThreshold = 200;
+constexpr uint8_t kSlowdownCostThreshold = 180;
 constexpr double kHalfCellDiagonalFactor = 0.7071067811865476;
 
 double DistancePointToSegment(double px, double py, const Point2D& a, const Point2D& b) {
@@ -193,6 +193,7 @@ ForwardClearanceResult ForwardClearanceChecker::Evaluate(
         if (!(start_in_collision && i <= 2 && c < c0)) {
           res.blocked = true;
           res.speed_scale = 0.0;
+          res.max_cost = c;
           return res;
         }
       } else if (c > max_cost) {
@@ -224,11 +225,25 @@ ForwardClearanceResult ForwardClearanceChecker::Evaluate(
       }
     }
   }
+  res.max_cost = max_cost;
   if (max_cost >= kSlowdownCostThreshold) {
     const double frac = static_cast<double>(max_cost - kSlowdownCostThreshold) /
                         static_cast<double>(kInscribedInflated - kSlowdownCostThreshold);
-    res.speed_scale = std::clamp(1.0 - 0.65 * frac, 0.35, 1.0);
+    res.speed_scale = std::clamp(1.0 - 0.5 * frac, 0.5, 1.0);
   }
+  auto sample_cost = [&](double wx, double wy) -> double {
+    std::size_t mx = 0, my = 0;
+    if (!world_to_cell(wx, wy, mx, my)) return 0.0;
+    const uint8_t c = char_map[my * stride_x + mx];
+    if (c == kNoInformation) return 0.0;
+    return static_cast<double>(std::min<uint8_t>(c, 252));
+  };
+  const double look = 0.30, side = 0.24;
+  const double ax = start_x + look * std::cos(yaw);
+  const double ay = start_y + look * std::sin(yaw);
+  const double cl = sample_cost(ax - side * std::sin(yaw), ay + side * std::cos(yaw));
+  const double cr = sample_cost(ax + side * std::sin(yaw), ay - side * std::cos(yaw));
+  res.lateral_bias_m = std::clamp(0.15 * (cr - cl) / 140.0, -0.15, 0.15);
   return res;
 }
 
