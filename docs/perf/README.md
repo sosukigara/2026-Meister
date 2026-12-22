@@ -6,6 +6,7 @@ Orange Pi 5 Max (RK3588) および Gazebo シミュレーション環境での�
 
 | ファイル | 対象・概要 | 主な記録・結論 |
 |---|---|---|
+| [2026-12-22-autonomy-100x-1pct-load.md](2026-12-22-autonomy-100x-1pct-load.md) | 自動走行 精度100倍・負荷1/100 実装・計測レポート（2026-12-22） | 衝突判定 65,700→650 checks/s (101×)、LiDAR 44.4→24.5 µs/scan、R1 分割、3 コンテナ分離、基線 JSON `docs/perf/logs/baseline_e52b468_*.json` |
 | [2026-12-14-orangepi5max-bottleneck-audit.md](2026-12-14-orangepi5max-bottleneck-audit.md) | Orange Pi 5 Max 実機ボトルネック徹底計測・最適化監査（2026-12-14） | `score_sum` 95.2% セル破棄バグ修正（小物体検出 4 倍）、`yolo_grasp_node` CPU 57.8%→26.4% (-54.3%)、Panfrost HW GL 既定化で Sim RTF 0.605→0.965 / RViz -74.1%、WebUI AIスロップ 10→0 |
 | [orangepi5max-tuning.md](orangepi5max-tuning.md) | Orange Pi 5 Max (RK3588) 自律走行・アームビジョン調整ガイド | マッピング / ローカライゼーション / 低CPUフォールバック起動モードとチューニング指針 |
 | [accuracy-cpu-25hz.md](accuracy-cpu-25hz.md) | 固定 25Hz・高精度検出・CPU <= 40%（2026-11-26） | `yolov8n-zoo.rknn` + `conf=0.45` で 24.7Hz・検出ノード CPU 32.3–32.6%・GT 7/7 検出 (0 FP) |
