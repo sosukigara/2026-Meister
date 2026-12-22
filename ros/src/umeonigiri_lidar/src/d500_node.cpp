@@ -25,6 +25,10 @@
 #include <vector>
 
 #include "umeonigiri_lidar/d500_protocol.hpp"
+#include "umeonigiri_lidar/d500_node_config.hpp"
+#include "umeonigiri_lidar/d500_sensor_sync.hpp"
+#include "umeonigiri_lidar/d500_serial_transport.hpp"
+#include "umeonigiri_lidar/motion_history_buffer.hpp"
 #include "umeonigiri_lidar/point_transform.hpp"
 #include "umeonigiri_lidar/scan_processor.hpp"
 
@@ -34,502 +38,78 @@ public:
   explicit D500Node(const rclcpp::NodeOptions& options = rclcpp::NodeOptions())
   : Node("d500_node", options)
   {
-    port_ = this->declare_parameter<std::string>("port", "/dev/ttyUSB1");
-    baudrate_ = this->declare_parameter<int>("baudrate", 230400);
-    frame_id_ = this->declare_parameter<std::string>("frame_id", "lidar_link");
-    topic_name_ = this->declare_parameter<std::string>("topic_name", "/scan");
-    odom_topic_ = this->declare_parameter<std::string>("odom_topic", "/odom");
-    imu_topic_ = this->declare_parameter<std::string>("imu_topic", "/imu/data");
-
-    range_min_ = this->declare_parameter<double>("range_min", 0.12);
-    range_max_ = this->declare_parameter<double>("range_max", 12.0);
-    scan_frequency_ = this->declare_parameter<double>("scan_frequency", 10.0);
-
-    clockwise_ = this->declare_parameter<bool>("clockwise", true);
-    angle_offset_deg_ = this->declare_parameter<double>("angle_offset_deg", 0.0);
-    bins_ = this->declare_parameter<int>("bins", 720);
-
-    filter_cfg_.speckle_filter_enabled =
-      this->declare_parameter<bool>("speckle_filter_enabled", true);
-    filter_cfg_.speckle_max_neighbor_diff_m = static_cast<float>(
-      this->declare_parameter<double>("speckle_max_neighbor_diff", 0.25));
-    filter_cfg_.deskew_enabled =
-      this->declare_parameter<bool>("deskew_enabled", true);
-    filter_cfg_.deskew_min_wz_rad_s =
-      this->declare_parameter<double>("deskew_min_wz", 0.05);
-    filter_cfg_.deskew_min_vx_mps =
-      this->declare_parameter<double>("deskew_min_vx", 0.02);
-    filter_cfg_.deskew_sign =
-      this->declare_parameter<double>("deskew_sign", 1.0);
-    filter_cfg_.min_intensity =
-      this->declare_parameter<int>("min_intensity", 15);
-    filter_cfg_.tilt_compensation_enabled =
-      this->declare_parameter<bool>("tilt_compensation_enabled", false);
-    filter_cfg_.max_tilt_rad =
-      this->declare_parameter<double>("max_tilt_rad", 0.25);
-    lidar_offset_x_ = this->declare_parameter<double>("lidar_offset_x", -0.0577);
-    lidar_offset_y_ = this->declare_parameter<double>("lidar_offset_y", 0.0);
-    if (!std::isfinite(lidar_offset_x_)) {
-      lidar_offset_x_ = 0.0;
-    }
-    if (!std::isfinite(lidar_offset_y_)) {
-      lidar_offset_y_ = 0.0;
-    }
-    // Optional chassis self-occlusion box mask in lidar frame (CAD defaults around offset x=-0.0577).
-    mask_box_enabled_ = this->declare_parameter<bool>("mask_box_enabled", false);
-    mask_box_min_x_ = this->declare_parameter<double>("mask_box_min_x", -0.336);
-    mask_box_max_x_ = this->declare_parameter<double>("mask_box_max_x", 0.452);
-    mask_box_min_y_ = this->declare_parameter<double>("mask_box_min_y", -0.224);
-    mask_box_max_y_ = this->declare_parameter<double>("mask_box_max_y", 0.224);
-    if (!std::isfinite(mask_box_min_x_) || !std::isfinite(mask_box_max_x_) ||
-        !std::isfinite(mask_box_min_y_) || !std::isfinite(mask_box_max_y_) ||
-        mask_box_min_x_ >= mask_box_max_x_ || mask_box_min_y_ >= mask_box_max_y_) {
-      mask_box_enabled_ = false;
-    }
-    filter_cfg_ = umeonigiri_lidar::SanitizeScanFilterConfig(filter_cfg_);
-
-    if (bins_ < 90 || bins_ > 7200) {
-      RCLCPP_WARN(this->get_logger(), "Invalid bins=%d; falling back to 360", bins_);
-      bins_ = 360;
-    }
-    if (!std::isfinite(scan_frequency_) || scan_frequency_ <= 0.0) {
-      RCLCPP_WARN(this->get_logger(), "Invalid scan_frequency=%.3f; falling back to 10.0 Hz", scan_frequency_);
-      scan_frequency_ = 10.0;
-    } else {
-      scan_frequency_ = std::clamp(scan_frequency_, 0.5, 100.0);
-    }
-    if (!std::isfinite(range_min_) || range_min_ < 0.0) {
-      range_min_ = 0.12;
-    }
-    if (!std::isfinite(range_max_) || range_max_ <= range_min_) {
-      range_max_ = std::max(12.0, range_min_ + 1.0);
-    }
-    if (!std::isfinite(angle_offset_deg_)) {
-      angle_offset_deg_ = 0.0;
-    }
-
+    const auto cfg = umeonigiri_lidar::LoadD500NodeConfig(*this);
+    port_ = cfg.port; baudrate_ = cfg.baudrate; frame_id_ = cfg.frame_id;
+    topic_name_ = cfg.topic_name; odom_topic_ = cfg.odom_topic; imu_topic_ = cfg.imu_topic;
+    range_min_ = cfg.range_min; range_max_ = cfg.range_max; scan_frequency_ = cfg.scan_frequency;
+    serial_latency_ms_ = cfg.serial_latency_ms; clockwise_ = cfg.clockwise;
+    angle_offset_deg_ = cfg.angle_offset_deg; bins_ = cfg.bins;
+    lidar_offset_x_ = cfg.lidar_offset_x; lidar_offset_y_ = cfg.lidar_offset_y;
+    mask_box_enabled_ = cfg.mask_box_enabled; mask_box_min_x_ = cfg.mask_box_min_x;
+    mask_box_max_x_ = cfg.mask_box_max_x; mask_box_min_y_ = cfg.mask_box_min_y;
+    mask_box_max_y_ = cfg.mask_box_max_y; filter_cfg_ = cfg.filter_cfg;
     angle_increment_ = (2.0 * M_PI) / static_cast<double>(bins_);
-
     ranges_.assign(bins_, std::numeric_limits<float>::infinity());
     intensities_.assign(bins_, 0.0f);
     speckle_scratch_.resize(bins_);
-    umeonigiri_lidar::PointTransformConfig transform_cfg;
-    transform_cfg.filter = filter_cfg_;
-    transform_cfg.bins = bins_;
-    transform_cfg.range_min = range_min_;
-    transform_cfg.range_max = range_max_;
-    transform_cfg.clockwise = clockwise_;
-    transform_cfg.angle_offset_deg = angle_offset_deg_;
-    transform_cfg.mask_box_enabled = mask_box_enabled_;
-    transform_cfg.mask_box_min_x = mask_box_min_x_;
-    transform_cfg.mask_box_max_x = mask_box_max_x_;
-    transform_cfg.mask_box_min_y = mask_box_min_y_;
-    transform_cfg.mask_box_max_y = mask_box_max_y_;
-    transformer_ = std::make_unique<umeonigiri_lidar::ScanPointTransformer>(transform_cfg);
-    rx_buffer_.reserve(4096);
+    transformer_ = std::make_unique<umeonigiri_lidar::ScanPointTransformer>(cfg.transform_cfg);
+    pending_points_.reserve(static_cast<std::size_t>(bins_) * 2 + 16);
+    sensor_sync_ = std::make_unique<umeonigiri_lidar::D500SensorSync>(
+      *this, filter_cfg_, imu_topic_, odom_topic_, motion_history_);
 
     scan_pub_ = this->create_publisher<sensor_msgs::msg::LaserScan>(topic_name_, 10);
 
-    if (!openSerial()) {
-      RCLCPP_WARN(
-        this->get_logger(),
-        "Failed to open serial port %s at startup; RX thread will retry periodically",
-        port_.c_str());
+    transport_ = std::make_unique<umeonigiri_lidar::D500SerialTransport>(
+      port_, baudrate_,
+      [this](const umeonigiri_lidar::D500Frame & frame) { handleFrame(frame); },
+      [this]() { OnSerialClosed(); });
+    if (!transport_->Open()) {
+      RCLCPP_WARN(this->get_logger(),
+                  "Failed to open serial port %s at startup; RX thread will retry periodically",
+                  port_.c_str());
     } else {
       RCLCPP_INFO(
         this->get_logger(),
         "LDLiDAR D500 decoder started on %s at %d baud (speckle=%s deskew=se2:%s min_int=%d range_min=%.2fm)",
-        port_.c_str(),
-        baudrate_,
-        filter_cfg_.speckle_filter_enabled ? "on" : "off",
-        filter_cfg_.deskew_enabled ? "on" : "off",
-        filter_cfg_.min_intensity,
-        range_min_
-      );
+        port_.c_str(), baudrate_, filter_cfg_.speckle_filter_enabled ? "on" : "off",
+        filter_cfg_.deskew_enabled ? "on" : "off", filter_cfg_.min_intensity, range_min_);
     }
-
-    // Only subscribe to high-rate /odom and /imu while LiDAR serial is connected so
-    // an unplugged LiDAR does not wake this node 50 times/sec doing nothing.
-    syncSubscriptions();
+    sensor_sync_->SyncSubscriptions(transport_->connected());
     sub_sync_timer_ = this->create_wall_timer(
-      std::chrono::seconds(1), [this] { syncSubscriptions(); });
-
-    // Use a blocking poll() RX thread instead of 500 Hz timer polling; also handles reconnects.
-    rx_stop_.store(false, std::memory_order_release);
-    rx_thread_ = std::thread([this] { pollLoop(); });
+      std::chrono::seconds(1),
+      [this] { sensor_sync_->SyncSubscriptions(transport_ && transport_->connected()); });
+    transport_->Start();
   }
 
   ~D500Node()
   {
-    {
-      std::lock_guard<std::mutex> lock(rx_stop_mutex_);
-      rx_stop_.store(true, std::memory_order_release);
-    }
-    rx_stop_cv_.notify_all();
-    if (rx_thread_.joinable()) {
-      rx_thread_.join();
-    }
-    if (serial_fd_ >= 0) {
-      close(serial_fd_);
-      serial_fd_ = -1;
+    if (transport_) {
+      transport_->Stop();
+      transport_->Close();
+      transport_.reset();
     }
   }
 
-private:
-  std::pair<double, double> activeOdomVelocity() const
+  void OnSerialClosed()
   {
-    if (!filter_cfg_.deskew_enabled) {
-      return {0.0, 0.0};
-    }
-    double vx = 0.0;
-    double wz = 0.0;
-    int64_t stamp_ns = 0;
-    {
-      std::lock_guard<std::mutex> lock(odom_mutex_);
-      vx = latest_vx_;
-      wz = latest_wz_;
-      stamp_ns = latest_odom_ns_;
-    }
-    if (stamp_ns <= 0) {
-      return {0.0, 0.0};
-    }
-    const int64_t age_ns = this->now().nanoseconds() - stamp_ns;
-    if (age_ns < 0 || age_ns > 300000000LL) {
-      return {0.0, 0.0};
-    }
-    return {vx, wz};
-  }
-
-  std::pair<double, double> latestImuRollPitch() const
-  {
-    double roll = 0.0;
-    double pitch = 0.0;
-    int64_t stamp_ns = 0;
-    {
-      std::lock_guard<std::mutex> lock(imu_mutex_);
-      roll = latest_roll_;
-      pitch = latest_pitch_;
-      stamp_ns = latest_imu_ns_;
-    }
-    if (stamp_ns <= 0) {
-      return {0.0, 0.0};
-    }
-    const int64_t age_ns = this->now().nanoseconds() - stamp_ns;
-    if (age_ns < 0 || age_ns > 300000000LL) {
-      return {0.0, 0.0};
-    }
-    return {roll, pitch};
-  }
-
-  static speed_t toTermiosBaud(int baud, bool& supported) noexcept
-  {
-    supported = true;
-    switch (baud) {
-      case 115200: return B115200;
-      case 230400: return B230400;
-      case 460800: return B460800;
-      case 921600: return B921600;
-      default:
-        supported = false;
-        return B230400;
-    }
-  }
-
-  void syncSubscriptions()
-  {
-    const bool connected = serial_connected_.load(std::memory_order_acquire);
-    if (connected) {
-      if (filter_cfg_.tilt_compensation_enabled && !imu_topic_.empty() && !imu_sub_) {
-        imu_sub_ = this->create_subscription<sensor_msgs::msg::Imu>(
-          imu_topic_, rclcpp::SensorDataQoS(),
-          [this](const sensor_msgs::msg::Imu::SharedPtr msg) {
-            // Skip yaw-only IMUs (e.g. M5Stack Tab5 with roll/pitch variance = 1e6) so
-            // tilt projection does not run useless per-point trig on zero roll/pitch.
-            if (msg->orientation_covariance[0] < 0.0 ||
-                msg->orientation_covariance[0] > 100.0 ||
-                msg->orientation_covariance[4] < 0.0 ||
-                msg->orientation_covariance[4] > 100.0) {
-              return;
-            }
-            const auto & q = msg->orientation;
-            if (!std::isfinite(q.x) || !std::isfinite(q.y) ||
-                !std::isfinite(q.z) || !std::isfinite(q.w)) {
-              return;
-            }
-            const double norm_sq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-            if (norm_sq < 1e-12) {
-              return;
-            }
-            const double inv_norm = 1.0 / std::sqrt(norm_sq);
-            const double qx = q.x * inv_norm;
-            const double qy = q.y * inv_norm;
-            const double qz = q.z * inv_norm;
-            const double qw = q.w * inv_norm;
-            const double sinr = 2.0 * (qw * qx + qy * qz);
-            const double cosr = 1.0 - 2.0 * (qx * qx + qy * qy);
-            const double sinp = std::clamp(2.0 * (qw * qy - qz * qx), -1.0, 1.0);
-            const double roll = std::atan2(sinr, cosr);
-            const double pitch = std::asin(sinp);
-            if (!std::isfinite(roll) || !std::isfinite(pitch)) {
-              return;
-            }
-            const rclcpp::Time now_t = this->now();
-            const int64_t stamp_ns =
-              (msg->header.stamp.sec != 0 || msg->header.stamp.nanosec != 0)
-                ? rclcpp::Time(msg->header.stamp, now_t.get_clock_type()).nanoseconds()
-                : now_t.nanoseconds();
-            std::lock_guard<std::mutex> lock(imu_mutex_);
-            latest_roll_ = roll;
-            latest_pitch_ = pitch;
-            latest_imu_ns_ = stamp_ns;
-          });
-      }
-      if (filter_cfg_.deskew_enabled && !odom_topic_.empty() && !odom_sub_) {
-        odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
-          odom_topic_, rclcpp::SensorDataQoS(),
-          [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
-            const double vx = msg->twist.twist.linear.x;
-            const double wz = msg->twist.twist.angular.z;
-            if (!std::isfinite(vx) || !std::isfinite(wz)) {
-              return;
-            }
-            const rclcpp::Time now_t = this->now();
-            const int64_t stamp_ns =
-              (msg->header.stamp.sec != 0 || msg->header.stamp.nanosec != 0)
-                ? rclcpp::Time(msg->header.stamp, now_t.get_clock_type()).nanoseconds()
-                : now_t.nanoseconds();
-            std::lock_guard<std::mutex> lock(odom_mutex_);
-            latest_vx_ = vx;
-            latest_wz_ = wz;
-            latest_odom_ns_ = stamp_ns;
-          });
-      }
-    } else {
-      imu_sub_.reset();
-      odom_sub_.reset();
-    }
-  }
-
-  void closeSerial() noexcept
-  {
-    serial_connected_.store(false, std::memory_order_release);
-    if (serial_fd_ >= 0) {
-      close(serial_fd_);
-      serial_fd_ = -1;
-    }
-    rx_buffer_.clear();
-    rx_head_ = 0;
     has_last_angle_ = false;
-    {
-      std::lock_guard<std::mutex> lock(odom_mutex_);
-      latest_odom_ns_ = 0;
-    }
-    {
-      std::lock_guard<std::mutex> lock(imu_mutex_);
-      latest_imu_ns_ = 0;
-    }
+    if (sensor_sync_) sensor_sync_->ClearLatest();
     resetScan();
   }
 
-  bool openSerial()
-  {
-    if (serial_fd_ >= 0) {
-      close(serial_fd_);
-      serial_fd_ = -1;
-    }
-    serial_fd_ = open(port_.c_str(), O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
-
-    if (serial_fd_ < 0) {
-      return false;
-    }
-
-    termios tty{};
-
-    if (tcgetattr(serial_fd_, &tty) != 0) {
-      close(serial_fd_);
-      serial_fd_ = -1;
-      return false;
-    }
-
-    cfmakeraw(&tty);
-
-    bool baud_supported = true;
-    const speed_t speed = toTermiosBaud(baudrate_, baud_supported);
-    if (!baud_supported) {
-      RCLCPP_WARN(
-        this->get_logger(),
-        "Unsupported baudrate %d; falling back to 230400.",
-        baudrate_
-      );
-      baudrate_ = 230400;
-    }
-
-    if (cfsetispeed(&tty, speed) != 0 || cfsetospeed(&tty, speed) != 0) {
-      close(serial_fd_);
-      serial_fd_ = -1;
-      return false;
-    }
-
-    tty.c_cflag |= CLOCAL | CREAD;
-    tty.c_cflag &= ~PARENB;
-    tty.c_cflag &= ~CSTOPB;
-    tty.c_cflag &= ~CSIZE;
-    tty.c_cflag |= CS8;
-    tty.c_cflag &= ~CRTSCTS;
-
-    tty.c_cc[VMIN] = 0;
-    tty.c_cc[VTIME] = 1;
-
-    if (tcsetattr(serial_fd_, TCSANOW, &tty) != 0) {
-      close(serial_fd_);
-      serial_fd_ = -1;
-      return false;
-    }
-
-    tcflush(serial_fd_, TCIFLUSH);
-    serial_connected_.store(true, std::memory_order_release);
-
-    return true;
-  }
-
-  void interruptibleSleepMs(int total_ms) const
-  {
-    std::unique_lock<std::mutex> lock(rx_stop_mutex_);
-    rx_stop_cv_.wait_for(
-      lock, std::chrono::milliseconds(total_ms),
-      [this]() { return rx_stop_.load(std::memory_order_acquire) || !rclcpp::ok(); });
-  }
-
-  void pollLoop()
-  {
-    auto last_rx_tp = std::chrono::steady_clock::now();
-    constexpr auto kRxStallTimeout = std::chrono::seconds(2);
-    while (!rx_stop_.load(std::memory_order_acquire) && rclcpp::ok()) {
-      if (serial_fd_ < 0) {
-        if (!openSerial()) {
-          RCLCPP_WARN_THROTTLE(
-            this->get_logger(), *this->get_clock(), 5000,
-            "Waiting for LiDAR serial port %s...", port_.c_str());
-          interruptibleSleepMs(500);
-          continue;
-        }
-        last_rx_tp = std::chrono::steady_clock::now();
-        RCLCPP_INFO(this->get_logger(), "Reconnected LiDAR on %s", port_.c_str());
-      }
-
-      pollfd pfd{};
-      pfd.fd = serial_fd_;
-      pfd.events = POLLIN;
-      const int ret = poll(&pfd, 1, 50);
-      if (ret < 0) {
-        if (errno == EINTR) {
-          continue;
-        }
-        RCLCPP_ERROR_THROTTLE(
-          this->get_logger(), *this->get_clock(), 5000,
-          "LiDAR poll() error (errno=%d); closing port", errno);
-        closeSerial();
-        interruptibleSleepMs(500);
-        continue;
-      }
-      if (ret == 0) {
-        if (std::chrono::steady_clock::now() - last_rx_tp >= kRxStallTimeout) {
-          RCLCPP_WARN_THROTTLE(
-            this->get_logger(), *this->get_clock(), 5000,
-            "LiDAR serial RX stall (>2s with no data); reconnecting");
-          closeSerial();
-          interruptibleSleepMs(500);
-        }
-        continue;
-      }
-      if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
-        RCLCPP_WARN_THROTTLE(
-          this->get_logger(), *this->get_clock(), 5000,
-          "LiDAR serial hangup/error (revents=0x%x); reconnecting",
-          static_cast<unsigned>(pfd.revents));
-        closeSerial();
-        interruptibleSleepMs(500);
-        continue;
-      }
-      if ((pfd.revents & POLLIN) != 0) {
-        if (!readLoop()) {
-          RCLCPP_WARN_THROTTLE(
-            this->get_logger(), *this->get_clock(), 5000,
-            "LiDAR serial read error/EOF; reconnecting");
-          closeSerial();
-          interruptibleSleepMs(500);
-        } else {
-          last_rx_tp = std::chrono::steady_clock::now();
-        }
-      }
-    }
-  }
-
-  bool readLoop()
-  {
-    if (serial_fd_ < 0) {
-      return false;
-    }
-
-    uint8_t buffer[1024];
-    bool received = false;
-    constexpr int kMaxReadsPerPoll = 8;
-    for (int reads = 0; reads < kMaxReadsPerPoll && !rx_stop_.load(std::memory_order_acquire); ++reads) {
-      const ssize_t n = read(serial_fd_, buffer, sizeof(buffer));
-      if (n > 0) {
-        umeonigiri_lidar::CompactRxBufferIfNeeded(rx_buffer_, rx_head_);
-        constexpr size_t kMaxRxBufferBytes = 65536;
-        if (rx_buffer_.size() - rx_head_ + static_cast<size_t>(n) > kMaxRxBufferBytes) {
-          RCLCPP_WARN_THROTTLE(
-            this->get_logger(), *this->get_clock(), 5000,
-            "LiDAR RX buffer overflow (%zu bytes); dropping buffered data",
-            rx_buffer_.size() - rx_head_);
-          rx_buffer_.clear();
-          rx_head_ = 0;
-        }
-        rx_buffer_.insert(rx_buffer_.end(), buffer, buffer + n);
-        received = true;
-        if (static_cast<size_t>(n) < sizeof(buffer)) {
-          break;
-        }
-      } else if (n == 0) {
-        return false;
-      } else {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
-          break;
-        }
-        if (errno == EINTR) {
-          continue;
-        }
-        return false;
-      }
-    }
-
-    if (received) {
-      umeonigiri_lidar::ExtractD500Packets(
-        rx_buffer_, rx_head_,
-        [this](const umeonigiri_lidar::D500Frame & frame) { handleFrame(frame); });
-    }
-    return true;
-  }
-
+private:
   void handleFrame(const umeonigiri_lidar::D500Frame & frame)
   {
     if (scan_pub_ && scan_pub_->get_subscription_count() == 0) {
       // No /scan consumer: keep serial draining without paying deskew/speckle cost.
       return;
     }
-    const double scan_time_s =
-      umeonigiri_lidar::ComputeScanTimeSec(frame.speed_dps, scan_frequency_);
-    const auto [vx, wz] = activeOdomVelocity();
-    const double vx_lidar = vx - wz * lidar_offset_y_;
-    const double vy_lidar = wz * lidar_offset_x_;
     // Precompute tilt trig once per 12-point packet instead of per point; skip when no
     // valid roll/pitch IMU sample is active (e.g. yaw-only M5Stack IMU).
     umeonigiri_lidar::TiltTransform tilt{};
     bool apply_tilt = false;
     if (filter_cfg_.tilt_compensation_enabled) {
-      const auto [roll, pitch] = latestImuRollPitch();
+      const auto [roll, pitch] = sensor_sync_->LatestImuRollPitch();
       if (std::fabs(roll) > 1e-4 || std::fabs(pitch) > 1e-4) {
         tilt = umeonigiri_lidar::TiltTransform::FromRollPitch(
           roll, pitch, filter_cfg_.max_tilt_rad);
@@ -547,42 +127,36 @@ private:
       // angle. Using angle relative to the first received point would under-estimate
       // elapsed time for the partial first scan after startup/reconnect.
       const double frac = std::fmod(pt.angle_deg, 360.0) * (1.0 / 360.0);
-      addPoint(pt.angle_deg, frac, scan_time_s, vx_lidar, vy_lidar, wz, apply_tilt, tilt, pt.distance_mm, pt.intensity);
+      transformer_->AddPendingPoint(pt.angle_deg, frac, apply_tilt, tilt, pt.distance_mm,
+                                    pt.intensity, pending_points_);
       last_point_angle_deg_ = pt.angle_deg;
       has_last_angle_ = true;
     }
   }
 
-  void addPoint(
-    double angle_deg,
-    double point_fraction,
-    double scan_time_s,
-    double vx,
-    double vy,
-    double wz,
-    bool apply_tilt,
-    const umeonigiri_lidar::TiltTransform & tilt,
-    uint16_t distance_mm,
-    uint8_t intensity)
-  {
-    transformer_->AddPoint(angle_deg, point_fraction, scan_time_s, vx, vy, wz, apply_tilt,
-                           tilt, distance_mm, intensity, ranges_, intensities_);
-  }
-
   void publishScan(uint16_t speed)
   {
+    const double scan_time_s = umeonigiri_lidar::ComputeScanTimeSec(speed, scan_frequency_);
+    const rclcpp::Time scan_end_stamp = this->now();
+    const int64_t latency_ns = static_cast<int64_t>(serial_latency_ms_ * 1e6);
+    const int64_t effective_end_ns =
+      umeonigiri_lidar::CompensateLatencyNs(scan_end_stamp.nanoseconds(), latency_ns);
+    umeonigiri_lidar::MotionDeskewTable table{};
+    motion_history_.BuildDeskewTable(effective_end_ns, scan_time_s, lidar_offset_x_,
+                                     lidar_offset_y_, 0.30, table);
+    transformer_->ProcessPendingScan(pending_points_, table, ranges_, intensities_);
     transformer_->FinalizeScan(ranges_, intensities_, speckle_scratch_);
 
-    const rclcpp::Time scan_end_stamp = this->now();
     auto scan = std::make_unique<sensor_msgs::msg::LaserScan>();
-
-    const double scan_time_s = umeonigiri_lidar::ComputeScanTimeSec(speed, scan_frequency_);
     const int64_t scan_time_ns = static_cast<int64_t>(scan_time_s * 1e9);
     // When deskew is enabled, all rays are aligned to scan_end_stamp (time_increment = 0).
     // When deskew is disabled, stamp at scan start so rays are never projected into the future;
     // clamp at epoch 0 to avoid negative rclcpp::Time underflow on early simulation clocks.
     if (filter_cfg_.deskew_enabled) {
-      scan->header.stamp = scan_end_stamp;
+      scan->header.stamp =
+        rclcpp::Time(umeonigiri_lidar::CompensateLatencyNs(scan_end_stamp.nanoseconds(),
+                                                           latency_ns),
+                     scan_end_stamp.get_clock_type());
     } else if (scan_end_stamp.nanoseconds() > scan_time_ns) {
       scan->header.stamp = scan_end_stamp - rclcpp::Duration::from_nanoseconds(scan_time_ns);
     } else {
@@ -622,6 +196,7 @@ private:
   void resetScan()
   {
     transformer_->ResetScan(ranges_, intensities_);
+    pending_points_.clear();
   }
 
 private:
@@ -639,6 +214,7 @@ private:
   double range_min_;
   double range_max_;
   double scan_frequency_;
+  double serial_latency_ms_{3.0};
   double angle_offset_deg_;
   double lidar_offset_x_{-0.0577};
   double lidar_offset_y_{0.0};
@@ -651,35 +227,21 @@ private:
   bool clockwise_;
   umeonigiri_lidar::ScanFilterConfig filter_cfg_{};
   std::unique_ptr<umeonigiri_lidar::ScanPointTransformer> transformer_;
-
-  mutable std::mutex odom_mutex_;
-  double latest_vx_{0.0};
-  double latest_wz_{0.0};
-  int64_t latest_odom_ns_{0};
-  mutable std::mutex imu_mutex_;
-  double latest_roll_{0.0};
-  double latest_pitch_{0.0};
-  int64_t latest_imu_ns_{0};
-  std::atomic<bool> rx_stop_{false};
-  std::atomic<bool> serial_connected_{false};
-  mutable std::mutex rx_stop_mutex_;
-  mutable std::condition_variable rx_stop_cv_;
-  std::thread rx_thread_;
+  umeonigiri_lidar::MotionHistoryBuffer motion_history_;
+  std::vector<umeonigiri_lidar::PendingPoint> pending_points_;
 
   bool has_last_angle_{false};
   double last_point_angle_deg_{0.0};
   uint64_t publish_counter_{0};
 
-  size_t rx_head_{0};
-  std::vector<uint8_t> rx_buffer_;
   std::vector<float> ranges_;
   std::vector<float> intensities_;
   std::vector<float> speckle_scratch_;
 
   rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr scan_pub_;
-  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
-  rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp::TimerBase::SharedPtr sub_sync_timer_;
+  std::unique_ptr<umeonigiri_lidar::D500SensorSync> sensor_sync_;
+  std::unique_ptr<umeonigiri_lidar::D500SerialTransport> transport_;
 };
 
 #ifdef UMEONIGIRI_COMPONENT_ONLY

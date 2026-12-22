@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -28,6 +29,8 @@ class OdometryPublisher {
   void UpdateImuSample(double raw_yaw_rad, double gyro_z_rad_s, double now_s,
                        double pitch_rad = std::numeric_limits<double>::quiet_NaN(),
                        double roll_rad = std::numeric_limits<double>::quiet_NaN());
+  void UpdateSteerAnglesRad(const std::array<double, 4>& delta_rad, double now_s);
+  uint8_t DegradedFlags() const { return degraded_flags_.load(std::memory_order_relaxed); }
 
   /// Integrate one step and publish /odom and /tf; now_s is monotonic [s].
   void StepAndPublish(double now_s);
@@ -41,6 +44,7 @@ class OdometryPublisher {
   double idle_odom_rate_hz_{0.0};
   double last_active_now_s_{-1.0};
   double last_publish_now_s_{-1.0};
+  std::atomic<uint8_t> degraded_flags_{0};
   std::string odom_frame_id_;
   std::string base_frame_id_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;

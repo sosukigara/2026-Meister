@@ -10,6 +10,8 @@
 namespace umeonigiri_autonomy {
 
 struct TrackerConfig {
+  // Physical geometry injected from meister_robot.yaml / ROS params (R2 single source).
+  double wheelbase_m{0.6075};
   double max_linear_vel{0.50};
   double min_linear_vel{0.08};
   double max_angular_vel{1.40};
@@ -37,6 +39,9 @@ struct TrackerConfig {
   double max_steer_rate_rad_s{2.2};
   double steer_align_tolerance_rad{0.10};
   double steer_align_timeout_s{0.6};
+  double steer_time_constant_s{0.04};  // ★要確認★ STS3235 first-order steering lag
+  bool enable_bidirectional_terminal{false};
+  double terminal_max_reverse_m{0.15};
   // Allow zero-radius in-place pivot turns at start/goal even when min_turning_radius_m > 0
   // (e.g. counter-phase 6W 4WS that has finite R_min while driving but pivots at vx == 0).
   bool allow_in_place_rotation_with_min_radius{false};
@@ -106,6 +111,15 @@ class ExactPathTrackerCore {
   };
 
   void RebuildVelocityProfile();
+  void ProjectPose(const Pose2D& p, std::size_t hint, bool allow_local_window,
+                   std::size_t& best_seg, double& best_t, double& best_d2) const;
+  bool TryGoalYawAlignment(const Pose2D& robot_pose, bool in_goal_xy, bool check_goal_yaw,
+                           double dt, double meas_vx, double meas_wz, TrackerCommand& cmd);
+  void ComputeTerminalApproach(double dt, double goal_dist, const Pose2D& robot_pose,
+                               double meas_vx, double meas_wz, bool allow_in_place_rotate,
+                               double& target_vx, double& target_wz, bool& in_place_pivot);
+  void SlewAndClampCommand(double dt, bool in_place_pivot, double target_vx, double target_wz,
+                           TrackerCommand& cmd);
   double SampleYawNear(std::size_t hint_seg, double s_query) const;
   double SampleCurvatureNear(std::size_t hint_seg, double s_query) const;
   double SampleDkDsNear(std::size_t hint_seg, double s_query) const;

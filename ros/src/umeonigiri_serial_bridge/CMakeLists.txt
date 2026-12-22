@@ -17,6 +17,7 @@ find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(tf2_msgs REQUIRED)
+find_package(diagnostic_msgs REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SERIAL REQUIRED IMPORTED_TARGET libserial)
 
@@ -65,7 +66,8 @@ add_executable(umeonigiri_serial_bridge
 target_link_libraries(umeonigiri_serial_bridge
   PRIVATE umeonigiri_serial_bridge_core rclcpp::rclcpp
           ${geometry_msgs_TARGETS} ${nav_msgs_TARGETS}
-          ${sensor_msgs_TARGETS} ${std_msgs_TARGETS} ${tf2_msgs_TARGETS})
+          ${sensor_msgs_TARGETS} ${std_msgs_TARGETS} ${tf2_msgs_TARGETS}
+          ${diagnostic_msgs_TARGETS})
 
 add_executable(umeonigiri_comm_check src/comm_check_main.cpp)
 target_link_libraries(umeonigiri_comm_check PRIVATE umeonigiri_serial_bridge_core)
@@ -91,7 +93,8 @@ target_compile_definitions(umeonigiri_serial_bridge_components PRIVATE UMEONIGIR
 target_link_libraries(umeonigiri_serial_bridge_components
   PRIVATE umeonigiri_serial_bridge_core rclcpp::rclcpp rclcpp_components::component
           ${geometry_msgs_TARGETS} ${nav_msgs_TARGETS}
-          ${sensor_msgs_TARGETS} ${std_msgs_TARGETS} ${tf2_msgs_TARGETS})
+          ${sensor_msgs_TARGETS} ${std_msgs_TARGETS} ${tf2_msgs_TARGETS}
+          ${diagnostic_msgs_TARGETS})
 rclcpp_components_register_nodes(umeonigiri_serial_bridge_components
   "umeonigiri_serial_bridge::SerialBridgeNode"
   "umeonigiri_serial_bridge::ImuBridgeNode")

@@ -51,7 +51,14 @@ target_compile_features(waypoint_tour PUBLIC cxx_std_17)
 
 add_library(umeonigiri_nav_core SHARED
   src/shortest_smooth_planner_core.cpp
+  src/planner_grid_utils.cpp
+  src/jps_search.cpp
+  src/g2_fillet_smoother.cpp
+  src/planner_path_postprocess.cpp
   src/exact_path_tracker_core.cpp
+  src/tracker_velocity_profile.cpp
+  src/tracker_kinematics_guard.cpp
+  src/tracker_config_sanitize.cpp
   src/forward_clearance_checker.cpp)
 target_include_directories(umeonigiri_nav_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
