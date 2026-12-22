@@ -16,6 +16,9 @@ FeedbackPublisher::FeedbackPublisher(rclcpp::Node& node, const std::string& imu_
 }
 
 void FeedbackPublisher::PublishState(const Feedback& feedback) {
+  if (!state_pub_ || state_pub_->get_subscription_count() == 0) {
+    return;
+  }
   auto msg = std::make_unique<std_msgs::msg::Int16MultiArray>();
   msg->data.reserve(feedback.encoders.size() + 2);
   for (int16_t encoder : feedback.encoders) {
@@ -47,18 +50,27 @@ void FeedbackPublisher::PublishImu(const ImuReport& imu) {
 }
 
 void FeedbackPublisher::PublishArmFeedback(const ArmFeedback& arm_fb) {
+  if (!arm_fb_pub_ || arm_fb_pub_->get_subscription_count() == 0) {
+    return;
+  }
   auto msg = std::make_unique<std_msgs::msg::Int16MultiArray>();
   msg->data.assign(arm_fb.angles_tenths.begin(), arm_fb.angles_tenths.end());
   arm_fb_pub_->publish(std::move(msg));
 }
 
 void FeedbackPublisher::PublishSteerFeedback(const SteerFeedback& steer_fb) {
+  if (!steer_fb_pub_ || steer_fb_pub_->get_subscription_count() == 0) {
+    return;
+  }
   auto msg = std::make_unique<std_msgs::msg::Int16MultiArray>();
   msg->data.assign(steer_fb.angles_tenths.begin(), steer_fb.angles_tenths.end());
   steer_fb_pub_->publish(std::move(msg));
 }
 
 void FeedbackPublisher::PublishServoHealth(const ServoHealth& h) {
+  if (!servo_health_pub_ || servo_health_pub_->get_subscription_count() == 0) {
+    return;
+  }
   auto msg = std::make_unique<std_msgs::msg::Int16MultiArray>();
   msg->data = {static_cast<int16_t>(h.servo_id), h.pos_tenths, h.load_permille,
                static_cast<int16_t>(h.volt_dv), static_cast<int16_t>(h.temp_c),

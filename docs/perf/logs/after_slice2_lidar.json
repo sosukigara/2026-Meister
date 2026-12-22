@@ -1,0 +1,14 @@
+{
+  "label": "slice2",
+  "benchmarks": {
+    "scan_processor": {
+      "iterations": 1000,
+      "points_per_scan": 500,
+      "p50_us": 24.45,
+      "p95_us": 34.002,
+      "p99_us": 37.552,
+      "mean_us": 25.42018,
+      "allocs_per_scan": 0
+    }
+  }
+}

@@ -96,7 +96,7 @@ class Collector:
 
     def _on_scan(self, msg) -> None:
         ranges = list(msg.ranges)
-        if _check_scan_not_p13(ranges):
+        if check_scan_not_p13(ranges):
             self.scan_ok = True
         finite = [r for r in ranges if math.isfinite(r)]
         if finite:

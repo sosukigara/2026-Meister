@@ -14,6 +14,7 @@
 #include "nav2_core/controller_exceptions.hpp"
 #include "nav2_costmap_2d/cost_values.hpp"
 #include "nav2_costmap_2d/costmap_2d_ros.hpp"
+#include "nav2_costmap_2d/inflation_layer.hpp"
 #include "nav2_util/node_utils.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "pluginlib/class_list_macros.hpp"
@@ -25,6 +26,7 @@
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "tf2_ros/buffer.h"
 #include "umeonigiri_autonomy/exact_path_tracker_core.hpp"
+#include "umeonigiri_autonomy/forward_clearance_checker.hpp"
 
 namespace umeonigiri_autonomy {
 
@@ -101,6 +103,9 @@ class ExactPathTracker : public nav2_core::Controller {
         std::isfinite(transform_tolerance_) ? std::max(0.0, transform_tolerance_) : 0.15;
     collision_check_time_s_ =
         std::isfinite(collision_check_time_s_) ? std::clamp(collision_check_time_s_, 0.0, 5.0) : 0.55;
+    inflation_radius_ = 0.0;
+    cost_scaling_factor_ = 0.0;
+    clearance_checker_.Configure(0.025, inflation_radius_, cost_scaling_factor_);
 
     core_.SetConfig(base_cfg_);
     base_cfg_ = core_.Config();
@@ -450,11 +455,9 @@ class ExactPathTracker : public nav2_core::Controller {
     }
     const double origin_x = costmap->getOriginX();
     const double origin_y = costmap->getOriginY();
-    const double inv_res = 1.0 / resolution;
-
-    double x = costmap_pose.pose.position.x;
-    double y = costmap_pose.pose.position.y;
-    double yaw = tf2::getYaw(costmap_pose.pose.orientation);
+    const double x = costmap_pose.pose.position.x;
+    const double y = costmap_pose.pose.position.y;
+    const double yaw = tf2::getYaw(costmap_pose.pose.orientation);
     if (!std::isfinite(origin_x) || !std::isfinite(origin_y) ||
         !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(yaw)) {
       res.blocked = true;
@@ -462,104 +465,42 @@ class ExactPathTracker : public nav2_core::Controller {
       return res;
     }
 
-    auto world_to_cell = [&](double wx, double wy, std::size_t& mx_out, std::size_t& my_out) -> bool {
-      const double fx = std::floor((wx - origin_x) * inv_res);
-      const double fy = std::floor((wy - origin_y) * inv_res);
-      if (fx < 0.0 || fy < 0.0 ||
-          fx >= static_cast<double>(size_x) || fy >= static_cast<double>(size_y)) {
-        return false;
-      }
-      mx_out = static_cast<std::size_t>(fx);
-      my_out = static_cast<std::size_t>(fy);
-      return true;
-    };
-
-    const std::size_t stride_x = static_cast<std::size_t>(size_x);
-    std::size_t mx0 = 0;
-    std::size_t my0 = 0;
-    unsigned char c0 = 0;
-    bool start_in_collision = false;
-    if (world_to_cell(x, y, mx0, my0)) {
-      c0 = char_map[my0 * stride_x + mx0];
-      start_in_collision =
-          (c0 != nav2_costmap_2d::NO_INFORMATION) &&
-          (c0 >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE);
+    const auto footprint_ros = costmap_ros_->getRobotFootprint();
+    footprint_scratch_.clear();
+    footprint_scratch_.reserve(footprint_ros.size());
+    for (const auto& pt : footprint_ros) {
+      footprint_scratch_.push_back({pt.x, pt.y});
     }
-
-    const auto footprint = costmap_ros_->getRobotFootprint();
-    constexpr double kSimDt = 0.05;
-    constexpr unsigned char kSlowdownCostThreshold = 200;
-    const int steps = std::max(1, static_cast<int>(std::ceil(check_time / kSimDt)));
-    const double dyaw = wz * kSimDt;
-    const double ds = vx * kSimDt;
-    const double cos_d = std::cos(dyaw);
-    const double sin_d = std::sin(dyaw);
-    double cos_mid = std::cos(yaw + 0.5 * dyaw);
-    double sin_mid = std::sin(yaw + 0.5 * dyaw);
-    double sim_yaw = yaw;
-    unsigned char max_cost = 0;
-    for (int i = 1; i <= steps; ++i) {
-      x += ds * cos_mid;
-      y += ds * sin_mid;
-      sim_yaw += dyaw;
-      const double next_cos = cos_mid * cos_d - sin_mid * sin_d;
-      const double next_sin = sin_mid * cos_d + cos_mid * sin_d;
-      cos_mid = next_cos;
-      sin_mid = next_sin;
-      std::size_t mx = 0;
-      std::size_t my = 0;
-      if (!world_to_cell(x, y, mx, my)) {
-        break;
-      }
-      const unsigned char c = char_map[my * stride_x + mx];
-      if (c != nav2_costmap_2d::NO_INFORMATION) {
-        if (c >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE) {
-          // Only allow escaping when strictly moving toward lower cost (away from obstacle).
-          if (!(start_in_collision && i <= 2 && c < c0)) {
-            res.blocked = true;
-            res.speed_scale = 0.0;
-            return res;
-          }
-        } else if (c > max_cost) {
-          max_cost = c;
-        }
-      }
-      // Sample rectangular footprint perimeter at costmap resolution so elongated 6W chassis
-      // corners and sides cannot clip thin obstacles during tight turns or spins.
-      if (!footprint.empty()) {
-        const double cy = std::cos(sim_yaw);
-        const double sy = std::sin(sim_yaw);
-        const std::size_t n_fp = footprint.size();
-        for (std::size_t idx = 0; idx < n_fp; ++idx) {
-          const auto& pt = footprint[idx];
-          const auto& next_pt = footprint[(idx + 1) % n_fp];
-          const double edge_len = std::hypot(next_pt.x - pt.x, next_pt.y - pt.y);
-          const int edge_steps = std::max(1, static_cast<int>(std::ceil(edge_len / resolution)));
-          for (int k = 0; k < edge_steps; ++k) {
-            const double t = static_cast<double>(k) / static_cast<double>(edge_steps);
-            const double px = pt.x + t * (next_pt.x - pt.x);
-            const double py = pt.y + t * (next_pt.y - pt.y);
-            const double fx = x + px * cy - py * sy;
-            const double fy = y + px * sy + py * cy;
-            std::size_t fmx = 0;
-            std::size_t fmy = 0;
-            if (world_to_cell(fx, fy, fmx, fmy)) {
-              const unsigned char fc = char_map[fmy * stride_x + fmx];
-              if (fc != nav2_costmap_2d::NO_INFORMATION && fc >= nav2_costmap_2d::LETHAL_OBSTACLE) {
-                res.blocked = true;
-                res.speed_scale = 0.0;
-                return res;
-              }
-            }
+    double found_inflation_radius = 0.0;
+    double found_cost_scaling = 0.0;
+    bool has_inflation_layer = false;
+    if (auto* layered = costmap_ros_->getLayeredCostmap()) {
+      if (auto* plugins = layered->getPlugins()) {
+        for (const auto& layer : *plugins) {
+          if (auto* inflation =
+                  dynamic_cast<nav2_costmap_2d::InflationLayer*>(layer.get())) {
+            found_inflation_radius = inflation->getInflationRadius();
+            found_cost_scaling = inflation->getCostScalingFactor();
+            has_inflation_layer = true;
+            break;
           }
         }
       }
     }
-    if (max_cost >= kSlowdownCostThreshold) {
-      const double frac = static_cast<double>(max_cost - kSlowdownCostThreshold) /
-                          static_cast<double>(nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE - kSlowdownCostThreshold);
-      res.speed_scale = std::clamp(1.0 - 0.65 * frac, 0.35, 1.0);
+    const double target_inflation = has_inflation_layer ? found_inflation_radius : 0.0;
+    const double target_scaling = has_inflation_layer ? found_cost_scaling : 0.0;
+    if (resolution != clearance_resolution_ ||
+        target_inflation != inflation_radius_ || target_scaling != cost_scaling_factor_) {
+      inflation_radius_ = target_inflation;
+      cost_scaling_factor_ = target_scaling;
+      clearance_checker_.Configure(resolution, inflation_radius_, cost_scaling_factor_);
+      clearance_resolution_ = resolution;
     }
+    clearance_checker_.SetFootprint(footprint_scratch_);
+    const ForwardClearanceResult out = clearance_checker_.Evaluate(
+        char_map, size_x, size_y, origin_x, origin_y, x, y, yaw, vx, wz, check_time);
+    res.blocked = out.blocked;
+    res.speed_scale = out.speed_scale;
     return res;
   }
 
@@ -647,6 +588,11 @@ class ExactPathTracker : public nav2_core::Controller {
   bool last_rot_goal_{false};
   double transform_tolerance_{0.15};
   double collision_check_time_s_{0.55};
+  mutable double inflation_radius_{0.55};
+  mutable double cost_scaling_factor_{8.0};
+  mutable double clearance_resolution_{-1.0};
+  mutable ForwardClearanceChecker clearance_checker_;
+  mutable std::vector<Point2D> footprint_scratch_;
   double clearance_speed_scale_{1.0};
   rclcpp_lifecycle::LifecyclePublisher<std_msgs::msg::String>::SharedPtr telemetry_pub_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_handle_;

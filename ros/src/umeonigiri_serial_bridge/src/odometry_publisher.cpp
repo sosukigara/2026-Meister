@@ -1,5 +1,6 @@
 #include "umeonigiri_serial_bridge/odometry_publisher.hpp"
 
+#include <cmath>
 #include <memory>
 #include <utility>
 
@@ -10,11 +11,13 @@ namespace umeonigiri_serial_bridge {
 OdometryPublisher::OdometryPublisher(rclcpp::Node& node, const OdometryConfig& config,
                                      bool publish_odom, bool publish_tf,
                                      std::string odom_frame_id,
-                                     std::string base_frame_id)
+                                     std::string base_frame_id,
+                                     double idle_odom_rate_hz)
     : node_(node),
       odometry_(config),
       publish_odom_(publish_odom),
       publish_tf_(publish_tf),
+      idle_odom_rate_hz_(idle_odom_rate_hz),
       odom_frame_id_(std::move(odom_frame_id)),
       base_frame_id_(std::move(base_frame_id)) {
   if (publish_odom_) {
@@ -61,6 +64,20 @@ void OdometryPublisher::StepAndPublish(double now_s) {
     st = odometry_.Step(now_s);
     cfg = odometry_.config();
   }
+
+  // Idle throttling: when the robot has been stationary for >= 0.5 s, publish at the
+  // lower idle rate to save CPU while preserving TF freshness (tolerance >= 0.15 s).
+  const bool idle_now = std::abs(st.vx) < 1e-4 && std::abs(st.wz) < 1e-4;
+  if (!idle_now || last_active_now_s_ < 0.0) {
+    last_active_now_s_ = now_s;
+  }
+  if (idle_odom_rate_hz_ > 0.0 && idle_now && now_s - last_active_now_s_ >= 0.5) {
+    const double idle_period = 1.0 / idle_odom_rate_hz_;
+    if (last_publish_now_s_ >= 0.0 && now_s - last_publish_now_s_ < idle_period) {
+      return;
+    }
+  }
+  last_publish_now_s_ = now_s;
 
   if (publish_tf_ && tf_pub_) {
     auto tf_msg = std::make_unique<tf2_msgs::msg::TFMessage>();
