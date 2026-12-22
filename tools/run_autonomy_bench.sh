@@ -5,10 +5,13 @@ set -eo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-# P13: software GL avoids frozen 0.092-0.130 m LiDAR on Panfrost.
-export LIBGL_ALWAYS_SOFTWARE=1
-export GALLIUM_DRIVER=llvmpipe
-export MEISTER_GL=software
+# P13: software GL avoids frozen 0.092-0.130 m LiDAR on Panfrost (Mali-G610 only).
+# On hosts with a working hardware GL context pass MEISTER_GL=hardware to use it.
+export MEISTER_GL="${MEISTER_GL:-software}"
+if [[ "$MEISTER_GL" == "software" ]]; then
+  export LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE:-1}"
+  export GALLIUM_DRIVER="${GALLIUM_DRIVER:-llvmpipe}"
+fi
 export MEISTER_SENSOR_PROFILE=lite
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
 export ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}"
