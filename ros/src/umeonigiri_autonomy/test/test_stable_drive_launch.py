@@ -277,3 +277,31 @@ def test_real_robot_foc_production_forces_foc_feedback_and_baud(monkeypatch):
     feedback, baud = check_launch("mainboard_only", "false", "115200")
     assert feedback is False
     assert baud == 115200
+
+
+def test_real_robot_splits_into_three_affinity_containers(monkeypatch):
+    """L1: RK3588 big.LITTLE 3-container split (nav_rt / io_bridge / aux_ui)."""
+    import ament_index_python.packages as ament_packages
+    from launch_ros.actions import ComposableNodeContainer
+
+    shares = {
+        "umeonigiri_autonomy": PKG,
+        "umeonigiri_vision": PKG.parent / "umeonigiri_vision",
+        "umeonigiri_moveit_config": PKG.parent / "umeonigiri_moveit_config",
+    }
+    monkeypatch.setattr(
+        ament_packages, "get_package_share_directory",
+        lambda pkg: str(shares.get(pkg, PKG)))
+    module = load(LAUNCH / "real_robot.launch.py", "real_robot_launch_l1")
+    entities = module.generate_launch_description().entities
+    containers = [e for e in entities if isinstance(e, ComposableNodeContainer)]
+    names = {unwrap(c._Node__node_name) for c in containers}
+    assert {"io_bridge_container", "aux_ui_container", "nav_rt_container"} <= names
+    assert "nav2_container" not in names
+    by_name = {unwrap(c._Node__node_name): c for c in containers}
+    io_nodes = {unwrap(d.node_name) for d in by_name["io_bridge_container"]._ComposableNodeContainer__composable_node_descriptions}
+    assert {"d500_node", "umeonigiri_serial_bridge"} <= io_nodes
+    aux_nodes = {unwrap(d.node_name) for d in by_name["aux_ui_container"]._ComposableNodeContainer__composable_node_descriptions}
+    assert "umeonigiri_webnav_workers" in aux_nodes
+    nav_nodes = {unwrap(d.node_name) for d in by_name["nav_rt_container"]._ComposableNodeContainer__composable_node_descriptions}
+    assert {"controller_server", "planner_server", "bt_navigator"} <= nav_nodes
