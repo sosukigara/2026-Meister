@@ -83,8 +83,8 @@ controller_server:
     general_goal_checker:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.008
-      yaw_goal_tolerance: 0.015
+      xy_goal_tolerance: 0.003
+      yaw_goal_tolerance: 0.005
 
     FollowPath:
       plugin: "umeonigiri_autonomy::ExactPathTracker"
@@ -93,7 +93,7 @@ controller_server:
       steer_align_tolerance_rad: 0.10
       steer_align_timeout_s: 0.6
       steer_time_constant_s: 0.04
-      enable_bidirectional_terminal: false
+      enable_bidirectional_terminal: true
       terminal_max_reverse_m: 0.15
       max_linear_vel: 0.39
       min_linear_vel: 0.025
@@ -113,8 +113,8 @@ controller_server:
       start_rotate_enter_rad: 0.35
       start_rotate_exit_rad: 0.04
       start_rotate_vel: 1.40
-      goal_xy_tolerance: 0.007
-      goal_yaw_tolerance: 0.012
+      goal_xy_tolerance: 0.002
+      goal_yaw_tolerance: 0.004
       transform_tolerance: 0.15
       collision_check_time_s: 0.40
 
@@ -199,6 +199,7 @@ local_costmap:
           max_obstacle_height: 2.0
           clearing: true
           marking: true
+          inf_is_valid: true
           data_type: "LaserScan"
           raytrace_max_range: 3.0
           raytrace_min_range: 0.0
@@ -239,6 +240,7 @@ global_costmap:
           max_obstacle_height: 2.0
           clearing: true
           marking: true
+          inf_is_valid: true
           data_type: "LaserScan"
           raytrace_max_range: 3.0
           raytrace_min_range: 0.0

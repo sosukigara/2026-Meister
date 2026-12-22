@@ -12,6 +12,8 @@ namespace umeonigiri_autonomy {
 struct ForwardClearanceResult {
   bool blocked{false};
   double speed_scale{1.0};
+  uint8_t max_cost{0};
+  double lateral_bias_m{0.0};
 };
 
 /// Fast ROS-independent forward collision clearance checker (Track L2).

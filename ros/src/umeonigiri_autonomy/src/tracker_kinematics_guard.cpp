@@ -8,41 +8,6 @@
 
 namespace umeonigiri_autonomy {
 
-Pose2D ExactPathTrackerCore::PredictPoseWithLag(
-    const Pose2D& robot_pose, double lag_s, double meas_vx, double meas_wz) const {
-  Pose2D pred = robot_pose;
-  if (lag_s <= 1e-4) {
-    return pred;
-  }
-  // Collect the most recent commands spanning lag_s and integrate chronologically.
-  CommandRecord slice[kCmdHistoryCap];
-  std::size_t slice_n = 0;
-  double rem = lag_s;
-  for (std::size_t k = 0; k < cmd_hist_count_ && rem > 1e-6; ++k) {
-    const std::size_t idx = (cmd_hist_head_ + kCmdHistoryCap - 1 - k) % kCmdHistoryCap;
-    const CommandRecord& rec = cmd_history_[idx];
-    const double step_dt = std::min(rem, rec.dt);
-    slice[slice_n++] = {step_dt, rec.vx, rec.wz};
-    rem -= step_dt;
-  }
-  if (rem > 1e-6) {
-    const double vx_fb = std::isfinite(meas_vx) ? meas_vx : prev_vx_;
-    const double wz_fb = std::isfinite(meas_wz) ? meas_wz : prev_wz_;
-    const double mid_yaw = pred.yaw + 0.5 * wz_fb * rem;
-    pred.x += vx_fb * std::cos(mid_yaw) * rem;
-    pred.y += vx_fb * std::sin(mid_yaw) * rem;
-    pred.yaw = WrapAngle(pred.yaw + wz_fb * rem);
-  }
-  for (std::size_t k = slice_n; k > 0; --k) {
-    const CommandRecord& rec = slice[k - 1];
-    const double mid_yaw = pred.yaw + 0.5 * rec.wz * rec.dt;
-    pred.x += rec.vx * std::cos(mid_yaw) * rec.dt;
-    pred.y += rec.vx * std::sin(mid_yaw) * rec.dt;
-    pred.yaw = WrapAngle(pred.yaw + rec.wz * rec.dt);
-  }
-  return pred;
-}
-
 double ExactPathTrackerCore::SampleYawNear(std::size_t hint_seg, double s_query) const {
   const std::size_t last = samples_.size() - 1;
   if (s_query <= samples_[0].s) {
@@ -224,6 +189,22 @@ void ExactPathTrackerCore::ComputeTerminalApproach(
                                            samples_.back().x - ctrl_pose.x);
     const double e_psi = WrapAngle(goal_bearing - ctrl_pose.yaw);
     lat_integral_ *= std::exp(-2.0 * dt);
+    if (cfg_.enable_bidirectional_terminal && goal_dist <= cfg_.terminal_max_reverse_m) {
+      const double dxw = samples_.back().x - robot_pose.x;
+      const double dyw = samples_.back().y - robot_pose.y;
+      const double c = std::cos(robot_pose.yaw), sn = std::sin(robot_pose.yaw);
+      const double ex = c * dxw + sn * dyw;
+      const double ey = -sn * dxw + c * dyw;
+      const double eyaw = WrapAngle(goal_yaw_ - robot_pose.yaw);
+      if (ex < -0.001 && std::fabs(ey) < 0.025 && std::fabs(eyaw) < 0.30) {
+        in_place_pivot = false;
+        target_vx = std::clamp(2.0 * ex, -0.05, -0.012);
+        const double k_th = std::clamp(cfg_.k_theta, 0.8, 15.0);
+        target_wz = std::clamp(-k_th * ey + std::clamp(2.0 * eyaw, -0.4, 0.4),
+                               -cfg_.max_angular_vel, cfg_.max_angular_vel);
+        return;
+      }
+    }
     if (allow_in_place_rotate && std::abs(e_psi) > 0.20) {
       // Pivot toward the goal first when off-axis at the end of the path so min_turning_radius_m
       // cannot trap the robot in a wide orbit around the goal point.

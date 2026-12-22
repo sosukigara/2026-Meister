@@ -79,6 +79,8 @@ class ExactPathTrackerCore {
   // Synchronize internal command history when the ROS plugin scales or aborts the output command.
   void OverrideLastCommand(double vx, double wz);
   void OnControlAborted();
+  /// Feed measured mean steering angle [rad] (NaN clears -> model fallback).
+  void SetSteerAngleMeasurementRad(double delta_rad);
 
   TrackerCommand ComputeVelocity(
       const Pose2D& robot_pose,
@@ -120,6 +122,8 @@ class ExactPathTrackerCore {
                                double& target_vx, double& target_wz, bool& in_place_pivot);
   void SlewAndClampCommand(double dt, bool in_place_pivot, double target_vx, double target_wz,
                            TrackerCommand& cmd);
+  void UpdateSteerState(double dt);
+  bool SteeringAlignHold(double dt, double target_vx, double target_wz);
   double SampleYawNear(std::size_t hint_seg, double s_query) const;
   double SampleCurvatureNear(std::size_t hint_seg, double s_query) const;
   double SampleDkDsNear(std::size_t hint_seg, double s_query) const;
@@ -139,6 +143,12 @@ class ExactPathTrackerCore {
   double goal_yaw_{0.0};
   double prev_vx_{0.0};
   double prev_wz_{0.0};
+  double steer_meas_rad_{0.0};
+  bool steer_meas_valid_{false};
+  double steer_state_rad_{0.0};
+  bool steer_dynamics_active_{false};
+  bool steer_aligning_{false};
+  double steer_align_timer_s_{0.0};
   double lat_integral_{0.0};
   // Fixed-size ring buffer of recent commands for Smith-predictor lag compensation.
   static constexpr std::size_t kCmdHistoryCap = 16;

@@ -30,6 +30,7 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     return cmd;
   }
   const double dt = std::clamp(dt_s, 0.005, 0.2);
+  UpdateSteerState(dt);
 
   // Arc-length-bounded local projection prevents jumping across legs on loops/switchbacks;
   // global search runs only on initial lock or genuine >1.0 m kidnapping/off-path loss.
@@ -95,6 +96,16 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
   if (at_interior_kink) {
     const std::size_t kink_idx = kink_at_p0 ? raw_seg : (raw_seg + 1);
     align_ref_yaw = std::atan2(samples_[kink_idx].dy, samples_[kink_idx].dx);
+  }
+  if (cfg_.enable_bidirectional_terminal && goal_dist <= cfg_.terminal_max_reverse_m) {
+    const double c = std::cos(robot_pose.yaw), sn = std::sin(robot_pose.yaw);
+    const double ex = c * gdx + sn * gdy;
+    const double ey = -sn * gdx + c * gdy;
+    const double eyaw = WrapAngle(goal_yaw_ - robot_pose.yaw);
+    if (ex < -0.001 && std::fabs(ey) < 0.025 && std::fabs(eyaw) < 0.30) {
+      align_ref_yaw = robot_pose.yaw;
+      rotating_to_start_ = false;
+    }
   }
   const double raw_e_y = -raw_dx * raw_sy + raw_dy * raw_cy;
   const double raw_e_theta = WrapAngle(align_ref_yaw - robot_pose.yaw);
@@ -261,6 +272,13 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     }
   }
 
+  const bool hold_for_steer = SteeringAlignHold(dt, target_vx, target_wz);
+  if (hold_for_steer) {
+    target_vx = 0.0;
+  }
   SlewAndClampCommand(dt, in_place_pivot, target_vx, target_wz, cmd);
+  if (hold_for_steer) {
+    cmd.vx = 0.0;
+  }
   return cmd;
 }}  // namespace umeonigiri_autonomy

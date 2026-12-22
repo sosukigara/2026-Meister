@@ -149,60 +149,41 @@ void ExactPathTrackerCore::SetPath(const std::vector<Point2D>& path, double goal
     rotating_to_goal_ = false;
   }
 
-  for (std::size_t i = 1; i + 1 < n; ++i) {
-    const double ax = samples_[i - 1].dx;
-    const double ay = samples_[i - 1].dy;
-    const double bx = samples_[i].dx;
-    const double by = samples_[i].dy;
-    const double cx = ax + bx;
-    const double cy = ay + by;
-    const double denom = samples_[i - 1].seg_len * samples_[i].seg_len * std::sqrt(cx * cx + cy * cy);
-    if (denom > 1e-9) {
-      const double signed_cross2 = 2.0 * (ax * by - ay * bx);
-      samples_[i].curvature = std::clamp(signed_cross2 / denom, -8.0, 8.0);
-    }
-  }
-  if (n >= 3) {
-    samples_.front().curvature = samples_[1].curvature;
-    samples_.back().curvature = samples_[n - 2].curvature;
-  }
-  // Zero-phase [0.25, 0.5, 0.25] binomial smoothing removes polyline quantization noise in dk/ds.
+  // Savitzky-Golay 5-point quadratic fit removes discrete differentiation noise while
+  // preserving corners (derivative weights [-2,-1,0,1,2]/10h, dk/ds likewise).
   if (n >= 5) {
-    curvature_scratch_.resize(n);
-    curvature_scratch_[0] = samples_[0].curvature;
-    curvature_scratch_[n - 1] = samples_[n - 1].curvature;
-    for (std::size_t i = 1; i + 1 < n; ++i) {
-      curvature_scratch_[i] = 0.25 * samples_[i - 1].curvature +
-                              0.50 * samples_[i].curvature +
-                              0.25 * samples_[i + 1].curvature;
+    for (std::size_t i = 2; i + 2 < n; ++i) {
+      const double h = (samples_[i + 2].s - samples_[i - 2].s) / 4.0;
+      if (h < 1e-6) continue;
+      const double y0 = WrapAngle(samples_[i - 2].yaw - samples_[i].yaw);
+      const double y1 = WrapAngle(samples_[i - 1].yaw - samples_[i].yaw);
+      const double y3 = WrapAngle(samples_[i + 1].yaw - samples_[i].yaw);
+      const double y4 = WrapAngle(samples_[i + 2].yaw - samples_[i].yaw);
+      samples_[i].curvature = std::clamp((-2.0 * y0 - y1 + y3 + 2.0 * y4) / (10.0 * h),
+                                         -8.0, 8.0);
     }
-    for (std::size_t i = 1; i + 1 < n; ++i) {
-      samples_[i].curvature = curvature_scratch_[i];
+    samples_[0].curvature = samples_[1].curvature = samples_[2].curvature;
+    samples_[n - 1].curvature = samples_[n - 2].curvature = samples_[n - 3].curvature;
+    for (std::size_t i = 2; i + 2 < n; ++i) {
+      const double h = (samples_[i + 2].s - samples_[i - 2].s) / 4.0;
+      if (h < 1e-6) continue;
+      const double k0 = samples_[i - 2].curvature;
+      const double k1 = samples_[i - 1].curvature;
+      const double k3 = samples_[i + 1].curvature;
+      const double k4 = samples_[i + 2].curvature;
+      samples_[i].dk_ds = (-2.0 * k0 - k1 + k3 + 2.0 * k4) / (10.0 * h);
     }
-  }
-
-  // Precompute central-difference curvature derivative dk/ds with zero-phase smoothing so the
-  // hot control loop uses noise-free O(1) interpolation instead of step-noisy forward differences.
-  if (n >= 3) {
+    samples_[0].dk_ds = samples_[1].dk_ds = samples_[2].dk_ds;
+    samples_[n - 1].dk_ds = samples_[n - 2].dk_ds = samples_[n - 3].dk_ds;
+  } else {
     for (std::size_t i = 1; i + 1 < n; ++i) {
-      const double ds_span = samples_[i + 1].s - samples_[i - 1].s;
-      if (ds_span > 1e-6) {
-        samples_[i].dk_ds = (samples_[i + 1].curvature - samples_[i - 1].curvature) / ds_span;
-      }
-    }
-    samples_.front().dk_ds = samples_[1].dk_ds;
-    samples_.back().dk_ds = samples_[n - 2].dk_ds;
-    if (n >= 5) {
-      curvature_scratch_.resize(n);
-      curvature_scratch_[0] = samples_[0].dk_ds;
-      curvature_scratch_[n - 1] = samples_[n - 1].dk_ds;
-      for (std::size_t i = 1; i + 1 < n; ++i) {
-        curvature_scratch_[i] = 0.25 * samples_[i - 1].dk_ds +
-                                0.50 * samples_[i].dk_ds +
-                                0.25 * samples_[i + 1].dk_ds;
-      }
-      for (std::size_t i = 1; i + 1 < n; ++i) {
-        samples_[i].dk_ds = curvature_scratch_[i];
+      const double ax = samples_[i - 1].dx, ay = samples_[i - 1].dy;
+      const double bx = samples_[i].dx, by = samples_[i].dy;
+      const double cx = ax + bx, cy = ay + by;
+      const double denom =
+          samples_[i - 1].seg_len * samples_[i].seg_len * std::sqrt(cx * cx + cy * cy);
+      if (denom > 1e-9) {
+        samples_[i].curvature = std::clamp(2.0 * (ax * by - ay * bx) / denom, -8.0, 8.0);
       }
     }
   }
