@@ -113,6 +113,11 @@ install(FILES plugins.xml DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY launch config urdf worlds maps scripts
         DESTINATION share/${PROJECT_NAME})
 
+add_executable(bench_autonomy_hotpaths test/bench_autonomy_hotpaths.cpp)
+target_include_directories(bench_autonomy_hotpaths PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
+target_link_libraries(bench_autonomy_hotpaths umeonigiri_nav_core)
+install(TARGETS bench_autonomy_hotpaths DESTINATION lib/${PROJECT_NAME})
+
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_cmake_pytest REQUIRED)

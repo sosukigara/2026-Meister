@@ -1,0 +1,14 @@
+{
+  "label": "e52b468",
+  "benchmarks": {
+    "scan_processor": {
+      "iterations": 1000,
+      "points_per_scan": 500,
+      "p50_us": 44.444,
+      "p95_us": 53.679,
+      "p99_us": 57.592,
+      "mean_us": 46.08232,
+      "allocs_per_scan": 0
+    }
+  }
+}

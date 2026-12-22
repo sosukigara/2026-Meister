@@ -53,6 +53,8 @@ struct PlanResult {
   std::vector<Pose2D> poses;
   double path_length_m{0.0};
   double max_curvature_inv_m{0.0};
+  // Number of JPS node expansions performed (0 for direct line-of-sight plans).
+  int expanded_nodes{0};
 };
 
 // Clamp and sanitize planner configuration against NaN/Inf and out-of-range values.

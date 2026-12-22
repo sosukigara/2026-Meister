@@ -1,0 +1,167 @@
+{
+  "commit": "9c2659f",
+  "timestamp": "2026-12-22T02:25:03.142903+00:00",
+  "scenarios": [
+    {
+      "commit": "9c2659f",
+      "scenario": "S1_maze_precision",
+      "passed": false,
+      "metrics": {
+        "cte_rms_m": 0.005871217416864909,
+        "cte_p95_m": 0.01549437251919046,
+        "cte_p99_m": 0.020377298317730146,
+        "cte_max_m": 0.052612456490804,
+        "collision_count": 0.0,
+        "replan_count": 24.0,
+        "mission_time_s": 74.51064321002923,
+        "min_obstacle_dist_m": 0.36000001430511475,
+        "goal_xy_err_m": 0.0012650808101544533,
+        "goal_yaw_err_rad": 0.011855751291119584,
+        "steering_chatter_rms_rad_s2": 774.9390903868663,
+        "path_length_m": 14.425658984535007,
+        "cpu_core_sec_per_sim_sec": 0.0005368360582695379,
+        "cpu_core_sec_per_wall_sec": 1.9044259167111859
+      },
+      "failures": [
+        "cte_p95_m=0.0155 > 0.015",
+        "cte_max_m=0.0526 > 0.035"
+      ],
+      "cpu_per_node": {
+        ".meister_compon": 0.2990176844561326,
+        "active_suspensi": 0.020936606272511978,
+        "arm_gazebo_brid": 0.031941745467037506,
+        "async_slam_tool": 0.18708736630693398,
+        "auto_grasp_node": 0.02482866769496613,
+        "bash": 0.0,
+        "behavior_server": 0.037981151122569806,
+        "chassis_4ws_gaz": 0.02952598320482458,
+        "nav_mode_manage": 0.01409194652957537,
+        "parameter_bridg": 0.12669330975161094,
+        "robot_state_pub": 0.015568245689816601,
+        "ruby": 0.9220159300779314,
+        "rviz2": 0.10508565840626205,
+        "sh": 0.0,
+        "sim_target_dete": 0.04079954042848488,
+        "umeonigiri_webn": 0.04885208130252795
+      }
+    },
+    {
+      "commit": "9c2659f",
+      "scenario": "S2_warehouse_long",
+      "passed": false,
+      "metrics": {
+        "cte_rms_m": 0.08222003721539847,
+        "cte_p95_m": 0.22839844928149947,
+        "cte_p99_m": 0.24538222146481323,
+        "cte_max_m": 0.6086866234471271,
+        "collision_count": 0.0,
+        "replan_count": 31.0,
+        "mission_time_s": 105.82117155299056,
+        "min_obstacle_dist_m": 0.36000001430511475,
+        "goal_xy_err_m": 0.00516365062581912,
+        "goal_yaw_err_rad": 0.012436220231675676,
+        "steering_chatter_rms_rad_s2": 1849.3641373654573,
+        "path_length_m": 11.038066567710393,
+        "cpu_core_sec_per_sim_sec": 0.0009449904828347551,
+        "cpu_core_sec_per_wall_sec": 2.030406551418755
+      },
+      "failures": [
+        "cte_p95_m=0.2284 > 0.018",
+        "missing metric: replan_jump_count"
+      ],
+      "cpu_per_node": {
+        ".meister_compon": 0.3027749507002555,
+        "active_suspensi": 0.020600792525797662,
+        "arm_gazebo_brid": 0.03326366499578338,
+        "async_slam_tool": 0.1219037722856834,
+        "auto_grasp_node": 0.02475875065027058,
+        "bash": 0.0,
+        "behavior_server": 0.038177615506524105,
+        "chassis_4ws_gaz": 0.026648731615940096,
+        "nav_mode_manage": 0.0142693562908048,
+        "parameter_bridg": 0.1270067208929911,
+        "robot_state_pub": 0.01625383630475779,
+        "ruby": 1.0991184305851036,
+        "rviz2": 0.11538333795412359,
+        "sh": 0.0,
+        "sim_target_dete": 0.04224107458271355,
+        "umeonigiri_webn": 0.04800551652800556
+      }
+    },
+    {
+      "commit": "9c2659f",
+      "scenario": "S3_dynamic_obstacle",
+      "passed": true,
+      "metrics": {
+        "cte_p95_m": 0.0,
+        "cte_max_m": 0.0,
+        "collision_count": 0.0,
+        "replan_count": 0.0,
+        "mission_time_s": 24.707182677986566,
+        "min_obstacle_dist_m": 0.5491243600845337,
+        "goal_xy_err_m": 12.758448738004219,
+        "goal_yaw_err_rad": 0.7812380928680406,
+        "steering_chatter_rms_rad_s2": 134.7832768783061,
+        "path_length_m": 0.5988539553292271,
+        "cpu_core_sec_per_sim_sec": 0.0016189624094874613,
+        "cpu_core_sec_per_wall_sec": 1.6991010487570906
+      },
+      "failures": [],
+      "cpu_per_node": {
+        ".meister_compon": 0.27036672238440607,
+        "active_suspensi": 0.01821332710673394,
+        "arm_gazebo_brid": 0.025903398551799378,
+        "async_slam_tool": 0.047759391079880115,
+        "auto_grasp_node": 0.023879695539940057,
+        "bash": 0.0,
+        "behavior_server": 0.0327839887921211,
+        "chassis_4ws_gaz": 0.02347495493756819,
+        "nav_mode_manage": 0.01376118048064342,
+        "parameter_bridg": 0.12061269950681587,
+        "robot_state_pub": 0.014570661685387152,
+        "ruby": 0.9280702012386872,
+        "rviz2": 0.1028041130024538,
+        "sh": 0.0,
+        "sim_target_dete": 0.03521243240635228,
+        "umeonigiri_webn": 0.04168828204430213
+      }
+    },
+    {
+      "commit": "9c2659f",
+      "scenario": "S4_unknown_explore",
+      "passed": false,
+      "metrics": {
+        "cte_p95_m": 0.0,
+        "cte_max_m": 0.0,
+        "collision_count": 0.0,
+        "replan_count": 0.0,
+        "mission_time_s": 0.0008327550021931529,
+        "min_obstacle_dist_m": 0.8363768458366394,
+        "cpu_core_sec_per_sim_sec": 30.0,
+        "cpu_core_sec_per_wall_sec": 20.000000000000238
+      },
+      "failures": [
+        "missing metric: known_area_ratio",
+        "missing metric: infinite_retries"
+      ],
+      "cpu_per_node": {
+        ".meister_compon": 0.0,
+        "active_suspensi": 0.0,
+        "arm_gazebo_brid": 0.0,
+        "async_slam_tool": 0.0,
+        "auto_grasp_node": 0.0,
+        "bash": 0.0,
+        "behavior_server": 0.0,
+        "chassis_4ws_gaz": 0.0,
+        "nav_mode_manage": 0.0,
+        "parameter_bridg": 0.0,
+        "robot_state_pub": 0.0,
+        "ruby": 10.000000000000231,
+        "rviz2": 10.000000000000009,
+        "sh": 0.0,
+        "sim_target_dete": 0.0,
+        "umeonigiri_webn": 0.0
+      }
+    }
+  ]
+}

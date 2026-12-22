@@ -900,6 +900,7 @@ PlanResult PlanShortestSmoothPath(
       }
     }
 
+    result.expanded_nodes = expansions;
     if (!found) {
       return result;
     }

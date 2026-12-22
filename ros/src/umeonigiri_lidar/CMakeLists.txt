@@ -72,6 +72,10 @@ install(DIRECTORY
   DESTINATION share/${PROJECT_NAME}
 )
 
+add_executable(bench_scan_processor test/bench_scan_processor.cpp)
+target_include_directories(bench_scan_processor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+install(TARGETS bench_scan_processor DESTINATION lib/${PROJECT_NAME})
+
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_scan_processor test/test_scan_processor.cpp)

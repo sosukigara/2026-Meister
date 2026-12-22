@@ -1,0 +1,17 @@
+{
+  "label": "e52b468",
+  "iterations": 10000,
+  "benchmarks": {
+    "tracker_compute_velocity": {"p50_us": 0.479, "p95_us": 0.555, "p99_us": 0.63, "mean_us": 0.4789466, "allocs_per_tick": 0},
+    "forward_clearance": {
+      "free_space": {"p50_us": 10.643, "p99_us": 18.697, "cell_checks_per_tick": 1314, "cell_checks_per_sec_50hz": 65700, "blocked": false},
+      "near_obstacle": {"p50_us": 10.628, "p99_us": 12.198, "cell_checks_per_tick": 1314, "cell_checks_per_sec_50hz": 65700, "blocked": false},
+      "narrow_corridor": {"p50_us": 10.63, "p99_us": 14.394, "cell_checks_per_tick": 1314, "cell_checks_per_sec_50hz": 65700, "blocked": false}
+    },
+    "planner": [
+      {"grid": "200x200", "ms": 0.221799, "expanded_nodes": 8, "success": true, "poses": 1162, "path_length_m": 17.371094},
+      {"grid": "400x400", "ms": 0.72852, "expanded_nodes": 8, "success": true, "poses": 2421, "path_length_m": 36.2719853},
+      {"grid": "800x800", "ms": 2.839059, "expanded_nodes": 8, "success": true, "poses": 4955, "path_length_m": 74.2948162}
+    ]
+  }
+}
