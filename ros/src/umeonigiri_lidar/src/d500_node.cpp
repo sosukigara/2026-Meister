@@ -25,15 +25,8 @@
 #include <vector>
 
 #include "umeonigiri_lidar/d500_protocol.hpp"
+#include "umeonigiri_lidar/point_transform.hpp"
 #include "umeonigiri_lidar/scan_processor.hpp"
-
-namespace
-{
-
-constexpr double kDegToRad = M_PI / 180.0;
-constexpr double kRadToDeg = 180.0 / M_PI;
-
-}  // namespace
 
 class D500Node : public rclcpp::Node
 {
@@ -120,6 +113,19 @@ public:
     ranges_.assign(bins_, std::numeric_limits<float>::infinity());
     intensities_.assign(bins_, 0.0f);
     speckle_scratch_.resize(bins_);
+    umeonigiri_lidar::PointTransformConfig transform_cfg;
+    transform_cfg.filter = filter_cfg_;
+    transform_cfg.bins = bins_;
+    transform_cfg.range_min = range_min_;
+    transform_cfg.range_max = range_max_;
+    transform_cfg.clockwise = clockwise_;
+    transform_cfg.angle_offset_deg = angle_offset_deg_;
+    transform_cfg.mask_box_enabled = mask_box_enabled_;
+    transform_cfg.mask_box_min_x = mask_box_min_x_;
+    transform_cfg.mask_box_max_x = mask_box_max_x_;
+    transform_cfg.mask_box_min_y = mask_box_min_y_;
+    transform_cfg.mask_box_max_y = mask_box_max_y_;
+    transformer_ = std::make_unique<umeonigiri_lidar::ScanPointTransformer>(transform_cfg);
     rx_buffer_.reserve(4096);
 
     scan_pub_ = this->create_publisher<sensor_msgs::msg::LaserScan>(topic_name_, 10);
@@ -509,6 +515,10 @@ private:
 
   void handleFrame(const umeonigiri_lidar::D500Frame & frame)
   {
+    if (scan_pub_ && scan_pub_->get_subscription_count() == 0) {
+      // No /scan consumer: keep serial draining without paying deskew/speckle cost.
+      return;
+    }
     const double scan_time_s =
       umeonigiri_lidar::ComputeScanTimeSec(frame.speed_dps, scan_frequency_);
     const auto [vx, wz] = activeOdomVelocity();
@@ -555,75 +565,13 @@ private:
     uint16_t distance_mm,
     uint8_t intensity)
   {
-    if (distance_mm == 0) {
-      return;
-    }
-    if (filter_cfg_.min_intensity > 0 && static_cast<int>(intensity) < filter_cfg_.min_intensity) {
-      return;
-    }
-
-    if (clockwise_) {
-      angle_deg = 360.0 - angle_deg;
-    }
-
-    double final_deg = angle_deg + angle_offset_deg_;
-    double range_m = static_cast<double>(distance_mm) * 0.001;
-    if (apply_tilt) {
-      const double beam_rad = final_deg * kDegToRad;
-      double corr_rad = 0.0;
-      double corr_range = 0.0;
-      tilt.ProjectFullCosSin(range_m, std::cos(beam_rad), std::sin(beam_rad), corr_rad, corr_range);
-      if (!std::isfinite(corr_range)) {
-        return;
-      }
-      final_deg = corr_rad * kRadToDeg;
-      range_m = corr_range;
-    }
-    if (filter_cfg_.deskew_enabled) {
-      const auto deskewed = umeonigiri_lidar::DeskewPointSE2(
-        range_m, final_deg * kDegToRad, point_fraction, scan_time_s, vx, wz,
-        filter_cfg_.deskew_min_vx_mps, filter_cfg_.deskew_min_wz_rad_s,
-        filter_cfg_.deskew_sign, vy);
-      final_deg = deskewed.angle_rad * kRadToDeg;
-      range_m = deskewed.range_m;
-    }
-
-    if (!std::isfinite(range_m) || !std::isfinite(final_deg) ||
-        range_m < range_min_ || range_m > range_max_) {
-      return;
-    }
-    if (mask_box_enabled_) {
-      const double rad = final_deg * kDegToRad;
-      const double px = range_m * std::cos(rad);
-      const double py = range_m * std::sin(rad);
-      if (px >= mask_box_min_x_ && px <= mask_box_max_x_ &&
-          py >= mask_box_min_y_ && py <= mask_box_max_y_) {
-        return;
-      }
-    }
-
-    const int index = umeonigiri_lidar::ComputeScanBinIndex(final_deg, bins_);
-    if (index < 0) {
-      return;
-    }
-
-    if (!std::isfinite(ranges_[index]) || range_m < ranges_[index]) {
-      ranges_[index] = static_cast<float>(range_m);
-      intensities_[index] = static_cast<float>(intensity);
-    }
+    transformer_->AddPoint(angle_deg, point_fraction, scan_time_s, vx, vy, wz, apply_tilt,
+                           tilt, distance_mm, intensity, ranges_, intensities_);
   }
 
   void publishScan(uint16_t speed)
   {
-    if (filter_cfg_.speckle_filter_enabled) {
-      umeonigiri_lidar::ApplySpeckleFilter(
-        ranges_, filter_cfg_.speckle_max_neighbor_diff_m, speckle_scratch_);
-      for (size_t i = 0; i < ranges_.size(); ++i) {
-        if (!std::isfinite(ranges_[i])) {
-          intensities_[i] = 0.0f;
-        }
-      }
-    }
+    transformer_->FinalizeScan(ranges_, intensities_, speckle_scratch_);
 
     const rclcpp::Time scan_end_stamp = this->now();
     auto scan = std::make_unique<sensor_msgs::msg::LaserScan>();
@@ -673,8 +621,7 @@ private:
 
   void resetScan()
   {
-    std::fill(ranges_.begin(), ranges_.end(), std::numeric_limits<float>::infinity());
-    std::fill(intensities_.begin(), intensities_.end(), 0.0f);
+    transformer_->ResetScan(ranges_, intensities_);
   }
 
 private:
@@ -703,6 +650,7 @@ private:
 
   bool clockwise_;
   umeonigiri_lidar::ScanFilterConfig filter_cfg_{};
+  std::unique_ptr<umeonigiri_lidar::ScanPointTransformer> transformer_;
 
   mutable std::mutex odom_mutex_;
   double latest_vx_{0.0};

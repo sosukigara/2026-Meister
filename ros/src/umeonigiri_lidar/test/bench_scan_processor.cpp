@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "umeonigiri_lidar/d500_protocol.hpp"
+#include "umeonigiri_lidar/point_transform.hpp"
 #include "umeonigiri_lidar/scan_processor.hpp"
 
 namespace {
@@ -48,62 +49,6 @@ struct SimPoint {
   uint16_t distance_mm;
   uint8_t intensity;
 };
-
-struct ScanOutput {
-  std::vector<float> ranges;
-  std::vector<float> intensities;
-};
-
-// Mirrors D500Node::addPoint() + scan publish speckle pass at baseline e52b468.
-void ProcessScan(const ScanFilterConfig& cfg, int bins, bool clockwise, double angle_offset_deg,
-                 double range_min, double range_max, const TiltTransform& tilt, bool apply_tilt,
-                 double scan_time_s, double vx, double vy, double wz,
-                 const std::vector<SimPoint>& points, std::vector<float>& ranges,
-                 std::vector<float>& intensities, std::vector<float>& scratch) {
-  const float inf = std::numeric_limits<float>::infinity();
-  std::fill(ranges.begin(), ranges.end(), inf);
-  std::fill(intensities.begin(), intensities.end(), 0.0f);
-  for (const auto& pt : points) {
-    if (cfg.min_intensity > 0 && static_cast<int>(pt.intensity) < cfg.min_intensity) continue;
-    double angle_deg = clockwise ? (360.0 - pt.angle_deg) : pt.angle_deg;
-    double final_deg = angle_deg + angle_offset_deg;
-    double range_m = static_cast<double>(pt.distance_mm) * 0.001;
-    if (apply_tilt) {
-      const double beam_rad = final_deg * kDegToRad;
-      double corr_rad = 0.0;
-      double corr_range = 0.0;
-      tilt.ProjectFullCosSin(range_m, std::cos(beam_rad), std::sin(beam_rad),
-                             corr_rad, corr_range);
-      if (!std::isfinite(corr_range)) continue;
-      final_deg = corr_rad * kRadToDeg;
-      range_m = corr_range;
-    }
-    if (cfg.deskew_enabled) {
-      const auto deskewed = DeskewPointSE2(
-          range_m, final_deg * kDegToRad, pt.fraction, scan_time_s, vx, wz,
-          cfg.deskew_min_vx_mps, cfg.deskew_min_wz_rad_s, cfg.deskew_sign, vy);
-      final_deg = deskewed.angle_rad * kRadToDeg;
-      range_m = deskewed.range_m;
-    }
-    if (!std::isfinite(range_m) || !std::isfinite(final_deg) ||
-        range_m < range_min || range_m > range_max) {
-      continue;
-    }
-    const int index = ComputeScanBinIndex(final_deg, bins);
-    if (index < 0) continue;
-    if (!std::isfinite(ranges[static_cast<std::size_t>(index)]) ||
-        range_m < ranges[static_cast<std::size_t>(index)]) {
-      ranges[static_cast<std::size_t>(index)] = static_cast<float>(range_m);
-      intensities[static_cast<std::size_t>(index)] = static_cast<float>(pt.intensity);
-    }
-  }
-  if (cfg.speckle_filter_enabled) {
-    ApplySpeckleFilter(ranges, cfg.speckle_max_neighbor_diff_m, scratch);
-    for (std::size_t i = 0; i < ranges.size(); ++i) {
-      if (!std::isfinite(ranges[i])) intensities[i] = 0.0f;
-    }
-  }
-}
 
 struct LidarBench {
   int iterations{0};
@@ -138,6 +83,14 @@ LidarBench RunBench(int iterations, int points_per_scan) {
                             std::numeric_limits<float>::infinity());
   std::vector<float> intensities(static_cast<std::size_t>(bins), 0.0f);
   std::vector<float> scratch(static_cast<std::size_t>(bins), 0.0f);
+  PointTransformConfig transform_cfg;
+  transform_cfg.filter = cfg;
+  transform_cfg.bins = bins;
+  transform_cfg.range_min = 0.12;
+  transform_cfg.range_max = 12.0;
+  transform_cfg.clockwise = true;
+  transform_cfg.angle_offset_deg = 0.0;
+  ScanPointTransformer transformer(transform_cfg);
   std::vector<double> samples;
   samples.reserve(static_cast<std::size_t>(iterations));
   std::size_t allocs = 0;
@@ -146,8 +99,12 @@ LidarBench RunBench(int iterations, int points_per_scan) {
     g_allocs.store(0, std::memory_order_relaxed);
     g_count_allocs = true;
     const auto t0 = Clock::now();
-    ProcessScan(cfg, bins, true, 0.0, 0.12, 12.0, tilt, true, scan_time_s, 0.17, 0.0, 0.4,
-                points, ranges, intensities, scratch);
+    transformer.ResetScan(ranges, intensities);
+    for (const auto& pt : points) {
+      transformer.AddPoint(pt.angle_deg, pt.fraction, scan_time_s, 0.17, 0.0, 0.4, true,
+                           tilt, pt.distance_mm, pt.intensity, ranges, intensities);
+    }
+    transformer.FinalizeScan(ranges, intensities, scratch);
     const double elapsed =
         std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
     g_count_allocs = false;

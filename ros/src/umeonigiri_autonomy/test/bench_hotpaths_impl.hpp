@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "umeonigiri_autonomy/exact_path_tracker_core.hpp"
+#include "umeonigiri_autonomy/forward_clearance_checker.hpp"
 #include "umeonigiri_autonomy/shortest_smooth_planner_core.hpp"
 
 namespace umeonigiri_autonomy {
@@ -111,113 +112,6 @@ TrackerBench BenchTracker(int iterations) {
   return out;
 }
 
-struct ClearanceOutcome {
-  bool blocked{false};
-  double speed_scale{1.0};
-  std::size_t cell_checks{0};
-};
-
-// Mirrors exact_path_tracker_plugin.cpp EvaluateForwardClearance() at baseline e52b468.
-ClearanceOutcome CheckForwardClearance(
-    const std::vector<uint8_t>& char_map, int size_x, int size_y, double resolution,
-    double origin_x, double origin_y, double x, double y, double yaw, double vx, double wz,
-    double check_time_s, const std::vector<Point2D>& footprint) {
-  constexpr unsigned char kNoInfo = 255;
-  constexpr unsigned char kInscribed = 253;
-  constexpr unsigned char kLethal = 254;
-  ClearanceOutcome res;
-  const double inv_res = 1.0 / resolution;
-  auto world_to_cell = [&](double wx, double wy, std::size_t& mx, std::size_t& my) -> bool {
-    const double fx = std::floor((wx - origin_x) * inv_res);
-    const double fy = std::floor((wy - origin_y) * inv_res);
-    if (fx < 0.0 || fy < 0.0 || fx >= static_cast<double>(size_x) ||
-        fy >= static_cast<double>(size_y)) {
-      return false;
-    }
-    mx = static_cast<std::size_t>(fx);
-    my = static_cast<std::size_t>(fy);
-    return true;
-  };
-  const std::size_t stride_x = static_cast<std::size_t>(size_x);
-  std::size_t mx0 = 0, my0 = 0;
-  unsigned char c0 = 0;
-  bool start_in_collision = false;
-  if (world_to_cell(x, y, mx0, my0)) {
-    ++res.cell_checks;
-    c0 = char_map[my0 * stride_x + mx0];
-    start_in_collision = (c0 != kNoInfo) && (c0 >= kInscribed);
-  }
-  constexpr double kSimDt = 0.05;
-  constexpr unsigned char kSlowdownCostThreshold = 200;
-  const int steps = std::max(1, static_cast<int>(std::ceil(check_time_s / kSimDt)));
-  const double dyaw = wz * kSimDt;
-  const double ds = vx * kSimDt;
-  const double cos_d = std::cos(dyaw);
-  const double sin_d = std::sin(dyaw);
-  double cos_mid = std::cos(yaw + 0.5 * dyaw);
-  double sin_mid = std::sin(yaw + 0.5 * dyaw);
-  double sim_yaw = yaw;
-  unsigned char max_cost = 0;
-  for (int i = 1; i <= steps; ++i) {
-    x += ds * cos_mid;
-    y += ds * sin_mid;
-    sim_yaw += dyaw;
-    const double next_cos = cos_mid * cos_d - sin_mid * sin_d;
-    const double next_sin = sin_mid * cos_d + cos_mid * sin_d;
-    cos_mid = next_cos;
-    sin_mid = next_sin;
-    std::size_t mx = 0, my = 0;
-    if (!world_to_cell(x, y, mx, my)) break;
-    ++res.cell_checks;
-    const unsigned char c = char_map[my * stride_x + mx];
-    if (c != kNoInfo) {
-      if (c >= kInscribed) {
-        if (!(start_in_collision && i <= 2 && c < c0)) {
-          res.blocked = true;
-          res.speed_scale = 0.0;
-          return res;
-        }
-      } else if (c > max_cost) {
-        max_cost = c;
-      }
-    }
-    if (!footprint.empty()) {
-      const double cy = std::cos(sim_yaw);
-      const double sy = std::sin(sim_yaw);
-      const std::size_t n_fp = footprint.size();
-      for (std::size_t idx = 0; idx < n_fp; ++idx) {
-        const auto& pt = footprint[idx];
-        const auto& next_pt = footprint[(idx + 1) % n_fp];
-        const double edge_len = std::hypot(next_pt.x - pt.x, next_pt.y - pt.y);
-        const int edge_steps = std::max(1, static_cast<int>(std::ceil(edge_len / resolution)));
-        for (int k = 0; k < edge_steps; ++k) {
-          const double t = static_cast<double>(k) / static_cast<double>(edge_steps);
-          const double px = pt.x + t * (next_pt.x - pt.x);
-          const double py = pt.y + t * (next_pt.y - pt.y);
-          const double fx = x + px * cy - py * sy;
-          const double fy = y + px * sy + py * cy;
-          std::size_t fmx = 0, fmy = 0;
-          if (world_to_cell(fx, fy, fmx, fmy)) {
-            ++res.cell_checks;
-            const unsigned char fc = char_map[fmy * stride_x + fmx];
-            if (fc != kNoInfo && fc >= kLethal) {
-              res.blocked = true;
-              res.speed_scale = 0.0;
-              return res;
-            }
-          }
-        }
-      }
-    }
-  }
-  if (max_cost >= kSlowdownCostThreshold) {
-    const double frac = static_cast<double>(max_cost - kSlowdownCostThreshold) /
-                        static_cast<double>(kInscribed - kSlowdownCostThreshold);
-    res.speed_scale = std::clamp(1.0 - 0.65 * frac, 0.35, 1.0);
-  }
-  return res;
-}
-
 struct ClearanceBench {
   int iterations{0};
   Percentiles us{};
@@ -226,36 +120,71 @@ struct ClearanceBench {
   bool blocked{false};
 };
 
+void InflateBenchMap(std::vector<uint8_t>& map, int w, int h, double res, double ox,
+                     double oy) {
+  std::vector<Point2D> lethal;
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      if (map[static_cast<std::size_t>(y) * w + x] >= 254) {
+        lethal.push_back({ox + (x + 0.5) * res, oy + (y + 0.5) * res});
+      }
+    }
+  }
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      const std::size_t idx = static_cast<std::size_t>(y) * w + x;
+      if (map[idx] >= 254) continue;
+      const double wx = ox + (x + 0.5) * res;
+      const double wy = oy + (y + 0.5) * res;
+      double best = 1e9;
+      for (const auto& p : lethal) best = std::min(best, std::hypot(wx - p.x, wy - p.y));
+      if (best <= 0.224) {
+        map[idx] = 253;
+      } else if (best <= 0.55) {
+        const double cost = 252.0 * std::exp(-8.0 * (best - 0.224));
+        map[idx] = static_cast<uint8_t>(
+            std::clamp(static_cast<int>(std::floor(cost)), 1, 252));
+      }
+    }
+  }
+}
+
 ClearanceBench BenchClearance(const std::string& kind, int iterations) {
   const int w = 200, h = 200;
   const double res = 0.025;
   const double origin_x = -2.5, origin_y = -2.5;
   std::vector<uint8_t> map(static_cast<std::size_t>(w) * h, 0);
-  auto set_wall = [&](int x0, int y0, int x1, int y1, uint8_t cost) {
+  auto set_wall = [&](int x0, int y0, int x1, int y1) {
     for (int y = y0; y <= y1; ++y) {
       for (int x = x0; x <= x1; ++x) {
-        if (x >= 0 && x < w && y >= 0 && y < h) map[y * w + x] = cost;
+        if (x >= 0 && x < w && y >= 0 && y < h) map[y * w + x] = 254;
       }
     }
   };
   if (kind == "near_obstacle") {
-    set_wall(150, 60, 155, 140, 254);
+    set_wall(90, 120, 140, 122);
+    InflateBenchMap(map, w, h, res, origin_x, origin_y);
   } else if (kind == "narrow_corridor") {
-    set_wall(0, 120, w - 1, 122, 254);
-    set_wall(0, 77, w - 1, 79, 254);
+    set_wall(0, 120, w - 1, 122);
+    set_wall(0, 77, w - 1, 79);
+    InflateBenchMap(map, w, h, res, origin_x, origin_y);
   }
   std::vector<Point2D> footprint = {
       {0.394, 0.224}, {0.394, -0.224}, {-0.394, -0.224}, {-0.394, 0.224}};
+  ForwardClearanceChecker checker;
+  checker.Configure(res, 0.55, 8.0);
+  checker.SetFootprint(footprint);
   std::vector<double> samples;
   samples.reserve(static_cast<std::size_t>(iterations));
   std::size_t checks = 0;
   bool blocked = false;
   for (int i = 0; i < iterations; ++i) {
+    std::size_t tick_checks = 0;
     const auto t0 = Clock::now();
-    const auto out = CheckForwardClearance(map, w, h, res, origin_x, origin_y,
-                                           0.2, 0.0, 0.0, 0.17, 0.0, 0.65, footprint);
+    const auto out = checker.Evaluate(map.data(), w, h, origin_x, origin_y, 0.2, 0.0, 0.0,
+                                      0.17, 0.0, 0.65, &tick_checks);
     samples.push_back(UsSince(t0));
-    checks += out.cell_checks;
+    checks += tick_checks;
     blocked = out.blocked;
   }
   ClearanceBench bench;

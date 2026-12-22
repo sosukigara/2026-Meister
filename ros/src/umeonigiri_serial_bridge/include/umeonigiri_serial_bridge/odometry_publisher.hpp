@@ -19,7 +19,7 @@ class OdometryPublisher {
  public:
   OdometryPublisher(rclcpp::Node& node, const OdometryConfig& config, bool publish_odom,
                     bool publish_tf, std::string odom_frame_id,
-                    std::string base_frame_id);
+                    std::string base_frame_id, double idle_odom_rate_hz = 0.0);
 
   void UpdateTwistCommand(double vx, double wz, double now_s);
   void UpdateWheelFeedback(const Feedback& fb, double now_s);
@@ -38,6 +38,9 @@ class OdometryPublisher {
   AckermannImuOdometry odometry_;
   bool publish_odom_;
   bool publish_tf_;
+  double idle_odom_rate_hz_{0.0};
+  double last_active_now_s_{-1.0};
+  double last_publish_now_s_{-1.0};
   std::string odom_frame_id_;
   std::string base_frame_id_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;

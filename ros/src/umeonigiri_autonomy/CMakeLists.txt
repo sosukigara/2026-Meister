@@ -51,7 +51,8 @@ target_compile_features(waypoint_tour PUBLIC cxx_std_17)
 
 add_library(umeonigiri_nav_core SHARED
   src/shortest_smooth_planner_core.cpp
-  src/exact_path_tracker_core.cpp)
+  src/exact_path_tracker_core.cpp
+  src/forward_clearance_checker.cpp)
 target_include_directories(umeonigiri_nav_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -134,6 +135,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_nav_core test/test_nav_core.cpp)
   target_link_libraries(test_nav_core umeonigiri_nav_core)
+
+  ament_add_gtest(test_forward_clearance_checker test/test_forward_clearance_checker.cpp)
+  target_link_libraries(test_forward_clearance_checker umeonigiri_nav_core)
 
   ament_add_gtest(test_nav_plugins test/test_nav_plugins.cpp)
   ament_target_dependencies(test_nav_plugins

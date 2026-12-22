@@ -94,6 +94,11 @@ class SerialBridgeNode final : public rclcpp::Node {
       throw std::invalid_argument("odom_rate_hz must be positive");
     }
     const double odom_rate_hz = std::clamp(raw_odom_rate_hz, 1.0, 200.0);
+    const double raw_idle_rate_hz = declare_parameter<double>("idle_odom_rate_hz", 10.0);
+    if (!std::isfinite(raw_idle_rate_hz) || raw_idle_rate_hz < 0.0) {
+      throw std::invalid_argument("idle_odom_rate_hz must be non-negative");
+    }
+    const double idle_odom_rate_hz = std::min(raw_idle_rate_hz, odom_rate_hz);
 
     OdometryConfig odom_cfg{};
     odom_cfg.wheelbase_m = params.kinematics.wheelbase_m;
@@ -132,7 +137,8 @@ class SerialBridgeNode final : public rclcpp::Node {
     }
 
     odometry_ = std::make_unique<OdometryPublisher>(
-        *this, odom_cfg, publish_odom_, publish_odom_tf_, odom_frame_id_, base_frame_id_);
+        *this, odom_cfg, publish_odom_, publish_odom_tf_, odom_frame_id_, base_frame_id_,
+        idle_odom_rate_hz);
     const std::string imu_topic = declare_parameter<std::string>("imu_topic", "/imu/data");
     const std::string default_ext_imu = (imu_topic != "/imu/data") ? "/imu/data" : "";
     const std::string external_imu_topic =

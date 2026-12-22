@@ -1,0 +1,17 @@
+{
+  "label": "slice2",
+  "iterations": 10000,
+  "benchmarks": {
+    "tracker_compute_velocity": {"p50_us": 0.301, "p95_us": 0.462, "p99_us": 0.547, "mean_us": 0.3387621, "allocs_per_tick": 0},
+    "forward_clearance": {
+      "free_space": {"p50_us": 0.108, "p99_us": 0.15, "cell_checks_per_tick": 13, "cell_checks_per_sec_50hz": 650, "blocked": false},
+      "near_obstacle": {"p50_us": 0.109, "p99_us": 0.181, "cell_checks_per_tick": 13, "cell_checks_per_sec_50hz": 650, "blocked": false},
+      "narrow_corridor": {"p50_us": 0.109, "p99_us": 0.13, "cell_checks_per_tick": 13, "cell_checks_per_sec_50hz": 650, "blocked": false}
+    },
+    "planner": [
+      {"grid": "200x200", "ms": 0.20644, "expanded_nodes": 8, "success": true, "poses": 1162, "path_length_m": 17.371094},
+      {"grid": "400x400", "ms": 0.71366, "expanded_nodes": 8, "success": true, "poses": 2421, "path_length_m": 36.2719853},
+      {"grid": "800x800", "ms": 2.72599, "expanded_nodes": 8, "success": true, "poses": 4955, "path_length_m": 74.2948162}
+    ]
+  }
+}
