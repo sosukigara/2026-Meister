@@ -10,6 +10,9 @@ constexpr float kHardwarePhaseClipA = 3.30f;
 constexpr float kAbsolutePhaseLimitA = 2.50f;
 constexpr float kAbsoluteOcTripA = 2.95f;
 constexpr float kAbsoluteHardOcTripA = 3.10f;
+// Combined M0+M1 board current (sum of both phase peaks) guard, matches foc_rover.
+constexpr float kTotalBoardOcTripA = 5.80f;
+constexpr uint32_t kTotalBoardOcTripMs = 100;
 
 struct PowerProfile {
   const char* name;

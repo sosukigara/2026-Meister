@@ -62,6 +62,8 @@ class SlDrive {
   const sl_cfg::PowerProfile& powerProfile() const { return power_profile_; }
   float thermalScale() const { return thermal_scale_; }
   uint8_t faultCode() const { return fault_code_; }
+  float phaseCurrentPeak() const { return last_peak_a_; }
+  uint8_t thermalPercent() const;
   void fillBinaryTelemetry(sl_proto::DualStateFeedback* fb, int channel_index) const;
   bool runPulseIpd(bool verbose = true);
   bool runIdentifyFluxAndDeadTime();
@@ -96,6 +98,8 @@ class SlDrive {
   float currentDeadTimeVolts() const;
   float readPhaseCurrentMax(PhaseCurrent_s& out_raw);
   bool checkOverCurrent(uint32_t now_ms, float peak_a);
+  bool vinTooLowToStart() const;
+  bool vinOvervoltage() const;
   bool checkVinRun(uint32_t now_ms);
 
   SlBoard& board_;
@@ -117,6 +121,9 @@ class SlDrive {
 
   bool cs_aligned_ = false;
   bool outer_loop_enabled_ = false;
+  bool as5600_lost_active_ = false;
+  uint32_t as5600_lost_since_ms_ = 0;
+  bool thermal_fault_active_ = false;
   bool magnet_warned_ = false;
   bool telemetry_enabled_ = true;
   float cmd_motor_rad_s_ = 0.0f;
@@ -155,7 +162,9 @@ class SlDrive {
   bool ipd_ran_for_start_ = false;
   float last_ipd_angle_rad_ = 0.0f;
   bool last_ipd_valid_ = false;
-  sl_cfg::PowerProfile power_profile_ = sl_cfg::kProfileBench12V6A;
+  // 3S LiPo production profile on dual-channel builds (UVLO 9.9 V); bench PSU profile otherwise.
+  sl_cfg::PowerProfile power_profile_ =
+      FOC_DUAL_CHANNEL ? sl_cfg::kProfileLiPo3SProd : sl_cfg::kProfileBench12V6A;
   sl_ctrl::ThermalI2tGuard thermal_guard_;
   float thermal_scale_ = 1.0f;
   uint8_t fault_code_ = sl_proto::kFaultNone;

@@ -198,8 +198,8 @@ def test_stability_test_writes_custom_output(monkeypatch, tmp_path):
                for result in results)
 
 
-def test_real_robot_foc_production_forces_foc_feedback_and_baud(monkeypatch):
-    """drive_profile:=foc_production forces use_foc_wheel_feedback=true and baud=460800."""
+def test_real_robot_foc_production_forces_foc_feedback_and_respects_baud(monkeypatch):
+    """foc_production forces wheel feedback and uses foc_baud without a hard-coded override."""
     import ament_index_python.packages as ament_packages
     from launch import LaunchContext
     from launch_ros.actions import ComposableNodeContainer
@@ -272,6 +272,9 @@ def test_real_robot_foc_production_forces_foc_feedback_and_baud(monkeypatch):
         return eval_value(serial[0][serial_key], ctx), int(eval_value(foc[0][foc_key], ctx))
 
     feedback, baud = check_launch("foc_production", "false", "115200")
+    assert feedback is True
+    assert baud == 115200
+    feedback, baud = check_launch("foc_production", "false", "460800")
     assert feedback is True
     assert baud == 460800
     feedback, baud = check_launch("mainboard_only", "false", "115200")

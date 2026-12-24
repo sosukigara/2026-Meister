@@ -45,6 +45,7 @@ enum FaultCode : uint8_t {
   kFaultWatchdog = 5,
   kFaultCalibration = 6,
   kFaultExternal = 7,
+  kFaultSensor = 8,
 };
 
 constexpr size_t kPayloadDualVel   = 5;
@@ -161,6 +162,9 @@ class StreamDecoder {
   bool feedByte(uint8_t byte, Frame* out);
   uint32_t errorCount() const { return errorCount_; }
   void reset();
+  /// True while a partial frame is buffered (a stray 0xAA must not latch binary mode).
+  bool inFrame() const { return len_ > 0; }
+  std::size_t bufferedBytes() const { return len_; }
 
  private:
   void incrementError();

@@ -155,13 +155,13 @@ float computeCosineSwitchingScale(float phase_err_rad) {
   return clampValue(c, 0.15f, 1.0f);
 }
 
-float computeOvpRegenScale(float vin_v) {
+float computeOvpRegenScale(float vin_v, const sl_cfg::PowerProfile& profile) {
   // Fail-safe: cut regenerative braking completely on non-finite VIN readings.
   if (!std::isfinite(vin_v)) return 0.0f;
-  if (vin_v <= sl_cfg::kVinOvpFoldbackStartV) return 1.0f;
-  const float span = sl_cfg::kVinOvpFoldbackFullV - sl_cfg::kVinOvpFoldbackStartV;
+  if (vin_v <= profile.vin_ovp_foldback_v) return 1.0f;
+  const float span = profile.vin_ovp_hard_v - profile.vin_ovp_foldback_v;
   if (span <= 1e-3f) return 0.0f;
-  return clampValue((sl_cfg::kVinOvpFoldbackFullV - vin_v) / span, 0.0f, 1.0f);
+  return clampValue((profile.vin_ovp_hard_v - vin_v) / span, 0.0f, 1.0f);
 }
 
 IpdResult computeIpdElectricalAngle(const float peak_currents_6[6]) {

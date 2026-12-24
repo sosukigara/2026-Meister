@@ -345,6 +345,12 @@ export MEISTAR_SERIAL_PORT="$MEISTER_SERIAL_PORT"
 export MEISTER_LIDAR_PORT="${MEISTER_LIDAR_PORT:-${MEISTAR_LIDAR_PORT:-/dev/ttyUSB1}}"
 export MEISTAR_LIDAR_PORT="$MEISTER_LIDAR_PORT"
 export MEISTER_IMU_PORT="${MEISTER_IMU_PORT:-/dev/ttyACM0}"
+# FOC 3 boards (pinned by USB physical port /dev/serial/by-path/*; see docs/hardware-configuration.md).
+export MEISTER_FOC_FRONT_PORT="${MEISTER_FOC_FRONT_PORT:-}"
+export MEISTER_FOC_MID_PORT="${MEISTER_FOC_MID_PORT:-}"
+export MEISTER_FOC_REAR_PORT="${MEISTER_FOC_REAR_PORT:-}"
+export MEISTER_FOC_BAUD="${MEISTER_FOC_BAUD:-115200}"
+export MEISTER_DRIVE_PROFILE="${MEISTER_DRIVE_PROFILE:-mainboard_only}"
 
 LAUNCH_FILE=""
 LAUNCH_ARGS=()
@@ -506,7 +512,17 @@ else
         "imu_port:=$MEISTER_IMU_PORT"
         "vision_threads:=$VISION_THREADS"
         "vision_backend:=$VISION_BACKEND"
+        "drive_profile:=$MEISTER_DRIVE_PROFILE"
+        "foc_baud:=$MEISTER_FOC_BAUD"
     )
+    # Empty "name:=" is rejected by ros2 launch; only pass ports set by the caller.
+    for _foc_arg in \
+        "foc_front_port:=$MEISTER_FOC_FRONT_PORT" \
+        "foc_mid_port:=$MEISTER_FOC_MID_PORT" \
+        "foc_rear_port:=$MEISTER_FOC_REAR_PORT"; do
+        [[ -n "${_foc_arg#*:=}" ]] && LAUNCH_ARGS+=("$_foc_arg")
+    done
+    unset _foc_arg
     # 空値 "name:=" を渡すと ros2 launch は malformed launch argument で即終了する。
     # vision_model の空文字は「モデル自動解決」の意味なので、値がある時だけ渡す。
     # EXTRA_LAUNCH_ARGS は末尾に置き、MEISTER_LAUNCH_ARGS による上書きを優先させる。

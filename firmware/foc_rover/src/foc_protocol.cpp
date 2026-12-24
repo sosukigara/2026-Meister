@@ -33,6 +33,7 @@ Command verbOf(char c) {
     case 'M': return Command::kSelectChannel;
     case 'S':
     case 's': return Command::kStop;
+    case 'R': return Command::kRole;
     case '?': return Command::kHelp;
     default: return Command::kError;
   }

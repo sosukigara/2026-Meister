@@ -118,6 +118,10 @@ void FocConsole::dispatch(const foc::Request& req) {
       fault_reported_ = false;
       Serial.println(F("#STOP both"));
       return;
+    case foc::Command::kRole:
+      Serial.print(F("#ROLE "));
+      Serial.println(foc_cfg::kRoleName);
+      return;
     case foc::Command::kCalibrate:
       stopBoth(false);
       drive(selected_).calibrate();
@@ -227,6 +231,7 @@ void FocConsole::printHelp() {
   Serial.println(F("#HELP D         current-sense/winding diagnosis (2 s cooldown)"));
   Serial.println(F("#HELP I         per-phase current split probe A/B/C (~2:1 ratio check, 2 s cooldown)"));
   Serial.println(F("#HELP S         STOP BOTH + clear fault. This is the only stop."));
+  Serial.println(F("#HELP R         report board role (#ROLE FRONT/MID/REAR)"));
   Serial.println(F("#HELP ?         this help"));
   Serial.println(F("#HELP"));
   Serial.println(F("#HELP WARN 1: INA240A2 sub-3.3A clip protection: L<=2.5A, OC=2.95A/50ms, HARD=3.15A/5ms, total=5.8A/100ms."));

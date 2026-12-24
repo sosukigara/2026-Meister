@@ -338,10 +338,10 @@ void SlDrive::beginDriver(bool park_inactive_pins) {
 }
 
 void SlDrive::alignIfPowered() {
-  if (!board_.undervoltageStart()) {
+  if (!vinTooLowToStart()) {
     ensureCurrentSenseAligned();
   } else {
-    Serial.println(F("#NOTE VIN < 10V at boot; CS alignment deferred until 12V is applied."));
+    Serial.println(F("#NOTE VIN below UVLO at boot; CS alignment deferred until 12V is applied."));
   }
   printStatus();
 }
@@ -359,16 +359,16 @@ bool SlDrive::ensureCurrentSenseAligned(bool peer_active) {
     Serial.println(F(" while peer idle (send S then C)"));
     return false;
   }
-  if (board_.undervoltageStart()) {
+  if (vinTooLowToStart()) {
     Serial.print(F("#ERR VIN too low ("));
     Serial.print(board_.vinVolts(), 2);
-    Serial.println(F(" V < 10.0 V)"));
+    Serial.println(F(" V below profile UVLO)"));
     return false;
   }
-  if (board_.overvoltageTrip()) {
+  if (vinOvervoltage()) {
     Serial.print(F("#ERR VIN too high ("));
     Serial.print(board_.vinVolts(), 2);
-    Serial.println(F(" V >= 14.5 V)"));
+    Serial.println(F(" V above profile OVP)"));
     return false;
   }
   motor_.voltage_sensor_align = sl_cfg::kAlignVoltageV;
@@ -406,6 +406,16 @@ bool SlDrive::checkOverCurrent(uint32_t now_ms, float peak_a) {
     return false;
   }
   return true;
+}
+
+bool SlDrive::vinTooLowToStart() const {
+  const float v = board_.vinVolts();
+  return !std::isfinite(v) || v < power_profile_.vin_uvlo_trip_v;
+}
+
+bool SlDrive::vinOvervoltage() const {
+  const float v = board_.vinVolts();
+  return !std::isfinite(v) || v >= power_profile_.vin_ovp_hard_v;
 }
 
 bool SlDrive::checkVinRun(uint32_t now_ms) {
@@ -459,12 +469,12 @@ bool SlDrive::runStep1CurrentSenseCheck() {
     Serial.println(F("#ERR fault latched; send S to clear"));
     return false;
   }
-  if (board_.undervoltageStart()) {
-    Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
+  if (vinTooLowToStart()) {
+    Serial.println(F("#ERR VIN below UVLO; power 12V rail first"));
     return false;
   }
-  if (board_.overvoltageTrip()) {
-    Serial.println(F("#ERR VIN >= 14.5V (OVP); check 12V rail"));
+  if (vinOvervoltage()) {
+    Serial.println(F("#ERR VIN >= OVP; check 12V rail"));
     return false;
   }
   stop();
@@ -556,12 +566,12 @@ bool SlDrive::runStep2CharacteriseMotor(float voltage_v) {
     return false;
   }
   stop();
-  if (board_.undervoltageStart()) {
-    Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
+  if (vinTooLowToStart()) {
+    Serial.println(F("#ERR VIN below UVLO; power 12V rail first"));
     return false;
   }
-  if (board_.overvoltageTrip()) {
-    Serial.println(F("#ERR VIN >= 14.5V (OVP); check 12V rail"));
+  if (vinOvervoltage()) {
+    Serial.println(F("#ERR VIN >= OVP; check 12V rail"));
     return false;
   }
   if (!ensureCurrentSenseAligned()) return false;
@@ -654,12 +664,12 @@ bool SlDrive::runStep3NoLoadMotorRps(float motor_rps, bool peer_active) {
     Serial.println(F("#STEP3 cmd_motor=0.00 rps (STOP)"));
     return true;
   }
-  if (!motor_.enabled && board_.undervoltageStart()) {
-    Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
+  if (!motor_.enabled && vinTooLowToStart()) {
+    Serial.println(F("#ERR VIN below UVLO; power 12V rail first"));
     return false;
   }
-  if (board_.overvoltageTrip()) {
-    Serial.println(F("#ERR VIN >= 14.5V (OVP); check 12V rail"));
+  if (vinOvervoltage()) {
+    Serial.println(F("#ERR VIN >= OVP; check 12V rail"));
     return false;
   }
   if (!ensureCurrentSenseAligned(peer_active)) return false;
@@ -689,12 +699,12 @@ bool SlDrive::runStep4WheelRps(float wheel_rps, bool peer_active) {
     Serial.println(F("#STEP4 cmd_wheel=0.000 rps (STOP)"));
     return true;
   }
-  if (!motor_.enabled && board_.undervoltageStart()) {
-    Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
+  if (!motor_.enabled && vinTooLowToStart()) {
+    Serial.println(F("#ERR VIN below UVLO; power 12V rail first"));
     return false;
   }
-  if (board_.overvoltageTrip()) {
-    Serial.println(F("#ERR VIN >= 14.5V (OVP); check 12V rail"));
+  if (vinOvervoltage()) {
+    Serial.println(F("#ERR VIN >= OVP; check 12V rail"));
     return false;
   }
   if (!ensureCurrentSenseAligned(peer_active)) return false;
@@ -737,12 +747,12 @@ bool SlDrive::runBridgeMotorRps(float motor_rps, bool peer_active) {
     cmd_motor_rad_s_ = 0.0f;
     return true;
   }
-  if (!motor_.enabled && board_.undervoltageStart()) {
-    Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
+  if (!motor_.enabled && vinTooLowToStart()) {
+    Serial.println(F("#ERR VIN below UVLO; power 12V rail first"));
     return false;
   }
-  if (board_.overvoltageTrip()) {
-    Serial.println(F("#ERR VIN >= 14.5V (OVP); check 12V rail"));
+  if (vinOvervoltage()) {
+    Serial.println(F("#ERR VIN >= OVP; check 12V rail"));
     return false;
   }
   if (!ensureCurrentSenseAligned(peer_active)) return false;
@@ -757,6 +767,7 @@ bool SlDrive::runBridgeMotorRps(float motor_rps, bool peer_active) {
 void SlDrive::stop() {
   cmd_motor_rad_s_ = 0.0f;
   outer_loop_enabled_ = false;
+  as5600_lost_active_ = false;
   motor_.disable();
   motor_.controller = MotionControlType::velocity_openloop;
   motor_.voltage_limit = user_voltage_limit_;
@@ -787,6 +798,10 @@ void SlDrive::clearFault() {
   sm_.clearFault();
   oc_db_.reset();
   hard_oc_db_.reset();
+  thermal_guard_.reset();
+  thermal_scale_ = 1.0f;
+  thermal_fault_active_ = false;
+  as5600_lost_active_ = false;
   vin_low_ = false;
   vin_high_ = false;
   Serial.println(F("#FAULT_CLEARED"));
@@ -813,9 +828,29 @@ void SlDrive::poll(bool peer_active) {
         thermal_guard_.update(phase_rms, static_cast<float>(sl_cfg::kOuterLoopPeriodMs) * 1e-3f);
     thermal_scale_ = thermal.current_scale;
     if (thermal.trip) {
-      fault_code_ = sl_proto::kFaultThermalI2t;
-      emergencyStop("THERMAL_I2T");
+      if (!thermal_fault_active_) {
+        thermal_fault_active_ = true;
+        fault_code_ = sl_proto::kFaultThermalI2t;
+        emergencyStop("THERMAL_I2T");
+      }
       return;
+    }
+    thermal_fault_active_ = false;
+
+    // Wheel AS5600 disconnection: I2C reads failing for longer than the grace period while the
+    // outer loop is expected -> fail closed instead of silently running open-loop without odom.
+    if (outer_loop_enabled_ && motor_.enabled && !board_.as5600Ok()) {
+      if (!as5600_lost_active_) {
+        as5600_lost_active_ = true;
+        as5600_lost_since_ms_ = now_ms;
+      } else if (static_cast<uint32_t>(now_ms - as5600_lost_since_ms_) >=
+                 sl_cfg::kAs5600LostFaultMs) {
+        fault_code_ = sl_proto::kFaultSensor;
+        emergencyStop("AS5600_LOST");
+        return;
+      }
+    } else {
+      as5600_lost_active_ = false;
     }
 
     sl_ctrl::StateInput in;
@@ -906,7 +941,7 @@ void SlDrive::poll(bool peer_active) {
       const float requested_cur = out.closed_loop ? user_current_limit_ : out.openloop_current_a;
       active_current_limit_ =
           sl_ctrl::computeEffectiveCurrentLimit(requested_cur * thermal_scale_, v_mag, vin_v,
-                                                max_bus_current_a_);
+                                                max_bus_current_a_, power_profile_);
       // Regenerative OVP foldback: taper braking current smoothly above 13.0 V before hitting 14.5 V OVP.
       // Use signed electrical power (Vq*Iq + Vd*Id < 0) so regen is detected accurately in both
       // closed-loop and open-loop I/f (where forced open-loop Iq is always positive regardless of sign).
@@ -915,7 +950,7 @@ void SlDrive::poll(bool peer_active) {
       const bool regenerating = !std::isfinite(p_elec) || p_elec < 0.0f;
       if (regenerating &&
           (!std::isfinite(vin_v) || vin_v > power_profile_.vin_ovp_foldback_v)) {
-        active_current_limit_ *= sl_ctrl::computeOvpRegenScale(vin_v);
+        active_current_limit_ *= sl_ctrl::computeOvpRegenScale(vin_v, power_profile_);
       }
 
       // Closed-loop uses direct torque (foc_current) driven by DualFeedbackSpeedController
@@ -1155,7 +1190,7 @@ bool SlDrive::setCurrentLimit(float amps) {
     const float v_mag = hypotf(motor_.voltage.q, motor_.voltage.d);
     const float req = last_out_.closed_loop ? user_current_limit_ : openloop_current_;
     active_current_limit_ = sl_ctrl::computeEffectiveCurrentLimit(
-        req, v_mag, board_.vinVolts(), max_bus_current_a_);
+        req, v_mag, board_.vinVolts(), max_bus_current_a_, power_profile_);
     if (last_out_.closed_loop) {
       applyClosedLoopLimits(last_iq_cmd_);
     } else {
@@ -1200,7 +1235,7 @@ bool SlDrive::setOpenLoopCurrent(float amps) {
     if (motor_.enabled) {
       const float v_mag = hypotf(motor_.voltage.q, motor_.voltage.d);
       active_current_limit_ = sl_ctrl::computeEffectiveCurrentLimit(
-          openloop_current_, v_mag, board_.vinVolts(), max_bus_current_a_);
+          openloop_current_, v_mag, board_.vinVolts(), max_bus_current_a_, power_profile_);
       applyOpenLoopLimits(last_out_.motor_target_rad_s);
     } else {
       active_current_limit_ = openloop_current_;
@@ -1255,7 +1290,7 @@ bool SlDrive::setOrtegaGain(float gain_rad_s) {
 }
 
 bool SlDrive::runPulseIpd(bool verbose) {
-  if (faulted() || board_.undervoltageStart() || board_.overvoltageTrip()) return false;
+  if (faulted() || vinTooLowToStart() || vinOvervoltage()) return false;
   if (!ensureCurrentSenseAligned()) return false;
 
   const bool was_enabled = (motor_.enabled != 0);
@@ -1323,12 +1358,12 @@ bool SlDrive::runIdentifyFluxAndDeadTime() {
     return false;
   }
   stop();
-  if (board_.undervoltageStart()) {
-    Serial.println(F("#ERR VIN < 10V; power 12V rail first"));
+  if (vinTooLowToStart()) {
+    Serial.println(F("#ERR VIN below UVLO; power 12V rail first"));
     return false;
   }
-  if (board_.overvoltageTrip()) {
-    Serial.println(F("#ERR VIN >= 14.5V (OVP); check 12V rail"));
+  if (vinOvervoltage()) {
+    Serial.println(F("#ERR VIN >= OVP; check 12V rail"));
     return false;
   }
   if (!board_.as5600Ok() && !board_.as5600Alive()) {
@@ -1632,6 +1667,14 @@ void SlDrive::printTelemetryIfDue(uint32_t now_ms) {
 #endif
 }
 
+uint8_t SlDrive::thermalPercent() const {
+  const float e_trip = thermal_guard_.config().e_trip_a2s > 0.0f
+                           ? thermal_guard_.config().e_trip_a2s
+                           : 1.0f;
+  const float pct = 100.0f * thermal_guard_.energy() / e_trip;
+  return static_cast<uint8_t>(std::min(100.0f, std::max(0.0f, pct)));
+}
+
 void SlDrive::fillBinaryTelemetry(sl_proto::DualStateFeedback* fb, int channel_index) const {
   if (fb == nullptr) return;
   sl_proto::DualStateM0& m = (channel_index == 0) ? fb->m0 : fb->m1;
@@ -1654,11 +1697,10 @@ void SlDrive::fillBinaryTelemetry(sl_proto::DualStateFeedback* fb, int channel_i
   if (channel_index == 0) {
     fb->vin_mv = static_cast<uint16_t>(std::max(0.0f, board_.vinVolts()) * 1000.0f);
     fb->ibus_ma = static_cast<uint16_t>(std::max(0.0f, last_bus_current_est_) * 1000.0f);
-    const float e_trip = thermal_guard_.config().e_trip_a2s > 0.0f
-                             ? thermal_guard_.config().e_trip_a2s
-                             : 1.0f;
-    const float pct = 100.0f * thermal_guard_.energy() / e_trip;
-    fb->thermal_pct = static_cast<uint8_t>(std::min(100.0f, std::max(0.0f, pct)));
+    fb->thermal_pct = thermalPercent();
+    fb->fault_code = fault_code_;
+  } else if (faulted() && fb->fault_code == sl_proto::kFaultNone) {
+    // M1-only fault must surface in the shared board telemetry frame.
     fb->fault_code = fault_code_;
   }
 }

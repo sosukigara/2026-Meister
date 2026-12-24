@@ -63,7 +63,8 @@ class PosixSerialIo final : public SerialIo {
         throw std::runtime_error(ErrnoMessage("cfsetspeed failed on " + path, errno));
       }
       tty.c_cflag |= (CLOCAL | CREAD);
-      tty.c_cflag &= ~static_cast<tcflag_t>(CSIZE | PARENB | CSTOPB | CRTSCTS);
+      // Never drop DTR/RTS on close: HUPCL would reset ESP32 boards when a link is reopened.
+      tty.c_cflag &= ~static_cast<tcflag_t>(CSIZE | PARENB | CSTOPB | CRTSCTS | HUPCL);
       tty.c_cflag |= CS8;
       tty.c_cc[VMIN] = 0;
       tty.c_cc[VTIME] = 0;
@@ -81,10 +82,9 @@ class PosixSerialIo final : public SerialIo {
       }
 #endif
 
-      // Deassert DTR/RTS on open; caller manages ESP32 reset.
+      // Deassert DTR and RTS in a single ioctl so the board never sees a reset pulse.
       if (control_modem_lines) {
-        SetModemBitLocked(TIOCM_DTR, false);
-        SetModemBitLocked(TIOCM_RTS, false);
+        ClearModemLinesLocked();
       }
     } catch (...) {
       if (fd_ >= 0) {
@@ -258,6 +258,17 @@ class PosixSerialIo final : public SerialIo {
     int flags = bit;
     if (::ioctl(fd_, high ? TIOCMBIS : TIOCMBIC, &flags) != 0) {
       throw std::runtime_error(ErrnoMessage("ioctl modem line failed on " + path_, errno));
+    }
+  }
+
+  void ClearModemLinesLocked() {
+    int lines = 0;
+    if (::ioctl(fd_, TIOCMGET, &lines) != 0) {
+      throw std::runtime_error(ErrnoMessage("ioctl TIOCMGET failed on " + path_, errno));
+    }
+    lines &= ~(TIOCM_DTR | TIOCM_RTS);
+    if (::ioctl(fd_, TIOCMSET, &lines) != 0) {
+      throw std::runtime_error(ErrnoMessage("ioctl TIOCMSET failed on " + path_, errno));
     }
   }
 

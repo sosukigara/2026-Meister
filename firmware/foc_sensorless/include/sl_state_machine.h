@@ -113,7 +113,8 @@ float wrapAnglePi(float rad);
 
 // Enforces both the 12 V 6 A constant-power DC bus ceiling and VIN sag foldback.
 float computeEffectiveCurrentLimit(float requested_limit_a, float v_dq_mag_v, float vin_v,
-                                   float max_bus_current_a);
+                                   float max_bus_current_a,
+                                   const sl_cfg::PowerProfile& profile = sl_cfg::kProfileBench12V6A);
 
 // Projects pre-handoff I/f current onto the rotor q-axis (I_ol * cos(phase_err)) for bumpless closed-loop entry.
 float computeHandoffCurrentFf(float openloop_current_a, float phase_err_rad, float cmd_motor_rad_s,

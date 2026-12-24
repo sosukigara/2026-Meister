@@ -3,6 +3,8 @@
 
 #include <cstdint>
 
+#include "sl_power_profile.h"
+
 namespace sl_ctrl {
 
 struct DqFeedForward {
@@ -121,7 +123,8 @@ float computeAdaptiveIfCurrent(float cmd_motor_rad_s, float wheel_meas_rad_s, bo
 float computeCosineSwitchingScale(float phase_err_rad);
 
 // Regenerative overvoltage (OVP) braking current scale: 1.0 below 13.0 V, tapers to 0.0 at 13.8 V.
-float computeOvpRegenScale(float vin_v);
+float computeOvpRegenScale(float vin_v,
+                           const sl_cfg::PowerProfile& profile = sl_cfg::kProfileBench12V6A);
 
 struct IpdResult {
   float elec_angle_rad = 0.0f;  // Estimated initial rotor electrical d-axis angle [0, 2pi)

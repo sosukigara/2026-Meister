@@ -21,6 +21,7 @@ enum class Command : uint8_t {
   kSetOpenLoopVoltage,   // V <volts>
   kSelectChannel,        // M <0|1>
   kStop,                 // S (stops both channels)
+  kRole,                 // R (prints #ROLE <role> for per-board wiring verification)
   kHelp,                 // ?
   kError
 };

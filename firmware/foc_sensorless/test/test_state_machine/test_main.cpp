@@ -277,7 +277,7 @@ void test_power_cap_12v_6a_and_vin_foldback() {
 
   // VIN sag to 9.5 V folds back current to 30% of normal limit.
   const float sag = sl_ctrl::computeEffectiveCurrentLimit(2.0f, 1.2f, 9.5f, sl_cfg::kMaxBusCurrentDefaultA);
-  TEST_ASSERT_FLOAT_WITHIN(0.05f, 2.0f * sl_cfg::kVinFoldbackMinScale, sag);
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 2.0f * sl_cfg::kProfileBench12V6A.vin_foldback_min_scale, sag);
 }
 
 void test_decel_slew_is_gentler_than_accel() {
@@ -515,11 +515,20 @@ void test_pulse_ipd_recovers_salient_angle_and_polarity() {
 }
 
 void test_ovp_regen_foldback_curve() {
+  const auto& bench = sl_cfg::kProfileBench12V6A;
+  const float mid = 0.5f * (bench.vin_ovp_foldback_v + bench.vin_ovp_hard_v);
   TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, sl_ctrl::computeOvpRegenScale(12.2f));
-  TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, sl_ctrl::computeOvpRegenScale(13.0f));
-  TEST_ASSERT_FLOAT_WITHIN(0.02f, 0.5f, sl_ctrl::computeOvpRegenScale(13.4f));
-  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, sl_ctrl::computeOvpRegenScale(13.8f));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f,
+                           sl_ctrl::computeOvpRegenScale(bench.vin_ovp_foldback_v));
+  TEST_ASSERT_FLOAT_WITHIN(0.02f, 0.5f, sl_ctrl::computeOvpRegenScale(mid, bench));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f,
+                           sl_ctrl::computeOvpRegenScale(bench.vin_ovp_hard_v, bench));
   TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, sl_ctrl::computeOvpRegenScale(14.5f));
+  const auto& lipo = sl_cfg::kProfileLiPo3SProd;
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f,
+                           sl_ctrl::computeOvpRegenScale(lipo.vin_ovp_foldback_v, lipo));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f,
+                           sl_ctrl::computeOvpRegenScale(lipo.vin_ovp_hard_v, lipo));
 }
 
 void test_clamp_and_state_machine_reject_nan_inf() {
@@ -553,7 +562,7 @@ void test_effective_current_limit_low_request_and_nan_vin() {
                            sl_ctrl::computeEffectiveCurrentLimit(0.0f, 1.2f, 12.0f, 2.5f));
   // NaN VIN must conservatively apply full sag foldback rather than 1.0x.
   const float nan_vin = sl_ctrl::computeEffectiveCurrentLimit(2.0f, 1.2f, NAN, 2.5f);
-  TEST_ASSERT_FLOAT_WITHIN(0.05f, 2.0f * sl_cfg::kVinFoldbackMinScale, nan_vin);
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 2.0f * sl_cfg::kProfileBench12V6A.vin_foldback_min_scale, nan_vin);
 }
 
 void test_plan_a_reverse_handoff_to_closed_loop() {
@@ -1019,6 +1028,29 @@ void test_power_profiles_enforce_hardware_limits() {
   TEST_ASSERT_EQUAL_FLOAT(2.0f, lipo.max_bus_current_a);
 }
 
+
+void test_stream_decoder_recovers_from_stray_header() {
+  sl_proto::StreamDecoder decoder;
+  sl_proto::Frame frame;
+  // A lone 0xAA (noise) must not permanently latch binary mode.
+  TEST_ASSERT_FALSE(decoder.feedByte(0xAA, &frame));
+  TEST_ASSERT_TRUE(decoder.inFrame());
+  TEST_ASSERT_EQUAL_UINT32(1, static_cast<uint32_t>(decoder.bufferedBytes()));
+  TEST_ASSERT_FALSE(decoder.feedByte('S', &frame));
+  TEST_ASSERT_FALSE(decoder.inFrame());
+  TEST_ASSERT_EQUAL_UINT32(0, static_cast<uint32_t>(decoder.bufferedBytes()));
+  // A valid frame still decodes after the stray byte.
+  uint8_t buf[sl_proto::kMaxFrameSize];
+  sl_proto::DualVelCommand cmd{100, -100, 1};
+  const size_t n = sl_proto::EncodeDualVel(buf, sizeof(buf), 7, cmd);
+  bool decoded = false;
+  for (size_t i = 0; i < n; ++i) {
+    if (decoder.feedByte(buf[i], &frame)) decoded = true;
+  }
+  TEST_ASSERT_TRUE(decoded);
+  TEST_ASSERT_EQUAL_UINT8(sl_proto::kCmdDualVel, static_cast<uint8_t>(frame.type));
+}
+
 void test_thermal_i2t_derates_then_trips() {
   sl_ctrl::ThermalI2tGuard guard;
   auto u = guard.update(2.2f, 0.01f);
@@ -1033,6 +1065,19 @@ void test_thermal_i2t_derates_then_trips() {
   TEST_ASSERT_EQUAL_FLOAT(0.0f, u.current_scale);
   guard.reset();
   TEST_ASSERT_FALSE(guard.tripped());
+}
+
+void test_thermal_i2t_recovers_after_cooling() {
+  sl_ctrl::ThermalI2tGuard guard;
+  sl_ctrl::ThermalUpdate u;
+  for (int i = 0; i < 8000 && !u.trip; ++i) u = guard.update(2.2f, 0.01f);
+  TEST_ASSERT_TRUE(u.trip);
+  TEST_ASSERT_TRUE(guard.tripped());
+  // Motor is disabled on trip: zero current lets the model cool below the warn threshold.
+  for (int i = 0; i < 6000 && guard.tripped(); ++i) u = guard.update(0.0f, 0.01f);
+  TEST_ASSERT_FALSE(guard.tripped());
+  TEST_ASSERT_FALSE(u.trip);
+  TEST_ASSERT_GREATER_THAN_FLOAT(0.0f, u.current_scale);
 }
 
 void test_sl_protocol_roundtrip_and_stream() {
@@ -1148,6 +1193,8 @@ int main() {
   RUN_TEST(test_low_speed_if_slip_slowback_reduces_frequency);
   RUN_TEST(test_power_profiles_enforce_hardware_limits);
   RUN_TEST(test_thermal_i2t_derates_then_trips);
+  RUN_TEST(test_stream_decoder_recovers_from_stray_header);
+  RUN_TEST(test_thermal_i2t_recovers_after_cooling);
   RUN_TEST(test_sl_protocol_roundtrip_and_stream);
   RUN_TEST(test_sl_protocol_fault_event_and_calib_ack);
   return UNITY_END();

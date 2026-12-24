@@ -1,6 +1,7 @@
 #include "umeonigiri_serial_bridge/foc_bridge_core.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <charconv>
@@ -14,6 +15,9 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kReopenIntervalS = 2.0;
+constexpr int kArmRoleTimeoutMs = 800;
+constexpr int kArmCalTimeoutMs = 8000;
+constexpr int kArmReadSliceMs = 20;
 
 FocParsedLine ParseFocLineView(std::string_view line) {
   FocParsedLine out;
@@ -257,6 +261,10 @@ void FocBridgeCore::EmergencyStopAll() {
     has_rx_sample_.fill(false);
     wheel_resyncing_.fill(false);
     last_sync_scale_ = 1.0;
+    last_target_rps_.fill(0.0);
+    last_sent_rps_.fill(0.0);
+    has_last_sent_rps_ = false;
+    sync_accel_hold_until_s_ = 0.0;
     active_links = links_;
   }
   // Waiting for an in-flight command batch guarantees the S frame is always written last,
@@ -309,77 +317,244 @@ void FocBridgeCore::OnCmdVel(double vx, double wz) {
   last_cmd_time_s_ = clock_();
 }
 
+bool FocBridgeCore::WriteArmCommand(std::size_t board_idx, std::string_view text,
+                                   std::string* error, std::uint64_t start_generation) {
+  std::lock_guard<std::mutex> tx_lock(tx_mtx_);
+  {
+    // Checked under tx_mtx_: an E-STOP either queued its S before this write (abort) or waits
+    // for us to finish and queues S afterwards (stop stays last on the wire).
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    if (stop_generation_ != start_generation || faulted_) {
+      if (error) {
+        *error = "arm aborted by concurrent stop or fault";
+      }
+      return false;
+    }
+  }
+  return WriteBoard(board_idx, text, error, true);
+}
+
+bool FocBridgeCore::StopRequested(std::uint64_t start_generation) const {
+  std::lock_guard<std::mutex> lock(state_mtx_);
+  return stop_generation_ != start_generation || faulted_;
+}
+
+bool FocBridgeCore::QueryRoleLocked(std::size_t board_idx,
+                                    const std::shared_ptr<SerialIo>& link, std::string* error,
+                                    std::uint64_t start_generation) {
+  const char* expected = FocRoleName(static_cast<FocBoardRole>(board_idx));
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(kArmRoleTimeoutMs);
+  auto next_send = std::chrono::steady_clock::now();
+  std::string rx;
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (std::chrono::steady_clock::now() >= next_send) {
+      std::string write_err;
+      if (!WriteArmCommand(board_idx, "R\n", &write_err, start_generation)) {
+        if (error) {
+          *error = write_err;
+        }
+        return false;
+      }
+      next_send = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+    }
+    uint8_t buf[128];
+    std::size_t n = 0;
+    try {
+      n = link->Read(buf, sizeof(buf), kArmReadSliceMs);
+    } catch (const std::exception& e) {
+      if (error) {
+        *error = std::string(expected) + ": role query read failed: " + e.what();
+      }
+      return false;
+    }
+    if (n == 0) {
+      continue;
+    }
+    rx.append(reinterpret_cast<const char*>(buf), n);
+    std::size_t start = 0;
+    std::size_t pos = 0;
+    while ((pos = rx.find('\n', start)) != std::string::npos) {
+      const std::string_view line(rx.data() + start, pos - start);
+      start = pos + 1;
+      const FocParsedLine parsed = ParseFocLineView(line);
+      if (parsed.role_name.empty()) {
+        continue;
+      }
+      if (parsed.role_name != expected) {
+        if (error) {
+          *error = std::string(expected) + ": role mismatch: got " + parsed.role_name +
+                   " expected " + expected;
+        }
+        return false;
+      }
+      return true;
+    }
+    if (start > 0) {
+      rx.erase(0, std::min(start, rx.size()));
+    }
+  }
+  if (error) {
+    *error = std::string(expected) + ": role query timeout (no #ROLE response)";
+  }
+  return false;
+}
+
+bool FocBridgeCore::WaitForCalOkLocked(std::size_t board_idx,
+                                       const std::shared_ptr<SerialIo>& link, int ch,
+                                       std::string* error, std::uint64_t start_generation) {
+  const std::string ok_prefix = std::string("#M") + std::to_string(ch) + " CAL_OK";
+  const std::string ch_prefix = std::string("#M") + std::to_string(ch) + " ";
+  const char* role = FocRoleName(static_cast<FocBoardRole>(board_idx));
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(kArmCalTimeoutMs);
+  std::string rx;
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (StopRequested(start_generation)) {
+      if (error) {
+        *error = "arm aborted by concurrent stop or fault";
+      }
+      return false;
+    }
+    uint8_t buf[256];
+    std::size_t n = 0;
+    try {
+      n = link->Read(buf, sizeof(buf), kArmReadSliceMs);
+    } catch (const std::exception& e) {
+      if (error) {
+        *error = std::string(role) + ": calibration read failed: " + e.what();
+      }
+      return false;
+    }
+    if (n == 0) {
+      continue;
+    }
+    rx.append(reinterpret_cast<const char*>(buf), n);
+    std::size_t start = 0;
+    std::size_t pos = 0;
+    while ((pos = rx.find('\n', start)) != std::string::npos) {
+      const std::string_view line(rx.data() + start, pos - start);
+      start = pos + 1;
+      if (line.rfind(ok_prefix, 0) == 0) {
+        return true;
+      }
+      const FocParsedLine parsed = ParseFocLineView(line);
+      bool failed = parsed.is_fault;
+      if (!failed && line.rfind("#ERR", 0) == 0) {
+        failed = true;
+      }
+      if (!failed && line.rfind(ch_prefix, 0) == 0) {
+        failed = line.find(" ERR") != std::string_view::npos ||
+                 line.find(" CAL_FAIL") != std::string_view::npos ||
+                 line.find(" ALIGN_FAIL") != std::string_view::npos;
+      }
+      if (failed) {
+        if (error) {
+          *error = std::string(role) + ": calibration failed: " + std::string(line);
+        }
+        return false;
+      }
+    }
+    if (start > 0) {
+      rx.erase(0, std::min(start, rx.size()));
+    }
+  }
+  if (error) {
+    *error = std::string(role) + ": calibration timeout on M" + std::to_string(ch);
+  }
+  return false;
+}
+
 bool FocBridgeCore::ArmAll(std::string* error) {
   std::lock_guard<std::mutex> arm_lock(arm_mtx_);
   std::uint64_t start_generation = 0;
   {
     std::lock_guard<std::mutex> lock(state_mtx_);
     faulted_ = false;
+    // Disarm before blocking calibration so StepControl cannot stream W during the handshake.
+    armed_ = false;
     start_generation = stop_generation_;
   }
-  char cmd[96];
+  // Wait for any in-flight StepControl batch; it re-checks armed_ and stops after this point.
+  {
+    std::lock_guard<std::mutex> drain(tx_mtx_);
+  }
+
+  char limit_cmd[48];
   const double safe_limit = std::isfinite(params_.current_limit_a) ? params_.current_limit_a : 1.0;
   const double limit = std::clamp(safe_limit, 0.5, 2.5);
-  const int arm_len =
-      std::snprintf(cmd, sizeof(cmd), "S\nM 0\nL %.2f\nC\nM 1\nL %.2f\nC\n", limit, limit);
-  const std::string_view arm_seq(
-      cmd, (arm_len > 0) ? static_cast<std::size_t>(std::min<int>(arm_len, sizeof(cmd) - 1)) : 0);
+  const int limit_len = std::snprintf(limit_cmd, sizeof(limit_cmd), "L %.2f\n", limit);
+  const std::string_view limit_view(
+      limit_cmd,
+      (limit_len > 0) ? static_cast<std::size_t>(std::min<int>(limit_len, sizeof(limit_cmd) - 1))
+                      : 0);
 
-  // Hold tx_mtx_ across the whole sequence so an E-STOP cannot interleave mid-arm; the
-  // generation check turns a stop that arrived while waiting for the lock into a rollback.
-  std::unique_lock<std::mutex> tx_lock(tx_mtx_);
-  bool aborted = false;
-  {
-    std::lock_guard<std::mutex> lock(state_mtx_);
-    aborted = (stop_generation_ != start_generation) || faulted_;
-  }
-  bool write_failed = false;
-  std::string failed_role;
-  std::string failed_err;
-  if (!aborted) {
-    for (std::size_t i = 0; i < kFocBoardCount; ++i) {
-      std::string err;
-      if (!WriteBoard(i, arm_seq, &err, true)) {
-        write_failed = true;
-        failed_role = FocRoleName(static_cast<FocBoardRole>(i));
-        failed_err = err;
-        break;
-      }
-    }
-  }
-  bool committed = false;
-  {
-    std::lock_guard<std::mutex> lock(state_mtx_);
-    if (!aborted && !write_failed && stop_generation_ == start_generation && !faulted_) {
-      target_motor_rps_.fill(0.0);
-      armed_ = true;
-      armed_at_s_ = clock_();
-      last_cmd_time_s_ = armed_at_s_;
-      committed = true;
-    } else if (stop_generation_ != start_generation || faulted_) {
-      aborted = true;
-    }
-  }
-  tx_lock.unlock();
-
-  if (write_failed) {
+  auto fail_arm = [&](const std::string& message) {
     {
       std::lock_guard<std::mutex> lock(state_mtx_);
       faulted_ = true;
     }
     EmergencyStopAll();
     if (error) {
-      *error = failed_role + ": " + failed_err;
+      *error = message;
     }
     return false;
+  };
+
+  for (std::size_t i = 0; i < kFocBoardCount; ++i) {
+    if (StopRequested(start_generation)) {
+      return fail_arm("arm aborted by concurrent stop or fault");
+    }
+    std::string err;
+    const std::shared_ptr<SerialIo> link = EnsureLink(i, &err, true);
+    if (!link) {
+      return fail_arm(std::string(FocRoleName(static_cast<FocBoardRole>(i))) +
+                      ": link unavailable: " + err);
+    }
+    std::lock_guard<std::mutex> rx_lock(rx_mtx_[i]);
+    if (!QueryRoleLocked(i, link, &err, start_generation)) {
+      return fail_arm(err);
+    }
+    if (StopRequested(start_generation)) {
+      return fail_arm("arm aborted by concurrent stop or fault");
+    }
+    if (!WriteArmCommand(i, "S\n", &err, start_generation)) {
+      return fail_arm(std::string(FocRoleName(static_cast<FocBoardRole>(i))) +
+                      ": stop write failed: " + err);
+    }
+    for (int ch = 0; ch < 2; ++ch) {
+      std::string seq;
+      seq += "M ";
+      seq += (ch == 0) ? '0' : '1';
+      seq += "\n";
+      seq.append(limit_view);
+      seq += "C\n";
+      if (!WriteArmCommand(i, seq, &err, start_generation)) {
+        return fail_arm(std::string(FocRoleName(static_cast<FocBoardRole>(i))) + ": M" +
+                        std::to_string(ch) + " calibration write failed: " + err);
+      }
+      if (!WaitForCalOkLocked(i, link, ch, &err, start_generation)) {
+        return fail_arm(err);
+      }
+    }
+  }
+
+  bool committed = false;
+  {
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    if (stop_generation_ == start_generation && !faulted_) {
+      target_motor_rps_.fill(0.0);
+      last_target_rps_.fill(0.0);
+      last_sent_rps_.fill(0.0);
+      has_last_sent_rps_ = false;
+      armed_ = true;
+      armed_at_s_ = clock_();
+      last_cmd_time_s_ = armed_at_s_;
+      committed = true;
+    }
   }
   if (!committed) {
-    // A concurrent stop/fault wins over an in-flight arm sequence on every board.
-    EmergencyStopAll();
-    if (error) {
-      *error = aborted ? "arm aborted by concurrent stop or fault" : "arm failed";
-    }
-    return false;
+    return fail_arm("arm aborted by concurrent stop or fault");
   }
   return true;
 }
@@ -410,6 +585,7 @@ double FocBridgeCore::ComputeCooperativeSyncScaleLocked(
   const double min_target_rps = std::isfinite(params_.sync_min_target_rps)
                                     ? std::max(params_.sync_min_target_rps, 1e-3)
                                     : 1.0;
+  const bool accel_hold = now_s < sync_accel_hold_until_s_;
   double scale = 1.0;
   for (std::size_t i = 0; i < 6; ++i) {
     if (!has_rx_sample_[i]) {
@@ -427,6 +603,20 @@ double FocBridgeCore::ComputeCooperativeSyncScaleLocked(
       scale = std::min(scale, min_scale);
       continue;
     }
+    if (accel_hold || !has_last_sent_rps_) {
+      continue;
+    }
+    // Ratio is measured against the previous sent command, not the new target: a wheel that
+    // correctly followed a scaled-down command must not pin the whole rover at min_scale.
+    const double prev_cmd = last_sent_rps_[i];
+    const double abs_prev = std::abs(prev_cmd);
+    if (!std::isfinite(abs_prev) || abs_prev < min_target_rps || abs_cmd < min_target_rps) {
+      continue;
+    }
+    // Direction reversal is an acceleration transient, not a lag.
+    if (cmd_rps[i] * prev_cmd <= 0.0) {
+      continue;
+    }
     const std::size_t board_idx = i / 2;
     const bool inv = (i % 2 == 0) ? params_.boards[board_idx].invert_m0
                                   : params_.boards[board_idx].invert_m1;
@@ -434,7 +624,7 @@ double FocBridgeCore::ComputeCooperativeSyncScaleLocked(
     const double meas_board_rps = inv ? -measured_motor_rps_[i] : measured_motor_rps_[i];
     const bool same_dir = (cmd_rps[i] > 0.0 && meas_board_rps > 0.0) ||
                           (cmd_rps[i] < 0.0 && meas_board_rps < 0.0);
-    const double ratio = same_dir ? (std::abs(meas_board_rps) / abs_cmd) : 0.0;
+    const double ratio = same_dir ? (std::abs(meas_board_rps) / abs_prev) : 0.0;
     if (ratio < lag_threshold) {
       scale = std::min(scale, std::clamp(ratio, min_scale, 1.0));
     }
@@ -460,13 +650,28 @@ void FocBridgeCore::StepControl(double now_s) {
     // Fail-safe to zero velocity if clock or timeout parameter is invalid.
     const bool timed_out =
         !valid_now || !valid_timeout || (now_s >= last_cmd_time_s_ + params_.cmd_timeout_s);
-    send_rps = timed_out ? std::array<double, 6>{0, 0, 0, 0, 0, 0} : target_motor_rps_;
+    const std::array<double, 6> raw_target = target_motor_rps_;
+    send_rps = timed_out ? std::array<double, 6>{0, 0, 0, 0, 0, 0} : raw_target;
+    // Rising target magnitude: hold off lag-based sync while the wheels accelerate to it.
+    const double grace =
+        std::isfinite(params_.sync_accel_grace_s) && params_.sync_accel_grace_s > 0.0
+            ? params_.sync_accel_grace_s
+            : 0.0;
+    if (!timed_out && valid_now && has_last_sent_rps_) {
+      for (std::size_t i = 0; i < 6; ++i) {
+        if (std::abs(raw_target[i]) > std::abs(last_target_rps_[i])) {
+          sync_accel_hold_until_s_ = now_s + grace;
+          break;
+        }
+      }
+    }
     last_sync_scale_ = timed_out ? 1.0 : ComputeCooperativeSyncScaleLocked(now_s, send_rps);
     if (last_sync_scale_ < 1.0) {
       for (double& v : send_rps) {
         v *= last_sync_scale_;
       }
     }
+    last_target_rps_ = raw_target;
     generation = stop_generation_;
   }
 
@@ -498,6 +703,11 @@ void FocBridgeCore::StepControl(double now_s) {
       return;
     }
   }
+  {
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    last_sent_rps_ = send_rps;
+    has_last_sent_rps_ = true;
+  }
 }
 
 bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* fault_msg) {
@@ -511,9 +721,70 @@ bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* f
 
   uint8_t buf[256];
   std::size_t n = 0;
-  try {
-    n = link->Read(buf, sizeof(buf), timeout_ms);
-  } catch (const std::exception& e) {
+  bool read_failed = false;
+  std::string read_error;
+  bool saw_fault = false;
+  std::string local_fault_text;
+  std::vector<FocTelemetrySample> samples;
+
+  {
+    // ArmAll holds rx_mtx_[board] for its role/CAL_OK handshake; PollRx waits (<=20 ms read)
+    // and never steals those response lines. Release before fault handling to avoid lock cycles.
+    std::lock_guard<std::mutex> rx_lock(rx_mtx_[board_idx]);
+    try {
+      n = link->Read(buf, sizeof(buf), timeout_ms);
+    } catch (const std::exception& e) {
+      read_failed = true;
+      read_error = e.what();
+    }
+    if (!read_failed && n > 0) {
+      bool link_current = false;
+      {
+        std::lock_guard<std::mutex> lock(state_mtx_);
+        link_current = (links_[board_idx] == link);
+      }
+      if (!link_current) {
+        return false;
+      }
+      const std::string expected_role = FocRoleName(static_cast<FocBoardRole>(board_idx));
+      std::lock_guard<std::mutex> io_lock(io_mtx_[board_idx]);
+      std::string& rx = rx_buffers_[board_idx];
+      constexpr std::size_t kMaxRxBufferBytes = 8192;
+      if (rx.size() + n > kMaxRxBufferBytes) {
+        rx.clear();
+      }
+      rx.append(reinterpret_cast<const char*>(buf), n);
+      std::size_t line_start = 0;
+      std::size_t pos = 0;
+      while ((pos = rx.find('\n', line_start)) != std::string::npos) {
+        const std::string_view line(rx.data() + line_start, pos - line_start);
+        line_start = pos + 1;
+        const FocParsedLine parsed = ParseFocLineView(line);
+        if (!parsed.role_name.empty()) {
+          if (parsed.role_name != expected_role) {
+            saw_fault = true;
+            local_fault_text = "#ROLE mismatch: got " + parsed.role_name + " expected " +
+                               expected_role;
+            break;
+          }
+          continue;
+        }
+        if (parsed.is_fault) {
+          saw_fault = true;
+          local_fault_text = parsed.fault_text;
+          break;
+        } else if (parsed.has_telemetry &&
+                   (parsed.telemetry.ch == 0 || parsed.telemetry.ch == 1)) {
+          samples.push_back(parsed.telemetry);
+        }
+      }
+      if (line_start > 0 && !rx.empty()) {
+        rx.erase(0, std::min(line_start, rx.size()));
+      }
+    }
+  }
+
+  if (read_failed) {
     DropLink(board_idx, link);
     bool was_armed = false;
     {
@@ -527,51 +798,13 @@ bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* f
       EmergencyStopAll();
       if (fault_msg) {
         *fault_msg = std::string(FocRoleName(static_cast<FocBoardRole>(board_idx))) +
-                     " link dropped: " + e.what();
+                     " link dropped: " + read_error;
       }
     }
     return false;
   }
   if (n == 0) {
     return true;
-  }
-
-  {
-    std::lock_guard<std::mutex> lock(state_mtx_);
-    // Discard bytes read from a link that was dropped or replaced while Read() blocked.
-    if (links_[board_idx] != link) {
-      return false;
-    }
-  }
-
-  bool saw_fault = false;
-  std::string local_fault_text;
-  std::vector<FocTelemetrySample> samples;
-  {
-    std::lock_guard<std::mutex> io_lock(io_mtx_[board_idx]);
-    std::string& rx = rx_buffers_[board_idx];
-    constexpr std::size_t kMaxRxBufferBytes = 8192;
-    if (rx.size() + n > kMaxRxBufferBytes) {
-      rx.clear();
-    }
-    rx.append(reinterpret_cast<const char*>(buf), n);
-    std::size_t line_start = 0;
-    std::size_t pos = 0;
-    while ((pos = rx.find('\n', line_start)) != std::string::npos) {
-      const std::string_view line(rx.data() + line_start, pos - line_start);
-      line_start = pos + 1;
-      const FocParsedLine parsed = ParseFocLineView(line);
-      if (parsed.is_fault) {
-        saw_fault = true;
-        local_fault_text = parsed.fault_text;
-        break;
-      } else if (parsed.has_telemetry && (parsed.telemetry.ch == 0 || parsed.telemetry.ch == 1)) {
-        samples.push_back(parsed.telemetry);
-      }
-    }
-    if (line_start > 0 && !rx.empty()) {
-      rx.erase(0, std::min(line_start, rx.size()));
-    }
   }
 
   if (!saw_fault && !samples.empty()) {

@@ -31,6 +31,9 @@ class ThermalI2tGuard {
     tripped_ = false;
   }
 
+  // Explicit fault clear (S command): release the latch while keeping the modelled energy.
+  void clearTrip() { tripped_ = false; }
+
   const ThermalI2tConfig& config() const { return cfg_; }
   float energy() const { return energy_; }
   bool tripped() const { return tripped_; }
@@ -58,12 +61,16 @@ class ThermalI2tGuard {
       tripped_ = true;
     }
     if (tripped_) {
-      energy_ = cfg_.e_trip_a2s;
-      out.energy_a2s = energy_;
-      out.current_scale = 0.0f;
-      out.warn = true;
-      out.trip = true;
-      return out;
+      // Cool down while disabled; release the latch once energy falls to the warn threshold.
+      if (energy_ <= cfg_.e_warn_a2s) {
+        tripped_ = false;
+      } else {
+        out.energy_a2s = energy_;
+        out.current_scale = 0.0f;
+        out.warn = true;
+        out.trip = true;
+        return out;
+      }
     }
     out.energy_a2s = energy_;
     if (energy_ >= cfg_.e_warn_a2s) {

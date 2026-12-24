@@ -29,6 +29,9 @@ class FakeFocSerial final : public SerialIo {
       on_write();
     }
     tx_log.append(reinterpret_cast<const char*>(data), len);
+    if (auto_respond) {
+      Respond(reinterpret_cast<const char*>(data), len);
+    }
   }
   void Flush() override {}
   void ResetInputBuffer() override {}
@@ -46,8 +49,37 @@ class FakeFocSerial final : public SerialIo {
     return n;
   }
 
+  void Respond(const char* data, std::size_t len) {
+    line_buf.append(data, len);
+    std::size_t pos = 0;
+    while ((pos = line_buf.find('\n', 0)) != std::string::npos) {
+      std::string line = line_buf.substr(0, pos);
+      line_buf.erase(0, pos + 1);
+      while (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+      }
+      if (line == "R") {
+        rx_queue += "#ROLE " + role + "\n";
+      } else if (line == "S" || line == "s") {
+        rx_queue += "#STOP both\n";
+      } else if (line == "M 0") {
+        selected_ch = 0;
+        rx_queue += "#CH 0\n";
+      } else if (line == "M 1") {
+        selected_ch = 1;
+        rx_queue += "#CH 1\n";
+      } else if (!line.empty() && line[0] == 'C') {
+        rx_queue += "#M" + std::to_string(selected_ch) + " CAL_OK 0.0000 rad\n";
+      }
+    }
+  }
+
   std::string tx_log;
   std::string rx_queue;
+  std::string role = "FRONT";
+  std::string line_buf;
+  int selected_ch = 0;
+  bool auto_respond = true;
   bool throw_on_write = false;
   bool throw_on_read = false;
   std::function<void()> on_write;
@@ -123,6 +155,9 @@ TEST(FocBridgeCoreTest, ArmStepAndCrossBoardFaultStopsAll) {
       std::make_shared<FakeFocSerial>(),
       std::make_shared<FakeFocSerial>(),
   };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
   double now = 10.0;
   FocBridgeCore core(
       DefaultParams(),
@@ -169,6 +204,9 @@ TEST(FocBridgeCoreTest, TelemetryUpdatesMeasuredWheelRadPerSec) {
       std::make_shared<FakeFocSerial>(),
       std::make_shared<FakeFocSerial>(),
   };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
   auto params = DefaultParams();
   params.boards[0].invert_m1 = true;
 
@@ -195,6 +233,9 @@ TEST(FocBridgeCoreTest, CooperativeSyncSlowsAllWheelsWhenOneWheelLags) {
       std::make_shared<FakeFocSerial>(),
       std::make_shared<FakeFocSerial>(),
   };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
   auto params = DefaultParams();
   params.max_motor_rps = 6.0;
   double now = 5.0;
@@ -210,6 +251,8 @@ TEST(FocBridgeCoreTest, CooperativeSyncSlowsAllWheelsWhenOneWheelLags) {
   ASSERT_TRUE(core.ArmAll());
   // Command straight forward at max_motor_rps = 6.0 on all 6 wheels.
   core.OnCmdVel(0.22, 0.0);
+  // First tick establishes the previous sent command (no lag ratio on the first tick).
+  core.StepControl(now);
   // Front-left (ch 0) is lagging at 50% speed (3.0 / 6.0 = 0.50 < 0.65 threshold).
   boards[0]->rx_queue = "5.000,0,1.0,3.000,1.40,OPENLOOP_PLANB\n";
   ASSERT_TRUE(core.PollRx(0, 0));
@@ -230,6 +273,9 @@ TEST(FocBridgeCoreTest, CooperativeSyncSlowsAllWheelsOnResyncMode) {
       std::make_shared<FakeFocSerial>(),
       std::make_shared<FakeFocSerial>(),
   };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
   auto params = DefaultParams();
   params.max_motor_rps = 6.0;
   double now = 8.0;
@@ -267,6 +313,9 @@ TEST(FocBridgeCoreTest, FaultClearedDoesNotTriggerFaultOrEstop) {
       std::make_shared<FakeFocSerial>(),
       std::make_shared<FakeFocSerial>(),
   };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
   FocBridgeCore core(
       DefaultParams(),
       [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
@@ -327,6 +376,10 @@ TEST(FocBridgeCoreTest, DropLinkClearsPartialRxBufferSoReconnectDetectsFault) {
   auto second_front = std::make_shared<FakeFocSerial>();
   auto mid = std::make_shared<FakeFocSerial>();
   auto rear = std::make_shared<FakeFocSerial>();
+  first_front->role = "FRONT";
+  second_front->role = "FRONT";
+  mid->role = "MID";
+  rear->role = "REAR";
   int front_opens = 0;
   double now = 1.0;
 
@@ -364,6 +417,9 @@ TEST(FocBridgeCoreTest, CooperativeSyncGuardsNonPositiveMinTargetRps) {
       std::make_shared<FakeFocSerial>(),
       std::make_shared<FakeFocSerial>(),
   };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
   auto params = DefaultParams();
   params.sync_min_target_rps = 0.0;
   double now = 2.0;
@@ -399,6 +455,9 @@ TEST(FocBridgeCoreTest, GuardAndOcTotalLinesTriggerFaultAndCrossBoardEstop) {
       std::make_shared<FakeFocSerial>(),
       std::make_shared<FakeFocSerial>(),
   };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
   FocBridgeCore core(
       DefaultParams(),
       [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
@@ -435,6 +494,9 @@ TEST(FocBridgeCoreTest, ArmSettleWindowGatesStepControlAndClampsCurrentLimit) {
       std::make_shared<FakeFocSerial>(),
       std::make_shared<FakeFocSerial>(),
   };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
   auto params = DefaultParams();
   params.current_limit_a = 4.5;  // Must clamp to 2.50 A
   params.arm_settle_s = 2.5;
@@ -475,6 +537,9 @@ TEST(FocBridgeCoreTest, DropLinkResetsMeasuredWheelVelocityAndResyncFlag) {
       std::make_shared<FakeFocSerial>(),
       std::make_shared<FakeFocSerial>(),
   };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
   double now = 5.0;
   FocBridgeCore core(
       DefaultParams(),
@@ -503,6 +568,9 @@ TEST(FocBridgeCoreTest, StepControlFailsSafeToZeroOnNonFiniteClock) {
       std::make_shared<FakeFocSerial>(),
       std::make_shared<FakeFocSerial>(),
   };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
   double now = 10.0;
   FocBridgeCore core(
       DefaultParams(),
@@ -538,6 +606,9 @@ TEST(FocBridgeCoreTest, CooperativeSyncGuardsNonFiniteConfigParameters) {
       std::make_shared<FakeFocSerial>(),
       std::make_shared<FakeFocSerial>(),
   };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
   auto params = DefaultParams();
   const double nan = std::numeric_limits<double>::quiet_NaN();
   params.sync_slowdown_min_scale = nan;
@@ -569,6 +640,9 @@ TEST(FocBridgeCoreTest, PollRxBoundsBufferOnMalformedStreamAndHandlesFaultWriteT
       std::make_shared<FakeFocSerial>(),
       std::make_shared<FakeFocSerial>(),
   };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
   FocBridgeCore core(
       DefaultParams(),
       [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
@@ -609,6 +683,9 @@ TEST(FocBridgeCoreTest, ConcurrentStopDuringStepControlWritesStopLast) {
       std::make_shared<FakeFocSerial>(),
       std::make_shared<FakeFocSerial>(),
   };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
   double now = 10.0;
   FocBridgeCore core(
       DefaultParams(),
@@ -655,6 +732,9 @@ TEST(FocBridgeCoreTest, ConcurrentFaultDuringArmNeverLeavesMotorsArmed) {
       std::make_shared<FakeFocSerial>(),
       std::make_shared<FakeFocSerial>(),
   };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
   WriteGate gate;
   boards[0]->on_write = [&gate] { gate.BlockOnce(); };
   FocBridgeCore core(
@@ -687,6 +767,142 @@ TEST(FocBridgeCoreTest, ConcurrentFaultDuringArmNeverLeavesMotorsArmed) {
   EXPECT_FALSE(core.is_armed());
   EXPECT_TRUE(core.is_faulted());
   EXPECT_NE(fault_msg.find("VIN_SAG"), std::string::npos);
+}
+
+TEST(FocBridgeCoreTest, CooperativeSyncDoesNotStickAtMinScaleWhenWheelTracksScaledCommand) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
+  auto params = DefaultParams();
+  params.max_motor_rps = 6.0;
+  double now = 5.0;
+  FocBridgeCore core(
+      params,
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [&] { return now; });
+
+  ASSERT_TRUE(core.ArmAll());
+  core.OnCmdVel(0.22, 0.0);
+  core.StepControl(now);  // prev sent = 6.0 rps
+  boards[0]->rx_queue = "5.000,0,1.0,3.000,1.40,OPENLOOP_PLANB\n";
+  ASSERT_TRUE(core.PollRx(0, 0));
+  core.StepControl(now);
+  ASSERT_NEAR(core.last_sync_scale(), 0.50, 1e-3);  // scaled all wheels to 3.0
+
+  // Wheel now tracks the scaled command (measured 3.0 vs previous sent 3.0): release to 1.0.
+  boards[0]->rx_queue = "5.020,0,1.0,3.000,1.40,OPENLOOP_PLANB\n";
+  ASSERT_TRUE(core.PollRx(0, 0));
+  for (auto& b : boards) b->tx_log.clear();
+  now = 5.02;
+  core.StepControl(now);
+  EXPECT_DOUBLE_EQ(core.last_sync_scale(), 1.0);
+  for (const auto& b : boards) {
+    EXPECT_NE(b->tx_log.find("W 6.000\n"), std::string::npos);
+  }
+}
+
+TEST(FocBridgeCoreTest, CooperativeSyncSuppressedDuringTargetAcceleration) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
+  auto params = DefaultParams();
+  params.max_motor_rps = 6.0;
+  double now = 5.0;
+  FocBridgeCore core(
+      params,
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [&] { return now; });
+
+  ASSERT_TRUE(core.ArmAll());
+  core.OnCmdVel(0.11, 0.0);  // ~3 rps target
+  core.StepControl(now);
+  core.OnCmdVel(0.22, 0.0);  // target rises to 6 rps -> acceleration window
+  boards[0]->rx_queue = "5.000,0,1.0,1.000,1.40,OPENLOOP_PLANB\n";
+  ASSERT_TRUE(core.PollRx(0, 0));
+  for (auto& b : boards) b->tx_log.clear();
+  core.StepControl(now);
+  EXPECT_DOUBLE_EQ(core.last_sync_scale(), 1.0);
+  for (const auto& b : boards) {
+    EXPECT_NE(b->tx_log.find("W 6.000\n"), std::string::npos);
+  }
+}
+
+TEST(FocBridgeCoreTest, ArmAllRoleMismatchFailsClosedAndStopsAllBoards) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "FRONT";  // wrong: MID port flashed with FRONT firmware
+  boards[2]->role = "REAR";
+  FocBridgeCore core(
+      DefaultParams(),
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [] { return 1.0; });
+
+  std::string error;
+  EXPECT_FALSE(core.ArmAll(&error));
+  EXPECT_NE(error.find("role mismatch"), std::string::npos);
+  EXPECT_FALSE(core.is_armed());
+  EXPECT_TRUE(core.is_faulted());
+  // Every board whose link was opened before the mismatch receives S; board 2 is untouched.
+  for (std::size_t i = 0; i < 2; ++i) {
+    EXPECT_NE(boards[i]->tx_log.find("S\n"), std::string::npos);
+  }
+  EXPECT_EQ(boards[2]->tx_log.find("C\n"), std::string::npos);
+}
+
+TEST(FocBridgeCoreTest, PollRxRoleMismatchTriggersImmediateEstop) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
+  FocBridgeCore core(
+      DefaultParams(),
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [] { return 1.0; });
+  ASSERT_TRUE(core.ArmAll());
+  for (auto& b : boards) b->tx_log.clear();
+  boards[0]->rx_queue = "#ROLE REAR\n";
+  std::string fault;
+  ASSERT_TRUE(core.PollRx(0, 0, &fault));
+  EXPECT_NE(fault.find("mismatch"), std::string::npos);
+  EXPECT_FALSE(core.is_armed());
+  EXPECT_TRUE(core.is_faulted());
+  for (const auto& b : boards) {
+    EXPECT_NE(b->tx_log.find("S\n"), std::string::npos);
+  }
 }
 
 }  // namespace
