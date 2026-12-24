@@ -31,6 +31,8 @@ double NowSeconds() {
 class FocBridgeNode final : public rclcpp::Node {
  public:
   FocBridgeNode() : Node(kNodeName) {
+    // Arm handshake blocks for seconds; E-STOP/stop services must stay responsive concurrently.
+    service_cb_group_ = create_callback_group(rclcpp::CallbackGroupType::Reentrant);
     FocBridgeParams params;
     params.boards[0].port = declare_parameter<std::string>("front_port", "");
     params.boards[1].port = declare_parameter<std::string>("mid_port", "");
@@ -138,6 +140,8 @@ class FocBridgeNode final : public rclcpp::Node {
     cmd_vel_topic_ = cmd_vel_topic;
 
     estop_pub_ = create_publisher<std_msgs::msg::Bool>("/estop", 10);
+    rclcpp::SubscriptionOptions estop_options;
+    estop_options.callback_group = service_cb_group_;
     estop_sub_ = create_subscription<std_msgs::msg::Bool>(
         "/estop", 10, [this](const std_msgs::msg::Bool& msg) {
           estop_active_.store(msg.data, std::memory_order_release);
@@ -147,7 +151,8 @@ class FocBridgeNode final : public rclcpp::Node {
           } else {
             RCLCPP_INFO(get_logger(), "FOC E-STOP cleared via /estop (re-arm via /foc/arm required)");
           }
-        });
+        },
+        estop_options);
 
     wheel_pub_ = create_publisher<sensor_msgs::msg::JointState>("/foc/wheel_states", 10);
     wheel_state_msg_.name = {"fl_wheel", "fr_wheel", "ml_wheel",
@@ -172,7 +177,8 @@ class FocBridgeNode final : public rclcpp::Node {
           } else {
             res->message = "All 3 FOC boards armed (R + CAL_OK)";
           }
-        });
+        },
+        rmw_qos_profile_services_default, service_cb_group_);
 
     stop_srv_ = create_service<std_srvs::srv::Trigger>(
         "/foc/stop",
@@ -181,7 +187,8 @@ class FocBridgeNode final : public rclcpp::Node {
           core_->StopAll();
           res->success = true;
           res->message = "All 3 FOC boards stopped (S)";
-        });
+        },
+        rmw_qos_profile_services_default, service_cb_group_);
 
     const auto period = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::duration<double>(1.0 / control_hz));
@@ -264,6 +271,7 @@ class FocBridgeNode final : public rclcpp::Node {
   std::unique_ptr<FocBridgeCore> core_;
   std::atomic<bool> rx_stop_{false};
   std::atomic<bool> estop_active_{false};
+  rclcpp::CallbackGroup::SharedPtr service_cb_group_;
   bool fault_reported_{false};
   std::array<std::thread, kFocBoardCount> rx_threads_;
   std::string cmd_vel_topic_{"/cmd_vel"};
@@ -290,7 +298,9 @@ int main(int argc, char** argv) {
     rclcpp::shutdown();
     return 1;
   }
-  rclcpp::spin(node);
+  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 3);
+  executor.add_node(node);
+  executor.spin();
   node.reset();
   rclcpp::shutdown();
   return 0;
