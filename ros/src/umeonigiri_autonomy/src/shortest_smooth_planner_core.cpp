@@ -32,6 +32,10 @@ PlannerConfig SanitizePlannerConfig(PlannerConfig cfg) {
   cfg.smooth_weight = std::clamp(finite_or(cfg.smooth_weight, 0.45), 0.0, 10.0);
   cfg.data_weight = std::clamp(finite_or(cfg.data_weight, 0.015), 0.0, 10.0);
   cfg.max_expansions = std::clamp(cfg.max_expansions, 1000, 10000000);
+  cfg.footprint.erase(
+      std::remove_if(cfg.footprint.begin(), cfg.footprint.end(),
+                     [](const Point2D& p) { return !std::isfinite(p.x) || !std::isfinite(p.y); }),
+      cfg.footprint.end());
   return cfg;
 }
 
@@ -63,11 +67,16 @@ PlanResult PlanShortestSmoothPath(
   }
 
   const int max_snap_cells = std::max(1, std::min(512, std::max(grid.width, grid.height)));
-  const double raw_snap = std::ceil(cfg.goal_tolerance_m / grid.resolution);
-  const int snap_cells = static_cast<int>(
-      std::clamp(raw_snap, 1.0, static_cast<double>(max_snap_cells)));
-  if (!SnapToFreeCell(grid, sx, sy, snap_cells, cfg.obstacle_cost, cfg.allow_unknown) ||
-      !SnapToFreeCell(grid, gx, gy, snap_cells, cfg.obstacle_cost, cfg.allow_unknown)) {
+  const double raw_goal_snap = std::ceil(cfg.goal_tolerance_m / grid.resolution);
+  const int goal_snap_cells = static_cast<int>(
+      std::clamp(raw_goal_snap, 1.0, static_cast<double>(max_snap_cells)));
+  // Start pose can transiently sit inside inflated/inscribed cells (e.g. after SLAM TF correction);
+  // decouple start recovery snap radius from tight goal_tolerance_m so replanning does not deadlock.
+  const double start_snap_m = std::max(cfg.goal_tolerance_m, 0.35);
+  const int start_snap_cells = static_cast<int>(
+      std::clamp(std::ceil(start_snap_m / grid.resolution), 1.0, static_cast<double>(max_snap_cells)));
+  if (!SnapToFreeCell(grid, sx, sy, start_snap_cells, cfg.obstacle_cost, cfg.allow_unknown) ||
+      !SnapToFreeCell(grid, gx, gy, goal_snap_cells, cfg.obstacle_cost, cfg.allow_unknown)) {
     return result;
   }
 
@@ -129,42 +138,14 @@ PlanResult PlanWithPathHysteresis(
     }
 
     if (best_d2 <= safe_max_dev * safe_max_dev && best_idx + 1 < prev_poses.size()) {
+      const std::vector<Point2D> perimeter = BuildFootprintPerimeter(cfg.footprint, grid.resolution);
       // Verify the entire remaining tail is still collision-free on the live costmap.
-      // Only invalidate on obstacle_cost (inscribed/lethal) so valid inflated-passage
-      // paths do not trigger 1 Hz replan oscillation.
-      bool tail_clear = true;
+      // Only invalidate on obstacle_cost (inscribed/lethal) or footprint lethal contact
+      // so valid inflated-passage paths do not trigger replan oscillation.
       std::size_t first_blocked = prev_poses.size();
       double rem_len = 0.0;
-      int prev_mx = 0;
-      int prev_my = 0;
-      for (std::size_t i = best_idx; i < prev_poses.size(); ++i) {
-        int mx = 0, my = 0;
-        if (!std::isfinite(prev_poses[i].yaw) ||
-            !WorldToMap(grid, prev_poses[i].x, prev_poses[i].y, mx, my)) {
-          tail_clear = false;
-          first_blocked = i;
-          break;
-        }
-        const uint8_t c = CellCost(grid, mx, my);
-        if (!IsTraversable(c, cfg.obstacle_cost, cfg.allow_unknown)) {
-          tail_clear = false;
-          first_blocked = i;
-          break;
-        }
-        if (i > best_idx) {
-          if ((std::abs(mx - prev_mx) > 1 || std::abs(my - prev_my) > 1) &&
-              !LineOfSightClear(grid, prev_mx, prev_my, mx, my, cfg.obstacle_cost, cfg.allow_unknown)) {
-            tail_clear = false;
-            first_blocked = i;
-            break;
-          }
-          const double sdx = prev_poses[i].x - prev_poses[i - 1].x;
-          const double sdy = prev_poses[i].y - prev_poses[i - 1].y;
-          rem_len += std::sqrt(sdx * sdx + sdy * sdy);
-        }
-        prev_mx = mx;
-        prev_my = my;
-      }
+      const bool tail_clear = CheckPoseRangeClear(
+          grid, prev_poses, best_idx, cfg, perimeter, &rem_len, &first_blocked);
 
       if (tail_clear && rem_len > 0.02) {
         // Fast O(dist) straight-line shortcut check before considering a full replan.
@@ -190,11 +171,15 @@ PlanResult PlanWithPathHysteresis(
         // Keep 1 pose behind best_idx only when that pose and connecting segment are verified obstacle-free.
         std::size_t start_idx = best_idx;
         if (best_idx > 0 && std::isfinite(prev_poses[best_idx - 1].yaw)) {
+          const auto& prev_p = prev_poses[best_idx - 1];
           int pmx = 0, pmy = 0, bmx = 0, bmy = 0;
-          if (WorldToMap(grid, prev_poses[best_idx - 1].x, prev_poses[best_idx - 1].y, pmx, pmy) &&
+          if (WorldToMap(grid, prev_p.x, prev_p.y, pmx, pmy) &&
               WorldToMap(grid, prev_poses[best_idx].x, prev_poses[best_idx].y, bmx, bmy) &&
               IsTraversable(CellCost(grid, pmx, pmy), cfg.obstacle_cost, cfg.allow_unknown) &&
-              LineOfSightClear(grid, pmx, pmy, bmx, bmy, cfg.obstacle_cost, cfg.allow_unknown)) {
+              LineOfSightClear(grid, pmx, pmy, bmx, bmy, cfg.obstacle_cost, cfg.allow_unknown) &&
+              FootprintPoseClear(grid, prev_p.x, prev_p.y,
+                                 std::cos(prev_p.yaw), std::sin(prev_p.yaw),
+                                 perimeter, cfg.allow_unknown)) {
             start_idx = best_idx - 1;
           }
         }
@@ -222,7 +207,10 @@ PlanResult PlanWithPathHysteresis(
             continue;
           }
           const uint8_t c = CellCost(grid, mx, my);
-          if (IsTraversable(c, cfg.safety_cost, cfg.allow_unknown)) {
+          if (IsTraversable(c, cfg.safety_cost, cfg.allow_unknown) &&
+              FootprintPoseClear(grid, prev_poses[i].x, prev_poses[i].y,
+                                 std::cos(prev_poses[i].yaw), std::sin(prev_poses[i].yaw),
+                                 perimeter, cfg.allow_unknown)) {
             if (std::isfinite(prev_poses[i - 1].x) && std::isfinite(prev_poses[i - 1].y)) {
               clear_dist_m += std::hypot(prev_poses[i].x - prev_poses[i - 1].x,
                                          prev_poses[i].y - prev_poses[i - 1].y);
@@ -238,26 +226,8 @@ PlanResult PlanWithPathHysteresis(
 
         if (rejoin_idx + 10 < prev_poses.size()) {
           // Verify the remaining tail after rejoin_idx is completely obstacle-free.
-          bool suffix_clear = true;
-          int smx_prev = 0;
-          int smy_prev = 0;
-          for (std::size_t i = rejoin_idx; i < prev_poses.size(); ++i) {
-            int mx = 0, my = 0;
-            if (!std::isfinite(prev_poses[i].yaw) ||
-                !WorldToMap(grid, prev_poses[i].x, prev_poses[i].y, mx, my) ||
-                !IsTraversable(CellCost(grid, mx, my), cfg.obstacle_cost, cfg.allow_unknown)) {
-              suffix_clear = false;
-              break;
-            }
-            if (i > rejoin_idx &&
-                (std::abs(mx - smx_prev) > 1 || std::abs(my - smy_prev) > 1) &&
-                !LineOfSightClear(grid, smx_prev, smy_prev, mx, my, cfg.obstacle_cost, cfg.allow_unknown)) {
-              suffix_clear = false;
-              break;
-            }
-            smx_prev = mx;
-            smy_prev = my;
-          }
+          const bool suffix_clear = CheckPoseRangeClear(
+              grid, prev_poses, rejoin_idx, cfg, perimeter, nullptr, nullptr);
           if (suffix_clear) {
             const Point2D rejoin_pt{prev_poses[rejoin_idx].x, prev_poses[rejoin_idx].y};
             const double direct_to_rejoin = std::hypot(rejoin_pt.x - start.x, rejoin_pt.y - start.y);
@@ -280,6 +250,7 @@ PlanResult PlanWithPathHysteresis(
               if (std::abs(yaw_diff) < 0.45 && join_clear) {
                 PlanResult stitched;
                 stitched.success = true;
+                stitched.expanded_nodes = detour.expanded_nodes;
                 stitched.poses.reserve(detour.poses.size() + (prev_poses.size() - rejoin_idx));
                 stitched.poses.insert(stitched.poses.end(), detour.poses.begin(), detour.poses.end());
                 stitched.poses.insert(

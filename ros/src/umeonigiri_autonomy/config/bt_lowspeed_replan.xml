@@ -1,6 +1,6 @@
 <!--
   Event-driven IsPathValid Behavior Tree for 6W 4WS (front 2 + rear 2 steered).
-  - Validates the active path at 5 Hz and replans immediately ONLY when a new obstacle
+  - Validates the active path at 1.5 Hz and replans immediately ONLY when a new obstacle
     invalidates the path or the goal changes, eliminating periodic-replan path jumps.
   - Includes Spin recovery because counter-phase 4WS supports zero-radius in-place turns.
 -->
@@ -10,7 +10,7 @@
       <PipelineSequence name="NavigateWithPrecisionReplanning">
         <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
         <PlannerSelector selected_planner="{selected_planner}" default_planner="GridBased" topic_name="planner_selector"/>
-        <RateController hz="5.0" name="RateControllerPathCheck">
+        <RateController hz="1.5" name="RateControllerPathCheck">
           <RecoveryNode number_of_retries="1" name="RecoveryComputePathToPose">
             <Fallback name="FallbackComputePathToPose">
               <ReactiveSequence name="CheckIfNewPathNeeded">
@@ -25,7 +25,7 @@
           </RecoveryNode>
         </RateController>
         <RecoveryNode number_of_retries="2" name="RecoveryFollowPath">
-          <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
+          <FollowPath path="{path}" controller_id="{selected_controller}" goal_checker_id="general_goal_checker" progress_checker_id="progress_checker" error_code_id="{follow_path_error_code}"/>
           <!-- Replan immediately on controller obstacle abort instead of wiping valid LiDAR obstacle cells. -->
           <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
         </RecoveryNode>

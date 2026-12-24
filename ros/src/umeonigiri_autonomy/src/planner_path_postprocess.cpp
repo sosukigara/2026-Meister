@@ -227,6 +227,8 @@ std::vector<Point2D> BuildPathPolyline(const CostGridView& grid,
       return false;
     };
     for (std::size_t i = 1; i + 1 < poly.size(); ++i) {
+      // Preserve start continuity on replan: never laterally push vertices near robot start.
+      if (std::hypot(poly[i].x - poly[0].x, poly[i].y - poly[0].y) < 0.5) continue;
       int vmx = 0, vmy = 0;
       if (!WorldToMap(grid, poly[i].x, poly[i].y, vmx, vmy)) continue;
       if (!near_obstacle_or_high_cost(vmx, vmy)) continue;

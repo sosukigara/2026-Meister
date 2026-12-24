@@ -64,7 +64,8 @@ inline std::array<Point2D, 6> MakeQuinticFillet(const Point2D& corner,
 }
 
 bool FilletIsCollisionFree(const CostGridView& g, const std::array<Point2D, 6>& q,
-                           uint8_t allowed_cost, bool allow_unknown) {
+                           uint8_t allowed_cost, bool allow_unknown,
+                           const std::vector<Point2D>& footprint_perimeter) {
   double approx_len = 0.0;
   for (int k = 0; k < 5; ++k) {
     approx_len += std::hypot(q[k + 1].x - q[k].x, q[k + 1].y - q[k].y);
@@ -81,6 +82,14 @@ bool FilletIsCollisionFree(const CostGridView& g, const std::array<Point2D, 6>& 
     if (!WorldToMap(g, p.x, p.y, mx, my) ||
         !IsTraversable(CellCost(g, mx, my), allowed_cost, allow_unknown)) {
       return false;
+    }
+    if (!footprint_perimeter.empty()) {
+      const double dn = std::hypot(d.x, d.y);
+      const double cos_y = (dn > 1e-9) ? (d.x / dn) : 1.0;
+      const double sin_y = (dn > 1e-9) ? (d.y / dn) : 0.0;
+      if (!FootprintPoseClear(g, p.x, p.y, cos_y, sin_y, footprint_perimeter, allow_unknown)) {
+        return false;
+      }
     }
     if (have_prev && (std::abs(mx - prev_mx) > 1 || std::abs(my - prev_my) > 1)) {
       if (!LineOfSightClear(g, prev_mx, prev_my, mx, my, allowed_cost, allow_unknown)) {
@@ -109,6 +118,8 @@ void BuildSmoothedPoses(const CostGridView& grid, const std::vector<Point2D>& po
   std::vector<CornerFillet> fillets(m);
 
   if (m >= 3 && cfg.smooth_iterations > 0) {
+    const std::vector<Point2D> footprint_perimeter =
+        BuildFootprintPerimeter(cfg.footprint, grid.resolution);
     // Allow larger setback when min_turning_radius_m is configured so G2 fillets stay within
     // kinematic curvature limits (kappa_max <= 1 / R_min) wherever corridor width permits.
     const double max_fillet_setback_m =
@@ -133,7 +144,7 @@ void BuildSmoothedPoses(const CostGridView& grid, const std::vector<Point2D>& po
       const double d_max = std::min({0.48 * la, 0.48 * lb, max_fillet_setback_m});
       auto find_best_fillet = [&](uint8_t cost_limit, std::array<Point2D, 6>& out_q) -> double {
         auto q_hi = MakeQuinticFillet(poly[i], u1x, u1y, u2x, u2y, d_max);
-        if (FilletIsCollisionFree(grid, q_hi, cost_limit, cfg.allow_unknown)) {
+        if (FilletIsCollisionFree(grid, q_hi, cost_limit, cfg.allow_unknown, footprint_perimeter)) {
           out_q = q_hi;
           return d_max;
         }
@@ -146,7 +157,7 @@ void BuildSmoothedPoses(const CostGridView& grid, const std::vector<Point2D>& po
             break;
           }
           auto q_mid = MakeQuinticFillet(poly[i], u1x, u1y, u2x, u2y, mid);
-          if (FilletIsCollisionFree(grid, q_mid, cost_limit, cfg.allow_unknown)) {
+          if (FilletIsCollisionFree(grid, q_mid, cost_limit, cfg.allow_unknown, footprint_perimeter)) {
             best_d = mid;
             out_q = q_mid;
             lo = mid;
@@ -158,14 +169,19 @@ void BuildSmoothedPoses(const CostGridView& grid, const std::vector<Point2D>& po
       };
 
       std::array<Point2D, 6> best_q{};
-      // Prefer fillets that stay within safety_cost clearance; fall back to obstacle_cost in tight gaps.
+      // Prefer fillets that stay within safety_cost clearance; in tight gaps allow a modest
+      // cost margin above safety_cost without cutting right up to obstacle_cost (253 / 0 mm).
       double best_d = find_best_fillet(cfg.safety_cost, best_q);
       if (best_d < std::min(0.25, 0.5 * d_max)) {
-        std::array<Point2D, 6> fallback_q{};
-        const double fallback_d = find_best_fillet(cfg.obstacle_cost, fallback_q);
-        if (fallback_d > best_d) {
-          best_d = fallback_d;
-          best_q = fallback_q;
+        const uint8_t fallback_cost = static_cast<uint8_t>(std::min<int>(
+            cfg.obstacle_cost, std::min<int>(215, static_cast<int>(cfg.safety_cost) + 45)));
+        if (fallback_cost > cfg.safety_cost) {
+          std::array<Point2D, 6> fallback_q{};
+          const double fallback_d = find_best_fillet(fallback_cost, fallback_q);
+          if (fallback_d > best_d) {
+            best_d = fallback_d;
+            best_q = fallback_q;
+          }
         }
       }
       if (best_d >= 0.04) {
