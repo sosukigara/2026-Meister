@@ -91,13 +91,13 @@ def generate_launch_description():
 
     drive_profile_arg = DeclareLaunchArgument(
         'drive_profile', default_value='mainboard_only',
-        description='foc_production (enable_foc_bridge=true, 460800 bps, FOC wheel feedback) または mainboard_only (ベンチ互換)')
+        description='foc_production (enable_foc_bridge=true, foc_baud=115200 ASCII, FOC wheel feedback) または mainboard_only (ベンチ互換)')
     enable_foc_bridge_arg = DeclareLaunchArgument(
         'enable_foc_bridge', default_value='false',
         description='foc_rover 3基板ブリッジ (umeonigiri_foc_bridge) を起動するか')
     foc_baud_arg = DeclareLaunchArgument(
-        'foc_baud', default_value='460800',
-        description='FOC 3基板のバイナリ CRC 通信ボーレート')
+        'foc_baud', default_value='115200',
+        description='FOC 3基板 ASCII コンソールのボーレート（foc_rover kSerialBaud と単一定義）')
     foc_front_port_arg = DeclareLaunchArgument('foc_front_port', default_value='')
     foc_mid_port_arg = DeclareLaunchArgument('foc_mid_port', default_value='')
     foc_rear_port_arg = DeclareLaunchArgument('foc_rear_port', default_value='')
@@ -271,10 +271,7 @@ def generate_launch_description():
             'max_linear_vel': LaunchConfiguration('max_linear_vel'),
             'max_motor_rps': LaunchConfiguration('foc_max_motor_rps'),
             'cmd_vel_topic': '/chassis/cmd_vel_eff',
-            'baud': ParameterValue(PythonExpression([
-                "'460800' if '", LaunchConfiguration('drive_profile'),
-                "' == 'foc_production' else '", LaunchConfiguration('foc_baud'), "'"
-            ]), value_type=int),
+            'baud': ParameterValue(LaunchConfiguration('foc_baud'), value_type=int),
         }],
     )
 
