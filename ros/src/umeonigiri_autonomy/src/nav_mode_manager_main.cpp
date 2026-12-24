@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 /// Single-owner map->odom switcher via direct /change_state calls (avoids nav2_lifecycle_manager bond tears).
+#include <algorithm>
 #include <chrono>
+#include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -12,6 +15,7 @@
 #include <lifecycle_msgs/msg/transition.hpp>
 #include <lifecycle_msgs/srv/change_state.hpp>
 #include <lifecycle_msgs/srv/get_state.hpp>
+#include <nav2_msgs/srv/load_map.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/trigger.hpp>
 
@@ -21,6 +25,7 @@ using ChangeState = lifecycle_msgs::srv::ChangeState;
 using GetState = lifecycle_msgs::srv::GetState;
 using State = lifecycle_msgs::msg::State;
 using Trigger = std_srvs::srv::Trigger;
+using LoadMap = nav2_msgs::srv::LoadMap;
 using Transition = lifecycle_msgs::msg::Transition;
 
 enum class NavMode { kMapping, kLocalization };
@@ -47,6 +52,9 @@ class NavModeManager : public rclcpp::Node {
     slam_node_ = declare_parameter<std::string>("slam_node", "/slam_toolbox");
     map_server_node_ = declare_parameter<std::string>("map_server_node", "/map_server");
     amcl_node_ = declare_parameter<std::string>("amcl_node", "/amcl");
+    map_yaml_ = declare_parameter<std::string>("map_yaml", "");
+    maps_dir_ = declare_parameter<std::string>("maps_dir", DefaultMapsDir());
+    builtin_maps_dir_ = declare_parameter<std::string>("builtin_maps_dir", "");
     initial_mode_ = declare_parameter<std::string>("initial_mode", "mapping");
     mode_ = initial_mode_ == "localization" ? NavMode::kLocalization
                                             : NavMode::kMapping;
@@ -56,6 +64,8 @@ class NavModeManager : public rclcpp::Node {
     slam_target_ = MakeTarget(slam_node_);
     map_server_target_ = MakeTarget(map_server_node_);
     amcl_target_ = MakeTarget(amcl_node_);
+    load_map_client_ = create_client<LoadMap>(map_server_node_ + "/load_map",
+                                              rclcpp::ServicesQoS(), client_group_);
 
     mode_publisher_ = create_publisher<std_msgs::msg::String>(
         "nav_mode", rclcpp::QoS(1).transient_local().reliable());
@@ -86,9 +96,18 @@ class NavModeManager : public rclcpp::Node {
     startup_timer_ = create_wall_timer(std::chrono::milliseconds(50), [this] {
       startup_timer_->cancel();
       std::lock_guard<std::mutex> lock(switch_mutex_);
-      const bool ok = mode_ == NavMode::kMapping
-                          ? BringUp(slam_target_)
-                          : (BringUp(map_server_target_) && BringUp(amcl_target_));
+      bool ok = false;
+      if (mode_ == NavMode::kMapping) {
+        ok = BringUp(slam_target_);
+      } else {
+        ok = BringUp(map_server_target_);
+        std::string map_error;
+        if (ok && !LoadLatestMap(&map_error)) {
+          RCLCPP_ERROR(get_logger(), "起動時の地図ロードに失敗しました: %s", map_error.c_str());
+          ok = false;
+        }
+        ok = ok && BringUp(amcl_target_);
+      }
       if (!ok) {
         RCLCPP_ERROR(get_logger(), "起動時のモードを確立できません");
       }
@@ -227,6 +246,101 @@ class NavModeManager : public rclcpp::Node {
                            State::PRIMARY_STATE_ACTIVE);
   }
 
+  /// Choose the most recently saved map YAML (user maps first, then read-only builtin maps).
+  std::string ResolveMapYaml() const {
+    std::string best = map_yaml_;
+    auto best_time = std::filesystem::file_time_type::min();
+    std::error_code ec;
+    if (!best.empty()) {
+      const auto t = std::filesystem::last_write_time(best, ec);
+      if (!ec) {
+        best_time = t;
+      } else {
+        best.clear();
+      }
+    }
+    auto consider_dir = [&](const std::string& dir) {
+      if (dir.empty()) {
+        return;
+      }
+      std::error_code dir_ec;
+      if (!std::filesystem::is_directory(dir, dir_ec) || dir_ec) {
+        return;
+      }
+      for (const auto& entry : std::filesystem::directory_iterator(dir, dir_ec)) {
+        if (dir_ec) {
+          break;
+        }
+        std::error_code entry_ec;
+        if (!entry.is_regular_file(entry_ec) || entry_ec ||
+            entry.path().extension() != ".yaml") {
+          continue;
+        }
+        const auto t = entry.last_write_time(entry_ec);
+        if (entry_ec) {
+          continue;
+        }
+        if (best.empty() || t > best_time) {
+          best = entry.path().string();
+          best_time = t;
+        }
+      }
+    };
+    consider_dir(maps_dir_);
+    if (best.empty()) {
+      consider_dir(builtin_maps_dir_);
+    }
+    return best;
+  }
+
+  static std::string DefaultMapsDir() {
+    if (const char* override_dir = std::getenv("MEISTER_MAPS_DIR");
+        override_dir != nullptr && override_dir[0] != '\0') {
+      return override_dir;
+    }
+    if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+      return (std::filesystem::path(home) / ".local" / "share" / "meister" / "maps").string();
+    }
+    return "maps";
+  }
+
+  bool LoadLatestMap(std::string* error) {
+    const std::string map_yaml = ResolveMapYaml();
+    if (map_yaml.empty()) {
+      if (error) {
+        *error = "保存済み地図 (.yaml) が見つかりません";
+      }
+      return false;
+    }
+    if (!WaitForServiceInterruptible(load_map_client_, kServiceWait)) {
+      if (error) {
+        *error = "map_server/load_map が見つかりません";
+      }
+      return false;
+    }
+    auto request = std::make_shared<LoadMap::Request>();
+    request->map_url = map_yaml;
+    auto future = load_map_client_->async_send_request(request);
+    if (!WaitForFutureInterruptible(future, kAttemptResponseWait)) {
+      load_map_client_->remove_pending_request(future);
+      if (error) {
+        *error = "map_server/load_map が応答しません";
+      }
+      return false;
+    }
+    const auto response = future.get();
+    if (!response || response->result != LoadMap::Response::RESULT_SUCCESS) {
+      if (error) {
+        *error = "map_server/load_map failed (" +
+                 std::to_string(response ? static_cast<int>(response->result) : -1) + "): " +
+                 map_yaml;
+      }
+      return false;
+    }
+    RCLCPP_INFO(get_logger(), "Loaded map %s for localization", map_yaml.c_str());
+    return true;
+  }
+
   /// Deactivate current owner before activating target to prevent dual map->odom publishers.
   void SwitchMode(NavMode target,
                   const std::shared_ptr<Trigger::Response>& response) {
@@ -255,7 +369,8 @@ class NavModeManager : public rclcpp::Node {
       response->message = std::string(old_side) + "を止められませんでした";
       return;
     }
-    if (!ActivateTarget(to_localization)) {
+    std::string activate_error;
+    if (!ActivateTarget(to_localization, &activate_error)) {
       const bool target_deactivated = DeactivateTarget(to_localization);
       bool rolled_back = false;
       if (target_deactivated) {
@@ -265,7 +380,8 @@ class NavModeManager : public rclcpp::Node {
                      "Aborting rollback: failed to deactivate target stack; refusing to run both stacks");
       }
       response->success = false;
-      response->message = std::string(new_side) + "を起動できず、" +
+      response->message = std::string(new_side) + "を起動できず" +
+                          (activate_error.empty() ? "" : " (" + activate_error + ")") + "、" +
                           (rolled_back ? std::string(old_side) + "に戻しました"
                                        : std::string(old_side) + "にも戻せません");
       return;
@@ -300,9 +416,18 @@ class NavModeManager : public rclcpp::Node {
     return true;
   }
 
-  bool ActivateTarget(bool to_localization) {
+  bool ActivateTarget(bool to_localization, std::string* error = nullptr) {
     if (to_localization) {
-      return BringUp(map_server_target_) && BringUp(amcl_target_);
+      if (!BringUp(map_server_target_)) {
+        if (error) {
+          *error = "map_server を起動できませんでした";
+        }
+        return false;
+      }
+      if (!LoadLatestMap(error)) {
+        return false;
+      }
+      return BringUp(amcl_target_);
     }
     return BringUp(slam_target_);
   }
@@ -344,6 +469,9 @@ class NavModeManager : public rclcpp::Node {
   std::string slam_node_;
   std::string map_server_node_;
   std::string amcl_node_;
+  std::string map_yaml_;
+  std::string maps_dir_;
+  std::string builtin_maps_dir_;
   std::string initial_mode_;
   std::mutex switch_mutex_;
   NavMode mode_{NavMode::kMapping};
@@ -351,6 +479,7 @@ class NavModeManager : public rclcpp::Node {
   LifecycleTarget slam_target_;
   LifecycleTarget map_server_target_;
   LifecycleTarget amcl_target_;
+  rclcpp::Client<LoadMap>::SharedPtr load_map_client_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr mode_publisher_;
   rclcpp::Service<Trigger>::SharedPtr switch_service_;
   rclcpp::Service<Trigger>::SharedPtr mapping_service_;
