@@ -48,7 +48,7 @@ def generate_launch_description():
         DeclareLaunchArgument('use_sim_time', default_value='true',
                               description='Use simulation (Gazebo) clock if true'),
         DeclareLaunchArgument('sensor_profile', default_value='full',
-                              description='full=640点/10Hz, lite=360点/5Hz (ソフトウェア描画向け)'),
+                              description='full=360点/8Hz, lite=360点/5Hz (ソフトウェア描画向け)'),
         DeclareLaunchArgument('with_arm', default_value='false',
                               description='機体前面に4-DOF手先カメラ付きアームを統合するか'),
         DeclareLaunchArgument('use_gazebo', default_value='true',

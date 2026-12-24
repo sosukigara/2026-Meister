@@ -226,19 +226,39 @@ def _build_bridges(context):
         parameters=[{'use_sim_time': True}],
         output='screen',
     )
-    camera_args = ['/arm_camera_image@sensor_msgs/msg/Image[gz.msgs.Image']
-    camera_remappings = [('/arm_camera_image', '/arm_camera/image_raw')]
+    # Use ros_gz_bridge structured `bridges` params so `lazy: True` actually takes effect
+    # (CLI topic args in Jazzy parameter_bridge ignore a top-level `lazy` parameter).
+    camera_bridges = {
+        'arm_camera': {
+            'ros_topic_name': '/arm_camera/image_raw',
+            'gz_topic_name': '/arm_camera_image',
+            'ros_type_name': 'sensor_msgs/msg/Image',
+            'gz_type_name': 'gz.msgs.Image',
+            'direction': 'GZ_TO_ROS',
+            'lazy': True,
+        },
+    }
+    camera_bridge_names = ['arm_camera']
     if not with_arm:
-        camera_args.insert(0, '/camera_image@sensor_msgs/msg/Image[gz.msgs.Image')
-        camera_remappings.insert(0, ('/camera_image', '/camera/image_raw'))
+        camera_bridges['base_camera'] = {
+            'ros_topic_name': '/camera/image_raw',
+            'gz_topic_name': '/camera_image',
+            'ros_type_name': 'sensor_msgs/msg/Image',
+            'gz_type_name': 'gz.msgs.Image',
+            'direction': 'GZ_TO_ROS',
+            'lazy': True,
+        }
+        camera_bridge_names.insert(0, 'base_camera')
 
     camera_bridge = Node(
         package='ros_gz_bridge',
         executable='parameter_bridge',
         name='gz_camera_bridge',
-        arguments=camera_args,
-        remappings=camera_remappings,
-        parameters=[{'use_sim_time': True}],
+        parameters=[{
+            'use_sim_time': True,
+            'bridge_names': camera_bridge_names,
+            'bridges': camera_bridges,
+        }],
         output='screen',
     )
     return [control_bridge, camera_bridge, chassis_4ws_bridge, active_suspension]

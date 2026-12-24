@@ -133,7 +133,7 @@ def generate_launch_description():
                                             description='Gazebo GUI を出すか (false=ヘッドレス)')
     declare_profile_arg = DeclareLaunchArgument(
         'sensor_profile', default_value='full',
-        description='センサの重さ。full=640点/10Hz、lite=360点/5Hz (ソフトウェア描画向け)')
+        description='センサの重さ。full=360点/8Hz、lite=360点/5Hz (ソフトウェア描画向け)')
     declare_arm_arg = DeclareLaunchArgument(
         'with_arm', default_value='true',
         description='手先カメラ付き4-DOFアーム＋自動把持スタックを統合起動するか')
