@@ -58,6 +58,8 @@ ModeWorker::ModeWorker(const std::string& maps_dir,
   pose_publisher_ =
       node_->create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>(
           "/initialpose", 10);
+  pose_timer_ = node_->create_wall_timer(std::chrono::milliseconds(50),
+                                         [this] { PoseBurstTick(); });
 
   // Executor thread drives discovery; HTTP threads must not spin this node.
   if (owns_executor_) {
@@ -75,6 +77,13 @@ void ModeWorker::Stop() {
   if (!spinner_.joinable()) {
     executor_.reset();
     return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(pose_mutex_);
+    pose_burst_remaining_ = 0;
+    if (pose_timer_) {
+      pose_timer_->cancel();
+    }
   }
   if (executor_) {
     executor_->cancel();
@@ -215,14 +224,26 @@ void ModeWorker::SetInitialPose(double x, double y, double yaw) {
   message.pose.covariance[0] = 0.25;
   message.pose.covariance[7] = 0.25;
   message.pose.covariance[35] = 0.07;
-  // Publish 10x over 0.5s so AMCL receives it even if still subscribing after mode switch.
-  for (int attempt = 0; attempt < 10 && rclcpp::ok(); ++attempt) {
-    message.header.stamp = node_->now();
-    pose_publisher_->publish(message);
-    if (attempt + 1 < 10 && rclcpp::ok()) {
-      rclcpp::sleep_for(std::chrono::milliseconds(50));
-    }
+  // Queue an async burst (10 x 50 ms) so AMCL receives it even if still subscribing after
+  // a mode switch, without blocking the HTTP thread for 0.5 s.
+  std::lock_guard<std::mutex> lock(pose_mutex_);
+  pose_burst_msg_ = message;
+  pose_burst_msg_.header.stamp = node_->now();
+  pose_burst_remaining_ = 10;
+}
+
+void ModeWorker::PoseBurstTick() {
+  std::lock_guard<std::mutex> lock(pose_mutex_);
+  if (pose_burst_remaining_ <= 0) {
+    return;
   }
+  if (!rclcpp::ok() || !pose_publisher_) {
+    pose_burst_remaining_ = 0;
+    return;
+  }
+  pose_burst_msg_.header.stamp = node_->now();
+  pose_publisher_->publish(pose_burst_msg_);
+  --pose_burst_remaining_;
 }
 
 }  // namespace umeonigiri_webnav
