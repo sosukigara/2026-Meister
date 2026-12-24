@@ -23,6 +23,8 @@ class CommandDispatch {
   uint16_t busErrCnt() const;
   bool armedRequested() const { return armedRequested_; }
   uint32_t lastHeartbeatMs() const { return lastHeartbeatMs_; }
+  bool heartbeatTimedOut() const { return heartbeatTimedOut_; }
+  uint8_t stateFlags() const;
   Arm& arm() { return arm_; }
 
  private:
@@ -51,6 +53,8 @@ class CommandDispatch {
   bool hasRxSeq_ = false;
   bool armedRequested_ = false;
   uint32_t lastHeartbeatMs_ = 0;
+  bool heartbeatSeen_ = false;
+  bool heartbeatTimedOut_ = false;
   bool protocolErrorActive_ = false;
   uint32_t lastProtocolErrorMs_ = 0;
   bool hasLoggedRxError_ = false;

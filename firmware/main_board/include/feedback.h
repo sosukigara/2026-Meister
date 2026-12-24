@@ -7,6 +7,7 @@ namespace meister {
 class Arm;
 
 struct FeedbackTelemetry {
+  uint8_t stateFlags = 0;
   uint8_t estopReason = 0;
   uint8_t lastRxSeq = 0;
   uint16_t rxCrcErr = 0;

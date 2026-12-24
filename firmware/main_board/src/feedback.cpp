@@ -79,7 +79,7 @@ void Feedback::tick(uint8_t errorFlags, Arm* arm, const FeedbackTelemetry& telem
 
   uint8_t buf[proto::kMaxFrameSize];
   const size_t n = proto::EncodeState(
-      buf, sizeof(buf), txSeq_++, 0, errorFlags, telemetry.estopReason,
+      buf, sizeof(buf), txSeq_++, telemetry.stateFlags, errorFlags, telemetry.estopReason,
       telemetry.lastRxSeq, telemetry.rxCrcErr, telemetry.busErrCnt, telemetry.uptimeMs);
   if (n > 0) {
     const size_t written = hal::proto_uart::write(buf, n);

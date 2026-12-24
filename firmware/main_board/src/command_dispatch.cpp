@@ -37,6 +37,8 @@ bool CommandDispatch::begin() {
   hasRxSeq_ = false;
   armedRequested_ = false;
   lastHeartbeatMs_ = 0;
+  heartbeatSeen_ = false;
+  heartbeatTimedOut_ = false;
   protocolErrorActive_ = false;
   lastProtocolErrorMs_ = 0;
   hasLoggedRxError_ = false;
@@ -67,7 +69,10 @@ void CommandDispatch::feedRxByte(uint8_t byte, uint32_t nowMs) {
 
 void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
   using namespace proto;
-  if (estopActive_ && frame.type != kCmdEstop) {
+  if (estopActive_ && frame.type != kCmdEstop && frame.type != kCmdHeartbeat) {
+    return;
+  }
+  if (heartbeatTimedOut_ && frame.type != kCmdHeartbeat && frame.type != kCmdEstop) {
     return;
   }
   switch (frame.type) {
@@ -129,7 +134,9 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
       const bool engage = (FrameGetU8(frame, 0) != 0);
       if (engage) {
         estopActive_ = true;
-        estopReason_ = FrameGetU8(frame, 1);
+        // estopReason == 0 would make the PC treat the frame as "not in E-STOP".
+        const uint8_t source = FrameGetU8(frame, 1);
+        estopReason_ = (source != 0) ? source : proto::kEstopSourceOperator;
         chassis_.disableTorque();
         arm_.disableTorque();
         MSTE_LOG("[estop] software E-STOP active; bus servo torque disabled\n");
@@ -162,6 +169,11 @@ void CommandDispatch::dispatchFrame(const proto::Frame& frame, uint32_t nowMs) {
 
     case kCmdHeartbeat:
       lastHeartbeatMs_ = nowMs;
+      heartbeatSeen_ = true;
+      if (heartbeatTimedOut_) {
+        heartbeatTimedOut_ = false;
+        MSTE_LOG("[failsafe] heartbeat restored; commands accepted again\n");
+      }
       armedRequested_ = (FrameGetU8(frame, 4) & 0x01u) != 0;
       break;
 
@@ -178,6 +190,22 @@ void CommandDispatch::tick(uint32_t nowMs) {
   }
   if (estopActive_) {
     return;
+  }
+  if (heartbeatSeen_ && !heartbeatTimedOut_ &&
+      nowMs - lastHeartbeatMs_ >= config::kCommandTimeoutMs) {
+    heartbeatTimedOut_ = true;
+    hasChassisCommand_ = false;
+    chassisTimedOut_ = false;
+    hasArmCommand_ = false;
+    armTimedOut_ = false;
+    hasGripperCommand_ = false;
+    gripperTimedOut_ = false;
+    hasRockerCommand_ = false;
+    rockerTimedOut_ = false;
+    chassis_.neutral();
+    arm_.holdSafeState();
+    MSTE_LOG("[failsafe] heartbeat timeout (%lu ms); chassis neutral, arm holding position\n",
+             static_cast<unsigned long>(config::kCommandTimeoutMs));
   }
   if (hasChassisCommand_ && !chassisTimedOut_ &&
       nowMs - lastChassisCmdMs_ >= config::kCommandTimeoutMs) {
@@ -215,6 +243,28 @@ uint16_t CommandDispatch::rxCrcErr() const {
 
 uint16_t CommandDispatch::busErrCnt() const {
   return hal::defaultStsBus().consecutiveFailures();
+}
+
+uint8_t CommandDispatch::stateFlags() const {
+  uint8_t flags = proto::kFbStateNormal;
+  if (estopActive_) {
+    flags |= proto::kStateEstop;
+  }
+  if (heartbeatTimedOut_) {
+    flags |= proto::kStateHeartbeatTimeout;
+  } else if (heartbeatSeen_) {
+    flags |= proto::kStateHeartbeatOk;
+  }
+  if (armedRequested_) {
+    flags |= proto::kStateArmedRequested;
+  }
+  if (protocolErrorActive_) {
+    flags |= proto::kStateProtocolError;
+  }
+  if (servoInitOk_) {
+    flags |= proto::kStateServoReady;
+  }
+  return flags;
 }
 
 uint8_t CommandDispatch::errorFlags() const {

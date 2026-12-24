@@ -61,6 +61,16 @@ enum EstopSource : uint8_t {
   kEstopSourceHw       = 0x08,
 };
 
+// stateFlags bits in kFbState (byte 0). Previously always sent as 0.
+enum FbStateFlags : uint8_t {
+  kStateEstop            = 0x01,  // software E-STOP is latched (estopReason != 0)
+  kStateHeartbeatOk      = 0x02,  // PC heartbeat seen within the timeout
+  kStateArmedRequested   = 0x04,  // heartbeat bit0 (armed_req) was set
+  kStateHeartbeatTimeout = 0x08,  // PC heartbeat timed out; board is in deadman failsafe
+  kStateProtocolError    = 0x10,  // invalid RX frame observed recently
+  kStateServoReady       = 0x20,  // bus/PWM servo init succeeded at boot
+};
+
 enum FbErrorFlags : uint8_t {
   kFbStateNormal   = 0x00,
   kFbErrorMotor    = 0x01,
