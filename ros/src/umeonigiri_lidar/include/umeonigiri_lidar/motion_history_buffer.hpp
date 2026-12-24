@@ -74,13 +74,26 @@ class MotionHistoryBuffer {
     }
   }
 
+  void Clear() noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    head_ = 0;
+    count_ = 0;
+  }
+
   bool BuildDeskewTable(int64_t end_time_ns, double scan_time_s, double lidar_offset_x,
                         double lidar_offset_y, double stale_timeout_s,
-                        MotionDeskewTable& out) const noexcept {
+                        MotionDeskewTable& out, double min_vx_mps = 0.02,
+                        double min_wz_rad_s = 0.05, double deskew_sign = 1.0) const noexcept {
     out = MotionDeskewTable{};
     if (!std::isfinite(scan_time_s) || scan_time_s <= 0.0 || end_time_ns <= 0) {
       return false;
     }
+    const double safe_min_vx =
+        (std::isfinite(min_vx_mps) && min_vx_mps >= 0.0) ? min_vx_mps : 0.02;
+    const double safe_min_wz =
+        (std::isfinite(min_wz_rad_s) && min_wz_rad_s >= 0.0) ? min_wz_rad_s : 0.05;
+    const double safe_sign =
+        (std::isfinite(deskew_sign) && deskew_sign != 0.0) ? deskew_sign : 1.0;
     std::array<MotionSample, kCapacity> buf{};
     std::size_t n = 0;
     {
@@ -135,13 +148,19 @@ class MotionHistoryBuffer {
     std::array<double, kSeg + 1> py{};
     for (int k = 0; k < kSeg; ++k) {
       const MotionSample mid = sample_at(start_ns + (static_cast<double>(k) + 0.5) * dt_ns);
-      const double vx_l = mid.vx - mid.wz * lidar_offset_y;
-      const double vy_l = mid.vy + mid.wz * lidar_offset_x;
+      // Apply the same deadband/sign semantics as point_transform's per-point deskew.
+      const double vx_eff =
+          (std::isfinite(mid.vx) && std::fabs(mid.vx) >= safe_min_vx) ? mid.vx : 0.0;
+      const double wz_eff =
+          (std::isfinite(mid.wz) && std::fabs(mid.wz) >= safe_min_wz) ? safe_sign * mid.wz : 0.0;
+      const double vy_eff = std::isfinite(mid.vy) ? mid.vy : 0.0;
+      const double vx_l = vx_eff - wz_eff * lidar_offset_y;
+      const double vy_l = vy_eff + wz_eff * lidar_offset_x;
       const double dt_s = dt_ns * 1e-9;
-      const double theta_mid = theta[k] + 0.5 * mid.wz * dt_s;
+      const double theta_mid = theta[k] + 0.5 * wz_eff * dt_s;
       px[k + 1] = px[k] + dt_s * (std::cos(theta_mid) * vx_l - std::sin(theta_mid) * vy_l);
       py[k + 1] = py[k] + dt_s * (std::sin(theta_mid) * vx_l + std::cos(theta_mid) * vy_l);
-      theta[k + 1] = theta[k] + mid.wz * dt_s;
+      theta[k + 1] = theta[k] + wz_eff * dt_s;
     }
     const double theta_end = theta[kSeg];
     const double px_end = px[kSeg];

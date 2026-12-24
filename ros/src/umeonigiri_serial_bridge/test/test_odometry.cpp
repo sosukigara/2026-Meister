@@ -514,5 +514,37 @@ TEST(AckermannImuOdometryTest, DegradedFlagsReportFocAndSteerTimeout) {
                                        kDegradedSteerFeedbackMissing), 0);
 }
 
+TEST(AckermannImuOdometryTest, WrapSteerToHalfPiReflectsReverseAngles) {
+  constexpr double kPi = 3.1415926535897932;
+  EXPECT_NEAR(AckermannImuOdometry::WrapSteerToHalfPi(kPi), 0.0, 1e-9);
+  EXPECT_NEAR(AckermannImuOdometry::WrapSteerToHalfPi(-kPi), 0.0, 1e-9);
+  EXPECT_NEAR(AckermannImuOdometry::WrapSteerToHalfPi(2.0), 2.0 - kPi, 1e-9);
+  EXPECT_NEAR(AckermannImuOdometry::WrapSteerToHalfPi(-2.0), -2.0 + kPi, 1e-9);
+  EXPECT_NEAR(AckermannImuOdometry::WrapSteerToHalfPi(0.5), 0.5, 1e-9);
+}
+
+TEST(AckermannImuOdometryTest, V2FeedbackWithoutEncodersDoesNotZeroOdometry) {
+  OdometryConfig cfg{};
+  cfg.use_encoder_feedback = true;
+  cfg.encoder_units_to_mps = 0.001;
+  cfg.encoder_timeout_s = 1.0;
+  AckermannImuOdometry odom(cfg);
+  odom.Step(1.0);
+
+  Feedback legacy{};
+  legacy.encoders.fill(200);
+  legacy.has_encoders = true;
+  odom.UpdateWheelFeedback(legacy, 1.0);
+  odom.UpdateTwistCommand(0.25, 0.0, 1.0);
+  odom.Step(1.1);
+
+  Feedback v2{};
+  v2.has_encoders = false;  // decoded v2 kFbState: zero-filled encoder array is not data
+  odom.UpdateWheelFeedback(v2, 1.1);
+  const auto& st = odom.Step(1.2);
+  EXPECT_TRUE(st.using_encoder_feedback);
+  EXPECT_NEAR(st.vx, 0.20, 1e-6);
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge

@@ -70,10 +70,18 @@ class ImuBridgeNode final : public rclcpp::Node {
     msg.angular_velocity_covariance = {0.001, 0.0, 0.0, 0.0, 0.001, 0.0, 0.0, 0.0, 0.001};
     msg.linear_acceleration_covariance = {0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01};
 
+    using Clock = std::chrono::steady_clock;
+    constexpr auto kReconnectTimeout = std::chrono::milliseconds(2000);
+    Clock::time_point last_rx = Clock::now();
+    Clock::time_point last_frame = Clock::now();
+
     while (!rx_stop_ && rclcpp::ok()) {
       if (!link) {
         try {
           link = std::shared_ptr<SerialIo>(OpenSerialPort(port_, baud_, /*control_modem_lines=*/false));
+          parser.Clear();
+          last_rx = Clock::now();
+          last_frame = last_rx;
           RCLCPP_INFO(get_logger(), "Opened M5Stack IMU on %s", port_.c_str());
         } catch (const std::exception& e) {
           RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
@@ -95,13 +103,45 @@ class ImuBridgeNode final : public rclcpp::Node {
         continue;
       }
 
+      const auto rx_now = Clock::now();
+      if (n > 0) {
+        last_rx = rx_now;
+      } else if (rx_now - last_rx >= kReconnectTimeout) {
+        // Port stays open after USB-CDC re-enumeration on some hosts; reopen to recover frames.
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                             "M5Stack IMU no data for %lld ms on %s; reopening link",
+                             static_cast<long long>(
+                                 std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     rx_now - last_rx).count()),
+                             port_.c_str());
+        link.reset();
+        parser.Clear();
+        SleepInterruptibleMs(200);
+        continue;
+      }
+
       if (n == 0) {
         continue;
       }
       samples.clear();
       parser.Feed(buf, n, &samples);
+      if (!samples.empty()) {
+        last_frame = rx_now;
+      } else if (rx_now - last_frame >= kReconnectTimeout) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                             "M5Stack IMU bytes received but no valid frames for %lld ms; reopening link",
+                             static_cast<long long>(
+                                 std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     rx_now - last_frame).count()));
+        link.reset();
+        parser.Clear();
+        SleepInterruptibleMs(200);
+        continue;
+      }
       for (const auto& s : samples) {
         if ((s.status & meister_imu::protocol::kImuMissing) != 0) {
+          RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                               "M5Stack IMU firmware reports IMU missing/calibrating");
           continue;
         }
         const bool clamped = (s.status & meister_imu::protocol::kClamped) != 0;

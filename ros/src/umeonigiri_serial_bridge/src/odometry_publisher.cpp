@@ -135,7 +135,7 @@ void OdometryPublisher::StepAndPublish(double now_s) {
     odom->pose.covariance[35] = cfg.pose_cov_yaw * yaw_cov_scale;
 
     odom->twist.twist.linear.x = st.vx;
-    odom->twist.twist.linear.y = 0.0;
+    odom->twist.twist.linear.y = st.vy;
     odom->twist.twist.angular.z = st.wz;
     odom->twist.covariance[0] = cfg.twist_cov_vx * cov_scale;
     odom->twist.covariance[7] = 1e-6;

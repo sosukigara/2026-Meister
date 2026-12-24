@@ -20,12 +20,20 @@ void FeedbackPublisher::PublishState(const Feedback& feedback) {
     return;
   }
   auto msg = std::make_unique<std_msgs::msg::Int16MultiArray>();
-  msg->data.reserve(feedback.encoders.size() + 2);
+  // [encoders(6)][stateFlags][errorFlags][estopReason][lastRxSeq][rxCrcErr][busErrCnt]
+  // [uptime_ms low16][uptime_ms high16]
+  msg->data.reserve(feedback.encoders.size() + 8);
   for (int16_t encoder : feedback.encoders) {
     msg->data.push_back(encoder);
   }
   msg->data.push_back(static_cast<int16_t>(feedback.state));
   msg->data.push_back(static_cast<int16_t>(feedback.error_flags));
+  msg->data.push_back(static_cast<int16_t>(feedback.estop_reason));
+  msg->data.push_back(static_cast<int16_t>(feedback.last_rx_seq));
+  msg->data.push_back(static_cast<int16_t>(feedback.rx_crc_err));
+  msg->data.push_back(static_cast<int16_t>(feedback.bus_err_cnt));
+  msg->data.push_back(static_cast<int16_t>(feedback.uptime_ms & 0xFFFFu));
+  msg->data.push_back(static_cast<int16_t>((feedback.uptime_ms >> 16) & 0xFFFFu));
   state_pub_->publish(std::move(msg));
 }
 

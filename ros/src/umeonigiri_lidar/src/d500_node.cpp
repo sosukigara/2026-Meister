@@ -83,26 +83,49 @@ public:
 
   ~D500Node()
   {
+    // Stop timer/subscription callbacks before tearing down the objects they reference.
+    if (sub_sync_timer_) {
+      sub_sync_timer_->cancel();
+    }
     if (transport_) {
       transport_->Stop();
       transport_->Close();
       transport_.reset();
     }
+    if (sensor_sync_) {
+      sensor_sync_->ClearLatest();
+      sensor_sync_.reset();
+    }
+    sub_sync_timer_.reset();
   }
 
   void OnSerialClosed()
   {
     has_last_angle_ = false;
+    had_scan_subscriber_ = false;
     if (sensor_sync_) sensor_sync_->ClearLatest();
+    motion_history_.Clear();
     resetScan();
   }
 
 private:
   void handleFrame(const umeonigiri_lidar::D500Frame & frame)
   {
-    if (scan_pub_ && scan_pub_->get_subscription_count() == 0) {
+    const bool has_subscriber = scan_pub_ && scan_pub_->get_subscription_count() > 0;
+    if (!has_subscriber) {
       // No /scan consumer: keep serial draining without paying deskew/speckle cost.
+      had_scan_subscriber_ = false;
       return;
+    }
+    if (!had_scan_subscriber_) {
+      // 0 -> 1 subscriber transition: discard partial scan and stale motion history so the
+      // first published scan is never deskewed with pre-subscription samples.
+      had_scan_subscriber_ = true;
+      has_last_angle_ = false;
+      pending_points_.clear();
+      motion_history_.Clear();
+      if (sensor_sync_) sensor_sync_->ClearLatest();
+      resetScan();
     }
     // Precompute tilt trig once per 12-point packet instead of per point; skip when no
     // valid roll/pitch IMU sample is active (e.g. yaw-only M5Stack IMU).
@@ -143,7 +166,10 @@ private:
       umeonigiri_lidar::CompensateLatencyNs(scan_end_stamp.nanoseconds(), latency_ns);
     umeonigiri_lidar::MotionDeskewTable table{};
     motion_history_.BuildDeskewTable(effective_end_ns, scan_time_s, lidar_offset_x_,
-                                     lidar_offset_y_, 0.30, table);
+                                     lidar_offset_y_, 0.30, table,
+                                     filter_cfg_.deskew_min_vx_mps,
+                                     filter_cfg_.deskew_min_wz_rad_s,
+                                     filter_cfg_.deskew_sign);
     transformer_->ProcessPendingScan(pending_points_, table, ranges_, intensities_);
     transformer_->FinalizeScan(ranges_, intensities_, speckle_scratch_);
 
@@ -231,6 +257,7 @@ private:
   std::vector<umeonigiri_lidar::PendingPoint> pending_points_;
 
   bool has_last_angle_{false};
+  bool had_scan_subscriber_{false};
   double last_point_angle_deg_{0.0};
   uint64_t publish_counter_{0};
 

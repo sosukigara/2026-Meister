@@ -33,7 +33,7 @@ class AckermannImuOdometry {
     last_cmd_time_s_ = now_s;
   }
   void UpdateWheelFeedback(const Feedback& fb, double now_s) noexcept {
-    if (!cfg_.use_encoder_feedback || !std::isfinite(now_s)) return;
+    if (!cfg_.use_encoder_feedback || !fb.has_encoders || !std::isfinite(now_s)) return;
     if ((fb.error_flags & meister::proto::kFbErrorSensor) != 0) return;
     if (fb.encoders.empty() || !std::isfinite(cfg_.encoder_units_to_mps)) return;
     double enc_vx = 0.0, enc_wz = 0.0, spread = 0.0;
@@ -157,7 +157,7 @@ class AckermannImuOdometry {
         const double wz_ref = cmd_fresh ? cmd_wz_ : prev_wz_;
         const double denom = vx_ref - wz_ref * wy;
         double target = (std::fabs(denom) < 1e-3) ? std::copysign(max_steer, wz_ref * wx)
-                                                  : std::atan2(wz_ref * wx, denom);
+                                                  : WrapSteerToHalfPi(std::atan2(wz_ref * wx, denom));
         target = std::clamp(target, -max_steer, max_steer);
         const double delta = std::clamp(alpha * (target - steer_est_[k]), -max_step, max_step);
         steer_est_[static_cast<std::size_t>(k)] =
@@ -265,6 +265,18 @@ class AckermannImuOdometry {
   const OdometryConfig& config() const noexcept { return cfg_; }
   static double WrapAngle(double rad) noexcept {
     return umeonigiri_serial_bridge::WrapAngle(rad);
+  }
+  // Steering angles live in [-pi/2, +pi/2]; reverse/odd atan2 solutions are reflected by pi.
+  static double WrapSteerToHalfPi(double rad) noexcept {
+    constexpr double kHalfPi = 1.5707963267948966;
+    constexpr double kPi = 3.1415926535897932;
+    double a = WrapAngle(rad);
+    if (a > kHalfPi) {
+      a -= kPi;
+    } else if (a < -kHalfPi) {
+      a += kPi;
+    }
+    return a;
   }
  private:
   OdometryConfig cfg_;

@@ -65,6 +65,7 @@ class SerialBridgeNode final : public rclcpp::Node {
     params.kinematics.max_steering_deg =
         declare_parameter<double>("max_steering_deg", 30.0);
     params.kinematics.steer_invert = declare_parameter<bool>("steer_invert", false);
+    steer_invert_ = params.kinematics.steer_invert;
     params.kinematics.drive_invert = declare_parameter<bool>("drive_invert", false);
     params.cmd_timeout_s = declare_parameter<double>("cmd_timeout", 0.5);
 
@@ -303,6 +304,9 @@ class SerialBridgeNode final : public rclcpp::Node {
               return;  // unread steering servo sentinel
             }
             delta[i] = static_cast<double>(tenths) * (M_PI / 1800.0);
+            if (steer_invert_) {
+              delta[i] = -delta[i];  // feedback uses the same inverted servo frame as commands
+            }
           }
           odometry_->UpdateSteerAnglesRad(delta, NowSeconds());
         });
@@ -472,9 +476,36 @@ class SerialBridgeNode final : public rclcpp::Node {
     add_kv("degraded_imu_timeout", (flags & 2u) != 0);
     add_kv("degraded_steer_feedback_missing", (flags & 4u) != 0);
     add_kv("degraded_multi_wheel_slip", (flags & 8u) != 0);
+
+    // v2 kFbState diagnostics (stateFlags / error flags / E-STOP / sequence / counters / uptime).
+    diagnostic_msgs::msg::DiagnosticStatus fb_status;
+    fb_status.name = "umeonigiri_serial_bridge: esp32_state";
+    fb_status.hardware_id = "esp32_main_board";
+    const uint8_t state_flags = fb_state_flags_.load(std::memory_order_relaxed);
+    const uint8_t error_flags = fb_error_flags_.load(std::memory_order_relaxed);
+    const uint8_t estop_reason = fb_estop_reason_.load(std::memory_order_relaxed);
+    const bool fb_warn = error_flags != 0 || estop_reason != 0 ||
+                         (state_flags & 0x08u) != 0;  // kStateHeartbeatTimeout
+    fb_status.level = fb_warn ? diagnostic_msgs::msg::DiagnosticStatus::WARN
+                              : diagnostic_msgs::msg::DiagnosticStatus::OK;
+    fb_status.message = fb_warn ? "warn" : "ok";
+    auto add_kv_str = [&](const char* key, uint32_t value) {
+      diagnostic_msgs::msg::KeyValue kv;
+      kv.key = key;
+      kv.value = std::to_string(value);
+      fb_status.values.push_back(std::move(kv));
+    };
+    add_kv_str("state_flags", state_flags);
+    add_kv_str("error_flags", error_flags);
+    add_kv_str("estop_reason", estop_reason);
+    add_kv_str("last_rx_seq", fb_last_rx_seq_.load(std::memory_order_relaxed));
+    add_kv_str("rx_crc_err", fb_rx_crc_err_.load(std::memory_order_relaxed));
+    add_kv_str("bus_err_cnt", fb_bus_err_cnt_.load(std::memory_order_relaxed));
+    add_kv_str("uptime_ms", fb_uptime_ms_.load(std::memory_order_relaxed));
     diagnostic_msgs::msg::DiagnosticArray arr;
     arr.header.stamp = now();
     arr.status.push_back(std::move(status));
+    arr.status.push_back(std::move(fb_status));
     diag_pub_->publish(arr);
   }
 
@@ -636,7 +667,16 @@ class SerialBridgeNode final : public rclcpp::Node {
         if (fb.EstopActive()) {
           LatchEstop("main_board reported E-STOP");
         }
-        odometry_->UpdateWheelFeedback(fb, rx_now);
+        fb_state_flags_.store(fb.state, std::memory_order_relaxed);
+        fb_error_flags_.store(fb.error_flags, std::memory_order_relaxed);
+        fb_estop_reason_.store(fb.estop_reason, std::memory_order_relaxed);
+        fb_last_rx_seq_.store(fb.last_rx_seq, std::memory_order_relaxed);
+        fb_rx_crc_err_.store(fb.rx_crc_err, std::memory_order_relaxed);
+        fb_bus_err_cnt_.store(fb.bus_err_cnt, std::memory_order_relaxed);
+        fb_uptime_ms_.store(fb.uptime_ms, std::memory_order_relaxed);
+        if (fb.has_encoders) {
+          odometry_->UpdateWheelFeedback(fb, rx_now);
+        }
         feedback_publisher_->PublishState(fb);
       }
       for (const auto& imu : imus) {
@@ -678,6 +718,7 @@ class SerialBridgeNode final : public rclcpp::Node {
   rclcpp::Subscription<std_msgs::msg::Int16MultiArray>::SharedPtr steer_fb_sub_;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diag_pub_;
   rclcpp::TimerBase::SharedPtr diag_timer_;
+  bool steer_invert_{false};
   double wheel_radius_m_{0.090};
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr external_imu_sub_;
   std::mutex ext_imu_mutex_;
@@ -693,6 +734,13 @@ class SerialBridgeNode final : public rclcpp::Node {
   std::atomic<bool> estop_latched_{false};
   // Last E-STOP state (1/0) acknowledged by the main board; -1 = unknown for this link.
   std::atomic<int> estop_board_state_{-1};
+  std::atomic<uint8_t> fb_state_flags_{0};
+  std::atomic<uint8_t> fb_error_flags_{0};
+  std::atomic<uint8_t> fb_estop_reason_{0};
+  std::atomic<uint8_t> fb_last_rx_seq_{0};
+  std::atomic<uint16_t> fb_rx_crc_err_{0};
+  std::atomic<uint16_t> fb_bus_err_cnt_{0};
+  std::atomic<uint32_t> fb_uptime_ms_{0};
   // Last link state observed by RxLoop/watchdog (detects drop and reopen transitions).
   std::atomic<bool> link_was_open_{false};
   std::atomic<double> last_feedback_s_{-1.0};

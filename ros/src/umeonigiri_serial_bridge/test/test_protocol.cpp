@@ -171,6 +171,7 @@ TEST(Feedback, DecodesStateTelemetry) {
   EXPECT_EQ(fb.uptime_ms, 123456u);
   EXPECT_TRUE(fb.HasProtocolError());
   EXPECT_TRUE(fb.EstopActive());
+  EXPECT_FALSE(fb.has_encoders);  // v2 kFbState has no drive encoder payload
   EXPECT_NE(fb.Describe().find("estop=2"), std::string::npos);
 }
 

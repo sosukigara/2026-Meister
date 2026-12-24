@@ -46,6 +46,8 @@ struct Feedback {
   uint16_t bus_err_cnt = 0;
   uint32_t uptime_ms = 0;
   uint8_t seq = 0;
+  // Protocol v2 kFbState carries no drive encoder counts; false stops zero-velocity injection.
+  bool has_encoders = true;
 
   bool HasProtocolError() const {
     return (error_flags & meister::proto::kFbErrorProtocol) != 0;

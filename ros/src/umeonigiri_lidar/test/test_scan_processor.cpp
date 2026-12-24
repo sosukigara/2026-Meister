@@ -240,4 +240,37 @@ TEST(ScanProcessorTest, UartLatencyCompensationShiftsStampMonotonically) {
   EXPECT_EQ(CompensateLatencyNs(-5LL, latency_ns), 0);
 }
 
+TEST(ScanProcessorTest, BuildDeskewTableAppliesThresholdsSignAndClear) {
+  MotionHistoryBuffer history;
+  for (int i = 0; i <= 10; ++i) {
+    const double t = 0.01 * i;
+    // Small yaw below min_wz must be ignored; vx below min_vx must be ignored too.
+    history.Push({static_cast<int64_t>(1e9 + 1e9 * t), 0.005, 0.0, 0.01, 0.0, 0.0});
+  }
+  MotionDeskewTable table;
+  ASSERT_TRUE(history.BuildDeskewTable(static_cast<int64_t>(1.11e9), 0.1, 0.0, 0.0, 0.3,
+                                       table, 0.02, 0.05, 1.0));
+  ASSERT_TRUE(table.active);
+  EXPECT_NEAR(table.knots[0].dtheta, 0.0, 1e-9);
+  EXPECT_NEAR(table.knots[0].dx, 0.0, 1e-9);
+
+  MotionHistoryBuffer fast;
+  for (int i = 0; i <= 10; ++i) {
+    const double t = 0.01 * i;
+    fast.Push({static_cast<int64_t>(1e9 + 1e9 * t), 0.0, 0.0, 0.5, 0.0, 0.0});
+  }
+  MotionDeskewTable pos;
+  MotionDeskewTable neg;
+  ASSERT_TRUE(fast.BuildDeskewTable(static_cast<int64_t>(1.11e9), 0.1, 0.0, 0.0, 0.3,
+                                    pos, 0.02, 0.05, 1.0));
+  ASSERT_TRUE(fast.BuildDeskewTable(static_cast<int64_t>(1.11e9), 0.1, 0.0, 0.0, 0.3,
+                                    neg, 0.02, 0.05, -1.0));
+  EXPECT_GT(pos.knots[0].dtheta, 0.03);
+  EXPECT_NEAR(neg.knots[0].dtheta, -pos.knots[0].dtheta, 1e-9);
+
+  history.Clear();
+  EXPECT_FALSE(history.BuildDeskewTable(static_cast<int64_t>(1.11e9), 0.1, 0.0, 0.0, 0.3,
+                                        table));
+}
+
 }  // namespace umeonigiri_lidar
