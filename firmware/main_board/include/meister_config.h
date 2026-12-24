@@ -64,7 +64,7 @@ static_assert(1000 % MSTE_IMU_HZ == 0,
 
 // FEETECH STS3235 12V serial bus (Waveshare 25514 / Akizuki 131227, Serial1).
 #ifndef MSTE_ENABLE_BUS_SERVO
-#define MSTE_ENABLE_BUS_SERVO 1
+#define MSTE_ENABLE_BUS_SERVO MSTE_CONFIG_BUS_ENABLED
 #endif
 
 #ifndef MSTE_BUS_BAUD

@@ -96,6 +96,13 @@ constexpr uint8_t  kBusSteeringCount = 4;
 constexpr uint8_t  kBusSteeringIds[kBusSteeringCount] = {1, 2, 3, 4};
 constexpr uint8_t  kBusArmIds[3] = {5, 6, 7};
 constexpr uint8_t  kBusGripperId = 8;
+constexpr int8_t   kBusSteeringDirection[kBusSteeringCount] = {1, 1, 1, 1};
+constexpr int16_t  kBusSteeringOffsetSteps[kBusSteeringCount] = {0, 0, 0, 0};
+constexpr int8_t   kBusArmDirection[3] = {1, 1, 1};
+constexpr int16_t  kBusArmOffsetSteps[3] = {0, 0, 0};
+constexpr int8_t   kBusGripperDirection = 1;
+constexpr int16_t  kBusGripperOffsetSteps = 0;
+#define MSTE_CONFIG_BUS_ENABLED 1
 
 // ---- バイト順。判定は feetech::Endianness を使う ----
 constexpr bool kBusLittleEndian = true;

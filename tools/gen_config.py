@@ -197,6 +197,37 @@ def gen_header(cfg: object) -> str:
     if 'gripper' not in ids:
         raise ValueError('bus.servo_ids.gripper is required (no implicit default)')
     bus_gripper_id = _require_int(ids, 'gripper')
+
+    def _direction_seq(parent: Mapping[str, object], key: str, count: int) -> list[int]:
+        seq = _require_int_seq(parent, key, [])
+        if len(seq) != count:
+            raise ValueError(f'servo_direction.{key} length ({len(seq)}) != {count}')
+        for i, val in enumerate(seq):
+            if val not in (-1, 1):
+                raise ValueError(f'servo_direction.{key}[{i}] must be +1 or -1, got {val}')
+        return seq
+
+    def _offset_seq(parent: Mapping[str, object], key: str, count: int) -> list[int]:
+        seq = _require_int_seq(parent, key, [])
+        if len(seq) != count:
+            raise ValueError(f'servo_offset_steps.{key} length ({len(seq)}) != {count}')
+        for i, val in enumerate(seq):
+            if val < -4096 or val > 4096:
+                raise ValueError(f'servo_offset_steps.{key}[{i}] must be in -4096..4096, got {val}')
+        return seq
+
+    servo_dir = _require_mapping(bus, 'servo_direction')
+    servo_off = _require_mapping(bus, 'servo_offset_steps')
+    steer_dir = _direction_seq(servo_dir, 'steering', len(bus_steer_ids))
+    arm_dir = _direction_seq(servo_dir, 'arm', len(bus_arm_ids))
+    gripper_dir = _require_int(servo_dir, 'gripper')
+    if gripper_dir not in (-1, 1):
+        raise ValueError(f'servo_direction.gripper must be +1 or -1, got {gripper_dir}')
+    steer_off = _offset_seq(servo_off, 'steering', len(bus_steer_ids))
+    arm_off = _offset_seq(servo_off, 'arm', len(bus_arm_ids))
+    gripper_off = _require_int(servo_off, 'gripper')
+    if gripper_off < -4096 or gripper_off > 4096:
+        raise ValueError(f'servo_offset_steps.gripper must be in -4096..4096, got {gripper_off}')
     planned_steering_count = _require_int(planned, 'steering_count')
     planned_arm_bus_count = _require_int(planned, 'arm_bus_count')
     planned_gripper_count = _require_int(planned, 'gripper_count')
@@ -444,6 +475,13 @@ def gen_header(cfg: object) -> str:
         f'constexpr uint8_t  kBusSteeringIds[kBusSteeringCount] = {_array(bus_steer_ids)};',
         f'constexpr uint8_t  kBusArmIds[{planned_arm_bus_count}] = {_array(bus_arm_ids)};',
         f'constexpr uint8_t  kBusGripperId = {bus_gripper_id};',
+        f'constexpr int8_t   kBusSteeringDirection[kBusSteeringCount] = {_array(steer_dir)};',
+        f'constexpr int16_t  kBusSteeringOffsetSteps[kBusSteeringCount] = {_array(steer_off)};',
+        f'constexpr int8_t   kBusArmDirection[{planned_arm_bus_count}] = {_array(arm_dir)};',
+        f'constexpr int16_t  kBusArmOffsetSteps[{planned_arm_bus_count}] = {_array(arm_off)};',
+        f'constexpr int8_t   kBusGripperDirection = {gripper_dir};',
+        f'constexpr int16_t  kBusGripperOffsetSteps = {gripper_off};',
+        f'#define MSTE_CONFIG_BUS_ENABLED {1 if bus_enabled else 0}',
         '',
         '// ---- バイト順。判定は feetech::Endianness を使う ----',
         f'constexpr bool kBusLittleEndian = {"true" if endianness == "little" else "false"};',
