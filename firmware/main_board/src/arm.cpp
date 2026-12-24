@@ -43,14 +43,22 @@ Arm::Arm()
                         static_cast<uint8_t>(config::kServoResolution)),
       armBusServos_{
           hal::BusServoChannel(hal::defaultStsBus(), config::kBusArmIds[0],
-                               proto::kMinArmAngle, proto::kMaxArmAngle),
+                               proto::kMinArmAngle, proto::kMaxArmAngle,
+                               config::kBusArmDirection[0], config::kBusArmOffsetSteps[0],
+                               hal::kBusArmOperatingProfile),
           hal::BusServoChannel(hal::defaultStsBus(), config::kBusArmIds[1],
-                               proto::kMinArmAngle, proto::kMaxArmAngle),
+                               proto::kMinArmAngle, proto::kMaxArmAngle,
+                               config::kBusArmDirection[1], config::kBusArmOffsetSteps[1],
+                               hal::kBusArmOperatingProfile),
           hal::BusServoChannel(hal::defaultStsBus(), config::kBusArmIds[2],
-                               proto::kMinArmAngle, proto::kMaxArmAngle),
+                               proto::kMinArmAngle, proto::kMaxArmAngle,
+                               config::kBusArmDirection[2], config::kBusArmOffsetSteps[2],
+                               hal::kBusArmOperatingProfile),
       },
       gripperBusChannel_(hal::defaultStsBus(), config::kBusGripperId,
-                         Gripper::kCloseTenths, Gripper::kOpenTenths),
+                         Gripper::kCloseTenths, Gripper::kOpenTenths,
+                         config::kBusGripperDirection, config::kBusGripperOffsetSteps,
+                         hal::kBusGripperOperatingProfile),
       armChannels_{&armBusServos_[0], &shoulderPwmServo_, &armBusServos_[1], &armBusServos_[2]},
       gripper_(gripperBusChannel_) {}
 #else
@@ -123,11 +131,18 @@ void Arm::setAngles(const int16_t (&angles)[proto::kNumArmServos]) {
   constexpr size_t kArmBusFrameIndex[config::kPlannedArmBusCount] = {0, 2, 3};
   uint8_t ids[config::kPlannedArmBusCount];
   uint16_t steps[config::kPlannedArmBusCount];
+  size_t readyCount = 0;
   for (size_t i = 0; i < config::kPlannedArmBusCount; ++i) {
-    ids[i] = armBusServos_[i].id();
-    steps[i] = armBusServos_[i].angleToSteps(angles[kArmBusFrameIndex[i]]);
+    if (!armBusServos_[i].ensureReady()) {
+      continue;
+    }
+    ids[readyCount] = armBusServos_[i].id();
+    steps[readyCount] = armBusServos_[i].angleToSteps(angles[kArmBusFrameIndex[i]]);
+    ++readyCount;
   }
-  hal::defaultStsBus().syncWriteGoalPos(ids, steps, config::kPlannedArmBusCount);
+  if (readyCount > 0) {
+    hal::defaultStsBus().syncWriteGoalPos(ids, steps, readyCount);
+  }
 #else
   for (size_t i = 0; i < proto::kNumArmServos; ++i) {
     armServos_[i].setAngleTenths(angles[i]);
@@ -141,7 +156,9 @@ void Arm::setGripperAngle(int16_t angleTenths) {
                               : (angleTenths > Gripper::kOpenTenths ? Gripper::kOpenTenths
                                                                     : angleTenths);
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
-  gripperBusChannel_.setAngleTenths(clamped);
+  if (gripperBusChannel_.ensureReady()) {
+    gripperBusChannel_.setAngleTenths(clamped);
+  }
 #else
   gripperServoChannel_.setAngleTenths(clamped);
 #endif
@@ -150,7 +167,9 @@ void Arm::setGripperAngle(int16_t angleTenths) {
 void Arm::setGripperCommand(proto::GripperCommand cmd) {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
   if (cmd == proto::kGripperStop) {
-    gripperBusChannel_.holdPresentPosition(config::kBusRespTimeoutUs);
+    if (gripperBusChannel_.ensureReady()) {
+      gripperBusChannel_.holdPresentPosition(config::kBusRespTimeoutUs);
+    }
     return;
   }
 #endif
@@ -159,11 +178,9 @@ void Arm::setGripperCommand(proto::GripperCommand cmd) {
 
 void Arm::disableTorque() {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
+  // Broadcast torque OFF to every bus servo twice (single frame can be lost on half-duplex).
   for (uint8_t attempt = 0; attempt < 2; ++attempt) {
-    for (auto& s : armBusServos_) {
-      s.setTorqueEnable(false);
-    }
-    gripperBusChannel_.setTorqueEnable(false);
+    hal::defaultStsBus().writeTorqueEnableBroadcast(false);
   }
   shoulderPwmServo_.disable();
 #elif !defined(MSTE_SERVO_DRIVER_DEBUG)
@@ -197,18 +214,6 @@ bool Arm::enableTorqueAtPresentPos() {
   return allOk;
 }
 
-void Arm::holdGripperSafeState() {
-#if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
-  for (uint8_t attempt = 0; attempt < 3; ++attempt) {
-    if (gripperBusChannel_.holdPresentPosition(config::kBusRespTimeoutUs)) {
-      return;
-    }
-  }
-  // Keep torque enabled rather than dropping a held object on a transient read timeout.
-  MSTE_LOG("[failsafe] gripper holdPresentPosition failed after 3 retries\n");
-#endif
-}
-
 void Arm::holdSafeState() {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
   static constexpr uint8_t kJointIdxForBus[3] = {0, 2, 3};
@@ -225,31 +230,46 @@ void Arm::holdSafeState() {
       if (cached >= 0) {
         armBusServos_[i].setAngleTenths(cached);
       } else {
-        armBusServos_[i].setTorqueEnable(false);
+        // Never drop torque on a bus failure: keep holding the last goal position.
+        MSTE_LOG("[failsafe] arm hold failed without cached angle id=%u\n",
+                 static_cast<unsigned>(armBusServos_[i].id()));
       }
     }
   }
-  holdGripperSafeState();
 #endif
 }
 
-bool Arm::pollAngleFeedback(int16_t (&outTenths)[proto::kNumArmServos]) {
+bool Arm::pollAngleFeedback(int16_t (&outTenths)[proto::kNumArmServos],
+                            hal::StsTelemetry* outTelemetry, uint8_t* outTelemetryId) {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
   static constexpr uint8_t kJointIdxForBus[3] = {0, 2, 3};  // J1, J3, J4 (J2 is open-loop PWM)
   static constexpr uint8_t kBackoffThreshold = 3;
   static constexpr uint8_t kBackoffTicks = 20;  // ~200 ms at 100 Hz
+  static constexpr uint32_t kFeedbackStaleMs = 1000;
+  if (outTelemetryId != nullptr) {
+    *outTelemetryId = 0;
+  }
 
   const uint8_t busIdx = feedbackPollIdx_;
   feedbackPollIdx_ = static_cast<uint8_t>((feedbackPollIdx_ + 1U) % 3U);
 
   if (feedbackBackoffTicks_[busIdx] > 0) {
     --feedbackBackoffTicks_[busIdx];
-  } else {
+  } else if (armBusServos_[busIdx].isReady()) {
     int16_t tenths = -1;
-    if (armBusServos_[busIdx].readAngleTenths(&tenths, config::kBusRespTimeoutUs)) {
+    hal::StsTelemetry telemetry;
+    if (armBusServos_[busIdx].readTelemetryAndAngleTenths(&telemetry, &tenths,
+                                                          config::kBusRespTimeoutUs)) {
       lastFeedbackTenths_[kJointIdxForBus[busIdx]] = tenths;
+      lastFeedbackMs_[kJointIdxForBus[busIdx]] = millis();
       feedbackConsecFail_[busIdx] = 0;
       hasAnyFeedback_ = true;
+      if (outTelemetry != nullptr) {
+        *outTelemetry = telemetry;
+      }
+      if (outTelemetryId != nullptr) {
+        *outTelemetryId = armBusServos_[busIdx].id();
+      }
     } else {
       if (feedbackConsecFail_[busIdx] < 255) {
         ++feedbackConsecFail_[busIdx];
@@ -262,11 +282,21 @@ bool Arm::pollAngleFeedback(int16_t (&outTenths)[proto::kNumArmServos]) {
   if (!hasAnyFeedback_) {
     return false;
   }
+  const uint32_t now = millis();
   for (size_t i = 0; i < proto::kNumArmServos; ++i) {
-    outTenths[i] = lastFeedbackTenths_[i];
+    if (i == 1) {  // J2 shoulder is open-loop PWM
+      outTenths[i] = -1;
+      continue;
+    }
+    const bool fresh =
+        lastFeedbackMs_[i] != 0 && static_cast<uint32_t>(now - lastFeedbackMs_[i]) <= kFeedbackStaleMs;
+    outTenths[i] = fresh ? lastFeedbackTenths_[i] : -1;
   }
   return true;
 #else
+  if (outTelemetryId != nullptr) {
+    *outTelemetryId = 0;
+  }
   for (size_t i = 0; i < proto::kNumArmServos; ++i) {
     outTenths[i] = -1;
   }

@@ -25,12 +25,16 @@ class Feedback {
   void sendHealth(uint8_t id, uint16_t posSteps, int16_t speedRaw, int16_t loadRaw,
                   uint8_t voltDv, uint8_t tempC, uint8_t status);
 
+  static constexpr uint8_t kMaxHealthId = 8;
+
   uint32_t lastSendMs_ = 0;
   uint8_t txSeq_ = 0;
-  uint8_t nextSteerId_ = 1;
-  uint8_t nextOtherId_ = 5;
+  uint8_t nextHealthPollIdx_ = 0;
   uint8_t steerFrameDiv_ = 0;
-  int16_t steerTenths_[4] = {-10000, -10000, -10000, -10000};
+  int16_t healthTenths_[kMaxHealthId + 1] = {
+      -10000, -10000, -10000, -10000, -10000, -10000, -10000, -10000, -10000};
+  uint32_t lastHealthMs_[kMaxHealthId + 1] = {};
+  bool hasHealth_[kMaxHealthId + 1] = {};
 };
 
 }  // namespace meister

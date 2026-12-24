@@ -44,10 +44,12 @@ class Arm {
   void disableTorque();
   bool enableTorqueAtPresentPos();
   void holdSafeState();
-  void holdGripperSafeState();
   // Poll one STS3235 arm axis per call (round-robin) to avoid stalling the 100 Hz loop.
-  // Returns true once at least one bus axis has been read; open-loop axes (J2 PWM) report -1.
-  bool pollAngleFeedback(int16_t (&outTenths)[proto::kNumArmServos]);
+  // Returns true once at least one bus axis has been read; open-loop/stale axes report -1.
+  // outTelemetry/outTelemetryId are populated only when this call read a fresh telemetry frame.
+  bool pollAngleFeedback(int16_t (&outTenths)[proto::kNumArmServos],
+                         hal::StsTelemetry* outTelemetry = nullptr,
+                         uint8_t* outTelemetryId = nullptr);
 
  private:
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
@@ -57,6 +59,7 @@ class Arm {
   hal::BusServoChannel gripperBusChannel_;
   hal::IServoChannel* armChannels_[proto::kNumArmServos];
   int16_t lastFeedbackTenths_[proto::kNumArmServos] = {-1, -1, -1, -1};
+  uint32_t lastFeedbackMs_[proto::kNumArmServos] = {0, 0, 0, 0};
   uint8_t feedbackPollIdx_ = 0;
   uint8_t feedbackConsecFail_[3] = {0, 0, 0};
   uint8_t feedbackBackoffTicks_[3] = {0, 0, 0};
