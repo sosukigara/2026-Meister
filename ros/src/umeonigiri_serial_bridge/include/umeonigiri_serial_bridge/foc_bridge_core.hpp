@@ -22,6 +22,15 @@ enum class FocBoardRole : std::size_t {
 
 constexpr std::size_t kFocBoardCount = 3;
 
+// Single definition of the FOC serial link parameters (D1/D2: foc_rover ASCII console).
+// Keep in sync with:
+//   firmware/foc_rover/include/foc_config.h (kSerialBaud)
+//   firmware/foc_rover/platformio.ini (monitor_speed)
+//   real_robot.launch.py (foc_baud default)
+// Switching to foc_sensorless binary sl_proto requires replacing the FocBridgeCore codec.
+constexpr int kFocConsoleBaud = 115200;
+constexpr const char* kFocConsoleProtocol = "ascii";
+
 inline const char* FocRoleName(FocBoardRole role) noexcept {
   switch (role) {
     case FocBoardRole::kFront: return "FRONT";
@@ -39,7 +48,7 @@ struct FocBoardConfig {
 
 struct FocBridgeParams {
   std::array<FocBoardConfig, kFocBoardCount> boards;
-  int baud = 460800;
+  int baud = kFocConsoleBaud;
   TwistKinematics kinematics = [] {
     TwistKinematics k;
     k.wheelbase_m = 0.6075;
@@ -62,6 +71,8 @@ struct FocBridgeParams {
   double sync_lag_threshold_ratio = 0.65;
   double sync_min_target_rps = 1.0;
   double sync_stale_timeout_s = 0.5;
+  // Suppress lag-based sync for this long after the target command rises (inertia looks like lag).
+  double sync_accel_grace_s = 0.30;
 };
 
 struct FocTelemetrySample {
@@ -135,6 +146,14 @@ class FocBridgeCore {
   void DropLink(std::size_t board_idx, const std::shared_ptr<SerialIo>& expected = nullptr);
   bool WriteBoard(std::size_t board_idx, std::string_view text, std::string* error = nullptr,
                   bool force_open = false);
+  /// One serialized command write (tx_mtx_ -> io_mtx_); used by ArmAll handshake frames.
+  bool WriteArmCommand(std::size_t board_idx, std::string_view text, std::string* error,
+                       std::uint64_t start_generation);
+  bool StopRequested(std::uint64_t start_generation) const;
+  bool QueryRoleLocked(std::size_t board_idx, const std::shared_ptr<SerialIo>& link,
+                       std::string* error, std::uint64_t start_generation);
+  bool WaitForCalOkLocked(std::size_t board_idx, const std::shared_ptr<SerialIo>& link,
+                          int ch, std::string* error, std::uint64_t start_generation);
 
   FocBridgeParams params_;
   LinkFactory factory_;
@@ -146,6 +165,8 @@ class FocBridgeCore {
   std::mutex tx_mtx_;
   std::mutex arm_mtx_;
   std::array<std::mutex, kFocBoardCount> io_mtx_{};
+  // Serializes blocking reads/parsing between PollRx and ArmAll's handshake.
+  std::array<std::mutex, kFocBoardCount> rx_mtx_{};
   std::array<std::shared_ptr<SerialIo>, kFocBoardCount> links_{};
   std::array<bool, kFocBoardCount> opening_{};
   std::array<double, kFocBoardCount> next_open_attempt_s_{};
@@ -158,6 +179,10 @@ class FocBridgeCore {
   double armed_at_s_ = 0.0;
   double last_cmd_time_s_ = 0.0;
   std::array<double, 6> target_motor_rps_{};
+  std::array<double, 6> last_target_rps_{};
+  std::array<double, 6> last_sent_rps_{};
+  bool has_last_sent_rps_ = false;
+  double sync_accel_hold_until_s_ = 0.0;
   std::array<double, 6> measured_motor_rps_{};
   std::array<double, 6> last_rx_time_s_{};
   std::array<bool, 6> has_rx_sample_{};

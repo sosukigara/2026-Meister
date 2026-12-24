@@ -41,7 +41,7 @@ class FocBridgeNode final : public rclcpp::Node {
     params.boards[1].invert_m1 = declare_parameter<bool>("mid_invert_m1", false);
     params.boards[2].invert_m0 = declare_parameter<bool>("rear_invert_m0", false);
     params.boards[2].invert_m1 = declare_parameter<bool>("rear_invert_m1", false);
-    params.baud = declare_parameter<int>("baud", 460800);
+    params.baud = declare_parameter<int>("baud", kFocConsoleBaud);
     params.kinematics.wheelbase_m = declare_parameter<double>("wheelbase", 0.6075);
     params.kinematics.track_width_m = declare_parameter<double>("track_width", 0.3425);
     params.kinematics.use_4ws_ackermann = declare_parameter<bool>("use_4ws_ackermann", true);
@@ -57,6 +57,7 @@ class FocBridgeNode final : public rclcpp::Node {
     params.enable_wheel_sync = declare_parameter<bool>("enable_wheel_sync", true);
     params.sync_slowdown_min_scale = declare_parameter<double>("sync_slowdown_min_scale", 0.40);
     params.sync_lag_threshold_ratio = declare_parameter<double>("sync_lag_threshold_ratio", 0.65);
+    params.sync_accel_grace_s = declare_parameter<double>("sync_accel_grace_s", 0.30);
     const double raw_control_hz = declare_parameter<double>("control_hz", 20.0);
     const std::string cmd_vel_topic = declare_parameter<std::string>("cmd_vel_topic", "/cmd_vel");
 
@@ -103,6 +104,9 @@ class FocBridgeNode final : public rclcpp::Node {
     if (!std::isfinite(params.sync_lag_threshold_ratio) ||
         params.sync_lag_threshold_ratio <= 0.0 || params.sync_lag_threshold_ratio > 1.0) {
       throw std::invalid_argument("sync_lag_threshold_ratio must be in (0, 1]");
+    }
+    if (!std::isfinite(params.sync_accel_grace_s) || params.sync_accel_grace_s < 0.0) {
+      throw std::invalid_argument("sync_accel_grace_s must be non-negative");
     }
     if (!std::isfinite(raw_control_hz) || raw_control_hz <= 0.0) {
       throw std::invalid_argument("control_hz must be positive");
@@ -161,7 +165,13 @@ class FocBridgeNode final : public rclcpp::Node {
           }
           std::string err;
           res->success = core_->ArmAll(&err);
-          res->message = res->success ? "All 3 FOC boards armed (C + L)" : err;
+          if (!res->success) {
+            // Handshake/role failure is fail-closed: latch and broadcast E-STOP immediately.
+            LatchEstop(err.c_str());
+            res->message = err;
+          } else {
+            res->message = "All 3 FOC boards armed (R + CAL_OK)";
+          }
         });
 
     stop_srv_ = create_service<std_srvs::srv::Trigger>(
