@@ -18,6 +18,7 @@
 
 #include "umeonigiri_webnav/arm_worker.hpp"
 #include "umeonigiri_webnav/command_worker.hpp"
+#include "umeonigiri_webnav/estop_worker.hpp"
 #include "umeonigiri_webnav/gamepad_worker.hpp"
 #include "umeonigiri_webnav/http_app.hpp"
 #include "umeonigiri_webnav/map_listener.hpp"
@@ -91,6 +92,9 @@ int main(int argc, char** argv) {
   umeonigiri_webnav::GamepadWorker gamepad_worker(&teleop_worker, gamepad_options,
                                                   &nav_worker, &command_worker);
   gamepad_worker.Start();
+  umeonigiri_webnav::EstopWorker estop_worker(
+      shared_worker_node, &nav_worker, &command_worker, &teleop_worker, &gamepad_worker);
+  estop_worker.Start();
 
   umeonigiri_webnav::ModeWorker mode_worker("", shared_worker_node);
   umeonigiri_webnav::ParamWorker param_worker(shared_worker_node);
@@ -127,7 +131,7 @@ int main(int argc, char** argv) {
   umeonigiri_webnav::RegisterRoutes(server, *webui_dir, *map_listener, nav_worker,
                                     *vision_listener, mode_worker, param_worker, &arm_worker,
                                     &rosbag_worker, &command_worker, &teleop_worker,
-                                    &gamepad_worker);
+                                    &gamepad_worker, &estop_worker);
 
   // Wake MJPEG stream handlers before stopping httplib so listen_after_bind() returns on SIGINT.
   rclcpp::on_shutdown([vision_listener, &server] {
@@ -156,6 +160,7 @@ int main(int argc, char** argv) {
     ros_thread.join();
     gamepad_worker.Stop();
     teleop_worker.Stop();
+    estop_worker.Stop();
     command_worker.Stop();
     mode_worker.Stop();
     param_worker.Stop();
@@ -176,6 +181,7 @@ int main(int argc, char** argv) {
   ros_thread.join();
   gamepad_worker.Stop();
   teleop_worker.Stop();
+  estop_worker.Stop();
   command_worker.Stop();
   rosbag_worker.Stop();
   mode_worker.Stop();

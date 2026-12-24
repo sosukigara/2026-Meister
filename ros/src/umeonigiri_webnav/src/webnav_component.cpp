@@ -23,6 +23,7 @@
 
 #include "umeonigiri_webnav/arm_worker.hpp"
 #include "umeonigiri_webnav/command_worker.hpp"
+#include "umeonigiri_webnav/estop_worker.hpp"
 #include "umeonigiri_webnav/gamepad_worker.hpp"
 #include "umeonigiri_webnav/http_app.hpp"
 #include "umeonigiri_webnav/map_listener.hpp"
@@ -120,6 +121,10 @@ class WebnavNode : public rclcpp::Node {
     gamepad_worker_ = std::make_unique<GamepadWorker>(
         teleop_worker_.get(), gamepad_options, nav_worker_.get(), command_worker_.get());
     gamepad_worker_->Start();
+    estop_worker_ = std::make_unique<EstopWorker>(
+        self, nav_worker_.get(), command_worker_.get(), teleop_worker_.get(),
+        gamepad_worker_.get());
+    estop_worker_->Start();
 
     mode_worker_ = std::make_unique<ModeWorker>("", self);
     param_worker_ = std::make_unique<ParamWorker>(self);
@@ -136,7 +141,8 @@ class WebnavNode : public rclcpp::Node {
     });
     RegisterRoutes(*server_, *webui_dir, *map_listener_, *nav_worker_, *vision_listener_,
                    *mode_worker_, *param_worker_, arm_worker_.get(), rosbag_worker_.get(),
-                   command_worker_.get(), teleop_worker_.get(), gamepad_worker_.get());
+                   command_worker_.get(), teleop_worker_.get(), gamepad_worker_.get(),
+                   estop_worker_.get());
 
     const int webui_port = ResolveWebUiPort();
     // Run full Shutdown() on rclcpp shutdown to break the WebnavNode <-> worker node_ shared_ptr cycle
@@ -202,6 +208,9 @@ class WebnavNode : public rclcpp::Node {
     if (teleop_worker_) {
       teleop_worker_->Stop();
     }
+    if (estop_worker_) {
+      estop_worker_->Stop();
+    }
     if (command_worker_) {
       command_worker_->Stop();
     }
@@ -223,6 +232,7 @@ class WebnavNode : public rclcpp::Node {
     mode_worker_.reset();
     gamepad_worker_.reset();
     teleop_worker_.reset();
+    estop_worker_.reset();
     command_worker_.reset();
     arm_worker_.reset();
     nav_worker_.reset();
@@ -241,6 +251,7 @@ class WebnavNode : public rclcpp::Node {
   std::unique_ptr<CommandWorker> command_worker_;
   std::unique_ptr<TeleopWorker> teleop_worker_;
   std::unique_ptr<GamepadWorker> gamepad_worker_;
+  std::unique_ptr<EstopWorker> estop_worker_;
   std::unique_ptr<ModeWorker> mode_worker_;
   std::unique_ptr<ParamWorker> param_worker_;
   std::unique_ptr<RosbagWorker> rosbag_worker_;

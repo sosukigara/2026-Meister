@@ -35,6 +35,7 @@
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "sensor_msgs/msg/joint_state.hpp"
+#include "std_msgs/msg/bool.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "std_srvs/srv/set_bool.hpp"
 #include "std_srvs/srv/trigger.hpp"
@@ -320,6 +321,12 @@ public:
         "/auto_grasp/commanded_trajectory", 10);
     cmd_vel_pub_ = this->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
     nav2_client_ = rclcpp_action::create_client<NavigateToPose>(this, "navigate_to_pose");
+
+    // Software E-STOP latch: cancel every active motion goal and refuse new grasp cycles.
+    estop_sub_ = this->create_subscription<std_msgs::msg::Bool>(
+        "/estop", 10,
+      [this](const std_msgs::msg::Bool::SharedPtr msg) {on_estop(msg->data);},
+        rclcpp::SubscriptionOptions());
 
     // Action clients directly to arm & gripper controllers (fast, deterministic C++ trajectories)
     arm_client_ = rclcpp_action::create_client<FollowJointTrajectory>(
@@ -647,6 +654,35 @@ private:
     return {map_pose, grid};
   }
 
+  void on_estop(bool engage)
+  {
+    estop_active_.store(engage);
+    if (!engage) {
+      bool resume = false;
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (state_ == "ESTOP" && !busy_) {
+          resume = true;
+        }
+      }
+      if (resume) {
+        set_state("SEARCHING");
+      }
+      return;
+    }
+    set_state("ESTOP");
+    cancel_nav2_goals(/*wait=*/false);
+    if (arm_client_) {
+      arm_client_->async_cancel_all_goals();
+    }
+    if (grip_client_) {
+      grip_client_->async_cancel_all_goals();
+    }
+    if (cmd_vel_pub_) {
+      cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
+    }
+  }
+
   void on_grasp_result(const std_msgs::msg::String & msg)
   {
     std::lock_guard<std::mutex> lk(mtx_);
@@ -661,6 +697,9 @@ private:
 
   void on_detections(const vision_msgs::msg::Detection2DArray & msg)
   {
+    if (estop_active_.load()) {
+      return;
+    }
     if (msg.detections.empty()) {
       bool need_recover_state = false;
       {
@@ -912,6 +951,11 @@ private:
 
   void on_trigger(std::shared_ptr<std_srvs::srv::Trigger::Response> res)
   {
+    if (estop_active_.load()) {
+      res->success = false;
+      res->message = "E-STOP active.";
+      return;
+    }
     std::optional<Vec3> tgt;
     std::string lbl;
     {
@@ -995,7 +1039,7 @@ private:
     const std::optional<BasePose2D> & odom_at_det = std::nullopt,
     double target_theta = 0.0)
   {
-    if (!geometry_verified_) {return false;}
+    if (!geometry_verified_ || estop_active_.load()) {return false;}
     {
       std::lock_guard<std::mutex> lk(mtx_);
       if (busy_) {return false;}
@@ -1132,6 +1176,10 @@ private:
     const double deadline = monotonic_sec() + max_dur;
     bool moved = false;
     while (rclcpp::ok() && monotonic_sec() < deadline) {
+      if (estop_active_.load()) {
+        RCLCPP_WARN(this->get_logger(), "E-STOP active; aborting in-place rotation.");
+        break;
+      }
       double err = signed_angle_rad;
       if (has_odom) {
         BasePose2D cur{};
@@ -1224,6 +1272,10 @@ private:
     cmd.linear.x = (signed_distance_m >= 0.0) ? std::abs(speed_mps) : -std::abs(speed_mps);
     bool moved = false;
     while (rclcpp::ok() && monotonic_sec() < deadline) {
+      if (estop_active_.load()) {
+        RCLCPP_WARN(this->get_logger(), "E-STOP active; aborting base shift.");
+        break;
+      }
       if (has_odom) {
         BasePose2D cur{};
         {
@@ -1347,7 +1399,7 @@ private:
 
   bool send_trajectory(const std::vector<TrajectoryPoint4> & traj)
   {
-    if (traj.empty()) {return false;}
+    if (traj.empty() || estop_active_.load()) {return false;}
     if (!arm_client_->wait_for_action_server(std::chrono::seconds(5))) {
       RCLCPP_ERROR(this->get_logger(), "Arm FollowJointTrajectory server unavailable.");
       return false;
@@ -1467,6 +1519,7 @@ private:
 
   bool command_gripper(double position_m)
   {
+    if (estop_active_.load()) {return false;}
     if (!grip_client_->wait_for_action_server(std::chrono::seconds(3))) {
       RCLCPP_WARN(this->get_logger(), "Gripper action server unavailable.");
       return false;
@@ -2761,6 +2814,8 @@ cleanup:
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_srv_;
   rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr stop_on_detect_srv_;
   std::atomic<bool> startup_launched_{false};
+  std::atomic<bool> estop_active_{false};
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr estop_sub_;
   rclcpp::TimerBase::SharedPtr rviz_timer_;
   rclcpp::TimerBase::SharedPtr startup_timer_;
 };

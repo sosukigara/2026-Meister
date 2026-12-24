@@ -133,11 +133,12 @@ class FocBridgeNode final : public rclcpp::Node {
         });
     cmd_vel_topic_ = cmd_vel_topic;
 
+    estop_pub_ = create_publisher<std_msgs::msg::Bool>("/estop", 10);
     estop_sub_ = create_subscription<std_msgs::msg::Bool>(
         "/estop", 10, [this](const std_msgs::msg::Bool& msg) {
           estop_active_.store(msg.data, std::memory_order_release);
           if (msg.data) {
-            core_->StopAll();
+            core_->EmergencyStopAll();
             RCLCPP_WARN(get_logger(), "FOC E-STOP asserted via /estop -> all boards stopped");
           } else {
             RCLCPP_INFO(get_logger(), "FOC E-STOP cleared via /estop (re-arm via /foc/arm required)");
@@ -176,6 +177,13 @@ class FocBridgeNode final : public rclcpp::Node {
         std::chrono::duration<double>(1.0 / control_hz));
     ctrl_timer_ = create_wall_timer(period, [this] {
       core_->StepControl(NowSeconds());
+      const bool faulted = core_->is_faulted();
+      // Latch only on the fault rising edge: a fault stays latched in the core until the
+      // next /foc/arm, so re-checking each tick would re-assert /estop right after a release.
+      if (faulted && !fault_reported_) {
+        LatchEstop("FOC fault detected during control step");
+      }
+      fault_reported_ = faulted;
       PublishWheelStates();
     });
 
@@ -204,6 +212,19 @@ class FocBridgeNode final : public rclcpp::Node {
   }
 
  private:
+  /// Latch /estop=true locally and broadcast it so serial_bridge + UI stop as well.
+  void LatchEstop(const char* reason) {
+    if (estop_active_.exchange(true, std::memory_order_acq_rel)) {
+      return;
+    }
+    RCLCPP_ERROR(get_logger(), "FOC E-STOP latched: %s -> publishing /estop", reason);
+    if (estop_pub_ && rclcpp::ok()) {
+      std_msgs::msg::Bool msg;
+      msg.data = true;
+      estop_pub_->publish(msg);
+    }
+  }
+
   void PublishWheelStates() {
     if (!core_->has_fresh_wheel_feedback(NowSeconds())) {
       return;
@@ -219,13 +240,13 @@ class FocBridgeNode final : public rclcpp::Node {
       std::string fault;
       if (!core_->PollRx(idx, 20, &fault)) {
         if (!fault.empty()) {
-          RCLCPP_ERROR(get_logger(), "FOC E-STOP: %s", fault.c_str());
+          LatchEstop(fault.c_str());
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         continue;
       }
       if (!fault.empty()) {
-        RCLCPP_ERROR(get_logger(), "FOC E-STOP: %s", fault.c_str());
+        LatchEstop(fault.c_str());
       }
     }
   }
@@ -233,9 +254,11 @@ class FocBridgeNode final : public rclcpp::Node {
   std::unique_ptr<FocBridgeCore> core_;
   std::atomic<bool> rx_stop_{false};
   std::atomic<bool> estop_active_{false};
+  bool fault_reported_{false};
   std::array<std::thread, kFocBoardCount> rx_threads_;
   std::string cmd_vel_topic_{"/cmd_vel"};
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_sub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr estop_pub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr estop_sub_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr wheel_pub_;
   sensor_msgs::msg::JointState wheel_state_msg_;

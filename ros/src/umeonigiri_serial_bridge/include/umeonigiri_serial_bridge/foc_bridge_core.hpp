@@ -111,6 +111,9 @@ class FocBridgeCore {
   /// Disarm and send S (stop + clear latch) to all 3 boards.
   void StopAll();
 
+  /// Disarm and send S without clearing the latched fault state.
+  void EmergencyStopAll();
+
   /// Periodic deadman refresh (>= 10 Hz recommended; foc_rover times out at 500 ms).
   void StepControl(double now_s);
 
@@ -132,13 +135,16 @@ class FocBridgeCore {
   void DropLink(std::size_t board_idx, const std::shared_ptr<SerialIo>& expected = nullptr);
   bool WriteBoard(std::size_t board_idx, std::string_view text, std::string* error = nullptr,
                   bool force_open = false);
-  void EmergencyStopAll();
 
   FocBridgeParams params_;
   LinkFactory factory_;
   Clock clock_;
 
   mutable std::mutex state_mtx_;
+  // Serializes multi-board command frames against EmergencyStopAll()/ArmAll().
+  // Lock order: tx_mtx_ -> io_mtx_ -> (state_mtx_ only in helpers).
+  std::mutex tx_mtx_;
+  std::mutex arm_mtx_;
   std::array<std::mutex, kFocBoardCount> io_mtx_{};
   std::array<std::shared_ptr<SerialIo>, kFocBoardCount> links_{};
   std::array<bool, kFocBoardCount> opening_{};
@@ -147,6 +153,8 @@ class FocBridgeCore {
 
   bool armed_ = false;
   bool faulted_ = false;
+  // Incremented by every emergency stop; in-flight command batches compare it before committing.
+  std::uint64_t stop_generation_ = 0;
   double armed_at_s_ = 0.0;
   double last_cmd_time_s_ = 0.0;
   std::array<double, 6> target_motor_rps_{};

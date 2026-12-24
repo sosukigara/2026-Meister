@@ -11,8 +11,19 @@ using umeonigiri_autonomy::ActiveSuspensionCore;
 using umeonigiri_autonomy::ActiveSuspensionInput;
 using umeonigiri_autonomy::SuspensionPhase;
 
+namespace {
+
+ActiveSuspensionConfig EnabledConfig() {
+  ActiveSuspensionConfig cfg;
+  cfg.enabled = true;
+  cfg.geometry_verified = true;
+  return cfg;
+}
+
+}  // namespace
+
 TEST(ActiveSuspensionCoreTest, StaysIdleOnNormalFlatDriving) {
-  ActiveSuspensionCore core;
+  ActiveSuspensionCore core(EnabledConfig());
   ActiveSuspensionInput in;
   in.dt_sec = 0.02;
   in.cmd_vx_mps = 0.25;
@@ -28,7 +39,7 @@ TEST(ActiveSuspensionCoreTest, StaysIdleOnNormalFlatDriving) {
 }
 
 TEST(ActiveSuspensionCoreTest, RunsFullFourPhaseCycleOnForwardStall) {
-  ActiveSuspensionCore core;
+  ActiveSuspensionCore core(EnabledConfig());
   ActiveSuspensionInput in;
   in.dt_sec = 0.02;
   in.cmd_vx_mps = 0.25;
@@ -67,7 +78,7 @@ TEST(ActiveSuspensionCoreTest, RunsFullFourPhaseCycleOnForwardStall) {
 }
 
 TEST(ActiveSuspensionCoreTest, IgnoresInPlaceRotation) {
-  ActiveSuspensionCore core;
+  ActiveSuspensionCore core(EnabledConfig());
   ActiveSuspensionInput in;
   in.dt_sec = 0.02;
   in.cmd_vx_mps = 0.10;
@@ -82,7 +93,7 @@ TEST(ActiveSuspensionCoreTest, IgnoresInPlaceRotation) {
 }
 
 TEST(ActiveSuspensionCoreTest, YieldsToManualAndResumesOnNeutralReset) {
-  ActiveSuspensionCore core;
+  ActiveSuspensionCore core(EnabledConfig());
   core.NotifyManualOverride(false);
 
   ActiveSuspensionInput in;
@@ -105,7 +116,7 @@ TEST(ActiveSuspensionCoreTest, SanitizesInvalidConfigAndGuardsNonFiniteInputs) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double inf = std::numeric_limits<double>::infinity();
 
-  ActiveSuspensionConfig bad;
+  ActiveSuspensionConfig bad = EnabledConfig();
   bad.max_rocker_rad = -0.5;
   bad.max_bogie_rad = nan;
   bad.speed_filter_alpha = nan;
@@ -144,7 +155,7 @@ TEST(ActiveSuspensionCoreTest, SanitizesInvalidConfigAndGuardsNonFiniteInputs) {
 }
 
 TEST(ActiveSuspensionCoreTest, SuppressesFalseStallDuringPostTurnForkRealignment) {
-  ActiveSuspensionCore core;
+  ActiveSuspensionCore core(EnabledConfig());
   ActiveSuspensionInput turn_in;
   turn_in.dt_sec = 0.02;
   turn_in.cmd_vx_mps = 0.0;
@@ -168,4 +179,70 @@ TEST(ActiveSuspensionCoreTest, SuppressesFalseStallDuringPostTurnForkRealignment
     EXPECT_FALSE(out.should_publish);
   }
   EXPECT_EQ(core.climb_cycles(), 0);
+}
+
+TEST(ActiveSuspensionCoreTest, DefaultConfigFailsClosedWithoutGates) {
+  ActiveSuspensionInput stall_in;
+  stall_in.dt_sec = 0.02;
+  stall_in.cmd_vx_mps = 0.25;
+  stall_in.meas_vx_mps = 0.0;
+  stall_in.has_odom = true;
+
+  ActiveSuspensionCore disabled;
+  for (int i = 0; i < 100; ++i) {
+    const auto out = disabled.Step(stall_in);
+    EXPECT_EQ(out.phase, SuspensionPhase::kIdle);
+    EXPECT_FALSE(out.should_publish);
+  }
+  EXPECT_EQ(disabled.climb_cycles(), 0);
+
+  ActiveSuspensionConfig enabled_only = EnabledConfig();
+  enabled_only.geometry_verified = false;
+  ActiveSuspensionCore unverified(enabled_only);
+  for (int i = 0; i < 100; ++i) {
+    const auto out = unverified.Step(stall_in);
+    EXPECT_FALSE(out.should_publish);
+  }
+  EXPECT_EQ(unverified.climb_cycles(), 0);
+
+  ActiveSuspensionConfig verified_only = EnabledConfig();
+  verified_only.enabled = false;
+  ActiveSuspensionCore gated(verified_only);
+  for (int i = 0; i < 100; ++i) {
+    const auto out = gated.Step(stall_in);
+    EXPECT_FALSE(out.should_publish);
+  }
+  EXPECT_EQ(gated.climb_cycles(), 0);
+
+  ActiveSuspensionCore active(EnabledConfig());
+  bool published = false;
+  for (int i = 0; i < 100; ++i) {
+    const auto out = active.Step(stall_in);
+    published = published || out.should_publish;
+  }
+  EXPECT_TRUE(published);
+  EXPECT_EQ(active.climb_cycles(), 1);
+}
+
+TEST(ActiveSuspensionCoreTest, AppliesPerAxisPolaritySigns) {
+  ActiveSuspensionConfig cfg = EnabledConfig();
+  cfg.axis_sign = {1.0, -1.0, -1.0, 1.0};
+  ActiveSuspensionCore core(cfg);
+  ActiveSuspensionInput stall_in;
+  stall_in.dt_sec = 0.02;
+  stall_in.cmd_vx_mps = 0.25;
+  stall_in.meas_vx_mps = 0.0;
+  stall_in.has_odom = true;
+
+  for (int i = 0; i < 60; ++i) {
+    const auto out = core.Step(stall_in);
+    if (out.phase == SuspensionPhase::kFrontLift && out.should_publish) {
+      EXPECT_LT(out.target_rad[0], 0.0);
+      EXPECT_GT(out.target_rad[1], 0.0);
+      EXPECT_LT(out.target_rad[2], 0.0);
+      EXPECT_GT(out.target_rad[3], 0.0);
+      return;
+    }
+  }
+  FAIL() << "front lift phase never published";
 }

@@ -45,6 +45,8 @@ double NowSeconds() {
 
 /// RX poll wait [ms]; non-zero timeout avoids 100% CPU spin on idle UART.
 constexpr int kRxTimeoutMs = 20;
+/// Main-board feedback silence longer than this latches a software E-STOP (FB_STATE is 100 Hz).
+constexpr double kMainBoardFeedbackTimeoutS = 1.0;
 
 }  // namespace
 
@@ -181,6 +183,12 @@ class SerialBridgeNode final : public rclcpp::Node {
     // Separate arm/gripper subscriptions so one failure does not block /cmd_vel.
     cmd_sub_ = create_subscription<geometry_msgs::msg::Twist>(
         "/cmd_vel", 10, [this](const geometry_msgs::msg::Twist& msg) {
+          if (estop_latched_.load(std::memory_order_acquire)) {
+            if (cmd_vel_eff_pub_) {
+              cmd_vel_eff_pub_->publish(geometry_msgs::msg::Twist{});
+            }
+            return;
+          }
           if (!std::isfinite(msg.linear.x) || !std::isfinite(msg.angular.z)) {
             RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
                                  "ignoring non-finite /cmd_vel");
@@ -303,23 +311,24 @@ class SerialBridgeNode final : public rclcpp::Node {
         [this](const std_msgs::msg::Int16MultiArray& msg) { OnArmJoint(msg); });
     gripper_sub_ = create_subscription<std_msgs::msg::UInt8>(
         "/cmd_gripper", 10, [this](const std_msgs::msg::UInt8& msg) {
+          if (estop_latched_.load(std::memory_order_acquire)) {
+            return;
+          }
           const std::string error = RunSerialOp(*core_, [&] { core_->OnGripper(msg.data); });
           if (!error.empty()) {
             RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
                                   "serial bridge I/O error: %s", error.c_str());
           }
         });
+    estop_pub_ = create_publisher<std_msgs::msg::Bool>("/estop", 10);
     estop_sub_ = create_subscription<std_msgs::msg::Bool>(
         "/estop", 10, [this](const std_msgs::msg::Bool& msg) {
           if (msg.data) {
-            std::lock_guard<std::mutex> lock(ext_imu_mutex_);
-            wz_trim_int_ = 0.0;
-            last_cmd_trim_s_ = -1.0;
-          }
-          const std::string error = RunSerialOp(*core_, [&] { core_->SendEstop(msg.data); });
-          if (!error.empty()) {
-            RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
-                                  "serial bridge E-STOP I/O error: %s", error.c_str());
+            LatchEstop("received /estop");
+          } else {
+            estop_latched_.store(false, std::memory_order_release);
+            SyncEstopToBoard();
+            RCLCPP_INFO(get_logger(), "software E-STOP cleared via /estop");
           }
         });
     susp_sub_ = create_subscription<sensor_msgs::msg::JointState>(
@@ -375,6 +384,9 @@ class SerialBridgeNode final : public rclcpp::Node {
 
  private:
   void OnSuspensionCmd(const sensor_msgs::msg::JointState& msg) {
+    if (estop_latched_.load(std::memory_order_acquire)) {
+      return;
+    }
     static constexpr std::array<std::pair<const char*, const char*>, kRockerChannels> kJointNames = {{
         {"rocker_left_joint", "rocker_left"},
         {"rocker_right_joint", "rocker_right"},
@@ -420,6 +432,9 @@ class SerialBridgeNode final : public rclcpp::Node {
   }
 
   void OnArmJoint(const std_msgs::msg::Int16MultiArray& msg) {
+    if (estop_latched_.load(std::memory_order_acquire)) {
+      return;
+    }
     // Ignore mismatched channel counts instead of throwing inside callback.
     bool accepted = false;
     const std::string error =
@@ -463,7 +478,71 @@ class SerialBridgeNode final : public rclcpp::Node {
     diag_pub_->publish(arr);
   }
 
+  /// Latch /estop=true locally and broadcast it so FOC and the UI observe the same stop.
+  void LatchEstop(const char* reason) {
+    if (estop_latched_.exchange(true, std::memory_order_acq_rel)) {
+      return;
+    }
+    {
+      std::lock_guard<std::mutex> lock(ext_imu_mutex_);
+      wz_trim_int_ = 0.0;
+      last_cmd_trim_s_ = -1.0;
+    }
+    if (cmd_vel_eff_pub_) {
+      cmd_vel_eff_pub_->publish(geometry_msgs::msg::Twist{});
+    }
+    RCLCPP_ERROR(get_logger(), "serial bridge E-STOP latched: %s", reason);
+    if (estop_pub_ && rclcpp::ok()) {
+      std_msgs::msg::Bool msg;
+      msg.data = true;
+      estop_pub_->publish(msg);
+    }
+    SyncEstopToBoard();
+  }
+
+  /// Reconcile the main-board E-STOP frame with the latched state (retries after link loss).
+  void SyncEstopToBoard() {
+    const bool desired = estop_latched_.load(std::memory_order_acquire);
+    const int desired_state = desired ? 1 : 0;
+    if (estop_board_state_.load(std::memory_order_acquire) == desired_state) {
+      return;
+    }
+    bool wrote = false;
+    const std::string error = RunSerialOp(*core_, [&] { wrote = core_->SendEstop(desired); });
+    if (wrote) {
+      estop_board_state_.store(desired_state, std::memory_order_release);
+    } else if (!error.empty()) {
+      RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
+                            "serial bridge E-STOP frame I/O error: %s", error.c_str());
+    }
+  }
+
   void OnWatchdog() {
+    const double now_s = NowSeconds();
+    // 10 Hz deadman heartbeat (main_board fails safe to neutral/hold after 500 ms silence).
+    const std::string hb_error = RunSerialOp(*core_, [&] {
+      core_->SendHeartbeat(static_cast<uint32_t>(now_s * 1000.0), false);
+    });
+    if (!hb_error.empty()) {
+      RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
+                            "serial bridge heartbeat I/O error: %s", hb_error.c_str());
+    }
+    // Retry a pending E-STOP clear frame after a reconnect even when not latched.
+    SyncEstopToBoard();
+    if (estop_latched_.load(std::memory_order_acquire)) {
+      // Keep zero twist flowing to the FOC bridge and replay the main-board frame after reconnect.
+      if (cmd_vel_eff_pub_) {
+        cmd_vel_eff_pub_->publish(geometry_msgs::msg::Twist{});
+      }
+      return;
+    }
+    if (link_was_open_.load(std::memory_order_acquire) && core_->IsLinkOpen()) {
+      const double last_feedback = last_feedback_s_.load(std::memory_order_acquire);
+      if (last_feedback > 0.0 && now_s - last_feedback > kMainBoardFeedbackTimeoutS) {
+        LatchEstop("main_board feedback timeout");
+        return;
+      }
+    }
     WatchdogVerdict verdict;
     const std::string error =
         RunSerialOp(*core_, [&] { verdict = core_->OnWatchdog(NowSeconds()); });
@@ -520,8 +599,16 @@ class SerialBridgeNode final : public rclcpp::Node {
           RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 10000,
                                "serial open failed: %s", error.c_str());
         }
+        if (link_was_open_.exchange(false, std::memory_order_acq_rel)) {
+          LatchEstop("main_board serial link lost");
+        }
         InterruptibleSleepMs(500);
         continue;
+      }
+      if (!link_was_open_.exchange(true, std::memory_order_acq_rel)) {
+        // Grace period starts when the link (re)opens; feedback must follow within the timeout.
+        last_feedback_s_.store(NowSeconds(), std::memory_order_release);
+        estop_board_state_.store(-1, std::memory_order_release);
       }
       bool rx_ok = false;
       const std::string rx_error = RunSerialOp(
@@ -532,6 +619,7 @@ class SerialBridgeNode final : public rclcpp::Node {
       if (!rx_error.empty()) {
         RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
                               "serial bridge I/O error: %s", rx_error.c_str());
+        LatchEstop("main_board serial I/O error");
         InterruptibleSleepMs(100);
         continue;
       }
@@ -540,7 +628,14 @@ class SerialBridgeNode final : public rclcpp::Node {
         continue;
       }
       const double rx_now = NowSeconds();
+      if (!states.empty() || !imus.empty() || !arm_fbs.empty() || !steer_fbs.empty() ||
+          !servo_healths.empty()) {
+        last_feedback_s_.store(rx_now, std::memory_order_release);
+      }
       for (const auto& fb : states) {
+        if (fb.EstopActive()) {
+          LatchEstop("main_board reported E-STOP");
+        }
         odometry_->UpdateWheelFeedback(fb, rx_now);
         feedback_publisher_->PublishState(fb);
       }
@@ -593,7 +688,14 @@ class SerialBridgeNode final : public rclcpp::Node {
   double wz_trim_int_{0.0};
   rclcpp::Subscription<std_msgs::msg::Int16MultiArray>::SharedPtr arm_sub_;
   rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr gripper_sub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr estop_pub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr estop_sub_;
+  std::atomic<bool> estop_latched_{false};
+  // Last E-STOP state (1/0) acknowledged by the main board; -1 = unknown for this link.
+  std::atomic<int> estop_board_state_{-1};
+  // Last link state observed by RxLoop/watchdog (detects drop and reopen transitions).
+  std::atomic<bool> link_was_open_{false};
+  std::atomic<double> last_feedback_s_{-1.0};
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr susp_sub_;
   std::mutex rocker_mutex_;
   RockerArray target_rocker_tenths_{};

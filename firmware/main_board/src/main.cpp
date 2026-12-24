@@ -65,6 +65,7 @@ void loop() {
   const uint8_t errors = static_cast<uint8_t>(
       gDispatch.errorFlags() | (gImu.ok() ? 0 : meister::proto::kFbErrorSensor));
   meister::FeedbackTelemetry telemetry;
+  telemetry.stateFlags = gDispatch.stateFlags();
   telemetry.estopReason = gDispatch.estopActive() ? gDispatch.estopReason() : 0;
   telemetry.lastRxSeq = gDispatch.lastRxSeq();
   telemetry.rxCrcErr = gDispatch.rxCrcErr();

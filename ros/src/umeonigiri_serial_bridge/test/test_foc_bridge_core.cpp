@@ -1,12 +1,17 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "umeonigiri_serial_bridge/foc_bridge_core.hpp"
@@ -19,6 +24,9 @@ class FakeFocSerial final : public SerialIo {
   void Write(const uint8_t* data, std::size_t len) override {
     if (throw_on_write) {
       throw std::runtime_error("write failed");
+    }
+    if (on_write) {
+      on_write();
     }
     tx_log.append(reinterpret_cast<const char*>(data), len);
   }
@@ -42,6 +50,37 @@ class FakeFocSerial final : public SerialIo {
   std::string rx_queue;
   bool throw_on_write = false;
   bool throw_on_read = false;
+  std::function<void()> on_write;
+};
+
+class WriteGate {
+ public:
+  void BlockOnce() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (!block_once_) {
+      return;
+    }
+    block_once_ = false;
+    entered_ = true;
+    cv_.notify_all();
+    cv_.wait(lock, [this] { return released_; });
+  }
+  void WaitUntilEntered() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    cv_.wait(lock, [this] { return entered_; });
+  }
+  void Release() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    released_ = true;
+    cv_.notify_all();
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable cv_;
+  bool block_once_ = true;
+  bool entered_ = false;
+  bool released_ = false;
 };
 
 FocBridgeParams DefaultParams() {
@@ -562,6 +601,92 @@ TEST(FocBridgeCoreTest, TreatsCalibrationAndAlignFailureAsFault) {
   const auto align_fail = ParseFocLine("#ALIGN_FAIL CH0");
   EXPECT_TRUE(align_fail.is_fault);
   EXPECT_FALSE(align_fail.has_telemetry);
+}
+
+TEST(FocBridgeCoreTest, ConcurrentStopDuringStepControlWritesStopLast) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  double now = 10.0;
+  FocBridgeCore core(
+      DefaultParams(),
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [&] { return now; });
+  ASSERT_TRUE(core.ArmAll());
+  for (const auto& b : boards) b->tx_log.clear();
+
+  WriteGate gate;
+  boards[0]->on_write = [&gate] { gate.BlockOnce(); };
+  core.OnCmdVel(0.15, 0.0);
+
+  std::thread step_thread([&] { core.StepControl(now); });
+  gate.WaitUntilEntered();
+
+  // StopAll increments the generation and blocks on tx_mtx_ until the in-flight batch ends.
+  std::thread stop_thread([&] { core.StopAll(); });
+  for (int i = 0; i < 20; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  gate.Release();
+  step_thread.join();
+  stop_thread.join();
+
+  EXPECT_FALSE(core.is_armed());
+  for (const auto& b : boards) {
+    ASSERT_FALSE(b->tx_log.empty());
+    EXPECT_EQ(b->tx_log.rfind("S\n"), b->tx_log.size() - 2)
+        << "board tx_log does not end with S: " << b->tx_log;
+    const auto last_w = b->tx_log.rfind("W ");
+    const auto last_s = b->tx_log.rfind("S\n");
+    EXPECT_TRUE(last_w == std::string::npos || last_s == std::string::npos || last_s > last_w)
+        << "W frame written after stop: " << b->tx_log;
+  }
+}
+
+TEST(FocBridgeCoreTest, ConcurrentFaultDuringArmNeverLeavesMotorsArmed) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  WriteGate gate;
+  boards[0]->on_write = [&gate] { gate.BlockOnce(); };
+  FocBridgeCore core(
+      DefaultParams(),
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [] { return 1.0; });
+
+  bool arm_ok = true;
+  std::string arm_error;
+  std::thread arm_thread([&] { arm_ok = core.ArmAll(&arm_error); });
+  gate.WaitUntilEntered();
+
+  boards[1]->rx_queue = "#FAULT VIN_SAG\n";
+  std::string fault_msg;
+  std::thread poll_thread([&] { core.PollRx(1, 0, &fault_msg); });
+  for (int i = 0; i < 2000 && !core.is_faulted(); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  EXPECT_TRUE(core.is_faulted());
+  gate.Release();
+  arm_thread.join();
+  poll_thread.join();
+
+  EXPECT_FALSE(arm_ok);
+  EXPECT_NE(arm_error.find("aborted"), std::string::npos);
+  EXPECT_FALSE(core.is_armed());
+  EXPECT_TRUE(core.is_faulted());
+  EXPECT_NE(fault_msg.find("VIN_SAG"), std::string::npos);
 }
 
 }  // namespace

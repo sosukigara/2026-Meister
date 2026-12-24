@@ -15,6 +15,7 @@
 #include "umeonigiri_webnav/arm_routes.hpp"
 #include "umeonigiri_webnav/command_routes.hpp"
 #include "umeonigiri_webnav/coverage_planner.hpp"
+#include "umeonigiri_webnav/estop_routes.hpp"
 #include "umeonigiri_webnav/gamepad_routes.hpp"
 #include "umeonigiri_webnav/http_support.hpp"
 #include "umeonigiri_webnav/map_store.hpp"
@@ -216,7 +217,8 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                     VisionSource& vision_source, ModeSink& mode_sink,
                     ParamSource& param_source, ArmSink* arm_sink,
                     RosbagSink* rosbag_sink, CommandSink* command_sink,
-                    TeleopSink* teleop_sink, GamepadSink* gamepad_sink) {
+                    TeleopSink* teleop_sink, GamepadSink* gamepad_sink,
+                    EstopSink* estop_sink) {
   ConfigureServer(server);
   // Held by shared_ptr since webui_dir may be a temporary.
   const auto files = std::make_shared<StaticFiles>(webui_dir);
@@ -383,6 +385,7 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
   RegisterCommandRoutes(server, command_sink, teleop_sink, gamepad_sink);
   RegisterTeleopRoutes(server, teleop_sink);
   RegisterGamepadRoutes(server, gamepad_sink);
+  RegisterEstopRoutes(server, estop_sink);
 
   // Catch-all static route must be registered last.
   server.Get(R"(/.*)", [files](const httplib::Request& req, httplib::Response& res) {
