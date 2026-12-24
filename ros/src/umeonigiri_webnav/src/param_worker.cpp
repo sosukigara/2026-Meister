@@ -50,11 +50,12 @@ rclcpp::ExecutorOptions MakeExecutorOptions(const rclcpp::Node::SharedPtr& node)
 ParamWorker::ParamWorker(rclcpp::Node::SharedPtr shared_node)
     : node_(shared_node ? shared_node
                         : std::make_shared<rclcpp::Node>("umeonigiri_webnav_param")),
-      owns_executor_(shared_node == nullptr),
-      executor_(MakeExecutorOptions(shared_node)) {
+      owns_executor_(shared_node == nullptr) {
   if (owns_executor_) {
-    executor_.add_node(node_);
-    spinner_ = std::thread([this] { executor_.spin(); });
+    executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>(
+        MakeExecutorOptions(node_));
+    executor_->add_node(node_);
+    spinner_ = std::thread([this] { executor_->spin(); });
   }
 }
 
@@ -63,9 +64,12 @@ ParamWorker::~ParamWorker() { Stop(); }
 void ParamWorker::Stop() {
   // Idempotent; see ModeWorker::Stop().
   if (spinner_.joinable()) {
-    executor_.cancel();
+    if (executor_) {
+      executor_->cancel();
+    }
     spinner_.join();
   }
+  executor_.reset();
   std::lock_guard<std::mutex> busy_guard(busy_);
   std::lock_guard<std::mutex> guard(clients_mutex_);
   clients_.clear();

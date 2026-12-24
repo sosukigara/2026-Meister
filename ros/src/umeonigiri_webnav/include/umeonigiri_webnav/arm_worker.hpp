@@ -44,7 +44,7 @@ class ArmWorker : public ArmSink {
   NavSink* nav_sink_ = nullptr;
   std::shared_ptr<rclcpp::Node> node_;
   bool owns_executor_ = true;
-  rclcpp::executors::SingleThreadedExecutor executor_;
+  std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
   std::thread thread_;
   std::atomic<bool> started_{false};
 

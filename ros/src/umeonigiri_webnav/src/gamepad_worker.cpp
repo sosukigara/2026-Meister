@@ -37,7 +37,13 @@ void GamepadWorker::Start() {
 }
 
 void GamepadWorker::Stop() {
-  if (running_.exchange(false)) {
+  bool was_running = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    was_running = running_.exchange(false);
+  }
+  if (was_running) {
+    stop_cv_.notify_all();
     if (thread_.joinable()) thread_.join();
   }
   {
@@ -163,8 +169,9 @@ void GamepadWorker::Loop() {
       }
       const auto idle_sleep = std::max(
           options_.poll_period,
-          std::min(options_.reconnect_interval, std::chrono::milliseconds(250)));
-      std::this_thread::sleep_for(idle_sleep);
+          std::min(options_.reconnect_interval, std::chrono::milliseconds(1000)));
+      std::unique_lock<std::mutex> wait_lock(mutex_);
+      stop_cv_.wait_for(wait_lock, idle_sleep, [this] { return !running_.load(); });
       continue;
     }
 

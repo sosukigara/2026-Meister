@@ -28,12 +28,6 @@ constexpr auto kControlPeriod = std::chrono::milliseconds(50);
 constexpr auto kOdomMaxAge = std::chrono::milliseconds(1500);
 constexpr double kMinTimeoutSec = 5.0;
 
-double YawFromQuaternion(const geometry_msgs::msg::Quaternion& q) {
-  const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
-  const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
-  return std::atan2(siny_cosp, cosy_cosp);
-}
-
 std::string FormatMeters(double m) {
   std::ostringstream os;
   os << std::fixed << std::setprecision(2) << std::abs(m) << "m";
@@ -309,27 +303,41 @@ rclcpp::ExecutorOptions MakeExecutorOptions(const rclcpp::Node::SharedPtr& node)
 
 }  // namespace
 
-CommandWorker::CommandWorker(NavSink* nav_sink, ArmSink* arm_sink,
-                             rclcpp::Node::SharedPtr shared_node)
+CommandWorker::CommandWorker(
+    NavSink* nav_sink, ArmSink* arm_sink, rclcpp::Node::SharedPtr shared_node,
+    const MapListener* map_listener,
+    rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr shared_cmd_vel_pub)
     : nav_sink_(nav_sink),
       arm_sink_(arm_sink),
+      map_listener_(map_listener),
       node_(shared_node ? shared_node
                         : std::make_shared<rclcpp::Node>("umeonigiri_webnav_command")),
-      owns_executor_(shared_node == nullptr),
-      executor_(MakeExecutorOptions(shared_node)) {
-  odom_sub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
-      "/odom", rclcpp::QoS(20),
-      [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
-        const double x = msg->pose.pose.position.x;
-        const double y = msg->pose.pose.position.y;
-        const double yaw = YawFromQuaternion(msg->pose.pose.orientation);
-        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(yaw)) return;
-        std::lock_guard<std::mutex> lock(odom_lock_);
-        odom_ = OdomPose{x, y, yaw, std::chrono::steady_clock::now()};
-      });
-  cmd_vel_pub_ = node_->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
+      owns_executor_(shared_node == nullptr) {
+  cmd_vel_pub_ = shared_cmd_vel_pub
+                     ? std::move(shared_cmd_vel_pub)
+                     : node_->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
+  // Subscribe to /odom only when no shared MapListener cache is injected (standalone / test mode).
+  if (map_listener_ == nullptr) {
+    fallback_odom_sub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
+        "/odom", rclcpp::QoS(20),
+        [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
+          const auto& p = msg->pose.pose.position;
+          const auto& q = msg->pose.pose.orientation;
+          if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(q.x) ||
+              !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w)) {
+            return;
+          }
+          const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y),
+                                        1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+          if (!std::isfinite(yaw)) return;
+          std::lock_guard<std::mutex> lock(fallback_odom_lock_);
+          fallback_odom_pose_ = OdomPose{p.x, p.y, yaw, std::chrono::steady_clock::now()};
+        });
+  }
   if (owns_executor_) {
-    executor_.add_node(node_);
+    executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>(
+        MakeExecutorOptions(node_));
+    executor_->add_node(node_);
   }
 }
 
@@ -338,8 +346,8 @@ CommandWorker::~CommandWorker() { Stop(); }
 void CommandWorker::Start() {
   if (started_.exchange(true)) return;
   stop_requested_.store(false);
-  if (owns_executor_) {
-    ros_thread_ = std::thread([this] { executor_.spin(); });
+  if (owns_executor_ && executor_) {
+    ros_thread_ = std::thread([this] { executor_->spin(); });
   }
   worker_thread_ = std::thread([this] { RunMotionLoop(); });
 }
@@ -352,16 +360,17 @@ void CommandWorker::Stop() {
   if (worker_thread_.joinable()) {
     worker_thread_.join();
   }
-  if (owns_executor_) {
-    executor_.cancel();
+  if (owns_executor_ && executor_) {
+    executor_->cancel();
     if (ros_thread_.joinable()) {
       ros_thread_.join();
     }
+    executor_.reset();
   }
-  odom_sub_.reset();
   {
     std::lock_guard<std::mutex> lock(lock_);
     cmd_vel_pub_.reset();
+    fallback_odom_sub_.reset();
   }
 }
 
@@ -514,14 +523,19 @@ void CommandWorker::PublishZeroBurst() {
   }
 }
 
-std::optional<CommandWorker::OdomPose> CommandWorker::LatestOdom(
+std::optional<OdomPose> CommandWorker::LatestOdom(
     std::chrono::milliseconds max_age) const {
-  std::lock_guard<std::mutex> lock(odom_lock_);
-  if (!odom_) return std::nullopt;
-  if (std::chrono::steady_clock::now() - odom_->stamp > max_age) {
+  if (map_listener_ != nullptr) {
+    return map_listener_->LatestOdomPose(max_age);
+  }
+  std::lock_guard<std::mutex> lock(fallback_odom_lock_);
+  if (!fallback_odom_pose_.has_value()) {
     return std::nullopt;
   }
-  return odom_;
+  if (std::chrono::steady_clock::now() - fallback_odom_pose_->stamp > max_age) {
+    return std::nullopt;
+  }
+  return fallback_odom_pose_;
 }
 
 void CommandWorker::RunMotionLoop() {

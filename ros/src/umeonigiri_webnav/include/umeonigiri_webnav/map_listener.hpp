@@ -2,6 +2,7 @@
 #ifndef UMEONIGIRI_WEBNAV_MAP_LISTENER_HPP_
 #define UMEONIGIRI_WEBNAV_MAP_LISTENER_HPP_
 
+#include <chrono>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -31,6 +32,13 @@ struct PlanarVelocity {
   double wz = 0.0;
 };
 
+struct OdomPose {
+  double x = 0.0;
+  double y = 0.0;
+  double yaw = 0.0;
+  std::chrono::steady_clock::time_point stamp{};
+};
+
 // Assumes planar motion (roll = pitch = 0).
 double YawOf(const geometry_msgs::msg::Quaternion& q);
 
@@ -45,16 +53,18 @@ class MapListener : public MapSource {
   std::optional<MapImage> RenderPng() override;
   std::optional<nlohmann::json> RobotPose() override;
   std::vector<Waypoint> CoverageWaypoints(double spacing_m, double clearance_m) override;
+  std::optional<OdomPose> LatestOdomPose(std::chrono::milliseconds max_age) const;
 
  private:
   void OnTf(const tf2_msgs::msg::TFMessage& msg);
   void OnOdom(const nav_msgs::msg::Odometry& msg);
 
   rclcpp::Node::SharedPtr node_;
-  std::mutex lock_;
+  mutable std::mutex lock_;
   std::optional<PlanarTransform> map_odom_;
   std::optional<PlanarTransform> odom_base_;
   std::optional<PlanarVelocity> velocity_;
+  std::optional<OdomPose> odom_pose_;
   MapCache cache_;
   // Keep subscription handles alive; dropping them unsubscribes in Jazzy.
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;

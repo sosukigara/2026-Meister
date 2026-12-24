@@ -15,6 +15,7 @@
 #include <thread>
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
+#include <geometry_msgs/msg/twist.hpp>
 #include <httplib.h>
 #include <opencv2/core.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -37,7 +38,8 @@ namespace umeonigiri_webnav {
 namespace {
 
 constexpr const char* kDefaultBindAddress = "0.0.0.0";
-constexpr std::size_t kDefaultHttpThreads = 16;
+// Keep 4 threads of headroom above kMaxMjpegStreams (4) without spawning excess idle threads.
+constexpr std::size_t kDefaultHttpThreads = 8;
 
 const char* ResolveBindAddress() {
   const char* from_env = std::getenv("MEISTER_WEBUI_BIND");
@@ -102,9 +104,12 @@ class WebnavNode : public rclcpp::Node {
     nav_worker_ = std::make_unique<NavWorker>(self);
     arm_worker_ = std::make_unique<ArmWorker>(nav_worker_.get(), self);
     arm_worker_->Start();
-    command_worker_ = std::make_unique<CommandWorker>(nav_worker_.get(), arm_worker_.get(), self);
+    auto shared_cmd_vel_pub = self->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
+    command_worker_ = std::make_unique<CommandWorker>(
+        nav_worker_.get(), arm_worker_.get(), self, map_listener_.get(), shared_cmd_vel_pub);
     command_worker_->Start();
-    teleop_worker_ = std::make_unique<TeleopWorker>(nav_worker_.get(), command_worker_.get(), self);
+    teleop_worker_ = std::make_unique<TeleopWorker>(
+        nav_worker_.get(), command_worker_.get(), self, std::move(shared_cmd_vel_pub));
     teleop_worker_->Start();
 
     GamepadWorkerOptions gamepad_options;
@@ -134,17 +139,15 @@ class WebnavNode : public rclcpp::Node {
                    command_worker_.get(), teleop_worker_.get(), gamepad_worker_.get());
 
     const int webui_port = ResolveWebUiPort();
-    // Wake MJPEG stream handlers and stop httplib immediately when rclcpp shuts down.
-    auto weak_vision = std::weak_ptr<VisionListener>(vision_listener_);
-    auto weak_server = std::weak_ptr<httplib::Server>(server_);
+    // Run full Shutdown() on rclcpp shutdown to break the WebnavNode <-> worker node_ shared_ptr cycle
+    // and join HTTP/worker threads cleanly when unloading the component container.
+    auto weak_self = std::weak_ptr<WebnavNode>(
+        std::static_pointer_cast<WebnavNode>(self));
     auto stopping = stopping_;
-    rclcpp::on_shutdown([stopping, weak_vision, weak_server] {
+    rclcpp::on_shutdown([stopping, weak_self] {
       stopping->store(true, std::memory_order_release);
-      if (auto vl = weak_vision.lock()) {
-        vl->Shutdown();
-      }
-      if (auto srv = weak_server.lock()) {
-        srv->stop();
+      if (auto node = weak_self.lock()) {
+        node->Shutdown();
       }
     });
 

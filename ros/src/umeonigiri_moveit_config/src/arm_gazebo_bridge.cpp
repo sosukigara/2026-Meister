@@ -49,6 +49,22 @@ constexpr std::array<const char *, 6> kAllJoints = {
   "virtual_joint4",
   "virtual_gripper_joint",
   "virtual_gripper_right_joint"};
+constexpr size_t kGripperLeftIdx = 4;
+constexpr size_t kGripperRightIdx = 5;
+
+int joint_index(const std::string & name) noexcept
+{
+  if (name.size() == 14 && name.compare(0, 13, "virtual_joint") == 0) {
+    const char c = name[13];
+    if (c >= '1' && c <= '4') {
+      return c - '1';
+    }
+    return -1;
+  }
+  if (name == kAllJoints[kGripperLeftIdx]) {return static_cast<int>(kGripperLeftIdx);}
+  if (name == kAllJoints[kGripperRightIdx]) {return static_cast<int>(kGripperRightIdx);}
+  return -1;
+}
 
 std::string json_escape(const std::string & s)
 {
@@ -83,7 +99,7 @@ public:
 
     rate_hz_ = this->declare_parameter<double>("control_rate_hz", 50.0);
     cmd_rate_hz_ = this->declare_parameter<double>("cmd_publish_rate_hz", 50.0);
-    cmd_keepalive_sec_ = this->declare_parameter<double>("cmd_keepalive_sec", 0.5);
+    cmd_keepalive_sec_ = this->declare_parameter<double>("cmd_keepalive_sec", 2.0);
     graspable_models_ = this->declare_parameter<std::vector<std::string>>(
         "graspable_models",
         std::vector<std::string>{"grasp_red_can", "grasp_green_bottle", "grasp_orange_box"});
@@ -106,19 +122,17 @@ public:
       arm_mount_xyz_ = {mount_vec[0], mount_vec[1], mount_vec[2]};
     }
 
-    for (const char * j : kAllJoints) {
-      cmd_pos_[j] = 0.0;
-      gz_pos_[j] = 0.0;
-      gz_vel_[j] = 0.0;
-    }
-    cmd_pos_["virtual_gripper_joint"] = 0.04;
-    cmd_pos_["virtual_gripper_right_joint"] = 0.04;
+    cmd_pos_.fill(0.0);
+    gz_pos_.fill(0.0);
+    gz_vel_.fill(0.0);
+    cmd_pos_[kGripperLeftIdx] = 0.04;
+    cmd_pos_[kGripperRightIdx] = 0.04;
     gz_pos_ = cmd_pos_;
 
     const auto cmd_qos = rclcpp::QoS(rclcpp::KeepLast(1));
-    for (const char * j : kAllJoints) {
-      cmd_pubs_[j] = this->create_publisher<std_msgs::msg::Float64>(
-          std::string("/gz/arm/") + j + "/cmd_pos", cmd_qos);
+    for (size_t i = 0; i < kAllJoints.size(); ++i) {
+      cmd_pubs_[i] = this->create_publisher<std_msgs::msg::Float64>(
+          std::string("/gz/arm/") + kAllJoints[i] + "/cmd_pos", cmd_qos);
     }
     for (const auto & m : graspable_models_) {
       attach_pubs_[m] = this->create_publisher<std_msgs::msg::Empty>("/gz/arm/attach/" + m, 10);
@@ -284,12 +298,13 @@ private:
     std::lock_guard<std::mutex> lk(mtx_);
     bool any_valid = false;
     for (size_t i = 0; i < msg.name.size(); ++i) {
-      auto it = gz_pos_.find(msg.name[i]);
-      if (it != gz_pos_.end() && i < msg.position.size() && std::isfinite(msg.position[i])) {
-        it->second = msg.position[i];
+      const int idx = joint_index(msg.name[i]);
+      if (idx >= 0 && i < msg.position.size() && std::isfinite(msg.position[i])) {
+        const auto uidx = static_cast<size_t>(idx);
+        gz_pos_[uidx] = msg.position[i];
         any_valid = true;
         if (i < msg.velocity.size() && std::isfinite(msg.velocity[i])) {
-          gz_vel_[msg.name[i]] = msg.velocity[i];
+          gz_vel_[uidx] = msg.velocity[i];
         }
       }
     }
@@ -314,7 +329,7 @@ private:
     if (should_pub) {
       std_msgs::msg::Float64 fmsg;
       fmsg.data = value;
-      cmd_pubs_[kAllJoints[idx]]->publish(fmsg);
+      cmd_pubs_[idx]->publish(fmsg);
       last_pub_cmd_[idx] = value;
       last_pub_wall_[idx] = now_wall;
       cmd_pub_init_[idx] = true;
@@ -328,12 +343,9 @@ private:
     std::array<double, kAllJoints.size()> velocities{};
     {
       std::lock_guard<std::mutex> lk(mtx_);
-      const auto & pos_src = gz_received_ ? gz_pos_ : cmd_pos_;
-      for (size_t i = 0; i < kAllJoints.size(); ++i) {
-        cmds[i] = cmd_pos_[kAllJoints[i]];
-        positions[i] = pos_src.at(kAllJoints[i]);
-        velocities[i] = gz_vel_[kAllJoints[i]];
-      }
+      cmds = cmd_pos_;
+      positions = gz_received_ ? gz_pos_ : cmd_pos_;
+      velocities = gz_vel_;
     }
 
     // Avoid flooding ros_gz_bridge / gz-transport with duplicate cmd_pos messages,
@@ -345,10 +357,9 @@ private:
       }
     }
 
-    // Publish /joint_states at up to 25 Hz during arm motion, or 2 Hz keepalive when stationary.
+    // Publish /joint_states at up to 25 Hz during arm motion, or at cmd_keepalive_sec_ when stationary.
     const int js_div = std::max(1, static_cast<int>(std::llround(rate_hz_ / 25.0)));
     if ((++js_pub_tick_ % js_div) == 0) {
-      // Protect keepalive state because publish_loop runs in a Reentrant callback group.
       std::lock_guard<std::mutex> jlk(js_pub_mtx_);
       const auto now_wall = std::chrono::steady_clock::now();
       bool changed = !js_pub_init_;
@@ -362,7 +373,7 @@ private:
       }
       if (changed) {
         // Emit 3 extra post-settle frames at 25 Hz so JointStateInterpolator::is_stationary()
-        // observes stillness immediately instead of waiting for the 2 Hz keepalive interval.
+        // observes stillness immediately instead of waiting for the stationary keepalive interval.
         js_post_settle_frames_ = 3;
       }
       const double elapsed =
@@ -513,8 +524,9 @@ private:
           gh->abort(result);
           return;
         }
+        const auto clamped = umeonigiri_grasp::clamp_joint_limits(sample, arm_geom_);
         for (size_t j = 0; j < 4; ++j) {
-          cmd_pos_[kArmJoints[j]] = umeonigiri_grasp::clamp_joint_limits(sample, arm_geom_)[j];
+          cmd_pos_[j] = clamped[j];
         }
       }
       if (elapsed >= duration) {
@@ -586,8 +598,8 @@ private:
       {
         std::lock_guard<std::mutex> lk(mtx_);
         for (size_t j = 0; j < 4; ++j) {
-          cur_q[j] = gz_pos_[kArmJoints[j]];
-          max_vel = std::max(max_vel, std::abs(gz_vel_[kArmJoints[j]]));
+          cur_q[j] = gz_pos_[j];
+          max_vel = std::max(max_vel, std::abs(gz_vel_[j]));
         }
       }
       double max_err = 0.0;
@@ -665,8 +677,8 @@ private:
     std::string label;
     {
       std::lock_guard<std::mutex> lk(mtx_);
-      cmd_pos_["virtual_gripper_joint"] = target;
-      cmd_pos_["virtual_gripper_right_joint"] = target;
+      cmd_pos_[kGripperLeftIdx] = target;
+      cmd_pos_[kGripperRightIdx] = target;
       label = active_target_label_;
     }
     {
@@ -724,7 +736,7 @@ private:
         std::lock_guard<std::mutex> lk(mtx_);
         const auto & src = gz_received_ ? gz_pos_ : cmd_pos_;
         for (size_t j = 0; j < 4; ++j) {
-          joints[j] = src.at(kArmJoints[j]);
+          joints[j] = src[j];
         }
         poses = model_poses_;
         bx = base_x_;
@@ -860,7 +872,7 @@ private:
   double rate_hz_ = 100.0;
   std::atomic<int> js_pub_tick_{0};
   double cmd_rate_hz_ = 50.0;
-  double cmd_keepalive_sec_ = 0.5;
+  double cmd_keepalive_sec_ = 2.0;
   std::array<double, kAllJoints.size()> last_pub_cmd_{};
   std::array<std::chrono::steady_clock::time_point, kAllJoints.size()> last_pub_wall_{};
   std::array<bool, kAllJoints.size()> cmd_pub_init_{};
@@ -888,15 +900,15 @@ private:
   double base_qz_ = 0.0;
   double base_qw_ = 1.0;
 
-  std::unordered_map<std::string, double> cmd_pos_;
-  std::unordered_map<std::string, double> gz_pos_;
-  std::unordered_map<std::string, double> gz_vel_;
+  std::array<double, kAllJoints.size()> cmd_pos_{};
+  std::array<double, kAllJoints.size()> gz_pos_{};
+  std::array<double, kAllJoints.size()> gz_vel_{};
   bool gz_received_ = false;
   std::unordered_map<std::string, umeonigiri_grasp::Vec3> model_poses_;
   std::string active_target_label_;
   std::string attached_model_;
 
-  std::unordered_map<std::string, rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr> cmd_pubs_;
+  std::array<rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr, kAllJoints.size()> cmd_pubs_{};
   std::unordered_map<std::string, rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr> attach_pubs_;
   std::unordered_map<std::string, rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr> detach_pubs_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr js_pub_;
@@ -918,7 +930,9 @@ int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
   auto node = std::make_shared<ArmGazeboBridgeNode>();
-  rclcpp::executors::MultiThreadedExecutor exec(rclcpp::ExecutorOptions(), 3);
+  // Long-running action goals run on detached threads, so SingleThreadedExecutor
+  // avoids MultiThreadedExecutor's 3-thread rcl_wait futex contention.
+  rclcpp::executors::SingleThreadedExecutor exec;
   exec.add_node(node);
   exec.spin();
   rclcpp::shutdown();

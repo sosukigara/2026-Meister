@@ -75,11 +75,35 @@ void MapListener::OnOdom(const nav_msgs::msg::Odometry& msg) {
   const double vx = msg.twist.twist.linear.x;
   const double vy = msg.twist.twist.linear.y;
   const double wz = msg.twist.twist.angular.z;
-  if (!std::isfinite(vx) || !std::isfinite(vy) || !std::isfinite(wz)) {
+  const bool vel_valid = std::isfinite(vx) && std::isfinite(vy) && std::isfinite(wz);
+
+  const double x = msg.pose.pose.position.x;
+  const double y = msg.pose.pose.position.y;
+  const double yaw = YawOf(msg.pose.pose.orientation);
+  const bool pose_valid = std::isfinite(x) && std::isfinite(y) && std::isfinite(yaw);
+
+  if (!vel_valid && !pose_valid) {
     return;
   }
+  const auto now = std::chrono::steady_clock::now();
   std::lock_guard<std::mutex> lock(lock_);
-  velocity_ = PlanarVelocity{vx, vy, wz};
+  if (vel_valid) {
+    velocity_ = PlanarVelocity{vx, vy, wz};
+  }
+  if (pose_valid) {
+    odom_pose_ = OdomPose{x, y, yaw, now};
+  }
+}
+
+std::optional<OdomPose> MapListener::LatestOdomPose(std::chrono::milliseconds max_age) const {
+  std::lock_guard<std::mutex> lock(lock_);
+  if (!odom_pose_) {
+    return std::nullopt;
+  }
+  if (std::chrono::steady_clock::now() - odom_pose_->stamp > max_age) {
+    return std::nullopt;
+  }
+  return odom_pose_;
 }
 
 void MapListener::OnTf(const tf2_msgs::msg::TFMessage& msg) {
