@@ -6,12 +6,31 @@ from launch.actions import (
     IncludeLaunchDescription, SetEnvironmentVariable,
 )
 from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch.substitutions import Command, LaunchConfiguration, PythonExpression
 from launch_ros.actions import ComposableNodeContainer, Node, LifecycleNode
 from launch_ros.descriptions import ComposableNode
 from launch_ros.parameter_descriptions import ParameterValue
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from ament_index_python.packages import get_package_share_directory
+
+
+def _default_real_map_yaml(pkg_share):
+    """Prefer the newest saved map, else the built-in map, for map_server's initial configure."""
+    candidates = []
+    maps_dir = os.environ.get(
+        'MEISTER_MAPS_DIR',
+        os.path.join(os.path.expanduser('~'), '.local', 'share', 'meister', 'maps'))
+    for directory in (maps_dir, os.path.join(pkg_share, 'maps')):
+        if not os.path.isdir(directory):
+            continue
+        for name in os.listdir(directory):
+            if name.endswith('.yaml'):
+                path = os.path.join(directory, name)
+                if os.path.isfile(path):
+                    candidates.append(path)
+    if candidates:
+        return max(candidates, key=os.path.getmtime)
+    return ''
 
 
 def _default_rknn_model(pkg_vision):
@@ -78,8 +97,8 @@ def generate_launch_description():
         description='RK3588 big.LITTLE コア割当（A76=4-7: Nav2/SLAM/Vision, A55=0-3: I/O・軽量ノード）')
 
     map_arg = DeclareLaunchArgument(
-        'map', default_value='',
-        description='事前地図パス（amcl は .yaml、slam_toolbox は posegraph プレフィックス）')
+        'map', default_value=_default_real_map_yaml(pkg_share),
+        description='事前地図パス（amcl は .yaml、slam_toolbox は posegraph プレフィックス）。空なら最新保存地図→同梱地図')
 
     wheelbase_arg = DeclareLaunchArgument(
         'wheelbase', default_value='0.6075',
@@ -88,6 +107,19 @@ def generate_launch_description():
     max_linear_vel_arg = DeclareLaunchArgument(
         'max_linear_vel', default_value='0.396',
         description='駆動上限速度 [m/s]（foc_rover 閉ループ上限 14 rps / 20:1 / φ180mm -> 0.396）')
+    max_steering_deg_arg = DeclareLaunchArgument(
+        'max_steering_deg', default_value='30.0',
+        description='4WS 機構最大切れ角 [deg]（★要確認★ D3: 30 か 60 以上か。実測後に確定）')
+    camera_device_arg = DeclareLaunchArgument(
+        'camera_device', default_value='/dev/video0',
+        description='カメラデバイス（★要確認★ D4: 車体前/手先/両方。既定は /dev/video0）')
+    lidar_mask_box_enabled_arg = DeclareLaunchArgument(
+        'lidar_mask_box_enabled', default_value='true',
+        description='LiDAR 自機マスクを有効化（★要確認★ 実測後に寸法確定）')
+    lidar_mask_box_min_x_arg = DeclareLaunchArgument('lidar_mask_box_min_x', default_value='-0.336')
+    lidar_mask_box_max_x_arg = DeclareLaunchArgument('lidar_mask_box_max_x', default_value='0.452')
+    lidar_mask_box_min_y_arg = DeclareLaunchArgument('lidar_mask_box_min_y', default_value='-0.224')
+    lidar_mask_box_max_y_arg = DeclareLaunchArgument('lidar_mask_box_max_y', default_value='0.224')
 
     drive_profile_arg = DeclareLaunchArgument(
         'drive_profile', default_value='mainboard_only',
@@ -206,7 +238,11 @@ def generate_launch_description():
         "'taskset -c 7' if '", rk3588_affinity, "' == 'true' else ''"
     ])
 
-    urdf_file = os.path.join(pkg_share, 'urdf', 'my_robot_cpu.urdf')
+    pkg_description = get_package_share_directory('umeonigiri_description')
+    xacro_file = os.path.join(pkg_description, 'urdf', 'robot.urdf.xacro')
+    robot_description = ParameterValue(
+        Command(['xacro ', xacro_file, ' with_arm:=', LaunchConfiguration('with_arm')]),
+        value_type=str)
 
     slam_mapping_params = os.path.join(
         pkg_share, 'config', 'real_mapper_params_online_async.yaml'
@@ -226,9 +262,6 @@ def generate_launch_description():
     bt_through_xml_file = os.path.join(
         pkg_share, 'config', 'bt_through_poses_precision.xml'
     )
-
-    with open(urdf_file, 'r') as f:
-        robot_description = f.read()
 
     # Cap OpenMP/BLAS threads to avoid starving real-time nodes
     omp_env = SetEnvironmentVariable('OMP_NUM_THREADS', '2')
@@ -269,6 +302,8 @@ def generate_launch_description():
             'rear_port': LaunchConfiguration('foc_rear_port'),
             'wheelbase': LaunchConfiguration('wheelbase'),
             'max_linear_vel': LaunchConfiguration('max_linear_vel'),
+            'max_steering_deg': ParameterValue(
+                LaunchConfiguration('max_steering_deg'), value_type=float),
             'max_motor_rps': LaunchConfiguration('foc_max_motor_rps'),
             'cmd_vel_topic': '/chassis/cmd_vel_eff',
             'baud': ParameterValue(LaunchConfiguration('foc_baud'), value_type=int),
@@ -306,6 +341,16 @@ def generate_launch_description():
                 'speckle_filter_enabled': True,
                 'deskew_enabled': True,
                 'tilt_compensation_enabled': True,
+                'mask_box_enabled': ParameterValue(
+                    LaunchConfiguration('lidar_mask_box_enabled'), value_type=bool),
+                'mask_box_min_x': ParameterValue(
+                    LaunchConfiguration('lidar_mask_box_min_x'), value_type=float),
+                'mask_box_max_x': ParameterValue(
+                    LaunchConfiguration('lidar_mask_box_max_x'), value_type=float),
+                'mask_box_min_y': ParameterValue(
+                    LaunchConfiguration('lidar_mask_box_min_y'), value_type=float),
+                'mask_box_max_y': ParameterValue(
+                    LaunchConfiguration('lidar_mask_box_max_y'), value_type=float),
             }],
             extra_arguments=intra),
         ComposableNode(
@@ -317,6 +362,8 @@ def generate_launch_description():
                 'baud': serial_baud,
                 'wheelbase': LaunchConfiguration('wheelbase'),
                 'max_linear_vel': LaunchConfiguration('max_linear_vel'),
+                'max_steering_deg': ParameterValue(
+                    LaunchConfiguration('max_steering_deg'), value_type=float),
                 'use_encoder_feedback': LaunchConfiguration('use_encoder_feedback'),
                 'use_foc_wheel_feedback': ParameterValue(PythonExpression([
                     "'true' if '", LaunchConfiguration('drive_profile'),
@@ -370,39 +417,59 @@ def generate_launch_description():
             package='umeonigiri_webnav',
             plugin='umeonigiri_webnav::WebnavNode',
             name='umeonigiri_webnav_workers',
-            parameters=[{'use_sim_time': False}],
-            extra_arguments=intra),
-        ComposableNode(
-            package='umeonigiri_vision',
-            plugin='umeonigiri_vision::YoloGraspComponent',
-            name='yolo_grasp',
             parameters=[{
-                'model': rknn_model_path,
-                'labels': vision_labels_path,
-                'device': '/dev/video0',
-                'capture_width': 1280,
-                'capture_height': 720,
-                'coord_width': 640,
-                'coord_height': 360,
-                'conf': 0.35,
-                'iou': 0.45,
-                'display_fps': 15.0,
-                'output_fps': LaunchConfiguration('vision_output_fps'),
-                'annotated_width': LaunchConfiguration('vision_annotated_width'),
-                'npu_workers': LaunchConfiguration('vision_npu_workers'),
-                'opencv_threads': 1,
-                'tracker_enabled': True,
-                'tracker_min_hits': 2,
-                'tracker_max_missed': 4,
-                'use_topic_input': False,
-                'class_agnostic_grasp_fallback': True,
-                'roi_zoom_ratio': 1.0,
-                'camera_dynamic_fps': False,
-                'camera_power_line_hz': 50,
+                'use_sim_time': False,
+                'maps_dir': os.environ.get(
+                    'MEISTER_MAPS_DIR',
+                    os.path.join(os.path.expanduser('~'), '.local', 'share',
+                                 'meister', 'maps')),
+                'builtin_maps_dir': os.path.join(pkg_share, 'maps'),
             }],
-            extra_arguments=intra,
-            condition=is_vision_npu),
+            extra_arguments=intra),
     ]
+
+    yolo_grasp_node = ComposableNode(
+        package='umeonigiri_vision',
+        plugin='umeonigiri_vision::YoloGraspComponent',
+        name='yolo_grasp',
+        parameters=[{
+            'model': rknn_model_path,
+            'labels': vision_labels_path,
+            'device': LaunchConfiguration('camera_device'),
+            'capture_width': 1280,
+            'capture_height': 720,
+            'coord_width': 640,
+            'coord_height': 360,
+            'conf': 0.35,
+            'iou': 0.45,
+            'display_fps': 15.0,
+            'output_fps': LaunchConfiguration('vision_output_fps'),
+            'annotated_width': LaunchConfiguration('vision_annotated_width'),
+            'npu_workers': LaunchConfiguration('vision_npu_workers'),
+            'opencv_threads': 1,
+            'tracker_enabled': True,
+            'tracker_min_hits': 2,
+            'tracker_max_missed': 4,
+            'use_topic_input': False,
+            'class_agnostic_grasp_fallback': True,
+            'roi_zoom_ratio': 1.0,
+            'camera_dynamic_fps': False,
+            'camera_power_line_hz': 50,
+        }],
+        extra_arguments=intra,
+        condition=is_vision_npu)
+
+    vision_grasp_container = ComposableNodeContainer(
+        name='vision_grasp_container',
+        namespace='',
+        package='rclcpp_components',
+        executable='component_container_mt',
+        parameters=[{'thread_num': 2}],
+        prefix=vision_core_prefix,
+        output='screen',
+        condition=is_vision_npu,
+        composable_node_descriptions=[yolo_grasp_node],
+    )
 
     nav_localization_nodes = [
         ComposableNode(
@@ -415,6 +482,12 @@ def generate_launch_description():
                 'amcl_node': '/amcl',
                 'initial_mode': nav_mode,
                 'use_sim_time': False,
+                'map_yaml': map_path,
+                'maps_dir': os.environ.get(
+                    'MEISTER_MAPS_DIR',
+                    os.path.join(os.path.expanduser('~'), '.local', 'share',
+                                 'meister', 'maps')),
+                'builtin_maps_dir': os.path.join(pkg_share, 'maps'),
             }],
             extra_arguments=intra,
             condition=use_nav_mode_manager),
@@ -433,7 +506,7 @@ def generate_launch_description():
             name='slam_toolbox',
             parameters=[slam_mapping_params, {'use_sim_time': False}],
             extra_arguments=intra,
-            condition=is_mapping),
+            condition=use_nav_mode_manager),
         ComposableNode(
             package='slam_toolbox',
             plugin='slam_toolbox::LocalizationSlamToolbox',
@@ -514,6 +587,16 @@ def generate_launch_description():
     nav_rt_container_rpp = make_nav_rt_container(
         use_rpp, [nav2_params_file, rpp_overlay_file], True)
 
+    arm_serial_bridge = Node(
+        package='umeonigiri_moveit_config',
+        executable='arm_serial_bridge',
+        name='arm_serial_bridge',
+        prefix=little_core_prefix,
+        output='screen',
+        parameters=[os.path.join(pkg_moveit, 'config', 'auto_grasp_real.yaml')],
+        condition=IfCondition(LaunchConfiguration('with_arm')),
+    )
+
     vision = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_vision, 'launch', 'pc_vision.launch.py')),
         condition=is_vision_onnx,
@@ -526,6 +609,7 @@ def generate_launch_description():
             'annotated_width': LaunchConfiguration('vision_annotated_width'),
             'npu_workers': LaunchConfiguration('vision_npu_workers'),
             'node_prefix': vision_core_prefix,
+            'device': LaunchConfiguration('camera_device'),
         }.items()
     )
 
@@ -543,6 +627,13 @@ def generate_launch_description():
         map_arg,
         wheelbase_arg,
         max_linear_vel_arg,
+        max_steering_deg_arg,
+        camera_device_arg,
+        lidar_mask_box_enabled_arg,
+        lidar_mask_box_min_x_arg,
+        lidar_mask_box_max_x_arg,
+        lidar_mask_box_min_y_arg,
+        lidar_mask_box_max_y_arg,
         drive_profile_arg,
         enable_foc_bridge_arg,
         foc_baud_arg,
