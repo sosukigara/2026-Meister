@@ -85,6 +85,8 @@ const signals = createSignalStrip();
 let busy = false;
 let cmdBusy = false;
 let teleopBusy = false;
+let estopEngaged = false;
+let estopBusy = false;
 let navReady = false;
 let tourSubmitted = false;
 let tourSending = false;
@@ -679,6 +681,55 @@ async function startCoverage() {
   }
 }
 
+function syncEstopButton() {
+  const button = el('btn-estop');
+  if (!button) return;
+  button.setAttribute('aria-pressed', String(estopEngaged));
+  button.textContent = estopEngaged ? 'E-STOP 中' : 'E-STOP';
+}
+
+async function setEstop(engage) {
+  if (estopBusy) return;
+  estopBusy = true;
+  try {
+    if (engage) teleopPanel.stopDrive({ sendRequest: false });
+    const result = await postJson('/api/estop', { engage }, 4000);
+    estopEngaged = Boolean(result.estop?.engaged ?? engage);
+    syncEstopButton();
+    if (engage) {
+      log.warn('E-STOP を発動しました（FOC 停止・走行停止）');
+    } else {
+      log.ok('E-STOP を解除しました。FOC は再度 FOC ARM で起動してください');
+    }
+  } catch (error) {
+    log.error(`E-STOP を切り替えできません: ${error.message}`);
+  } finally {
+    estopBusy = false;
+  }
+}
+
+async function callFoc(path, okText) {
+  try {
+    await postJson(path, {}, 4000);
+    log.ok(okText);
+  } catch (error) {
+    log.error(`${okText} に失敗: ${error.message}`);
+  }
+}
+
+async function pollEstop() {
+  if (document.hidden) return;
+  try {
+    const status = await getJson('/api/estop', 1500);
+    const next = Boolean(status.engaged);
+    if (next !== estopEngaged) {
+      estopEngaged = next;
+      syncEstopButton();
+    }
+  } catch {
+  }
+}
+
 async function cancelTour() {
   // Always allow emergency /api/cancel and /api/teleop/stop regardless of client-side flags.
   teleopPanel.stopDrive({ sendRequest: false });
@@ -736,6 +787,9 @@ function toggleGrid() {
 
 el('btn-send').addEventListener('click', sendTour);
 el('btn-cancel').addEventListener('click', cancelTour);
+el('btn-estop').addEventListener('click', () => setEstop(!estopEngaged));
+el('btn-foc-arm').addEventListener('click', () => callFoc('/api/foc/arm', 'FOC をアームしました'));
+el('btn-foc-stop').addEventListener('click', () => callFoc('/api/foc/stop', 'FOC を停止しました'));
 el('btn-coverage').addEventListener('click', startCoverage);
 el('btn-undo').addEventListener('click', undoLast);
 el('btn-clear').addEventListener('click', clearRoute);
@@ -964,6 +1018,7 @@ function refreshAll(forceMap = false) {
 
 syncFollowButton(false);
 syncGridButton(true);
+syncEstopButton();
 mapView.setWaypoints(waypoints.list());
 refreshActions();
 waypoints.render();
@@ -1019,6 +1074,7 @@ setInterval(() => {
 setInterval(() => {
   if (!document.hidden) teleopPanel.poll();
 }, 400);
+setInterval(pollEstop, 1500);
 setInterval(() => {
   if (!document.hidden) rosbag.poll();
 }, 2500);

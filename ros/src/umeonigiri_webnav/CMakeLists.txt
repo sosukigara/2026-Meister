@@ -40,6 +40,8 @@ add_library(umeonigiri_webnav_core SHARED
   src/command_routes.cpp
   src/command_worker.cpp
   src/coverage_planner.cpp
+  src/estop_routes.cpp
+  src/estop_worker.cpp
   src/gamepad_mapping.cpp
   src/gamepad_routes.cpp
   src/gamepad_worker.cpp
@@ -159,6 +161,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_webui_bind test/test_webui_bind.cpp)
   target_link_libraries(test_webui_bind umeonigiri_webnav_core)
+
+  ament_add_gtest(test_estop_routes test/test_estop_routes.cpp)
+  target_link_libraries(test_estop_routes umeonigiri_webnav_core)
 
   set_tests_properties(test_command_routes test_teleop_routes
     PROPERTIES ENVIRONMENT "ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST")

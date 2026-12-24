@@ -31,7 +31,8 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
                     RosbagSink* rosbag_sink = nullptr,
                     CommandSink* command_sink = nullptr,
                     TeleopSink* teleop_sink = nullptr,
-                    GamepadSink* gamepad_sink = nullptr);
+                    GamepadSink* gamepad_sink = nullptr,
+                    EstopSink* estop_sink = nullptr);
 
 }  // namespace umeonigiri_webnav
 

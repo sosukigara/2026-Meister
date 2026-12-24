@@ -44,6 +44,9 @@
             title="床全体をカメラで1回以上通過する往復経路を自動生成して開始 (S)">全面探索</button>
     <button id="btn-send" class="btn btn-primary" type="button">走行開始</button>
     <button id="btn-cancel" class="btn btn-danger" type="button" title="走行を即時停止 (Esc)">停止</button>
+    <button id="btn-estop" class="btn btn-estop" type="button"
+            title="ソフトウェア E-STOP（/estop を出力し FOC と全走行を停止）"
+            aria-pressed="false">E-STOP</button>
   </div>
 
   <div class="bar-right">
@@ -228,6 +231,10 @@
           <span class="status-text" id="teleop-badge" data-tone="idle">待機</span>
           <span class="teleop-readout" id="teleop-cmd-readout">vx +0.00 / wz +0.00</span>
           <div class="sub-tools">
+            <button id="btn-foc-arm" class="btn btn-ghost btn-xs" type="button"
+                    title="FOC 3基板をアーム (C + L)">FOC ARM</button>
+            <button id="btn-foc-stop" class="btn btn-ghost btn-xs" type="button"
+                    title="FOC 3基板を停止 (S)">FOC STOP</button>
             <label class="cmd-auto-label" id="teleop-pad-label"
                    title="PC に接続したコントローラで手動走行（左スティック前後 / 右スティック旋回 / ✕ 停止）">
               <input id="teleop-gamepad-enable" type="checkbox" disabled>

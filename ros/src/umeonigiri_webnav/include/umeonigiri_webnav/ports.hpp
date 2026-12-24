@@ -160,6 +160,19 @@ struct GamepadSink {
   virtual void SetSpeedLimits(double max_vx, double max_wz) = 0;
 };
 
+// Software E-STOP + FOC arm/stop control (ROS clients live in EstopWorker).
+struct EstopSink {
+  virtual ~EstopSink() = default;
+
+  virtual nlohmann::json Status() const = 0;
+  // Latches /estop=true and requests /foc/stop. Returns "" on success or a diagnostic.
+  virtual std::string Engage() = 0;
+  // Clears /estop (FOC requires an explicit Arm() afterwards).
+  virtual std::string Release() = 0;
+  virtual std::string FocArm() = 0;
+  virtual std::string FocStop() = 0;
+};
+
 }  // namespace umeonigiri_webnav
 
 #endif  // UMEONIGIRI_WEBNAV_PORTS_HPP_
