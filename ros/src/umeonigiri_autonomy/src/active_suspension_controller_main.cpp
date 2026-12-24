@@ -5,7 +5,9 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <geometry_msgs/msg/twist.hpp>
 #include <nav_msgs/msg/odometry.hpp>
@@ -37,6 +39,21 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
       const rclcpp::NodeOptions& options = rclcpp::NodeOptions())
       : rclcpp::Node("active_suspension_controller", options) {
     umeonigiri_autonomy::ActiveSuspensionConfig cfg;
+    cfg.enabled = declare_parameter<bool>("enabled", cfg.enabled);
+    cfg.geometry_verified =
+        declare_parameter<bool>("geometry_verified", cfg.geometry_verified);
+    const std::vector<double> default_sign(cfg.axis_sign.begin(), cfg.axis_sign.end());
+    const std::vector<double> axis_sign =
+        declare_parameter<std::vector<double>>("axis_sign", default_sign);
+    if (axis_sign.size() != 4) {
+      throw std::invalid_argument("axis_sign must contain 4 values");
+    }
+    for (std::size_t i = 0; i < cfg.axis_sign.size(); ++i) {
+      if (!std::isfinite(axis_sign[i])) {
+        throw std::invalid_argument("axis_sign values must be finite");
+      }
+      cfg.axis_sign[i] = axis_sign[i];
+    }
     auto finite_or = [](double v, double fallback) {
       return std::isfinite(v) ? v : fallback;
     };
@@ -59,6 +76,7 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
     cfg.front_lift_bogie_rad = finite_or(
         declare_parameter<double>("front_lift_bogie_rad", cfg.front_lift_bogie_rad),
         cfg.front_lift_bogie_rad);
+    gated_off_ = !cfg.enabled || !cfg.geometry_verified;
     core_ = umeonigiri_autonomy::ActiveSuspensionCore(cfg);
 
     // Preallocate JointState message to avoid per-tick heap allocations at 25 Hz.
@@ -122,7 +140,15 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
             std::chrono::duration<double>(kControlPeriodSec)),
         [this] { Step(); });
 
-    RCLCPP_INFO(get_logger(), "active_suspension_controller ready (position-servo stair gait)");
+    if (!cfg.enabled || !cfg.geometry_verified) {
+      RCLCPP_WARN(get_logger(),
+                  "active_suspension_controller gated off (enabled=%s geometry_verified=%s); "
+                  "no suspension commands will be published",
+                  cfg.enabled ? "true" : "false",
+                  cfg.geometry_verified ? "true" : "false");
+    } else {
+      RCLCPP_INFO(get_logger(), "active_suspension_controller ready (position-servo stair gait)");
+    }
   }
 
  private:
@@ -190,9 +216,11 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
         has_cmd_ = false;
         has_odom_pose_ = false;
         has_odom_vel_ = false;
-        susp_msg_.header.stamp = t_now;
-        std::fill(susp_msg_.position.begin(), susp_msg_.position.end(), 0.0);
-        susp_pub_->publish(susp_msg_);
+        if (!gated_off_) {
+          susp_msg_.header.stamp = t_now;
+          std::fill(susp_msg_.position.begin(), susp_msg_.position.end(), 0.0);
+          susp_pub_->publish(susp_msg_);
+        }
       }
       return;
     }
@@ -223,6 +251,7 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
   }
 
   umeonigiri_autonomy::ActiveSuspensionCore core_;
+  bool gated_off_{true};
   sensor_msgs::msg::JointState susp_msg_;
   bool has_cmd_{false};
   double cmd_vx_{0.0};
@@ -246,7 +275,7 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
 
  public:
   void PublishNeutral() {
-    if (!susp_pub_) {
+    if (!susp_pub_ || gated_off_) {
       return;
     }
     susp_msg_.header.stamp = now();

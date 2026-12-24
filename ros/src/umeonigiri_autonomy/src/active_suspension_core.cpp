@@ -25,6 +25,9 @@ ActiveSuspensionConfig SanitizeConfig(ActiveSuspensionConfig cfg) {
   cfg.settle_sec = std::max(0.01, finite_or(cfg.settle_sec, 0.40));
   cfg.abort_loss_sec = std::max(0.0, finite_or(cfg.abort_loss_sec, 0.50));
   cfg.cycle_cooldown_sec = std::max(0.0, finite_or(cfg.cycle_cooldown_sec, 1.50));
+  for (double& sign : cfg.axis_sign) {
+    sign = (std::isfinite(sign) && sign < 0.0) ? -1.0 : 1.0;
+  }
   cfg.front_lift_rocker_rad = finite_or(cfg.front_lift_rocker_rad, 0.0);
   cfg.front_lift_bogie_rad = finite_or(cfg.front_lift_bogie_rad, 0.0);
   cfg.mid_lift_rocker_rad = finite_or(cfg.mid_lift_rocker_rad, 0.0);
@@ -65,6 +68,11 @@ void ActiveSuspensionCore::Reset() {
 
 ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& in) {
   ActiveSuspensionOutput out;
+  if (!cfg_.enabled || !cfg_.geometry_verified) {
+    // Fail closed: keep gait state frozen and emit nothing until both gates are opened.
+    out.phase = phase_;
+    return out;
+  }
   const double dt = (std::isfinite(in.dt_sec) && in.dt_sec > 0.0) ? std::min(in.dt_sec, 1.0) : 0.0;
 
   if (phase_ == SuspensionPhase::kManualHold) {
@@ -182,7 +190,8 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
   rocker = std::clamp(rocker, -cfg_.max_rocker_rad, cfg_.max_rocker_rad);
   bogie = std::clamp(bogie, -cfg_.max_bogie_rad, cfg_.max_bogie_rad);
   out.phase = phase_;
-  out.target_rad = {rocker, rocker, bogie, bogie};
+  out.target_rad = {cfg_.axis_sign[0] * rocker, cfg_.axis_sign[1] * rocker,
+                    cfg_.axis_sign[2] * bogie, cfg_.axis_sign[3] * bogie};
   return out;
 }
 

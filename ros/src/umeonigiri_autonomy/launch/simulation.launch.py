@@ -223,7 +223,7 @@ def _build_bridges(context):
         package='umeonigiri_autonomy',
         executable='active_suspension_controller',
         name='active_suspension_controller',
-        parameters=[{'use_sim_time': True}],
+        parameters=[{'use_sim_time': True, 'enabled': True, 'geometry_verified': True}],
         output='screen',
     )
     # Use ros_gz_bridge structured `bridges` params so `lazy: True` actually takes effect

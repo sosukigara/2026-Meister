@@ -15,6 +15,14 @@ enum class SuspensionPhase {
 };
 
 struct ActiveSuspensionConfig {
+  // Safety gates (fail-closed by default): no target is ever published unless both are true.
+  // geometry_verified requires measured per-axis direction and link geometry (★要確認★ on real hardware).
+  bool enabled{false};
+  bool geometry_verified{false};
+  // Per-axis polarity for [rocker_left, rocker_right, bogie_left, bogie_right].
+  // Left/right servos may be mounted mirrored; values are normalized to +/-1 (★要確認★).
+  std::array<double, 4> axis_sign{1.0, 1.0, 1.0, 1.0};
+
   // Joint limits match chassis.xacro (rocker +/-30 deg, bogie +/-35 deg).
   double max_rocker_rad{0.5236};
   double max_bogie_rad{0.6109};

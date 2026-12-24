@@ -144,6 +144,12 @@ def generate_launch_description():
     with_arm_arg = DeclareLaunchArgument(
         'with_arm', default_value='true',
         description='実機自動把持ノード (auto_grasp_node, geometry_verified=false でフェイルクローズ) を起動するか')
+    active_suspension_enabled_arg = DeclareLaunchArgument(
+        'active_suspension_enabled', default_value='false',
+        description='実機 active_suspension_controller の機能ゲート（既定 false）')
+    active_suspension_geometry_verified_arg = DeclareLaunchArgument(
+        'active_suspension_geometry_verified', default_value='false',
+        description='active_suspension の実機幾何・極性検証済みゲート（既定 false）')
 
     serial_port = LaunchConfiguration('serial_port')
     serial_baud = LaunchConfiguration('serial_baud')
@@ -342,7 +348,13 @@ def generate_launch_description():
             package='umeonigiri_autonomy',
             plugin='umeonigiri_autonomy::ActiveSuspensionControllerNode',
             name='active_suspension_controller',
-            parameters=[{'use_sim_time': False}],
+            parameters=[{
+                'use_sim_time': False,
+                'enabled': ParameterValue(
+                    LaunchConfiguration('active_suspension_enabled'), value_type=bool),
+                'geometry_verified': ParameterValue(
+                    LaunchConfiguration('active_suspension_geometry_verified'), value_type=bool),
+            }],
             extra_arguments=intra),
     ]
 
@@ -553,6 +565,8 @@ def generate_launch_description():
         vision_annotated_width_arg,
         vision_npu_workers_arg,
         with_arm_arg,
+        active_suspension_enabled_arg,
+        active_suspension_geometry_verified_arg,
         LogInfo(msg='=== Starting Real Robot Navigation (Orange Pi 5 Max / RK3588 Optimized) ==='),
         LogInfo(msg='Make sure your hardware (LD-D500 LiDAR, ESP32) is connected!'),
 
