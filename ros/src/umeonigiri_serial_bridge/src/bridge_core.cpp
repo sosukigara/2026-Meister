@@ -188,13 +188,20 @@ void BridgeCore::SendStop() {
   }
 }
 
-void BridgeCore::SendEstop(bool engage, uint8_t sourceMask) {
+bool BridgeCore::SendEstop(bool engage, uint8_t sourceMask) {
   uint8_t buf[proto::kMaxFrameSize];
   std::lock_guard<std::mutex> lock(tx_mutex_);
   const std::size_t n = EncodeEstop(buf, sizeof(buf), NextSeq(), engage, sourceMask);
-  if (n > 0 && WriteBytesLocked(buf, n) && engage) {
+  const bool wrote = n > 0 && WriteBytesLocked(buf, n);
+  if (wrote && engage) {
     zero_sent_ = true;
   }
+  return wrote;
+}
+
+bool BridgeCore::IsLinkOpen() {
+  std::lock_guard<std::mutex> lock(link_mutex_);
+  return link_ != nullptr;
 }
 
 void BridgeCore::SendHeartbeat(uint32_t uptimeMs, bool armedRequest) {

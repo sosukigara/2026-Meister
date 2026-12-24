@@ -249,6 +249,8 @@ void FocBridgeCore::EmergencyStopAll() {
   std::array<std::shared_ptr<SerialIo>, kFocBoardCount> active_links{};
   {
     std::lock_guard<std::mutex> lock(state_mtx_);
+    // Invalidate in-flight StepControl()/ArmAll() batches before the S frames are queued.
+    ++stop_generation_;
     armed_ = false;
     target_motor_rps_.fill(0.0);
     measured_motor_rps_.fill(0.0);
@@ -257,6 +259,9 @@ void FocBridgeCore::EmergencyStopAll() {
     last_sync_scale_ = 1.0;
     active_links = links_;
   }
+  // Waiting for an in-flight command batch guarantees the S frame is always written last,
+  // so a concurrent StepControl() cannot re-arm motors after the stop.
+  std::lock_guard<std::mutex> tx_lock(tx_mtx_);
   for (std::size_t i = 0; i < kFocBoardCount; ++i) {
     if (active_links[i]) {
       try {
@@ -305,9 +310,12 @@ void FocBridgeCore::OnCmdVel(double vx, double wz) {
 }
 
 bool FocBridgeCore::ArmAll(std::string* error) {
+  std::lock_guard<std::mutex> arm_lock(arm_mtx_);
+  std::uint64_t start_generation = 0;
   {
     std::lock_guard<std::mutex> lock(state_mtx_);
     faulted_ = false;
+    start_generation = stop_generation_;
   }
   char cmd[96];
   const double safe_limit = std::isfinite(params_.current_limit_a) ? params_.current_limit_a : 1.0;
@@ -317,21 +325,62 @@ bool FocBridgeCore::ArmAll(std::string* error) {
   const std::string_view arm_seq(
       cmd, (arm_len > 0) ? static_cast<std::size_t>(std::min<int>(arm_len, sizeof(cmd) - 1)) : 0);
 
-  for (std::size_t i = 0; i < kFocBoardCount; ++i) {
-    std::string err;
-    if (!WriteBoard(i, arm_seq, &err, true)) {
-      if (error) {
-        *error = std::string(FocRoleName(static_cast<FocBoardRole>(i))) + ": " + err;
+  // Hold tx_mtx_ across the whole sequence so an E-STOP cannot interleave mid-arm; the
+  // generation check turns a stop that arrived while waiting for the lock into a rollback.
+  std::unique_lock<std::mutex> tx_lock(tx_mtx_);
+  bool aborted = false;
+  {
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    aborted = (stop_generation_ != start_generation) || faulted_;
+  }
+  bool write_failed = false;
+  std::string failed_role;
+  std::string failed_err;
+  if (!aborted) {
+    for (std::size_t i = 0; i < kFocBoardCount; ++i) {
+      std::string err;
+      if (!WriteBoard(i, arm_seq, &err, true)) {
+        write_failed = true;
+        failed_role = FocRoleName(static_cast<FocBoardRole>(i));
+        failed_err = err;
+        break;
       }
-      EmergencyStopAll();
-      return false;
     }
   }
-  std::lock_guard<std::mutex> lock(state_mtx_);
-  target_motor_rps_.fill(0.0);
-  armed_ = true;
-  armed_at_s_ = clock_();
-  last_cmd_time_s_ = armed_at_s_;
+  bool committed = false;
+  {
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    if (!aborted && !write_failed && stop_generation_ == start_generation && !faulted_) {
+      target_motor_rps_.fill(0.0);
+      armed_ = true;
+      armed_at_s_ = clock_();
+      last_cmd_time_s_ = armed_at_s_;
+      committed = true;
+    } else if (stop_generation_ != start_generation || faulted_) {
+      aborted = true;
+    }
+  }
+  tx_lock.unlock();
+
+  if (write_failed) {
+    {
+      std::lock_guard<std::mutex> lock(state_mtx_);
+      faulted_ = true;
+    }
+    EmergencyStopAll();
+    if (error) {
+      *error = failed_role + ": " + failed_err;
+    }
+    return false;
+  }
+  if (!committed) {
+    // A concurrent stop/fault wins over an in-flight arm sequence on every board.
+    EmergencyStopAll();
+    if (error) {
+      *error = aborted ? "arm aborted by concurrent stop or fault" : "arm failed";
+    }
+    return false;
+  }
   return true;
 }
 
@@ -395,6 +444,7 @@ double FocBridgeCore::ComputeCooperativeSyncScaleLocked(
 
 void FocBridgeCore::StepControl(double now_s) {
   std::array<double, 6> send_rps{};
+  std::uint64_t generation = 0;
   {
     std::lock_guard<std::mutex> lock(state_mtx_);
     if (!armed_) {
@@ -417,6 +467,16 @@ void FocBridgeCore::StepControl(double now_s) {
         v *= last_sync_scale_;
       }
     }
+    generation = stop_generation_;
+  }
+
+  std::unique_lock<std::mutex> tx_lock(tx_mtx_);
+  {
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    // Re-check after acquiring tx_mtx_: an E-STOP that raced with the state snapshot won.
+    if (!armed_ || faulted_ || stop_generation_ != generation) {
+      return;
+    }
   }
 
   char cmd[96];
@@ -433,6 +493,7 @@ void FocBridgeCore::StepControl(double now_s) {
         std::lock_guard<std::mutex> lock(state_mtx_);
         faulted_ = true;
       }
+      tx_lock.unlock();
       EmergencyStopAll();
       return;
     }

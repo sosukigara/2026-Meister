@@ -48,7 +48,8 @@ class BridgeCore {
 
   void SendStop();
 
-  void SendEstop(bool engage, uint8_t sourceMask = meister::proto::kEstopSourceOperator);
+  /// Returns true when the E-STOP frame was written to an active link.
+  bool SendEstop(bool engage, uint8_t sourceMask = meister::proto::kEstopSourceOperator);
   void SendHeartbeat(uint32_t uptimeMs, bool armedRequest = false);
 
   WatchdogVerdict OnWatchdog(double now_s);
@@ -62,6 +63,9 @@ class BridgeCore {
 
   /// Return active link or nullptr; error is populated only on failed open attempts.
   std::shared_ptr<SerialIo> CurrentLink(std::string* error = nullptr);
+
+  /// True while a serial link is open (no open attempt is made).
+  bool IsLinkOpen();
 
   /// Quarantine failed link until reopen (avoids ~SerialPort() throwing in noexcept destructor).
   void DropLink();
