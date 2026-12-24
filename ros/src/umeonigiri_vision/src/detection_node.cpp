@@ -68,6 +68,10 @@ class DetectionNode final : public rclcpp::Node {
         publish_annotated_(declare_parameter<bool>("publish_annotated", true)) {
     const std::string image_topic =
         declare_parameter<std::string>("image_topic", "image_raw");
+    const int raw_coord_w = static_cast<int>(declare_parameter<int>("coord_width", 0));
+    const int raw_coord_h = static_cast<int>(declare_parameter<int>("coord_height", 0));
+    coord_width_ = raw_coord_w > 0 ? raw_coord_w : 0;
+    coord_height_ = raw_coord_h > 0 ? raw_coord_h : 0;
     const double raw_rate = declare_parameter<double>("rate", 10.0);
     const double rate = (std::isfinite(raw_rate) && raw_rate > 0.0)
                             ? std::max(0.1, raw_rate)
@@ -198,7 +202,7 @@ class DetectionNode final : public rclcpp::Node {
       return;
     }
 
-    pub_detections_->publish(BuildDetectionArray(msg, detections));
+    pub_detections_->publish(BuildDetectionArray(msg, ScaleDetections(detections, msg)));
     PublishTarget(msg, detections);
 
     // Skip annotation/conversion (921 KB) when no image subscribers exist.
@@ -218,6 +222,27 @@ class DetectionNode final : public rclcpp::Node {
                  detections.size());
   }
 
+  std::vector<Detection> ScaleDetections(const std::vector<Detection>& dets,
+                                         const sensor_msgs::msg::Image& msg) const {
+    if (coord_width_ <= 0 || coord_height_ <= 0 || msg.width == 0 || msg.height == 0) {
+      return dets;
+    }
+    if (static_cast<int>(msg.width) == coord_width_ &&
+        static_cast<int>(msg.height) == coord_height_) {
+      return dets;
+    }
+    const float sx = static_cast<float>(coord_width_) / static_cast<float>(msg.width);
+    const float sy = static_cast<float>(coord_height_) / static_cast<float>(msg.height);
+    std::vector<Detection> out = dets;
+    for (auto& d : out) {
+      d.x1 *= sx;
+      d.x2 *= sx;
+      d.y1 *= sy;
+      d.y2 *= sy;
+    }
+    return out;
+  }
+
   void PublishTarget(const sensor_msgs::msg::Image& msg,
                      const std::vector<Detection>& detections) {
     const Target target = target_selector_->Select(
@@ -226,7 +251,18 @@ class DetectionNode final : public rclcpp::Node {
     auto out = std::make_unique<vision_msgs::msg::Detection2DArray>();
     out->header = msg.header;
     if (target.valid) {
-      out->detections.push_back(ToDetection2D(msg.header, target.detection));
+      Detection scaled = target.detection;
+      if (coord_width_ > 0 && coord_height_ > 0 && msg.width > 0 && msg.height > 0 &&
+          (static_cast<int>(msg.width) != coord_width_ ||
+           static_cast<int>(msg.height) != coord_height_)) {
+        const float sx = static_cast<float>(coord_width_) / static_cast<float>(msg.width);
+        const float sy = static_cast<float>(coord_height_) / static_cast<float>(msg.height);
+        scaled.x1 *= sx;
+        scaled.x2 *= sx;
+        scaled.y1 *= sy;
+        scaled.y2 *= sy;
+      }
+      out->detections.push_back(ToDetection2D(msg.header, scaled));
     }
     pub_target_->publish(std::move(out));
 
@@ -236,6 +272,8 @@ class DetectionNode final : public rclcpp::Node {
   }
 
   bool publish_annotated_;
+  int coord_width_{0};
+  int coord_height_{0};
   std::mutex frame_mutex_;
   std::condition_variable frame_cv_;
   sensor_msgs::msg::Image::ConstSharedPtr latest_frame_;

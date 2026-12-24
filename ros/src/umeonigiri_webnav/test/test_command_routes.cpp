@@ -251,6 +251,9 @@ TEST(CommandParserTest, SpeedAndAngleHelpersRespectLimits) {
   EXPECT_LT(ComputeLinearSpeed(1.0, "slow", false), ComputeLinearSpeed(1.0, "fast", false));
   EXPECT_GT(ComputeAngularSpeed(1.0, "normal"), 0.0);
   EXPECT_LT(ComputeAngularSpeed(-1.0, "normal"), 0.0);
+  // Real FOC limits: 0.17 m/s wheel cap and 0.45 rad/s angular cap.
+  EXPECT_LE(std::abs(ComputeLinearSpeed(10.0, "fast", false)), 0.17 + 1e-9);
+  EXPECT_LE(std::abs(ComputeAngularSpeed(10.0, "fast")), 0.45 + 1e-9);
 }
 
 TEST(CommandRoutesTest, ExecutesAndCancelsViaHttp) {

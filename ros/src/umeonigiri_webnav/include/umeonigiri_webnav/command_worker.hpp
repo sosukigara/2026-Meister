@@ -18,6 +18,7 @@
 
 #include <geometry_msgs/msg/twist.hpp>
 #include <nav_msgs/msg/odometry.hpp>
+#include <sensor_msgs/msg/laser_scan.hpp>
 #include <nlohmann/json.hpp>
 #include <rclcpp/rclcpp.hpp>
 
@@ -41,8 +42,10 @@ struct MotionStep {
 double NormalizeAngleRad(double rad);
 std::string ParseCommandPayload(const nlohmann::json& payload, std::vector<MotionStep>* steps,
                                 bool* is_stop);
-double ComputeLinearSpeed(double remaining_m, const std::string& speed, bool backward);
-double ComputeAngularSpeed(double remaining_rad, const std::string& speed);
+double ComputeLinearSpeed(double remaining_m, const std::string& speed, bool backward,
+                          double max_linear_mps = 0.17);
+double ComputeAngularSpeed(double remaining_rad, const std::string& speed,
+                           double max_angular_rad_s = 0.45);
 
 class CommandWorker : public CommandSink {
  public:
@@ -85,6 +88,8 @@ class CommandWorker : public CommandSink {
   std::string ExecuteNavigateStep(const MotionStep& step, std::uint64_t job_id,
                                   std::size_t step_idx, std::size_t total_steps);
   std::string ExecuteGraspStep();
+  std::string CheckScanGate(bool backward, bool turning) const;
+  void OnScan(const sensor_msgs::msg::LaserScan::SharedPtr& msg);
   void PublishTwist(double vx, double wz);
   void PublishZeroBurst();
   std::optional<OdomPose> LatestOdom(std::chrono::milliseconds max_age) const;
@@ -102,6 +107,15 @@ class CommandWorker : public CommandSink {
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr fallback_odom_sub_;
   mutable std::mutex fallback_odom_lock_;
   std::optional<OdomPose> fallback_odom_pose_;
+  rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;
+  mutable std::mutex scan_lock_;
+  std::vector<float> scan_ranges_;
+  float scan_angle_min_{0.0f};
+  float scan_angle_increment_{0.0f};
+  std::chrono::steady_clock::time_point scan_stamp_{};
+  bool has_scan_{false};
+  double max_linear_vel_{0.17};
+  double max_angular_vel_{0.45};
 
   mutable std::mutex lock_;
   std::condition_variable wakeup_;

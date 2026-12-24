@@ -158,6 +158,15 @@ export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
 WEBUI_PORT="${MEISTER_WEBUI_PORT:-8088}"
 export MEISTER_WEBUI_PORT="$WEBUI_PORT"
 
+# Readiness probes must authenticate when MEISTER_WEBUI_TOKEN protects /api/*.
+webui_curl() {
+    if [[ -n "${MEISTER_WEBUI_TOKEN:-}" ]]; then
+        curl -H "Authorization: Bearer ${MEISTER_WEBUI_TOKEN}" "$@"
+    else
+        curl "$@"
+    fi
+}
+
 # FastDDS fast-discovery profile (10 ms initial announcements vs default ~100 ms+).
 # Only meaningful for FastDDS; CycloneDDS ignores these env vars.
 FASTDDS_PROFILE="$WS/install/.meister_fastdds_profile.xml"
@@ -485,14 +494,31 @@ else
     VISION_BACKEND="onnx"
     # Prefer RKNN NPU model matching pc_vision.launch.py priority; fall back to ONNX CPU.
     _VISION_MODELS_DIR="$WS/install/umeonigiri_vision/share/umeonigiri_vision/models"
-    for _rknn_cand in yolo11l-832x480-zoo.rknn yolo11l-zoo.rknn yolo11m-hybrid-zoo.rknn yolo11m-zoo.rknn yolo11s-640x384-zoo.rknn yolo11s-zoo.rknn yolov8m-zoo.rknn yolov8s-zoo.rknn yolov8n-640x384-zoo.rknn yolov8n-zoo.rknn; do
-        if [[ -f "$_VISION_MODELS_DIR/$_rknn_cand" ]]; then
-            VISION_BACKEND="npu"
-            echo "=== Vision: NPU (RKNN $_rknn_cand) ==="
-            break
-        fi
-    done
-    unset _rknn_cand
+    _RKNN_LIB_OK=0
+    if command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q 'librknnrt\.so'; then
+        _RKNN_LIB_OK=1
+    else
+        for _rknn_dir in /usr/lib /usr/lib64 /usr/local/lib /usr/lib/aarch64-linux-gnu; do
+            if compgen -G "$_rknn_dir/librknnrt.so*" >/dev/null 2>&1; then
+                _RKNN_LIB_OK=1
+                break
+            fi
+        done
+    fi
+    unset _rknn_dir
+    if (( _RKNN_LIB_OK )); then
+        for _rknn_cand in yolo11l-832x480-zoo.rknn yolo11l-zoo.rknn yolo11m-hybrid-zoo.rknn yolo11m-zoo.rknn yolo11s-640x384-zoo.rknn yolo11s-zoo.rknn yolov8m-zoo.rknn yolov8s-zoo.rknn yolov8n-640x384-zoo.rknn yolov8n-zoo.rknn; do
+            if [[ -f "$_VISION_MODELS_DIR/$_rknn_cand" ]]; then
+                VISION_BACKEND="npu"
+                echo "=== Vision: NPU (RKNN $_rknn_cand) ==="
+                break
+            fi
+        done
+        unset _rknn_cand
+    else
+        echo "=== Vision: librknnrt.so 未検出のため NPU を使わず ONNX にフォールバック ==="
+    fi
+    unset _RKNN_LIB_OK
     if [[ "$VISION_BACKEND" = "onnx" ]] && \
        [[ -f "$_VISION_MODELS_DIR/yolov8n-320.onnx" ]]; then
         VISION_MODEL="$_VISION_MODELS_DIR/yolov8n-320.onnx"
@@ -502,7 +528,7 @@ else
         VISION_MODEL="$_VISION_MODELS_DIR/yolov8n.onnx"
         echo "=== Vision: yolov8n-640 既定 (320 が無いため。5Hz 級) ==="
     elif [[ "$VISION_BACKEND" = "onnx" ]]; then
-        echo "=== Vision: ONNX モデル無し ($_VISION_MODELS_DIR)。detection_node は起動しません (ros2 run umeonigiri_vision download_model で取得可) ==="
+        echo "=== Vision: ONNX モデル無し ($_VISION_MODELS_DIR)。detection_node は起動しません (ros2 run umeonigiri_vision download_model.py で取得可) ==="
     fi
     unset _VISION_MODELS_DIR
     LAUNCH_FILE="real_robot.launch.py"
@@ -583,7 +609,11 @@ _ensure_launch_plan() {
 }
 
 USE_FAST_LAUNCH=0
-if [[ "${MEISTER_FAST_LAUNCH:-1}" != "0" ]]; then
+if [[ "${LAUNCH_FILE}" = "real_robot.launch.py" ]]; then
+    # real_robot.launch.py has multiple affinity-pinned containers (different taskset prefixes),
+    # which the single-container fast manifest cannot represent; use Python LaunchService directly.
+    echo "=== Fast launch: real_robot は複数 affinity コンテナのため Python LaunchService を使用 ==="
+elif [[ "${MEISTER_FAST_LAUNCH:-1}" != "0" ]]; then
     if _ensure_fast_container && _ensure_launch_plan; then
         USE_FAST_LAUNCH=1
     else
@@ -724,7 +754,7 @@ if (( SIM )); then
         echo "ERROR: Gazebo (gz sim) が予期せず終了しました。GL/DISPLAY 設定 (MEISTER_GL=software 等) と上のログを確認してください。" >&2
         exit 1
       fi
-      STATUS_JSON=$(curl -sf --max-time 0.5 "http://127.0.0.1:${WEBUI_PORT}/api/status" 2>/dev/null || true)
+      STATUS_JSON=$(webui_curl -sf --max-time 0.5 "http://127.0.0.1:${WEBUI_PORT}/api/status" 2>/dev/null || true)
       if [[ -n "$STATUS_JSON" ]]; then
         WEBUI_SEEN=1
       fi
@@ -764,7 +794,7 @@ else
       fi
       sleep 1
     done
-    if ! curl -sf --max-time 1 "http://127.0.0.1:${WEBUI_PORT}/api/status" >/dev/null 2>&1; then
+    if ! webui_curl -sf --max-time 1 "http://127.0.0.1:${WEBUI_PORT}/api/status" >/dev/null 2>&1; then
         warn_webui_missing
     fi
 fi

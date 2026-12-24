@@ -362,16 +362,19 @@ public:
     }
 
     if (!OpenCapture()) {
-      throw std::runtime_error("カメラを開けません: " + device);
-    }
-    RCLCPP_INFO(node_->get_logger(),
+      // Do not fail construction: CaptureLoop() owns camera reconnect/retry every 200 ms.
+      RCLCPP_WARN(node_->get_logger(),
+        "カメラを開けません (CaptureLoop で再接続を継続します): %s", device.c_str());
+    } else {
+      RCLCPP_INFO(node_->get_logger(),
       "NPU 検出を開始: 入力 %d, NPUワーカー %zu, カメラ %dx%d, 出力 %.1fHz%s, マルチスケール=%s(%.2f), ラベル %zu 件",
       detector_.input_size(), detector_.worker_count(), capture_width_, capture_height_,
       output_period_ > 0.0 ? 1.0 / output_period_ : 0.0,
       output_period_ > 0.0 ? " 固定" : " (カメラ同期)",
-      (dual_scale_enabled_.load() && detector_.worker_count() >= 3) ? "3コア並列タイル" :
-      ((dual_scale_enabled_.load() && detector_.worker_count() >= 2) ? "2段ズーム" : "off"),
-      dual_scale_zoom_.load(), labels_.size());
+        (dual_scale_enabled_.load() && detector_.worker_count() >= 3) ? "3コア並列タイル" :
+        ((dual_scale_enabled_.load() && detector_.worker_count() >= 2) ? "2段ズーム" : "off"),
+        dual_scale_zoom_.load(), labels_.size());
+    }
   }
 
   void RunOnce(const std::string & image_path)
@@ -1705,7 +1708,16 @@ private:
       });
       grasp_->StartBackground();
     } catch (const std::exception & e) {
-      RCLCPP_ERROR(get_logger(), "yolo_grasp_node コンポーネント起動に失敗: %s", e.what());
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+        "yolo_grasp_node 起動に失敗 (2秒後に再接続): %s", e.what());
+      if (stopping_->load(std::memory_order_acquire) || !rclcpp::ok()) {
+        return;
+      }
+      // Delegate constructor failures (missing model/camera/NPU) to a reconnect timer.
+      init_timer_ = create_wall_timer(std::chrono::seconds(2), [this] {
+        init_timer_->cancel();
+        Initialize();
+      });
     }
   }
 

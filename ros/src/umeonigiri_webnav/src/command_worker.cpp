@@ -23,7 +23,14 @@ constexpr double kNavTimeoutSec = 180.0;
 constexpr double kLinearTolM = 0.02;
 constexpr double kAngleTolRad = 2.0 * kDegToRad;
 constexpr double kHeadingHoldKp = 1.6;
-constexpr double kHeadingHoldMaxWz = 0.5;
+// ★要確認★ Real chassis geometry + FOC speed limit: lidar is at x=-0.058 m, front bumper
+// +0.394 m -> 0.50 m forward corridor; turning needs ~0.55 m clearance around the footprint.
+constexpr double kScanStopDistanceM = 0.50;
+constexpr double kScanTurnClearanceM = 0.55;
+constexpr double kScanHalfAngleRad = 30.0 * kDegToRad;
+constexpr auto kScanMaxAge = std::chrono::milliseconds(1500);
+constexpr double kDefaultMaxLinearVel = 0.17;   // 6.0 motor rps / 20:1 / phi180 mm (FOC limit)
+constexpr double kDefaultMaxAngularVel = 0.45;  // matches real_nav2_params max_angular_vel
 constexpr auto kControlPeriod = std::chrono::milliseconds(50);
 constexpr auto kOdomMaxAge = std::chrono::milliseconds(1500);
 constexpr double kMinTimeoutSec = 5.0;
@@ -264,28 +271,39 @@ std::string ParseCommandPayload(const nlohmann::json& payload, std::vector<Motio
   return "command object is required";
 }
 
-double ComputeLinearSpeed(double remaining_m, const std::string& speed, bool backward) {
-  // Limits stay inside mapping_nav_params.yaml (forward <= 0.50, backward >= -0.30).
-  double max_v = backward ? 0.22 : 0.25;
+double ComputeLinearSpeed(double remaining_m, const std::string& speed, bool backward,
+                          double max_linear_mps) {
+  // Ceiling comes from the real FOC wheel limit (0.17 m/s = 6.0 motor rps / 20 / phi180mm).
+  const double base = (std::isfinite(max_linear_mps) && max_linear_mps > 0.0)
+                          ? max_linear_mps
+                          : kDefaultMaxLinearVel;
+  double max_v = base * 0.75;
   if (speed == "slow") {
-    max_v = backward ? 0.12 : 0.14;
+    max_v = base * 0.45;
   } else if (speed == "fast") {
-    max_v = backward ? 0.28 : 0.40;
+    max_v = base;
   }
-  constexpr double kMinV = 0.06;
+  if (backward) {
+    max_v *= 0.75;
+  }
+  constexpr double kMinV = 0.05;
   constexpr double kRampKp = 1.2;
   const double mag = std::clamp(std::abs(remaining_m) * kRampKp, kMinV, max_v);
   return backward ? -mag : mag;
 }
 
-double ComputeAngularSpeed(double remaining_rad, const std::string& speed) {
-  double max_w = 1.10;
+double ComputeAngularSpeed(double remaining_rad, const std::string& speed,
+                           double max_angular_rad_s) {
+  const double base = (std::isfinite(max_angular_rad_s) && max_angular_rad_s > 0.0)
+                          ? max_angular_rad_s
+                          : kDefaultMaxAngularVel;
+  double max_w = base * 0.75;
   if (speed == "slow") {
-    max_w = 0.60;
+    max_w = base * 0.50;
   } else if (speed == "fast") {
-    max_w = 1.45;
+    max_w = base;
   }
-  constexpr double kMinW = 0.30;
+  constexpr double kMinW = 0.15;
   constexpr double kRampKp = 2.4;
   const double mag = std::clamp(std::abs(remaining_rad) * kRampKp, kMinW, max_w);
   return remaining_rad >= 0.0 ? mag : -mag;
@@ -313,9 +331,22 @@ CommandWorker::CommandWorker(
       node_(shared_node ? shared_node
                         : std::make_shared<rclcpp::Node>("umeonigiri_webnav_command")),
       owns_executor_(shared_node == nullptr) {
+  const double raw_max_linear = node_->declare_parameter<double>(
+      "command_max_linear_vel", kDefaultMaxLinearVel);
+  const double raw_max_angular = node_->declare_parameter<double>(
+      "command_max_angular_vel", kDefaultMaxAngularVel);
+  max_linear_vel_ = (std::isfinite(raw_max_linear) && raw_max_linear > 0.0)
+                        ? raw_max_linear
+                        : kDefaultMaxLinearVel;
+  max_angular_vel_ = (std::isfinite(raw_max_angular) && raw_max_angular > 0.0)
+                         ? raw_max_angular
+                         : kDefaultMaxAngularVel;
   cmd_vel_pub_ = shared_cmd_vel_pub
                      ? std::move(shared_cmd_vel_pub)
                      : node_->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
+  scan_sub_ = node_->create_subscription<sensor_msgs::msg::LaserScan>(
+      "/scan", rclcpp::SensorDataQoS(),
+      [this](const sensor_msgs::msg::LaserScan::SharedPtr msg) { OnScan(msg); });
   // Subscribe to /odom only when no shared MapListener cache is injected (standalone / test mode).
   if (map_listener_ == nullptr) {
     fallback_odom_sub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
@@ -371,6 +402,7 @@ void CommandWorker::Stop() {
     std::lock_guard<std::mutex> lock(lock_);
     cmd_vel_pub_.reset();
     fallback_odom_sub_.reset();
+    scan_sub_.reset();
   }
 }
 
@@ -499,6 +531,49 @@ void CommandWorker::Cancel() {
   if (was_active) {
     PublishZeroBurst();
   }
+}
+
+void CommandWorker::OnScan(const sensor_msgs::msg::LaserScan::SharedPtr& msg) {
+  if (!msg || msg->ranges.empty() || !std::isfinite(msg->angle_min) ||
+      !std::isfinite(msg->angle_increment) || msg->ranges.size() > 100000) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(scan_lock_);
+  scan_ranges_ = msg->ranges;
+  scan_angle_min_ = msg->angle_min;
+  scan_angle_increment_ = msg->angle_increment;
+  scan_stamp_ = std::chrono::steady_clock::now();
+  has_scan_ = true;
+}
+
+std::string CommandWorker::CheckScanGate(bool backward, bool turning) const {
+  std::lock_guard<std::mutex> lock(scan_lock_);
+  if (!has_scan_ || std::chrono::steady_clock::now() - scan_stamp_ > kScanMaxAge) {
+    return "LiDAR /scan が未受信または古いため移動を停止しました";
+  }
+  const double cos_half = std::cos(kScanHalfAngleRad);
+  const double required = turning ? kScanTurnClearanceM : kScanStopDistanceM;
+  for (std::size_t i = 0; i < scan_ranges_.size(); ++i) {
+    const float r = scan_ranges_[i];
+    if (!std::isfinite(r) || r <= 0.0f) {
+      continue;
+    }
+    if (turning) {
+      if (static_cast<double>(r) < required) {
+        return "LiDAR 周囲の障害物により旋回を中止しました";
+      }
+      continue;
+    }
+    const double angle = static_cast<double>(scan_angle_min_) +
+                         static_cast<double>(i) * static_cast<double>(scan_angle_increment_);
+    const double c = std::cos(angle);
+    const bool in_sector = backward ? (c <= -cos_half) : (c >= cos_half);
+    if (in_sector && static_cast<double>(r) < required) {
+      return backward ? "LiDAR 後方の障害物により停止しました"
+                      : "LiDAR 前方の障害物により停止しました";
+    }
+  }
+  return "";
 }
 
 void CommandWorker::PublishTwist(double vx, double wz) {
@@ -635,7 +710,8 @@ std::string CommandWorker::ExecuteLinearStep(const MotionStep& step, std::uint64
   const double dir_sign = backward ? -1.0 : 1.0;
   const double cos_yaw = std::cos(start_pose->yaw);
   const double sin_yaw = std::sin(start_pose->yaw);
-  const double nominal_v = std::abs(ComputeLinearSpeed(target_dist, step.speed, backward));
+  const double nominal_v =
+      std::abs(ComputeLinearSpeed(target_dist, step.speed, backward, max_linear_vel_));
   const double timeout_s = std::max(kMinTimeoutSec, (target_dist / std::max(0.08, nominal_v)) * 2.5 + 3.0);
   const auto deadline =
       std::chrono::steady_clock::now() +
@@ -666,9 +742,15 @@ std::string CommandWorker::ExecuteLinearStep(const MotionStep& step, std::uint64
       return step.label + " がタイムアウトしました";
     }
 
-    const double vx = ComputeLinearSpeed(remaining, step.speed, backward);
+    const std::string scan_err = CheckScanGate(backward, false);
+    if (!scan_err.empty()) {
+      PublishZeroBurst();
+      return scan_err;
+    }
+    const double vx = ComputeLinearSpeed(remaining, step.speed, backward, max_linear_vel_);
     const double yaw_err = NormalizeAngleRad(start_pose->yaw - cur->yaw);
-    const double wz = std::clamp(kHeadingHoldKp * yaw_err, -kHeadingHoldMaxWz, kHeadingHoldMaxWz);
+    const double max_hold_wz = std::min(0.5, max_angular_vel_);
+    const double wz = std::clamp(kHeadingHoldKp * yaw_err, -max_hold_wz, max_hold_wz);
     PublishTwist(vx, wz);
     std::this_thread::sleep_for(kControlPeriod);
   }
@@ -685,7 +767,8 @@ std::string CommandWorker::ExecuteTurnStep(const MotionStep& step, std::uint64_t
 
   const double target_rad = step.value;
   const double target_abs = std::abs(target_rad);
-  const double nominal_w = std::abs(ComputeAngularSpeed(target_rad, step.speed));
+  const double nominal_w =
+      std::abs(ComputeAngularSpeed(target_rad, step.speed, max_angular_vel_));
   const double timeout_s = std::max(kMinTimeoutSec, (target_abs / std::max(0.2, nominal_w)) * 2.5 + 3.0);
   const auto deadline =
       std::chrono::steady_clock::now() +
@@ -723,7 +806,12 @@ std::string CommandWorker::ExecuteTurnStep(const MotionStep& step, std::uint64_t
       return step.label + " がタイムアウトしました";
     }
 
-    const double wz = ComputeAngularSpeed(remaining, step.speed);
+    const std::string scan_err = CheckScanGate(false, true);
+    if (!scan_err.empty()) {
+      PublishZeroBurst();
+      return scan_err;
+    }
+    const double wz = ComputeAngularSpeed(remaining, step.speed, max_angular_vel_);
     PublishTwist(0.0, wz);
     std::this_thread::sleep_for(kControlPeriod);
   }

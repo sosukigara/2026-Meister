@@ -75,7 +75,7 @@ ament_target_dependencies(umeonigiri_nav_plugins
 pluginlib_export_plugin_description_file(nav2_core plugins.xml)
 
 add_executable(nav_mode_manager src/nav_mode_manager_main.cpp)
-ament_target_dependencies(nav_mode_manager rclcpp std_msgs std_srvs lifecycle_msgs)
+ament_target_dependencies(nav_mode_manager rclcpp std_msgs std_srvs lifecycle_msgs nav2_msgs)
 
 add_library(active_suspension_core src/active_suspension_core.cpp)
 target_include_directories(active_suspension_core PUBLIC
@@ -90,7 +90,7 @@ add_library(umeonigiri_autonomy_components SHARED
 target_compile_definitions(umeonigiri_autonomy_components PRIVATE UMEONIGIRI_COMPONENT_ONLY)
 target_link_libraries(umeonigiri_autonomy_components active_suspension_core)
 ament_target_dependencies(umeonigiri_autonomy_components
-  rclcpp rclcpp_components std_msgs std_srvs lifecycle_msgs geometry_msgs nav_msgs sensor_msgs)
+  rclcpp rclcpp_components std_msgs std_srvs lifecycle_msgs geometry_msgs nav_msgs sensor_msgs nav2_msgs)
 rclcpp_components_register_nodes(umeonigiri_autonomy_components
   "umeonigiri_autonomy::NavModeManager"
   "umeonigiri_autonomy::ActiveSuspensionControllerNode")

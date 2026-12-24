@@ -90,7 +90,7 @@ def _build_onnx_nodes(context):
         tried_lines = "\n  - ".join(tried) if tried else "(候補なし)"
         nodes.append(LogInfo(msg=(
             "[vision] ONNX モデルが見つからないため detection_node を起動しません。"
-            " `ros2 run umeonigiri_vision download_model` で取得するか model_path を指定してください。\n"
+            " `ros2 run umeonigiri_vision download_model.py` で取得するか model_path を指定してください。\n"
             f"  探索したパス:\n  - {tried_lines}")))
         return nodes
     nodes.append(Node(
@@ -104,6 +104,8 @@ def _build_onnx_nodes(context):
         },
         parameters=[{
             "image_topic": LaunchConfiguration("image_topic"),
+            "coord_width": LaunchConfiguration("coord_width"),
+            "coord_height": LaunchConfiguration("coord_height"),
             "model_path": model,
             "conf_threshold": LaunchConfiguration("conf_threshold"),
             "iou_threshold": LaunchConfiguration("iou_threshold"),

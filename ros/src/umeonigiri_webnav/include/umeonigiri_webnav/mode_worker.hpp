@@ -49,6 +49,7 @@ class ModeWorker : public ModeSink {
 
   std::string SwitchVia(const rclcpp::Client<Trigger>::SharedPtr& client,
                         const char* name);
+  void PoseBurstTick();
 
   rclcpp::Node::SharedPtr node_;
   bool owns_executor_ = true;
@@ -65,6 +66,11 @@ class ModeWorker : public ModeSink {
   rclcpp::Client<SaveMapService>::SharedPtr save_client_;
   rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr
       pose_publisher_;
+  // /initialpose is published asynchronously (10 x 50 ms) so the HTTP handler never sleeps.
+  std::mutex pose_mutex_;
+  rclcpp::TimerBase::SharedPtr pose_timer_;
+  int pose_burst_remaining_ = 0;
+  geometry_msgs::msg::PoseWithCovarianceStamped pose_burst_msg_;
 };
 
 }  // namespace umeonigiri_webnav
