@@ -85,8 +85,9 @@ controller_server:
     general_goal_checker:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.008
-      yaw_goal_tolerance: 0.015
+      # Real hardware tolerances (★要確認★): relaxed from 8 mm / 0.015 rad after real bring-up.
+      xy_goal_tolerance: 0.05
+      yaw_goal_tolerance: 0.10
 
     # Unified custom C++17 tracker tuned for 6W 4WS (front 2 + rear 2 steered, in-place pivot capable).
     FollowPath:
@@ -101,10 +102,10 @@ controller_server:
       # Matched to foc_max_motor_rps: 6.0 (6.0 / 20 * pi * 0.180 = 0.170 m/s).
       max_linear_vel: 0.17
       min_linear_vel: 0.025
-      max_angular_vel: 1.00
+      max_angular_vel: 0.45
       max_linear_accel: 0.45
       max_linear_decel: 0.70
-      max_angular_accel: 2.20
+      max_angular_accel: 0.90
       max_lateral_accel: 0.15
       k_y: 12.0
       k_theta: 8.5
@@ -118,10 +119,10 @@ controller_server:
       allow_in_place_rotation_with_min_radius: true
       start_rotate_enter_rad: 0.35
       start_rotate_exit_rad: 0.04
-      start_rotate_vel: 0.85
-      # Strictly tighter than SimpleGoalChecker (0.030 m / 0.050 rad) to prevent goal-check deadlock.
-      goal_xy_tolerance: 0.005
-      goal_yaw_tolerance: 0.010
+      start_rotate_vel: 0.30
+      # Strictly tighter than SimpleGoalChecker (0.05 m / 0.10 rad) to prevent goal-check deadlock.
+      goal_xy_tolerance: 0.03
+      goal_yaw_tolerance: 0.07
       transform_tolerance: 0.15
       collision_check_time_s: 0.65
 
@@ -175,10 +176,10 @@ velocity_smoother:
     # Scale vx and wz proportionally under slew-rate clamping to preserve turning curvature.
     scale_velocities: true
     feedback: "OPEN_LOOP"
-    max_velocity: [0.17, 0.0, 1.10]
-    min_velocity: [-0.15, 0.0, -1.10]
-    max_accel: [0.80, 0.0, 2.40]
-    max_decel: [-1.20, 0.0, -3.60]
+    max_velocity: [0.17, 0.0, 0.45]
+    min_velocity: [-0.15, 0.0, -0.45]
+    max_accel: [0.80, 0.0, 0.90]
+    max_decel: [-1.20, 0.0, -1.50]
     odom_topic: /odom
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]
