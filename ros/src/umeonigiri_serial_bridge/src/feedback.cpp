@@ -84,6 +84,7 @@ Feedback DecodeStateFrame(const meister::proto::Frame& frame) {
     return fb;
   }
   fb.seq = frame.seq;
+  fb.has_encoders = false;  // v2 kFbState has state/error diagnostics only, no encoders.
   fb.state = meister::proto::FrameGetU8(frame, 0);
   fb.error_flags = meister::proto::FrameGetU8(frame, 1);
   fb.estop_reason = meister::proto::FrameGetU8(frame, 2);
