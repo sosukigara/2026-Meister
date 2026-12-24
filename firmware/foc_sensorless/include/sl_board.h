@@ -49,9 +49,6 @@ class SlBoard {
   float wheelVelocityRadS() const { return wheel_vel_rad_s_.load(std::memory_order_relaxed); }
 
   float vinVolts() const { return shared_vin_volts_.load(std::memory_order_relaxed); }
-  bool undervoltageStart() const;
-  bool undervoltageRun() const;
-  bool overvoltageTrip() const;
 
  private:
   static void bgTaskEntry(void* arg);

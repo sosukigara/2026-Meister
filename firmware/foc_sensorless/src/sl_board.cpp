@@ -235,18 +235,3 @@ void SlBoard::updateVin() {
   if (!poll_vin_) return;
   shared_vin_volts_.store(readVinDirect(), std::memory_order_relaxed);
 }
-
-bool SlBoard::undervoltageStart() const {
-  const float v = vinVolts();
-  return !std::isfinite(v) || v < sl_cfg::kUndervoltageStartVolts;
-}
-
-bool SlBoard::undervoltageRun() const {
-  const float v = vinVolts();
-  return !std::isfinite(v) || v < sl_cfg::kUndervoltageRunVolts;
-}
-
-bool SlBoard::overvoltageTrip() const {
-  const float v = vinVolts();
-  return !std::isfinite(v) || v >= sl_cfg::kVinOvpHardTripV;
-}

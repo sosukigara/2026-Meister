@@ -51,9 +51,9 @@ float wrapAnglePi(float rad) {
 }
 
 float computeEffectiveCurrentLimit(float requested_limit_a, float v_dq_mag_v, float vin_v,
-                                   float max_bus_current_a) {
+                                   float max_bus_current_a, const sl_cfg::PowerProfile& profile) {
   const float req = clampValue(requested_limit_a, 0.0f, sl_cfg::kCurrentLimitMaxA);
-  const float v_bus = clampValue(vin_v, sl_cfg::kUndervoltageRunVolts, 16.0f);
+  const float v_bus = clampValue(vin_v, profile.vin_uvlo_trip_v, 16.0f);
   const float v_eff = !std::isfinite(v_dq_mag_v)
                           ? sl_cfg::kVoltageLimitMaxV
                           : (std::fabs(v_dq_mag_v) > sl_cfg::kBusVoltageFloorV ? std::fabs(v_dq_mag_v)
@@ -64,14 +64,17 @@ float computeEffectiveCurrentLimit(float requested_limit_a, float v_dq_mag_v, fl
   const float power_phase_cap = (v_bus * bus_cap) / (v_eff * sl_cfg::kBusPowerMarginFactor);
   float limited = req < power_phase_cap ? req : power_phase_cap;
 
-  // VIN sag foldback: derate linearly below kVinFoldbackStartV before hitting 9.0 V UVLO.
+  // VIN sag foldback: derate linearly before reaching the profile's UVLO threshold.
   float vin_scale = 1.0f;
   if (!std::isfinite(vin_v)) {
-    vin_scale = sl_cfg::kVinFoldbackMinScale;
-  } else if (vin_v < sl_cfg::kVinFoldbackStartV) {
-    const float span = sl_cfg::kVinFoldbackStartV - sl_cfg::kVinFoldbackFullV;
-    const float frac = span > 1e-6f ? clampValue((vin_v - sl_cfg::kVinFoldbackFullV) / span, 0.0f, 1.0f) : 0.0f;
-    vin_scale = sl_cfg::kVinFoldbackMinScale + (1.0f - sl_cfg::kVinFoldbackMinScale) * frac;
+    vin_scale = profile.vin_foldback_min_scale;
+  } else if (vin_v < profile.vin_foldback_start_v) {
+    const float span = profile.vin_foldback_start_v - profile.vin_foldback_full_v;
+    const float frac = span > 1e-6f
+                           ? clampValue((vin_v - profile.vin_foldback_full_v) / span, 0.0f, 1.0f)
+                           : 0.0f;
+    vin_scale = profile.vin_foldback_min_scale +
+                (1.0f - profile.vin_foldback_min_scale) * frac;
   }
   limited *= vin_scale;
   const float floor_a =

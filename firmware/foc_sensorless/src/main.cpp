@@ -1,9 +1,11 @@
 #include <Arduino.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 
 #include "sl_board.h"
+#include "sl_control_math.h"
 #include "sl_config.h"
 #include "sl_drive.h"
 #include "sl_guard.h"
@@ -18,6 +20,7 @@ SlBoard board1(sl_cfg::kM1Pins.i2c_bus, sl_cfg::kM1Pins.i2c_sda, sl_cfg::kM1Pins
 SlDrive drive0(board0, sl_cfg::kM0Pins, 0);
 SlDrive drive1(board1, sl_cfg::kM1Pins, 1);
 int selected_ch = 0;
+sl_ctrl::LeakyDebounce total_oc_db;
 
 SlBoard& activeBoard() { return (selected_ch == 0) ? board0 : board1; }
 SlDrive& activeDrive() { return (selected_ch == 0) ? drive0 : drive1; }
@@ -33,6 +36,7 @@ void stopAllDrives() {
 void clearAllFaults() {
   drive0.clearFault();
   drive1.clearFault();
+  total_oc_db.reset();
 }
 
 void emergencyStopAll(const char* reason) {
@@ -65,7 +69,6 @@ bool telem_on = true;
 bool bridge_cmd_active[kNumChannels] = {};
 uint32_t last_bridge_cmd_ms[kNumChannels] = {};
 sl_proto::StreamDecoder bin_decoder;
-bool binary_mode = false;
 bool binary_telem = false;
 uint32_t last_bin_telem_ms = 0;
 uint8_t bin_tx_seq = 0;
@@ -172,10 +175,16 @@ void handleLine(const char* line) {
     case 'W':
       if (!has_arg) {
         Serial.println(F("#ERR usage: W <motor_rps>"));
+      } else if (fabsf(val) * 6.28318530718f < 0.5f) {
+        clearAllBridgeCmdActive();
+        stopAllDrives();
       } else if (activeDrive().runBridgeMotorRps(val, peerActive())) {
         const int ch = activeChannelIdx();
-        bridge_cmd_active[ch] = (fabsf(val) * 6.28318530718f) >= 0.5f;
+        bridge_cmd_active[ch] = true;
         last_bridge_cmd_ms[ch] = millis();
+      } else {
+        clearAllBridgeCmdActive();
+        stopAllDrives();
       }
       break;
     case '1':
@@ -311,7 +320,6 @@ void sendFaultEvent(int ch, uint8_t code) {
 }
 
 void handleBinaryFrame(const sl_proto::Frame& f) {
-  binary_mode = true;
   binary_telem = true;
   switch (f.type) {
     case sl_proto::kCmdDualVel: {
@@ -320,20 +328,30 @@ void handleBinaryFrame(const sl_proto::Frame& f) {
       const bool arm = (cmd.flags & sl_proto::kCmdDualVelArm) != 0;
       const float m0 = static_cast<float>(cmd.m0_rps_x100) * 0.01f;
       const float m1 = static_cast<float>(cmd.m1_rps_x100) * 0.01f;
-      if (!arm || (fabsf(m0) < 0.01f && fabsf(m1) < 0.01f)) {
+      if (!arm
+#if FOC_DUAL_CHANNEL
+          || fabsf(m0) < 0.01f || fabsf(m1) < 0.01f
+#else
+          || fabsf(m0) < 0.01f
+#endif
+      ) {
+        // One channel stopping means the whole axle stops (shared torque/straight-line safety).
         stopAllDrives();
         clearAllBridgeCmdActive();
         return;
       }
 #if FOC_DUAL_CHANNEL
-      if (drive0.runBridgeMotorRps(m0, drive1.enabled())) {
-        bridge_cmd_active[0] = true;
-        last_bridge_cmd_ms[0] = millis();
+      const bool ok0 = drive0.runBridgeMotorRps(m0, drive1.enabled());
+      const bool ok1 = drive1.runBridgeMotorRps(m1, drive0.enabled());
+      if (!ok0 || !ok1) {
+        stopAllDrives();
+        clearAllBridgeCmdActive();
+        return;
       }
-      if (drive1.runBridgeMotorRps(m1, drive0.enabled())) {
-        bridge_cmd_active[1] = true;
-        last_bridge_cmd_ms[1] = millis();
-      }
+      bridge_cmd_active[0] = true;
+      last_bridge_cmd_ms[0] = millis();
+      bridge_cmd_active[1] = true;
+      last_bridge_cmd_ms[1] = millis();
 #else
       if (activeDrive().runBridgeMotorRps(m0, false)) {
         bridge_cmd_active[0] = true;
@@ -384,6 +402,10 @@ void handleBinaryFrame(const sl_proto::Frame& f) {
       uint8_t mask = 0;
       if (!sl_proto::DecodeCalib(f, &op, &mask)) return;
       (void)mask;
+      // Binary calibration must disarm and stop both channels before blocking calibration.
+      clearAllBridgeCmdActive();
+      guard.disarm();
+      stopAllDrives();
       switch (op) {
         case sl_proto::kCalibCurrentSense:
           activeDrive().calibrateCurrentSense();
@@ -415,17 +437,22 @@ void pollSerial() {
     if (raw < 0) break;
     ++rx_count;
     const uint8_t b = static_cast<uint8_t>(raw);
-    // Binary frames start with 0xAA 0x55; ASCII CLI lines never contain 0xAA.
-    if (binary_mode || b == sl_proto::kHeader0) {
-      binary_mode = true;
+    // Binary frames start with 0xAA 0x55; a stray 0xAA must not permanently latch binary mode.
+    if (bin_decoder.inFrame() || b == sl_proto::kHeader0) {
+      const bool lone_header = (bin_decoder.bufferedBytes() == 1);
       sl_proto::Frame frame;
       if (bin_decoder.feedByte(b, &frame)) {
         handleBinaryFrame(frame);
+        continue;
       }
-      if (bin_decoder.errorCount() > 255 && rx_len == 0) {
-        bin_decoder.reset();
+      if (bin_decoder.inFrame() || b == sl_proto::kHeader0) {
+        continue;
       }
-      continue;
+      // Only a lone stray 0xAA followed by a non-0x55 byte falls back to ASCII; corrupted
+      // binary payload bytes are dropped instead of being interpreted as CLI commands.
+      if (!lone_header || (b < 0x20 && b != '\r' && b != '\n')) {
+        continue;
+      }
     }
     const char c = static_cast<char>(raw);
     if (c == '\0') {
@@ -492,17 +519,22 @@ void loop() {
 
   const uint32_t now_ms = millis();
 #if FOC_DUAL_CHANNEL
-  if (bridge_cmd_active[0] &&
-      static_cast<uint32_t>(now_ms - last_bridge_cmd_ms[0]) >= sl_cfg::kCmdTimeoutMs) {
-    bridge_cmd_active[0] = false;
-    drive0.stop();
-    Serial.println(F("#CMD_TIMEOUT ch=0"));
-  }
-  if (bridge_cmd_active[1] &&
-      static_cast<uint32_t>(now_ms - last_bridge_cmd_ms[1]) >= sl_cfg::kCmdTimeoutMs) {
-    bridge_cmd_active[1] = false;
-    drive1.stop();
-    Serial.println(F("#CMD_TIMEOUT ch=1"));
+  {
+    const bool timeout0 =
+        bridge_cmd_active[0] &&
+        static_cast<uint32_t>(now_ms - last_bridge_cmd_ms[0]) >= sl_cfg::kCmdTimeoutMs;
+    const bool timeout1 =
+        bridge_cmd_active[1] &&
+        static_cast<uint32_t>(now_ms - last_bridge_cmd_ms[1]) >= sl_cfg::kCmdTimeoutMs;
+    if (timeout0 || timeout1) {
+      // Either channel timing out stops both channels (one wheel must never drive alone).
+      clearAllBridgeCmdActive();
+      stopAllDrives();
+      Serial.print(F("#CMD_TIMEOUT both ch="));
+      Serial.print(timeout0 ? 0 : 1);
+      Serial.print(',');
+      Serial.println(timeout1 ? 1 : 0);
+    }
   }
 
   // Same-axle cooperative slowdown: if one wheel falls back to I/f or triggers RESYNC,
@@ -521,6 +553,18 @@ void loop() {
     drive1.poll(drive0.enabled());
     if (drive1.faulted() && !drive0.faulted()) {
       drive0.emergencyStop("PEER_FAULT_M1");
+    }
+  }
+  // Combined board current: M0 + M1 phase peaks share the INA240/board thermal budget.
+  {
+    const float total_i = drive0.phaseCurrentPeak() + drive1.phaseCurrentPeak();
+    const bool over = !std::isfinite(total_i) || total_i >= sl_cfg::kTotalBoardOcTripA;
+    if (total_oc_db.update(now_ms, over, sl_cfg::kTotalBoardOcTripMs)) {
+      clearAllBridgeCmdActive();
+      emergencyStopAll("OC_TOTAL");
+      Serial.print(F("#FAULT OC_TOTAL I_tot="));
+      Serial.print(total_i, 2);
+      Serial.println(F(" A"));
     }
   }
   serviceGuardTrip();
@@ -553,6 +597,10 @@ void loop() {
       drive0.fillBinaryTelemetry(&fb, 0);
 #if FOC_DUAL_CHANNEL
       drive1.fillBinaryTelemetry(&fb, 1);
+      fb.thermal_pct = std::max(fb.thermal_pct, drive1.thermalPercent());
+      if (fb.fault_code == sl_proto::kFaultNone && drive1.faulted()) {
+        fb.fault_code = drive1.faultCode();
+      }
 #endif
       fb.rx_crc_err = static_cast<uint8_t>(bin_decoder.errorCount() > 255 ? 255
                                                                            : bin_decoder.errorCount());

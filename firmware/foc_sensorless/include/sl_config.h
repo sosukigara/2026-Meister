@@ -3,6 +3,8 @@
 
 #include <cstdint>
 
+#include "sl_power_profile.h"
+
 // 1 = Hybrid Observer (Adaptive I/f low-speed + Active-Flux Ortega PLL closed-loop), 0 = Plan B (open-loop only)
 #ifndef USE_SENSORLESS_OBSERVER
 #define USE_SENSORLESS_OBSERVER 1
@@ -65,18 +67,9 @@ constexpr float kBusVoltageFloorV = 1.5f;       // Preserves full low-speed clim
 // Keep driver PWM ceiling at 11 V (centered at 5.5 V) so motor_.voltage_limit never clips
 // in setPwm() (which would corrupt MXLEMMINGObserverSensor's Ualpha/Ubeta) and EG2133 bootstrap recharges.
 constexpr float kDriverVoltageLimitV = 11.0f;
-constexpr float kUndervoltageStartVolts = 10.0f;
-constexpr float kUndervoltageRunVolts = 9.0f;
-constexpr uint32_t kUndervoltageRunMs = 500;
-// Linearly derate current before 9.0 V VIN_LOW trip so a 12 V 6 A CC supply does not brown out ESP32.
-constexpr float kVinFoldbackStartV = 10.8f;
-constexpr float kVinFoldbackFullV = 9.5f;
-constexpr float kVinFoldbackMinScale = 0.30f;
-// Regenerative overvoltage (OVP) foldback & hard trip to protect 12 V bench supplies and drivers.
-constexpr float kVinOvpFoldbackStartV = 13.0f;
-constexpr float kVinOvpFoldbackFullV = 13.8f;
-constexpr float kVinOvpHardTripV = 14.5f;
-constexpr uint32_t kVinOvpTripMs = 50;
+// Voltage safety thresholds (UVLO / OVP / foldback) come from sl_cfg::PowerProfile
+// (sl_power_profile.h) so bench and 3S LiPo profiles cannot drift apart.
+constexpr uint32_t kAs5600LostFaultMs = 200;  // Sustained wheel AS5600 I2C loss before fault
 constexpr int kVinSensePin = 13;
 constexpr float kVinDividerRatio = 8.5f;
 
