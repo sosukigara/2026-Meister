@@ -117,6 +117,16 @@ bus:
     steering: [1, 2, 3, 4]   # FL=1, FR=2, RL=3, RR=4
     arm: [5, 6, 7]           # J1 yaw=5, J3 elbow=6, J4 wrist=7（グリッパーは別枠 ID 8）
     gripper: 8
+  # ★要確認★ 実機取付後に左右・関節ごとの回転方向と原点オフセットを実測して確定する。
+  # direction: +1 / -1（減速機・取付向きで反転する軸に -1）。offset: エンコーダ中心からのステップ補正。
+  servo_direction:
+    steering: [1, 1, 1, 1]   # FL, FR, RL, RR
+    arm: [1, 1, 1]           # J1, J3, J4
+    gripper: 1
+  servo_offset_steps:
+    steering: [0, 0, 0, 0]   # FL, FR, RL, RR
+    arm: [0, 0, 0]           # J1, J3, J4
+    gripper: 0
 
 # ★未実装★ Phase 2 でプロトコルを再設計したときの差分。
 # BOM からはこの台数が要求されるが、

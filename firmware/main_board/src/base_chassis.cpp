@@ -28,13 +28,25 @@ constexpr uint8_t BaseChassis::kSteerBusFrameIndex[config::kBusSteeringCount];
 BaseChassis::BaseChassis()
     : steerBusServos_{
           hal::BusServoChannel(hal::defaultStsBus(), config::kBusSteeringIds[0],
-                               proto::kMinSteering, proto::kMaxSteering),
+                               proto::kMinSteering, proto::kMaxSteering,
+                               config::kBusSteeringDirection[0],
+                               config::kBusSteeringOffsetSteps[0],
+                               hal::kBusSteerOperatingProfile),
           hal::BusServoChannel(hal::defaultStsBus(), config::kBusSteeringIds[1],
-                               proto::kMinSteering, proto::kMaxSteering),
+                               proto::kMinSteering, proto::kMaxSteering,
+                               config::kBusSteeringDirection[1],
+                               config::kBusSteeringOffsetSteps[1],
+                               hal::kBusSteerOperatingProfile),
           hal::BusServoChannel(hal::defaultStsBus(), config::kBusSteeringIds[2],
-                               proto::kMinSteering, proto::kMaxSteering),
+                               proto::kMinSteering, proto::kMaxSteering,
+                               config::kBusSteeringDirection[2],
+                               config::kBusSteeringOffsetSteps[2],
+                               hal::kBusSteerOperatingProfile),
           hal::BusServoChannel(hal::defaultStsBus(), config::kBusSteeringIds[3],
-                               proto::kMinSteering, proto::kMaxSteering),
+                               proto::kMinSteering, proto::kMaxSteering,
+                               config::kBusSteeringDirection[3],
+                               config::kBusSteeringOffsetSteps[3],
+                               hal::kBusSteerOperatingProfile),
       },
       rockerServos_{
           RockerServoImpl(config::kRockerPinsActive[0], proto::kMinRocker, proto::kMaxRocker,
@@ -126,11 +138,18 @@ void BaseChassis::setSteering(const int16_t (&angles)[proto::kNumSteeringServos]
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
   uint8_t ids[config::kBusSteeringCount];
   uint16_t steps[config::kBusSteeringCount];
+  size_t readyCount = 0;
   for (size_t i = 0; i < config::kBusSteeringCount; ++i) {
-    ids[i] = steerBusServos_[i].id();
-    steps[i] = steerBusServos_[i].angleToSteps(angles[kSteerBusFrameIndex[i]]);
+    if (!steerBusServos_[i].ensureReady()) {
+      continue;
+    }
+    ids[readyCount] = steerBusServos_[i].id();
+    steps[readyCount] = steerBusServos_[i].angleToSteps(angles[kSteerBusFrameIndex[i]]);
+    ++readyCount;
   }
-  hal::defaultStsBus().syncWriteGoalPos(ids, steps, config::kBusSteeringCount);
+  if (readyCount > 0) {
+    hal::defaultStsBus().syncWriteGoalPos(ids, steps, readyCount);
+  }
 #else
   for (size_t i = 0; i < proto::kNumSteeringServos; ++i) {
     steerServos_[i].setAngleTenths(angles[i]);
@@ -149,11 +168,18 @@ void BaseChassis::neutral() {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
   uint8_t ids[config::kBusSteeringCount];
   uint16_t steps[config::kBusSteeringCount];
+  size_t readyCount = 0;
   for (size_t i = 0; i < config::kBusSteeringCount; ++i) {
-    ids[i] = steerBusServos_[i].id();
-    steps[i] = steerBusServos_[i].neutralSteps();
+    if (!steerBusServos_[i].ensureReady()) {
+      continue;
+    }
+    ids[readyCount] = steerBusServos_[i].id();
+    steps[readyCount] = steerBusServos_[i].neutralSteps();
+    ++readyCount;
   }
-  hal::defaultStsBus().syncWriteGoalPos(ids, steps, config::kBusSteeringCount);
+  if (readyCount > 0) {
+    hal::defaultStsBus().syncWriteGoalPos(ids, steps, readyCount);
+  }
 #else
   for (auto& s : steerServos_) {
     s.neutral();
@@ -163,11 +189,9 @@ void BaseChassis::neutral() {
 
 void BaseChassis::disableTorque() {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
-  // Send twice to mitigate single-frame half-duplex UART drops during E-stop.
+  // Broadcast torque OFF twice to mitigate single-frame half-duplex UART drops during E-stop.
   for (uint8_t attempt = 0; attempt < 2; ++attempt) {
-    for (auto& s : steerBusServos_) {
-      s.setTorqueEnable(false);
-    }
+    hal::defaultStsBus().writeTorqueEnableBroadcast(false);
   }
 #elif !defined(MSTE_SERVO_DRIVER_DEBUG)
   for (auto& s : steerServos_) {

@@ -47,6 +47,47 @@ bool StsBus::sendPacket(const uint8_t* data, size_t len) {
   return written == len;
 }
 
+void StsBus::recordFailure(uint8_t id) {
+  if (consecutiveFailures_ < 0xFFFFu) {
+    ++consecutiveFailures_;
+  }
+  if (id >= kTrackedIds) {
+    return;
+  }
+  if (idFailures_[id] < 255) {
+    ++idFailures_[id];
+  }
+  // Back off per ID after repeated timeouts so a missing servo does not stall every poll.
+  if (idFailures_[id] >= 3) {
+    const uint8_t shift = (idFailures_[id] - 3 > 4) ? 4 : (idFailures_[id] - 3);
+    idBackoffUntilMs_[id] = millis() + (100u << shift);
+  }
+}
+
+void StsBus::recordSuccess(uint8_t id) {
+  consecutiveFailures_ = 0;
+  if (id < kTrackedIds) {
+    idFailures_[id] = 0;
+    idBackoffUntilMs_[id] = 0;
+  }
+}
+
+uint8_t StsBus::idFailures(uint8_t id) const {
+  return (id < kTrackedIds) ? idFailures_[id] : 0;
+}
+
+bool StsBus::isIdBackedOff(uint8_t id) const {
+  return id < kTrackedIds && idBackoffUntilMs_[id] != 0 &&
+         static_cast<int32_t>(millis() - idBackoffUntilMs_[id]) < 0;
+}
+
+void StsBus::clearBusError() {
+  lastServoError_ = 0;
+  consecutiveFailures_ = 0;
+  idFailures_.fill(0);
+  idBackoffUntilMs_.fill(0);
+}
+
 bool StsBus::writeTorqueEnable(uint8_t id, bool enable) {
   uint8_t pkt[16];
   const uint8_t val = enable ? feetech::reg::kTorqueOn : feetech::reg::kTorqueOff;
@@ -54,7 +95,19 @@ bool StsBus::writeTorqueEnable(uint8_t id, bool enable) {
                                    feetech::reg::eprom::kTorqueEnable, &val, 1,
                                    feetech::kEndianness);
   if (n == 0 || !sendPacket(pkt, n)) {
-    recordFailure();
+    recordFailure(id);
+    return false;
+  }
+  return true;
+}
+
+bool StsBus::writeTorqueEnableBroadcast(bool enable) {
+  uint8_t pkt[16];
+  const uint8_t val = enable ? feetech::reg::kTorqueOn : feetech::reg::kTorqueOff;
+  const size_t n = bus::BuildBroadcastWrite(
+      pkt, sizeof(pkt), feetech::reg::eprom::kTorqueEnable, &val, 1, feetech::kEndianness);
+  if (n == 0 || !sendPacket(pkt, n)) {
+    recordFailure(0);
     return false;
   }
   return true;
@@ -73,7 +126,7 @@ bool StsBus::writeMotionProfile(uint8_t id, uint16_t speedStepsPerSec, uint8_t a
                                       bus::Endianness::kLittle);
   const bool spdOk = (nSpd > 0) && sendPacket(pkt, nSpd);
   if (!accOk || !spdOk) {
-    recordFailure();
+    recordFailure(id);
     return false;
   }
   return true;
@@ -88,7 +141,7 @@ bool StsBus::writeGoalPos(uint8_t id, uint16_t steps) {
                                    feetech::reg::eprom::kGoalPosL, data, 2,
                                    bus::Endianness::kLittle);
   if (n == 0 || !sendPacket(pkt, n)) {
-    recordFailure();
+    recordFailure(id);
     return false;
   }
   return true;
@@ -100,14 +153,14 @@ bool StsBus::syncWriteGoalPos(const uint8_t* ids, const uint16_t* steps,
   const size_t n = bus::BuildSyncWrite(
       pkt, sizeof(pkt), feetech::reg::eprom::kGoalPosL, ids, steps, count);
   if (n == 0 || !sendPacket(pkt, n)) {
-    recordFailure();
+    recordFailure(0);
     return false;
   }
   return true;
 }
 
 bool StsBus::readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs) {
-  if (!ready_ || outSteps == nullptr) {
+  if (!ready_ || outSteps == nullptr || isIdBackedOff(id)) {
     return false;
   }
   while (Serial1.available() > 0) {
@@ -117,7 +170,7 @@ bool StsBus::readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs) 
   const size_t n = bus::BuildRead(pkt, sizeof(pkt), id,
                                   feetech::reg::sram::kPresentPosL, 2);
   if (n == 0 || !sendPacket(pkt, n)) {
-    recordFailure();
+    recordFailure(id);
     return false;
   }
   // Buffer candidate echo bytes; only discard if all n bytes match the TX packet exactly.
@@ -125,7 +178,7 @@ bool StsBus::readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs) 
   // replay the buffered bytes into StatusParser instead of swallowing the Status frame.
   uint8_t echoBuf[16];
   size_t echoMatched = 0;
-  bool echoDone = (dirPin_ >= 0);
+  bool echoDone = false;
   bus::StatusParser parser;
   const uint32_t start = micros();
   while (micros() - start < timeoutUs) {
@@ -151,23 +204,28 @@ bool StsBus::readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs) 
       }
       parser.feed(&byte, 1);
       bus::Status st;
-      if (parser.drain(&st, 1) > 0 && st.id == id && st.data_length >= 2) {
+      if (parser.drain(&st, 1) > 0 && st.id == id && st.data_length == 2) {
+        // A READ request itself is a checksum-valid frame with id+length=4, error=0x02
+        // (READ instruction) and payload {addr, 2}; never accept that echo as a status.
+        if (bus::IsReadRequestEcho(st, id, feetech::reg::sram::kPresentPosL, 2)) {
+          continue;
+        }
         if (st.has_error()) {
           lastServoError_ |= st.error;
         }
-        consecutiveFailures_ = 0;
-        *outSteps = bus::JoinWord(st.data, feetech::kEndianness) &
-                    static_cast<uint16_t>(feetech::reg::kStepsPerRev - 1);
+        recordSuccess(id);
+        *outSteps = feetech::PresentPositionToSteps(
+            bus::JoinWord(st.data, feetech::kEndianness));
         return true;
       }
     }
   }
-  recordFailure();
+  recordFailure(id);
   return false;
 }
 
 bool StsBus::readServoTelemetry(uint8_t id, StsTelemetry* out, uint32_t timeoutUs) {
-  if (!ready_ || out == nullptr) {
+  if (!ready_ || out == nullptr || isIdBackedOff(id)) {
     return false;
   }
   while (Serial1.available() > 0) {
@@ -176,12 +234,12 @@ bool StsBus::readServoTelemetry(uint8_t id, StsTelemetry* out, uint32_t timeoutU
   uint8_t pkt[16];
   const size_t n = bus::BuildRead(pkt, sizeof(pkt), id, feetech::reg::sram::kPresentPosL, 10);
   if (n == 0 || !sendPacket(pkt, n)) {
-    recordFailure();
+    recordFailure(id);
     return false;
   }
   uint8_t echoBuf[16];
   size_t echoMatched = 0;
-  bool echoDone = (dirPin_ >= 0);
+  bool echoDone = false;
   bus::StatusParser parser;
   const uint32_t start = micros();
   while (micros() - start < timeoutUs) {
@@ -200,12 +258,12 @@ bool StsBus::readServoTelemetry(uint8_t id, StsTelemetry* out, uint32_t timeoutU
       }
       parser.feed(&byte, 1);
       bus::Status st;
-      if (parser.drain(&st, 1) > 0 && st.id == id && st.data_length >= 10) {
+      if (parser.drain(&st, 1) > 0 && st.id == id && st.data_length == 10) {
         if (st.has_error()) lastServoError_ |= st.error;
-        consecutiveFailures_ = 0;
+        recordSuccess(id);
         const uint8_t* d = st.data;
-        out->position_steps = bus::JoinWord(&d[0], feetech::kEndianness) &
-                              static_cast<uint16_t>(feetech::reg::kStepsPerRev - 1);
+        out->position_steps = feetech::PresentPositionToSteps(
+            bus::JoinWord(&d[0], feetech::kEndianness));
         out->speed_raw = static_cast<int16_t>(bus::JoinWord(&d[2], feetech::kEndianness));
         out->load_raw = static_cast<int16_t>(bus::JoinWord(&d[4], feetech::kEndianness));
         out->voltage_dv = d[6];
@@ -215,12 +273,12 @@ bool StsBus::readServoTelemetry(uint8_t id, StsTelemetry* out, uint32_t timeoutU
       }
     }
   }
-  recordFailure();
+  recordFailure(id);
   return false;
 }
 
 bool StsBus::ping(uint8_t id, uint32_t timeoutUs) {
-  if (!ready_) {
+  if (!ready_ || isIdBackedOff(id)) {
     return false;
   }
   while (Serial1.available() > 0) {
@@ -229,12 +287,12 @@ bool StsBus::ping(uint8_t id, uint32_t timeoutUs) {
   uint8_t pkt[16];
   const size_t n = bus::BuildPing(pkt, sizeof(pkt), id);
   if (n == 0 || !sendPacket(pkt, n)) {
-    recordFailure();
+    recordFailure(id);
     return false;
   }
   uint8_t echoBuf[16];
   size_t echoMatched = 0;
-  bool echoDone = (dirPin_ >= 0);
+  bool echoDone = false;
   bus::StatusParser parser;
   const uint32_t start = micros();
   while (micros() - start < timeoutUs) {
@@ -259,16 +317,16 @@ bool StsBus::ping(uint8_t id, uint32_t timeoutUs) {
       }
       parser.feed(&byte, 1);
       bus::Status st;
-      if (parser.drain(&st, 1) > 0 && st.id == id) {
+      if (parser.drain(&st, 1) > 0 && st.id == id && st.data_length == 0) {
         if (st.has_error()) {
           lastServoError_ |= st.error;
         }
-        consecutiveFailures_ = 0;
+        recordSuccess(id);
         return true;
       }
     }
   }
-  recordFailure();
+  recordFailure(id);
   return false;
 }
 
@@ -279,35 +337,54 @@ StsBus& defaultStsBus() {
 
 BusServoChannel::BusServoChannel(StsBus& bus, uint8_t id,
                                  int16_t rangeMinTenths, int16_t rangeMaxTenths,
-                                 int8_t direction, int16_t offsetSteps)
+                                 int8_t direction, int16_t offsetSteps,
+                                 BusMotionProfile operating_profile)
     : bus_(bus),
       id_(id),
       rangeMinTenths_(rangeMinTenths),
       rangeMaxTenths_(rangeMaxTenths),
       direction_(direction),
-      offsetSteps_(offsetSteps) {}
+      offsetSteps_(offsetSteps),
+      operating_profile_(operating_profile) {}
 
-bool BusServoChannel::begin() {
-  if (!bus_.isReady() || rangeMaxTenths_ <= rangeMinTenths_) {
-    ready_ = false;
+bool BusServoChannel::ensureReady() {
+  if (ready_) {
+    return true;
+  }
+  const uint32_t now = millis();
+  if (next_retry_ms_ != 0 && static_cast<int32_t>(now - next_retry_ms_) < 0) {
     return false;
   }
-  ready_ = true;
-  // Soft-start: cap startup slew rate and pre-load current position before enabling torque
-  // so power-on never whips servos at full speed into mechanical stops.
-  constexpr uint16_t kStartupSpeedStepsPerSec = 500;  // ~44 deg/s
-  constexpr uint8_t kStartupAccel = 20;
+  return begin();
+}
+
+bool BusServoChannel::begin() {
+  ready_ = false;
+  if (!bus_.isReady() || rangeMaxTenths_ <= rangeMinTenths_) {
+    return false;
+  }
+  auto schedule_retry = [this]() {
+    if (begin_failures_ < 255) {
+      ++begin_failures_;
+    }
+    const uint8_t shift = (begin_failures_ - 1 > 4) ? 4 : (begin_failures_ - 1);
+    next_retry_ms_ = millis() + (250u << shift);
+  };
   constexpr uint8_t kMaxBootAttempts = 3;
+
+  // 1) Soft-start: cap startup slew rate and pre-load current position before enabling torque
+  // so power-on never whips servos at full speed into mechanical stops.
   bool profileOk = false;
   for (uint8_t attempt = 0; attempt < kMaxBootAttempts; ++attempt) {
-    if (bus_.writeMotionProfile(id_, kStartupSpeedStepsPerSec, kStartupAccel)) {
+    if (bus_.writeMotionProfile(id_, kBusStartupProfile.speed_steps_per_sec,
+                                kBusStartupProfile.accel)) {
       profileOk = true;
       break;
     }
     delay(5);
   }
   if (!profileOk) {
-    ready_ = false;
+    schedule_retry();
     return false;
   }
   uint16_t presentSteps = 0;
@@ -320,19 +397,36 @@ bool BusServoChannel::begin() {
     delay(5);
   }
   if (!readOk) {
-    ready_ = false;
+    schedule_retry();
     return false;
   }
   lastReadTenths_ = feetech::CenteredStepsToTenths(presentSteps, rangeMinTenths_,
                                                    rangeMaxTenths_, direction_, offsetSteps_);
   if (!bus_.writeGoalPos(id_, presentSteps)) {
-    ready_ = false;
+    schedule_retry();
     return false;
   }
   if (!bus_.writeTorqueEnable(id_, true)) {
-    ready_ = false;
+    schedule_retry();
     return false;
   }
+  // 2) Soft-start complete: apply the axis-specific operating speed/acceleration.
+  bool operatingOk = false;
+  for (uint8_t attempt = 0; attempt < kMaxBootAttempts; ++attempt) {
+    if (bus_.writeMotionProfile(id_, operating_profile_.speed_steps_per_sec,
+                                operating_profile_.accel)) {
+      operatingOk = true;
+      break;
+    }
+    delay(5);
+  }
+  if (!operatingOk) {
+    schedule_retry();
+    return false;
+  }
+  ready_ = true;
+  begin_failures_ = 0;
+  next_retry_ms_ = 0;
   return true;
 }
 
@@ -384,6 +478,23 @@ bool BusServoChannel::setAngleTenths(int16_t tenths) {
     return false;
   }
   return bus_.writeGoalPos(id_, angleToSteps(tenths));
+}
+
+bool BusServoChannel::readTelemetryAndAngleTenths(StsTelemetry* outTelemetry,
+                                                  int16_t* outTenths,
+                                                  uint32_t timeoutUs) const {
+  if (!ready_ || outTelemetry == nullptr || outTenths == nullptr) {
+    return false;
+  }
+  if (!bus_.readServoTelemetry(id_, outTelemetry, timeoutUs)) {
+    return false;
+  }
+  const int16_t tenths = feetech::CenteredStepsToTenthsUnwrapped(
+      outTelemetry->position_steps, lastReadTenths_, rangeMinTenths_, rangeMaxTenths_,
+      direction_, offsetSteps_);
+  lastReadTenths_ = tenths;
+  *outTenths = tenths;
+  return true;
 }
 
 bool BusServoChannel::readAngleTenths(int16_t* outTenths, uint32_t timeoutUs) const {

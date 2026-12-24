@@ -104,14 +104,15 @@ size_t BuildRead(uint8_t* buf, size_t cap, uint8_t id,
   return Finalize(buf, id, static_cast<uint8_t>(kLengthFieldOverhead + 2), total);
 }
 
-size_t BuildWrite(uint8_t* buf, size_t cap, uint8_t id,
-                  uint8_t address, const uint8_t* data, uint8_t length,
-                  Endianness endianness) {
+namespace {
+
+size_t BuildWriteInternal(uint8_t* buf, size_t cap, uint8_t id,
+                          uint8_t address, const uint8_t* data, uint8_t length,
+                          Endianness endianness) {
   // WRITE omits the length byte; params are [address, data...].
   const size_t param_size = 1 + static_cast<size_t>(length);
   const size_t total = feetech::kLengthFieldSize + kLengthFieldOverhead + param_size;
-  if (buf == nullptr || !IsValidId(id) || cap < total ||
-      total > feetech::kMaxPacketSize) {
+  if (buf == nullptr || cap < total || total > feetech::kMaxPacketSize) {
     return 0;
   }
   if (data == nullptr && length > 0) {
@@ -134,6 +135,24 @@ size_t BuildWrite(uint8_t* buf, size_t cap, uint8_t id,
   }
   return Finalize(buf, id,
                   static_cast<uint8_t>(kLengthFieldOverhead + param_size), total);
+}
+
+}  // namespace
+
+size_t BuildWrite(uint8_t* buf, size_t cap, uint8_t id,
+                  uint8_t address, const uint8_t* data, uint8_t length,
+                  Endianness endianness) {
+  if (!IsValidId(id)) {
+    return 0;
+  }
+  return BuildWriteInternal(buf, cap, id, address, data, length, endianness);
+}
+
+size_t BuildBroadcastWrite(uint8_t* buf, size_t cap,
+                           uint8_t address, const uint8_t* data, uint8_t length,
+                           Endianness endianness) {
+  return BuildWriteInternal(buf, cap, feetech::kIdBroadcast, address, data, length,
+                            endianness);
 }
 
 size_t BuildSyncWrite(uint8_t* buf, size_t cap, uint8_t address,
@@ -206,6 +225,11 @@ bool ParseStatus(const uint8_t* buf, size_t len, Status* out) {
   out->data_length = static_cast<uint8_t>(size - feetech::kOffsetParam0 - 1);
   out->data = (out->data_length > 0) ? (buf + feetech::kOffsetParam0) : nullptr;
   return true;
+}
+
+bool IsReadRequestEcho(const Status& status, uint8_t id, uint8_t address, uint8_t length) {
+  return status.id == id && status.error == feetech::kInstRead && status.data_length == 2 &&
+         status.data != nullptr && status.data[0] == address && status.data[1] == length;
 }
 
 const char* ErrorName(uint8_t error_bit) {

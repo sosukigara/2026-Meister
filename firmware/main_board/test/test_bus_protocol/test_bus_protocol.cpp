@@ -364,6 +364,49 @@ void test_build_rejects_bad_id_and_small_buffer(void) {
   TEST_ASSERT_EQUAL_UINT(0, bus::BuildSyncWrite(buf, sizeof(buf), 42, ids, values, SIZE_MAX));
 }
 
+void test_read_request_echo_is_not_accepted_as_status(void) {
+  uint8_t req[16];
+  const size_t n = bus::BuildRead(req, sizeof(req), 0x05,
+                                  feetech::reg::sram::kPresentPosL, 2);
+  TEST_ASSERT_EQUAL_UINT(8, n);
+  Status st;
+  TEST_ASSERT_TRUE(bus::ParseStatus(req, n, &st));
+  TEST_ASSERT_EQUAL_UINT8(feetech::kInstRead, st.error);
+  TEST_ASSERT_EQUAL_UINT8(2, st.data_length);
+  TEST_ASSERT_TRUE(bus::IsReadRequestEcho(st, 0x05, feetech::reg::sram::kPresentPosL, 2));
+  TEST_ASSERT_FALSE(bus::IsReadRequestEcho(st, 0x06, feetech::reg::sram::kPresentPosL, 2));
+  TEST_ASSERT_FALSE(bus::IsReadRequestEcho(st, 0x05, feetech::reg::sram::kPresentPosL, 10));
+  // A genuine status payload with the same shape must not be mistaken for the echo.
+  TEST_ASSERT_TRUE(bus::ParseStatus(kStatusA, sizeof(kStatusA), &st));
+  TEST_ASSERT_FALSE(bus::IsReadRequestEcho(st, 0x05, feetech::reg::sram::kPresentPosL, 2));
+}
+
+void test_broadcast_write_torque_off_packet(void) {
+  uint8_t buf[16];
+  const uint8_t off = 0;
+  const size_t n = bus::BuildBroadcastWrite(
+      buf, sizeof(buf), feetech::reg::eprom::kTorqueEnable, &off, 1,
+      feetech::kEndianness);
+  const uint8_t expected[8] = {0xFF, 0xFF, 0xFE, 0x04, 0x03, 0x28, 0x00, 0xD2};
+  TEST_ASSERT_EQUAL_UINT(8, n);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, buf, 8);
+  TEST_ASSERT_EQUAL_UINT(0, bus::BuildBroadcastWrite(buf, 7, 40, &off, 1,
+                                                     feetech::kEndianness));
+  TEST_ASSERT_EQUAL_UINT(0, bus::BuildBroadcastWrite(buf, sizeof(buf), 40, nullptr, 1,
+                                                     feetech::kEndianness));
+}
+
+void test_present_position_sign_bit_is_handled(void) {
+  TEST_ASSERT_EQUAL_INT32(100, feetech::PresentPositionSignedSteps(100));
+  TEST_ASSERT_EQUAL_INT32(-100, feetech::PresentPositionSignedSteps(0x8000u | 100u));
+  TEST_ASSERT_EQUAL_UINT16(100, feetech::PresentPositionToSteps(100));
+  TEST_ASSERT_EQUAL_UINT16(2048, feetech::PresentPositionToSteps(2048));
+  TEST_ASSERT_EQUAL_UINT16(4096 - 100,
+                           feetech::PresentPositionToSteps(0x8000u | 100u));
+  TEST_ASSERT_EQUAL_UINT16(0, feetech::PresentPositionToSteps(0x8000u));
+  TEST_ASSERT_EQUAL_UINT16(4095, feetech::PresentPositionToSteps(4095));
+}
+
 void test_split_join_word_roundtrip(void) {
   const uint16_t values[5] = {0x0000, 0x0001, 0x00FF, 0x1234, 0xFFFF};
   uint8_t bytes[2];
@@ -511,6 +554,9 @@ int main(void) {
 
   RUN_TEST(test_build_rejects_bad_id_and_small_buffer);
   RUN_TEST(test_split_join_word_roundtrip);
+  RUN_TEST(test_present_position_sign_bit_is_handled);
+  RUN_TEST(test_broadcast_write_torque_off_packet);
+  RUN_TEST(test_read_request_echo_is_not_accepted_as_status);
   RUN_TEST(test_degrees_steps_roundtrip);
   RUN_TEST(test_status_parser_checksum_0xff_not_reinterpreted_as_header);
   RUN_TEST(test_status_parser_zero_max_items_preserves_data);

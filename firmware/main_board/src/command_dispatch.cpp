@@ -223,9 +223,10 @@ void CommandDispatch::tick(uint32_t nowMs) {
   }
   if (hasGripperCommand_ && !gripperTimedOut_ &&
       nowMs - lastGripperCmdMs_ >= config::kCommandTimeoutMs) {
+    // Gripper goal position is absolute and holds via servo torque; no periodic read/write
+    // hold is issued on the 500 ms timeout (it stalled the shared bus and could crush objects).
     gripperTimedOut_ = true;
-    arm_.holdGripperSafeState();
-    MSTE_LOG("[failsafe] gripper command timeout (%lu ms); holding present position\n",
+    MSTE_LOG("[failsafe] gripper command timeout (%lu ms); absolute position hold\n",
              static_cast<unsigned long>(config::kCommandTimeoutMs));
   }
   if (hasRockerCommand_ && !rockerTimedOut_ &&

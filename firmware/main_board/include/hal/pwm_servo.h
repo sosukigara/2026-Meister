@@ -31,6 +31,7 @@ class PwmServoChannel : public IServoChannel {
   bool attached_ = false;
   bool has_duty_ = false;
   uint32_t last_duty_ = 0;
+  uint32_t last_write_us_ = 0;
 };
 
 }  // namespace hal

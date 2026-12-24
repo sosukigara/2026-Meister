@@ -72,6 +72,16 @@ def test_gen_config_validation_rejects_bad_inputs() -> None:
     with pytest.raises(ValueError, match="input-only"):
         gen_config.gen_header(bad_input_only)
 
+    bad_direction = copy.deepcopy(base_cfg)
+    bad_direction["bus"]["servo_direction"]["steering"][0] = 2
+    with pytest.raises(ValueError, match="servo_direction.steering"):
+        gen_config.gen_header(bad_direction)
+
+    bad_offset = copy.deepcopy(base_cfg)
+    bad_offset["bus"]["servo_offset_steps"]["arm"][1] = 5000
+    with pytest.raises(ValueError, match="servo_offset_steps.arm"):
+        gen_config.gen_header(bad_offset)
+
 
 # ---------------------------------------------------------------------------
 # tools/foc_spin_test.py

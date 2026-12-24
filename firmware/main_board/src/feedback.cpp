@@ -12,15 +12,66 @@
 #include "meister_protocol.h"
 
 namespace meister {
+namespace {
+
+struct HealthAxisSpec {
+  int16_t min_tenths;
+  int16_t max_tenths;
+  int8_t direction;
+  int16_t offset_steps;
+};
+
+bool LookupHealthAxis(uint8_t id, HealthAxisSpec* out) {
+  if (out == nullptr) {
+    return false;
+  }
+  for (size_t i = 0; i < config::kBusSteeringCount; ++i) {
+    if (id == config::kBusSteeringIds[i]) {
+      out->min_tenths = proto::kMinSteering;
+      out->max_tenths = proto::kMaxSteering;
+      out->direction = config::kBusSteeringDirection[i];
+      out->offset_steps = config::kBusSteeringOffsetSteps[i];
+      return true;
+    }
+  }
+  for (size_t i = 0; i < config::kPlannedArmBusCount; ++i) {
+    if (id == config::kBusArmIds[i]) {
+      out->min_tenths = proto::kMinArmAngle;
+      out->max_tenths = proto::kMaxArmAngle;
+      out->direction = config::kBusArmDirection[i];
+      out->offset_steps = config::kBusArmOffsetSteps[i];
+      return true;
+    }
+  }
+  if (id == config::kBusGripperId) {
+    out->min_tenths = Gripper::kCloseTenths;
+    out->max_tenths = Gripper::kOpenTenths;
+    out->direction = config::kBusGripperDirection;
+    out->offset_steps = config::kBusGripperOffsetSteps;
+    return true;
+  }
+  return false;
+}
+
+constexpr uint8_t kHealthPollIds[config::kBusSteeringCount + 1] = {
+    config::kBusSteeringIds[0], config::kBusSteeringIds[1], config::kBusSteeringIds[2],
+    config::kBusSteeringIds[3], config::kBusGripperId};
+constexpr uint32_t kSteerFeedbackStaleMs = 1000;
+
+}  // namespace
 
 void Feedback::sendHealth(uint8_t id, uint16_t posSteps, int16_t speedRaw, int16_t loadRaw,
                           uint8_t voltDv, uint8_t tempC, uint8_t status) {
   (void)speedRaw;
   int16_t posTenths = -10000;
-  if (id >= 1 && id <= config::kBusSteeringCount) {
+  HealthAxisSpec spec{};
+  if (id <= kMaxHealthId && LookupHealthAxis(id, &spec)) {
     posTenths = feetech::CenteredStepsToTenthsUnwrapped(
-        posSteps, steerTenths_[id - 1], proto::kMinSteering, proto::kMaxSteering);
-    steerTenths_[id - 1] = posTenths;
+        posSteps, healthTenths_[id], spec.min_tenths, spec.max_tenths,
+        spec.direction, spec.offset_steps);
+    healthTenths_[id] = posTenths;
+    lastHealthMs_[id] = millis();
+    hasHealth_[id] = true;
   }
   // FEETECH Present Load: bit10 = direction, lower 10 bits = 0..1000 (0.1%). ★要確認★
   const int16_t magnitude = static_cast<int16_t>(loadRaw & 0x03FF);
@@ -39,25 +90,27 @@ void Feedback::pollBusTelemetry() {
   if (!bus.isReady()) {
     return;
   }
+  // One bus ID per tick, round-robin over steering 1..4 + gripper 8. Arm IDs 5..7 are
+  // polled exactly once by Arm::pollAngleFeedback() (no duplicate polling in one tick).
+  const uint8_t id = kHealthPollIds[nextHealthPollIdx_ % (config::kBusSteeringCount + 1)];
+  nextHealthPollIdx_ =
+      static_cast<uint8_t>((nextHealthPollIdx_ + 1U) % (config::kBusSteeringCount + 1));
   hal::StsTelemetry t;
-  const uint8_t steerId = nextSteerId_;
-  nextSteerId_ = (nextSteerId_ >= config::kBusSteeringCount) ? 1 : (nextSteerId_ + 1);
-  if (bus.readServoTelemetry(steerId, &t, config::kBusRespTimeoutUs)) {
-    sendHealth(steerId, t.position_steps, t.speed_raw, t.load_raw, t.voltage_dv,
+  if (bus.readServoTelemetry(id, &t, config::kBusRespTimeoutUs)) {
+    sendHealth(id, t.position_steps, t.speed_raw, t.load_raw, t.voltage_dv,
                t.temperature_c, t.status);
   }
-  const uint8_t otherId = nextOtherId_;
-  nextOtherId_ = (nextOtherId_ >= 8) ? 5 : (nextOtherId_ + 1);
-  if (otherId >= 5 && bus.readServoTelemetry(otherId, &t, config::kBusRespTimeoutUs)) {
-    sendHealth(otherId, t.position_steps, t.speed_raw, t.load_raw, t.voltage_dv,
-               t.temperature_c, t.status);
-  }
-  // Steering feedback frame at 25 Hz (every 4th 100 Hz feedback tick).
+  // Steering feedback frame at 25 Hz (every 4th 100 Hz feedback tick); stale values expire.
   if (++steerFrameDiv_ >= 4) {
     steerFrameDiv_ = 0;
+    const uint32_t now = millis();
     int16_t out[proto::kNumSteeringServos];
     for (size_t i = 0; i < proto::kNumSteeringServos; ++i) {
-      out[i] = steerTenths_[i];
+      const uint8_t steerId = config::kBusSteeringIds[i];
+      const bool fresh =
+          steerId <= kMaxHealthId && hasHealth_[steerId] &&
+          static_cast<uint32_t>(now - lastHealthMs_[steerId]) <= kSteerFeedbackStaleMs;
+      out[i] = fresh ? healthTenths_[steerId] : -10000;
     }
     uint8_t buf[proto::kMaxFrameSize];
     const size_t n = proto::EncodeSteerFeedback(buf, sizeof(buf), txSeq_++, out);
@@ -91,11 +144,18 @@ void Feedback::tick(uint8_t errorFlags, Arm* arm, const FeedbackTelemetry& telem
 
   if (arm != nullptr) {
     int16_t armTenths[proto::kNumArmServos] = {-1, -1, -1, -1};
-    if (arm->pollAngleFeedback(armTenths)) {
+    hal::StsTelemetry armTelemetry;
+    uint8_t armTelemetryId = 0;
+    if (arm->pollAngleFeedback(armTenths, &armTelemetry, &armTelemetryId)) {
       const size_t armBytes = proto::EncodeArmFeedback(buf, sizeof(buf), txSeq_++, armTenths);
       if (armBytes > 0) {
         hal::proto_uart::write(buf, armBytes);
       }
+    }
+    if (armTelemetryId != 0) {
+      sendHealth(armTelemetryId, armTelemetry.position_steps, armTelemetry.speed_raw,
+                 armTelemetry.load_raw, armTelemetry.voltage_dv, armTelemetry.temperature_c,
+                 armTelemetry.status);
     }
   }
   pollBusTelemetry();
