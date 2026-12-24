@@ -119,6 +119,22 @@ inline float StepsToDegrees(uint16_t steps) {
   return static_cast<float>(steps) * reg::kDegreesPerStep;
 }
 
+// FEETECH STS Present Position (56..57): bit15 = direction/sign, bits 0..14 = magnitude steps.
+// The sign bit must not be masked off; positive single-turn positions are returned unchanged,
+// negative (multi-turn) reports wrap into the 4096-step circle.
+inline int32_t PresentPositionSignedSteps(uint16_t raw) {
+  const int32_t magnitude = static_cast<int32_t>(raw & 0x7FFFu);
+  return ((raw & 0x8000u) != 0) ? -magnitude : magnitude;
+}
+
+inline uint16_t PresentPositionToSteps(uint16_t raw) {
+  int32_t wrapped = PresentPositionSignedSteps(raw) % static_cast<int32_t>(reg::kStepsPerRev);
+  if (wrapped < 0) {
+    wrapped += static_cast<int32_t>(reg::kStepsPerRev);
+  }
+  return static_cast<uint16_t>(wrapped);
+}
+
 // Map command in tenths of degree within [rangeMinTenths, rangeMaxTenths] onto STS3235 steps
 // centered at 180 deg (step 2048) so the travel stays away from the 0/4095 wrap boundary.
 inline uint16_t TenthsToCenteredSteps(int16_t tenths, int16_t rangeMinTenths,

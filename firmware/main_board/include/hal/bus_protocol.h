@@ -19,6 +19,10 @@ size_t BuildRead(uint8_t* buf, size_t cap, uint8_t id,
 size_t BuildWrite(uint8_t* buf, size_t cap, uint8_t id,
                   uint8_t address, const uint8_t* data, uint8_t length,
                   Endianness endianness);
+// Broadcast WRITE (ID 0xFE): all servos execute without replying. Used for emergency torque OFF.
+size_t BuildBroadcastWrite(uint8_t* buf, size_t cap,
+                           uint8_t address, const uint8_t* data, uint8_t length,
+                           Endianness endianness);
 // SYNC_WRITE broadcasts 16-bit little-endian values to multiple IDs.
 size_t BuildSyncWrite(uint8_t* buf, size_t cap, uint8_t address,
                       const uint8_t* ids, const uint16_t* values, size_t count);
@@ -36,6 +40,9 @@ struct Status {
 };
 
 bool ParseStatus(const uint8_t* buf, size_t len, Status* out);
+// A READ request packet is itself a checksum-valid Status-shaped frame (error=READ instruction,
+// payload={address, length}); reject it explicitly so a TX echo is never accepted as data.
+bool IsReadRequestEcho(const Status& status, uint8_t id, uint8_t address, uint8_t length);
 size_t StatusPacketSize(const uint8_t* buf, size_t len);
 const char* ErrorName(uint8_t error_bit);
 

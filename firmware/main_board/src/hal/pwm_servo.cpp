@@ -60,17 +60,37 @@ bool PwmServoChannel::setAngleTenths(int16_t tenths) {
   const double maxTicks = static_cast<double>(1ULL << resolutionBits_);
   const double rawDuty = (pulseUs * static_cast<double>(freqHz_) * maxTicks) / 1000000.0;
   const uint32_t maxDuty = static_cast<uint32_t>((1ULL << resolutionBits_) - 1ULL);
-  uint32_t duty = 0;
+  uint32_t targetDuty = 0;
   if (rawDuty >= static_cast<double>(maxDuty)) {
-    duty = maxDuty;
+    targetDuty = maxDuty;
   } else if (rawDuty > 0.0) {
-    duty = static_cast<uint32_t>(rawDuty + 0.5);
-    if (duty > maxDuty) {
-      duty = maxDuty;
+    targetDuty = static_cast<uint32_t>(rawDuty + 0.5);
+    if (targetDuty > maxDuty) {
+      targetDuty = maxDuty;
     }
+  }
+  // Explicit ramp after boot/E-STOP release: never jump from 0/last duty to the new target.
+  static constexpr uint32_t kRampMs = 300;
+  const uint32_t now_us = micros();
+  uint32_t maxStep = maxDuty;
+  if (!has_duty_) {
+    // First command after boot/disable: one 10 ms slice so a stationary target ramps smoothly.
+    maxStep = static_cast<uint32_t>((static_cast<uint64_t>(maxDuty) * 10ULL) / kRampMs);
+  } else {
+    const uint32_t dt_us =
+        (now_us - last_write_us_ > 1000000u) ? 1000000u : (now_us - last_write_us_);
+    maxStep = static_cast<uint32_t>((static_cast<uint64_t>(maxDuty) * dt_us) /
+                                    (static_cast<uint64_t>(kRampMs) * 1000ULL));
+  }
+  uint32_t duty = targetDuty;
+  if (targetDuty > last_duty_ && targetDuty - last_duty_ > maxStep) {
+    duty = last_duty_ + maxStep;
+  } else if (last_duty_ > targetDuty && last_duty_ - targetDuty > maxStep) {
+    duty = last_duty_ - maxStep;
   }
   ledc::write(static_cast<uint8_t>(pin_), duty);
   last_duty_ = duty;
+  last_write_us_ = now_us;
   has_duty_ = true;
   return true;
 }
@@ -86,14 +106,18 @@ void PwmServoChannel::disable() {
   if (pin_ >= 0 && attached_) {
     ledc::write(static_cast<uint8_t>(pin_), 0);
   }
+  // Forgetting the duty prevents a silent jump when torque is restored.
+  has_duty_ = false;
+  last_duty_ = 0;
+  last_write_us_ = micros();
 }
 
 void PwmServoChannel::resume() {
-  // PWM servos have no position readback. Replaying the last commanded duty is the only
-  // way to restore torque after E-STOP without forcing an unmeasured jump to neutral.
-  if (pin_ >= 0 && attached_ && has_duty_) {
-    ledc::write(static_cast<uint8_t>(pin_), last_duty_);
-  }
+  // PWM servos have no position readback. Never replay a stale duty after E-STOP:
+  // the next setAngleTenths() is the explicit command and ramps from 0 to its target.
+  has_duty_ = false;
+  last_duty_ = 0;
+  last_write_us_ = micros();
 }
 
 }  // namespace hal
