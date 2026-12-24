@@ -43,6 +43,12 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
     cfg.stall_trigger_sec = std::max(
         0.05, finite_or(declare_parameter<double>("stall_trigger_sec", cfg.stall_trigger_sec),
                         cfg.stall_trigger_sec));
+    cfg.post_turn_grace_sec = std::max(
+        0.0, finite_or(declare_parameter<double>("post_turn_grace_sec", cfg.post_turn_grace_sec),
+                       cfg.post_turn_grace_sec));
+    cfg.min_forward_cmd_mps = std::max(
+        0.0, finite_or(declare_parameter<double>("min_forward_cmd_mps", cfg.min_forward_cmd_mps),
+                       cfg.min_forward_cmd_mps));
     cfg.stall_speed_ratio = std::clamp(
         finite_or(declare_parameter<double>("stall_speed_ratio", cfg.stall_speed_ratio),
                   cfg.stall_speed_ratio),

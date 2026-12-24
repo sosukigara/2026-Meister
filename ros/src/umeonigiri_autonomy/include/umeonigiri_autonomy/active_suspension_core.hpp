@@ -19,10 +19,12 @@ struct ActiveSuspensionConfig {
   double max_rocker_rad{0.5236};
   double max_bogie_rad{0.6109};
 
-  double min_forward_cmd_mps{0.05};
+  double min_forward_cmd_mps{0.10};
   double max_turn_rate_rads{0.25};
-  double stall_speed_ratio{0.35};
-  double stall_trigger_sec{0.30};
+  double stall_speed_ratio{0.20};
+  // Exceed 4WS fork slew time (~0.5 s) after pivot turns so normal flat-ground starts never trigger stair gait.
+  double stall_trigger_sec{0.85};
+  double post_turn_grace_sec{0.80};
   double speed_filter_alpha{0.25};
 
   double front_lift_sec{0.90};
@@ -74,6 +76,7 @@ class ActiveSuspensionCore {
   double stall_accum_sec_{0.0};
   double abort_accum_sec_{0.0};
   double cooldown_rem_sec_{0.0};
+  double turn_grace_rem_sec_{0.0};
   double filtered_vx_mps_{0.0};
   bool need_neutral_publish_{false};
   int climb_cycles_{0};

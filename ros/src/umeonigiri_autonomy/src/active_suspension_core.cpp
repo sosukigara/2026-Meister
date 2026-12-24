@@ -13,10 +13,11 @@ ActiveSuspensionConfig SanitizeConfig(ActiveSuspensionConfig cfg) {
   };
   cfg.max_rocker_rad = std::clamp(finite_or(cfg.max_rocker_rad, 0.5236), 0.0, 1.57);
   cfg.max_bogie_rad = std::clamp(finite_or(cfg.max_bogie_rad, 0.6109), 0.0, 1.57);
-  cfg.min_forward_cmd_mps = std::max(0.0, finite_or(cfg.min_forward_cmd_mps, 0.05));
+  cfg.min_forward_cmd_mps = std::max(0.0, finite_or(cfg.min_forward_cmd_mps, 0.10));
   cfg.max_turn_rate_rads = std::max(0.0, finite_or(cfg.max_turn_rate_rads, 0.25));
-  cfg.stall_speed_ratio = std::clamp(finite_or(cfg.stall_speed_ratio, 0.35), 0.0, 1.0);
-  cfg.stall_trigger_sec = std::max(0.01, finite_or(cfg.stall_trigger_sec, 0.30));
+  cfg.stall_speed_ratio = std::clamp(finite_or(cfg.stall_speed_ratio, 0.20), 0.0, 1.0);
+  cfg.stall_trigger_sec = std::max(0.01, finite_or(cfg.stall_trigger_sec, 0.85));
+  cfg.post_turn_grace_sec = std::max(0.0, finite_or(cfg.post_turn_grace_sec, 0.80));
   cfg.speed_filter_alpha = std::clamp(finite_or(cfg.speed_filter_alpha, 0.25), 0.01, 1.0);
   cfg.front_lift_sec = std::max(0.01, finite_or(cfg.front_lift_sec, 0.90));
   cfg.mid_lift_sec = std::max(0.01, finite_or(cfg.mid_lift_sec, 0.90));
@@ -57,6 +58,7 @@ void ActiveSuspensionCore::Reset() {
   stall_accum_sec_ = 0.0;
   abort_accum_sec_ = 0.0;
   cooldown_rem_sec_ = 0.0;
+  turn_grace_rem_sec_ = 0.0;
   filtered_vx_mps_ = 0.0;
   need_neutral_publish_ = false;
 }
@@ -83,6 +85,13 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
   }
 
   const bool cmd_finite = std::isfinite(in.cmd_vx_mps) && std::isfinite(in.cmd_wz_rads);
+  const bool turning_sharply = cmd_finite && std::abs(in.cmd_wz_rads) > cfg_.max_turn_rate_rads;
+  if (turning_sharply) {
+    // 4WS forks slew up to +/-60 deg during pivot/sharp turns; hold off stall detection until forks realign.
+    turn_grace_rem_sec_ = cfg_.post_turn_grace_sec;
+  } else if (turn_grace_rem_sec_ > 0.0) {
+    turn_grace_rem_sec_ = std::max(0.0, turn_grace_rem_sec_ - dt);
+  }
   const bool forward_driving =
       cmd_finite &&
       in.cmd_vx_mps >= cfg_.min_forward_cmd_mps &&
@@ -92,7 +101,7 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
     if (cooldown_rem_sec_ > 0.0) {
       cooldown_rem_sec_ = std::max(0.0, cooldown_rem_sec_ - dt);
     }
-    if (cooldown_rem_sec_ <= 0.0 && in.has_odom && forward_driving &&
+    if (cooldown_rem_sec_ <= 0.0 && turn_grace_rem_sec_ <= 0.0 && in.has_odom && forward_driving &&
         filtered_vx_mps_ < cfg_.stall_speed_ratio * in.cmd_vx_mps) {
       stall_accum_sec_ += dt;
     } else {
