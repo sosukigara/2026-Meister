@@ -46,6 +46,9 @@ struct PlannerConfig {
   double smooth_weight{0.45};
   double data_weight{0.015};
   int max_expansions{250000};
+  // Optional robot footprint polygon in robot frame [m] for lethal-obstacle checks.
+  // When empty, only center-cell cost checks are performed.
+  std::vector<Point2D> footprint;
 };
 
 struct PlanResult {

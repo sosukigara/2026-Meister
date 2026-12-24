@@ -28,15 +28,17 @@ rclcpp::ExecutorOptions MakeExecutorOptions(const rclcpp::Node::SharedPtr& node)
 
 }  // namespace
 
-TeleopWorker::TeleopWorker(NavSink* nav_sink, CommandSink* command_sink,
-                           rclcpp::Node::SharedPtr shared_node)
+TeleopWorker::TeleopWorker(
+    NavSink* nav_sink, CommandSink* command_sink, rclcpp::Node::SharedPtr shared_node,
+    rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr shared_cmd_vel_pub)
     : nav_sink_(nav_sink),
       command_sink_(command_sink),
       node_(shared_node ? shared_node
                         : std::make_shared<rclcpp::Node>("umeonigiri_webnav_teleop")),
-      owns_executor_(shared_node == nullptr),
-      executor_(MakeExecutorOptions(shared_node)) {
-  cmd_vel_pub_ = node_->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
+      owns_executor_(shared_node == nullptr) {
+  cmd_vel_pub_ = shared_cmd_vel_pub
+                     ? std::move(shared_cmd_vel_pub)
+                     : node_->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
   suspension_pub_ =
       node_->create_publisher<sensor_msgs::msg::JointState>("/chassis/suspension_cmd", 10);
 
@@ -50,7 +52,9 @@ TeleopWorker::TeleopWorker(NavSink* nav_sink, CommandSink* command_sink,
   timer_ = node_->create_wall_timer(kControlPeriod, [this] { OnTimer(); });
   timer_->cancel();
   if (owns_executor_) {
-    executor_.add_node(node_);
+    executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>(
+        MakeExecutorOptions(node_));
+    executor_->add_node(node_);
   }
 }
 
@@ -58,8 +62,8 @@ TeleopWorker::~TeleopWorker() { Stop(); }
 
 void TeleopWorker::Start() {
   if (started_.exchange(true)) return;
-  if (owns_executor_) {
-    thread_ = std::thread([this] { executor_.spin(); });
+  if (owns_executor_ && executor_) {
+    thread_ = std::thread([this] { executor_->spin(); });
   }
 }
 
@@ -67,11 +71,12 @@ void TeleopWorker::Stop() {
   if (started_.exchange(false)) {
     StopDrive();
   }
-  if (owns_executor_) {
-    executor_.cancel();
+  if (owns_executor_ && executor_) {
+    executor_->cancel();
     if (thread_.joinable()) {
       thread_.join();
     }
+    executor_.reset();
   }
   rclcpp::TimerBase::SharedPtr timer_to_cancel;
   {

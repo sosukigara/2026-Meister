@@ -66,7 +66,7 @@ class ParamWorker : public ParamSource {
 
   rclcpp::Node::SharedPtr node_;
   bool owns_executor_ = true;
-  rclcpp::executors::SingleThreadedExecutor executor_;
+  std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
   std::thread spinner_;
   // Serializes List/Set calls.
   std::mutex busy_;

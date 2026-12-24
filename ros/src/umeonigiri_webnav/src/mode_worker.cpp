@@ -41,8 +41,7 @@ ModeWorker::ModeWorker(const std::string& maps_dir,
                        const std::string& builtin_maps_dir)
     : node_(shared_node ? shared_node
                         : std::make_shared<rclcpp::Node>("umeonigiri_webnav_mode")),
-      owns_executor_(shared_node == nullptr),
-      executor_(MakeExecutorOptions(shared_node)) {
+      owns_executor_(shared_node == nullptr) {
   maps_dir_ = maps_dir.empty()
                   ? node_->declare_parameter<std::string>("maps_dir", DefaultMapsDir())
                   : maps_dir;
@@ -62,8 +61,10 @@ ModeWorker::ModeWorker(const std::string& maps_dir,
 
   // Executor thread drives discovery; HTTP threads must not spin this node.
   if (owns_executor_) {
-    executor_.add_node(node_);
-    spinner_ = std::thread([this] { executor_.spin(); });
+    executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>(
+        MakeExecutorOptions(node_));
+    executor_->add_node(node_);
+    spinner_ = std::thread([this] { executor_->spin(); });
   }
 }
 
@@ -72,10 +73,14 @@ ModeWorker::~ModeWorker() { Stop(); }
 void ModeWorker::Stop() {
   // Idempotent: main() calls Stop() before rclcpp::shutdown(), then ~ModeWorker() runs.
   if (!spinner_.joinable()) {
+    executor_.reset();
     return;
   }
-  executor_.cancel();
+  if (executor_) {
+    executor_->cancel();
+  }
   spinner_.join();
+  executor_.reset();
 }
 
 bool ModeWorker::CallTrigger(const rclcpp::Client<Trigger>::SharedPtr& client,

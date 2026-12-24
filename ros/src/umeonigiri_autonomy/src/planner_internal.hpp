@@ -16,6 +16,7 @@
 namespace umeonigiri_autonomy {
 namespace planner_detail {
 
+constexpr uint8_t kLethalCost = 254;
 constexpr uint8_t kUnknownCost = 255;
 constexpr float kSqrt2F = 1.4142135623730950488f;
 constexpr float kDiagDiffF = kSqrt2F - 1.0f;
@@ -140,11 +141,142 @@ inline Point2D MapToWorld(const CostGridView& g, int mx, int my) {
           g.origin_y + (static_cast<double>(my) + 0.5) * g.resolution};
 }
 
+// Pre-sample robot footprint vertices and edge points at grid resolution.
+// Vertices are stored first so lethal obstacle contacts fail fast.
+inline std::vector<Point2D> BuildFootprintPerimeter(
+    const std::vector<Point2D>& footprint, double resolution) {
+  std::vector<Point2D> out;
+  if (footprint.empty() || !std::isfinite(resolution) || resolution <= 1e-9) {
+    return out;
+  }
+  out.reserve(footprint.size() * 16);
+  for (const auto& pt : footprint) {
+    if (std::isfinite(pt.x) && std::isfinite(pt.y)) {
+      out.push_back(pt);
+    }
+  }
+  const std::size_t n = out.size();
+  if (n < 2) {
+    return out;
+  }
+  const std::size_t edges = (n == 2) ? 1 : n;
+  for (std::size_t i = 0; i < edges; ++i) {
+    const Point2D a = out[i];
+    const Point2D b = out[(i + 1) % n];
+    const double len = std::hypot(b.x - a.x, b.y - a.y);
+    if (!std::isfinite(len) || len <= 1e-9) {
+      continue;
+    }
+    const int steps = static_cast<int>(std::clamp(std::ceil(len / resolution), 1.0, 4096.0));
+    for (int k = 1; k < steps; ++k) {
+      const double t = static_cast<double>(k) / static_cast<double>(steps);
+      out.push_back({a.x + t * (b.x - a.x), a.y + t * (b.y - a.y)});
+    }
+  }
+  return out;
+}
+
+// Verify no point on the oriented robot footprint touches a LETHAL_OBSTACLE (254) cell,
+// matching Nav2 IsPathValid's FootprintCollisionChecker to prevent replan loops.
+inline bool FootprintPoseClear(const CostGridView& g, double x, double y,
+                               double cos_y, double sin_y,
+                               const std::vector<Point2D>& perimeter,
+                               bool allow_unknown) {
+  if (perimeter.empty()) {
+    return true;
+  }
+  if (!g.data || !std::isfinite(g.resolution) || g.resolution <= 1e-9 ||
+      !std::isfinite(g.origin_x) || !std::isfinite(g.origin_y) ||
+      !std::isfinite(x) || !std::isfinite(y) ||
+      !std::isfinite(cos_y) || !std::isfinite(sin_y)) {
+    return false;
+  }
+  const double inv_res = 1.0 / g.resolution;
+  const double ox = g.origin_x;
+  const double oy = g.origin_y;
+  const double dw = static_cast<double>(g.width);
+  const double dh = static_cast<double>(g.height);
+  for (const auto& pt : perimeter) {
+    const double wx = x + pt.x * cos_y - pt.y * sin_y;
+    const double wy = y + pt.x * sin_y + pt.y * cos_y;
+    const double fx = std::floor((wx - ox) * inv_res);
+    const double fy = std::floor((wy - oy) * inv_res);
+    // Use positive range predicate so NaN coordinates always fail closed instead of causing UB.
+    if (!(fx >= 0.0 && fy >= 0.0 && fx < dw && fy < dh)) {
+      return false;
+    }
+    const int mx = static_cast<int>(fx);
+    const int my = static_cast<int>(fy);
+    if (!InBounds(g, mx, my)) {
+      return false;
+    }
+    const uint8_t fc = CellCost(g, mx, my);
+    if (fc == kLethalCost || (!allow_unknown && fc == kUnknownCost)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 
 bool SnapToFreeCell(const CostGridView& g, int& mx, int& my, int radius_cells,
                     uint8_t obstacle_cost, bool allow_unknown);
 bool LineOfSightClear(const CostGridView& g, int x0, int y0, int x1, int y1,
                       uint8_t max_cost, bool allow_unknown);
+
+inline bool CheckPoseRangeClear(const CostGridView& grid,
+                                const std::vector<Pose2D>& poses,
+                                std::size_t begin_idx,
+                                const PlannerConfig& cfg,
+                                const std::vector<Point2D>& perimeter,
+                                double* length_out,
+                                std::size_t* first_blocked_out) {
+  double total_len = 0.0;
+  int prev_mx = 0, prev_my = 0;
+  double last_fp_x = 0.0, last_fp_y = 0.0, last_fp_yaw = 0.0;
+  bool have_fp = false;
+  const double fp_step_sq = (0.5 * grid.resolution) * (0.5 * grid.resolution);
+  for (std::size_t i = begin_idx; i < poses.size(); ++i) {
+    int mx = 0, my = 0;
+    if (!std::isfinite(poses[i].yaw) ||
+        !WorldToMap(grid, poses[i].x, poses[i].y, mx, my) ||
+        !IsTraversable(CellCost(grid, mx, my), cfg.obstacle_cost, cfg.allow_unknown)) {
+      if (first_blocked_out) *first_blocked_out = i;
+      return false;
+    }
+    if (!perimeter.empty()) {
+      const double fdx = poses[i].x - last_fp_x;
+      const double fdy = poses[i].y - last_fp_y;
+      const double dyaw = std::abs(std::remainder(poses[i].yaw - last_fp_yaw, 6.2831853071795864769));
+      if (!have_fp || (i + 1 == poses.size()) || (fdx * fdx + fdy * fdy) >= fp_step_sq || dyaw >= 0.03) {
+        if (!FootprintPoseClear(grid, poses[i].x, poses[i].y,
+                                std::cos(poses[i].yaw), std::sin(poses[i].yaw),
+                                perimeter, cfg.allow_unknown)) {
+          if (first_blocked_out) *first_blocked_out = i;
+          return false;
+        }
+        last_fp_x = poses[i].x;
+        last_fp_y = poses[i].y;
+        last_fp_yaw = poses[i].yaw;
+        have_fp = true;
+      }
+    }
+    if (i > begin_idx) {
+      if ((std::abs(mx - prev_mx) > 1 || std::abs(my - prev_my) > 1) &&
+          !LineOfSightClear(grid, prev_mx, prev_my, mx, my, cfg.obstacle_cost, cfg.allow_unknown)) {
+        if (first_blocked_out) *first_blocked_out = i;
+        return false;
+      }
+      if (length_out) {
+        total_len += std::hypot(poses[i].x - poses[i - 1].x, poses[i].y - poses[i - 1].y);
+      }
+    }
+    prev_mx = mx;
+    prev_my = my;
+  }
+  if (length_out) *length_out = total_len;
+  return true;
+}
 int32_t JumpCardinal(const CostGridView& g, int x, int y, int dx, int dy, int gx, int gy,
                      uint8_t obs, bool allow_unk, float cost_scale, float& pen_out);
 bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy, int gx, int gy,
@@ -170,7 +302,8 @@ void EvalQuinticBezier(const std::array<Point2D, 6>& q, double u, Point2D& pos,
 std::array<Point2D, 6> MakeQuinticFillet(const Point2D& corner, double u1x, double u1y,
                                          double u2x, double u2y, double d);
 bool FilletIsCollisionFree(const CostGridView& g, const std::array<Point2D, 6>& q,
-                           uint8_t allowed_cost, bool allow_unknown);
+                           uint8_t allowed_cost, bool allow_unknown,
+                           const std::vector<Point2D>& footprint_perimeter = {});
 void BuildSmoothedPoses(const CostGridView& grid, const std::vector<Point2D>& poly,
                         const PlannerConfig& cfg, PlanResult& result);
 

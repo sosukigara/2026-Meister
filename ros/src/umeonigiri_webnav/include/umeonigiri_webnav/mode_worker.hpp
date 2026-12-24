@@ -52,7 +52,7 @@ class ModeWorker : public ModeSink {
 
   rclcpp::Node::SharedPtr node_;
   bool owns_executor_ = true;
-  rclcpp::executors::SingleThreadedExecutor executor_;
+  std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
   std::thread spinner_;
   // Serializes mode switch and map save operations.
   std::mutex busy_;

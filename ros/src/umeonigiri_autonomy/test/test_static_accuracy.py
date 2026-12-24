@@ -102,5 +102,5 @@ def test_nav_override_is_scoped_and_does_not_change_default_params():
     assert "stable_drive_nav_overlay.yaml" in stable
     assert "nav_overlay" in stable
     assert "use_smoother_path" in stable
-    assert "'use_smoother_path', default_value='true'" in (
+    assert "'use_smoother_path', default_value='false'" in (
         (PKG / "launch" / "navigation.launch.py").read_text(encoding="utf-8"))

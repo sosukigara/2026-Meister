@@ -211,6 +211,12 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
       std::lock_guard<std::mutex> lock(cfg_mutex_);
       cfg_snapshot = cfg_;
     }
+    const auto footprint_ros = costmap_ros_->getRobotFootprint();
+    cfg_snapshot.footprint.clear();
+    cfg_snapshot.footprint.reserve(footprint_ros.size());
+    for (const auto& pt : footprint_ros) {
+      cfg_snapshot.footprint.push_back({pt.x, pt.y});
+    }
 
     // Copy costmap into a thread-local buffer so costmap update threads are not blocked during JPS.
     thread_local std::vector<uint8_t> costmap_snapshot;

@@ -39,10 +39,8 @@ bool ExactPathTrackerCore::SteeringAlignHold(double dt, double target_vx, double
     const bool direction_change =
         (prev_vx_ > 0.005 && target_vx < -0.005) || (prev_vx_ < -0.005 && target_vx > 0.005);
     const bool from_stop = std::abs(prev_vx_) < 0.005 && std::abs(target_vx) >= 0.005;
-    const bool large_change = std::abs(target_vx) >= 0.005 &&
-                              std::abs(delta_cmd - steer_state_rad_) >
-                                  cfg_.steer_align_tolerance_rad;
-    const bool transition = direction_change || from_stop || large_change;
+    // Never slam vx=0 mid-cruise: on 4WS, vx=0 with wz!=0 switches to in-place pivot angles.
+    const bool transition = direction_change || from_stop;
     if (transition && std::abs(delta_cmd - steer_state_rad_) >
                           cfg_.steer_align_tolerance_rad &&
         steer_align_timer_s_ < cfg_.steer_align_timeout_s) {

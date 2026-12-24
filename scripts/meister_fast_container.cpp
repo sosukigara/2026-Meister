@@ -304,17 +304,17 @@ unsigned int ResolveExecutorThreads() {
       return static_cast<unsigned int>(parsed);
     }
   }
-  // Match the process CPU affinity mask (e.g. 4 big cores under taskset -c 4-7 on RK3588)
-  // so MultiThreadedExecutor avoids excess rcl_wait futex contention on pinned cores.
+  // Cap default executor threads at 4 (or tighter CPU affinity mask) to suppress
+  // MultiThreadedExecutor wait_mutex_ / rcl_wait futex contention under 250 Hz /clock.
   cpu_set_t mask;
   CPU_ZERO(&mask);
   if (sched_getaffinity(0, sizeof(mask), &mask) == 0) {
     const int allowed = CPU_COUNT(&mask);
     if (allowed > 0) {
-      return std::clamp(static_cast<unsigned int>(allowed), 1u, 8u);
+      return std::clamp(static_cast<unsigned int>(allowed), 1u, 4u);
     }
   }
-  return std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+  return std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
 }
 
 struct ThreadJoinGuard {

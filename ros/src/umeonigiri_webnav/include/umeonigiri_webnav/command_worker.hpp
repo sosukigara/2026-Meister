@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -20,6 +21,7 @@
 #include <nlohmann/json.hpp>
 #include <rclcpp/rclcpp.hpp>
 
+#include "umeonigiri_webnav/map_listener.hpp"
 #include "umeonigiri_webnav/ports.hpp"
 
 namespace umeonigiri_webnav {
@@ -44,8 +46,11 @@ double ComputeAngularSpeed(double remaining_rad, const std::string& speed);
 
 class CommandWorker : public CommandSink {
  public:
-  CommandWorker(NavSink* nav_sink = nullptr, ArmSink* arm_sink = nullptr,
-                rclcpp::Node::SharedPtr shared_node = nullptr);
+  CommandWorker(
+      NavSink* nav_sink = nullptr, ArmSink* arm_sink = nullptr,
+      rclcpp::Node::SharedPtr shared_node = nullptr,
+      const MapListener* map_listener = nullptr,
+      rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr shared_cmd_vel_pub = nullptr);
   ~CommandWorker() override;
 
   CommandWorker(const CommandWorker&) = delete;
@@ -59,13 +64,6 @@ class CommandWorker : public CommandSink {
   void Cancel() override;
 
  private:
-  struct OdomPose {
-    double x = 0.0;
-    double y = 0.0;
-    double yaw = 0.0;
-    std::chrono::steady_clock::time_point stamp{};
-  };
-
   struct Job {
     std::uint64_t id = 0;
     std::string raw_text;
@@ -95,15 +93,15 @@ class CommandWorker : public CommandSink {
 
   NavSink* nav_sink_ = nullptr;
   ArmSink* arm_sink_ = nullptr;
+  const MapListener* map_listener_ = nullptr;
 
   std::shared_ptr<rclcpp::Node> node_;
   bool owns_executor_ = true;
-  rclcpp::executors::SingleThreadedExecutor executor_;
-  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
+  std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_pub_;
-
-  mutable std::mutex odom_lock_;
-  std::optional<OdomPose> odom_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr fallback_odom_sub_;
+  mutable std::mutex fallback_odom_lock_;
+  std::optional<OdomPose> fallback_odom_pose_;
 
   mutable std::mutex lock_;
   std::condition_variable wakeup_;

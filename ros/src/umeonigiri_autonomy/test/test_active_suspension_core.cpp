@@ -35,9 +35,9 @@ TEST(ActiveSuspensionCoreTest, RunsFullFourPhaseCycleOnForwardStall) {
   in.meas_vx_mps = 0.0;
   in.has_odom = true;
 
-  // Trigger stall after >= 0.30 s.
+  // Trigger stall after >= 0.85 s.
   bool saw_front = false, saw_mid = false, saw_rear = false, saw_settle = false;
-  for (int i = 0; i < 200; ++i) {
+  for (int i = 0; i < 240; ++i) {
     const auto out = core.Step(in);
     if (out.phase == SuspensionPhase::kFrontLift) {
       saw_front = true;
@@ -134,11 +134,38 @@ TEST(ActiveSuspensionCoreTest, SanitizesInvalidConfigAndGuardsNonFiniteInputs) {
   stall_in.cmd_vx_mps = 0.25;
   stall_in.meas_vx_mps = 0.0;
   stall_in.has_odom = true;
-  for (int i = 0; i < 30; ++i) {
+  for (int i = 0; i < 60; ++i) {
     const auto out = core.Step(stall_in);
     for (double rad : out.target_rad) {
       EXPECT_TRUE(std::isfinite(rad));
     }
   }
   EXPECT_EQ(core.climb_cycles(), 1);
+}
+
+TEST(ActiveSuspensionCoreTest, SuppressesFalseStallDuringPostTurnForkRealignment) {
+  ActiveSuspensionCore core;
+  ActiveSuspensionInput turn_in;
+  turn_in.dt_sec = 0.02;
+  turn_in.cmd_vx_mps = 0.0;
+  turn_in.cmd_wz_rads = 1.2;
+  turn_in.meas_vx_mps = 0.0;
+  turn_in.has_odom = true;
+  for (int i = 0; i < 25; ++i) {
+    EXPECT_EQ(core.Step(turn_in).phase, SuspensionPhase::kIdle);
+  }
+
+  // Immediately after pivot turn, forward velocity is transiently attenuated while 4WS forks slew.
+  ActiveSuspensionInput start_in;
+  start_in.dt_sec = 0.02;
+  start_in.cmd_vx_mps = 0.35;
+  start_in.cmd_wz_rads = 0.0;
+  start_in.meas_vx_mps = 0.0;
+  start_in.has_odom = true;
+  for (int i = 0; i < 50; ++i) {  // 1.0 s < post_turn_grace (0.80 s) + stall_trigger (0.85 s)
+    const auto out = core.Step(start_in);
+    EXPECT_EQ(out.phase, SuspensionPhase::kIdle);
+    EXPECT_FALSE(out.should_publish);
+  }
+  EXPECT_EQ(core.climb_cycles(), 0);
 }

@@ -30,8 +30,7 @@ ArmWorker::ArmWorker(NavSink* nav_sink, rclcpp::Node::SharedPtr shared_node)
     : nav_sink_(nav_sink),
       node_(shared_node ? shared_node
                         : std::make_shared<rclcpp::Node>("umeonigiri_webnav_arm")),
-      owns_executor_(shared_node == nullptr),
-      executor_(MakeExecutorOptions(shared_node)) {
+      owns_executor_(shared_node == nullptr) {
   state_sub_ = node_->create_subscription<std_msgs::msg::String>(
       "/auto_grasp/state", 10,
       [this](const std_msgs::msg::String::SharedPtr msg) {
@@ -112,7 +111,9 @@ ArmWorker::ArmWorker(NavSink* nav_sink, rclcpp::Node::SharedPtr shared_node)
   stop_on_detect_client_ =
       node_->create_client<std_srvs::srv::SetBool>("/auto_grasp/set_stop_on_detect");
   if (owns_executor_) {
-    executor_.add_node(node_);
+    executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>(
+        MakeExecutorOptions(node_));
+    executor_->add_node(node_);
   }
 }
 
@@ -120,18 +121,19 @@ ArmWorker::~ArmWorker() { Stop(); }
 
 void ArmWorker::Start() {
   if (started_.exchange(true)) return;
-  if (owns_executor_) {
-    thread_ = std::thread([this] { executor_.spin(); });
+  if (owns_executor_ && executor_) {
+    thread_ = std::thread([this] { executor_->spin(); });
   }
 }
 
 void ArmWorker::Stop() {
   started_.store(false);
-  if (owns_executor_) {
-    executor_.cancel();
+  if (owns_executor_ && executor_) {
+    executor_->cancel();
     if (thread_.joinable()) {
       thread_.join();
     }
+    executor_.reset();
   }
   state_sub_.reset();
   target_sub_.reset();

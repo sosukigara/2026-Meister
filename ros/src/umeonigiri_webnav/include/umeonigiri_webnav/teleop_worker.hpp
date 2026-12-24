@@ -29,8 +29,10 @@ inline constexpr double kBogieLimitRad = 0.6109;   // +/- 35 deg
 
 class TeleopWorker : public TeleopSink {
  public:
-  TeleopWorker(NavSink* nav_sink = nullptr, CommandSink* command_sink = nullptr,
-               rclcpp::Node::SharedPtr shared_node = nullptr);
+  TeleopWorker(
+      NavSink* nav_sink = nullptr, CommandSink* command_sink = nullptr,
+      rclcpp::Node::SharedPtr shared_node = nullptr,
+      rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr shared_cmd_vel_pub = nullptr);
   ~TeleopWorker() override;
 
   TeleopWorker(const TeleopWorker&) = delete;
@@ -58,7 +60,7 @@ class TeleopWorker : public TeleopSink {
 
   std::shared_ptr<rclcpp::Node> node_;
   bool owns_executor_ = true;
-  rclcpp::executors::SingleThreadedExecutor executor_;
+  std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
   std::thread thread_;
   std::atomic<bool> started_{false};
 

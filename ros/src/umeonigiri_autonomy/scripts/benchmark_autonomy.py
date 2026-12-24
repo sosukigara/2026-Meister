@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import datetime
 from dataclasses import asdict
@@ -41,7 +42,8 @@ SCENARIOS = {
     "S3_dynamic_obstacle": {
         "world": "dynamic_obstacle",
         "timeout_s": 180.0,
-        "goals": [(4.0, 0.0, 0.0), (8.0, 0.0, 0.0)],
+        # Inside 10x10 m [-5, 5] enclosure, passing dynamic_obstacle_1 (0.0, -1.3) and dynamic_obstacle_2 (3.0, 1.3).
+        "goals": [(-0.60, 0.50, 0.0), (0.50, -2.50, 0.0), (3.20, 0.00, 0.0)],
     },
     "S4_unknown_explore": {
         "world": "maze",
@@ -132,28 +134,134 @@ def _wait_nav2_ready(timeout_s: float) -> bool:
     return False
 
 
-def _drive_goal(gx: float, gy: float, gyaw: float, timeout_s: float,
-                collector: Collector) -> str:
-    _post("http://127.0.0.1:8088", "/api/nav",
-          {"waypoints": [{"x": gx, "y": gy, "yaw": gyaw}]})
+def _compute_steering_chatter_rms(samples: list[tuple[float, float, float]]) -> float:
+    """Second-derivative RMS of steering angle using real dt inside continuous driving segments.
+
+    Excludes in-place pivot samples (abs(vx) < 0.02) and non-contiguous gaps outside [0.005, 0.1] s.
+    """
+    if len(samples) < 3:
+        return 0.0
+    acc = 0.0
+    n = 0
+    for i in range(1, len(samples) - 1):
+        t0, a0, v0 = samples[i - 1]
+        t1, a1, v1 = samples[i]
+        t2, a2, v2 = samples[i + 1]
+        if not (math.isfinite(t0) and math.isfinite(t1) and math.isfinite(t2) and
+                math.isfinite(a0) and math.isfinite(a1) and math.isfinite(a2) and
+                math.isfinite(v0) and math.isfinite(v1) and math.isfinite(v2)):
+            continue
+        if abs(v0) < 0.02 or abs(v1) < 0.02 or abs(v2) < 0.02:
+            continue
+        dt1 = t1 - t0
+        dt2 = t2 - t1
+        if not (0.005 <= dt1 <= 0.1 and 0.005 <= dt2 <= 0.1):
+            continue
+        d1 = (a1 - a0) / dt1
+        d2 = (a2 - a1) / dt2
+        second = 2.0 * (d2 - d1) / (dt1 + dt2)
+        acc += second * second
+        n += 1
+    return math.sqrt(acc / n) if n else 0.0
+
+
+def _wait_nav_done(timeout_s: float, collector: Collector,
+                   proc: subprocess.Popen | None = None) -> str:
     t_post = time.monotonic()
     deadline = t_post + timeout_s
     state = "unknown"
     seen_active = False
     while time.monotonic() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(f"launch process exited prematurely (rc={proc.returncode})")
         collector.spin_once()
         try:
             state = _get("http://127.0.0.1:8088", "/api/status").get("state", "unknown")
         except Exception:
             state = "unknown"
-        if state in ("sending", "starting", "navigating"):
+        if state in ("queued", "sending", "starting", "navigating"):
             seen_active = True
-        if state in ("succeeded", "failed", "cancelled", "completed"):
-            break
-        if state == "idle" and (seen_active or time.monotonic() - t_post > 3.0):
-            break
-    _post("http://127.0.0.1:8088", "/api/cancel", {})
+        if state in ("succeeded", "failed", "canceled", "cancelled", "completed"):
+            return state
+        if state == "idle":
+            if seen_active:
+                return "idle"
+            if time.monotonic() - t_post > 5.0:
+                return "idle_not_started"
+    return f"timeout({state})"
+
+
+def _drive_goal(gx: float, gy: float, gyaw: float, timeout_s: float,
+                collector: Collector,
+                proc: subprocess.Popen | None = None) -> str:
+    _post("http://127.0.0.1:8088", "/api/nav",
+          {"waypoints": [{"x": gx, "y": gy, "yaw": gyaw}]})
+    state = _wait_nav_done(timeout_s, collector, proc)
+    try:
+        _post("http://127.0.0.1:8088", "/api/cancel", {})
+    except Exception:
+        pass
     return state
+
+
+def _run_mapping_coverage(timeout_s: float, collector: Collector,
+                          proc: subprocess.Popen | None) -> tuple[int, list[str]]:
+    """Run Web UI /api/coverage in iterative rounds while SLAM expands /map.
+
+    Note: /api/coverage plans boustrophedon lanes over currently known free space (there is no
+    dedicated frontier-exploration endpoint in Web UI), so we iterate up to 5 rounds as new
+    scans enlarge the map until known_area_ratio >= 0.90, coverage stops growing, or timeout.
+    """
+    deadline = time.monotonic() + timeout_s
+    infinite_retries = 0
+    failures: list[str] = []
+    consec_409 = 0
+    consec_nav_fail = 0
+    prev_ratio = collector.known_area_ratio or 0.0
+    rounds = 0
+    max_rounds = 5
+    while time.monotonic() < deadline and rounds < max_rounds:
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(f"launch process exited prematurely (rc={proc.returncode})")
+        if (collector.known_area_ratio or 0.0) >= 0.90:
+            break
+        try:
+            resp = _post("http://127.0.0.1:8088", "/api/coverage",
+                         {"spacing_m": 0.48, "clearance_m": 0.30, "submit": True})
+            consec_409 = 0
+        except urllib.error.HTTPError as exc:
+            if exc.code == 409:
+                consec_409 += 1
+                if consec_409 >= 10:
+                    infinite_retries += 1
+                    failures.append("coverage API returned HTTP 409 (no traversable floor) 10 times")
+                    break
+                time.sleep(2.0)
+                continue
+            raise
+        if int(resp.get("count", 0)) <= 0:
+            failures.append("coverage API returned 0 waypoints")
+            break
+        rounds += 1
+        rem = max(5.0, deadline - time.monotonic())
+        state = _wait_nav_done(min(rem, 90.0), collector, proc)
+        try:
+            _post("http://127.0.0.1:8088", "/api/cancel", {})
+        except Exception:
+            pass
+        if state in ("succeeded", "completed"):
+            consec_nav_fail = 0
+        else:
+            consec_nav_fail += 1
+            if consec_nav_fail >= 3:
+                infinite_retries += 1
+                failures.append(f"coverage navigation failed {consec_nav_fail} times consecutively (last={state})")
+                break
+        cur_ratio = collector.get_known_area_ratio() or 0.0
+        if rounds >= 2 and cur_ratio <= prev_ratio + 0.005:
+            break
+        prev_ratio = cur_ratio
+    return infinite_retries, failures
 
 
 def run_scenario(name: str, args: argparse.Namespace) -> bm.ScenarioResult:
@@ -163,7 +271,9 @@ def run_scenario(name: str, args: argparse.Namespace) -> bm.ScenarioResult:
     env.update({
         "MEISTER_GL": env.get("MEISTER_GL", "software"),
         "ROS_DOMAIN_ID": env.get("ROS_DOMAIN_ID", "5"),
-        "MEISTER_SENSOR_PROFILE": env.get("MEISTER_SENSOR_PROFILE", "lite"),
+        "MEISTER_SIM_PROFILE": env.get("MEISTER_SIM_PROFILE", "lite"),
+        "MEISTER_GUI": env.get("MEISTER_GUI", "0"),
+        "MEISTER_RVIZ": env.get("MEISTER_RVIZ", "0"),
     })
     if env["MEISTER_GL"] == "software":
         env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
@@ -178,45 +288,58 @@ def run_scenario(name: str, args: argparse.Namespace) -> bm.ScenarioResult:
     collector = None
     try:
         collector = Collector()
+        collector.start_spinning()
         if not _wait_api(min(60.0, spec["timeout_s"])):
             raise RuntimeError("Web UI API :8088 did not become ready")
         # P13 guard: wait for a valid scan before sending motion.
         scan_deadline = time.monotonic() + 30.0
-        while time.monotonic() < scan_deadline and not collector.scan_ok:
+        while time.monotonic() < scan_deadline and not collector.is_scan_ok():
             collector.spin_once()
-        if not collector.scan_ok and not args.allow_no_scan:
+        if not collector.is_scan_ok() and not args.allow_no_scan:
             raise RuntimeError("P13: /scan unavailable or all ranges frozen at 0.092-0.130 m")
         if not _wait_nav2_ready(30.0):
             raise RuntimeError("Nav2 did not become ready")
 
+        collector.mark_mission_start()
         tree_start = _proc_tree_cpu(proc.pid) if proc is not None else {}
         t_start = time.monotonic()
-        for gx, gy, gyaw in spec["goals"]:
-            _drive_goal(gx, gy, gyaw, spec["timeout_s"], collector)
+        goal_failures: list[str] = []
+        for idx, (gx, gy, gyaw) in enumerate(spec["goals"], start=1):
+            state = _drive_goal(gx, gy, gyaw, spec["timeout_s"], collector, proc)
+            if state not in ("succeeded", "completed"):
+                goal_failures.append(
+                    f"goal[{idx}] ({gx:.2f},{gy:.2f}) failed: state={state}")
+        infinite_retries = 0
         if spec.get("mapping"):
-            # Exploration is driven by the existing coverage planner; allow it to run unattended.
-            deadline = time.monotonic() + spec["timeout_s"]
-            while time.monotonic() < deadline:
-                collector.spin_once()
-                try:
-                    st = _get("http://127.0.0.1:8088", "/api/status")
-                except Exception:
-                    st = {}
-                if st.get("state") in ("succeeded", "idle"):
-                    break
-                time.sleep(0.5)
+            infinite_retries, map_failures = _run_mapping_coverage(
+                spec["timeout_s"], collector, proc)
+            goal_failures.extend(map_failures)
         mission_time = time.monotonic() - t_start
+        collector.stop_spinning()
+        snap = collector.snapshot()
+        sim_time = float(snap["sim_time_s"])
+        min_obs = float(snap["min_obstacle"])
+        known_ratio = snap["known_area_ratio"]
 
-        metrics: dict[str, float] = bm.cte_stats(collector.cte)
+        metrics: dict[str, float] = bm.cte_stats(snap["cte"])
         metrics.setdefault("cte_p95_m", 0.0)
         metrics.setdefault("cte_max_m", 0.0)
         metrics.update({
-            "collision_count": float(collector.collisions),
-            "replan_count": float(collector.replan_count),
+            "collision_count": float(snap["collisions"]),
+            "replan_count": float(snap["replan_count"]),
+            "replan_jump_count": float(snap["replan_jump_count"]),
             "mission_time_s": mission_time,
-            "min_obstacle_dist_m": collector.min_obstacle if math.isfinite(collector.min_obstacle) else 0.0,
+            "min_obstacle_dist_m": min_obs if math.isfinite(min_obs) else 0.0,
         })
-        if collector.poses:
+        if sim_time > 0.0:
+            metrics["sim_time_s"] = sim_time
+        if spec.get("mapping"):
+            metrics["known_area_ratio"] = float(known_ratio) if known_ratio is not None else 0.0
+            metrics["infinite_retries"] = float(infinite_retries)
+        elif known_ratio is not None:
+            metrics["known_area_ratio"] = float(known_ratio)
+        poses_snap = snap["poses"]
+        if poses_snap:
             try:
                 pose = _get("http://127.0.0.1:8088", "/api/pose")
                 if pose.get("has_pose") and spec["goals"]:
@@ -225,24 +348,29 @@ def run_scenario(name: str, args: argparse.Namespace) -> bm.ScenarioResult:
                     metrics["goal_yaw_err_rad"] = abs(bm.angle_diff(pose.get("yaw", 0.0), gyaw))
             except Exception:
                 pass
-        if len(collector.steer) >= 3:
-            dt = max(1e-3, mission_time / max(1, len(collector.steer)))
-            metrics["steering_chatter_rms_rad_s2"] = bm.steering_chatter_rms(collector.steer, dt)
-        if collector.poses:
-            steps = sum(math.hypot(collector.poses[i].x - collector.poses[i - 1].x,
-                                   collector.poses[i].y - collector.poses[i - 1].y)
-                        for i in range(1, len(collector.poses)))
+        steer_snap = snap["steer"]
+        if len(steer_snap) >= 3:
+            metrics["steering_chatter_rms_rad_s2"] = _compute_steering_chatter_rms(steer_snap)
+        if poses_snap:
+            steps = sum(math.hypot(poses_snap[i].x - poses_snap[i - 1].x,
+                                   poses_snap[i].y - poses_snap[i - 1].y)
+                        for i in range(1, len(poses_snap)))
             metrics["path_length_m"] = steps
-        if proc is not None:
-            metrics["cpu_core_sec_per_sim_sec"] = _proc_cpu_seconds(proc.pid) / max(mission_time, 1e-3)
+        cpu_by_node: dict[str, float] = {}
         if proc is not None:
             tree_end = _proc_tree_cpu(proc.pid)
-            cpu_by_node: dict[str, float] = {}
             for pid, (comm, cpu_end) in tree_end.items():
                 cpu_start = tree_start.get(pid, (comm, 0.0))[1]
-                cpu_by_node[comm] = cpu_by_node.get(comm, 0.0) + (cpu_end - cpu_start)
-            metrics["cpu_core_sec_per_wall_sec"] = sum(cpu_by_node.values()) / max(mission_time, 1e-3)
+                delta = max(0.0, cpu_end - cpu_start)
+                cpu_by_node[comm] = cpu_by_node.get(comm, 0.0) + delta
+            total_cpu = sum(cpu_by_node.values())
+            sim_denom = sim_time if sim_time > 0.0 else max(mission_time, 1e-3)
+            metrics["cpu_core_sec_per_sim_sec"] = total_cpu / sim_denom
+            metrics["cpu_core_sec_per_wall_sec"] = total_cpu / max(mission_time, 1e-3)
         result = bm.evaluate(name, metrics)
+        if goal_failures:
+            result.failures.extend(goal_failures)
+            result.passed = False
         result.commit = _git_commit()
         if proc is not None:
             result.cpu_per_node = {
@@ -270,6 +398,15 @@ def self_test() -> list[bm.ScenarioResult]:
     assert max(cte) < 1e-9
     assert bm.steering_chatter_rms([0.0, 0.1, 0.2, 0.3, 0.4], 0.1) < 1e-9
     assert bm.steering_chatter_rms([0.0, 0.1, 0.0, 0.1, 0.0], 0.1) > 1.0
+    # Verify real-dt steering chatter excludes in-place pivot and out-of-range dt gaps.
+    ramp_samples = [(0.02 * i, 0.05 * i, 0.25) for i in range(6)]
+    assert _compute_steering_chatter_rms(ramp_samples) < 1e-9
+    pivot_samples = [(0.02 * i, 1.0 if i % 2 else -1.0, 0.0) for i in range(6)]
+    assert _compute_steering_chatter_rms(pivot_samples) == 0.0
+    gap_samples = [(0.0, 0.0, 0.2), (0.5, 1.0, 0.2), (1.0, 0.0, 0.2)]
+    assert _compute_steering_chatter_rms(gap_samples) == 0.0
+    chatter_samples = [(0.02 * i, 0.1 if i % 2 else 0.0, 0.25) for i in range(6)]
+    assert _compute_steering_chatter_rms(chatter_samples) > 100.0
     res = bm.evaluate("S1_maze_precision", {
         "cte_p95_m": 0.01, "cte_max_m": 0.02, "goal_xy_err_m": 0.015,
         "goal_yaw_err_rad": 0.02, "collision_count": 0,
@@ -307,7 +444,7 @@ def main(argv: list[str] | None = None) -> int:
             res = run_scenario(name, args)
         except Exception as exc:
             res = bm.ScenarioResult(commit=_git_commit(), scenario=name,
-                                    passed=False, failures=[str(exc)])
+                                    passed=False, failures=[f"{type(exc).__name__}: {exc}"])
         results.append(res)
         (out_dir / f"{name}.json").write_text(
             json.dumps(asdict(res), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

@@ -1414,5 +1414,121 @@ TEST(ExactPathTrackerCore, SmallStartRotateEnterRadDoesNotLimitCycleOnLateralOff
   EXPECT_LE(rotate_reentries, 1) << "Repeated rotating_to_start re-entries: " << rotate_reentries;
 }
 
+TEST(ShortestSmoothPlannerCore, FootprintGuardShrinksFilletAndInvalidatesHysteresis) {
+  const int w = 240, h = 240;
+  constexpr double kRes = 0.025;
+  std::vector<uint8_t> data(w * h, 0);
+  // L-shaped lethal obstacle with inscribed inflation (0.275 m -> 253) so straight legs clear
+  // the wall by > 0.254 m while a large corner fillet would swing the 0.494 m corner into 254.
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      const double wx = (x + 0.5) * kRes;
+      const double wy = (y + 0.5) * kRes;
+      const double dx = std::max(0.0, 2.5 - wx);
+      const double dy = std::max(0.0, wy - 2.5);
+      const double d = std::hypot(dx, dy);
+      if (wx >= 2.5 && wy <= 2.5) {
+        data[y * w + x] = 254;
+      } else if (d <= 0.275) {
+        data[y * w + x] = 253;
+      } else if (d <= 0.55) {
+        data[y * w + x] = static_cast<uint8_t>(252.0 * std::exp(-10.0 * (d - 0.275)));
+      }
+    }
+  }
+  CostGridView grid{data.data(), w, h, kRes, 0.0, 0.0};
+  PlannerConfig cfg;
+  cfg.sample_spacing_m = 0.025;
+  cfg.min_turning_radius_m = 0.35;
+  cfg.footprint = {{0.424, 0.254}, {0.424, -0.254}, {-0.424, -0.254}, {-0.424, 0.254}};
+
+  const auto res = PlanShortestSmoothPath(grid, {2.0, 1.0}, {4.5, 3.0}, cfg);
+  ASSERT_TRUE(res.success);
+  for (const auto& p : res.poses) {
+    const double cy = std::cos(p.yaw);
+    const double sy = std::sin(p.yaw);
+    for (const auto& v : cfg.footprint) {
+      const double wx = p.x + v.x * cy - v.y * sy;
+      const double wy = p.y + v.x * sy + v.y * cy;
+      const int mx = static_cast<int>(std::floor(wx / grid.resolution));
+      const int my = static_cast<int>(std::floor(wy / grid.resolution));
+      ASSERT_GE(mx, 0);
+      ASSERT_LT(mx, w);
+      ASSERT_GE(my, 0);
+      ASSERT_LT(my, h);
+      EXPECT_NE(data[my * w + mx], 254)
+          << "Footprint corner hit lethal cell at pose (" << p.x << ", " << p.y << ")";
+    }
+  }
+
+  // Straight cached path along y=2.0; drop a lethal obstacle at y in [2.20, 2.30] (within
+  // 0.254 m half-width) with inflated band 200 (< obstacle_cost 253, > safety_cost 180) on y=2.0.
+  std::fill(data.begin(), data.end(), 0);
+  const auto straight = PlanShortestSmoothPath(grid, {1.0, 2.0}, {5.0, 2.0}, cfg);
+  ASSERT_TRUE(straight.success);
+  for (int x = 116; x <= 124; ++x) {
+    for (int y = 78; y <= 87; ++y) {
+      data[y * w + x] = 200;
+    }
+    for (int y = 88; y <= 92; ++y) {
+      data[y * w + x] = 254;
+    }
+  }
+  // Legacy config without footprint keeps the y=2.0 tail (0 JPS expansions) because center cost 200 < 253.
+  PlannerConfig cfg_no_fp = cfg;
+  cfg_no_fp.footprint.clear();
+  const auto kept_no_fp = PlanWithPathHysteresis(
+      grid, {1.5, 2.0}, {5.0, 2.0}, straight.poses, {5.0, 2.0}, cfg_no_fp);
+  ASSERT_TRUE(kept_no_fp.success);
+  EXPECT_EQ(kept_no_fp.expanded_nodes, 0);
+
+  // With footprint enabled, hysteresis detects the lethal contact at y=2.20 and triggers a fresh JPS replan.
+  const auto replanned = PlanWithPathHysteresis(
+      grid, {1.5, 2.0}, {5.0, 2.0}, straight.poses, {5.0, 2.0}, cfg);
+  ASSERT_TRUE(replanned.success);
+  EXPECT_GT(replanned.expanded_nodes, 0);
+}
+
+TEST(ShortestSmoothPlannerCore, PostprocessPreservesStartContinuityWithinHalfMeter) {
+  const int w = 160, h = 160;
+  std::vector<uint8_t> data(w * h, 0);
+  // Inflated wall band right next to the start and first corner.
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < 40; ++x) {
+      data[y * w + x] = 254;
+    }
+    for (int x = 40; x < 48; ++x) {
+      data[y * w + x] = 120;
+    }
+  }
+  CostGridView grid{data.data(), w, h, 0.05, 0.0, 0.0};
+  const Point2D start{2.35, 2.0};
+  const Point2D goal{4.5, 4.0};
+  const auto res = PlanShortestSmoothPath(grid, start, goal);
+  ASSERT_TRUE(res.success);
+  ASSERT_FALSE(res.poses.empty());
+  EXPECT_LT(std::hypot(res.poses.front().x - start.x, res.poses.front().y - start.y), 0.05);
+}
+
+TEST(ShortestSmoothPlannerCore, StartSnapDecoupledFromTightGoalTolerance) {
+  const int w = 120, h = 120;
+  std::vector<uint8_t> data(w * h, 0);
+  // Start lies 15 cm inside an inscribed band (cost=253), larger than goal_tolerance_m=0.05.
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < 30; ++x) {
+      data[y * w + x] = 253;
+    }
+  }
+  CostGridView grid{data.data(), w, h, 0.025, 0.0, 0.0};
+  PlannerConfig cfg;
+  cfg.goal_tolerance_m = 0.05;
+  const auto res = PlanShortestSmoothPath(grid, {0.60, 1.50}, {2.00, 1.50}, cfg);
+  EXPECT_TRUE(res.success);
+  EXPECT_FALSE(res.poses.empty());
+  // Goal inside the same 15 cm inscribed band must still respect tight goal_tolerance_m.
+  const auto bad_goal = PlanShortestSmoothPath(grid, {2.00, 1.50}, {0.60, 1.50}, cfg);
+  EXPECT_FALSE(bad_goal.success);
+}
+
 }  // namespace
 }  // namespace umeonigiri_autonomy

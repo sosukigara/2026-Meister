@@ -11,6 +11,7 @@
 #include <thread>
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
+#include <geometry_msgs/msg/twist.hpp>
 #include <httplib.h>
 #include <opencv2/core.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -73,9 +74,13 @@ int main(int argc, char** argv) {
   umeonigiri_webnav::NavWorker nav_worker(shared_worker_node);
   umeonigiri_webnav::ArmWorker arm_worker(&nav_worker, shared_worker_node);
   arm_worker.Start();
-  umeonigiri_webnav::CommandWorker command_worker(&nav_worker, &arm_worker, shared_worker_node);
+  auto shared_cmd_vel_pub =
+      shared_worker_node->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
+  umeonigiri_webnav::CommandWorker command_worker(
+      &nav_worker, &arm_worker, shared_worker_node, map_listener.get(), shared_cmd_vel_pub);
   command_worker.Start();
-  umeonigiri_webnav::TeleopWorker teleop_worker(&nav_worker, &command_worker, shared_worker_node);
+  umeonigiri_webnav::TeleopWorker teleop_worker(
+      &nav_worker, &command_worker, shared_worker_node, std::move(shared_cmd_vel_pub));
   teleop_worker.Start();
 
   umeonigiri_webnav::GamepadWorkerOptions gamepad_options;
@@ -101,12 +106,12 @@ int main(int argc, char** argv) {
       umeonigiri_webnav::RosbagWorker::ResolveDefaultBagRoot(*webui_dir));
 
   httplib::Server server;
-  // Keep worker headroom above kMaxMjpegStreams so emergency stop / teleop stop never starve.
-  std::size_t http_threads = 12;
+  // Keep 4 threads of headroom above kMaxMjpegStreams (4) so emergency stop / teleop stop never starve.
+  std::size_t http_threads = 8;
   if (const char* env = std::getenv("MEISTER_WEBUI_THREADS"); env != nullptr && env[0] != '\0') {
     char* end = nullptr;
     const long parsed = std::strtol(env, &end, 10);
-    if (end != env && *end == '\0' && parsed >= 8 && parsed <= 24) {
+    if (end != env && *end == '\0' && parsed >= 6 && parsed <= 16) {
       http_threads = static_cast<std::size_t>(parsed);
     }
   }

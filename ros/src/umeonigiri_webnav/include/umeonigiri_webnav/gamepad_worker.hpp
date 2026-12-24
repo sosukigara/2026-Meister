@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -56,6 +57,7 @@ class GamepadWorker : public GamepadSink {
 
   std::thread thread_;
   std::atomic<bool> running_{false};
+  std::condition_variable stop_cv_;
 
   mutable std::mutex mutex_;
   std::mutex drive_mutex_;

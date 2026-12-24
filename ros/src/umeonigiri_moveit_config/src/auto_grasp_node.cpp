@@ -539,11 +539,15 @@ private:
 
   void on_joint_states(const sensor_msgs::msg::JointState & msg)
   {
+    if (msg.name.size() < 4 || msg.position.size() < 4) {return;}
     Joint4 q{};
     uint8_t found_mask = 0;
     bool has_grip = false;
     double grip = 0.0;
-    for (size_t i = 0; i < msg.name.size() && i < msg.position.size(); ++i) {
+    const size_t n = std::min(msg.name.size(), msg.position.size());
+    for (size_t i = 0; i < n; ++i) {
+      // Skip wheel/steering/suspension-only /joint_states messages before full name matching.
+      if (msg.name[i].rfind("virtual_", 0) != 0) {continue;}
       if (!std::isfinite(msg.position[i])) {continue;}
       for (size_t j = 0; j < 4; ++j) {
         if (msg.name[i] == kJointNames[j]) {
@@ -657,6 +661,32 @@ private:
 
   void on_detections(const vision_msgs::msg::Detection2DArray & msg)
   {
+    if (msg.detections.empty()) {
+      bool need_recover_state = false;
+      {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (last_det_empty_ && !busy_ && state_ != "STOPPING" && !gate_dirty_) {
+          return;
+        }
+        last_det_empty_ = true;
+        latest_detections_.clear();
+        latest_detected_3d_.clear();
+        latest_det_stamp_ = monotonic_sec();
+        latest_det_ros_sec_ = stamp_to_sec(msg.header.stamp);
+        if (!busy_ && state_ != "MISSION_COMPLETE") {
+          if (gate_dirty_) {
+            gate_.reset();
+            gate_dirty_ = false;
+          }
+          need_recover_state = (state_ == "STOPPING");
+        }
+      }
+      if (need_recover_state) {
+        set_state("SEARCHING");
+      }
+      return;
+    }
+
     if (cam_cfg_.eye_in_hand) {
       std::lock_guard<std::mutex> lk(mtx_);
       if (!joints_ready_ && !busy_) {
@@ -702,6 +732,7 @@ private:
     {
       std::lock_guard<std::mutex> lk(mtx_);
       const double now_mono = monotonic_sec();
+      last_det_empty_ = false;
       latest_detections_ = items;
       latest_det_stamp_ = now_mono;
       latest_det_ros_sec_ = det_ros_sec;
@@ -812,7 +843,10 @@ private:
     if (best == nullptr) {
       {
         std::lock_guard<std::mutex> lk(mtx_);
-        gate_.reset();
+        if (gate_dirty_) {
+          gate_.reset();
+          gate_dirty_ = false;
+        }
       }
       if (state_copy == "STOPPING") {
         set_state("SEARCHING");
@@ -829,6 +863,7 @@ private:
       latest_target_xyz_ = best->xyz;
       latest_label_ = best->label;
       gate_res = gate_.update(best->item);
+      gate_dirty_ = true;
       stop_detect_enabled = stop_on_detect_;
       has_odom_now = has_odom_;
       odom_at_det = odom_pose_;
@@ -837,26 +872,42 @@ private:
     if (!auto_start_) {return;}
     if (monotonic_sec() - last_cycle_end_.load() < cooldown_sec_) {return;}
 
-    // Pre-brake on the very first detection frame (streak >= 1) only when mobile stop_on_detect is active.
-    // Never block the SingleThreadedExecutor inside on_detections().
+    // Require confirm_frames stability before canceling Nav2 or starting a grasp cycle;
+    // canceling on a single-frame false positive would silently halt navigation without grasping.
+    if (!locked || !geometry_verified_) {return;}
+
+    // Pass the upper quarter of the oblique bounding box so ray intersection estimates the
+    // physical top of the object (z_top) without over-biasing toward the far edge.
+    const double scan_top_v = std::max(0.0, best->item.cy - 0.42 * best->item.height);
     if (stop_detect_enabled && streak >= 1) {
+      const double dist_m = std::hypot(best->xyz[0], best->xyz[1]);
+      RCLCPP_INFO(
+          this->get_logger(),
+          "Stop-on-detect confirmed: canceling Nav2 goals "
+          "(label=%s, xyz=[%.3f, %.3f, %.3f]m, dist=%.3fm, score=%.2f, streak=%d)",
+          best->label.c_str(),
+          best->xyz[0],
+          best->xyz[1],
+          best->xyz[2],
+          dist_m,
+          best->score,
+          streak);
       cancel_nav2_goals(/*wait=*/false);
       cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
       if (state_copy != "STOPPING") {
         set_state("STOPPING");
       }
     }
-    // Require confirm_frames stability before launching a full grasp cycle while keeping
-    // immediate streak>=1 braking above so the rover halts without false-positive picks.
-    if (!locked) {return;}
 
-    // Pass the upper quarter of the oblique bounding box so ray intersection estimates the
-    // physical top of the object (z_top) without over-biasing toward the far edge.
-    const double scan_top_v = std::max(0.0, best->item.cy - 0.42 * best->item.height);
-    start_grasp_async(
-        best->xyz, best->label, best->item.cx, scan_top_v, joints,
-        has_odom_now ? std::optional<BasePose2D>(odom_at_det) : std::nullopt,
-        best->item.theta);
+    if (!start_grasp_async(
+            best->xyz, best->label, best->item.cx, scan_top_v, joints,
+            has_odom_now ? std::optional<BasePose2D>(odom_at_det) : std::nullopt,
+            best->item.theta))
+    {
+      if (stop_detect_enabled) {
+        set_state("SEARCHING");
+      }
+    }
   }
 
   void on_trigger(std::shared_ptr<std_srvs::srv::Trigger::Response> res)
@@ -903,6 +954,7 @@ private:
       planned_tcp_pts_.clear();
       spatial_tracker_.clear();
       gate_.reset();
+      gate_dirty_ = false;
       last_grasp_summary_ = "RESET";
     }
     set_state("RETURN_SCAN");
@@ -2345,6 +2397,7 @@ cleanup:
     {
       std::lock_guard<std::mutex> lk(mtx_);
       gate_.reset();
+      gate_dirty_ = false;
       busy_ = false;
       planned_waypoints_.clear();
       planned_tcp_pts_.clear();
@@ -2646,6 +2699,8 @@ cleanup:
   double self_mask_bottom_ratio_ = 0.30;
   double cooldown_sec_ = 0.35;
   StabilityGate gate_;
+  bool gate_dirty_ = false;
+  bool last_det_empty_ = true;
 
   bool busy_ = true;
   std::string state_ = "INIT_SCAN";

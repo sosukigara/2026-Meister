@@ -214,9 +214,13 @@ public:
 private:
   void on_joint_states(const sensor_msgs::msg::JointState & msg)
   {
+    if (msg.name.size() < 4 || msg.position.size() < 4) {return;}
     umeonigiri_grasp::Joint4 q{};
     uint8_t found_mask = 0;
-    for (size_t i = 0; i < msg.name.size() && i < msg.position.size(); ++i) {
+    const size_t n = std::min(msg.name.size(), msg.position.size());
+    for (size_t i = 0; i < n; ++i) {
+      // Skip wheel/steering/suspension-only /joint_states messages before arm name matching.
+      if (msg.name[i].rfind("virtual_", 0) != 0) {continue;}
       if (!std::isfinite(msg.position[i])) {continue;}
       for (size_t j = 0; j < 4; ++j) {
         if (msg.name[i] == kArmJointNames[j]) {
@@ -348,7 +352,7 @@ private:
     return {cam_w, r_w_opt};
   }
 
-  static bool decode_to_bgr(const sensor_msgs::msg::Image & msg, cv::Mat & bgr_out)
+  bool decode_to_bgr(const sensor_msgs::msg::Image & msg, cv::Mat & bgr_out)
   {
     constexpr uint32_t kMaxDim = static_cast<uint32_t>(std::numeric_limits<int>::max());
     if (msg.height == 0 || msg.width == 0 || msg.height > kMaxDim || msg.width > kMaxDim ||
@@ -374,25 +378,29 @@ private:
     if (msg.encoding == "rgb8") {
       if (!has_valid_buffer(3)) {return false;}
       cv::Mat rgb(h, w, CV_8UC3, const_cast<uint8_t *>(msg.data.data()), msg.step);
-      cv::cvtColor(rgb, bgr_out, cv::COLOR_RGB2BGR);
+      cv::cvtColor(rgb, decode_bgr_buf_, cv::COLOR_RGB2BGR);
+      bgr_out = decode_bgr_buf_;
       return true;
     }
     if (msg.encoding == "bgra8") {
       if (!has_valid_buffer(4)) {return false;}
       cv::Mat bgra(h, w, CV_8UC4, const_cast<uint8_t *>(msg.data.data()), msg.step);
-      cv::cvtColor(bgra, bgr_out, cv::COLOR_BGRA2BGR);
+      cv::cvtColor(bgra, decode_bgr_buf_, cv::COLOR_BGRA2BGR);
+      bgr_out = decode_bgr_buf_;
       return true;
     }
     if (msg.encoding == "rgba8") {
       if (!has_valid_buffer(4)) {return false;}
       cv::Mat rgba(h, w, CV_8UC4, const_cast<uint8_t *>(msg.data.data()), msg.step);
-      cv::cvtColor(rgba, bgr_out, cv::COLOR_RGBA2BGR);
+      cv::cvtColor(rgba, decode_bgr_buf_, cv::COLOR_RGBA2BGR);
+      bgr_out = decode_bgr_buf_;
       return true;
     }
     if (msg.encoding == "mono8") {
       if (!has_valid_buffer(1)) {return false;}
       cv::Mat mono(h, w, CV_8UC1, const_cast<uint8_t *>(msg.data.data()), msg.step);
-      cv::cvtColor(mono, bgr_out, cv::COLOR_GRAY2BGR);
+      cv::cvtColor(mono, decode_bgr_buf_, cv::COLOR_GRAY2BGR);
+      bgr_out = decode_bgr_buf_;
       return true;
     }
     return false;
@@ -429,6 +437,32 @@ private:
   void on_image_impl(const sensor_msgs::msg::Image & msg)
   {
     const auto now_tp = std::chrono::steady_clock::now();
+
+    bool want_raw_hud = false;
+    if (publish_hud_ && raw_hud_rate_hz_ > 0.0 && hud_pub_->get_subscription_count() > 0) {
+      const double since_raw =
+        std::chrono::duration<double>(now_tp - last_raw_hud_tp_).count();
+      if (!has_raw_hud_ || since_raw >= (1.0 / raw_hud_rate_hz_)) {
+        want_raw_hud = true;
+      }
+    }
+    bool want_compressed_hud = false;
+    if (publish_hud_ && compressed_hud_rate_hz_ > 0.0 &&
+      compressed_hud_pub_->get_subscription_count() > 0)
+    {
+      const double since_last =
+        std::chrono::duration<double>(now_tp - last_compressed_hud_tp_).count();
+      if (!has_compressed_hud_ || since_last >= (1.0 / compressed_hud_rate_hz_)) {
+        want_compressed_hud = true;
+      }
+    }
+
+    const bool has_det_sub = det_pub_->get_subscription_count() > 0;
+    if (!has_det_sub && !want_raw_hud && !want_compressed_hud) {
+      det_published_once_ = false;
+      return;
+    }
+
     const double dt = std::chrono::duration<double>(now_tp - last_frame_tp_).count();
     last_frame_tp_ = now_tp;
     if (dt > 1e-3 && dt < 2.0) {
@@ -465,25 +499,6 @@ private:
           yolo_copy = latest_yolo_;
           yolo_fresh = true;
         }
-      }
-    }
-
-    bool want_raw_hud = false;
-    if (publish_hud_ && raw_hud_rate_hz_ > 0.0 && hud_pub_->get_subscription_count() > 0) {
-      const double since_raw =
-        std::chrono::duration<double>(now_tp - last_raw_hud_tp_).count();
-      if (!has_raw_hud_ || since_raw >= (1.0 / raw_hud_rate_hz_)) {
-        want_raw_hud = true;
-      }
-    }
-    bool want_compressed_hud = false;
-    if (publish_hud_ && compressed_hud_rate_hz_ > 0.0 &&
-      compressed_hud_pub_->get_subscription_count() > 0)
-    {
-      const double since_last =
-        std::chrono::duration<double>(now_tp - last_compressed_hud_tp_).count();
-      if (!has_compressed_hud_ || since_last >= (1.0 / compressed_hud_rate_hz_)) {
-        want_compressed_hud = true;
       }
     }
 
@@ -785,55 +800,65 @@ private:
       }
       landmarks = std::move(final_lms);
 
-      vision_msgs::msg::Detection2DArray out;
-      out.header = msg.header;
-      out.detections.reserve(landmarks.size());
-      for (size_t i = 0; i < landmarks.size(); ++i) {
-        const auto & lm = landmarks[i];
-        vision_msgs::msg::Detection2D det;
-        det.header = msg.header;
-        det.id = lm.label;
-        det.bbox.center.position.x = lm.cx;
-        det.bbox.center.position.y = lm.cy;
-        det.bbox.center.theta = landmark_thetas[i];
-        det.bbox.size_x = lm.width;
-        det.bbox.size_y = lm.height;
-        vision_msgs::msg::ObjectHypothesisWithPose hyp;
-        hyp.hypothesis.class_id = lm.class_id;
-        hyp.hypothesis.score = lm.score;
-        det.results.push_back(hyp);
-        out.detections.push_back(std::move(det));
-      }
+      if (!has_det_sub) {
+        det_published_once_ = false;
+      } else {
+        // Suppress consecutive empty publishes; always emit first frame and non-empty->empty transitions
+        // so downstream stability gates reset promptly without waking subscribers on every idle frame.
+        const bool is_empty = landmarks.empty();
+        if (!is_empty || !det_published_once_ || !last_det_empty_) {
+          vision_msgs::msg::Detection2DArray out;
+          out.header = msg.header;
+          out.detections.reserve(landmarks.size());
+          for (size_t i = 0; i < landmarks.size(); ++i) {
+            const auto & lm = landmarks[i];
+            vision_msgs::msg::Detection2D det;
+            det.header = msg.header;
+            det.id = lm.label;
+            det.bbox.center.position.x = lm.cx;
+            det.bbox.center.position.y = lm.cy;
+            det.bbox.center.theta = landmark_thetas[i];
+            det.bbox.size_x = lm.width;
+            det.bbox.size_y = lm.height;
+            vision_msgs::msg::ObjectHypothesisWithPose hyp;
+            hyp.hypothesis.class_id = lm.class_id;
+            hyp.hypothesis.score = lm.score;
+            det.results.push_back(hyp);
+            out.detections.push_back(std::move(det));
+          }
 
-      det_pub_->publish(out);
+          det_pub_->publish(out);
+          det_published_once_ = true;
+          last_det_empty_ = is_empty;
+        }
+      }
     }
 
     if (want_raw_hud || want_compressed_hud) {
       if (msg.encoding == "bgr8") {
         bgr.copyTo(hud_bgr_buf_);
-      } else {
-        hud_bgr_buf_ = bgr;
       }
+      cv::Mat & hud_target = (msg.encoding == "bgr8") ? hud_bgr_buf_ : decode_bgr_buf_;
       detector_.draw_hud(
-          hud_bgr_buf_, landmarks, active_mode_tag, state_copy, target_copy,
+          hud_target, landmarks, active_mode_tag, state_copy, target_copy,
           fps_ema_, self_mask_bottom_ratio_);
       if (want_raw_hud) {
         sensor_msgs::msg::Image hud_msg;
         hud_msg.header = msg.header;
-        hud_msg.height = static_cast<uint32_t>(hud_bgr_buf_.rows);
-        hud_msg.width = static_cast<uint32_t>(hud_bgr_buf_.cols);
+        hud_msg.height = static_cast<uint32_t>(hud_target.rows);
+        hud_msg.width = static_cast<uint32_t>(hud_target.cols);
         hud_msg.encoding = "bgr8";
         hud_msg.is_bigendian = 0;
-        hud_msg.step = static_cast<uint32_t>(hud_bgr_buf_.cols * 3);
-        const size_t nbytes = static_cast<size_t>(hud_bgr_buf_.rows) * hud_msg.step;
+        hud_msg.step = static_cast<uint32_t>(hud_target.cols * 3);
+        const size_t nbytes = static_cast<size_t>(hud_target.rows) * hud_msg.step;
         hud_msg.data.resize(nbytes);
-        if (hud_bgr_buf_.isContinuous()) {
-          std::memcpy(hud_msg.data.data(), hud_bgr_buf_.data, nbytes);
+        if (hud_target.isContinuous()) {
+          std::memcpy(hud_msg.data.data(), hud_target.data, nbytes);
         } else {
-          for (int r = 0; r < hud_bgr_buf_.rows; ++r) {
+          for (int r = 0; r < hud_target.rows; ++r) {
             std::memcpy(
                 hud_msg.data.data() + static_cast<size_t>(r) * hud_msg.step,
-                hud_bgr_buf_.ptr(r), hud_msg.step);
+                hud_target.ptr(r), hud_msg.step);
           }
         }
         hud_pub_->publish(hud_msg);
@@ -841,11 +866,11 @@ private:
         has_raw_hud_ = true;
       }
       if (want_compressed_hud) {
-        const cv::Mat * encode_src = &hud_bgr_buf_;
-        if (hud_bgr_buf_.cols > 640) {
+        const cv::Mat * encode_src = &hud_target;
+        if (hud_target.cols > 640) {
           const int sh = std::max(1,
-              static_cast<int>(std::lround(hud_bgr_buf_.rows * (640.0 / hud_bgr_buf_.cols))));
-          cv::resize(hud_bgr_buf_, hud_small_buf_, cv::Size(640, sh), 0.0, 0.0, cv::INTER_AREA);
+              static_cast<int>(std::lround(hud_target.rows * (640.0 / hud_target.cols))));
+          cv::resize(hud_target, hud_small_buf_, cv::Size(640, sh), 0.0, 0.0, cv::INTER_AREA);
           encode_src = &hud_small_buf_;
         }
         sensor_msgs::msg::CompressedImage cmsg;
@@ -929,6 +954,9 @@ private:
   umeonigiri_grasp::Joint4 last_idle_joints_{};
   std::chrono::steady_clock::time_point last_idle_proc_tp_{};
   double fps_ema_ = 30.0;
+  bool det_published_once_ = false;
+  bool last_det_empty_ = false;
+  cv::Mat decode_bgr_buf_;
   cv::Mat hud_bgr_buf_;
   cv::Mat hud_small_buf_;
   std::vector<int> jpeg_encode_params_;

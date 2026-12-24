@@ -414,18 +414,12 @@ class ExactPathTracker : public nav2_core::Controller {
         }
         core_.OverrideLastCommand(cmd.vx, cmd.wz);
       }
-      if (clearance.max_cost >= 220 && clearance.max_cost < 253) {
-        lateral_bias_m_ += (clearance.lateral_bias_m - lateral_bias_m_) *
-                           std::min(1.0, 4.0 * dt);
-        const double lookahead = 0.30;
-        cmd.wz = std::clamp(cmd.wz + cmd.vx * lateral_bias_m_ / (lookahead * lookahead),
-                            -active_cfg_.max_angular_vel, active_cfg_.max_angular_vel);
-      } else {
-        lateral_bias_m_ *= std::exp(-2.0 * dt);
-      }
+      // Do not inject open-loop lateral_bias_m into cmd.wz here: it fights ExactPathTracker's
+      // closed-loop tracking, introduces CTE spikes, and swings the rear overhang into obstacles.
+      lateral_bias_m_ = 0.0;
     } else {
       clearance_speed_scale_ = std::min(1.0, clearance_speed_scale_ + 1.5 * dt);
-      lateral_bias_m_ *= std::exp(-2.0 * dt);
+      lateral_bias_m_ = 0.0;
     }
 
     PublishTelemetry(now, robot, cmd, velocity, dt, goal_checker_nudged, /*blocked=*/false);
