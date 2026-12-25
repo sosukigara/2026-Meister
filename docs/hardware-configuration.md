@@ -47,7 +47,7 @@ flowchart TB
   BATT -->|"3S Direct (RDS51150 12V)"| PWM
 
   SB <-->|"USB Hub -> UART 115200"| ESP
-  FB <-->|"USB Hub x3 115200"| FOC
+  FB <-->|"USB Hub x3 460800 (sl_proto CRC-8)"| FOC
   BNO -->|"I2C (20 Hz -> 0xA5 0x83)"| ESP
   LD <--|"USB Hub -> UART 230400"| LIDAR
   CAM_N <--|"USB Hub -> UVC"| CAM
@@ -129,7 +129,7 @@ Source: [Akizuki Denshi 131227](https://akizukidenshi.com/catalog/g/g131227/).
 | :--- | :--- | :--- | :--- |
 | Main Compute | **Orange Pi 5 Max** (RK3588, 8 GB RAM, WALRAM 128 GB M.2 NVMe) | **Self-powered USB Hub** | Ubuntu / ROS 2 Jazzy, RKNN NPU, Web UI `:8088` |
 | Main MCU | **ESP32-WROOM-32** (`firmware/main_board/`) | USB Hub → USB-UART (`/dev/ttyUSB0`, CP2102N) | 115200 bps, `0xA5` binary @ 100 Hz, `MSTE_ENABLE_IMU=1`, UART1 bus TX27/RX13 |
-| FOC Drive Boards (×3) | **MKS ESP32 FOC V2.0** (**production: `foc_sensorless`**) | USB Hub × 3 (`/dev/serial/by-path/*`) | FRONT/MID/REAR roles, M0/M1 dual-ch, shared EN GPIO12, INA240A2 ±3.3 A |
+| FOC Drive Boards (×3) | **MKS ESP32 FOC V2.0** (**production: `foc_sensorless`**) | USB Hub × 3 (`/dev/serial/by-path/*`) | **460800 bps**, **`sl_proto` binary CRC-8** (`protocol:=sl_proto`, ASCII fallback), FRONT/MID/REAR roles, M0/M1 dual-ch, shared EN GPIO12, INA240A2 ±3.3 A |
 | IMU (Primary) | **GY-BNO055** (`hal/imu_bno055.cpp`, purchased for Meister) | ESP32 I2C (`SDA 25 / SCL 26 / ADDR 0x28`, orient./ADDR **TBD**) | NDOF @ 20 Hz, `0xA5 0x83` → `/imu/data` via `umeonigiri_serial_bridge` (`enable_m5_imu:=false`) |
 | 2D LiDAR | **WitMotion LD-D500** (`umeonigiri_lidar`) | USB Hub → USB-UART (`/dev/ttyUSB1`) | 230400 bps, 10 Hz, 0.12–12.0 m, 60 klx outdoor-rated, mounted `(-0.0577, 0.0, 0.4173) m` (0° orient. **TBD**) |
 | Eye-in-Hand Camera | **EMEET SmartCam C960** (`umeonigiri_vision`) | USB Hub → USB UVC (`/dev/video0`) | **Single wrist camera only**; 1920×1080@30, 90° diag (82.15° horiz) FoV, wrist offset `[-0.062, 0.0, 0.030] m` |
@@ -180,4 +180,4 @@ The following items currently conflict across repository files or remain **TBD**
 | Gripper servo count | Driven via STS3235 `ID 8` (`kOpenTenths = 600`, `kCloseTenths = 0`) | Tune `Gripper::kOpenTenths` / `kCloseTenths` on physical fingers |
 | Rocker-bogie axes | 4× DS 150 kg on `GPIO 4, 21, 18, 19` (`[rocker_l, rocker_r, bogie_l, bogie_r]`, `±60°`, GPIO 5 strapping pin avoided) via `0x05` | Verify L/R sign and mechanical zero (`1500 µs`) on hardware |
 | Power details | 3S LiPo **4000 mAh (XT60)** direct confirmed via Amadeus; C-rating & active Orange Pi 5 V choice (`Anker Zolo 20000mAh` vs `8–90 V -> 5 V 5 A DC-DC`) unrecorded | Record battery C-rating, chosen SBC 5 V source, and E-stop switch wiring |
-| Active FOC firmware | Production set to **`foc_sensorless`** (user-confirmed 2026-12-25) | Verify `kInvertM0`/`kInvertM1` per axle, baud rate (`460800` vs `115200`), and AS5600 sign on physical chassis |
+| Active FOC firmware | Production unified on **`foc_sensorless` @ `460800 bps` + `sl_proto` binary CRC-8** (default in `foc_bridge` & `real_robot.launch.py`) | Verify `kInvertM0`/`kInvertM1` per axle and AS5600 sign on physical chassis |

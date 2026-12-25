@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -8,6 +9,7 @@
 #include <string>
 #include <string_view>
 
+#include "sl_protocol.h"
 #include "umeonigiri_serial_bridge/kinematics.hpp"
 #include "umeonigiri_serial_bridge/serial_io.hpp"
 
@@ -20,16 +22,21 @@ enum class FocBoardRole : std::size_t {
   kRear = 2,
 };
 
+/// Wire protocol used to talk to the 3x MKS ESP32 FOC V2.0 boards.
+enum class FocProtocol {
+  kAscii,          // Legacy foc_rover / CLI text protocol
+  kBinarySlProto,  // Production foc_sensorless CRC-8 binary protocol (sl_proto)
+};
+
 constexpr std::size_t kFocBoardCount = 3;
 
-// Single definition of the FOC serial link parameters (D1/D2: foc_rover ASCII console).
+// Single definition of the production FOC serial link parameters (foc_sensorless + sl_proto).
 // Keep in sync with:
-//   firmware/foc_rover/include/foc_config.h (kSerialBaud)
-//   firmware/foc_rover/platformio.ini (monitor_speed)
-//   real_robot.launch.py (foc_baud default)
-// Switching to foc_sensorless binary sl_proto requires replacing the FocBridgeCore codec.
-constexpr int kFocConsoleBaud = 115200;
-constexpr const char* kFocConsoleProtocol = "ascii";
+//   firmware/foc_sensorless/include/sl_config.h (kSerialBaud)
+//   firmware/foc_sensorless/platformio.ini (monitor_speed)
+//   real_robot.launch.py (foc_baud / foc_protocol defaults)
+constexpr int kFocConsoleBaud = 460800;
+constexpr const char* kFocConsoleProtocol = "sl_proto";
 
 inline const char* FocRoleName(FocBoardRole role) noexcept {
   switch (role) {
@@ -49,6 +56,7 @@ struct FocBoardConfig {
 struct FocBridgeParams {
   std::array<FocBoardConfig, kFocBoardCount> boards;
   int baud = kFocConsoleBaud;
+  FocProtocol protocol = FocProtocol::kBinarySlProto;
   TwistKinematics kinematics = [] {
     TwistKinematics k;
     k.wheelbase_m = 0.6075;
@@ -146,9 +154,13 @@ class FocBridgeCore {
   void DropLink(std::size_t board_idx, const std::shared_ptr<SerialIo>& expected = nullptr);
   bool WriteBoard(std::size_t board_idx, std::string_view text, std::string* error = nullptr,
                   bool force_open = false);
+  bool WriteBoardBytes(std::size_t board_idx, const uint8_t* data, std::size_t len,
+                       std::string* error = nullptr, bool force_open = false);
   /// One serialized command write (tx_mtx_ -> io_mtx_); used by ArmAll handshake frames.
   bool WriteArmCommand(std::size_t board_idx, std::string_view text, std::string* error,
                        std::uint64_t start_generation);
+  bool WriteArmBytes(std::size_t board_idx, const uint8_t* data, std::size_t len,
+                     std::string* error, std::uint64_t start_generation);
   bool StopRequested(std::uint64_t start_generation) const;
   bool QueryRoleLocked(std::size_t board_idx, const std::shared_ptr<SerialIo>& link,
                        std::string* error, std::uint64_t start_generation);
@@ -171,6 +183,8 @@ class FocBridgeCore {
   std::array<bool, kFocBoardCount> opening_{};
   std::array<double, kFocBoardCount> next_open_attempt_s_{};
   std::array<std::string, kFocBoardCount> rx_buffers_{};
+  std::array<sl_proto::StreamDecoder, kFocBoardCount> bin_decoders_{};
+  std::array<std::atomic<uint8_t>, kFocBoardCount> bin_tx_seq_{};
 
   bool armed_ = false;
   bool faulted_ = false;

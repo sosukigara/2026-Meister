@@ -117,6 +117,7 @@ class WriteGate {
 
 FocBridgeParams DefaultParams() {
   FocBridgeParams p;
+  p.protocol = FocProtocol::kAscii;
   p.boards[0].port = "/dev/foc_front";
   p.boards[1].port = "/dev/foc_mid";
   p.boards[2].port = "/dev/foc_rear";
@@ -903,6 +904,230 @@ TEST(FocBridgeCoreTest, PollRxRoleMismatchTriggersImmediateEstop) {
   for (const auto& b : boards) {
     EXPECT_NE(b->tx_log.find("S\n"), std::string::npos);
   }
+}
+
+namespace {
+
+std::vector<sl_proto::Frame> DecodeAllSlFrames(const std::string& bytes) {
+  sl_proto::StreamDecoder dec;
+  std::vector<sl_proto::Frame> out;
+  for (unsigned char c : bytes) {
+    sl_proto::Frame f;
+    if (dec.feedByte(static_cast<uint8_t>(c), &f)) {
+      out.push_back(f);
+    }
+  }
+  return out;
+}
+
+FocBridgeParams BinaryParams() {
+  FocBridgeParams p;
+  p.boards[0].port = "/dev/foc_front";
+  p.boards[1].port = "/dev/foc_mid";
+  p.boards[2].port = "/dev/foc_rear";
+  p.current_limit_a = 1.5;
+  p.arm_settle_s = 0.0;
+  return p;
+}
+
+}  // namespace
+
+TEST(FocBridgeCoreTest, BinarySlProtoDefaultsMatch460800) {
+  FocBridgeParams p;
+  EXPECT_EQ(p.baud, 460800);
+  EXPECT_EQ(p.protocol, FocProtocol::kBinarySlProto);
+}
+
+TEST(FocBridgeCoreTest, BinarySlProtoArmStepAndEstopFrames) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
+  double now = 10.0;
+  int seen_baud = 0;
+  FocBridgeCore core(
+      BinaryParams(),
+      [&](const std::string& port, int baud) -> std::shared_ptr<SerialIo> {
+        seen_baud = baud;
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [&] { return now; });
+
+  std::string err;
+  ASSERT_TRUE(core.ArmAll(&err)) << err;
+  EXPECT_EQ(seen_baud, 460800);
+  EXPECT_TRUE(core.is_armed());
+  for (const auto& b : boards) {
+    const auto frames = DecodeAllSlFrames(b->tx_log);
+    ASSERT_GE(frames.size(), 3u);
+    EXPECT_EQ(frames[0].type, sl_proto::kCmdEstop);
+    bool engage = true;
+    uint8_t reason = 99;
+    ASSERT_TRUE(sl_proto::DecodeEstop(frames[0], &engage, &reason));
+    EXPECT_FALSE(engage);
+
+    EXPECT_EQ(frames[1].type, sl_proto::kCmdConfig);
+    sl_proto::ConfigCommand cfg;
+    ASSERT_TRUE(sl_proto::DecodeConfig(frames[1], &cfg));
+    EXPECT_EQ(cfg.phase_lim_ma, 1500);
+    EXPECT_EQ(cfg.power_profile, 1);
+
+    EXPECT_EQ(frames[2].type, sl_proto::kCmdDualVel);
+    sl_proto::DualVelCommand idle;
+    ASSERT_TRUE(sl_proto::DecodeDualVel(frames[2], &idle));
+    EXPECT_EQ(idle.flags, 0);
+    b->tx_log.clear();
+  }
+
+  core.OnCmdVel(0.20, 0.0);
+  core.StepControl(now + 0.05);
+  for (const auto& b : boards) {
+    const auto frames = DecodeAllSlFrames(b->tx_log);
+    ASSERT_EQ(frames.size(), 1u);
+    ASSERT_EQ(frames[0].type, sl_proto::kCmdDualVel);
+    sl_proto::DualVelCommand cmd;
+    ASSERT_TRUE(sl_proto::DecodeDualVel(frames[0], &cmd));
+    EXPECT_GT(cmd.m0_rps_x100, 0);
+    EXPECT_GT(cmd.m1_rps_x100, 0);
+    EXPECT_EQ(cmd.flags, static_cast<uint8_t>(sl_proto::kCmdDualVelArm |
+                                              sl_proto::kCmdDualVelProfileLipo));
+    b->tx_log.clear();
+  }
+
+  core.EmergencyStopAll();
+  EXPECT_FALSE(core.is_armed());
+  for (const auto& b : boards) {
+    const auto frames = DecodeAllSlFrames(b->tx_log);
+    ASSERT_EQ(frames.size(), 1u);
+    ASSERT_EQ(frames[0].type, sl_proto::kCmdEstop);
+    bool engage = false;
+    uint8_t reason = 0;
+    ASSERT_TRUE(sl_proto::DecodeEstop(frames[0], &engage, &reason));
+    EXPECT_TRUE(engage);
+  }
+}
+
+TEST(FocBridgeCoreTest, BinarySlProtoPollRxDualStateResyncAndBadCrc) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
+  double now = 10.0;
+  FocBridgeCore core(
+      BinaryParams(),
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [&] { return now; });
+  ASSERT_TRUE(core.ArmAll());
+
+  sl_proto::DualStateFeedback fb;
+  fb.m0.vel_rps_x100 = 400;  // 4.00 motor rps
+  fb.m0.st_flags = 0x06;     // enabled + closed_loop
+  fb.m1.vel_rps_x100 = 400;
+  fb.m1.st_flags = 0x0A;     // enabled + resync
+  uint8_t buf[sl_proto::kMaxFrameSize];
+  const std::size_t n = sl_proto::EncodeDualState(buf, sizeof(buf), 1, fb);
+  ASSERT_GT(n, 0u);
+
+  // Prepend a corrupted frame (bad CRC) followed by the valid frame.
+  uint8_t corrupt[sl_proto::kMaxFrameSize];
+  std::memcpy(corrupt, buf, n);
+  corrupt[n - 1] ^= 0xFF;
+  boards[0]->rx_queue.append(reinterpret_cast<const char*>(corrupt), n);
+  boards[0]->rx_queue.append(reinterpret_cast<const char*>(buf), n);
+
+  std::string fault;
+  ASSERT_TRUE(core.PollRx(0, 0, &fault));
+  EXPECT_TRUE(fault.empty());
+  EXPECT_FALSE(core.is_faulted());
+  EXPECT_TRUE(core.has_fresh_wheel_feedback(now));
+  const auto rad_s = core.measured_wheel_rad_s();
+  EXPECT_NEAR(rad_s[0], MotorRpsToWheelRadPerSec(4.0, 20.0), 1e-4);
+  EXPECT_NEAR(rad_s[1], MotorRpsToWheelRadPerSec(4.0, 20.0), 1e-4);
+
+  // RESYNC bit on M1 must trigger cooperative slowdown to min_scale (0.40).
+  core.OnCmdVel(0.20, 0.0);
+  core.StepControl(now + 0.05);
+  EXPECT_NEAR(core.last_sync_scale(), 0.40, 1e-6);
+}
+
+TEST(FocBridgeCoreTest, BinarySlProtoPollRxFaultEventTriggersEstop) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
+  FocBridgeCore core(
+      BinaryParams(),
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [] { return 10.0; });
+  ASSERT_TRUE(core.ArmAll());
+  for (auto& b : boards) b->tx_log.clear();
+
+  sl_proto::FaultEvent ev;
+  ev.ch = 1;
+  ev.fault_code = sl_proto::kFaultOverCurrent;
+  uint8_t buf[sl_proto::kMaxFrameSize];
+  const std::size_t n = sl_proto::EncodeFaultEvent(buf, sizeof(buf), 7, ev);
+  boards[1]->rx_queue.append(reinterpret_cast<const char*>(buf), n);
+
+  std::string fault;
+  ASSERT_TRUE(core.PollRx(1, 0, &fault));
+  EXPECT_NE(fault.find("#SL_FAULT"), std::string::npos);
+  EXPECT_FALSE(core.is_armed());
+  EXPECT_TRUE(core.is_faulted());
+  for (const auto& b : boards) {
+    const auto frames = DecodeAllSlFrames(b->tx_log);
+    ASSERT_EQ(frames.size(), 1u);
+    EXPECT_EQ(frames[0].type, sl_proto::kCmdEstop);
+  }
+}
+
+TEST(FocBridgeCoreTest, BinarySlProtoRoleQuerySurvivesInterleavedBinaryTelemetry) {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
+  // Simulate streaming binary telemetry already in RX before #ROLE arrives.
+  sl_proto::DualStateFeedback fb;
+  uint8_t buf[sl_proto::kMaxFrameSize];
+  const std::size_t n = sl_proto::EncodeDualState(buf, sizeof(buf), 2, fb);
+  boards[0]->rx_queue.append(reinterpret_cast<const char*>(buf), n);
+
+  FocBridgeCore core(
+      BinaryParams(),
+      [&](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        return boards[2];
+      },
+      [] { return 10.0; });
+  std::string err;
+  EXPECT_TRUE(core.ArmAll(&err)) << err;
 }
 
 }  // namespace
