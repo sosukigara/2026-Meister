@@ -226,19 +226,20 @@ void FocBridgeCore::DropLink(std::size_t board_idx, const std::shared_ptr<Serial
   {
     std::lock_guard<std::mutex> io_lock(io_mtx_[board_idx]);
     rx_buffers_[board_idx].clear();
+    bin_decoders_[board_idx].reset();
   }
   broken.reset();
 }
 
-bool FocBridgeCore::WriteBoard(std::size_t board_idx, std::string_view text,
-                               std::string* error, bool force_open) {
+bool FocBridgeCore::WriteBoardBytes(std::size_t board_idx, const uint8_t* data, std::size_t len,
+                                    std::string* error, bool force_open) {
   auto link = EnsureLink(board_idx, error, force_open);
   if (!link) {
     return false;
   }
   try {
     std::lock_guard<std::mutex> io_lock(io_mtx_[board_idx]);
-    link->Write(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+    link->Write(data, len);
     return true;
   } catch (const std::exception& e) {
     if (error) {
@@ -247,6 +248,12 @@ bool FocBridgeCore::WriteBoard(std::size_t board_idx, std::string_view text,
     DropLink(board_idx, link);
     return false;
   }
+}
+
+bool FocBridgeCore::WriteBoard(std::size_t board_idx, std::string_view text,
+                               std::string* error, bool force_open) {
+  return WriteBoardBytes(board_idx, reinterpret_cast<const uint8_t*>(text.data()), text.size(),
+                         error, force_open);
 }
 
 void FocBridgeCore::EmergencyStopAll() {
@@ -274,8 +281,17 @@ void FocBridgeCore::EmergencyStopAll() {
     if (active_links[i]) {
       try {
         std::lock_guard<std::mutex> io_lock(io_mtx_[i]);
-        const char kStop[] = "S\n";
-        active_links[i]->Write(reinterpret_cast<const uint8_t*>(kStop), sizeof(kStop) - 1);
+        if (params_.protocol == FocProtocol::kBinarySlProto) {
+          uint8_t frame[sl_proto::kMaxFrameSize];
+          const std::size_t n =
+              sl_proto::EncodeEstop(frame, sizeof(frame), bin_tx_seq_[i]++, true, 1);
+          if (n > 0) {
+            active_links[i]->Write(frame, n);
+          }
+        } else {
+          const char kStop[] = "S\n";
+          active_links[i]->Write(reinterpret_cast<const uint8_t*>(kStop), sizeof(kStop) - 1);
+        }
       } catch (const std::exception&) {
         DropLink(i, active_links[i]);
       }
@@ -317,12 +333,12 @@ void FocBridgeCore::OnCmdVel(double vx, double wz) {
   last_cmd_time_s_ = clock_();
 }
 
-bool FocBridgeCore::WriteArmCommand(std::size_t board_idx, std::string_view text,
-                                   std::string* error, std::uint64_t start_generation) {
+bool FocBridgeCore::WriteArmBytes(std::size_t board_idx, const uint8_t* data, std::size_t len,
+                                  std::string* error, std::uint64_t start_generation) {
   std::lock_guard<std::mutex> tx_lock(tx_mtx_);
   {
-    // Checked under tx_mtx_: an E-STOP either queued its S before this write (abort) or waits
-    // for us to finish and queues S afterwards (stop stays last on the wire).
+    // Checked under tx_mtx_: an E-STOP either queued its stop before this write (abort) or waits
+    // for us to finish and queues stop afterwards (stop stays last on the wire).
     std::lock_guard<std::mutex> lock(state_mtx_);
     if (stop_generation_ != start_generation || faulted_) {
       if (error) {
@@ -331,7 +347,13 @@ bool FocBridgeCore::WriteArmCommand(std::size_t board_idx, std::string_view text
       return false;
     }
   }
-  return WriteBoard(board_idx, text, error, true);
+  return WriteBoardBytes(board_idx, data, len, error, true);
+}
+
+bool FocBridgeCore::WriteArmCommand(std::size_t board_idx, std::string_view text,
+                                   std::string* error, std::uint64_t start_generation) {
+  return WriteArmBytes(board_idx, reinterpret_cast<const uint8_t*>(text.data()), text.size(),
+                       error, start_generation);
 }
 
 bool FocBridgeCore::StopRequested(std::uint64_t start_generation) const {
@@ -375,8 +397,13 @@ bool FocBridgeCore::QueryRoleLocked(std::size_t board_idx,
     std::size_t start = 0;
     std::size_t pos = 0;
     while ((pos = rx.find('\n', start)) != std::string::npos) {
-      const std::string_view line(rx.data() + start, pos - start);
+      std::string_view line(rx.data() + start, pos - start);
       start = pos + 1;
+      // When binary telemetry is already streaming on re-arm, binary bytes may precede "#ROLE ".
+      const std::size_t role_pos = line.find("#ROLE ");
+      if (role_pos != std::string_view::npos) {
+        line.remove_prefix(role_pos);
+      }
       const FocParsedLine parsed = ParseFocLineView(line);
       if (parsed.role_name.empty()) {
         continue;
@@ -518,23 +545,57 @@ bool FocBridgeCore::ArmAll(std::string* error) {
     if (StopRequested(start_generation)) {
       return fail_arm("arm aborted by concurrent stop or fault");
     }
-    if (!WriteArmCommand(i, "S\n", &err, start_generation)) {
-      return fail_arm(std::string(FocRoleName(static_cast<FocBoardRole>(i))) +
-                      ": stop write failed: " + err);
-    }
-    for (int ch = 0; ch < 2; ++ch) {
-      std::string seq;
-      seq += "M ";
-      seq += (ch == 0) ? '0' : '1';
-      seq += "\n";
-      seq.append(limit_view);
-      seq += "C\n";
-      if (!WriteArmCommand(i, seq, &err, start_generation)) {
-        return fail_arm(std::string(FocRoleName(static_cast<FocBoardRole>(i))) + ": M" +
-                        std::to_string(ch) + " calibration write failed: " + err);
+    if (params_.protocol == FocProtocol::kBinarySlProto) {
+      // Clear any latched fault/guard, apply 3S LiPo profile + phase current limit, and
+      // activate binary telemetry streaming (idle 0 rps) without triggering blocking NVS calib.
+      uint8_t frame[sl_proto::kMaxFrameSize];
+      const std::size_t n_clear =
+          sl_proto::EncodeEstop(frame, sizeof(frame), bin_tx_seq_[i].fetch_add(1), false, 0);
+      if (n_clear == 0 || !WriteArmBytes(i, frame, n_clear, &err, start_generation)) {
+        return fail_arm(std::string(FocRoleName(static_cast<FocBoardRole>(i))) +
+                        ": binary estop-clear write failed: " + err);
       }
-      if (!WaitForCalOkLocked(i, link, ch, &err, start_generation)) {
-        return fail_arm(err);
+      sl_proto::ConfigCommand cfg;
+      cfg.phase_lim_ma = static_cast<uint16_t>(std::lround(limit * 1000.0));
+      cfg.bus_lim_ma = 0;       // Keep firmware 3S LiPo profile default bus limit.
+      cfg.power_profile = 1;    // sl_cfg::kProfileLiPo3SProd (3S LiPo direct, UVLO 9.9 V).
+      cfg.mode_req = sl_proto::kModeAuto;
+      const std::size_t n_cfg =
+          sl_proto::EncodeConfig(frame, sizeof(frame), bin_tx_seq_[i].fetch_add(1), cfg);
+      if (n_cfg == 0 || !WriteArmBytes(i, frame, n_cfg, &err, start_generation)) {
+        return fail_arm(std::string(FocRoleName(static_cast<FocBoardRole>(i))) +
+                        ": binary config write failed: " + err);
+      }
+      sl_proto::DualVelCommand idle_cmd;
+      const std::size_t n_idle =
+          sl_proto::EncodeDualVel(frame, sizeof(frame), bin_tx_seq_[i].fetch_add(1), idle_cmd);
+      if (n_idle == 0 || !WriteArmBytes(i, frame, n_idle, &err, start_generation)) {
+        return fail_arm(std::string(FocRoleName(static_cast<FocBoardRole>(i))) +
+                        ": binary idle write failed: " + err);
+      }
+      {
+        std::lock_guard<std::mutex> io_lock(io_mtx_[i]);
+        bin_decoders_[i].reset();
+      }
+    } else {
+      if (!WriteArmCommand(i, "S\n", &err, start_generation)) {
+        return fail_arm(std::string(FocRoleName(static_cast<FocBoardRole>(i))) +
+                        ": stop write failed: " + err);
+      }
+      for (int ch = 0; ch < 2; ++ch) {
+        std::string seq;
+        seq += "M ";
+        seq += (ch == 0) ? '0' : '1';
+        seq += "\n";
+        seq.append(limit_view);
+        seq += "C\n";
+        if (!WriteArmCommand(i, seq, &err, start_generation)) {
+          return fail_arm(std::string(FocRoleName(static_cast<FocBoardRole>(i))) + ": M" +
+                          std::to_string(ch) + " calibration write failed: " + err);
+        }
+        if (!WaitForCalOkLocked(i, link, ch, &err, start_generation)) {
+          return fail_arm(err);
+        }
       }
     }
   }
@@ -685,15 +746,33 @@ void FocBridgeCore::StepControl(double now_s) {
   }
 
   char cmd[96];
+  uint8_t bin_frame[sl_proto::kMaxFrameSize];
   for (std::size_t i = 0; i < kFocBoardCount; ++i) {
     const double r0 = send_rps[i * 2];
     const double r1 = send_rps[i * 2 + 1];
     const double safe_m0 = std::isfinite(r0) ? r0 : 0.0;
     const double safe_m1 = std::isfinite(r1) ? r1 : 0.0;
-    const int n = std::snprintf(cmd, sizeof(cmd), "M 0\nW %.3f\nM 1\nW %.3f\n", safe_m0, safe_m1);
-    const std::string_view cmd_view(
-        cmd, (n > 0) ? static_cast<std::size_t>(std::min<int>(n, sizeof(cmd) - 1)) : 0);
-    if (!WriteBoard(i, cmd_view)) {
+    bool write_ok = false;
+    if (params_.protocol == FocProtocol::kBinarySlProto) {
+      sl_proto::DualVelCommand bin_cmd;
+      const double clamped_m0 = std::clamp(safe_m0, -300.0, 300.0);
+      const double clamped_m1 = std::clamp(safe_m1, -300.0, 300.0);
+      bin_cmd.m0_rps_x100 = static_cast<int16_t>(std::lround(clamped_m0 * 100.0));
+      bin_cmd.m1_rps_x100 = static_cast<int16_t>(std::lround(clamped_m1 * 100.0));
+      const bool moving = (std::abs(clamped_m0) >= 0.01) || (std::abs(clamped_m1) >= 0.01);
+      bin_cmd.flags = moving ? static_cast<uint8_t>(sl_proto::kCmdDualVelArm |
+                                                    sl_proto::kCmdDualVelProfileLipo)
+                             : 0;
+      const std::size_t n = sl_proto::EncodeDualVel(
+          bin_frame, sizeof(bin_frame), bin_tx_seq_[i].fetch_add(1), bin_cmd);
+      write_ok = (n > 0) && WriteBoardBytes(i, bin_frame, n);
+    } else {
+      const int n = std::snprintf(cmd, sizeof(cmd), "M 0\nW %.3f\nM 1\nW %.3f\n", safe_m0, safe_m1);
+      const std::string_view cmd_view(
+          cmd, (n > 0) ? static_cast<std::size_t>(std::min<int>(n, sizeof(cmd) - 1)) : 0);
+      write_ok = WriteBoard(i, cmd_view);
+    }
+    if (!write_ok) {
       {
         std::lock_guard<std::mutex> lock(state_mtx_);
         faulted_ = true;
@@ -748,38 +827,86 @@ bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* f
       }
       const std::string expected_role = FocRoleName(static_cast<FocBoardRole>(board_idx));
       std::lock_guard<std::mutex> io_lock(io_mtx_[board_idx]);
-      std::string& rx = rx_buffers_[board_idx];
-      constexpr std::size_t kMaxRxBufferBytes = 8192;
-      if (rx.size() + n > kMaxRxBufferBytes) {
-        rx.clear();
-      }
-      rx.append(reinterpret_cast<const char*>(buf), n);
-      std::size_t line_start = 0;
-      std::size_t pos = 0;
-      while ((pos = rx.find('\n', line_start)) != std::string::npos) {
-        const std::string_view line(rx.data() + line_start, pos - line_start);
-        line_start = pos + 1;
-        const FocParsedLine parsed = ParseFocLineView(line);
-        if (!parsed.role_name.empty()) {
-          if (parsed.role_name != expected_role) {
-            saw_fault = true;
-            local_fault_text = "#ROLE mismatch: got " + parsed.role_name + " expected " +
-                               expected_role;
-            break;
+      if (params_.protocol == FocProtocol::kBinarySlProto) {
+        sl_proto::StreamDecoder& decoder = bin_decoders_[board_idx];
+        for (std::size_t idx = 0; idx < n; ++idx) {
+          sl_proto::Frame frame;
+          if (!decoder.feedByte(buf[idx], &frame)) {
+            continue;
           }
-          continue;
+          if (frame.type == sl_proto::kFbDualState) {
+            sl_proto::DualStateFeedback fb;
+            if (!sl_proto::DecodeDualState(frame, &fb)) {
+              continue;
+            }
+            if (fb.fault_code != sl_proto::kFaultNone || (fb.m0.st_flags & 0x01) != 0 ||
+                (fb.m1.st_flags & 0x01) != 0) {
+              saw_fault = true;
+              local_fault_text = "#SL_FAULT code=" + std::to_string(fb.fault_code);
+              break;
+            }
+            const sl_proto::DualStateM0 chs[2] = {fb.m0, fb.m1};
+            for (int ch = 0; ch < 2; ++ch) {
+              FocTelemetrySample sample;
+              sample.ch = ch;
+              sample.mech_rad = static_cast<double>(chs[ch].wheel_mrad) * 0.001;
+              sample.vel_rps = static_cast<double>(chs[ch].vel_rps_x100) * 0.01;
+              sample.iq_a = static_cast<double>(chs[ch].iq_ma) * 0.001;
+              if ((chs[ch].st_flags & 0x08) != 0) {
+                sample.mode = "RESYNC";
+              } else if ((chs[ch].st_flags & 0x04) != 0) {
+                sample.mode = "CLOSED";
+              } else if ((chs[ch].st_flags & 0x10) != 0) {
+                sample.mode = "RAMP";
+              } else {
+                sample.mode = "IDLE";
+              }
+              samples.push_back(std::move(sample));
+            }
+          } else if (frame.type == sl_proto::kFbFaultEvent) {
+            sl_proto::FaultEvent ev;
+            if (sl_proto::DecodeFaultEvent(frame, &ev)) {
+              saw_fault = true;
+              local_fault_text = "#SL_FAULT ch=" + std::to_string(ev.ch) +
+                                 " code=" + std::to_string(ev.fault_code);
+              break;
+            }
+          }
         }
-        if (parsed.is_fault) {
-          saw_fault = true;
-          local_fault_text = parsed.fault_text;
-          break;
-        } else if (parsed.has_telemetry &&
-                   (parsed.telemetry.ch == 0 || parsed.telemetry.ch == 1)) {
-          samples.push_back(parsed.telemetry);
+      } else {
+        std::string& rx = rx_buffers_[board_idx];
+        constexpr std::size_t kMaxRxBufferBytes = 8192;
+        if (rx.size() + n > kMaxRxBufferBytes) {
+          rx.clear();
         }
-      }
-      if (line_start > 0 && !rx.empty()) {
-        rx.erase(0, std::min(line_start, rx.size()));
+        rx.append(reinterpret_cast<const char*>(buf), n);
+        std::size_t line_start = 0;
+        std::size_t pos = 0;
+        while ((pos = rx.find('\n', line_start)) != std::string::npos) {
+          const std::string_view line(rx.data() + line_start, pos - line_start);
+          line_start = pos + 1;
+          const FocParsedLine parsed = ParseFocLineView(line);
+          if (!parsed.role_name.empty()) {
+            if (parsed.role_name != expected_role) {
+              saw_fault = true;
+              local_fault_text = "#ROLE mismatch: got " + parsed.role_name + " expected " +
+                                 expected_role;
+              break;
+            }
+            continue;
+          }
+          if (parsed.is_fault) {
+            saw_fault = true;
+            local_fault_text = parsed.fault_text;
+            break;
+          } else if (parsed.has_telemetry &&
+                     (parsed.telemetry.ch == 0 || parsed.telemetry.ch == 1)) {
+            samples.push_back(parsed.telemetry);
+          }
+        }
+        if (line_start > 0 && !rx.empty()) {
+          rx.erase(0, std::min(line_start, rx.size()));
+        }
       }
     }
   }

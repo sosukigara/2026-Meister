@@ -44,6 +44,15 @@ class FocBridgeNode final : public rclcpp::Node {
     params.boards[2].invert_m0 = declare_parameter<bool>("rear_invert_m0", false);
     params.boards[2].invert_m1 = declare_parameter<bool>("rear_invert_m1", false);
     params.baud = declare_parameter<int>("baud", kFocConsoleBaud);
+    const std::string protocol_str =
+        declare_parameter<std::string>("protocol", kFocConsoleProtocol);
+    if (protocol_str == "sl_proto") {
+      params.protocol = FocProtocol::kBinarySlProto;
+    } else if (protocol_str == "ascii") {
+      params.protocol = FocProtocol::kAscii;
+    } else {
+      throw std::invalid_argument("protocol must be 'sl_proto' or 'ascii'");
+    }
     params.kinematics.wheelbase_m = declare_parameter<double>("wheelbase", 0.6075);
     params.kinematics.track_width_m = declare_parameter<double>("track_width", 0.3425);
     params.kinematics.use_4ws_ackermann = declare_parameter<bool>("use_4ws_ackermann", true);
@@ -210,10 +219,10 @@ class FocBridgeNode final : public rclcpp::Node {
     }
 
     RCLCPP_INFO(get_logger(),
-                "FOC bridge ready (front=%s mid=%s rear=%s max_vel=%.2fm/s max_rps=%.1f)",
+                "FOC bridge ready (front=%s mid=%s rear=%s baud=%d proto=%s max_vel=%.2fm/s max_rps=%.1f)",
                 params.boards[0].port.c_str(), params.boards[1].port.c_str(),
-                params.boards[2].port.c_str(), params.kinematics.max_linear_vel_mps,
-                params.max_motor_rps);
+                params.boards[2].port.c_str(), params.baud, protocol_str.c_str(),
+                params.kinematics.max_linear_vel_mps, params.max_motor_rps);
   }
 
   ~FocBridgeNode() override {
