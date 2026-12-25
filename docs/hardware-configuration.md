@@ -127,10 +127,10 @@ Source: [Akizuki Denshi 131227](https://akizukidenshi.com/catalog/g/g131227/).
 
 | Component | Model / Firmware | Host Link & Port | Key Settings |
 | :--- | :--- | :--- | :--- |
-| Main Compute | **Orange Pi 5 Max** (RK3588, 8 GB RAM, WALRAM 128 GB M.2 NVMe) | **USB Hub** (powered vs bus-powered **TBD**) | Ubuntu / ROS 2 Jazzy, RKNN NPU, Web UI `:8088` |
+| Main Compute | **Orange Pi 5 Max** (RK3588, 8 GB RAM, WALRAM 128 GB M.2 NVMe) | **Self-powered USB Hub** | Ubuntu / ROS 2 Jazzy, RKNN NPU, Web UI `:8088` |
 | Main MCU | **ESP32-WROOM-32** (`firmware/main_board/`) | USB Hub → USB-UART (`/dev/ttyUSB0`, CP2102N) | 115200 bps, `0xA5` binary @ 100 Hz, `MSTE_ENABLE_IMU=1`, UART1 bus TX27/RX13 |
-| FOC Drive Boards (×3) | **MKS ESP32 FOC V2.0** (`foc_rover` / `foc_sensorless`) | USB Hub × 3 (`/dev/serial/by-path/*`) | 115200 bps (or 460800), FRONT/MID/REAR roles, M0/M1 dual-ch, shared EN GPIO12, INA240A2 ±3.3 A |
-| IMU (Primary) | **GY-BNO055** (`hal/imu_bno055.cpp`, purchased for Meister) | ESP32 I2C (`SDA 25 / SCL 26 / ADDR 0x28`) | NDOF @ 20 Hz, `0xA5 0x83` → `/imu/data` via `umeonigiri_serial_bridge` (`enable_m5_imu:=false`) |
+| FOC Drive Boards (×3) | **MKS ESP32 FOC V2.0** (**production: `foc_sensorless`**) | USB Hub × 3 (`/dev/serial/by-path/*`) | FRONT/MID/REAR roles, M0/M1 dual-ch, shared EN GPIO12, INA240A2 ±3.3 A |
+| IMU (Primary) | **GY-BNO055** (`hal/imu_bno055.cpp`, purchased for Meister) | ESP32 I2C (`SDA 25 / SCL 26 / ADDR 0x28`, orient./ADDR **TBD**) | NDOF @ 20 Hz, `0xA5 0x83` → `/imu/data` via `umeonigiri_serial_bridge` (`enable_m5_imu:=false`) |
 | 2D LiDAR | **WitMotion LD-D500** (`umeonigiri_lidar`) | USB Hub → USB-UART (`/dev/ttyUSB1`) | 230400 bps, 10 Hz, 0.12–12.0 m, 60 klx outdoor-rated, mounted `(-0.0577, 0.0, 0.4173) m` (0° orient. **TBD**) |
 | Eye-in-Hand Camera | **EMEET SmartCam C960** (`umeonigiri_vision`) | USB Hub → USB UVC (`/dev/video0`) | **Single wrist camera only**; 1920×1080@30, 90° diag (82.15° horiz) FoV, wrist offset `[-0.062, 0.0, 0.030] m` |
 | Spare / Bench MCU | **ESP32-S3-DevKitC-1** (N16R8/N8R2) | — | Purchased on Amadeus; bench/spare use |
@@ -180,4 +180,4 @@ The following items currently conflict across repository files or remain **TBD**
 | Gripper servo count | Driven via STS3235 `ID 8` (`kOpenTenths = 600`, `kCloseTenths = 0`) | Tune `Gripper::kOpenTenths` / `kCloseTenths` on physical fingers |
 | Rocker-bogie axes | 4× DS 150 kg on `GPIO 4, 21, 18, 19` (`[rocker_l, rocker_r, bogie_l, bogie_r]`, `±60°`, GPIO 5 strapping pin avoided) via `0x05` | Verify L/R sign and mechanical zero (`1500 µs`) on hardware |
 | Power details | 3S LiPo direct (no DC-DC) confirmed; battery capacity/C-rating & Orange Pi 5 V supply unrecorded | Record battery specs, SBC 5 V source, and fuse / E-stop wiring |
-| Active FOC firmware | `foc_sensorless` (Plan B) bench-verified; `foc_rover` also present | Verify `kInvertM0`/`kInvertM1` per axle on physical chassis |
+| Active FOC firmware | Production set to **`foc_sensorless`** (user-confirmed 2026-12-25) | Verify `kInvertM0`/`kInvertM1` per axle, baud rate (`460800` vs `115200`), and AS5600 sign on physical chassis |
