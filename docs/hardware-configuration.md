@@ -2,7 +2,7 @@
 
 > Target repository: `sosukigara/2026-Meister`
 > Intended path: `docs/hardware-configuration.md`
-> Last updated: 2026-12-13
+> Last updated: 2026-12-25
 > Primary references: `ros/config/meister_robot.yaml`, `docs/architecture.md`, `docs/cad-urdf-import-guide.md`, `docs/datasheets/LA8308_STS3235_summary.md`, `firmware/*`, and Akizuki Denshi product page [131227](https://akizukidenshi.com/catalog/g/g131227/).
 > Per `AGENTS.md` (R4), unverified hardware details are explicitly marked **TBD** rather than guessed.
 
@@ -33,7 +33,7 @@ flowchart TB
   subgraph ACT["Actuators"]
     WHEELS["6x Eaglepower LA8308 90KV<br/>1:20 Gear + 6x AS5600"]
     STS["FEETECH STS3235 12V Bus<br/>4WS Steer + Arm Bus Axes + Gripper"]
-    PWM["High-Torque PWM Servos (50 Hz)<br/>4x Rocker-Bogie + Arm J1/J2"]
+    PWM["High-Torque PWM Servos (50 Hz)<br/>4x Rocker-Bogie + Arm J2"]
   end
 
   subgraph SENS["Sensors"]
@@ -53,7 +53,7 @@ flowchart TB
   LD <--|"USB-UART 230400"| LIDAR
   CAM_N <--|"USB UVC"| CAM
 
-  ESP -->|"UART1 1 Mbps (TX27/RX13) or USB (TBD)"| BUSDRV
+  ESP -->|"UART1 1 Mbps (TX27/RX13)"| BUSDRV
   BUSDRV <-->|"Half-Duplex TTL Bus (1 Mbps)"| STS
   ESP -->|"50 Hz LEDC PWM"| PWM
   FOC -->|"3-Phase FOC + I2C AS5600"| WHEELS
@@ -111,9 +111,18 @@ Source: [Akizuki Denshi 131227](https://akizukidenshi.com/catalog/g/g131227/).
 | Parameter | Specification |
 | :--- | :--- |
 | Product / Code | Waveshare Serial Bus Servo Driver Board (`25514`, Akizuki `131227`) |
-| Host Interface | **UART** or **USB** (hardware half-duplex switching; `MSTE_BUS_DIR_PIN = -1`) |
-| Power Input Range | **9 V – 12.6 V** (5.5 × 2.1 mm DC jack / screw terminal block) |
+| Host Interface (This Robot) | **ESP32-WROOM-32 `Serial1` (`TX27 / RX13`, 1 Mbps)** → board UART (hardware half-duplex switching; `MSTE_BUS_DIR_PIN = -1`) |
+| Alternate Host Interface | USB (board supports USB/UART mode switch; not used in the main robot path) |
+| Power Input Range | **9 V – 12.6 V** (3S LiPo compatible) |
+| Power Connector | DC jack **5.5 mm OD × 2.1 mm ID (center-positive)** or screw terminal block |
+| Board Max Current Rating | **5 A** |
 | Board Dimensions | 42 × 33 mm |
+
+**Wiring & Bus Design Notes (8× STS3235 on 1 Mbps Half-Duplex UART):**
+
+- **Current capacity / power branching**: The Waveshare 25514 board is rated for **5 A max**, whereas each STS3235 draws up to **2.7 A at stall** (8 servos total). Do **not** pull full stall power for all 8 servos through the driver board trace. Branch `V+` / `GND` directly from the 3S LiPo in **2–3 servo groups**, and keep `DATA` + shared `GND` connected to the driver board.
+- **Half-duplex throughput**: At 1 Mbps, minimize bus turnaround overhead by using **`Sync Write (0x83)`** / **`Sync Read (0x82)`**, keeping Return Delay Time (`Reg 7 = 0`), setting `Response Status Level (Reg 8) = 0` where write ACKs are unnecessary, and polling readbacks in chunks (`MSTE_BUS_READ_CHUNK = 2`).
+- **Firmware compatibility**: Do not flash `roboninecom/STS32XX-Firmware` — it targets GD32F130 **STS3215** only and is incompatible with **STS3235**.
 
 ## 4. Compute, Control Boards & Sensors
 
@@ -130,7 +139,7 @@ Source: [Akizuki Denshi 131227](https://akizukidenshi.com/catalog/g/g131227/).
 
 - **Main Battery**: **3S LiPo** (nominal **11.1 V**, full charge **12.6 V**, discharge cutoff ~9.9–10.5 V; capacity and C-rating **TBD**).
 - **Direct 3S Distribution (No DC-DC on Actuator Bus)**:
-  - **Waveshare 25514 (Akizuki 131227) + FEETECH STS3235 12V**: Direct 3S LiPo fits cleanly inside the driver board's **9–12.6 V** rating and stays below the STS3235 **14 V** overvoltage protection threshold.
+  - **Waveshare 25514 (Akizuki 131227) + 8× FEETECH STS3235 12V**: Direct 3S LiPo fits cleanly inside the driver board's **9–12.6 V** rating and stays below the STS3235 **14 V** overvoltage protection threshold. Because the board is rated **5 A max** (vs 2.7 A stall per servo), branch servo `V+`/`GND` directly from the 3S LiPo in 2–3 servo groups while sharing `GND` and `DATA` with the board.
   - **3× MKS ESP32 FOC V2.0 + 6× LA8308**: Direct 3S LiPo matches the firmware's **12 V** rail configuration (`kSupplyVolts = 12.0 V`, start UVP `10.0 V`, runtime UVP `9.0 V`, OVP `14.5–16.0 V`).
   - **High-Torque PWM Servos (DS 150 kg Rocker-Bogie / Arm J2)**: Supplied from 3S direct — verify that the specific DS servo variant installed is rated for 12 V / 12.6 V (not a 6–8.4 V variant).
 - **Compute Power (Orange Pi 5 Max)**: Separate 5 V supply (e.g., USB-C PD / power bank; exact source **TBD**).
