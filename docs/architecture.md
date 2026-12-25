@@ -23,14 +23,14 @@ flowchart TB
   end
 
   subgraph HW["Real Hardware (All USB Links)"]
-    MAIN["firmware/main_board/ (ESP32)<br/>0xA5 Binary @ 115200<br/>STS3235 Bus (IDs 1-8) + Rocker/J2 PWM<br/>(MSTE_ENABLE_IMU=0, MSTE_ENABLE_BUS_SERVO=1: Waveshare 25514)"]
+    MAIN["firmware/main_board/ (ESP32)<br/>0xA5 Binary @ 115200<br/>STS3235 Bus (IDs 1-8) + Rocker/J2 PWM<br/>(MSTE_ENABLE_IMU=1: GY-BNO055 I2C SDA25/SCL26, MSTE_ENABLE_BUS_SERVO=1: Waveshare 25514)"]
     FOC["firmware/foc_rover/ x3 (MKS ESP32 FOC V2.0)<br/>FRONT / MID / REAR (M0/M1)<br/>LA8308 90KV @ 12V, AS5600, 50Hz CSV / #FAULT E-Stop"]
-    M5["firmware/m5stack_imu/ (M5Stack Tab5)<br/>BMI270 -> 0xA5 0x84 (22B, 50Hz)"]
+    BNO["GY-BNO055 IMU (I2C)<br/>SDA25 / SCL26 @ 0x28 (20Hz -> 0xA5 0x83)"]
   end
 
-  SB <-->|"USB-UART 115200 bps"| MAIN
+  SB <-->|"USB-UART 115200 bps (via USB Hub)"| MAIN
   FB <-->|"USB x3 (/dev/serial/by-path/*) 115200 bps"| FOC
-  M5 -->|"USB CDC (/dev/ttyACM0) 115200 bps"| IB
+  BNO -->|"I2C (400 kHz)"| MAIN
 ```
 
 - Simulation (Gazebo) and the physical robot are **different stages of the same robot**, with simulation serving as the pre-stage for hardware development.

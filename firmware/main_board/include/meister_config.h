@@ -38,9 +38,9 @@ static_assert(1000 % MSTE_FEEDBACK_HZ == 0,
               "MSTE_FEEDBACK_HZ must divide 1000 (1000 % HZ == 0); "
               "e.g. 50/100/125/200/250/500 -- 1000/HZ is integer milliseconds");
 
-// BNO055 I2C IMU is disabled by default (migrated to M5Stack Tab5 BMI270).
+// GY-BNO055 I2C IMU enabled (switched from M5Stack Tab5 BMI270).
 #ifndef MSTE_ENABLE_IMU
-#define MSTE_ENABLE_IMU 0
+#define MSTE_ENABLE_IMU 1
 #endif
 
 // BNO055 I2C pins (non-conflicting with Serial1 bus UART on TX27/RX13).
