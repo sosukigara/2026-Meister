@@ -541,6 +541,19 @@ test('vision_debug: box-to-overlay mapping and center point scale with the fitte
   assert.equal(smallMapped.width, 100);
   assert.equal(smallMapped.height, 80);
   assert.deepEqual(computeCenter(smallMapped), { cx: 320, cy: 240 });
+
+  // Vertical letterbox (stage narrower than the image): rect.y must be included once, not twice.
+  const tallRect = fitImageRect(600, 800, image.width, image.height);
+  assert.equal(tallRect.scale, 600 / 640);
+  assert.equal(tallRect.x, 0);
+  assert.equal(tallRect.y, (800 - 450) / 2);
+  const tallMapped = mapBoxToOverlay(normalized, image, tallRect);
+  assert.ok(Math.abs(tallMapped.left - 270 * (600 / 640)) < 1e-9);
+  assert.ok(Math.abs(tallMapped.top - (tallRect.y + 200 * (600 / 640))) < 1e-9);
+  assert.ok(Math.abs(tallMapped.cx - (tallRect.x + 320 * tallRect.scale)) < 1e-9);
+  assert.ok(Math.abs(tallMapped.cy - (tallRect.y + 240 * tallRect.scale)) < 1e-9);
+  assert.equal(tallMapped.cx, tallMapped.left + tallMapped.width / 2);
+  assert.equal(tallMapped.cy, tallMapped.top + tallMapped.height / 2);
 });
 
 test('vision_debug: resolveVisionState distinguishes live, stale, empty, stopped and disconnected', () => {
@@ -620,6 +633,18 @@ test('vision_debug: buildVisionOverlay maps boxes and centers and hides geometry
   const noViewport = buildVisionOverlay(status, { width: 0, height: 0 });
   assert.equal(noViewport.visible, false);
   assert.deepEqual(noViewport.boxes, []);
+
+  // Vertical letterbox: 640x480 image inside 600x800 stage has y offset 175; boxes/centers shift by it once.
+  const tall = buildVisionOverlay(status, { width: 600, height: 800 });
+  assert.equal(tall.rect.x, 0);
+  assert.equal(tall.rect.y, 175);
+  const scale = 600 / 640;
+  assert.equal(tall.boxes[0].left, 270 * scale);
+  assert.equal(tall.boxes[0].top, 175 + 200 * scale);
+  assert.equal(tall.boxes[0].cx, 320 * scale);
+  assert.equal(tall.boxes[0].cy, 175 + 240 * scale);
+  assert.equal(tall.boxes[0].cx, tall.boxes[0].left + tall.boxes[0].width / 2);
+  assert.equal(tall.boxes[0].cy, tall.boxes[0].top + tall.boxes[0].height / 2);
 });
 
 test('vision_debug: panel renders scaled overlay boxes and center markers, handles resize, stale, empty, and stream error', async () => {
@@ -730,6 +755,29 @@ test('vision_debug: panel renders scaled overlay boxes and center markers, handl
     assert.equal(overlayEl.children[0].style.top, '200px');
     assert.equal(overlayEl.children[0].style.width, '100px');
     assert.equal(overlayEl.children[0].style.height, '80px');
+    // Frame placement and overlay coordinates share stage space: frame gets the letterbox offset
+    // while the overlay box keeps the stage-space coordinate including that offset exactly once.
+    assert.equal(frameEl.style.left, '0px');
+    assert.equal(frameEl.style.top, '0px');
+    assert.equal(frameEl.style.width, '640px');
+    assert.equal(frameEl.style.height, '480px');
+
+    // Vertical letterbox resize: 600x800 stage -> image 600x450 at y=175.
+    stageEl.clientWidth = 600;
+    stageEl.clientHeight = 800;
+    panel.relayout();
+    assert.equal(frameEl.style.left, '0px');
+    assert.equal(frameEl.style.top, '175px');
+    assert.equal(frameEl.style.width, '600px');
+    assert.equal(frameEl.style.height, '450px');
+    assert.ok(Math.abs(parseFloat(overlayEl.children[0].style.left) - 270 * (600 / 640)) < 1e-6);
+    assert.ok(Math.abs(parseFloat(overlayEl.children[0].style.top) - (175 + 200 * (600 / 640))) < 1e-6);
+    assert.ok(Math.abs(parseFloat(overlayEl.children[0].style.width) - 100 * (600 / 640)) < 1e-6);
+    assert.ok(Math.abs(parseFloat(overlayEl.children[0].style.height) - 80 * (600 / 640)) < 1e-6);
+    // Restore 640x480 for the stale/empty checks below.
+    stageEl.clientWidth = 640;
+    stageEl.clientHeight = 480;
+    panel.relayout();
 
     // Stale status shows the banner and dims the frame.
     nextStatus = {
