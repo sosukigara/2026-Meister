@@ -1545,7 +1545,8 @@ h1, h2 { font-size: inherit; font-weight: 500; }
 
 .vdbg-box {
   position: absolute;
-  border: 1.5px solid var(--cyan);
+  outline: 1.5px solid var(--cyan);
+  outline-offset: -1.5px;
   min-width: 2px;
   min-height: 2px;
 }

@@ -468,6 +468,17 @@ test('vision_debug: normalizeDetection accepts legacy center and bbox top-left +
   assert.equal(center.cx, 120);
   assert.equal(center.cy, 60);
 
+  // Landed backend contract (6de1669): x/y == cx/cy == bbox center, plus w/h aliases.
+  const backend = normalizeDetection({
+    label: 'bottle', score: 0.92, x: 180, y: 140, width: 200, height: 160, w: 200, h: 160, cx: 180, cy: 140,
+  });
+  assert.equal(backend.left, 80);
+  assert.equal(backend.top, 60);
+  assert.equal(backend.width, 200);
+  assert.equal(backend.height, 160);
+  assert.equal(backend.cx, 180);
+  assert.equal(backend.cy, 140);
+
   // Missing/invalid fields never produce NaN coordinates.
   const broken = normalizeDetection({ x: Number.NaN, y: 'oops', width: -10, height: undefined });
   assert.equal(broken.label, 'unknown');
@@ -562,6 +573,16 @@ test('vision_debug: resolveVisionState distinguishes live, stale, empty, stopped
     { nowMs: 10000, lastReceivedAt: 7000, staleAfterMs: 2500 },
   );
   assert.equal(lostServer.kind, 'stale');
+
+  // Server-provided stale_after_ms drives the freshness threshold when present.
+  const serverThreshold = resolveVisionState({
+    monitor: true, has_frame: true, stale: false, stale_after_ms: 6000, frame_age_ms: 4000,
+  });
+  assert.equal(serverThreshold.kind, 'live');
+  const serverThresholdStale = resolveVisionState({
+    monitor: true, has_frame: true, stale: false, stale_after_ms: 1000, frame_age_ms: 4000,
+  });
+  assert.equal(serverThresholdStale.kind, 'stale');
 });
 
 test('vision_debug: buildVisionOverlay maps boxes and centers and hides geometry when empty', () => {

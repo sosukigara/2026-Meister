@@ -162,7 +162,10 @@ export function mapBoxToOverlay(box, imageSize, rect) {
 
 // Decide the visible status: live, stale, no frame, monitor off, or disconnected.
 export function resolveVisionState(status, options = {}) {
-  const staleAfterMs = toFinite(options.staleAfterMs) ?? STALE_AFTER_MS;
+  const staleAfterMs =
+    toFinite(options.staleAfterMs) ??
+    toFinite(status?.stale_after_ms) ??
+    STALE_AFTER_MS;
   const nowMs = toFinite(options.nowMs);
   const lastReceivedAt = toFinite(options.lastReceivedAt);
 
@@ -429,14 +432,12 @@ export function createVisionDebug({
     const state = resolveVisionState(current, {
       nowMs: now(),
       lastReceivedAt,
-      staleAfterMs: STALE_AFTER_MS,
     });
     const viewport = measureStage(stageEl);
     const imageSize = currentImageSize();
     const model = buildVisionOverlay(current, viewport, {
       nowMs: now(),
       lastReceivedAt,
-      staleAfterMs: STALE_AFTER_MS,
       imageSize,
     });
 
