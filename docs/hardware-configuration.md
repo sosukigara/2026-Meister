@@ -11,47 +11,46 @@
 ```mermaid
 flowchart TB
   subgraph PWR["Power Distribution"]
-    BATT["3S LiPo Battery (Direct, No DC-DC)<br/>11.1 V nom / 12.6 V full"]
-    SBC_PWR["Orange Pi 5 Max 5 V Supply<br/>Source: TBD"]
+    BATT["3S LiPo Battery (Direct, No DC-DC)<br/>11.1 V nom / 12.6 V full (40A Maxi Fuse)"]
+    SBC_PWR["Orange Pi 5 Max 5 V Supply<br/>Anker Zolo 20000mAh or 8-90V->5V 5A DC-DC"]
   end
 
-  subgraph SBC["Main Compute (Orange Pi 5 Max / ROS 2 Jazzy)"]
+  subgraph SBC["Main Compute (Orange Pi 5 Max 8GB / ROS 2 Jazzy)"]
     ROS["Nav2 / SLAM / MoveIt 2 / Vision / Web UI (:8088)"]
     SB["umeonigiri_serial_bridge"]
     FB["umeonigiri_foc_bridge"]
-    IB["umeonigiri_imu_bridge"]
     LD["umeonigiri_lidar (d500_node)"]
     CAM_N["umeonigiri_vision"]
   end
 
   subgraph CTRL["Control & Driver Boards"]
     ESP["Main Board (ESP32-WROOM-32)<br/>firmware/main_board (0xA5 @ 115200)"]
-    BUSDRV["Serial Bus Servo Driver<br/>Waveshare 25514 (Akizuki 131227)<br/>9-12.6 V, USB / UART"]
+    BUSDRV["Serial Bus Servo Driver<br/>Waveshare 25514 (Akizuki 131227)<br/>9-12.6 V, 5 A max, UART"]
     FOC["3x MKS ESP32 FOC V2.0<br/>FRONT / MID / REAR (M0+M1)"]
   end
 
   subgraph ACT["Actuators"]
     WHEELS["6x Eaglepower LA8308 90KV<br/>1:20 Gear + 6x AS5600"]
-    STS["FEETECH STS3235 12V Bus<br/>4WS Steer + Arm Bus Axes + Gripper"]
-    PWM["High-Torque PWM Servos (50 Hz)<br/>4x Rocker-Bogie + Arm J2"]
+    STS["FEETECH STS3235 12V Bus<br/>4WS Steer + Arm J1/J3/J4 + Gripper"]
+    PWM["High-Torque PWM Servos (50 Hz)<br/>4x Rocker-Bogie (RDS51150) + Arm J2"]
   end
 
   subgraph SENS["Sensors"]
-    M5["M5Stack Tab5 (BMI270 IMU)<br/>/dev/ttyACM0"]
-    LIDAR["LD19 / LD-D500 LiDAR<br/>/dev/ttyUSB1 @ 230400"]
-    CAM["EMEET SmartCam C960<br/>/dev/video0 (Eye-in-Hand)"]
+    BNO["GY-BNO055 IMU (I2C)<br/>SDA25 / SCL26 / ADDR 0x28"]
+    LIDAR["WitMotion LD-D500 LiDAR<br/>/dev/ttyUSB1 @ 230400 (orient. TBD)"]
+    CAM["EMEET SmartCam C960<br/>/dev/video0 (Wrist Only)"]
   end
 
   SBC_PWR --> SBC
   BATT -->|"3S Direct (9.9-12.6 V)"| BUSDRV
   BATT -->|"3S Direct (9.9-12.6 V)"| FOC
-  BATT -->|"3S Direct (verify servo rating)"| PWM
+  BATT -->|"3S Direct (RDS51150 12V)"| PWM
 
-  SB <-->|"USB-UART 115200"| ESP
-  FB <-->|"USB x3 115200"| FOC
-  IB <--|"USB CDC 115200"| M5
-  LD <--|"USB-UART 230400"| LIDAR
-  CAM_N <--|"USB UVC"| CAM
+  SB <-->|"USB Hub -> UART 115200"| ESP
+  FB <-->|"USB Hub x3 115200"| FOC
+  BNO -->|"I2C (20 Hz -> 0xA5 0x83)"| ESP
+  LD <--|"USB Hub -> UART 230400"| LIDAR
+  CAM_N <--|"USB Hub -> UVC"| CAM
 
   ESP -->|"UART1 1 Mbps (TX27/RX13)"| BUSDRV
   BUSDRV <-->|"Half-Duplex TTL Bus (1 Mbps)"| STS
@@ -65,7 +64,7 @@ flowchart TB
 | :--- | :--- | :---: | :--- | :--- | :---: | :--- |
 | Wheel Drive (6WD) | FL, FR, ML, MR, RL, RR | 6 | Eaglepower **LA8308 90KV** (1:20 gear) | 3x MKS ESP32 FOC V2.0 (M0/M1) + 6x AS5600 | 3S LiPo direct | Confirmed; `foc_sensorless` (Plan B) bench-verified |
 | Steering (4WS) | FL, FR, RL, RR (ML/MR fixed) | 4 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), ESP32 UART1 (`TX27/RX13`, 1 Mbps) | 3S LiPo direct | Active (`MSTE_ENABLE_BUS_SERVO=1`); **IDs 1 (FL), 2 (FR), 3 (RL), 4 (RR)** |
-| Suspension | Rocker L/R, Bogie L/R | 4 | **DS 150 kg** servo (e.g. RDS51150) | ESP32 50 Hz LEDC PWM (`GPIO 4, 21, 18, 19`) | 3S LiPo direct | Active via `kCmdRockerAngle (0x05)` & `/chassis/suspension_cmd` (`±60°`) |
+| Suspension | Rocker L/R, Bogie L/R | 4 | **RDS51150** (150 kg, 270°, 12 V, waterproof, dual-shaft) | ESP32 50 Hz LEDC PWM (`GPIO 4, 21, 18, 19`) | 3S LiPo direct | Active via `kCmdRockerAngle (0x05)` & `/chassis/suspension_cmd` (`±60°`) |
 | Arm J1 | Base Yaw (Azimuth) | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Active; **STS3235 ID 5** |
 | Arm J2 | Shoulder Pitch | 1 | **RDS51150** (150 kg) or **RDS5160** (60 kg) | ESP32 50 Hz LEDC PWM (`GPIO 23`) | 3S LiPo direct | Active; verify physical model (`RDS51150` vs `RDS5160`) |
 | Arm J3 | Elbow Pitch | 1 | FEETECH **STS3235 12V** | Waveshare 25514 (Akizuki 131227), TTL bus | 3S LiPo direct | Active; **STS3235 ID 6** |
@@ -128,12 +127,13 @@ Source: [Akizuki Denshi 131227](https://akizukidenshi.com/catalog/g/g131227/).
 
 | Component | Model / Firmware | Host Link & Port | Key Settings |
 | :--- | :--- | :--- | :--- |
-| Main Compute | **Orange Pi 5 Max** (RK3588, 8-core) | — | Ubuntu / ROS 2 Jazzy, RKNN NPU, Web UI `:8088` |
-| Main MCU | **ESP32-WROOM-32** (`firmware/main_board/`) | USB-UART (`/dev/ttyUSB0`, CP2102N) | 115200 bps, `0xA5` binary @ 100 Hz, `MSTE_ENABLE_IMU=0`, UART1 bus TX27/RX13 |
-| FOC Drive Boards (×3) | **MKS ESP32 FOC V2.0** (`foc_rover` / `foc_sensorless`) | USB × 3 (`/dev/serial/by-path/*`) | 115200 bps, FRONT/MID/REAR roles, M0/M1 dual-ch, shared EN GPIO12, INA240A2 ±3.3 A |
-| IMU | **M5Stack Tab5** (BMI270, `firmware/m5stack_imu/`) | USB CDC (`/dev/ttyACM0`) | 115200 bps, `0xA5 0x84` (22 B), 50 Hz in `imu_config.h` |
-| 2D LiDAR | **LD19 / LD-D500** (`umeonigiri_lidar`) | USB-UART (`/dev/ttyUSB1`) | 230400 bps, 10 Hz, 0.12–12.0 m, mounted `(-0.0577, 0.0, 0.4173) m` |
-| Eye-in-Hand Camera | **EMEET SmartCam C960** (`umeonigiri_vision`) | USB UVC (`/dev/video0`) | 1920×1080@30, 90° diag (82.15° horiz) FoV, wrist offset `[-0.062, 0.0, 0.030] m` |
+| Main Compute | **Orange Pi 5 Max** (RK3588, 8 GB RAM, WALRAM 128 GB M.2 NVMe) | **USB Hub** (powered vs bus-powered **TBD**) | Ubuntu / ROS 2 Jazzy, RKNN NPU, Web UI `:8088` |
+| Main MCU | **ESP32-WROOM-32** (`firmware/main_board/`) | USB Hub → USB-UART (`/dev/ttyUSB0`, CP2102N) | 115200 bps, `0xA5` binary @ 100 Hz, `MSTE_ENABLE_IMU=1`, UART1 bus TX27/RX13 |
+| FOC Drive Boards (×3) | **MKS ESP32 FOC V2.0** (`foc_rover` / `foc_sensorless`) | USB Hub × 3 (`/dev/serial/by-path/*`) | 115200 bps (or 460800), FRONT/MID/REAR roles, M0/M1 dual-ch, shared EN GPIO12, INA240A2 ±3.3 A |
+| IMU (Primary) | **GY-BNO055** (`hal/imu_bno055.cpp`, purchased for Meister) | ESP32 I2C (`SDA 25 / SCL 26 / ADDR 0x28`) | NDOF @ 20 Hz, `0xA5 0x83` → `/imu/data` via `umeonigiri_serial_bridge` (`enable_m5_imu:=false`) |
+| 2D LiDAR | **WitMotion LD-D500** (`umeonigiri_lidar`) | USB Hub → USB-UART (`/dev/ttyUSB1`) | 230400 bps, 10 Hz, 0.12–12.0 m, 60 klx outdoor-rated, mounted `(-0.0577, 0.0, 0.4173) m` (0° orient. **TBD**) |
+| Eye-in-Hand Camera | **EMEET SmartCam C960** (`umeonigiri_vision`) | USB Hub → USB UVC (`/dev/video0`) | **Single wrist camera only**; 1920×1080@30, 90° diag (82.15° horiz) FoV, wrist offset `[-0.062, 0.0, 0.030] m` |
+| Spare / Bench MCU | **ESP32-S3-DevKitC-1** (N16R8/N8R2) | — | Purchased on Amadeus; bench/spare use |
 
 ## 5. Power Architecture
 
@@ -142,8 +142,18 @@ Source: [Akizuki Denshi 131227](https://akizukidenshi.com/catalog/g/g131227/).
   - **Waveshare 25514 (Akizuki 131227) + 8× FEETECH STS3235 12V**: Direct 3S LiPo fits cleanly inside the driver board's **9–12.6 V** rating and stays below the STS3235 **14 V** overvoltage protection threshold. Because the board is rated **5 A max** (vs 2.7 A stall per servo), branch servo `V+`/`GND` directly from the 3S LiPo in 2–3 servo groups while sharing `GND` and `DATA` with the board.
   - **3× MKS ESP32 FOC V2.0 + 6× LA8308**: Direct 3S LiPo matches the firmware's **12 V** rail configuration (`kSupplyVolts = 12.0 V`, start UVP `10.0 V`, runtime UVP `9.0 V`, OVP `14.5–16.0 V`).
   - **High-Torque PWM Servos (DS 150 kg Rocker-Bogie / Arm J2)**: Supplied from 3S direct — verify that the specific DS servo variant installed is rated for 12 V / 12.6 V (not a 6–8.4 V variant).
-- **Compute Power (Orange Pi 5 Max)**: Separate 5 V supply (e.g., USB-C PD / power bank; exact source **TBD**).
-- **Protection**: Verify main fuse / circuit breaker and emergency-stop (E-stop) switch wiring.
+- **Compute Power (Orange Pi 5 Max)**: Separate 5 V supply — purchased **Anker Zolo Power Bank 20000mAh** and **8–90 V → 5 V 5 A (25 W) Type-C DC-DC buck converter** (exact active choice **TBD**).
+- **Protection & Switching**: Main **40 A Maxi Fuse** (`0299040.ZXNV` in `3555-2` holder); branch low-profile fuses **15 A** (`0891015.NXS`) / **5 A** (`0891005.NXS`) in PCB holders (`3557-15`), **Bourns MF-R500** (5 A PPTC). Verify final E-stop switch wiring.
+
+### 5.1 Purchased Power, Protection, Connector & Wire BOM (Amadeus)
+
+| Category | Part / Spec | Vendor / Code |
+| :--- | :--- | :--- |
+| Main / Branch Fuses | `0299040.ZXNV` (40 A 32 V Maxi) + `3555-2` holder; `0891015.NXS` (15 A 58 V), `0891005.NXS` (5 A 58 V) + `3557-15` holder; `MF-R500` (5 A PPTC) | MOUSER / Akizuki `118219`, `118217`, `118223` / DigiKey |
+| Protection / Switching | `TK100E06N1` (Nch MOSFET 60 V 100 A), `10A10-T` (1000 V 10 A diode), `TLP291` optocoupler, `SS-14MDP2` slide switch | Akizuki `108420`, `116298`, `115707` / Marutsu / Kyoritsu |
+| Bulk / Bypass Caps | `1CUTWXZ222M0` (16 V 2200 µF low-ESR), Rubycon PX (25 V 1000 µF), 0.1 µF 50 V MLCC | Sengoku / Akizuki `117885`, `116143` |
+| Connectors | `XT60U-M/F`, `XT60PW-M/F`, `XT30PW-F`, `5264-03` / `5267-03A-X` / `5263PBTL` (STS3235 2.5 mm 3P), `XH 4P/6P`, `PH 2P`, 2P terminal block | Akizuki `117953/117952`, `118156/118155`, `117948`, `102333` / Sengoku |
+| Wiring | Ultra-soft silicone **AWG12** (R/B, main), **UL1015 AWG16** (R/B, branch), **UL1007 AWG22** (R/B/Y, servo), **UL1007 AWG26** (10-color signal) | Kyoritsu / Oyaide |
 
 ## 6. Mechanical Geometry (CAD-Verified)
 

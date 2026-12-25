@@ -138,8 +138,8 @@ def generate_launch_description():
         description='FOC 基板あたりの最大モータ回転数 [rps] (Plan B 実測上限 6.0 rps = 0.17 m/s)')
 
     enable_m5_imu_arg = DeclareLaunchArgument(
-        'enable_m5_imu', default_value='true',
-        description='M5Stack Tab5 USB IMU ブリッジ (umeonigiri_imu_bridge) を起動するか')
+        'enable_m5_imu', default_value='false',
+        description='M5Stack Tab5 USB IMU ブリッジ (umeonigiri_imu_bridge) を起動するか（通常は main_board BNO055 を使用）')
     imu_port_arg = DeclareLaunchArgument(
         'imu_port', default_value='/dev/ttyACM0',
         description='M5Stack Tab5 USB CDC デバイス')
