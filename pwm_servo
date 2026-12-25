@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# CLI facade for firmware/pwm_servo_adjust and tools/pwm_servo_adjust.py.
+set -eo pipefail
+
+if [[ "$0" == /* && ! -L "$0" ]]; then
+  ROOT="${0%/*}"
+else
+  ROOT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+fi
+FW="$ROOT/firmware/pwm_servo_adjust"
+PY="$ROOT/tools/pwm_servo_adjust.py"
+SELF="${0##*/}"
+
+usage() {
+  cat <<EOF
+Usage: $SELF <command> [args]
+
+Serial (port auto-detected when PWM_SERVO_PORT is set or one USB serial exists):
+  $SELF <0-180> [--port P] [--wait S]       send one angle (e.g. $SELF 90)
+  $SELF angle <deg> [--port P] [--wait S]   send one angle
+  $SELF cmd "<line>" [--port P] [--wait S]  send raw firmware line (c, s, i, mn 900, + 2, on)
+  $SELF cli [--port P] [--wait S]           interactive angle prompt
+
+Firmware:
+  $SELF build                               pio run -e esp32dev
+  $SELF upload [PORT]                       build and flash (optional upload port)
+  $SELF test                                pio test -e native
+  $SELF monitor [PORT]                      serial monitor at 115200
+
+Port override: --port /dev/ttyUSB0 or PWM_SERVO_PORT=/dev/ttyUSB0
+EOF
+}
+
+case "${1:-}" in
+  ""|-h|--help|help)
+    usage
+    exit 0
+    ;;
+  build)
+    shift
+    if (($# > 0)); then
+      usage >&2
+      exit 1
+    fi
+    cd "$FW"
+    exec pio run -e esp32dev
+    ;;
+  test)
+    shift
+    if (($# > 0)); then
+      usage >&2
+      exit 1
+    fi
+    cd "$FW"
+    exec pio test -e native
+    ;;
+  upload)
+    shift
+    port=""
+    if (($# > 0)); then
+      port="$1"
+      shift
+    fi
+    if (($# > 0)); then
+      echo "ERR: upload takes at most one PORT argument" >&2
+      exit 1
+    fi
+    cd "$FW"
+    if [[ -n "$port" ]]; then
+      exec pio run -e esp32dev -t upload --upload-port "$port"
+    fi
+    exec pio run -e esp32dev -t upload
+    ;;
+  monitor)
+    shift
+    port=""
+    if (($# > 0)); then
+      port="$1"
+      shift
+    fi
+    if (($# > 0)); then
+      echo "ERR: monitor takes at most one PORT argument" >&2
+      exit 1
+    fi
+    cd "$FW"
+    if [[ -n "$port" ]]; then
+      exec pio device monitor -b 115200 -p "$port"
+    fi
+    exec pio device monitor -b 115200
+    ;;
+  angle)
+    shift
+    if (($# == 0)); then
+      echo "ERR: angle needs <deg> (0..180)" >&2
+      exit 1
+    fi
+    exec python3 "$PY" --angle "$@"
+    ;;
+  cmd)
+    shift
+    if (($# == 0)); then
+      echo "ERR: cmd needs a firmware command line" >&2
+      exit 1
+    fi
+    line="$1"
+    shift
+    exec python3 "$PY" --command "$line" "$@"
+    ;;
+  cli|interactive)
+    shift
+    exec python3 "$PY" --interactive "$@"
+    ;;
+  *)
+    if [[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+      exec python3 "$PY" --angle "$@"
+    fi
+    echo "ERR: unknown command: $1" >&2
+    usage >&2
+    exit 1
+    ;;
+esac
