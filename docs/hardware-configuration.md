@@ -11,7 +11,7 @@
 ```mermaid
 flowchart TB
   subgraph PWR["Power Distribution"]
-    BATT["3S LiPo Battery (Direct, No DC-DC)<br/>11.1 V nom / 12.6 V full (40A Maxi Fuse)"]
+    BATT["3S LiPo 4000mAh (XT60, Direct)<br/>11.1 V nom / 12.6 V full (40A Maxi Fuse)"]
     SBC_PWR["Orange Pi 5 Max 5 V Supply<br/>Anker Zolo 20000mAh or 8-90V->5V 5A DC-DC"]
   end
 
@@ -137,7 +137,7 @@ Source: [Akizuki Denshi 131227](https://akizukidenshi.com/catalog/g/g131227/).
 
 ## 5. Power Architecture
 
-- **Main Battery**: **3S LiPo** (nominal **11.1 V**, full charge **12.6 V**, discharge cutoff ~9.9–10.5 V; capacity and C-rating **TBD**).
+- **Main Battery**: **3S LiPo 4000 mAh (XT60)** (nominal **11.1 V**, full charge **12.6 V**, discharge cutoff ~9.9–10.5 V; C-rating unstated in Amadeus memo, **TBD**; qty = 1).
 - **Direct 3S Distribution (No DC-DC on Actuator Bus)**:
   - **Waveshare 25514 (Akizuki 131227) + 8× FEETECH STS3235 12V**: Direct 3S LiPo fits cleanly inside the driver board's **9–12.6 V** rating and stays below the STS3235 **14 V** overvoltage protection threshold. Because the board is rated **5 A max** (vs 2.7 A stall per servo), branch servo `V+`/`GND` directly from the 3S LiPo in 2–3 servo groups while sharing `GND` and `DATA` with the board.
   - **3× MKS ESP32 FOC V2.0 + 6× LA8308**: Direct 3S LiPo matches the firmware's **12 V** rail configuration (`kSupplyVolts = 12.0 V`, start UVP `10.0 V`, runtime UVP `9.0 V`, OVP `14.5–16.0 V`).
@@ -149,7 +149,7 @@ Source: [Akizuki Denshi 131227](https://akizukidenshi.com/catalog/g/g131227/).
 
 | Category | Part / Spec | Vendor / Code |
 | :--- | :--- | :--- |
-| Main / Branch Fuses | `0299040.ZXNV` (40 A 32 V Maxi) + `3555-2` holder; `0891015.NXS` (15 A 58 V), `0891005.NXS` (5 A 58 V) + `3557-15` holder; `MF-R500` (5 A PPTC) | MOUSER / Akizuki `118219`, `118217`, `118223` / DigiKey |
+| Main / Branch Fuses | `0299040.ZXNV` (40 A 32 V Maxi, ×3) + `3555-2` holder (×2); `0891015.NXS` (15 A 58 V, ×2), `0891005.NXS` (5 A 58 V) + `3557-15` holder; `MF-R500` (5 A PPTC, ×2) | MOUSER / Akizuki `118219`, `118217`, `118223` / DigiKey |
 | Protection / Switching | `TK100E06N1` (Nch MOSFET 60 V 100 A), `10A10-T` (1000 V 10 A diode), `TLP291` optocoupler, `SS-14MDP2` slide switch | Akizuki `108420`, `116298`, `115707` / Marutsu / Kyoritsu |
 | Bulk / Bypass Caps | `1CUTWXZ222M0` (16 V 2200 µF low-ESR), Rubycon PX (25 V 1000 µF), 0.1 µF 50 V MLCC | Sengoku / Akizuki `117885`, `116143` |
 | Connectors | `XT60U-M/F`, `XT60PW-M/F`, `XT30PW-F`, `5264-03` / `5267-03A-X` / `5263PBTL` (STS3235 2.5 mm 3P), `XH 4P/6P`, `PH 2P`, 2P terminal block | Akizuki `117953/117952`, `118156/118155`, `117948`, `102333` / Sengoku |
@@ -179,5 +179,5 @@ The following items currently conflict across repository files or remain **TBD**
 | Arm J2 servo | J2 (`GPIO 23`) configured for 50 Hz PWM (`1000–2000 µs`); J1 moved to STS3235 `ID 5` | Verify physical J2 servo model (`RDS51150` vs `RDS5160`) and 3S (12.6 V) voltage compatibility |
 | Gripper servo count | Driven via STS3235 `ID 8` (`kOpenTenths = 600`, `kCloseTenths = 0`) | Tune `Gripper::kOpenTenths` / `kCloseTenths` on physical fingers |
 | Rocker-bogie axes | 4× DS 150 kg on `GPIO 4, 21, 18, 19` (`[rocker_l, rocker_r, bogie_l, bogie_r]`, `±60°`, GPIO 5 strapping pin avoided) via `0x05` | Verify L/R sign and mechanical zero (`1500 µs`) on hardware |
-| Power details | 3S LiPo direct (no DC-DC) confirmed; battery capacity/C-rating & Orange Pi 5 V supply unrecorded | Record battery specs, SBC 5 V source, and fuse / E-stop wiring |
+| Power details | 3S LiPo **4000 mAh (XT60)** direct confirmed via Amadeus; C-rating & active Orange Pi 5 V choice (`Anker Zolo 20000mAh` vs `8–90 V -> 5 V 5 A DC-DC`) unrecorded | Record battery C-rating, chosen SBC 5 V source, and E-stop switch wiring |
 | Active FOC firmware | Production set to **`foc_sensorless`** (user-confirmed 2026-12-25) | Verify `kInvertM0`/`kInvertM1` per axle, baud rate (`460800` vs `115200`), and AS5600 sign on physical chassis |
