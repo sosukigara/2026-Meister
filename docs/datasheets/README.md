@@ -16,7 +16,7 @@
 ## Important: Datasheet Model vs. Actual Hardware
 
 - The current robot configuration (`ros/config/meister_robot.yaml`) and firmware treat all bus servos as **FEETECH STS3235 12V**.
-- An earlier hardware note (2026-11-22) recorded **STS3225 12V** for steering, and its datasheet was never obtained. Treat the physical servo labels as ★要確認★ until confirmed on the robot; do not mix model-specific torque/current/gear figures without checking the actual label.
+- A legacy hardware note (2026-11-22) mentioned **STS3225 12V** for steering; the repo has since unified on **STS3235 12V** (driven via Waveshare 25514 / Akizuki 131227). Still verify the physical servo labels on the robot before relying on model-specific torque/current/gear figures.
 - The STS3235 12V and STS3215 7.4V PDFs are on hand. The register map is not in the STS3235 PDF; addresses below come from the official FEETECH wiki STS memory table.
 - STS3215 is a 7.4V model and **cannot be used on a 12 V rail**.
 
@@ -43,4 +43,9 @@
 
 ## 12 V Operation Notes (LA8308)
 
-The LA8308 is a 6S–12S (22–46 V) drone motor whose datasheet load tests were conducted at 46 V, whereas the rover uses a **12 V rail** with **MKS ESP32 FOC V2.0** boards (`firmware/foc_rover/`). At 12 V, **KV90** is **18 rev/s** theoretically at the motor shaft (**~13.8 rev/s / ~830 rpm measured no-load plateau on 2026-11-09**), matching the **14 rev/s** closed-loop motor-shaft cap in `firmware/foc_rover/include/foc_limits.h`. Through the 1:20 reduction and 100 mm wheels, 13.8–18 rev/s at the motor shaft gives **0.69–0.90 rev/s** at the axle (**0.217–0.283 m/s** linear speed). Loaded torque, continuous current draw, and thermal margin at 12 V remain subject to bench validation (see `firmware/foc_rover/README.md`).
+The LA8308 is a 6S–12S (22–46 V) drone motor whose datasheet load tests were conducted at 46 V, whereas the rover uses a **3S LiPo direct / 12 V rail** with **MKS ESP32 FOC V2.0** boards (`firmware/foc_rover/` / `firmware/foc_sensorless/`). At 12 V, **KV90** is **18 rev/s** theoretically at the motor shaft (**~13.8 rev/s / ~830 rpm measured no-load plateau on 2026-11-09**), matching the **14 rev/s** motor-shaft cap (`kMaxLinearMmPerSec = 396`). Through the **1:20** reduction and **180 mm** CAD-verified wheels (`R = 0.090 m`):
+- Theoretical no-load (18.0 motor rps): **0.90** wheel rps → **0.509 m/s**
+- Firmware cap (14.0 motor rps): **0.70** wheel rps → **0.396 m/s**
+- Measured no-load plateau (~13.8 motor rps): **0.69** wheel rps → **0.390 m/s**
+
+Loaded torque, continuous current draw, and thermal margin at 12 V remain subject to bench validation (see `firmware/foc_rover/README.md`).

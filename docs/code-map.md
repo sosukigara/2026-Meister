@@ -178,17 +178,17 @@ main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
 
 `hal/bus_protocol` must not include Arduino. This is essential for running host-side tests via `pio test -e native`.
 
-### Actuator Configuration (From BOM Image — **Planned, Not Finalized**)
+### Actuator Configuration (Synced with `ros/config/meister_robot.yaml`)
 
 | Section | Type | Count | Control Method |
 |---|---|---|---|
-| Wheel drive | DC geared + magnetic encoder | 6 | PWM duty cycle |
-| Rocker / bogie axes | DS servo 150kg | 4 | **PWM** (user-confirmed) |
-| Steering | STS3215 12V | 4 | Bus |
-| Arm shoulder | DS servo 150kg (`rds51150`) | 1 | **PWM** (user-confirmed) |
-| Arm azimuth / wrist / gripper 1 & 2 | STS3215 12V | 1 + 1 + 2 | Bus |
+| Wheel drive | Eaglepower LA8308 90KV (1:20) + AS5600 | 6 | 3× MKS ESP32 FOC V2.0 (USB) |
+| Rocker / bogie axes | DS servo 150 kg | 4 | PWM (`GPIO 4, 21, 18, 19`) |
+| Steering (4WS) | FEETECH STS3235 12V | 4 | Bus IDs 1–4 (Waveshare 25514 via ESP32 `Serial1`) |
+| Arm J2 (shoulder pitch) | RDS51150 / RDS5160 (verify physical model) | 1 | PWM (`GPIO 23`) |
+| Arm J1 / J3 / J4 / Gripper | FEETECH STS3235 12V | 1 + 1 + 1 + 1 | Bus IDs 5, 6, 7, 8 (Waveshare 25514 via ESP32 `Serial1`) |
 
-> The current protocol uses `steering 6ch` / `arm 4ch` / `gripper 1ch`, which mismatches the BOM. By **deriving axis counts from constants in `meister_config.h`**, only one place needs to change once physical hardware is confirmed. Since the PC side reads the same constant table via `generated_config.h`, nothing outside `protocol.h` needs touching.
+> Protocol v2 axis counts (`steering 4ch` / `arm 4ch` / `gripper 1ch` / `rocker 4ch`) are derived from `ros/config/meister_robot.yaml` → `hal/generated_config.h`. See [docs/hardware-configuration.md](hardware-configuration.md) for wiring and power details.
 
 ---
 

@@ -4,7 +4,6 @@
 
 ## P1. Never Fill In Unobtained Values from Memory (R4)
 
-- Web search is blocked across all providers; assume `web_search` is unavailable.
 - `pip` **works**. The official SDK was retrieved via `pip download --no-deps feetech-servo-sdk`.
 - **Run** obtained primary sources to capture golden outputs. Reading source code alone caused a 1-byte off-by-one misunderstanding of the `LENGTH` field definition.
 - Use unreachable sentinel values (such as `0xFF`) for unobtained items, and gate `WRITE` commands while `kRegisterMapVerified = false`.
@@ -60,14 +59,13 @@
 
 - **VPN environment**: `launch:143` sets `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` (replacing deprecated `ROS_LOCALHOST_ONLY=1`) for child processes only; separate terminal `ros2` CLI sessions do not inherit it.
 - **`upload_port`**: Pinned by-id in `platformio.ini` to prevent `pio run -t upload` from flashing an attached M5Stack ESP32-P4 (`/dev/ttyACM0`) by mistake. Update this when flashing a different ESP32 unit.
-- **GPIO12 is a strapping pin**: Changing the gripper servo PWM pin (`MSTE_GRIPPER_PIN=12`) is recommended when wiring physical hardware.
-- **Web search blocked**: Blocked across all providers; `pip` works.
+- **GPIO12 is a strapping pin**: Avoid using it for PWM servos (gripper has already been migrated to STS3235 bus ID 8 with `gripper_pwm: -1`).
 
 ## P9. Protocol Sync Pitfalls
 
 - PC-side C++ (`umeonigiri_serial_bridge`) compiles `firmware/main_board/src/meister_protocol.cpp` directly, guaranteeing **byte-for-byte** parity with `meister_protocol.h`.
 - Update `ros/config/meister_robot.yaml`, regenerate `hal/generated_config.h` via `tools/gen_config.py`, and update both firmware (`test_protocol.cpp`) and ROS 2 unit tests when changing axis counts.
-- Protocol axis counts (`steering 6ch` frozen frame with 4 physical STS3235 steering servos / `arm 4ch` / `gripper 1ch` / `rocker 4ch`) are generated from `ros/config/meister_robot.yaml` into `hal/generated_config.h`.
+- Protocol v2 axis counts (`steering 4ch` matching 4 physical STS3235 steering servos / `arm 4ch` / `gripper 1ch` / `rocker 4ch`) are generated from `ros/config/meister_robot.yaml` into `hal/generated_config.h`.
 
 ## P10. Unverified Values (Not Filled In by Guesswork)
 

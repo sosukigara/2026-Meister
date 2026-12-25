@@ -120,7 +120,7 @@ hal/bus_protocol ← Arduino-independent (testable with pio test -e native)
 | Arm J1 / J2 | FEETECH STS3235 12V (J1, ID 5) / RDS51150 or RDS5160 (J2, `GPIO 23`) | 2 | Bus (J1) + PWM (J2) |
 | Arm J3 / J4 / Gripper | FEETECH STS3235 12V | 1 + 1 + 1 | Bus IDs 6, 7, 8 (Waveshare 25514 / Akizuki 131227) |
 
-> Protocol axis counts (`steering 6ch` frozen frame with 4 physical STS3235 steering servos / `arm 4ch` / `gripper 1ch` / `rocker 4ch`) are derived from `ros/config/meister_robot.yaml` → `hal/generated_config.h` (R7).
+> Protocol axis counts (`steering 4ch` in Protocol v2 matching 4 physical STS3235 steering servos / `arm 4ch` / `gripper 1ch` / `rocker 4ch`) are derived from `ros/config/meister_robot.yaml` → `hal/generated_config.h` (R7).
 
 ## 8. Unverified Values (Not Filled In by Guesswork)
 
