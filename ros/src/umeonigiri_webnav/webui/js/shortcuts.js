@@ -9,6 +9,7 @@ const LETTER_SHORTCUTS = [
   ['z', 'undo'],
   ['c', 'clear'],
   ['v', 'toggleVision'],
+  ['d', 'toggleVisionDebug'],
   ['r', 'toggleRosbag'],
   ['p', 'openParams'],
   ['1', 'tabRoute'],

@@ -29,6 +29,15 @@ import {
   onConnectionChange,
 } from '../webui/js/api.js';
 import { summarizeParsed } from '../webui/js/command_panel.js';
+import {
+  buildVisionOverlay,
+  computeCenter,
+  createVisionDebug,
+  fitImageRect,
+  mapBoxToOverlay,
+  normalizeDetection,
+  resolveVisionState,
+} from '../webui/js/vision_debug.js';
 
 function createFakeElement(tag = 'div') {
   const listeners = new Map();
@@ -422,6 +431,339 @@ test('teleop_panel: stopDrive clears local drive state synchronously before asyn
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
     globalThis.fetch = prevFetch;
+  }
+});
+
+test('vision_debug: normalizeDetection accepts legacy center and bbox top-left + explicit center schemas', () => {
+  // Legacy /api/vision ROS Detection2D shape: x/y is the bbox center.
+  const legacy = normalizeDetection({ label: 'bottle', score: 0.87, x: 320, y: 240, width: 100, height: 80 });
+  assert.equal(legacy.label, 'bottle');
+  assert.equal(legacy.score, 0.87);
+  assert.equal(legacy.left, 270);
+  assert.equal(legacy.top, 200);
+  assert.equal(legacy.cx, 320);
+  assert.equal(legacy.cy, 240);
+
+  // Debug bbox shape: x/y top-left, w/h size, explicit cx/cy center, confidence alias.
+  const bbox = normalizeDetection({ label: 'cup', confidence: 0.5, x: 100, y: 50, w: 40, h: 20, cx: 120, cy: 60 });
+  assert.equal(bbox.score, 0.5);
+  assert.equal(bbox.left, 100);
+  assert.equal(bbox.top, 50);
+  assert.equal(bbox.width, 40);
+  assert.equal(bbox.height, 20);
+  assert.equal(bbox.cx, 120);
+  assert.equal(bbox.cy, 60);
+
+  // Top-left x/y with full width/height names inferred via cx/cy consistency.
+  const topLeft = normalizeDetection({ label: 'box', x: 100, y: 50, width: 40, height: 20, cx: 120, cy: 60 });
+  assert.equal(topLeft.left, 100);
+  assert.equal(topLeft.top, 50);
+  assert.equal(topLeft.cx, 120);
+  assert.equal(topLeft.cy, 60);
+
+  // Center x/y with explicit cx/cy stays center-origin.
+  const center = normalizeDetection({ label: 'box', x: 120, y: 60, width: 40, height: 20, cx: 120, cy: 60 });
+  assert.equal(center.left, 100);
+  assert.equal(center.top, 50);
+  assert.equal(center.cx, 120);
+  assert.equal(center.cy, 60);
+
+  // Missing/invalid fields never produce NaN coordinates.
+  const broken = normalizeDetection({ x: Number.NaN, y: 'oops', width: -10, height: undefined });
+  assert.equal(broken.label, 'unknown');
+  assert.equal(broken.score, 0);
+  assert.equal(broken.width, 0);
+  assert.equal(broken.height, 0);
+  assert.equal(broken.cx, 0);
+  assert.equal(broken.cy, 0);
+});
+
+test('vision_debug: fitImageRect preserves aspect ratio, centers, and guards bad sizes', () => {
+  const landscape = fitImageRect(1200, 800, 640, 480);
+  assert.ok(Math.abs(landscape.scale - 800 / 480) < 1e-9);
+  assert.ok(Math.abs(landscape.width - 3200 / 3) < 1e-6);
+  assert.equal(landscape.height, 800);
+  assert.ok(Math.abs(landscape.x - 200 / 3) < 1e-6);
+  assert.equal(landscape.y, 0);
+
+  const portrait = fitImageRect(1200, 800, 480, 640);
+  assert.equal(portrait.scale, 1.25);
+  assert.equal(portrait.width, 600);
+  assert.equal(portrait.height, 800);
+  assert.equal(portrait.x, 300);
+  assert.equal(portrait.y, 0);
+
+  // Letterbox along both axes is impossible for a single image; the fit touches one axis.
+  assert.equal(portrait.width / portrait.height, 480 / 640);
+  assert.deepEqual(fitImageRect(0, 800, 640, 480), { x: 0, y: 0, width: 0, height: 0, scale: 0 });
+  assert.deepEqual(fitImageRect(1200, 800, 0, 480), { x: 0, y: 0, width: 0, height: 0, scale: 0 });
+  assert.deepEqual(fitImageRect(Number.NaN, 800, 640, 480), { x: 0, y: 0, width: 0, height: 0, scale: 0 });
+});
+
+test('vision_debug: box-to-overlay mapping and center point scale with the fitted image rect', () => {
+  const image = { width: 640, height: 480 };
+  const detection = { label: 'bottle', score: 0.9, x: 320, y: 240, width: 100, height: 80 };
+  const normalized = normalizeDetection(detection);
+  assert.deepEqual(computeCenter(normalized), { cx: 320, cy: 240 });
+
+  const rect = fitImageRect(1280, 720, image.width, image.height);
+  assert.equal(rect.scale, 1.5);
+  assert.equal(rect.x, 160);
+  assert.equal(rect.y, 0);
+
+  const mapped = mapBoxToOverlay(normalized, image, rect);
+  assert.equal(mapped.left, 160 + 270 * 1.5);
+  assert.equal(mapped.top, 200 * 1.5);
+  assert.equal(mapped.width, 150);
+  assert.equal(mapped.height, 120);
+  assert.equal(mapped.cx, mapped.left + mapped.width / 2);
+  assert.equal(mapped.cy, mapped.top + mapped.height / 2);
+  // The mapped center must coincide with the scaled source center.
+  assert.ok(Math.abs(mapped.cx - (rect.x + 320 * rect.scale)) < 1e-9);
+  assert.ok(Math.abs(mapped.cy - (rect.y + 240 * rect.scale)) < 1e-9);
+
+  // On resize to a smaller viewport the same detection maps to a proportionally smaller overlay.
+  const smallRect = fitImageRect(640, 480, image.width, image.height);
+  const smallMapped = mapBoxToOverlay(normalized, image, smallRect);
+  assert.equal(smallMapped.left, 270);
+  assert.equal(smallMapped.top, 200);
+  assert.equal(smallMapped.width, 100);
+  assert.equal(smallMapped.height, 80);
+  assert.deepEqual(computeCenter(smallMapped), { cx: 320, cy: 240 });
+});
+
+test('vision_debug: resolveVisionState distinguishes live, stale, empty, stopped and disconnected', () => {
+  assert.equal(resolveVisionState(null).kind, 'no-image');
+  assert.equal(resolveVisionState(null).showImage, false);
+
+  const stopped = resolveVisionState({ monitor: false, has_frame: true, width: 640, height: 480 });
+  assert.equal(stopped.kind, 'no-monitor');
+  assert.equal(stopped.showImage, false);
+
+  const waiting = resolveVisionState({ monitor: true, has_frame: false });
+  assert.equal(waiting.kind, 'no-image');
+  assert.equal(waiting.label, '映像待ち');
+  assert.equal(waiting.showImage, false);
+
+  const live = resolveVisionState({ monitor: true, has_frame: true, stale: false, frame_age_ms: 40 });
+  assert.equal(live.kind, 'live');
+  assert.equal(live.showImage, true);
+
+  const staleFlag = resolveVisionState({ monitor: true, has_frame: true, stale: true, frame_age_ms: 100 });
+  assert.equal(staleFlag.kind, 'stale');
+  assert.equal(staleFlag.showImage, true);
+
+  const oldFrame = resolveVisionState({ monitor: true, has_frame: true, stale: false, frame_age_ms: 5000 });
+  assert.equal(oldFrame.kind, 'stale');
+
+  // Server unreachable for too long after the last good status must become stale.
+  const lostServer = resolveVisionState(
+    { monitor: true, has_frame: true, stale: false, frame_age_ms: 100 },
+    { nowMs: 10000, lastReceivedAt: 7000, staleAfterMs: 2500 },
+  );
+  assert.equal(lostServer.kind, 'stale');
+});
+
+test('vision_debug: buildVisionOverlay maps boxes and centers and hides geometry when empty', () => {
+  const status = {
+    monitor: true,
+    has_frame: true,
+    stale: false,
+    width: 640,
+    height: 480,
+    detections: [
+      { label: 'bottle', score: 0.9, x: 320, y: 240, width: 100, height: 80 },
+      { label: 'cup', confidence: 0.6, x: 40, y: 30, w: 80, h: 60, cx: 80, cy: 60 },
+    ],
+  };
+  const model = buildVisionOverlay(status, { width: 1280, height: 720 });
+  assert.equal(model.visible, true);
+  assert.equal(model.rect.scale, 1.5);
+  assert.equal(model.boxes.length, 2);
+  assert.equal(model.boxes[0].cx, 160 + 320 * 1.5);
+  assert.equal(model.boxes[0].cy, 0 + 240 * 1.5);
+  assert.equal(model.boxes[1].left, 160 + 40 * 1.5);
+  assert.equal(model.boxes[1].top, 30 * 1.5);
+  assert.equal(model.boxes[1].cx, model.boxes[1].left + model.boxes[1].width / 2);
+  assert.equal(model.boxes[1].cy, model.boxes[1].top + model.boxes[1].height / 2);
+  for (const box of model.boxes) {
+    assert.equal(box.cx, box.left + box.width / 2);
+    assert.equal(box.cy, box.top + box.height / 2);
+  }
+
+  const noFrame = buildVisionOverlay({ monitor: true, has_frame: false }, { width: 1280, height: 720 });
+  assert.equal(noFrame.visible, false);
+  assert.deepEqual(noFrame.boxes, []);
+  assert.equal(noFrame.state.kind, 'no-image');
+
+  const noViewport = buildVisionOverlay(status, { width: 0, height: 0 });
+  assert.equal(noViewport.visible, false);
+  assert.deepEqual(noViewport.boxes, []);
+});
+
+test('vision_debug: panel renders scaled overlay boxes and center markers, handles resize, stale, empty, and stream error', async () => {
+  const prevSetInterval = globalThis.setInterval;
+  const prevClearInterval = globalThis.clearInterval;
+  const prevSetTimeout = globalThis.setTimeout;
+  const prevClearTimeout = globalThis.clearTimeout;
+  const intervals = new Map();
+  const timeouts = new Map();
+  let nextId = 1;
+  globalThis.setInterval = (fn) => {
+    const id = nextId++;
+    intervals.set(id, fn);
+    return id;
+  };
+  globalThis.clearInterval = (id) => intervals.delete(id);
+  globalThis.setTimeout = (fn) => {
+    const id = nextId++;
+    timeouts.set(id, fn);
+    return id;
+  };
+  globalThis.clearTimeout = (id) => timeouts.delete(id);
+
+  const stageEl = Object.assign(createFakeElement('div'), { clientWidth: 1280, clientHeight: 720 });
+  const rootEl = createFakeElement('section');
+  const frameEl = createFakeElement('div');
+  const imageEl = createFakeElement('img');
+  const overlayEl = createFakeElement('div');
+  const emptyEl = createFakeElement('div');
+  const staleBannerEl = createFakeElement('div');
+  const badgeEl = createFakeElement('span');
+  const statuses = [];
+  let nextStatus = {
+    monitor: true,
+    has_frame: true,
+    stale: false,
+    fps: 12.5,
+    frame_age_ms: 40,
+    detection_age_ms: 90,
+    width: 640,
+    height: 480,
+    frame_id: 'camera',
+    detection_count: 2,
+    stream_url: '/api/vision.mjpg',
+    detections: [
+      { label: 'bottle', score: 0.9, x: 320, y: 240, width: 100, height: 80 },
+      { label: 'cup', confidence: 0.6, x: 40, y: 30, w: 80, h: 60, cx: 80, cy: 60 },
+    ],
+  };
+  try {
+    const panel = createVisionDebug({
+      rootEl,
+      stageEl,
+      frameEl,
+      imageEl,
+      overlayEl,
+      emptyEl,
+      emptyTitleEl: createFakeElement('p'),
+      emptyDetailEl: createFakeElement('p'),
+      staleBannerEl,
+      badgeEl,
+      metaEl: createFakeElement('span'),
+      countEl: createFakeElement('span'),
+      fpsEl: createFakeElement('span'),
+      ageEl: createFakeElement('span'),
+      resEl: createFakeElement('span'),
+      toggleEl: createFakeElement('button'),
+      openButtonEl: createFakeElement('button'),
+      closeButtonEl: createFakeElement('button'),
+      createElement: (tag) => createFakeElement(tag),
+      fetchStatus: async () => {
+        statuses.push(nextStatus);
+        return nextStatus;
+      },
+    });
+
+    panel.open();
+    await panel.poll();
+    assert.equal(panel.isOpen(), true);
+    assert.equal(rootEl.hidden, false);
+    assert.equal(frameEl.hidden, false);
+    assert.equal(emptyEl.hidden, true);
+    assert.equal(staleBannerEl.hidden, true);
+    assert.equal(badgeEl.textContent, '受信中');
+    assert.ok(imageEl.src.startsWith('/api/vision.mjpg?debug='));
+    assert.equal(overlayEl.children.length, 2);
+
+    const firstBox = overlayEl.children[0];
+    // 1280x720 stage with 640x480 image -> scale 1.5, x offset 160.
+    assert.equal(firstBox.style.left, `${160 + 270 * 1.5}px`);
+    assert.equal(firstBox.style.top, `${200 * 1.5}px`);
+    assert.equal(firstBox.style.width, `${100 * 1.5}px`);
+    assert.equal(firstBox.style.height, `${80 * 1.5}px`);
+    assert.equal(firstBox.dataset.label, 'bottle');
+    const center = firstBox.children[1];
+    assert.equal(center.className, 'vdbg-center');
+    // Center marker sits at the geometric center of its box.
+    assert.equal(center.style.left, `${(100 * 1.5) / 2}px`);
+    assert.equal(center.style.top, `${(80 * 1.5) / 2}px`);
+    assert.equal(firstBox.children[0].textContent, 'bottle 90%');
+
+    // Resize: changing the stage dimensions recomputes the fitted rect and overlay coordinates.
+    stageEl.clientWidth = 640;
+    stageEl.clientHeight = 480;
+    panel.relayout();
+    assert.equal(overlayEl.children.length, 2);
+    assert.equal(overlayEl.children[0].style.left, '270px');
+    assert.equal(overlayEl.children[0].style.top, '200px');
+    assert.equal(overlayEl.children[0].style.width, '100px');
+    assert.equal(overlayEl.children[0].style.height, '80px');
+
+    // Stale status shows the banner and dims the frame.
+    nextStatus = {
+      monitor: true,
+      has_frame: true,
+      stale: true,
+      frame_age_ms: 9000,
+      width: 640,
+      height: 480,
+      detections: [],
+    };
+    await panel.poll();
+    assert.equal(staleBannerEl.hidden, false);
+    assert.match(staleBannerEl.textContent, /映像が古い/);
+    assert.equal(frameEl.classList.contains('is-stale'), true);
+    assert.equal(badgeEl.textContent, '古い');
+    assert.equal(overlayEl.children.length, 0);
+
+    // Empty/no-image state hides the frame and clears the overlay.
+    nextStatus = { monitor: true, has_frame: false, stale: false, width: null, height: null, detections: [] };
+    await panel.poll();
+    assert.equal(frameEl.hidden, true);
+    assert.equal(emptyEl.hidden, false);
+    assert.equal(staleBannerEl.hidden, true);
+    assert.equal(badgeEl.textContent, '映像待ち');
+    assert.equal(overlayEl.children.length, 0);
+
+    // Stream error drops the source and retries via a timer.
+    nextStatus = {
+      monitor: true,
+      has_frame: true,
+      stale: false,
+      frame_age_ms: 30,
+      width: 640,
+      height: 480,
+      detections: [{ label: 'bottle', score: 0.9, x: 320, y: 240, width: 100, height: 80 }],
+    };
+    await panel.poll();
+    assert.ok(imageEl.src.startsWith('/api/vision.mjpg?debug='));
+    imageEl.dispatch('error');
+    assert.equal(imageEl.src, '');
+    assert.equal(imageEl.hidden, true);
+    assert.equal(timeouts.size, 1);
+
+    panel.close();
+    assert.equal(panel.isOpen(), false);
+    assert.equal(rootEl.hidden, true);
+    assert.equal(intervals.size, 0);
+    assert.equal(timeouts.size, 0);
+    assert.equal(overlayEl.children.length, 0);
+  } finally {
+    globalThis.setInterval = prevSetInterval;
+    globalThis.clearInterval = prevClearInterval;
+    globalThis.setTimeout = prevSetTimeout;
+    globalThis.clearTimeout = prevClearTimeout;
   }
 });
 

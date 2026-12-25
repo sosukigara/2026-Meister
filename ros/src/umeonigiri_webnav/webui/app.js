@@ -22,6 +22,7 @@ import { createParamPanel } from './js/param_panel.js';
 import { createRosbagControl } from './js/rosbag_control.js';
 import { createShortcuts } from './js/shortcuts.js';
 import { createTeleopPanel } from './js/teleop_panel.js';
+import { createVisionDebug } from './js/vision_debug.js';
 import { createVisionPanel } from './js/vision_panel.js';
 import { createWaypointPanel } from './js/waypoints.js';
 import { clock, degrees, meters, position } from './js/format.js';
@@ -265,6 +266,42 @@ const vision = createVisionPanel({
       tone,
     });
   },
+});
+
+const visionDebug = createVisionDebug({
+  rootEl: el('vision-debug-view'),
+  stageEl: el('vdbg-stage'),
+  frameEl: el('vdbg-frame'),
+  imageEl: el('vdbg-image'),
+  overlayEl: el('vdbg-overlay'),
+  emptyEl: el('vdbg-empty'),
+  emptyTitleEl: el('vdbg-empty-title'),
+  emptyDetailEl: el('vdbg-empty-detail'),
+  staleBannerEl: el('vdbg-stale-banner'),
+  badgeEl: el('vdbg-badge'),
+  metaEl: el('vdbg-meta'),
+  countEl: el('vdbg-count'),
+  fpsEl: el('vdbg-fps'),
+  ageEl: el('vdbg-age'),
+  resEl: el('vdbg-res'),
+  toggleEl: el('btn-vdbg-toggle'),
+  openButtonEl: el('btn-vision-debug'),
+  closeButtonEl: el('btn-vision-debug-close'),
+  onBeforeOpen: () => {
+    teleopPanel.stopDrive({ sendRequest: false });
+    el('map-pane').hidden = true;
+    el('dock-splitter').hidden = true;
+    el('inspector-dock').hidden = true;
+  },
+  onAfterClose: () => {
+    el('map-pane').hidden = false;
+    el('dock-splitter').hidden = false;
+    el('inspector-dock').hidden = false;
+    mapView.resize();
+    refreshAll(false);
+  },
+  onToggleMonitor: () => vision.toggle(),
+  onNotice: (message, kind) => (kind === 'error' ? log.error(message) : log.info(message)),
 });
 
 const mode = createModePanel({
@@ -856,6 +893,7 @@ createShortcuts({
     startCoverage,
     cancel: cancelTour,
     toggleVision: () => vision.toggle(),
+    toggleVisionDebug: () => visionDebug.toggle(),
     toggleRosbag: () => rosbag.toggle(),
     openParams: () => {
       teleopPanel.stopDrive();

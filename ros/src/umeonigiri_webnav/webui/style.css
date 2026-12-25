@@ -1461,6 +1461,218 @@ h1, h2 { font-size: inherit; font-weight: 500; }
 }
 .vision-dialog-stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
 
+/* ---------- Vision Debug View (full-workbench camera + detection overlay) ---------- */
+
+.vision-debug-view {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.vdbg-head { gap: 12px; }
+.vdbg-meta {
+  font-size: 12.5px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.vdbg-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.vdbg-legend-box {
+  width: 12px;
+  height: 10px;
+  border: 1.5px solid var(--cyan);
+  flex: none;
+}
+.vdbg-legend-center {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--amber);
+  border-radius: 50%;
+  flex: none;
+}
+#btn-vision-debug.is-active {
+  background: var(--surface-2);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.vdbg-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: #07080a;
+}
+
+.vdbg-frame {
+  position: absolute;
+  background: #090a0d;
+  overflow: hidden;
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+}
+.vdbg-frame.is-stale .vdbg-image { opacity: 0.42; }
+
+.vdbg-image {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.vdbg-image[hidden] { display: none; }
+
+.vdbg-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.vdbg-box {
+  position: absolute;
+  border: 1.5px solid var(--cyan);
+  min-width: 2px;
+  min-height: 2px;
+}
+.vdbg-box-label {
+  position: absolute;
+  left: -1.5px;
+  top: -1.5px;
+  padding: 1px 5px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ink);
+  background: rgba(13, 14, 18, 0.86);
+  border: 1px solid var(--cyan);
+  pointer-events: none;
+}
+.vdbg-center {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.vdbg-center::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  margin-top: -0.5px;
+  background: var(--amber);
+}
+.vdbg-center::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  margin-left: -0.5px;
+  background: var(--amber);
+}
+.vdbg-center i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--amber);
+  border: 1px solid var(--bg);
+}
+
+.vdbg-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  color: var(--ink-3);
+  background: var(--bg);
+  z-index: 2;
+}
+.vdbg-empty[hidden] { display: none; }
+.vdbg-empty-title {
+  margin: 0;
+  font-size: 18px;
+  color: var(--ink-2);
+}
+.vdbg-empty-detail {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+.vdbg-stale-banner {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--amber);
+  background: rgba(13, 14, 18, 0.92);
+  border: 1px solid var(--amber);
+  border-radius: var(--r-xs);
+  white-space: nowrap;
+  z-index: 3;
+  pointer-events: none;
+}
+.vdbg-stale-banner[hidden] { display: none; }
+
+.vdbg-hud {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  height: 28px;
+  padding: 0 10px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--ink-2);
+  background: rgba(13, 14, 18, 0.88);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  z-index: 2;
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .vdbg-legend { display: none; }
+  .vdbg-head { gap: 6px; }
+}
+
 .help-list { margin: 0; display: grid; grid-template-columns: 1fr; }
 .help-list > div {
   display: flex;
