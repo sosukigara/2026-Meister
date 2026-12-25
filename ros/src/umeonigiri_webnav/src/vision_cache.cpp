@@ -186,18 +186,29 @@ nlohmann::json VisionCache::Status() const {
   payload["width"] = has_frame_ ? nlohmann::json(width_) : nlohmann::json(nullptr);
   payload["height"] = has_frame_ ? nlohmann::json(height_) : nlohmann::json(nullptr);
   payload["frame_id"] = has_frame_ ? nlohmann::json(frame_id_) : nlohmann::json(nullptr);
+  payload["stale_after_ms"] = stale_after_ms_;
   payload["detection_count"] = detection_count_;
   payload["detection_age_ms"] =
       has_detections_ ? nlohmann::json(AgeMs(now, detections_at_)) : nlohmann::json(nullptr);
 
   nlohmann::json list = nlohmann::json::array();
   for (const VisionDetection& detection : detections_) {
+    // x/y are the bbox center (vision_msgs bbox.center); cx/cy are the explicit
+    // center marker and w/h alias width/height for the debug overlay contract.
+    const double x = Round(detection.x, 1);
+    const double y = Round(detection.y, 1);
+    const double width = Round(detection.width, 1);
+    const double height = Round(detection.height, 1);
     list.push_back(nlohmann::json{{"label", detection.label},
                                   {"score", Round(detection.score, 3)},
-                                  {"x", Round(detection.x, 1)},
-                                  {"y", Round(detection.y, 1)},
-                                  {"width", Round(detection.width, 1)},
-                                  {"height", Round(detection.height, 1)}});
+                                  {"x", x},
+                                  {"y", y},
+                                  {"width", width},
+                                  {"height", height},
+                                  {"w", width},
+                                  {"h", height},
+                                  {"cx", x},
+                                  {"cy", y}});
   }
   payload["detections"] = std::move(list);
   return payload;

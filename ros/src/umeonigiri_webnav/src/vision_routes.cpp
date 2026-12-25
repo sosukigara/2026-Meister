@@ -66,6 +66,8 @@ void RegisterVisionRoutes(httplib::Server& server, VisionSource& vision_source) 
     json payload = vision_source.Status();
     payload["image_url"] = "/api/vision.jpg";
     payload["stream_url"] = "/api/vision.mjpg";
+    // Polled status must never be served from a browser/proxy cache.
+    res.set_header("Cache-Control", "no-store");
     SendJson(res, payload);
   });
 
@@ -78,6 +80,7 @@ void RegisterVisionRoutes(httplib::Server& server, VisionSource& vision_source) 
     }
     // no-store prevents caching stale frames.
     res.set_header("Cache-Control", "no-store");
+    res.set_header("X-Seq", std::to_string(frame->seq));
     res.set_content(frame->jpeg, "image/jpeg");
   });
 

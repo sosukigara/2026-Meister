@@ -96,6 +96,7 @@ TEST(VisionCacheStatus, EmptyCacheReportsNoFrame) {
   EXPECT_TRUE(status.at("width").is_null());
   EXPECT_TRUE(status.at("frame_id").is_null());
   EXPECT_EQ(status.at("seq").get<long>(), 0);
+  EXPECT_EQ(status.at("stale_after_ms").get<int>(), kStaleAfterMs);
   EXPECT_EQ(status.at("detection_count").get<std::size_t>(), 0u);
   EXPECT_TRUE(status.at("detections").empty());
 }
@@ -106,7 +107,13 @@ TEST(VisionCacheStatus, KeySetIsTheFrontendContract) {
   EXPECT_EQ(KeysOf(cache.Status()),
             (std::vector<std::string>{"detection_age_ms", "detection_count", "detections",
                                       "fps", "frame_age_ms", "frame_id", "has_frame",
-                                      "height", "seq", "stale", "width"}));
+                                      "height", "seq", "stale", "stale_after_ms", "width"}));
+}
+
+TEST(VisionCacheStatus, StaleThresholdIsReportedToFrontend) {
+  VisionCache cache(123);
+
+  EXPECT_EQ(cache.Status().at("stale_after_ms").get<int>(), 123);
 }
 
 TEST(VisionCacheFrame, StoresShapeAndFrameId) {
@@ -201,6 +208,41 @@ TEST(VisionCacheDetections, MapsIdToLabelAndBboxToPixels) {
   EXPECT_DOUBLE_EQ(first.at("y").get<double>(), 20.0);
   EXPECT_DOUBLE_EQ(first.at("width").get<double>(), 4.0);
   EXPECT_DOUBLE_EQ(first.at("height").get<double>(), 6.0);
+  // The debug overlay needs the explicit center marker and w/h aliases.
+  EXPECT_DOUBLE_EQ(first.at("cx").get<double>(), 10.0);
+  EXPECT_DOUBLE_EQ(first.at("cy").get<double>(), 20.0);
+  EXPECT_DOUBLE_EQ(first.at("w").get<double>(), 4.0);
+  EXPECT_DOUBLE_EQ(first.at("h").get<double>(), 6.0);
+  EXPECT_EQ(KeysOf(first),
+            (std::vector<std::string>{"cx", "cy", "h", "height", "label", "score",
+                                      "w", "width", "x", "y"}));
+}
+
+TEST(VisionCacheDetections, CenterPointMatchesHalfExtentsWhenBboxIsOffCenter) {
+  VisionCache cache;
+
+  cache.SetDetections(MakeArray({MakeDetection("bottle", 0.42, 15.5, 30.5, 9.0, 11.0)}));
+
+  const json detection = cache.Status().at("detections").at(0);
+  EXPECT_DOUBLE_EQ(detection.at("cx").get<double>(), 15.5);
+  EXPECT_DOUBLE_EQ(detection.at("cy").get<double>(), 30.5);
+  EXPECT_DOUBLE_EQ(detection.at("w").get<double>(), 9.0);
+  EXPECT_DOUBLE_EQ(detection.at("h").get<double>(), 11.0);
+}
+
+TEST(VisionCacheDetections, StaleFrameStillReportsLastDetections) {
+  VisionCache cache(20);
+  ASSERT_TRUE(cache.SetFrame(MakeImage()));
+  cache.SetDetections(MakeArray({MakeDetection("cup", 0.8, 5.0, 6.0, 2.0, 4.0)}));
+
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+
+  const json status = cache.Status();
+  EXPECT_TRUE(status.at("has_frame").get<bool>());
+  EXPECT_TRUE(status.at("stale").get<bool>());
+  ASSERT_EQ(status.at("detections").size(), 1u);
+  EXPECT_DOUBLE_EQ(status.at("detections").at(0).at("cx").get<double>(), 5.0);
+  EXPECT_DOUBLE_EQ(status.at("detections").at(0).at("cy").get<double>(), 6.0);
 }
 
 TEST(VisionCacheDetections, SortedByScoreAndBounded) {

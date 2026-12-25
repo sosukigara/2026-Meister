@@ -165,7 +165,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_estop_routes test/test_estop_routes.cpp)
   target_link_libraries(test_estop_routes umeonigiri_webnav_core)
 
-  set_tests_properties(test_command_routes test_teleop_routes
+  set_tests_properties(test_command_routes test_teleop_routes test_estop_routes
     PROPERTIES ENVIRONMENT "ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST")
 endif()
 

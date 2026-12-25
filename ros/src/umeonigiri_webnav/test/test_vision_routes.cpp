@@ -13,10 +13,15 @@
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
+#include <opencv2/core.hpp>
+#include <sensor_msgs/msg/image.hpp>
+#include <vision_msgs/msg/detection2_d_array.hpp>
 
 #include "stub_param_source.hpp"
 #include "umeonigiri_webnav/http_app.hpp"
 #include "umeonigiri_webnav/ports.hpp"
+#include "umeonigiri_webnav/vision_cache.hpp"
+#include "umeonigiri_webnav/vision_routes.hpp"
 
 namespace umeonigiri_webnav {
 namespace {
@@ -185,6 +190,7 @@ TEST(VisionRoutesFrame, ServesJpegWithNoStore) {
   ASSERT_EQ(reply.status, 200);
   EXPECT_EQ(reply.Header("Content-Type"), "image/jpeg");
   EXPECT_EQ(reply.Header("Cache-Control"), "no-store");
+  EXPECT_EQ(reply.Header("X-Seq"), "1");
   EXPECT_EQ(reply.body, jpeg);
 }
 
@@ -301,6 +307,171 @@ TEST(VisionRoutesStream, EnforcesMaxConcurrentStreamsAfterSequentialCloses) {
 
   ASSERT_TRUE(overflow);
   EXPECT_EQ(overflow->status, 503);
+}
+
+// --- Debug contract over HTTP backed by the real VisionCache (no ROS needed) ---
+
+sensor_msgs::msg::Image MakeTestImage(int width = 32, int height = 24) {
+  sensor_msgs::msg::Image msg;
+  msg.width = static_cast<uint32_t>(width);
+  msg.height = static_cast<uint32_t>(height);
+  msg.encoding = "bgr8";
+  msg.step = static_cast<uint32_t>(width) * 3;
+  msg.data.assign(static_cast<std::size_t>(msg.step) * height, 40);
+  msg.header.frame_id = "camera";
+  return msg;
+}
+
+vision_msgs::msg::Detection2D MakeTestDetection(const std::string& label, double score,
+                                                double cx, double cy, double width,
+                                                double height) {
+  vision_msgs::msg::Detection2D detection;
+  detection.id = label;
+  vision_msgs::msg::ObjectHypothesisWithPose hypothesis;
+  hypothesis.hypothesis.class_id = "0";
+  hypothesis.hypothesis.score = score;
+  detection.results.push_back(hypothesis);
+  detection.bbox.center.position.x = cx;
+  detection.bbox.center.position.y = cy;
+  detection.bbox.size_x = width;
+  detection.bbox.size_y = height;
+  return detection;
+}
+
+class CacheVisionSource : public VisionSource {
+ public:
+  explicit CacheVisionSource(int stale_after_ms = kStaleAfterMs) : cache_(stale_after_ms) {}
+
+  json Status() override { return cache_.Status(); }
+  std::optional<VisionFrame> Latest(long after_seq, double timeout_s) override {
+    return cache_.Latest(after_seq, timeout_s);
+  }
+  void SetEnabled(bool enabled) override { enabled_ = enabled; }
+  bool IsEnabled() const override { return enabled_; }
+
+  VisionCache& cache() { return cache_; }
+
+ private:
+  VisionCache cache_;
+  bool enabled_ = true;
+};
+
+class CacheHttpServer {
+ public:
+  CacheHttpServer(int stale_after_ms = kStaleAfterMs) : vision_(stale_after_ms) {
+    RegisterVisionRoutes(server_, vision_);
+    port_ = server_.bind_to_any_port("127.0.0.1");
+    thread_ = std::thread([this] { server_.listen_after_bind(); });
+    server_.wait_until_ready();
+    client_ = std::make_unique<httplib::Client>("127.0.0.1", port_);
+    client_->set_read_timeout(5, 0);
+  }
+  ~CacheHttpServer() {
+    server_.stop();
+    if (thread_.joinable()) {
+      thread_.join();
+    }
+  }
+  CacheHttpServer(const CacheHttpServer&) = delete;
+  CacheHttpServer& operator=(const CacheHttpServer&) = delete;
+
+  CacheVisionSource& vision() { return vision_; }
+  Reply Get(const std::string& path) { return ToReply(client_->Get(path)); }
+
+ private:
+  httplib::Server server_;
+  CacheVisionSource vision_;
+  int port_ = 0;
+  std::thread thread_;
+  std::unique_ptr<httplib::Client> client_;
+};
+
+TEST(VisionDebugContract, ServesImageAndDetectionsWithCenterPoints) {
+  CacheHttpServer server;
+  ASSERT_TRUE(server.vision().cache().SetFrame(MakeTestImage(64, 48)));
+  vision_msgs::msg::Detection2DArray detections;
+  detections.detections.push_back(MakeTestDetection("cup", 0.875, 40.0, 20.0, 12.0, 8.0));
+  server.vision().cache().SetDetections(detections);
+
+  const Reply reply = server.Get("/api/vision");
+
+  ASSERT_EQ(reply.status, 200);
+  EXPECT_EQ(reply.Header("Content-Type"), "application/json");
+  EXPECT_EQ(reply.Header("Cache-Control"), "no-store");
+  const json payload = json::parse(reply.body);
+  EXPECT_TRUE(payload.at("has_frame").get<bool>());
+  EXPECT_FALSE(payload.at("stale").get<bool>());
+  EXPECT_EQ(payload.at("width").get<int>(), 64);
+  EXPECT_EQ(payload.at("height").get<int>(), 48);
+  EXPECT_EQ(payload.at("seq").get<long>(), 1);
+  EXPECT_EQ(payload.at("stale_after_ms").get<int>(), kStaleAfterMs);
+  EXPECT_EQ(payload.at("image_url").get<std::string>(), "/api/vision.jpg");
+  EXPECT_EQ(payload.at("stream_url").get<std::string>(), "/api/vision.mjpg");
+  ASSERT_EQ(payload.at("detections").size(), 1u);
+  const json& d = payload.at("detections").at(0);
+  EXPECT_EQ(d.at("label").get<std::string>(), "cup");
+  EXPECT_DOUBLE_EQ(d.at("score").get<double>(), 0.875);
+  EXPECT_DOUBLE_EQ(d.at("x").get<double>(), 40.0);
+  EXPECT_DOUBLE_EQ(d.at("y").get<double>(), 20.0);
+  EXPECT_DOUBLE_EQ(d.at("width").get<double>(), 12.0);
+  EXPECT_DOUBLE_EQ(d.at("height").get<double>(), 8.0);
+  EXPECT_DOUBLE_EQ(d.at("w").get<double>(), 12.0);
+  EXPECT_DOUBLE_EQ(d.at("h").get<double>(), 8.0);
+  EXPECT_DOUBLE_EQ(d.at("cx").get<double>(), 40.0);
+  EXPECT_DOUBLE_EQ(d.at("cy").get<double>(), 20.0);
+
+  const Reply snapshot = server.Get(payload.at("image_url").get<std::string>());
+  ASSERT_EQ(snapshot.status, 200);
+  EXPECT_EQ(snapshot.Header("Content-Type"), "image/jpeg");
+  EXPECT_EQ(snapshot.Header("Cache-Control"), "no-store");
+  EXPECT_EQ(snapshot.Header("X-Seq"), "1");
+  ASSERT_GE(snapshot.body.size(), 4u);
+  EXPECT_EQ(snapshot.body.compare(0, 2, "\xff\xd8"), 0);
+}
+
+TEST(VisionDebugContract, EmptyCacheReportsNoFrameAndNullFields) {
+  CacheHttpServer server;
+
+  const Reply reply = server.Get("/api/vision");
+
+  ASSERT_EQ(reply.status, 200);
+  const json payload = json::parse(reply.body);
+  EXPECT_FALSE(payload.at("has_frame").get<bool>());
+  EXPECT_FALSE(payload.at("stale").get<bool>());
+  EXPECT_TRUE(payload.at("frame_age_ms").is_null());
+  EXPECT_TRUE(payload.at("width").is_null());
+  EXPECT_TRUE(payload.at("height").is_null());
+  EXPECT_TRUE(payload.at("frame_id").is_null());
+  EXPECT_EQ(payload.at("seq").get<long>(), 0);
+  EXPECT_EQ(payload.at("detection_count").get<std::size_t>(), 0u);
+  EXPECT_TRUE(payload.at("detections").empty());
+  EXPECT_EQ(payload.at("stale_after_ms").get<int>(), kStaleAfterMs);
+  EXPECT_EQ(payload.at("image_url").get<std::string>(), "/api/vision.jpg");
+
+  EXPECT_EQ(server.Get("/api/vision.jpg").status, 404);
+}
+
+TEST(VisionDebugContract, StaleFrameIsFlaggedAndKeepsServingLastImage) {
+  CacheHttpServer server(20);
+  ASSERT_TRUE(server.vision().cache().SetFrame(MakeTestImage()));
+  vision_msgs::msg::Detection2DArray detections;
+  detections.detections.push_back(MakeTestDetection("bottle", 0.6, 10.0, 12.0, 4.0, 4.0));
+  server.vision().cache().SetDetections(detections);
+
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+
+  const Reply reply = server.Get("/api/vision");
+  ASSERT_EQ(reply.status, 200);
+  const json payload = json::parse(reply.body);
+  EXPECT_TRUE(payload.at("has_frame").get<bool>());
+  EXPECT_TRUE(payload.at("stale").get<bool>());
+  EXPECT_GE(payload.at("frame_age_ms").get<int>(), 20);
+  ASSERT_EQ(payload.at("detections").size(), 1u);
+  EXPECT_DOUBLE_EQ(payload.at("detections").at(0).at("cx").get<double>(), 10.0);
+  EXPECT_DOUBLE_EQ(payload.at("detections").at(0).at("cy").get<double>(), 12.0);
+  const Reply snapshot = server.Get("/api/vision.jpg");
+  ASSERT_EQ(snapshot.status, 200);
+  EXPECT_EQ(snapshot.Header("X-Seq"), "1");
 }
 
 }  // namespace

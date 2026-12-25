@@ -56,6 +56,8 @@
       <span id="rosbag-label">録画</span>
     </button>
     <span class="v-rule" aria-hidden="true"></span>
+    <button id="btn-vision-debug" class="btn btn-ghost btn-sm" type="button"
+            title="画像認識デバッグ (D)" aria-pressed="false">画像デバッグ</button>
     <button id="btn-maps" class="btn btn-ghost btn-sm" type="button" aria-haspopup="dialog">保存地図</button>
     <button id="btn-params" class="btn btn-ghost btn-sm" type="button" title="ROS パラメータ (P)" aria-haspopup="dialog">パラメータ</button>
     <button id="btn-help" class="btn btn-icon btn-sm" type="button" title="キーボード操作 (?)" aria-label="キーボード操作" aria-haspopup="dialog">
@@ -71,7 +73,7 @@
 <!-- 2. Foxglove-style Docked Workbench -->
 <main class="workbench">
   <!-- Left Primary Panel: 2D Map -->
-  <section class="panel map-pane" aria-label="2D マップ">
+  <section class="panel map-pane" id="map-pane" aria-label="2D マップ">
     <div class="panel-head">
       <span class="panel-title">2D マップ</span>
       <span class="live-stamp" id="map-live-stamp" title="SLAM 地図の最終更新時刻" hidden></span>
@@ -447,6 +449,42 @@
       </div>
     </section>
   </aside>
+
+  <!-- Vision Debug View: full-workbench large camera image + detection overlay -->
+  <section class="vision-debug-view" id="vision-debug-view" aria-label="画像認識デバッグ" hidden>
+    <div class="panel-head vdbg-head">
+      <span class="panel-title">画像認識デバッグ</span>
+      <span class="status-text" id="vdbg-badge" data-tone="idle">待機</span>
+      <span class="vdbg-meta" id="vdbg-meta">—</span>
+      <div class="panel-tools">
+        <span class="vdbg-legend"><span class="vdbg-legend-box" aria-hidden="true"></span>検出枠</span>
+        <span class="vdbg-legend"><span class="vdbg-legend-center" aria-hidden="true"></span>中心点</span>
+        <button id="btn-vdbg-toggle" class="switch" type="button" role="switch"
+                aria-checked="true" aria-label="カメラ配信 ON/OFF" title="カメラ配信 ON/OFF">
+          <span class="switch-track" aria-hidden="true"><span class="switch-dot"></span></span>
+        </button>
+        <button id="btn-vision-debug-close" class="btn btn-ghost btn-sm" type="button"
+                title="マップ画面に戻る (Esc は停止操作のため D またはこのボタン)">ナビに戻る</button>
+      </div>
+    </div>
+    <div class="vdbg-stage" id="vdbg-stage">
+      <div class="vdbg-frame" id="vdbg-frame" hidden>
+        <img id="vdbg-image" class="vdbg-image" alt="画像認識デバッグのカメラ映像" hidden>
+      </div>
+      <div class="vdbg-overlay" id="vdbg-overlay" aria-hidden="true"></div>
+      <div class="vdbg-empty" id="vdbg-empty">
+        <p class="vdbg-empty-title" id="vdbg-empty-title">映像がありません</p>
+        <p class="vdbg-empty-detail" id="vdbg-empty-detail">カメラ配信を待っています</p>
+      </div>
+      <div class="vdbg-stale-banner" id="vdbg-stale-banner" role="status" hidden>映像が古い</div>
+      <div class="vdbg-hud" aria-hidden="true">
+        <span><b class="meta-k">DET</b> <span id="vdbg-count">0 件</span></span>
+        <span><b class="meta-k">FPS</b> <span id="vdbg-fps">—</span></span>
+        <span><b class="meta-k">AGE</b> <span id="vdbg-age">—</span></span>
+        <span><b class="meta-k">RES</b> <span id="vdbg-res">—</span></span>
+      </div>
+    </div>
+  </section>
 </main>
 
 <!-- 3. Bottom Telemetry Status Bar -->
@@ -602,6 +640,7 @@
       <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>経路 / 手動 / アーム / 指令 / ログ タブ切替</dd></div>
       <div><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 矢印</dt><dd>手動走行（手動タブの WASD 有効時）</dd></div>
       <div><dt><kbd>V</kbd></dt><dd>カメラ配信 ON / OFF</dd></div>
+      <div><dt><kbd>D</kbd></dt><dd>画像認識デバッグ画面の表示 / 終了</dd></div>
       <div><dt><kbd>R</kbd></dt><dd>ROSBAG 録画 開始 / 停止</dd></div>
       <div><dt><kbd>P</kbd></dt><dd>ROS パラメータ編集</dd></div>
       <div><dt><kbd>Shift</kbd>+クリック</dt><dd>初期位置 (AMCL) を設定</dd></div>
