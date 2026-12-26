@@ -48,6 +48,7 @@ amcl:
 bt_navigator:
   ros__parameters:
     use_sim_time: true
+    bond_heartbeat_period: 0.02
     global_frame: map
     robot_base_frame: base_footprint
     odom_topic: /odom
@@ -66,6 +67,7 @@ bt_navigator:
 controller_server:
   ros__parameters:
     use_sim_time: true
+    bond_heartbeat_period: 0.02
     controller_frequency: 50.0
     min_x_velocity_threshold: 0.001
     min_y_velocity_threshold: 0.01
@@ -122,6 +124,7 @@ controller_server:
 planner_server:
   ros__parameters:
     use_sim_time: true
+    bond_heartbeat_period: 0.02
     expected_planner_frequency: 5.0
     planner_plugins: ["GridBased"]
     GridBased:
@@ -139,6 +142,7 @@ planner_server:
 behavior_server:
   ros__parameters:
     use_sim_time: true
+    bond_heartbeat_period: 0.02
     costmap_topic: local_costmap/costmap_raw
     footprint_topic: local_costmap/published_footprint
     cycle_frequency: 5.0
@@ -162,6 +166,7 @@ behavior_server:
 velocity_smoother:
   ros__parameters:
     use_sim_time: true
+    bond_heartbeat_period: 0.02
     # Match 50 Hz controller rate with a non-interfering envelope when smoother path is enabled.
     smoothing_frequency: 50.0
     scale_velocities: true
@@ -261,6 +266,7 @@ map_server:
 map_saver:
   ros__parameters:
     use_sim_time: true
+    bond_heartbeat_period: 0.02
     save_map_timeout: 5.0
     free_thresh_default: 0.25
     occupied_thresh_default: 0.65

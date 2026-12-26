@@ -18,7 +18,8 @@ using NavigateToPose = nav2_msgs::action::NavigateToPose;
 using NavigateThroughPoses = nav2_msgs::action::NavigateThroughPoses;
 
 constexpr auto kNavigationWait = std::chrono::seconds(2);
-constexpr auto kNavigationPoll = std::chrono::milliseconds(150);
+// Poll fast enough that startup readiness detection does not add a visible delay.
+constexpr auto kNavigationPoll = std::chrono::milliseconds(25);
 constexpr auto kActionServerWait = std::chrono::milliseconds(200);
 constexpr auto kResultPoll = std::chrono::milliseconds(10);
 // Bound waits so an unresponsive server cannot hang Stop().

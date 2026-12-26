@@ -99,10 +99,19 @@ def generate_launch_description():
                 name='lifecycle_manager_navigation',
                 parameters=[{
                     'use_sim_time': sim_time_bool,
-                    'autostart': True,
+                    # Activation is gated on costmap TF readiness by nav2_tf_gate:
+                    # Nav2TfGate issues CONFIGURE, waits for map/odom -> base TF, then RESUME.
+                    'autostart': False,
                     'bond_timeout': 10.0,
                     'node_names': managed_nodes,
                 }],
+                extra_arguments=intra,
+            ),
+            ComposableNode(
+                package='umeonigiri_autonomy',
+                plugin='umeonigiri_autonomy::Nav2TfGate',
+                name='nav2_tf_gate',
+                parameters=[{'use_sim_time': sim_time_bool}],
                 extra_arguments=intra,
             ),
             ComposableNode(
@@ -128,6 +137,7 @@ def generate_launch_description():
                     'use_sim_time': sim_time_bool,
                     'save_map_timeout': 30.0,
                     'map_subscribe_transient_local': True,
+                    'bond_heartbeat_period': 0.02,
                 }],
                 extra_arguments=intra,
             ),

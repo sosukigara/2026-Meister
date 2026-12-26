@@ -312,6 +312,8 @@ PY
 
 FAST_CONTAINER="$WS/install/.meister_component_container"
 FAST_CONTAINER_SRC="$WORKSPACE_ROOT/scripts/meister_fast_container.cpp"
+GZ_FAST_START="$WS/install/.meister_gz_fast_start.so"
+GZ_FAST_START_SRC="$WORKSPACE_ROOT/scripts/meister_gz_fast_start.cpp"
 PLAN_COMPILER="$WORKSPACE_ROOT/scripts/compile_launch_plan.py"
 ROS_PREFIX="${ROS_SETUP%/setup.bash}"
 
@@ -334,6 +336,25 @@ _ensure_fast_container() {
       -o "$tmp"; then
         chmod 0755 "$tmp"
         mv "$tmp" "$FAST_CONTAINER"
+    else
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+_ensure_gz_fast_start() {
+    [[ "${MEISTER_GZ_FAST_START:-1}" != "0" ]] || return 1
+    [[ -f "$GZ_FAST_START_SRC" && -d "$WS/install" ]] || return 1
+    if [[ -f "$GZ_FAST_START" && "$GZ_FAST_START" -nt "$GZ_FAST_START_SRC" ]]; then
+        return 0
+    fi
+    command -v g++ >/dev/null 2>&1 || return 1
+    local cxx=(g++) tmp
+    command -v ccache >/dev/null 2>&1 && cxx=(ccache g++)
+    tmp="$(mktemp "${GZ_FAST_START}.XXXXXX")"
+    if "${cxx[@]}" -O2 -fPIC -shared -std=c++17 "$GZ_FAST_START_SRC" -ldl -o "$tmp"; then
+        chmod 0755 "$tmp"
+        mv "$tmp" "$GZ_FAST_START"
     else
         rm -f "$tmp"
         return 1
@@ -566,6 +587,13 @@ if (( ${#EXTRA_LAUNCH_ARGS[@]} > 0 || ${#ECO_LAUNCH_ARGS[@]} > 0 )) || (( ! SIM 
     unset _sig
 fi
 
+if (( SIM )) && _ensure_gz_fast_start; then
+    export MEISTER_GZ_FAST_START_SO="$GZ_FAST_START"
+    PLAN_KEY="${PLAN_KEY}_gzfast"
+else
+    unset MEISTER_GZ_FAST_START_SO
+fi
+
 MANIFEST_CACHE="$WS/install/.meister_launch_plan_${PLAN_KEY}.manifest"
 PROCS_CACHE="$WS/install/.meister_launch_procs_${PLAN_KEY}.sh"
 
@@ -573,7 +601,7 @@ _plan_cache_fresh() {
     [[ -s "$MANIFEST_CACHE" && -s "$PROCS_CACHE" ]] || return 1
     local f
     for f in \
-      "$_SELF" "$0" "$PLAN_COMPILER" \
+      "$_SELF" "$0" "$PLAN_COMPILER" "$GZ_FAST_START" \
       "$WS/install/setup.bash" "$WS/install/local_setup.bash" \
       "$WS/install/umeonigiri_autonomy/share/umeonigiri_autonomy/launch"/*.py \
       "$WS/install/umeonigiri_autonomy/share/umeonigiri_autonomy/config"/*.yaml \
@@ -744,7 +772,7 @@ if (( SIM )); then
     # Poll C++ webnav /api/status (5ms/req, no Python ros2 CLI or daemon startup overhead).
     READY=0
     WEBUI_SEEN=0
-    for i in $(seq 1 600); do
+    for i in $(seq 1 1200); do
       if ! _launch_alive; then
         echo "ERROR: launch exited unexpectedly" >&2
         wait "$LAUNCH_PID" || exit $?
@@ -764,10 +792,10 @@ if (( SIM )); then
         READY=1
         break
       fi
-      if (( i % 50 == 0 )); then
-        echo "   待機中… $((i / 10))秒経過"
+      if (( i % 100 == 0 )); then
+        echo "   待機中… $((i / 20))秒経過"
       fi
-      sleep 0.1
+      sleep 0.05
     done
     if (( READY == 0 && WEBUI_SEEN == 0 )); then
       warn_webui_missing
