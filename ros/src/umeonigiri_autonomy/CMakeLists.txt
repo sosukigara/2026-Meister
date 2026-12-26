@@ -86,14 +86,16 @@ set_target_properties(active_suspension_core PROPERTIES POSITION_INDEPENDENT_COD
 
 add_library(umeonigiri_autonomy_components SHARED
   src/nav_mode_manager_main.cpp
-  src/active_suspension_controller_main.cpp)
+  src/active_suspension_controller_main.cpp
+  src/nav2_tf_gate.cpp)
 target_compile_definitions(umeonigiri_autonomy_components PRIVATE UMEONIGIRI_COMPONENT_ONLY)
 target_link_libraries(umeonigiri_autonomy_components active_suspension_core)
 ament_target_dependencies(umeonigiri_autonomy_components
-  rclcpp rclcpp_components std_msgs std_srvs lifecycle_msgs geometry_msgs nav_msgs sensor_msgs nav2_msgs)
+  rclcpp rclcpp_components std_msgs std_srvs lifecycle_msgs geometry_msgs nav_msgs sensor_msgs nav2_msgs tf2 tf2_ros)
 rclcpp_components_register_nodes(umeonigiri_autonomy_components
   "umeonigiri_autonomy::NavModeManager"
-  "umeonigiri_autonomy::ActiveSuspensionControllerNode")
+  "umeonigiri_autonomy::ActiveSuspensionControllerNode"
+  "umeonigiri_autonomy::Nav2TfGate")
 
 add_executable(chassis_4ws_gazebo_bridge src/chassis_4ws_gazebo_bridge_main.cpp)
 target_include_directories(chassis_4ws_gazebo_bridge PRIVATE

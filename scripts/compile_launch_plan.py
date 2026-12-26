@@ -431,6 +431,32 @@ def _extract_node_spec(context: LaunchContext, node_action: Node, delay_s: float
     }
 
 
+def _is_gz_sim_process(spec: ProcessSpec) -> bool:
+    cmd = spec["cmd"]
+    if spec["shell"]:
+        return any("gz sim" in part for part in cmd)
+    for i, part in enumerate(cmd):
+        if os.path.basename(part) == "gz" and i + 1 < len(cmd) and cmd[i + 1] == "sim":
+            return True
+    return any("gz sim" in part for part in cmd)
+
+
+def _inject_gz_fast_start(spec: ProcessSpec) -> None:
+    if os.environ.get("MEISTER_GZ_FAST_START", "1") == "0":
+        return
+    if not _is_gz_sim_process(spec):
+        return
+    so = os.environ.get("MEISTER_GZ_FAST_START_SO", "")
+    if not so or not os.path.isfile(so):
+        return
+    env = spec["env"]
+    existing = env.get("LD_PRELOAD", "")
+    if not existing:
+        env["LD_PRELOAD"] = so
+    elif so not in existing.split(":"):
+        env["LD_PRELOAD"] = f"{so}:{existing}"
+
+
 def _extract_exec_spec(context: LaunchContext, exec_action: ExecuteProcess, delay_s: float) -> ProcessSpec:
     parts = [_eval_sub(context, p) for p in exec_action.cmd]
     shell = bool(getattr(exec_action, "shell", False))
@@ -439,12 +465,14 @@ def _extract_exec_spec(context: LaunchContext, exec_action: ExecuteProcess, dela
         parts = prefix + _resolve_ros2_run_cmd(parts)
     elif prefix:
         parts = [" ".join(shlex.quote(x) for x in prefix)] + parts
-    return {
+    spec: ProcessSpec = {
         "cmd": parts,
         "shell": shell,
         "env": _extract_additional_env(context, exec_action),
         "delay": delay_s,
     }
+    _inject_gz_fast_start(spec)
+    return spec
 
 
 def _write_len_str(out: BinaryIO, s: str) -> None:
