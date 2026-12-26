@@ -35,41 +35,79 @@ export function createMapView({
   isArrowKeyBlocked,
 }) {
   const ctx = canvas.getContext('2d');
-  const rootStyle = getComputedStyle(document.documentElement);
-  const token = (name) => rootStyle.getPropertyValue(name).trim();
-  const palette = {
-    accent: token('--accent') || '#3b82f6',
-    accentStrong: token('--accent-strong') || '#60a5fa',
-    cyan: token('--cyan') || '#38bdf8',
-    green: token('--green') || '#4ea86d',
-    amber: token('--amber') || '#f59e0b',
-    red: token('--red') || '#ef4444',
-    ink: token('--ink') || '#e8e8e3',
-    surface: token('--surface') || '#252523',
-    bg: token('--bg') || '#1a1a19',
+  const readPalette = () => {
+    const rootStyle = getComputedStyle(document.documentElement);
+    const token = (name) => rootStyle.getPropertyValue(name).trim();
+    return {
+      accent: token('--accent') || '#0a84ff',
+      accentStrong: token('--accent-strong') || '#409cff',
+      cyan: token('--cyan') || '#64d2ff',
+      green: token('--green') || '#30d158',
+      amber: token('--amber') || '#ff9f0a',
+      red: token('--red') || '#ff453a',
+      ink: token('--ink') || '#f5f5f7',
+      surface: token('--surface') || '#1c1c1e',
+      bg: token('--bg') || '#000000',
+      monoFont: token('--font-mono') || 'ui-monospace, "SF Mono", Menlo, monospace',
+    };
   };
+  let palette = readPalette();
+  const colorSchemeMql =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: light)')
+      : null;
+  const isLightTheme = () => Boolean(colorSchemeMql && colorSchemeMql.matches);
 
   // Precomputed 256-entry packed ABGR LUT (little-endian) for zero-float map retheming.
   const rethemeLut = new Uint32Array(256);
-  for (let g = 0; g < 256; g += 1) {
-    let r;
-    let gr;
-    let b;
-    if (g >= 198 && g <= 212) {
-      r = 17;
-      gr = 19;
-      b = 24;
-    } else {
-      const t = g / 255;
-      r = Math.round(220 + (37 - 220) * t);
-      gr = Math.round(227 + (42 - 227) * t);
-      b = Math.round(238 + (52 - 238) * t);
+  function rebuildRethemeLut() {
+    const light = isLightTheme();
+    for (let g = 0; g < 256; g += 1) {
+      let r;
+      let gr;
+      let b;
+      if (g >= 198 && g <= 212) {
+        // Unknown space: Apple System Gray 5 in light mode, near-black in dark mode.
+        r = light ? 229 : 20;
+        gr = light ? 229 : 20;
+        b = light ? 234 : 22;
+      } else {
+        const t = g / 255;
+        if (light) {
+          // Wall (#1c1c1e) -> Free (#ffffff)
+          r = Math.round(28 + (255 - 28) * t);
+          gr = Math.round(28 + (255 - 28) * t);
+          b = Math.round(30 + (255 - 30) * t);
+        } else {
+          // Wall (#e5e5ea) -> Free (#2c2c2e)
+          r = Math.round(229 + (44 - 229) * t);
+          gr = Math.round(229 + (44 - 229) * t);
+          b = Math.round(234 + (46 - 234) * t);
+        }
+      }
+      rethemeLut[g] = (255 << 24) | (b << 16) | (gr << 8) | r;
     }
-    rethemeLut[g] = (255 << 24) | (b << 16) | (gr << 8) | r;
+  }
+  rebuildRethemeLut();
+
+  let rawGrayMap = null; // { width, height, gray: Uint8Array }
+
+  function renderLutToCanvas(gray, w, h) {
+    const off = document.createElement('canvas');
+    off.width = w;
+    off.height = h;
+    const octx = off.getContext('2d', { willReadFrequently: true });
+    const imgData = octx.createImageData(w, h);
+    const pixels = new Uint32Array(imgData.data.buffer);
+    for (let i = 0; i < gray.length; i += 1) {
+      pixels[i] = rethemeLut[gray[i]];
+    }
+    octx.putImageData(imgData, 0, 0);
+    return off;
   }
 
-  // Remap ROS grayscale OccupancyGrid (unknown=205, free=255, wall=0) to dark workbench tones
-  // once per ETag update so runtime canvas draws stay zero-overhead.
+  // Remap ROS grayscale OccupancyGrid (unknown=205, free=255, wall=0) to Apple HIG
+  // light/dark map tones once per ETag update so runtime canvas draws stay zero-overhead.
   function rethemeMapImage(source) {
     const w = source.width || source.naturalWidth;
     const h = source.height || source.naturalHeight;
@@ -81,14 +119,29 @@ export function createMapView({
     octx.drawImage(source, 0, 0);
     const imgData = octx.getImageData(0, 0, w, h);
     const pixels = new Uint32Array(imgData.data.buffer);
+    const gray = new Uint8Array(pixels.length);
     for (let i = 0; i < pixels.length; i += 1) {
-      pixels[i] = rethemeLut[pixels[i] & 0xff];
+      const v = pixels[i] & 0xff;
+      gray[i] = v;
+      pixels[i] = rethemeLut[v];
     }
+    rawGrayMap = { width: w, height: h, gray };
     octx.putImageData(imgData, 0, 0);
     return off;
   }
-  const monoFont = token('--font-mono') || 'monospace';
-  const labelFont = (size) => `500 ${size}px ${monoFont}`;
+  const labelFont = (size) => `500 ${size}px ${palette.monoFont}`;
+
+  const onAppearanceChange = () => {
+    palette = readPalette();
+    rebuildRethemeLut();
+    if (rawGrayMap) {
+      image = renderLutToCanvas(rawGrayMap.gray, rawGrayMap.width, rawGrayMap.height);
+    }
+    requestDraw();
+  };
+  if (colorSchemeMql && typeof colorSchemeMql.addEventListener === 'function') {
+    colorSchemeMql.addEventListener('change', onAppearanceChange);
+  }
 
   let meta = null; // {resolution, origin:{x,y}, width, height}
   let image = null;
@@ -873,6 +926,7 @@ export function createMapView({
       if (image && image !== next && typeof image.close === 'function') {
         image.close();
       }
+      if (!next) rawGrayMap = null;
       const themed = next ? rethemeMapImage(next) : null;
       if (next && themed !== next && typeof next.close === 'function') {
         next.close();

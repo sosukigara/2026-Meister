@@ -127,7 +127,7 @@ Additional NGs:
 | [docs/cad-urdf-import-guide.md](docs/cad-urdf-import-guide.md) | STEP CAD → URDF / STL インポート手順 |
 | [docs/perf/README.md](docs/perf/README.md) | 性能・精度ベンチマーク記録インデックス |
 | [docs/superpowers/README.md](docs/superpowers/README.md) | 個別機能の短期設計書（specs）・実装計画（plans） |
-| [DESIGN.md](DESIGN.md) | Web UI 運行コンソールのデザインシステム仕様（v3） |
+| [DESIGN.md](DESIGN.md) | Web UI 運行コンソールのデザインシステム仕様（v4 / Apple HIG） |
 
 ## 6. Tacit Knowledge (Excerpt — Not Obvious from Code Alone)
 
