@@ -32,6 +32,8 @@ const el = (id) => document.getElementById(id);
 const dock = createDock({
   dockEl: el('inspector-dock'),
   splitterEl: el('dock-splitter'),
+  workbenchEl: el('workbench'),
+  stageSwapBtn: el('btn-stage-swap'),
   camPanelEl: el('cam-panel'),
   camCollapseBtn: el('btn-cam-collapse'),
   tabButtons: {

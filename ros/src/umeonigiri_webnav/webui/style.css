@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
-   Meister Design System v4 — Apple Human Interface Guidelines (Liquid Glass)
-   Reference: https://developer.apple.com/design/human-interface-guidelines/ */
+   Meister Design System v5 — Google Material Design 3 × Anti-Slop
+   Reference: https://m3.material.io/styles */
 
 :root {
   /* Dark Appearance (Apple System Colors) */
@@ -2226,5 +2226,858 @@ kbd {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+
+/* ============================================================================
+   Meister Design System v5 — Google Material Design 3 × Anti-Slop Architecture
+   Canonical Supporting Pane + Navigation Rail + Floating Map Action Dock
+   ============================================================================ */
+
+:root {
+  /* M3 Dark Appearance (Calm Precision Robotics Slate) */
+  --m3-surface: #0e1218;
+  --m3-surface-low: #131821;
+  --m3-surface-container: #10141c;
+  --m3-surface-lowest: #171d27;
+  --m3-surface-high: #222937;
+  --m3-surface-highest: #2c3445;
+
+  --m3-primary: #a8c7fa;
+  --m3-on-primary: #062e6f;
+  --m3-primary-container: #1b355e;
+  --m3-on-primary-container: #d3e3fd;
+  --m3-secondary-container: #223552;
+  --m3-on-secondary-container: #d3e3fd;
+  --m3-error: #dc2626;
+  --m3-on-error: #ffffff;
+  --m3-error-container: #5c1414;
+  --m3-on-error-container: #ffdad6;
+
+  --m3-float-bg: rgba(23, 29, 39, 0.9);
+  --m3-float-shadow: 0 6px 20px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --m3-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Backward-compatible Meister token mapping */
+  --bg: #11151c;
+  --chrome: var(--m3-surface-low);
+  --chrome-solid: var(--m3-surface-low);
+  --surface: var(--m3-surface-lowest);
+  --surface-2: var(--m3-surface-high);
+  --surface-3: var(--m3-surface-highest);
+  --field-bg: var(--m3-surface-high);
+  --line: #28303e;
+  --line-subtle: rgba(148, 163, 184, 0.14);
+  --line-strong: #495468;
+
+  --ink: #e4e8f0;
+  --ink-2: #a4aebf;
+  --ink-3: #737e91;
+
+  --accent: var(--m3-primary);
+  --accent-strong: #d3e3fd;
+  --accent-bg: var(--m3-primary);
+  --accent-hover: #c2d9ff;
+  --accent-ink: var(--m3-on-primary);
+  --accent-dim: var(--m3-primary-container);
+
+  --cyan: #7fcfff;
+  --cyan-fill: rgba(127, 207, 255, 0.16);
+  --cyan-border: rgba(127, 207, 255, 0.44);
+  --green: #6dd58c;
+  --green-fill: rgba(109, 213, 140, 0.16);
+  --amber: #ffb77c;
+  --amber-text: #ffddb8;
+  --amber-fill: rgba(255, 183, 124, 0.18);
+  --amber-border: rgba(255, 183, 124, 0.46);
+  --red: var(--m3-error);
+  --red-text: var(--m3-on-error-container);
+  --red-fill: var(--m3-error-container);
+  --red-border: rgba(255, 180, 171, 0.44);
+
+  --glass-bg: var(--m3-float-bg);
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --glass-highlight: none;
+  --glass-shadow: var(--m3-float-shadow);
+  --glass-blur: blur(16px);
+
+  --switch-off: var(--m3-surface-highest);
+  --switch-on: var(--m3-primary);
+  --stage-dark: #0f131a;
+  --focus-ring: rgba(168, 199, 250, 0.55);
+
+  --r-xs: 8px;
+  --r-sm: 12px;
+  --r-md: 16px;
+  --r-lg: 24px;
+  --r-pill: 9999px;
+
+  --bar-h: 58px;
+  --head-h: 48px;
+  --dock-w: 412px;
+  --font-sans: "Inter", "Noto Sans JP", "Noto Sans CJK JP", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Noto Mono", "DejaVu Sans Mono", Menlo, monospace;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --m3-surface: #f4f6fa;
+    --m3-surface-low: #f4f6fa;
+    --m3-surface-container: #eaeff7;
+    --m3-surface-lowest: #ffffff;
+    --m3-surface-high: #e2e8f2;
+    --m3-surface-highest: #d8e0ec;
+
+    --m3-primary: #0b57d0;
+    --m3-on-primary: #ffffff;
+    --m3-primary-container: #d3e3fd;
+    --m3-on-primary-container: #041e49;
+    --m3-secondary-container: #d3e3fd;
+    --m3-on-secondary-container: #041e49;
+    --m3-error: #ba1a1a;
+    --m3-on-error: #ffffff;
+    --m3-error-container: #ffdad6;
+    --m3-on-error-container: #410002;
+
+    --m3-float-bg: rgba(255, 255, 255, 0.94);
+    --m3-float-shadow: 0 2px 10px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.06);
+
+    --bg: #f4f6fa;
+    --chrome: var(--m3-surface-low);
+    --chrome-solid: var(--m3-surface-low);
+    --surface: var(--m3-surface-lowest);
+    --surface-2: var(--m3-surface-low);
+    --surface-3: var(--m3-surface-high);
+    --field-bg: var(--m3-surface-high);
+    --line: #d3d8e2;
+    --line-subtle: rgba(25, 28, 32, 0.08);
+    --line-strong: #9ca5b5;
+
+    --ink: #191c20;
+    --ink-2: #4a515e;
+    --ink-3: #707887;
+
+    --accent: var(--m3-primary);
+    --accent-strong: #0842a0;
+    --accent-bg: var(--m3-primary);
+    --accent-hover: #0842a0;
+    --accent-ink: var(--m3-on-primary);
+    --accent-dim: var(--m3-primary-container);
+
+    --cyan: #00639b;
+    --cyan-fill: #c2e7ff;
+    --cyan-border: #7fcfff;
+    --green: #146c2e;
+    --green-fill: #d5f3de;
+    --amber: #a85400;
+    --amber-text: #7a3c00;
+    --amber-fill: #ffdea6;
+    --amber-border: #d99b3c;
+    --red: var(--m3-error);
+    --red-text: var(--m3-on-error-container);
+    --red-fill: var(--m3-error-container);
+    --red-border: #e46962;
+
+    --glass-bg: var(--m3-float-bg);
+    --glass-border: rgba(15, 23, 42, 0.08);
+    --glass-shadow: var(--m3-float-shadow);
+    --switch-off: var(--m3-surface-high);
+    --switch-on: var(--m3-primary);
+    --stage-dark: #11151c;
+    --focus-ring: rgba(11, 87, 208, 0.42);
+  }
+}
+
+body {
+  background: var(--m3-surface-container);
+  color: var(--ink);
+}
+
+/* ---------- 1. App Layout & M3 Navigation Rail ---------- */
+
+.app-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  background: var(--m3-surface-container);
+}
+
+.nav-rail {
+  width: 80px;
+  flex: none;
+  background: var(--m3-surface-low);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 0 14px;
+  gap: 6px;
+  z-index: 5;
+}
+
+.rail-brand {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--m3-surface-lowest);
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 10px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  flex: none;
+}
+
+.rail-group,
+.rail-utils {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.rail-spacer {
+  flex: 1 1 auto;
+}
+
+.rail-item {
+  width: 68px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  font: inherit;
+  cursor: pointer;
+  transition: color 150ms var(--m3-ease);
+}
+
+.rail-pill {
+  position: relative;
+  width: 56px;
+  height: 32px;
+  border-radius: var(--r-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 180ms var(--m3-ease), color 180ms var(--m3-ease);
+}
+
+.rail-item:hover .rail-pill {
+  background: var(--m3-surface-high);
+  color: var(--ink);
+}
+
+.rail-item.is-active .rail-pill,
+.rail-item[aria-pressed='true'] .rail-pill {
+  background: var(--m3-secondary-container);
+  color: var(--m3-on-secondary-container);
+}
+
+.rail-item.is-active,
+.rail-item[aria-pressed='true'] {
+  color: var(--ink);
+}
+
+.rail-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+}
+
+.rail-badge {
+  position: absolute;
+  top: -2px;
+  right: 4px;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--r-pill);
+  background: var(--m3-primary);
+  color: var(--m3-on-primary);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rail-badge-warn {
+  background: var(--m3-error);
+  color: var(--m3-on-error);
+}
+
+.rail-badge[hidden] {
+  display: none;
+}
+
+.rail-dot {
+  position: absolute;
+  top: 4px;
+  right: 11px;
+}
+
+.rail-dot[data-tone='idle'] {
+  opacity: 0;
+}
+
+/* ---------- 2. App Shell & Focused Top App Bar ---------- */
+
+.app-shell {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 14px 14px 4px;
+}
+
+.cmd-bar {
+  height: var(--bar-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 6px;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom: 0;
+  box-shadow: none;
+}
+
+.brand-name {
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.mode-tag {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  background: var(--m3-surface-lowest);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.telemetry-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--r-pill);
+  background: var(--m3-surface-lowest);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.telemetry-strip .sb-cell {
+  font-size: 12px;
+  gap: 5px;
+}
+
+.telemetry-strip .sb-k {
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+
+.telemetry-strip .sb-v {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+}
+
+.telemetry-strip .sb-n {
+  font-size: 11.5px;
+}
+
+.telemetry-strip .sb-sep {
+  height: 14px;
+  background: var(--line);
+}
+
+/* M3 Buttons & Safety E-STOP */
+.btn {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--r-pill);
+  font-weight: 600;
+  transition: background-color 150ms var(--m3-ease), color 150ms var(--m3-ease),
+    border-color 150ms var(--m3-ease), transform 120ms var(--m3-ease);
+}
+
+.btn-sm {
+  height: 32px;
+  padding: 0 13px;
+  font-size: 12.5px;
+}
+
+.btn-xs {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.btn-icon {
+  padding: 0;
+  width: 34px;
+}
+
+.btn-icon.btn-sm {
+  width: 30px;
+}
+
+.btn-icon.btn-xs {
+  width: 28px;
+}
+
+.btn-primary {
+  background: var(--m3-primary);
+  color: var(--m3-on-primary);
+  border-color: transparent;
+  box-shadow: none;
+  min-width: 108px;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.btn-tonal {
+  background: var(--m3-primary-container);
+  color: var(--m3-on-primary-container);
+  border-color: transparent;
+}
+
+.btn-tonal:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.btn-tonal.is-active {
+  background: var(--m3-primary);
+  color: var(--m3-on-primary);
+}
+
+.btn-outline {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.btn-outline:hover:not(:disabled) {
+  background: var(--m3-surface-high);
+  border-color: var(--line-strong);
+}
+
+.btn-danger {
+  background: var(--m3-error-container);
+  border-color: transparent;
+  color: var(--m3-on-error-container);
+  min-width: 76px;
+}
+
+.btn-estop {
+  margin-left: 4px;
+  height: 38px;
+  padding: 0 22px;
+  background: var(--m3-error);
+  border: 0;
+  color: var(--m3-on-error);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  box-shadow: 0 2px 10px rgba(186, 26, 26, 0.28);
+}
+
+.btn-estop:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.btn-rec {
+  height: 36px;
+  padding: 0 14px;
+  background: var(--m3-surface-lowest);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+
+/* M3 Switch */
+.switch-track {
+  width: 44px;
+  height: 24px;
+  padding: 2px;
+  background: var(--switch-off);
+  border: 1.5px solid var(--line-strong);
+}
+
+.switch-dot {
+  width: 16px;
+  height: 16px;
+  background: var(--ink-2);
+  box-shadow: none;
+  margin-left: 1px;
+}
+
+.switch[aria-checked='true'] .switch-track {
+  background: var(--m3-primary);
+  border-color: var(--m3-primary);
+}
+
+.switch[aria-checked='true'] .switch-dot {
+  width: 18px;
+  height: 18px;
+  background: var(--m3-on-primary);
+  transform: translateX(18px);
+}
+
+/* ---------- 3. M3 Canonical Supporting Pane Workbench ---------- */
+
+.workbench {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  background: transparent;
+}
+
+.map-pane {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--m3-surface-lowest);
+}
+
+.map-pane .viewport {
+  background: var(--bg);
+}
+
+/* Floating Map HUDs (zero eye travel) */
+.map-hud-top-left {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.map-layer-pill,
+.map-status-chip {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--r-pill);
+  background: var(--m3-float-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--m3-float-shadow);
+}
+
+.map-status-chip {
+  padding: 0 12px;
+  height: 36px;
+  gap: 8px;
+}
+
+.tool-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--r-pill);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tool-btn.is-active {
+  background: var(--m3-secondary-container);
+  border-color: transparent;
+  color: var(--m3-on-secondary-container);
+}
+
+.map-overlay {
+  top: 14px;
+  right: 14px;
+  left: auto;
+  bottom: auto;
+  height: 36px;
+  padding: 0 14px;
+  background: var(--m3-float-bg);
+  border: 0;
+  box-shadow: var(--m3-float-shadow);
+}
+
+.map-action-dock {
+  position: absolute;
+  left: calc(50% - 48px);
+  transform: translateX(-50%);
+  bottom: 16px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: var(--r-pill);
+  background: var(--m3-float-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--m3-float-shadow);
+  max-width: calc(100% - 148px);
+}
+
+.map-action-dock .field-inline {
+  width: 126px;
+  height: 32px;
+  border-radius: var(--r-pill);
+  background: var(--m3-surface-low);
+  border: 1px solid var(--line);
+  padding: 0 12px;
+}
+
+.map-zoom-pill {
+  position: absolute;
+  right: 14px;
+  bottom: 16px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--r-pill);
+  background: var(--m3-float-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--m3-float-shadow);
+}
+
+.map-zoom-pill .tool-btn.tool-icon {
+  width: 32px;
+  height: 32px;
+}
+
+/* Splitter (calm gutter with hover pill handle) */
+.splitter {
+  width: 12px;
+  margin: 0;
+}
+
+.splitter::after {
+  left: 5px;
+  top: 50%;
+  bottom: auto;
+  height: 44px;
+  width: 3px;
+  transform: translateY(-50%);
+  border-radius: var(--r-pill);
+  background: var(--line);
+  opacity: 0.55;
+}
+
+.splitter:hover::after,
+.splitter.is-dragging::after {
+  left: 4px;
+  width: 4px;
+  height: 64px;
+  opacity: 1;
+  background: var(--m3-primary);
+}
+
+/* Right Supporting Context Pane */
+.inspector-dock {
+  width: var(--dock-w);
+  min-width: 340px;
+  max-width: 600px;
+  background: transparent;
+  gap: 12px;
+}
+
+.cam-panel,
+.deck-panel {
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--m3-surface-lowest);
+  border: 0;
+}
+
+.cam-panel .panel-head {
+  height: 46px;
+  padding: 0 14px 0 18px;
+  background: transparent;
+  border-bottom: 0;
+}
+
+.cam-panel .vision-stage {
+  margin: 0 12px;
+  width: calc(100% - 24px);
+  border-radius: var(--r-md);
+}
+
+.cam-meta {
+  background: transparent;
+  border-top: 0;
+  padding: 9px 18px 12px;
+  font-family: var(--font-mono);
+}
+
+.detections {
+  border-top: 1px solid var(--line-subtle);
+  padding: 8px 16px 12px;
+}
+
+.deck-panel .route-progress {
+  height: 3px;
+  background: var(--m3-surface-high);
+}
+
+.deck-panel .route-progress-bar {
+  background: var(--m3-primary);
+}
+
+.sub-bar {
+  padding: 10px 14px 10px 18px;
+  background: transparent;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.nav-msg-bar {
+  padding: 6px 18px;
+  background: var(--m3-surface-low);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.vision-debug-view {
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--m3-surface-lowest);
+}
+
+/* Stage Swap: Camera Primary ↔ Map PiP */
+.workbench.is-cam-primary {
+  display: grid;
+  grid-template-columns: 1fr 412px;
+  grid-template-rows: 276px 1fr;
+  gap: 12px;
+}
+
+.workbench.is-cam-primary .splitter {
+  display: none;
+}
+
+.workbench.is-cam-primary .inspector-dock {
+  display: contents;
+}
+
+.workbench.is-cam-primary .cam-panel {
+  grid-column: 1 / 2;
+  grid-row: 1 / 3;
+  display: flex;
+  flex-direction: column;
+}
+
+.workbench.is-cam-primary .cam-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.workbench.is-cam-primary .vision-stage {
+  flex: 1 1 auto;
+  aspect-ratio: auto;
+  min-height: 0;
+}
+
+.workbench.is-cam-primary .map-pane {
+  grid-column: 2 / 3;
+  grid-row: 1 / 2;
+}
+
+.workbench.is-cam-primary .map-action-dock,
+.workbench.is-cam-primary .map-status-chip {
+  display: none;
+}
+
+.workbench.is-cam-primary .deck-panel {
+  grid-column: 2 / 3;
+  grid-row: 2 / 3;
+}
+
+/* ---------- 4. Responsive Adaptation (Tablet & Narrow Viewports) ---------- */
+
+@media (max-width: 1320px) {
+  .telemetry-strip .sb-n {
+    display: none;
+  }
+  .map-action-dock .field-inline {
+    width: 112px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .map-action-dock .save-inline,
+  .map-action-dock .v-rule {
+    display: none;
+  }
+}
+
+@media (max-width: 1040px) {
+  .app-layout {
+    flex-direction: column;
+  }
+  .nav-rail {
+    width: 100%;
+    flex-direction: row;
+    padding: 8px 12px;
+    overflow-x: auto;
+    justify-content: flex-start;
+  }
+  .rail-brand {
+    margin-bottom: 0;
+    margin-right: 6px;
+  }
+  .rail-group,
+  .rail-utils {
+    flex-direction: row;
+    width: auto;
+  }
+  .app-shell {
+    padding: 0 10px 12px;
+  }
+  .cmd-bar {
+    height: auto;
+    padding: 8px 4px;
+    flex-wrap: wrap;
+  }
+  .telemetry-strip {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+  }
+  .workbench {
+    flex-direction: column;
+    gap: 12px;
+  }
+  .workbench.is-cam-primary {
+    display: flex;
+    flex-direction: column;
+  }
+  .map-pane {
+    min-height: 56vh;
+  }
+  .inspector-dock {
+    width: 100% !important;
+    max-width: none;
+    border-top: 0;
   }
 }
