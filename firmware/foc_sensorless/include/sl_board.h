@@ -10,7 +10,7 @@
 #include <atomic>
 #include <cstdint>
 
-#include "sl_control_math.h"
+#include "sl_encoder_guard.h"
 
 struct As5600Status {
   bool i2c_ok = false;
@@ -49,10 +49,16 @@ class SlBoard {
   float wheelVelocityRadS() const { return wheel_vel_rad_s_.load(std::memory_order_relaxed); }
 
   float vinVolts() const { return shared_vin_volts_.load(std::memory_order_relaxed); }
+  sl_ctrl::As5600Stats as5600Stats() const;
 
  private:
+  enum class RawReadStatus { kOk, kBusFailure, kCorrupt };
+
   static void bgTaskEntry(void* arg);
-  bool readRawAngleLocked(uint16_t& out_raw);
+  RawReadStatus readRawAngleOnceLocked(uint16_t& out_raw);
+  bool readRawAngleConsistentLocked(uint16_t& out_raw);
+  bool setAs5600FastModeLocked();
+  void recoverI2cBusLocked();
   float readVinDirect() const;
 
   TwoWire i2c_;
@@ -70,14 +76,14 @@ class SlBoard {
   std::atomic<float> wheel_vel_rad_s_{0.0f};
   static std::atomic<float> shared_vin_volts_;
 
-  bool has_prev_ = false;
-  uint16_t prev_raw_ = 0;
-  int32_t full_turns_ = 0;
-  int64_t raw_total_counts_ = 0;
-  int64_t zero_offset_counts_ = 0;
-  sl_ctrl::AlphaBetaFilter vel_filter_;
-  uint32_t prev_ms_ = 0;
+  sl_ctrl::As5600Tracker tracker_;
+  std::atomic<uint32_t> i2c_failures_{0};
+  std::atomic<uint32_t> corrupt_reads_{0};
+  std::atomic<uint32_t> jump_rejects_{0};
+  std::atomic<uint32_t> residual_rejects_{0};
+  std::atomic<uint32_t> recoveries_{0};
   uint8_t fail_streak_ = 0;
+  uint8_t i2c_fail_streak_ = 0;
 };
 
 #endif  // SL_BOARD_H

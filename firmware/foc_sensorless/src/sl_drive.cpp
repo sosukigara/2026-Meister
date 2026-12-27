@@ -1607,7 +1607,18 @@ void SlDrive::printEncoderStatus() {
   Serial.print(F(" wheel_rad="));
   Serial.print(board_.wheelAngleRad(), 3);
   Serial.print(F(" wheel_rps="));
-  Serial.println(board_.wheelVelocityRadS() / _2PI, 3);
+  Serial.print(board_.wheelVelocityRadS() / _2PI, 3);
+  const sl_ctrl::As5600Stats stats = board_.as5600Stats();
+  Serial.print(F(" nack="));
+  Serial.print(stats.i2c_failures);
+  Serial.print(F(" corrupt="));
+  Serial.print(stats.corrupt_reads);
+  Serial.print(F(" jump="));
+  Serial.print(stats.jump_rejects);
+  Serial.print(F(" resid="));
+  Serial.print(stats.residual_rejects);
+  Serial.print(F(" rec="));
+  Serial.println(stats.recoveries);
 }
 
 void SlDrive::setTelemetryEnabled(bool en) {

@@ -275,8 +275,10 @@ constexpr float kLpfVelTf = 0.015f;
 // 6536 Hz / 76.4 Hz electrical, which is what the 15 deg phase-jitter gate was seeing.
 constexpr unsigned int kMotionDownsample = 0;
 
-// AS5600 I2C constants (ams/Infineon datasheet).
-constexpr int kI2cClockHz = 400000;
+// AS5600 I2C constants (ams/Infineon datasheet). 100 kHz leaves rise-time noise margin on the
+// ~20 cm wheel-sensor cable while still fitting a 2-byte read inside the 10 ms loop.
+constexpr int kI2cClockHz = 100000;  // ★要確認★ 20 cm cable bench validation pending
+constexpr uint32_t kI2cTimeoutMs = 5;
 constexpr uint8_t kAs5600Address = 0x36;
 constexpr uint8_t kAs5600ConfReg = 0x07;
 constexpr uint8_t kAs5600ConfFastMask = 0x03;
@@ -285,6 +287,18 @@ constexpr uint8_t kAs5600RawAngleHiReg = 0x0C;
 constexpr uint8_t kAs5600StatusMdMask = 0x20;
 constexpr uint8_t kAs5600StatusMlMask = 0x10;
 constexpr uint8_t kAs5600StatusMhMask = 0x08;
+
+// AS5600 noise hardening (★要確認★ thresholds pending 20 cm bench measurements).
+constexpr int kAs5600ReadAttempts = 3;               // 2-of-3 consistent reads, early accept on match
+constexpr int kAs5600ReadMatchToleranceCounts = 4;   // Allows wheel motion between attempted reads
+constexpr float kAs5600MaxTrackCountsPerSec = 8192.0f;  // 2.0 wheel rps = 3.3x 0.6 rps operating max
+constexpr float kAs5600TrackSlackCounts = 8.0f;
+// Step to 0.6 wheel rps peaks the alpha-beta residual near 0.079 rad before velocity converges.
+constexpr float kAs5600ResidualGateRad = 0.10f;
+constexpr uint8_t kAs5600FailStreak = 3;              // 3 samples at 100 Hz ~= 30 ms
+constexpr uint8_t kAs5600BusRecoveryFailStreak = 3;
+constexpr int kI2cRecoverSclPulses = 9;
+constexpr uint32_t kI2cRecoverHalfPeriodUs = 5;       // ~100 kHz recovery clock
 
 // Dual-core FreeRTOS background task (Core 0: AS5600 I2C + VIN; Core 1: jitter-free loopFOC).
 constexpr int kIoTaskCore = 0;
