@@ -223,7 +223,7 @@ A          ← 実測 loopFOC で再調整（sl_drive.cpp:107-145）
 ### M6 AS5600
 
 ```
-E          ← #AS5600 i2c=1 MD=1 ML=0 MH=0 raw=NNNN wheel_rad=.. wheel_rps=..
+E          ← #AS5600 i2c=1 MD=1 ML=0 MH=0 raw=NNNN wheel_rad=.. wheel_rps=.. nack=0 corrupt=0 mismatch=0 jump=0 resid=0 rec=0
 3 3.0      ← ゆっくり回す
 F          ← 符号が逆だった場合に反転
 ```
@@ -328,7 +328,7 @@ F1–F2 は**計測を阻害しない**。F3 だけは配線前のゲート。
 実測（2026-12-03、M0 側、磁石を近くに置いた状態）:
 
 ```text
-#AS5600 i2c=1 MD=0 ML=1 MH=0 raw=2558 wheel_rad=4.763 wheel_rps=0.455
+#AS5600 i2c=1 MD=0 ML=1 MH=0 raw=2558 wheel_rad=4.763 wheel_rps=0.455 nack=0 corrupt=0 mismatch=0 jump=0 resid=0 rec=0
 ```
 
 | 判定項目 | 実測値 | 解釈 |

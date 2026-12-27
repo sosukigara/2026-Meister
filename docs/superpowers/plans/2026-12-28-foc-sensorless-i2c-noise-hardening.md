@@ -14,7 +14,7 @@
 
 - 変更は `firmware/foc_sensorless` のファームウェアのみ。ハードウェア・ROS 側は触らない。
 - 定数は `include/sl_config.h` の 1 箇所に集約（R2）。Arduino 非依存コードに `sl_config.h` を include しない。
-- `#AS5600` の既存トークンとテレメトリ CSV 形式は変えない（カウンタは末尾に追記のみ）。
+- `#AS5600` の既存トークンとテレメトリ CSV 形式は変えない（カウンタ `nack= corrupt= mismatch= jump= resid= rec=` を末尾に追記のみ）。
 - すべての作業・ビルド・テスト・コミットは worktree `.worktrees/foc-sensorless-i2c-noise` 内で行う。
 - 実機 20 cm ケーブルでの検証は `★要確認★`（未実施を明記）。
 
@@ -64,6 +64,8 @@
 - [x] **Step 4: `pio test -e native` ですべて PASS**
 - [ ] **Step 5: コミット**
 
+（レビュー後修正: `clearVelocity`、残差予測の正確角度基準、bootstrap 速度再獲得（反転符号含む）、共有 DT clamp、tick 単位バス失敗・復旧、非バス失敗での連続バス失敗リセット、fast-mode 遅延復元と CONF 2 回一致検証、`mismatch` 分離、テスト追加）
+
 ### Task 3: `SlBoard` 統合（100 kHz・2-of-3・バス復旧・カウンタ）
 
 **Files:**
@@ -75,7 +77,7 @@
 - [x] 設定定数追加（`kI2cClockHz=100000`、読み回数・一致幅・ゲート・復旧・統計）
 - [x] `SlBoard`: `As5600Tracker` へ委譲、`readRawAngleConsistentLocked`、`recoverI2cBusLocked`、`As5600Stats` とアトミックカウンタ
 - [x] `setAs5600FastModeLocked` を分離して復旧時にデッドロックしない
-- [x] `printEncoderStatus` に `nack= corrupt= jump= resid= rec=` を追記
+- [x] `printEncoderStatus` に `nack= corrupt= mismatch= jump= resid= rec=` を追記
 - [x] **ビルド検証**: 全 10 環境 `pio run -e openloop_m0 ... -e sensorless_rear` 成功
 - [x] **テスト**: `pio test -e native` 53/53 PASS
 - [ ] コミット
