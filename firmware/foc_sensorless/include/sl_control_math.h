@@ -12,6 +12,9 @@ struct DqFeedForward {
   float vq_v = 0.0f;
 };
 
+// Shared dt clamp so the alpha-beta filter and its residual-gate prediction always agree.
+float clampAlphaBetaDt(float dt_s);
+
 // Second-order alpha-beta tracking filter for 1/20 wheel-axis AS5600 (100 Hz).
 // Suppresses 12-bit quantization noise with lower phase lag than 1-tick finite difference + 1st-order LPF.
 class AlphaBetaFilter {

@@ -4,6 +4,7 @@
 
 #include "sl_config.h"
 #include "sl_control_math.h"
+#include "sl_encoder_guard.h"
 #include "sl_observer.h"
 #include "sl_power_profile.h"
 #include "sl_protocol.h"
@@ -1150,6 +1151,268 @@ void test_sl_protocol_fault_event_and_calib_ack() {
   TEST_ASSERT_EQUAL_INT32(200, aout.val1_x1000);
 }
 
+namespace {
+
+sl_ctrl::As5600TrackerConfig encoderTestConfig() {
+  sl_ctrl::As5600TrackerConfig cfg{};
+  cfg.alpha = sl_cfg::kAs5600Alpha;
+  cfg.beta = sl_cfg::kAs5600Beta;
+  cfg.max_counts_per_s = sl_cfg::kAs5600MaxTrackCountsPerSec;
+  cfg.delta_slack_counts = sl_cfg::kAs5600TrackSlackCounts;
+  cfg.residual_gate_rad = sl_cfg::kAs5600ResidualGateRad;
+  return cfg;
+}
+
+}  // namespace
+
+void test_as5600_byte_validation_and_shortest_delta() {
+  TEST_ASSERT_TRUE(sl_ctrl::as5600BytesValid(0x00, 0x00));
+  TEST_ASSERT_TRUE(sl_ctrl::as5600BytesValid(0x0F, 0xFF));
+  TEST_ASSERT_FALSE(sl_ctrl::as5600BytesValid(0x10, 0x00));
+  TEST_ASSERT_FALSE(sl_ctrl::as5600BytesValid(0xFF, 0xFF));
+
+  TEST_ASSERT_EQUAL_INT16(1, sl_ctrl::as5600ShortestDeltaCounts(4095, 0));
+  TEST_ASSERT_EQUAL_INT16(-1, sl_ctrl::as5600ShortestDeltaCounts(0, 4095));
+  TEST_ASSERT_EQUAL_INT16(-240, sl_ctrl::as5600ShortestDeltaCounts(100, 3956));
+  TEST_ASSERT_EQUAL_INT16(25, sl_ctrl::as5600ShortestDeltaCounts(100, 125));
+  TEST_ASSERT_EQUAL_INT16(-25, sl_ctrl::as5600ShortestDeltaCounts(125, 100));
+}
+
+void test_as5600_consistent_sample_selection() {
+  const uint16_t exact[2] = {1234, 1234};
+  TEST_ASSERT_EQUAL_INT(1, sl_ctrl::findConsistentAngleSample(exact, 2, 4));
+
+  const uint16_t within_tol[2] = {4095, 2};
+  TEST_ASSERT_EQUAL_INT(1, sl_ctrl::findConsistentAngleSample(within_tol, 2, 4));
+
+  const uint16_t majority[3] = {1000, 1400, 1001};
+  TEST_ASSERT_EQUAL_INT(2, sl_ctrl::findConsistentAngleSample(majority, 3, 4));
+
+  const uint16_t none[3] = {1000, 1400, 2000};
+  TEST_ASSERT_EQUAL_INT(-1, sl_ctrl::findConsistentAngleSample(none, 3, 4));
+
+  const uint16_t single[1] = {1000};
+  TEST_ASSERT_EQUAL_INT(-1, sl_ctrl::findConsistentAngleSample(single, 1, 4));
+}
+
+void test_as5600_tracker_tracks_rotation_across_wrap() {
+  sl_ctrl::As5600Tracker tracker(encoderTestConfig());
+  const float lsb = 6.28318530718f / 4096.0f;
+  tracker.seed(4090, 0);
+
+  uint16_t raw = 4090;
+  for (int k = 0; k < 20; ++k) {
+    raw = static_cast<uint16_t>((raw + 15) & 0x0FFF);
+    const sl_ctrl::As5600Sample s = tracker.update(raw, static_cast<uint32_t>((k + 1) * 10));
+    TEST_ASSERT_TRUE(s.accepted);
+    TEST_ASSERT_FALSE(s.rejected_delta);
+    TEST_ASSERT_FALSE(s.rejected_residual);
+  }
+  TEST_ASSERT_FLOAT_WITHIN(0.002f, 20.0f * 15.0f * lsb, tracker.angleRad());
+  TEST_ASSERT_TRUE(tracker.velocityRadS() > 1.5f);
+  TEST_ASSERT_EQUAL_HEX16(raw, tracker.rawCounts());
+}
+
+void test_as5600_tracker_rejects_noise_jump_without_turn_loss() {
+  sl_ctrl::As5600Tracker tracker(encoderTestConfig());
+  const float lsb = 6.28318530718f / 4096.0f;
+  tracker.seed(100, 0);
+  TEST_ASSERT_TRUE(tracker.update(110, 10).accepted);
+
+  const float angle_before = tracker.angleRad();
+  const float vel_before = tracker.velocityRadS();
+  const sl_ctrl::As5600Sample jump = tracker.update(3956, 20);
+  TEST_ASSERT_FALSE(jump.accepted);
+  TEST_ASSERT_TRUE(jump.rejected_delta);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, angle_before, tracker.angleRad());
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, vel_before, tracker.velocityRadS());
+
+  TEST_ASSERT_TRUE(tracker.update(120, 30).accepted);
+  TEST_ASSERT_FLOAT_WITHIN(0.002f, 20.0f * lsb, tracker.angleRad());
+}
+
+void test_as5600_tracker_residual_gate_rejects_within_speed_spike() {
+  sl_ctrl::As5600Tracker tracker(encoderTestConfig());
+  tracker.seed(100, 0);
+  TEST_ASSERT_TRUE(tracker.update(105, 10).accepted);
+
+  const float angle_before = tracker.angleRad();
+  const float vel_before = tracker.velocityRadS();
+  const sl_ctrl::As5600Sample spike = tracker.update(185, 20);
+  TEST_ASSERT_FALSE(spike.accepted);
+  TEST_ASSERT_TRUE(spike.rejected_residual);
+  TEST_ASSERT_FALSE(spike.rejected_delta);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, angle_before, tracker.angleRad());
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, vel_before, tracker.velocityRadS());
+
+  TEST_ASSERT_TRUE(tracker.update(115, 30).accepted);
+}
+
+void test_as5600_tracker_reseed_resets_velocity_and_skips_gates() {
+  sl_ctrl::As5600Tracker tracker(encoderTestConfig());
+  const float lsb = 6.28318530718f / 4096.0f;
+  tracker.seed(100, 0);
+  for (int k = 1; k <= 5; ++k) {
+    TEST_ASSERT_TRUE(tracker.update(static_cast<uint16_t>(100 + k * 15),
+                                    static_cast<uint32_t>(k * 10))
+                         .accepted);
+  }
+  TEST_ASSERT_TRUE(tracker.velocityRadS() > 1.0f);
+  const float angle_before = tracker.angleRad();
+
+  const sl_ctrl::As5600Sample r = tracker.reseed(2000, 60);
+  TEST_ASSERT_TRUE(r.accepted);
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, r.velocity_rad_s);
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, tracker.velocityRadS());
+  TEST_ASSERT_FLOAT_WITHIN(0.002f, angle_before + 1825.0f * lsb, tracker.angleRad());
+  TEST_ASSERT_TRUE(tracker.update(2015, 70).accepted);
+}
+
+void test_as5600_tracker_accepts_step_to_operating_max_wheel_speed() {
+  sl_ctrl::As5600Tracker tracker(encoderTestConfig());
+  const float lsb = 6.28318530718f / 4096.0f;
+  tracker.seed(0, 0);
+  uint16_t raw = 0;
+  for (int k = 1; k <= 15; ++k) {
+    raw = static_cast<uint16_t>((raw + 25) & 0x0FFF);
+    const sl_ctrl::As5600Sample s = tracker.update(raw, static_cast<uint32_t>(k * 10));
+    TEST_ASSERT_TRUE(s.accepted);
+  }
+  TEST_ASSERT_FLOAT_WITHIN(0.25f, 25.0f * lsb / 0.01f, tracker.velocityRadS());
+}
+
+void test_as5600_tracker_skips_missed_tick_at_operating_max() {
+  sl_ctrl::As5600Tracker tracker(encoderTestConfig());
+  const float lsb = 6.28318530718f / 4096.0f;
+  tracker.seed(0, 0);
+  uint16_t raw = 0;
+  uint32_t t = 0;
+  for (int k = 1; k <= 2; ++k) {
+    raw = static_cast<uint16_t>(raw + 25);
+    t += 10;
+    TEST_ASSERT_TRUE(tracker.update(raw, t).accepted);
+  }
+  t += 20;
+  raw = static_cast<uint16_t>(raw + 50);
+  const sl_ctrl::As5600Sample s = tracker.update(raw, t);
+  TEST_ASSERT_TRUE(s.accepted);
+  TEST_ASSERT_FALSE(s.rejected_delta);
+  TEST_ASSERT_FALSE(s.rejected_residual);
+  TEST_ASSERT_FLOAT_WITHIN(0.002f, static_cast<float>(raw) * lsb, tracker.angleRad());
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 25.0f * lsb / 0.01f, tracker.velocityRadS());
+  raw = static_cast<uint16_t>(raw + 25);
+  t += 10;
+  TEST_ASSERT_TRUE(tracker.update(raw, t).accepted);
+  TEST_ASSERT_FLOAT_WITHIN(0.002f, static_cast<float>(raw) * lsb, tracker.angleRad());
+}
+
+void test_as5600_tracker_rejects_noise_then_recovers_at_operating_speed() {
+  sl_ctrl::As5600Tracker tracker(encoderTestConfig());
+  const float lsb = 6.28318530718f / 4096.0f;
+  tracker.seed(0, 0);
+  uint16_t raw = 0;
+  uint32_t t = 0;
+  for (int k = 1; k <= 5; ++k) {
+    raw = static_cast<uint16_t>(raw + 25);
+    t += 10;
+    TEST_ASSERT_TRUE(tracker.update(raw, t).accepted);
+  }
+  const float angle_before = tracker.angleRad();
+  const uint16_t noisy = static_cast<uint16_t>((raw + 500) & 0x0FFF);
+  const sl_ctrl::As5600Sample jump = tracker.update(noisy, t + 10);
+  TEST_ASSERT_FALSE(jump.accepted);
+  TEST_ASSERT_TRUE(jump.rejected_delta);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, angle_before, tracker.angleRad());
+  raw = static_cast<uint16_t>(raw + 50);
+  t += 20;
+  const sl_ctrl::As5600Sample rec = tracker.update(raw, t);
+  TEST_ASSERT_TRUE(rec.accepted);
+  TEST_ASSERT_FLOAT_WITHIN(0.002f, static_cast<float>(raw) * lsb, tracker.angleRad());
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 25.0f * lsb / 0.01f, tracker.velocityRadS());
+}
+
+void test_as5600_tracker_reseed_and_reset_odometry_recapture_at_max_speed() {
+  sl_ctrl::As5600Tracker tracker(encoderTestConfig());
+  const float lsb = 6.28318530718f / 4096.0f;
+  const float expected_vel = 82.0f * lsb / 0.01f;
+  tracker.seed(0, 0);
+  tracker.reseed(0, 100);
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, tracker.velocityRadS());
+  uint16_t raw = 82;
+  uint32_t t = 110;
+  const sl_ctrl::As5600Sample s1 = tracker.update(raw, t);
+  TEST_ASSERT_TRUE(s1.accepted);
+  raw = 164;
+  t = 120;
+  TEST_ASSERT_TRUE(tracker.update(raw, t).accepted);
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, expected_vel, tracker.velocityRadS());
+  tracker.resetOdometry(t);
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, tracker.velocityRadS());
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, tracker.angleRad());
+  raw = 246;
+  t = 130;
+  const sl_ctrl::As5600Sample s3 = tracker.update(raw, t);
+  TEST_ASSERT_TRUE(s3.accepted);
+  TEST_ASSERT_FLOAT_WITHIN(0.002f, 82.0f * lsb, tracker.angleRad());
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, expected_vel, tracker.velocityRadS());
+}
+
+void test_as5600_tracker_handles_operating_max_reversal() {
+  sl_ctrl::As5600Tracker tracker(encoderTestConfig());
+  const float lsb = 6.28318530718f / 4096.0f;
+  tracker.seed(0, 0);
+  uint16_t raw = 0;
+  uint32_t t = 0;
+  for (int k = 1; k <= 6; ++k) {
+    raw = static_cast<uint16_t>(raw + 25);
+    t += 10;
+    TEST_ASSERT_TRUE(tracker.update(raw, t).accepted);
+  }
+  TEST_ASSERT_FLOAT_WITHIN(0.002f, 150.0f * lsb, tracker.angleRad());
+  for (int k = 1; k <= 6; ++k) {
+    raw = static_cast<uint16_t>(raw - 25);
+    t += 10;
+    TEST_ASSERT_TRUE(tracker.update(raw, t).accepted);
+  }
+  TEST_ASSERT_FLOAT_WITHIN(0.002f, 0.0f, tracker.angleRad());
+}
+
+void test_as5600_tracker_clear_velocity_preserves_angle() {
+  sl_ctrl::As5600Tracker tracker(encoderTestConfig());
+  tracker.seed(0, 0);
+  for (int k = 1; k <= 4; ++k) {
+    TEST_ASSERT_TRUE(tracker.update(static_cast<uint16_t>(k * 25), static_cast<uint32_t>(k * 10)).accepted);
+  }
+  const float angle = tracker.angleRad();
+  TEST_ASSERT_TRUE(tracker.velocityRadS() > 1.0f);
+  tracker.clearVelocity();
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, angle, tracker.angleRad());
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, tracker.velocityRadS());
+}
+
+void test_as5600_tracker_invert_and_odometry_reset() {
+  sl_ctrl::As5600Tracker tracker(encoderTestConfig());
+  const float lsb = 6.28318530718f / 4096.0f;
+  tracker.seed(1000, 0);
+  TEST_ASSERT_TRUE(tracker.update(1010, 10).accepted);
+
+  const float angle_pos = tracker.angleRad();
+  const float vel_pos = tracker.velocityRadS();
+  tracker.setInvert(true);
+  TEST_ASSERT_TRUE(tracker.invert());
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, -angle_pos, tracker.angleRad());
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, -vel_pos, tracker.velocityRadS());
+
+  tracker.resetOdometry(20);
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, tracker.angleRad());
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, tracker.velocityRadS());
+
+  const sl_ctrl::As5600Sample s = tracker.update(1020, 30);
+  TEST_ASSERT_TRUE(s.accepted);
+  TEST_ASSERT_FLOAT_WITHIN(0.002f, -10.0f * lsb, tracker.angleRad());
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, -10.0f * lsb / 0.01f, tracker.velocityRadS());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_plan_a_startup_handoff_to_closed_loop);
@@ -1197,5 +1460,18 @@ int main() {
   RUN_TEST(test_thermal_i2t_recovers_after_cooling);
   RUN_TEST(test_sl_protocol_roundtrip_and_stream);
   RUN_TEST(test_sl_protocol_fault_event_and_calib_ack);
+  RUN_TEST(test_as5600_byte_validation_and_shortest_delta);
+  RUN_TEST(test_as5600_consistent_sample_selection);
+  RUN_TEST(test_as5600_tracker_tracks_rotation_across_wrap);
+  RUN_TEST(test_as5600_tracker_rejects_noise_jump_without_turn_loss);
+  RUN_TEST(test_as5600_tracker_residual_gate_rejects_within_speed_spike);
+  RUN_TEST(test_as5600_tracker_reseed_resets_velocity_and_skips_gates);
+  RUN_TEST(test_as5600_tracker_accepts_step_to_operating_max_wheel_speed);
+  RUN_TEST(test_as5600_tracker_skips_missed_tick_at_operating_max);
+  RUN_TEST(test_as5600_tracker_rejects_noise_then_recovers_at_operating_speed);
+  RUN_TEST(test_as5600_tracker_reseed_and_reset_odometry_recapture_at_max_speed);
+  RUN_TEST(test_as5600_tracker_handles_operating_max_reversal);
+  RUN_TEST(test_as5600_tracker_clear_velocity_preserves_angle);
+  RUN_TEST(test_as5600_tracker_invert_and_odometry_reset);
   return UNITY_END();
 }
