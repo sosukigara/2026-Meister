@@ -9,6 +9,8 @@ const MAX_DOCK_W = 640;
 export function createDock({
   dockEl,
   splitterEl,
+  workbenchEl,
+  stageSwapBtn,
   camPanelEl,
   camCollapseBtn,
   tabButtons,
@@ -56,6 +58,19 @@ export function createDock({
     }
     camCollapseBtn.addEventListener('click', () => {
       setCamCollapsed(!camPanelEl.classList.contains('is-collapsed'));
+    });
+  }
+
+  if (workbenchEl && stageSwapBtn) {
+    stageSwapBtn.addEventListener('click', () => {
+      const swapped = workbenchEl.classList.toggle('is-cam-primary');
+      stageSwapBtn.setAttribute('aria-pressed', String(swapped));
+      stageSwapBtn.classList.toggle('is-active', swapped);
+      stageSwapBtn.textContent = swapped ? 'マップに戻す' : '主画面入替';
+      if (swapped && camPanelEl?.classList.contains('is-collapsed')) {
+        setCamCollapsed(false);
+      }
+      window.dispatchEvent(new Event('resize'));
     });
   }
 
