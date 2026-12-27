@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f6fa">
-<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1218">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f4ef">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141413">
 <title>Meister</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
@@ -35,7 +35,7 @@
           </svg>
           <span class="rail-badge" id="tour-count">0</span>
         </span>
-        <span class="rail-lbl">自律</span>
+        <span class="rail-lbl">01 自律</span>
       </button>
 
       <button id="tab-teleop" class="rail-item" type="button" role="tab"
@@ -47,7 +47,7 @@
           </svg>
           <span class="pip rail-dot" id="teleop-tab-dot" data-tone="idle" aria-hidden="true"></span>
         </span>
-        <span class="rail-lbl">手動</span>
+        <span class="rail-lbl">02 手動</span>
       </button>
 
       <button id="tab-arm" class="rail-item" type="button" role="tab"
@@ -58,7 +58,7 @@
           </svg>
           <span class="pip rail-dot" id="arm-tab-dot" data-tone="idle" aria-hidden="true"></span>
         </span>
-        <span class="rail-lbl">アーム</span>
+        <span class="rail-lbl">03 アーム</span>
       </button>
 
       <button id="tab-cmd" class="rail-item" type="button" role="tab"
@@ -69,7 +69,7 @@
           </svg>
           <span class="pip rail-dot" id="cmd-tab-dot" data-tone="idle" aria-hidden="true"></span>
         </span>
-        <span class="rail-lbl">指令</span>
+        <span class="rail-lbl">04 指令</span>
       </button>
 
       <button id="tab-log" class="rail-item" type="button" role="tab"
@@ -80,7 +80,7 @@
           </svg>
           <span class="rail-badge rail-badge-warn" id="log-warn-badge" hidden>0</span>
         </span>
-        <span class="rail-lbl">ログ</span>
+        <span class="rail-lbl">05 ログ</span>
       </button>
     </div>
 
@@ -131,7 +131,7 @@
     <!-- Focused Top App Bar (Brand + Calm Telemetry Strip + Safety Zone) -->
     <header class="cmd-bar">
       <div class="bar-left">
-        <h1 class="brand-name">Meister</h1>
+        <h1 class="brand-name">Meister 2026</h1>
         <span class="mode-tag" id="mode-badge" data-tone="idle">—</span>
         <button id="btn-switch-mode" class="btn btn-tonal btn-sm" type="button" hidden>保存地図ナビへ</button>
       </div>
@@ -180,7 +180,7 @@
         </button>
         <button id="btn-estop" class="btn btn-estop" type="button"
                 title="ソフトウェア E-STOP（/estop を出力し FOC と全走行を停止）"
-                aria-pressed="false">E-STOP</button>
+                aria-pressed="false">非常停止 E-STOP</button>
       </div>
     </header>
 
