@@ -1,0 +1,881 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meister IMU Preview</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #05080f;
+    --panel: rgba(13, 22, 38, 0.86);
+    --panel-2: rgba(8, 14, 25, 0.9);
+    --line: rgba(140, 170, 220, 0.14);
+    --line-strong: rgba(140, 180, 250, 0.28);
+    --text: #edf4ff;
+    --muted: #8296b4;
+    --accent: #67e8f9;
+    --x: #ff6b81;
+    --y: #4ade80;
+    --z: #60a5fa;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans JP", sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { min-height: 100%; }
+
+  body {
+    margin: 0;
+    color: var(--text);
+    font-family: var(--sans);
+    background:
+      radial-gradient(1100px 700px at 12% -12%, rgba(56, 189, 248, 0.11), transparent 62%),
+      radial-gradient(900px 620px at 104% -4%, rgba(139, 92, 246, 0.10), transparent 58%),
+      var(--bg);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 28px 22px 40px;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 18px;
+  }
+
+  .eyebrow {
+    font: 600 10px/1 var(--mono);
+    letter-spacing: 0.2em;
+    color: var(--muted);
+    margin-bottom: 9px;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(1.55rem, 3vw, 2.15rem);
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    font-weight: 650;
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 14px;
+    border-radius: 999px;
+    border: 1px solid rgba(251, 191, 36, 0.34);
+    background: rgba(251, 191, 36, 0.09);
+    color: #fcd34d;
+    font: 700 11px/1 var(--mono);
+    letter-spacing: 0.16em;
+    white-space: nowrap;
+    transition: color 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+  }
+
+  .status-pill::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 10px currentColor;
+  }
+
+  .status-pill.live {
+    color: #86efac;
+    background: rgba(74, 222, 128, 0.10);
+    border-color: rgba(74, 222, 128, 0.38);
+  }
+
+  .meta {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin: 20px 0 16px;
+  }
+
+  .meta-item {
+    min-width: 0;
+    padding: 12px 14px;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    background: rgba(10, 17, 30, 0.72);
+  }
+
+  .meta-label {
+    display: block;
+    margin-bottom: 6px;
+    font: 600 9px/1 var(--mono);
+    letter-spacing: 0.17em;
+    color: var(--muted);
+  }
+
+  .meta-value {
+    display: block;
+    font: 600 13px/1.2 var(--mono);
+    color: #dbeafe;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.85fr);
+    gap: 16px;
+    align-items: stretch;
+  }
+
+  .card {
+    position: relative;
+    min-width: 0;
+    padding: 16px;
+    border-radius: 22px;
+    border: 1px solid var(--line);
+    background: linear-gradient(160deg, var(--panel), var(--panel-2));
+    box-shadow:
+      0 18px 60px rgba(0, 0, 0, 0.34),
+      inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    overflow: hidden;
+  }
+
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 1px 4px 12px;
+    font: 600 10px/1 var(--mono);
+    letter-spacing: 0.18em;
+    color: var(--muted);
+  }
+
+  .card-head small {
+    font: 500 10px/1 var(--mono);
+    letter-spacing: 0.04em;
+    color: rgba(130, 150, 180, 0.72);
+  }
+
+  .attitude-card {
+    grid-row: 1 / span 2;
+    display: flex;
+    flex-direction: column;
+    min-height: 520px;
+  }
+
+  .canvas-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    border-radius: 16px;
+    border: 1px solid rgba(130, 160, 220, 0.08);
+    background:
+      radial-gradient(circle at 50% 42%, rgba(56, 189, 248, 0.08), transparent 62%),
+      rgba(4, 8, 15, 0.55);
+    overflow: hidden;
+  }
+
+  .canvas-wrap canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .attitude-wrap { min-height: 430px; }
+  .compass-wrap { height: 258px; flex: none; }
+
+  .cal-grid {
+    display: grid;
+    gap: 15px;
+    padding: 6px 6px 8px;
+  }
+
+  .cal-row {
+    display: grid;
+    grid-template-columns: 50px minmax(0, 1fr) 24px;
+    gap: 12px;
+    align-items: center;
+    font: 600 11px/1 var(--mono);
+    letter-spacing: 0.12em;
+    color: var(--muted);
+  }
+
+  .pips {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .pips i {
+    display: block;
+    height: 9px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.13);
+    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.08);
+    transition: background 0.18s ease, box-shadow 0.18s ease;
+  }
+
+  .pips i.on {
+    background: linear-gradient(90deg, #38bdf8, #67e8f9);
+    box-shadow: 0 0 12px rgba(103, 232, 249, 0.35);
+  }
+
+  .pips i.on.hot {
+    background: linear-gradient(90deg, #22c55e, #86efac);
+    box-shadow: 0 0 12px rgba(74, 222, 128, 0.4);
+  }
+
+  .cal-val {
+    text-align: right;
+    font-size: 12px;
+    color: var(--text);
+  }
+
+  .readout-card {
+    grid-column: 1 / -1;
+    padding: 20px 22px 22px;
+  }
+
+  .readouts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .readout {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-left: 20px;
+    border-left: 1px solid var(--line);
+    min-width: 0;
+  }
+
+  .readout:first-child {
+    padding-left: 4px;
+    border-left: 0;
+  }
+
+  .readout-label {
+    font: 600 10px/1 var(--mono);
+    letter-spacing: 0.2em;
+    color: var(--muted);
+  }
+
+  .readout-value {
+    font: 650 clamp(2rem, 4.8vw, 3.5rem)/1 var(--mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.04em;
+    text-shadow: 0 0 26px rgba(103, 232, 249, 0.12);
+    white-space: nowrap;
+  }
+
+  .readout.yaw .readout-value { color: #a5f3fc; }
+  .readout.roll .readout-value { color: #fda4af; }
+  .readout.pitch .readout-value { color: #bbf7d0; }
+
+  @media (max-width: 880px) {
+    .grid { grid-template-columns: 1fr; }
+    .attitude-card { grid-row: auto; min-height: 440px; }
+    .meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  @media (max-width: 560px) {
+    .app { padding: 20px 14px 28px; }
+    .topbar { align-items: flex-start; }
+    .meta { grid-template-columns: 1fr; }
+    .readouts { grid-template-columns: 1fr; }
+    .readout {
+      padding-left: 4px;
+      padding-top: 14px;
+      border-left: 0;
+      border-top: 1px solid var(--line);
+    }
+    .readout:first-child { padding-top: 4px; border-top: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div>
+      <div class="eyebrow">MEISTER · BENCH PREVIEW</div>
+      <h1>IMU Attitude</h1>
+    </div>
+    <div id="status" class="status-pill" role="status" aria-live="polite">WAITING</div>
+  </header>
+
+  <section class="meta" aria-label="Link telemetry">
+    <div class="meta-item">
+      <span class="meta-label">PORT</span>
+      <span id="meta-port" class="meta-value">—</span>
+    </div>
+    <div class="meta-item">
+      <span class="meta-label">RATE</span>
+      <span id="meta-rate" class="meta-value">—</span>
+    </div>
+    <div class="meta-item">
+      <span class="meta-label">AGE</span>
+      <span id="meta-age" class="meta-value">—</span>
+    </div>
+    <div class="meta-item">
+      <span class="meta-label">SOURCE</span>
+      <span id="meta-source" class="meta-value">—</span>
+    </div>
+  </section>
+
+  <main class="grid">
+    <section class="card attitude-card" aria-label="3D attitude">
+      <div class="card-head"><span>3D ATTITUDE</span><small>X / Y / Z body axes</small></div>
+      <div class="canvas-wrap attitude-wrap">
+        <canvas id="attitude"></canvas>
+      </div>
+    </section>
+
+    <section class="card compass-card" aria-label="Heading compass">
+      <div class="card-head"><span>HEADING</span><small>YAW</small></div>
+      <div class="canvas-wrap compass-wrap">
+        <canvas id="compass"></canvas>
+      </div>
+    </section>
+
+    <section class="card calib-card" aria-label="Calibration levels">
+      <div class="card-head"><span>CALIBRATION</span><small>0–3</small></div>
+      <div class="cal-grid">
+        <div class="cal-row" data-cal="sys">
+          <span>SYS</span>
+          <span class="pips"><i></i><i></i><i></i></span>
+          <span class="cal-val">—</span>
+        </div>
+        <div class="cal-row" data-cal="gyro">
+          <span>GYRO</span>
+          <span class="pips"><i></i><i></i><i></i></span>
+          <span class="cal-val">—</span>
+        </div>
+        <div class="cal-row" data-cal="acc">
+          <span>ACC</span>
+          <span class="pips"><i></i><i></i><i></i></span>
+          <span class="cal-val">—</span>
+        </div>
+        <div class="cal-row" data-cal="mag">
+          <span>MAG</span>
+          <span class="pips"><i></i><i></i><i></i></span>
+          <span class="cal-val">—</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card readout-card" aria-label="Angle readouts">
+      <div class="readouts">
+        <div class="readout yaw">
+          <span class="readout-label">YAW</span>
+          <span id="val-yaw" class="readout-value">—</span>
+        </div>
+        <div class="readout roll">
+          <span class="readout-label">ROLL</span>
+          <span id="val-roll" class="readout-value">—</span>
+        </div>
+        <div class="readout pitch">
+          <span class="readout-label">PITCH</span>
+          <span id="val-pitch" class="readout-value">—</span>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const DEG = Math.PI / 180;
+  const $ = (id) => document.getElementById(id);
+
+  const statusEl = $("status");
+  const metaPort = $("meta-port");
+  const metaRate = $("meta-rate");
+  const metaAge = $("meta-age");
+  const metaSource = $("meta-source");
+  const valYaw = $("val-yaw");
+  const valRoll = $("val-roll");
+  const valPitch = $("val-pitch");
+
+  const attitudeCanvas = $("attitude");
+  const compassCanvas = $("compass");
+  const actx = attitudeCanvas.getContext("2d");
+  const cctx = compassCanvas.getContext("2d");
+
+  const calRows = new Map();
+  document.querySelectorAll(".cal-row").forEach((row) => {
+    calRows.set(row.dataset.cal, {
+      pips: Array.from(row.querySelectorAll(".pips i")),
+      value: row.querySelector(".cal-val")
+    });
+  });
+
+  window.__imu = null;
+  let latest = null;
+  let lastFetchOkAt = null;
+  let lastFetchAgeMs = null;
+  let inFlight = false;
+
+  const target = { yaw: 0, roll: 0, pitch: 0 };
+  const current = { yaw: 0, roll: 0, pitch: 0 };
+
+  function finiteNumber(value) {
+    return (typeof value === "number" && Number.isFinite(value)) ? value : null;
+  }
+
+  function norm360(deg) {
+    let d = deg % 360;
+    if (d < 0) d += 360;
+    return d;
+  }
+
+  function shortestDelta(fromDeg, toDeg) {
+    let d = (toDeg - fromDeg) % 360;
+    if (d > 180) d -= 360;
+    if (d < -180) d += 360;
+    return d;
+  }
+
+  function fmtAngle(value, wrapYaw) {
+    const n = finiteNumber(value);
+    if (n === null) return "—";
+    if (wrapYaw) {
+      let d = norm360(n);
+      let rounded = Math.round(d * 10) / 10;
+      if (rounded >= 360) rounded = 0;
+      return rounded.toFixed(1) + "°";
+    }
+    return n.toFixed(1) + "°";
+  }
+
+  function applyCalib(calib) {
+    const src = (calib && typeof calib === "object") ? calib : null;
+    ["sys", "gyro", "acc", "mag"].forEach((key) => {
+      const row = calRows.get(key);
+      if (!row) return;
+      const raw = src ? finiteNumber(src[key]) : null;
+      const level = raw === null ? null : Math.max(0, Math.min(3, Math.round(raw)));
+      row.pips.forEach((pip, index) => {
+        const on = level !== null && index < level;
+        pip.classList.toggle("on", on);
+        pip.classList.toggle("hot", on && level === 3);
+      });
+      row.value.textContent = level === null ? "—" : String(level);
+    });
+  }
+
+  function applyData(data) {
+    const yaw = finiteNumber(data.yaw);
+    const roll = finiteNumber(data.roll);
+    const pitch = finiteNumber(data.pitch);
+
+    target.yaw = yaw === null ? 0 : norm360(yaw);
+    target.roll = roll === null ? 0 : roll;
+    target.pitch = pitch === null ? 0 : pitch;
+
+    valYaw.textContent = fmtAngle(data.yaw, true);
+    valRoll.textContent = fmtAngle(data.roll, false);
+    valPitch.textContent = fmtAngle(data.pitch, false);
+
+    metaPort.textContent = (typeof data.port === "string" && data.port.length > 0)
+      ? data.port
+      : "—";
+    const rate = finiteNumber(data.rate_hz);
+    metaRate.textContent = rate === null ? "—" : rate.toFixed(1) + " Hz";
+    metaSource.textContent = (typeof data.source === "string" && data.source.length > 0)
+      ? data.source
+      : "—";
+    statusEl.title = (typeof data.error === "string") ? data.error : "";
+
+    applyCalib(data.calib);
+  }
+
+  async function poll() {
+    if (inFlight) return;
+    inFlight = true;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 800);
+    try {
+      const response = await fetch("/api/imu", {
+        cache: "no-store",
+        signal: controller.signal
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const data = await response.json();
+      if (!data || typeof data !== "object") return;
+      latest = data;
+      window.__imu = data;
+      lastFetchOkAt = performance.now();
+      lastFetchAgeMs = finiteNumber(data.age_ms);
+      applyData(data);
+    } catch (_err) {
+      // Keep the last values; freshness tracking below switches status to WAITING.
+    } finally {
+      clearTimeout(timeoutId);
+      inFlight = false;
+    }
+  }
+
+  function updateTelemetry(now) {
+    let ageMs = null;
+    if (latest && lastFetchAgeMs !== null && lastFetchOkAt !== null) {
+      ageMs = Math.max(0, lastFetchAgeMs + (now - lastFetchOkAt));
+    }
+    const fetchFresh = lastFetchOkAt !== null && (now - lastFetchOkAt) < 1000;
+    const live = Boolean(
+      latest &&
+      latest.connected === true &&
+      fetchFresh &&
+      ageMs !== null &&
+      ageMs < 1000
+    );
+    const text = live ? "LIVE" : "WAITING";
+    if (statusEl.textContent !== text) statusEl.textContent = text;
+    statusEl.classList.toggle("live", live);
+    metaAge.textContent = ageMs === null ? "—" : Math.round(ageMs) + " ms";
+  }
+
+  function resizeCanvas(canvas, ctx) {
+    const rect = canvas.getBoundingClientRect();
+    const cssW = Math.max(1, rect.width);
+    const cssH = Math.max(1, rect.height);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const pixelW = Math.max(1, Math.round(cssW * dpr));
+    const pixelH = Math.max(1, Math.round(cssH * dpr));
+    if (canvas.width !== pixelW || canvas.height !== pixelH) {
+      canvas.width = pixelW;
+      canvas.height = pixelH;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { w: cssW, h: cssH };
+  }
+
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0]
+  ];
+  const normalize = (v) => {
+    const len = Math.hypot(v[0], v[1], v[2]) || 1;
+    return [v[0] / len, v[1] / len, v[2] / len];
+  };
+
+  const CAM = (() => {
+    const pos = [4.7, 5.7, 4.05];
+    const forward = normalize([-pos[0], -pos[1], -pos[2]]);
+    const right = normalize(cross(forward, [0, 0, 1]));
+    const up = cross(right, forward);
+    return { pos, forward, right, up };
+  })();
+
+  function rotateBody(x, y, z, yawDeg, pitchDeg, rollDeg) {
+    const cy = Math.cos(-yawDeg * DEG);
+    const sy = Math.sin(-yawDeg * DEG);
+    const cp = Math.cos(pitchDeg * DEG);
+    const sp = Math.sin(pitchDeg * DEG);
+    const cr = Math.cos(rollDeg * DEG);
+    const sr = Math.sin(rollDeg * DEG);
+
+    const y1 = y * cr - z * sr;
+    const z1 = y * sr + z * cr;
+    const x2 = x * cp + z1 * sp;
+    const z2 = -x * sp + z1 * cp;
+    const x3 = x2 * cy - y1 * sy;
+    const y3 = x2 * sy + y1 * cy;
+    return [x3, y3, z2];
+  }
+
+  function projectPoint(p, cx, cy, focal) {
+    const rel = [
+      p[0] - CAM.pos[0],
+      p[1] - CAM.pos[1],
+      p[2] - CAM.pos[2]
+    ];
+    const depth = dot(rel, CAM.forward);
+    const x = dot(rel, CAM.right);
+    const y = dot(rel, CAM.up);
+    const z = Math.max(depth, 0.5);
+    return [cx + (x / z) * focal, cy - (y / z) * focal, depth];
+  }
+
+  function drawArrow(ctx, x1, y1, x2, y2, color, width) {
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    const head = Math.min(13, Math.max(7, len * 0.18));
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = "round";
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2 - Math.cos(angle) * head * 0.5, y2 - Math.sin(angle) * head * 0.5);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - Math.cos(angle - 0.46) * head, y2 - Math.sin(angle - 0.46) * head);
+    ctx.lineTo(x2 - Math.cos(angle + 0.46) * head, y2 - Math.sin(angle + 0.46) * head);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const BOX_VERTS = [
+    [-1.02, -0.70, -0.30], [1.02, -0.70, -0.30],
+    [1.02, 0.70, -0.30], [-1.02, 0.70, -0.30],
+    [-1.02, -0.70, 0.30], [1.02, -0.70, 0.30],
+    [1.02, 0.70, 0.30], [-1.02, 0.70, 0.30]
+  ];
+  const BOX_FACES = [
+    [0, 1, 2, 3], [4, 5, 6, 7],
+    [0, 1, 5, 4], [2, 3, 7, 6],
+    [1, 2, 6, 5], [3, 0, 4, 7]
+  ];
+  const AXES = [
+    { vec: [1.86, 0, 0], color: "#ff6b81", label: "X" },
+    { vec: [0, 1.58, 0], color: "#4ade80", label: "Y" },
+    { vec: [0, 0, 1.44], color: "#60a5fa", label: "Z" }
+  ];
+
+  function drawAttitude(w, h, yaw, roll, pitch) {
+    actx.clearRect(0, 0, w, h);
+    if (w < 4 || h < 4) return;
+
+    const scale = Math.min(w, h) / 410;
+    const focal = 540 * scale;
+    const cx = w * 0.5;
+    const cy = h * 0.54;
+
+    // Fixed world ground ring and north marker.
+    actx.save();
+    const rings = [[2.36, 0.13], [1.74, 0.075]];
+    for (const entry of rings) {
+      const radius = entry[0];
+      const alpha = entry[1];
+      actx.beginPath();
+      for (let i = 0; i <= 64; i += 1) {
+        const th = (i / 64) * Math.PI * 2;
+        const p = projectPoint([Math.cos(th) * radius, Math.sin(th) * radius, -0.58], cx, cy, focal);
+        if (i === 0) actx.moveTo(p[0], p[1]);
+        else actx.lineTo(p[0], p[1]);
+      }
+      actx.strokeStyle = "rgba(125,160,220," + alpha + ")";
+      actx.lineWidth = 1;
+      actx.stroke();
+    }
+    for (let i = 0; i < 12; i += 1) {
+      const th = (i * Math.PI) / 6;
+      const a = projectPoint([Math.cos(th) * 2.18, Math.sin(th) * 2.18, -0.58], cx, cy, focal);
+      const b = projectPoint([Math.cos(th) * 2.36, Math.sin(th) * 2.36, -0.58], cx, cy, focal);
+      actx.beginPath();
+      actx.moveTo(a[0], a[1]);
+      actx.lineTo(b[0], b[1]);
+      actx.strokeStyle = "rgba(125,160,220,0.17)";
+      actx.stroke();
+    }
+    const northBase = projectPoint([2.18, 0, -0.58], cx, cy, focal);
+    const northTip = projectPoint([2.58, 0, -0.58], cx, cy, focal);
+    actx.beginPath();
+    actx.moveTo(northBase[0], northBase[1]);
+    actx.lineTo(northTip[0], northTip[1]);
+    actx.strokeStyle = "rgba(103,232,249,0.4)";
+    actx.lineWidth = 2;
+    actx.stroke();
+    actx.fillStyle = "rgba(165,243,252,0.78)";
+    actx.font = "600 " + Math.max(10, 13 * scale) + "px ui-monospace, monospace";
+    actx.textAlign = "center";
+    actx.textBaseline = "middle";
+    actx.fillText("N", northTip[0], northTip[1] - 10 * scale);
+    actx.restore();
+
+    // Projected body box, painted back-to-front.
+    const projected = BOX_VERTS.map((v) => {
+      const rotated = rotateBody(v[0], v[1], v[2], yaw, roll, pitch);
+      return projectPoint(rotated, cx, cy, focal);
+    });
+    const sortedFaces = BOX_FACES.map((indices) => {
+      let depth = 0;
+      for (const index of indices) depth += projected[index][2];
+      depth /= indices.length;
+      return { indices, depth };
+    }).sort((a, b) => b.depth - a.depth);
+
+    for (const face of sortedFaces) {
+      actx.beginPath();
+      face.indices.forEach((index, i) => {
+        const p = projected[index];
+        if (i === 0) actx.moveTo(p[0], p[1]);
+        else actx.lineTo(p[0], p[1]);
+      });
+      actx.closePath();
+      actx.fillStyle = "rgba(94,135,205,0.11)";
+      actx.fill();
+      actx.strokeStyle = "rgba(150,185,245,0.36)";
+      actx.lineWidth = Math.max(1, 1.35 * scale);
+      actx.lineJoin = "round";
+      actx.stroke();
+    }
+
+    // Colored body axes.
+    const origin = projectPoint([0, 0, 0], cx, cy, focal);
+    for (const axis of AXES) {
+      const rotated = rotateBody(axis.vec[0], axis.vec[1], axis.vec[2], yaw, roll, pitch);
+      const tip = projectPoint(rotated, cx, cy, focal);
+      drawArrow(actx, origin[0], origin[1], tip[0], tip[1], axis.color, Math.max(1.8, 2.6 * scale));
+
+      let dx = tip[0] - origin[0];
+      let dy = tip[1] - origin[1];
+      const len = Math.hypot(dx, dy) || 1;
+      dx /= len;
+      dy /= len;
+      actx.fillStyle = axis.color;
+      actx.font = "700 " + Math.max(11, 14 * scale) + "px ui-monospace, monospace";
+      actx.textAlign = "center";
+      actx.textBaseline = "middle";
+      actx.fillText(axis.label, tip[0] + dx * 14 * scale, tip[1] + dy * 14 * scale);
+    }
+    actx.beginPath();
+    actx.arc(origin[0], origin[1], Math.max(2.4, 3.1 * scale), 0, Math.PI * 2);
+    actx.fillStyle = "#e2efff";
+    actx.fill();
+  }
+
+  function drawCompass(w, h, yaw) {
+    cctx.clearRect(0, 0, w, h);
+    if (w < 4 || h < 4) return;
+
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const radius = Math.max(20, Math.min(w, h) * 0.42);
+
+    const grad = cctx.createRadialGradient(cx, cy, radius * 0.08, cx, cy, radius);
+    grad.addColorStop(0, "rgba(26,42,68,0.55)");
+    grad.addColorStop(1, "rgba(7,12,22,0.18)");
+    cctx.beginPath();
+    cctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    cctx.fillStyle = grad;
+    cctx.fill();
+    cctx.strokeStyle = "rgba(140,175,235,0.24)";
+    cctx.lineWidth = 1.5;
+    cctx.stroke();
+
+    const tickScale = Math.max(0.8, radius / 110);
+    for (let deg = 0; deg < 360; deg += 5) {
+      const a = (deg - 90) * DEG;
+      const major = deg % 45 === 0;
+      const mid = deg % 15 === 0;
+      const inner = radius - (major ? 14 : mid ? 9 : 5) * tickScale;
+      const outer = radius - 2;
+      cctx.beginPath();
+      cctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+      cctx.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
+      cctx.strokeStyle = major
+        ? "rgba(190,215,255,0.55)"
+        : (mid ? "rgba(140,170,220,0.3)" : "rgba(120,150,200,0.16)");
+      cctx.lineWidth = major ? 2 : 1;
+      cctx.stroke();
+    }
+
+    const labels = [["N", 0], ["E", 90], ["S", 180], ["W", 270]];
+    cctx.font = "700 " + Math.max(10, radius * 0.13) + "px ui-monospace, monospace";
+    cctx.textAlign = "center";
+    cctx.textBaseline = "middle";
+    for (const item of labels) {
+      const label = item[0];
+      const deg = item[1];
+      const a = (deg - 90) * DEG;
+      const r = radius - radius * 0.22;
+      cctx.fillStyle = label === "N" ? "#a5f3fc" : "rgba(170,195,230,0.72)";
+      cctx.fillText(label, cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    }
+
+    const yawRad = norm360(yaw) * DEG;
+    cctx.beginPath();
+    cctx.arc(cx, cy, radius - 0.75, -Math.PI / 2, -Math.PI / 2 + yawRad);
+    cctx.strokeStyle = "rgba(103,232,249,0.78)";
+    cctx.lineWidth = Math.max(2, radius * 0.028);
+    cctx.lineCap = "round";
+    cctx.stroke();
+
+    const a = (norm360(yaw) - 90) * DEG;
+    const dirX = Math.cos(a);
+    const dirY = Math.sin(a);
+    const perpX = -dirY;
+    const perpY = dirX;
+    const tipLen = radius - 18;
+    const baseDist = 14;
+    const halfWidth = Math.max(4, radius * 0.055);
+    const tipX = cx + dirX * tipLen;
+    const tipY = cy + dirY * tipLen;
+    const tailX = cx - dirX * radius * 0.22;
+    const tailY = cy - dirY * radius * 0.22;
+
+    cctx.save();
+    cctx.shadowColor = "rgba(103,232,249,0.8)";
+    cctx.shadowBlur = 12;
+    cctx.beginPath();
+    cctx.moveTo(tipX, tipY);
+    cctx.lineTo(cx + dirX * baseDist + perpX * halfWidth, cy + dirY * baseDist + perpY * halfWidth);
+    cctx.lineTo(tailX, tailY);
+    cctx.lineTo(cx + dirX * baseDist - perpX * halfWidth, cy + dirY * baseDist - perpY * halfWidth);
+    cctx.closePath();
+    cctx.fillStyle = "rgba(103,232,249,0.92)";
+    cctx.fill();
+    cctx.restore();
+
+    cctx.beginPath();
+    cctx.arc(cx, cy, radius * 0.09, 0, Math.PI * 2);
+    cctx.fillStyle = "#08101e";
+    cctx.fill();
+    cctx.strokeStyle = "rgba(103,232,249,0.85)";
+    cctx.lineWidth = 2;
+    cctx.stroke();
+    cctx.beginPath();
+    cctx.arc(cx, cy, radius * 0.03, 0, Math.PI * 2);
+    cctx.fillStyle = "#e6fbff";
+    cctx.fill();
+  }
+
+  let lastFrameAt = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.1, Math.max(0, (now - lastFrameAt) / 1000));
+    lastFrameAt = now;
+    const alpha = 1 - Math.exp(-dt / 0.085);
+
+    current.yaw = norm360(current.yaw + shortestDelta(current.yaw, target.yaw) * alpha);
+    current.roll += (target.roll - current.roll) * alpha;
+    current.pitch += (target.pitch - current.pitch) * alpha;
+
+    updateTelemetry(now);
+
+    const attitudeSize = resizeCanvas(attitudeCanvas, actx);
+    drawAttitude(attitudeSize.w, attitudeSize.h, current.yaw, current.roll, current.pitch);
+
+    const compassSize = resizeCanvas(compassCanvas, cctx);
+    drawCompass(compassSize.w, compassSize.h, current.yaw);
+
+    requestAnimationFrame(frame);
+  }
+
+  poll();
+  setInterval(poll, 50);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
