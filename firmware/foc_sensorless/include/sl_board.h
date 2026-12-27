@@ -52,13 +52,14 @@ class SlBoard {
   sl_ctrl::As5600Stats as5600Stats() const;
 
  private:
-  enum class RawReadStatus { kOk, kBusFailure, kCorrupt };
+  enum class RawReadStatus { kOk, kBusFailure, kCorrupt, kInconsistent };
 
   static void bgTaskEntry(void* arg);
   RawReadStatus readRawAngleOnceLocked(uint16_t& out_raw);
-  bool readRawAngleConsistentLocked(uint16_t& out_raw);
+  RawReadStatus readRawAngleConsistentLocked(uint16_t& out_raw);
   bool setAs5600FastModeLocked();
   void recoverI2cBusLocked();
+  bool noteEncoderFailure();
   float readVinDirect() const;
 
   TwoWire i2c_;
@@ -79,11 +80,13 @@ class SlBoard {
   sl_ctrl::As5600Tracker tracker_;
   std::atomic<uint32_t> i2c_failures_{0};
   std::atomic<uint32_t> corrupt_reads_{0};
+  std::atomic<uint32_t> mismatch_ticks_{0};
   std::atomic<uint32_t> jump_rejects_{0};
   std::atomic<uint32_t> residual_rejects_{0};
   std::atomic<uint32_t> recoveries_{0};
   uint8_t fail_streak_ = 0;
   uint8_t i2c_fail_streak_ = 0;
+  bool as5600_fast_mode_dirty_ = false;
 };
 
 #endif  // SL_BOARD_H

@@ -242,7 +242,7 @@ constexpr float kClimbingProgressWheelRadS = 0.04f;  // Emit warning if observer
 
 // Outer wheel-side AS5600 loop (100 Hz) & stall/desync detection.
 // Low-bandwidth outer PI (~3-6 Hz) avoids exciting 1/20 gearbox backlash while driving steady error to 0.
-constexpr uint32_t kOuterLoopPeriodMs = 10;       // 100 Hz (~0.12 ms I2C read @ 400 kHz)
+constexpr uint32_t kOuterLoopPeriodMs = 10;       // 100 Hz (~0.45 ms I2C read @ 100 kHz)
 constexpr float kOuterVelP = 1.2f;                // Motor rad/s trim per wheel rad/s error
 constexpr float kOuterVelI = 3.0f;
 constexpr float kOuterTrimMaxMotorRadS = 20.0f;

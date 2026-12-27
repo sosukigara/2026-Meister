@@ -1613,6 +1613,8 @@ void SlDrive::printEncoderStatus() {
   Serial.print(stats.i2c_failures);
   Serial.print(F(" corrupt="));
   Serial.print(stats.corrupt_reads);
+  Serial.print(F(" mismatch="));
+  Serial.print(stats.mismatch_ticks);
   Serial.print(F(" jump="));
   Serial.print(stats.jump_rejects);
   Serial.print(F(" resid="));

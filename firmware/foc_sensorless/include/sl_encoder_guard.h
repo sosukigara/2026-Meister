@@ -37,6 +37,7 @@ struct As5600Sample {
 struct As5600Stats {
   uint32_t i2c_failures = 0;
   uint32_t corrupt_reads = 0;
+  uint32_t mismatch_ticks = 0;
   uint32_t jump_rejects = 0;
   uint32_t residual_rejects = 0;
   uint32_t recoveries = 0;
@@ -53,6 +54,7 @@ class As5600Tracker {
   As5600Sample reseed(uint16_t raw, uint32_t now_ms);
   void resetOdometry(uint32_t now_ms);
   void setInvert(bool inv);
+  void clearVelocity();
 
   bool invert() const { return invert_; }
   bool initialized() const { return initialized_; }
@@ -69,6 +71,7 @@ class As5600Tracker {
   int64_t raw_total_counts_ = 0;
   int64_t zero_offset_counts_ = 0;
   uint32_t prev_ms_ = 0;
+  bool bootstrap_pending_ = true;
 };
 
 }  // namespace sl_ctrl

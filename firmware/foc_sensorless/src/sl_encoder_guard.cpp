@@ -4,17 +4,8 @@
 
 namespace {
 
-constexpr float kCountsToRad = 6.28318530718f / 4096.0f;
 constexpr double kCountsToRadPrecise = 6.28318530718 / 4096.0;
 constexpr uint32_t kBackwardsTimeThresholdMs = 0x80000000u;
-constexpr float kMinFilterDtS = 0.001f;
-constexpr float kMaxFilterDtS = 0.25f;
-
-float clampFilterDt(float dt_s) {
-  if (dt_s < kMinFilterDtS) return kMinFilterDtS;
-  if (dt_s > kMaxFilterDtS) return kMaxFilterDtS;
-  return dt_s;
-}
 
 }  // namespace
 
@@ -58,6 +49,7 @@ void As5600Tracker::seed(uint16_t raw, uint32_t now_ms) {
   zero_offset_counts_ = raw_total_counts_;
   prev_ms_ = now_ms;
   initialized_ = true;
+  bootstrap_pending_ = true;
   filter_.reset(0.0f, 0.0f);
 }
 
@@ -71,8 +63,11 @@ float As5600Tracker::angleRad() const {
 void As5600Tracker::resetOdometry(uint32_t now_ms) {
   zero_offset_counts_ = raw_total_counts_;
   prev_ms_ = now_ms;
+  bootstrap_pending_ = true;
   filter_.reset(0.0f, 0.0f);
 }
+
+void As5600Tracker::clearVelocity() { filter_.reset(angleRad(), 0.0f); }
 
 void As5600Tracker::setInvert(bool inv) {
   if (invert_ == inv) return;
@@ -114,9 +109,8 @@ As5600Sample As5600Tracker::update(uint16_t raw, uint32_t now_ms) {
       static_cast<double>(candidate_total - zero_offset_counts_) * kCountsToRadPrecise);
   if (invert_) candidate_angle = -candidate_angle;
 
-  if (!time_backwards && dt_ms > 0u) {
-    const float dt = clampFilterDt(dt_s);
-    const float predicted = filter_.positionRad() + filter_.velocityRadS() * dt;
+  if (!bootstrap_pending_ && !time_backwards && dt_ms > 0u) {
+    const float predicted = angleRad() + filter_.velocityRadS() * clampAlphaBetaDt(dt_s);
     const float residual = candidate_angle - predicted;
     if (!std::isfinite(residual) || !(std::fabs(residual) <= cfg_.residual_gate_rad)) {
       out.rejected_residual = true;
@@ -130,7 +124,15 @@ As5600Sample As5600Tracker::update(uint16_t raw, uint32_t now_ms) {
   prev_raw_ = raw;
   prev_ms_ = now_ms;
   if (!time_backwards && dt_ms > 0u) {
-    filter_.update(candidate_angle, dt_s);
+    if (bootstrap_pending_) {
+      const float signed_delta = invert_ ? -static_cast<float>(delta) : static_cast<float>(delta);
+      const float velocity_rad_s =
+          static_cast<float>(static_cast<double>(signed_delta) * kCountsToRadPrecise / dt_s);
+      filter_.reset(candidate_angle, velocity_rad_s);
+      bootstrap_pending_ = false;
+    } else {
+      filter_.update(candidate_angle, dt_s);
+    }
   }
   out.accepted = true;
   out.angle_rad = angleRad();
@@ -153,6 +155,7 @@ As5600Sample As5600Tracker::reseed(uint16_t raw, uint32_t now_ms) {
   prev_raw_ = raw;
   prev_ms_ = now_ms;
   const float angle = angleRad();
+  bootstrap_pending_ = true;
   filter_.reset(angle, 0.0f);
   out.accepted = true;
   out.angle_rad = angle;

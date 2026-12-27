@@ -53,7 +53,7 @@ void SlBoard::begin() {
   if (fast_ok) {
     ScopedMutex lock(i2c_mutex_);
     uint16_t raw = 0;
-    if (lock.locked() && readRawAngleConsistentLocked(raw)) {
+    if (lock.locked() && readRawAngleConsistentLocked(raw) == RawReadStatus::kOk) {
       last_raw_.store(raw, std::memory_order_relaxed);
       tracker_.seed(raw, millis());
       wheel_angle_rad_.store(0.0f, std::memory_order_relaxed);
@@ -90,12 +90,19 @@ bool SlBoard::setAs5600FastMode() {
 }
 
 bool SlBoard::setAs5600FastModeLocked() {
-  i2c_.beginTransmission(sl_cfg::kAs5600Address);
-  i2c_.write(sl_cfg::kAs5600ConfReg);
-  if (i2c_.endTransmission(false) != 0) return false;
-  if (i2c_.requestFrom(static_cast<int>(sl_cfg::kAs5600Address), 1) != 1) return false;
+  auto read_conf = [&](uint8_t& out) -> bool {
+    i2c_.beginTransmission(sl_cfg::kAs5600Address);
+    i2c_.write(sl_cfg::kAs5600ConfReg);
+    if (i2c_.endTransmission(false) != 0) return false;
+    if (i2c_.requestFrom(static_cast<int>(sl_cfg::kAs5600Address), 1) != 1) return false;
+    out = static_cast<uint8_t>(i2c_.read());
+    return true;
+  };
+  // A noisy single byte must not be written back and latch unrelated CONF bits.
+  uint8_t conf = 0;
+  uint8_t conf_check = 0;
+  if (!read_conf(conf) || !read_conf(conf_check) || conf != conf_check) return false;
 
-  const uint8_t conf = static_cast<uint8_t>(i2c_.read());
   const uint8_t updated = static_cast<uint8_t>((conf & ~sl_cfg::kAs5600ConfFastMask) |
                                                sl_cfg::kAs5600ConfFastMask);
   if (updated == conf) return true;
@@ -143,23 +150,14 @@ SlBoard::RawReadStatus SlBoard::readRawAngleOnceLocked(uint16_t& out_raw) {
   return RawReadStatus::kOk;
 }
 
-bool SlBoard::readRawAngleConsistentLocked(uint16_t& out_raw) {
+SlBoard::RawReadStatus SlBoard::readRawAngleConsistentLocked(uint16_t& out_raw) {
   uint16_t samples[sl_cfg::kAs5600ReadAttempts];
   int sample_count = 0;
-  bool saw_corrupt = false;
   for (int attempt = 0; attempt < sl_cfg::kAs5600ReadAttempts; ++attempt) {
     uint16_t raw = 0;
     const RawReadStatus status = readRawAngleOnceLocked(raw);
-    if (status == RawReadStatus::kBusFailure) {
-      i2c_failures_.fetch_add(1, std::memory_order_relaxed);
-      if (++i2c_fail_streak_ >= sl_cfg::kAs5600BusRecoveryFailStreak) {
-        recoverI2cBusLocked();
-      }
-      return false;
-    }
-    i2c_fail_streak_ = 0;
+    if (status == RawReadStatus::kBusFailure) return RawReadStatus::kBusFailure;
     if (status == RawReadStatus::kCorrupt) {
-      saw_corrupt = true;
       corrupt_reads_.fetch_add(1, std::memory_order_relaxed);
       continue;
     }
@@ -168,11 +166,17 @@ bool SlBoard::readRawAngleConsistentLocked(uint16_t& out_raw) {
         samples, sample_count, sl_cfg::kAs5600ReadMatchToleranceCounts);
     if (idx >= 0) {
       out_raw = samples[idx];
-      return true;
+      if (as5600_fast_mode_dirty_) {
+        if (setAs5600FastModeLocked()) as5600_fast_mode_dirty_ = false;
+      }
+      return RawReadStatus::kOk;
     }
   }
-  if (!saw_corrupt) corrupt_reads_.fetch_add(1, std::memory_order_relaxed);
-  return false;
+  if (sample_count >= 2) {
+    mismatch_ticks_.fetch_add(1, std::memory_order_relaxed);
+    return RawReadStatus::kInconsistent;
+  }
+  return RawReadStatus::kCorrupt;
 }
 
 void SlBoard::recoverI2cBusLocked() {
@@ -202,20 +206,37 @@ void SlBoard::recoverI2cBusLocked() {
   i2c_.setTimeOut(sl_cfg::kI2cTimeoutMs);
   i2c_fail_streak_ = 0;
   recoveries_.fetch_add(1, std::memory_order_relaxed);
-  setAs5600FastModeLocked();
+  // Restore on the next good read so the recovery tick does not add another timeout to the lock hold.
+  as5600_fast_mode_dirty_ = true;
+}
+
+bool SlBoard::noteEncoderFailure() {
+  if (fail_streak_ < sl_cfg::kAs5600FailStreak) ++fail_streak_;
+  if (fail_streak_ >= sl_cfg::kAs5600FailStreak) {
+    as5600_ok_.store(false, std::memory_order_relaxed);
+    tracker_.clearVelocity();
+    wheel_vel_rad_s_.store(0.0f, std::memory_order_relaxed);
+  }
+  return false;
 }
 
 bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
   ScopedMutex lock(i2c_mutex_);
   if (!lock.locked()) return false;
   uint16_t raw = 0;
-  if (!readRawAngleConsistentLocked(raw)) {
-    if (++fail_streak_ >= sl_cfg::kAs5600FailStreak) {
-      as5600_ok_.store(false, std::memory_order_relaxed);
-      wheel_vel_rad_s_.store(0.0f, std::memory_order_relaxed);
+  const RawReadStatus read_status = readRawAngleConsistentLocked(raw);
+  if (read_status != RawReadStatus::kOk) {
+    if (read_status == RawReadStatus::kBusFailure) {
+      i2c_failures_.fetch_add(1, std::memory_order_relaxed);
+      if (++i2c_fail_streak_ >= sl_cfg::kAs5600BusRecoveryFailStreak) {
+        recoverI2cBusLocked();
+      }
+    } else {
+      i2c_fail_streak_ = 0;
     }
-    return false;
+    return noteEncoderFailure();
   }
+  i2c_fail_streak_ = 0;
   const bool was_ok = as5600_ok_.load(std::memory_order_relaxed);
   const sl_ctrl::As5600Sample sample =
       (!was_ok || !tracker_.initialized()) ? tracker_.reseed(raw, now_ms)
@@ -223,11 +244,7 @@ bool SlBoard::updateWheelEncoder(uint32_t now_ms) {
   if (!sample.accepted) {
     if (sample.rejected_delta) jump_rejects_.fetch_add(1, std::memory_order_relaxed);
     if (sample.rejected_residual) residual_rejects_.fetch_add(1, std::memory_order_relaxed);
-    if (++fail_streak_ >= sl_cfg::kAs5600FailStreak) {
-      as5600_ok_.store(false, std::memory_order_relaxed);
-      wheel_vel_rad_s_.store(0.0f, std::memory_order_relaxed);
-    }
-    return false;
+    return noteEncoderFailure();
   }
   fail_streak_ = 0;
   as5600_ok_.store(true, std::memory_order_relaxed);
@@ -259,6 +276,7 @@ sl_ctrl::As5600Stats SlBoard::as5600Stats() const {
   sl_ctrl::As5600Stats s;
   s.i2c_failures = i2c_failures_.load(std::memory_order_relaxed);
   s.corrupt_reads = corrupt_reads_.load(std::memory_order_relaxed);
+  s.mismatch_ticks = mismatch_ticks_.load(std::memory_order_relaxed);
   s.jump_rejects = jump_rejects_.load(std::memory_order_relaxed);
   s.residual_rejects = residual_rejects_.load(std::memory_order_relaxed);
   s.recoveries = recoveries_.load(std::memory_order_relaxed);

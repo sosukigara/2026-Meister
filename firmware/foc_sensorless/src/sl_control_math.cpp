@@ -14,6 +14,8 @@ constexpr float kSqrt3 = 1.73205080756887729352f;
 
 }  // namespace
 
+float clampAlphaBetaDt(float dt_s) { return clampValue(dt_s, 0.001f, 0.25f); }
+
 AlphaBetaFilter::AlphaBetaFilter(float alpha, float beta)
     : alpha_(clampValue(alpha, 0.0f, 1.0f)), beta_(clampValue(beta, 0.0f, 2.0f)) {}
 
@@ -29,7 +31,7 @@ void AlphaBetaFilter::update(float meas_pos_rad, float dt_s) {
     reset(meas_pos_rad, 0.0f);
     return;
   }
-  const float dt = clampValue(dt_s, 0.001f, 0.25f);
+  const float dt = clampAlphaBetaDt(dt_s);
   const float x_pred = pos_rad_ + vel_rad_s_ * dt;
   const float residual = meas_pos_rad - x_pred;
   const float next_pos = x_pred + alpha_ * residual;
