@@ -2248,10 +2248,10 @@ kbd {
   --sw-paper-hover: #272724;
   --sw-ink: #f0eee7;
   --sw-ink-2: #a8a59c;
-  --sw-ink-3: #78756e;
+  --sw-ink-3: #9e9b93;
   --sw-rule: #32312d;
   --sw-rule-subtle: #252421;
-  --sw-vermilion: #e0483a;
+  --sw-vermilion: #ff6e5e;
   --sw-vermilion-ink: #faf9f5;
   --sw-vermilion-soft: rgba(224, 72, 58, 0.16);
   --sw-forest: #49a873;
@@ -3675,4 +3675,17 @@ kbd {
 
 .waypoint.is-drag-over {
   border-top: 2px solid var(--sw-vermilion);
+}
+
+/* ---------- 8. Pass 4: Dark Mode E-STOP WCAG AA Contrast ---------- */
+@media (prefers-color-scheme: dark) {
+  .btn-estop {
+    background: #b8261a;
+    border-color: #b8261a;
+    color: #faf9f5;
+  }
+  .btn-estop:hover:not(:disabled) {
+    background: #9f1f14;
+    border-color: #9f1f14;
+  }
 }
