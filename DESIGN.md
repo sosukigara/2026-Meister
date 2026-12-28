@@ -51,4 +51,4 @@
 
 ## 5. Pre-Merge Verification Gate
 1. `node --test ros/src/umeonigiri_webnav/test/test_webui_unit.mjs ros/src/umeonigiri_webnav/test/test_nlu_eval.mjs` passes (`fail 0`).
-2. Playwright audit at `1440×900`, `1024×768`, and `390×844` (both `light` and `dark`): `overflow: false`, `shadowCount: 0`, `tinyBtns: 0`, `lowContrastCount: 0`, zero external network requests.
+2. `python3 ros/src/umeonigiri_webnav/test/audit_ui.py` exits `0` (`1440×900`, `1024×768`, `768×1024`, `390×844` × `light`/`dark`, plus `Ctrl+K`, offline banner, 20-waypoint stress, and `0` external network requests).
