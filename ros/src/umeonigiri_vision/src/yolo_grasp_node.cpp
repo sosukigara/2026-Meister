@@ -592,7 +592,7 @@ public:
         ok = ComputeGrasp(frame, roi_box, target);
       }
     } catch (const std::exception & e) {
-      RCLCPP_ERROR(get_logger(), "OnGraspOnce failed: %s", e.what());
+      RCLCPP_ERROR(node_->get_logger(), "OnGraspOnce failed: %s", e.what());
       res->success = false;
       res->message = std::string("grasp error: ") + e.what();
       return;
