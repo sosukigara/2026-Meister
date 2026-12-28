@@ -35,6 +35,8 @@ def _default_real_map_yaml(pkg_share):
 
 def _default_rknn_model(pkg_vision):
     candidates = (
+        # 640x384 YOLO11s runs ~24Hz on 2 NPU workers; required for 20Hz recognition.
+        'yolo11s-640x384-zoo.rknn',
         'yolo11l-832x480-zoo.rknn',
         'yolo11l-zoo.rknn',
         'yolo11m-hybrid-zoo.rknn',
@@ -58,9 +60,12 @@ def generate_launch_description():
     pkg_share = get_package_share_directory('umeonigiri_autonomy')
     pkg_vision = get_package_share_directory('umeonigiri_vision')
     pkg_moveit = get_package_share_directory('umeonigiri_moveit_config')
-    fastsam_model_path = os.path.join(pkg_vision, 'models', 'FastSAM-x_640x352.rknn')
-    if not os.path.isfile(fastsam_model_path):
-        fastsam_model_path = ''
+    fastsam_model_path = ''
+    for _name in ('FastSAM_S.rknn', 'FastSAM-x_640x352.rknn'):
+        _candidate = os.path.join(pkg_vision, 'models', _name)
+        if os.path.isfile(_candidate):
+            fastsam_model_path = _candidate
+            break
     # FastSAM runs on NPU core 2; keep YOLO on cores 0-1 so both stay at full rate.
     default_vision_workers = '2' if fastsam_model_path else '3'
 
