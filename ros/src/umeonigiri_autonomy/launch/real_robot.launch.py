@@ -229,6 +229,9 @@ def generate_launch_description():
         _default_rknn_model(pkg_vision), "'"
     ])
     vision_labels_path = os.path.join(pkg_vision, 'config', 'coco_labels.txt')
+    fastsam_model_path = os.path.join(pkg_vision, 'models', 'FastSAM-x_640x352.rknn')
+    if not os.path.isfile(fastsam_model_path):
+        fastsam_model_path = ''
 
     # RK3588: CPU 0-3 = Cortex-A55, CPU 4-7 = Cortex-A76
     big_core_prefix = PythonExpression([
@@ -465,6 +468,8 @@ def generate_launch_description():
             'tracker_max_missed': 4,
             'use_topic_input': False,
             'class_agnostic_grasp_fallback': True,
+            'fastsam_model': fastsam_model_path,
+            'fastsam_all_enabled': True,
             'roi_zoom_ratio': 1.0,
             'camera_dynamic_fps': False,
             'camera_power_line_hz': 50,

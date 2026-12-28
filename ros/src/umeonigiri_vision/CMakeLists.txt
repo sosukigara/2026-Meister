@@ -144,7 +144,8 @@ if(RKNN_INCLUDE_DIR AND RKNN_LIBRARY)
   add_executable(yolo_grasp_node
     src/yolo_grasp_node.cpp
     src/rknn_yolo.cpp
-    src/rknn_fastsam.cpp)
+    src/rknn_fastsam.cpp
+    src/rknn_fastsam_boxes.cpp)
   target_include_directories(yolo_grasp_node PRIVATE
     include ${RKNN_INCLUDE_DIR} ${OpenCV_INCLUDE_DIRS})
   target_link_libraries(yolo_grasp_node
@@ -155,7 +156,8 @@ if(RKNN_INCLUDE_DIR AND RKNN_LIBRARY)
   add_library(yolo_grasp_node_component SHARED
     src/yolo_grasp_node.cpp
     src/rknn_yolo.cpp
-    src/rknn_fastsam.cpp)
+    src/rknn_fastsam.cpp
+    src/rknn_fastsam_boxes.cpp)
   target_compile_definitions(yolo_grasp_node_component PRIVATE UMEONIGIRI_COMPONENT_ONLY)
   target_include_directories(yolo_grasp_node_component PRIVATE
     include ${RKNN_INCLUDE_DIR} ${OpenCV_INCLUDE_DIRS})
