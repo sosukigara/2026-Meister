@@ -27,7 +27,8 @@ find_package(rcl_interfaces REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgcodecs imgproc)
 find_package(nlohmann_json REQUIRED)
 find_package(ZLIB REQUIRED)
-find_package(ament_cmake_gtest REQUIRED)
+
+option(MEISTER_ENABLE_PCH "Enable precompiled headers for faster C++ builds" ON)
 
 # cpp-httplib は CMake config を同梱しない (0.14.3 時点) ので pkg-config で引く。
 # libserial を引く umeonigiri_serial_bridge と同じ流儀。
@@ -78,6 +79,28 @@ target_link_libraries(umeonigiri_webnav_core
   ZLIB::ZLIB
   PkgConfig::HTTPLIB
 )
+if(MEISTER_ENABLE_PCH)
+  target_precompile_headers(umeonigiri_webnav_core PRIVATE
+    <algorithm>
+    <atomic>
+    <chrono>
+    <functional>
+    <memory>
+    <mutex>
+    <optional>
+    <sstream>
+    <string>
+    <thread>
+    <unordered_map>
+    <vector>
+    <httplib.h>
+    <nlohmann/json.hpp>
+    <opencv2/core.hpp>
+    <opencv2/imgcodecs.hpp>
+    <opencv2/imgproc.hpp>
+    <rclcpp/rclcpp.hpp>
+  )
+endif()
 
 
 # `ros2 run umeonigiri_webnav umeonigiri_webnav_server` と
@@ -104,6 +127,7 @@ install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY webui DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_map_cache test/test_map_cache.cpp)
   target_link_libraries(test_map_cache umeonigiri_webnav_core)
 

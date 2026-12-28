@@ -1,6 +1,7 @@
 amcl:
   ros__parameters:
     use_sim_time: false
+    bond_heartbeat_period: 0.02
     # Calibrated for open-loop / IMU-fused 6W 4WS odom so particles do not deplete under slip
     alpha1: 0.12
     alpha2: 0.08
@@ -49,6 +50,7 @@ amcl:
 bt_navigator:
   ros__parameters:
     use_sim_time: false
+    bond_heartbeat_period: 0.02
     global_frame: map
     robot_base_frame: base_footprint
     odom_topic: /odom
@@ -66,6 +68,7 @@ bt_navigator:
 controller_server:
   ros__parameters:
     use_sim_time: false
+    bond_heartbeat_period: 0.02
     # 50 Hz ExactPathTracker cuts ZOH lag while staying <0.15% CPU on RK3588.
     controller_frequency: 50.0
     min_x_velocity_threshold: 0.005
@@ -129,6 +132,7 @@ controller_server:
 planner_server:
   ros__parameters:
     use_sim_time: false
+    bond_heartbeat_period: 0.02
     expected_planner_frequency: 5.0
     planner_plugins: ["GridBased"]
     # Unified custom C++17 SWAR JPS + G2 quintic fillet planner (matches mapping_nav_params.yaml).
@@ -149,6 +153,7 @@ planner_server:
 behavior_server:
   ros__parameters:
     use_sim_time: false
+    bond_heartbeat_period: 0.02
     costmap_topic: local_costmap/costmap_raw
     footprint_topic: local_costmap/published_footprint
     cycle_frequency: 5.0
@@ -172,6 +177,7 @@ behavior_server:
 velocity_smoother:
   ros__parameters:
     use_sim_time: false
+    bond_heartbeat_period: 0.02
     smoothing_frequency: 50.0
     # Scale vx and wz proportionally under slew-rate clamping to preserve turning curvature.
     scale_velocities: true
@@ -268,6 +274,7 @@ map_server:
 map_saver:
   ros__parameters:
     use_sim_time: false
+    bond_heartbeat_period: 0.02
     save_map_timeout: 5.0
     free_thresh_default: 0.25
     occupied_thresh_default: 0.65

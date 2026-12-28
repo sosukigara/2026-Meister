@@ -234,16 +234,24 @@ fi
 
 echo "=== DDS: domain=${ROS_DOMAIN_ID} / range=${ROS_AUTOMATIC_DISCOVERY_RANGE} / rmw=${RMW_IMPLEMENTATION:-default} ==="
 
-# Warn when sources are newer than ros/install/setup.bash so stale binaries are never
-# presented as the result of the current tree. One-shot find keeps startup fast (<5 ms).
+# Warn when sources are newer than the last build (setup.bash or incremental .meister_last_build).
 if [[ -f "$WS/install/setup.bash" ]]; then
-    _newer_src="$(find "$WS/src" -maxdepth 6 -type f \
-        \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' -o -name '*.c' -o -name '*.py' \
-           -o -name '*.yaml' -o -name '*.yml' -o -name '*.xacro' -o -name '*.urdf' \
-           -o -name '*.sdf' -o -name 'CMakeLists.txt' \) \
-        -newer "$WS/install/setup.bash" -print -quit 2>/dev/null || true)"
+    if [[ -x "$_FAST_CLEANER" ]]; then
+        _newer_src="$("$_FAST_CLEANER" --check-stale "$WS/src" "$WS" 2>/dev/null || true)"
+    else
+        _ref_stamp="$WS/install/setup.bash"
+        [[ -f "$WS/install/.meister_last_build" && "$WS/install/.meister_last_build" -nt "$_ref_stamp" ]] && \
+            _ref_stamp="$WS/install/.meister_last_build"
+        _newer_src="$(find "$WS/src" -maxdepth 6 -type f \
+            \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' -o -name '*.c' -o -name '*.py' \
+               -o -name '*.yaml' -o -name '*.yml' -o -name '*.xacro' -o -name '*.urdf' \
+               -o -name '*.sdf' -o -name 'CMakeLists.txt' \) \
+            -newer "$_ref_stamp" -print -quit 2>/dev/null || true)"
+        _newer_src="${_newer_src#"$WS/src/"}"
+        unset _ref_stamp
+    fi
     if [[ -n "$_newer_src" ]]; then
-        echo "WARNING: ros/src に未ビルドの変更があります (例: ${_newer_src#"$WS/src/"}). 先に ./build を実行してください。" >&2
+        echo "WARNING: ros/src に未ビルドの変更があります (例: ${_newer_src}). 先に ./build を実行してください。" >&2
     fi
     unset _newer_src
 fi
@@ -619,13 +627,16 @@ _plan_cache_fresh() {
       "$WS/install/umeonigiri_lidar/share/umeonigiri_lidar/config"/*.yaml; do
         [[ -e "$f" && ( "$f" -nt "$MANIFEST_CACHE" || "$f" -nt "$PROCS_CACHE" ) ]] && return 1
     done
-    # Verify any generated /tmp world SDF referenced by the cached procs script still exists.
-    if (( SIM )); then
-        local _sdf
-        while IFS= read -r _sdf; do
-            [[ -n "$_sdf" && ! -f "$_sdf" ]] && return 1
-        done < <(grep -oE '/tmp/meister_[^[:space:]'\''"]+\.sdf' "$PROCS_CACHE" 2>/dev/null || true)
-    fi
+    # Verify any generated /tmp world SDF, URDF, or param YAML referenced by PROCS_CACHE still exists,
+    # and all multi-container manifests exist and are non-empty.
+    local _tmpf
+    while IFS= read -r _tmpf; do
+        [[ -n "$_tmpf" && ! -f "$_tmpf" ]] && return 1
+    done < <(grep -oE '/tmp/meister_[^[:space:]'\''"]+\.(sdf|urdf|yaml)' "$PROCS_CACHE" 2>/dev/null || true)
+    local _mf
+    while IFS= read -r _mf; do
+        [[ -n "$_mf" && ! -s "$_mf" ]] && return 1
+    done < <(grep -oE "${MANIFEST_CACHE}\.[0-9]+" "$PROCS_CACHE" 2>/dev/null || true)
     return 0
 }
 
@@ -637,11 +648,7 @@ _ensure_launch_plan() {
 }
 
 USE_FAST_LAUNCH=0
-if [[ "${LAUNCH_FILE}" = "real_robot.launch.py" ]]; then
-    # real_robot.launch.py has multiple affinity-pinned containers (different taskset prefixes),
-    # which the single-container fast manifest cannot represent; use Python LaunchService directly.
-    echo "=== Fast launch: real_robot は複数 affinity コンテナのため Python LaunchService を使用 ==="
-elif [[ "${MEISTER_FAST_LAUNCH:-1}" != "0" ]]; then
+if [[ "${MEISTER_FAST_LAUNCH:-1}" != "0" ]]; then
     if _ensure_fast_container && _ensure_launch_plan; then
         USE_FAST_LAUNCH=1
     else
@@ -651,6 +658,7 @@ fi
 
 set -m
 ALL_PIDS=()
+CONTAINER_PIDS=()
 [[ -n "${XVFB_PID:-}" ]] && ALL_PIDS+=("$XVFB_PID")
 _CLEANED=0
 cleanup() {
@@ -660,16 +668,29 @@ cleanup() {
     trap - SIGINT SIGTERM EXIT
     echo ""
     echo "システムを終了しています..."
-    local pid _i _alive _alive_procs _p _g
-    # Signal the container first. It owns the Nav2 lifecycle manager; if the standalone
-    # behavior_server got SIGINT first, the manager sees a lost bond and fires a bogus
-    # CRITICAL FAILURE mid-shutdown. Give the container ~0.3s of lead time.
-    if [[ -n "${LAUNCH_PID:-}" ]]; then
+    local pid _i _alive _alive_procs _p _g _is_c _cp
+    # Signal containers first. They own the Nav2 lifecycle manager; if standalone nodes
+    # got SIGINT first, the manager sees a lost bond and fires a bogus CRITICAL FAILURE
+    # mid-shutdown. Give containers ~0.3s of lead time.
+    if (( ${#CONTAINER_PIDS[@]} > 0 )); then
+        for _cp in "${CONTAINER_PIDS[@]}"; do
+            kill -INT -- -"$_cp" 2>/dev/null || kill -INT "$_cp" 2>/dev/null || true
+        done
+        sleep 0.3
+    elif [[ -n "${LAUNCH_PID:-}" ]]; then
         kill -INT -- -"$LAUNCH_PID" 2>/dev/null || kill -INT "$LAUNCH_PID" 2>/dev/null || true
         sleep 0.3
     fi
     for pid in "${ALL_PIDS[@]}"; do
-        [[ -n "${LAUNCH_PID:-}" && "$pid" == "$LAUNCH_PID" ]] && continue
+        _is_c=0
+        if (( ${#CONTAINER_PIDS[@]} > 0 )); then
+            for _cp in "${CONTAINER_PIDS[@]}"; do
+                [[ "$pid" == "$_cp" ]] && { _is_c=1; break; }
+            done
+        elif [[ -n "${LAUNCH_PID:-}" && "$pid" == "$LAUNCH_PID" ]]; then
+            _is_c=1
+        fi
+        (( _is_c )) && continue
         kill -INT -- -"$pid" 2>/dev/null || kill -INT "$pid" 2>/dev/null || true
     done
     # Wait up to 5s, ignoring zombies (kill -0 succeeds on unreaped zombies and would
@@ -710,14 +731,12 @@ trap 'exit 143' SIGTERM
 START_MS=$(date +%s%3N)
 
 if (( USE_FAST_LAUNCH )); then
-    CONTAINER_DELAY="0"
-    CONTAINER_PREFIX=()
-    CONTAINER_ROS_ARGS=()
+    CONTAINER_PIDS=()
     EXTRA_PIDS=()
     GZ_PID=""
     # shellcheck disable=SC1090
     source "$PROCS_CACHE"
-    ALL_PIDS+=("${EXTRA_PIDS[@]}")
+    ALL_PIDS+=("${EXTRA_PIDS[@]}" "${CONTAINER_PIDS[@]}")
     if (( SIM )); then
         for _ep in "${EXTRA_PIDS[@]}"; do
             if tr '\0' ' ' < "/proc/$_ep/cmdline" 2>/dev/null | grep -Fq "gz sim"; then
@@ -727,13 +746,7 @@ if (( USE_FAST_LAUNCH )); then
         done
         unset _ep
     fi
-    if [[ "$CONTAINER_DELAY" != "0" && "$CONTAINER_DELAY" != "0.0" && -n "$CONTAINER_DELAY" ]]; then
-        ( sleep "$CONTAINER_DELAY"; exec "${CONTAINER_PREFIX[@]}" "$FAST_CONTAINER" --manifest "$MANIFEST_CACHE" "${CONTAINER_ROS_ARGS[@]}" ) &
-    else
-        "${CONTAINER_PREFIX[@]}" "$FAST_CONTAINER" --manifest "$MANIFEST_CACHE" "${CONTAINER_ROS_ARGS[@]}" &
-    fi
-    LAUNCH_PID=$!
-    ALL_PIDS+=("$LAUNCH_PID")
+    LAUNCH_PID="${CONTAINER_PIDS[0]:-}"
 else
     _launch_driver umeonigiri_autonomy "$LAUNCH_FILE" "${LAUNCH_ARGS[@]}" &
     LAUNCH_PID=$!
@@ -749,6 +762,13 @@ _pid_alive() {
     [[ -n "$stat" && "$stat" != Z* ]]
 }
 _launch_alive() {
+    if (( ${#CONTAINER_PIDS[@]} > 0 )); then
+        local _cp
+        for _cp in "${CONTAINER_PIDS[@]}"; do
+            _pid_alive "$_cp" || return 1
+        done
+        return 0
+    fi
     _pid_alive "$LAUNCH_PID"
 }
 _gz_alive() {
@@ -856,7 +876,7 @@ echo "終了するには Ctrl+C を押してください。"
 echo "------------------------------------------"
 
 if (( SIM )) && [[ -n "${GZ_PID:-}" ]]; then
-    wait -n "$LAUNCH_PID" "$GZ_PID" || {
+    wait -n "${CONTAINER_PIDS[@]:-$LAUNCH_PID}" "$GZ_PID" || {
         _rc=$?
         echo "" >&2
         if ! _gz_alive; then
@@ -871,6 +891,13 @@ if (( SIM )) && [[ -n "${GZ_PID:-}" ]]; then
         echo "ERROR: Gazebo (gz sim) が終了しました。上のログを確認してください。" >&2
         exit 1
     fi
+elif (( ${#CONTAINER_PIDS[@]} > 1 )); then
+    wait -n "${CONTAINER_PIDS[@]}" || {
+        _rc=$?
+        echo "" >&2
+        echo "ERROR: ROS コンテナが終了しました (exit $_rc)。上のログを確認してください。" >&2
+        exit "$_rc"
+    }
 else
     wait "$LAUNCH_PID" || {
         _rc=$?

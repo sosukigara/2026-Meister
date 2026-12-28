@@ -295,7 +295,7 @@ double ElapsedMs(std::chrono::steady_clock::time_point t0) {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
 
-unsigned int ResolveExecutorThreads() {
+unsigned int ResolveExecutorThreads(unsigned int cli_threads = 0) {
   if (const char *env = std::getenv("MEISTER_CONTAINER_THREADS")) {
     char *end = nullptr;
     errno = 0;
@@ -303,6 +303,9 @@ unsigned int ResolveExecutorThreads() {
     if (errno == 0 && end != env && *end == '\0' && parsed > 0 && parsed <= 1024) {
       return static_cast<unsigned int>(parsed);
     }
+  }
+  if (cli_threads > 0 && cli_threads <= 1024) {
+    return cli_threads;
   }
   // Cap default executor threads at 4 (or tighter CPU affinity mask) to suppress
   // MultiThreadedExecutor wait_mutex_ / rcl_wait futex contention under 250 Hz /clock.
@@ -343,13 +346,30 @@ int main(int argc, char **argv) {
   const bool profile = (prof_env != nullptr && std::strcmp(prof_env, "1") == 0);
 
   std::string manifest_path;
+  unsigned int cli_threads = 0;
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "--manifest") == 0 && i + 1 < argc) {
       manifest_path = argv[++i];
+    } else if (std::strcmp(argv[i], "--threads") == 0 && i + 1 < argc) {
+      char *end = nullptr;
+      errno = 0;
+      const long parsed = std::strtol(argv[++i], &end, 10);
+      if (errno == 0 && end != nullptr && *end == '\0' && parsed > 0 && parsed <= 1024) {
+        cli_threads = static_cast<unsigned int>(parsed);
+      }
+    } else if (std::strcmp(argv[i], "-p") == 0 && i + 1 < argc &&
+               std::strncmp(argv[i + 1], "thread_num:=", 12) == 0) {
+      char *end = nullptr;
+      errno = 0;
+      const long parsed = std::strtol(argv[i + 1] + 12, &end, 10);
+      if (errno == 0 && end != nullptr && *end == '\0' && parsed > 0 && parsed <= 1024 &&
+          cli_threads == 0) {
+        cli_threads = static_cast<unsigned int>(parsed);
+      }
     }
   }
   if (manifest_path.empty()) {
-    std::cerr << "Usage: meister_component_container --manifest <path>\n";
+    std::cerr << "Usage: meister_component_container --manifest <path> [--threads <N>]\n";
     return 2;
   }
 
@@ -389,11 +409,7 @@ int main(int argc, char **argv) {
   pkg_cache.clear();
   lib_index.clear();
 
-  rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
-  std::signal(SIGINT, HandleStopSignal);
-  std::signal(SIGTERM, HandleStopSignal);
-
-  const unsigned int exec_threads = ResolveExecutorThreads();
+  const unsigned int exec_threads = ResolveExecutorThreads(cli_threads);
   std::vector<std::unique_ptr<class_loader::ClassLoader>> loaded_libs(unique_libs.size());
   std::atomic<std::size_t> next_lib{0};
   std::atomic<bool> dlopen_failed{false};
@@ -402,6 +418,7 @@ int main(int argc, char **argv) {
   std::vector<std::thread> dlopen_threads;
   ThreadJoinGuard dlopen_join_guard{dlopen_threads};
 
+  // Start dlopen workers BEFORE rclcpp::init() so shared-library loading overlaps DDS context init.
   if (!unique_libs.empty()) {
     const std::size_t workers =
         std::max<std::size_t>(1, std::min<std::size_t>(exec_threads, unique_libs.size()));
@@ -422,6 +439,10 @@ int main(int argc, char **argv) {
       });
     }
   }
+
+  rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
+  std::signal(SIGINT, HandleStopSignal);
+  std::signal(SIGTERM, HandleStopSignal);
 
   for (auto &t : dlopen_threads) {
     if (t.joinable()) t.join();
