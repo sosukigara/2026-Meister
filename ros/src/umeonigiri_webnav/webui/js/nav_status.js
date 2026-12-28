@@ -42,7 +42,7 @@ export function createNavStatus({ badgeEl, messageEl, onState, onSignal }) {
   let polling = false;
 
   function describe(status) {
-    const text = status.message || STATE_LABELS[status.state] || status.state;
+    const text = status.message || STATE_LABELS[status.state] || status.state || '—';
     const hasIndex = /地点\s*\d+/.test(text);
     if (
       !hasIndex &&
@@ -55,7 +55,7 @@ export function createNavStatus({ badgeEl, messageEl, onState, onSignal }) {
   }
 
   function render(status) {
-    const label = STATE_LABELS[status.state] ?? status.state;
+    const label = STATE_LABELS[status.state] ?? (status.state || '—');
     const detail = describe(status);
     badgeEl.textContent = label;
     badgeEl.dataset.tone = STATE_TONES[status.state] ?? 'idle';
