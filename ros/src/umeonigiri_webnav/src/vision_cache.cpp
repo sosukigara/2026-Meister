@@ -17,7 +17,10 @@ namespace {
 constexpr double kFpsWindowSeconds = 2.0;
 constexpr std::size_t kMaxArrivalSamples = 256;
 constexpr std::size_t kMaxDetections = 12;
-constexpr int kJpegQuality = 65;  // Cuts MJPEG bandwidth & ARM encode CPU ~25-30% with minimal HUD loss
+// WebUI panels display the stream at ~416 CSS px width; encoding 640px frames at
+// quality 65 exceeded the ~1 MB/s Orange Pi WiFi link and caused MJPEG backpressure.
+constexpr int kJpegQuality = 45;
+constexpr int kMaxEncodeWidth = 480;
 
 int ChannelsOf(const std::string& encoding) {
   if (encoding == "mono8") {
@@ -256,7 +259,16 @@ std::optional<VisionFrame> VisionCache::Latest(long after_seq, double timeout_s)
 
   encode_buf_.clear();
   static const std::vector<int> kEncodeParams = {cv::IMWRITE_JPEG_QUALITY, kJpegQuality};
-  if (!cv::imencode(".jpg", bgr_buf_, encode_buf_, kEncodeParams)) {
+  cv::Mat encode_mat;
+  if (bgr_buf_.cols > kMaxEncodeWidth) {
+    const double scale = static_cast<double>(kMaxEncodeWidth) /
+                         static_cast<double>(bgr_buf_.cols);
+    const int out_h = std::max(1, static_cast<int>(std::lround(bgr_buf_.rows * scale)));
+    cv::resize(bgr_buf_, encode_mat, cv::Size(kMaxEncodeWidth, out_h), 0.0, 0.0,
+               cv::INTER_AREA);
+  }
+  if (!cv::imencode(".jpg", encode_mat.empty() ? bgr_buf_ : encode_mat, encode_buf_,
+                    kEncodeParams)) {
     return std::nullopt;
   }
   std::string jpeg(reinterpret_cast<const char*>(encode_buf_.data()), encode_buf_.size());
