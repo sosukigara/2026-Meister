@@ -3501,7 +3501,26 @@ kbd {
 
 .rail-badge {
   position: static;
-  margin-left: 2px;
+  margin-left: 4px;
+  padding: 0 5px;
+  min-width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--sw-paper-alt);
+  color: var(--sw-ink);
+  border: 1px solid var(--sw-rule);
+}
+
+.rail-badge-warn {
+  background: var(--sw-vermilion);
+  color: var(--sw-vermilion-ink);
+  border-color: var(--sw-vermilion);
 }
 
 /* Slimmer 44px Telemetry & Safety Command Bar */

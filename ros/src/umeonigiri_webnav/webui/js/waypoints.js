@@ -251,6 +251,7 @@ export function createWaypointPanel({
 
     emptyEl.hidden = waypoints.length > 0;
     countEl.textContent = String(waypoints.length);
+    countEl.hidden = waypoints.length === 0;
     distanceEl.textContent = meters(totalDistance());
   }
 
