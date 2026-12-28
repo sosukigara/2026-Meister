@@ -406,7 +406,6 @@ if (( SIM )); then
         MEISTER_RVIZ="${MEISTER_RVIZ:-0}"
     fi
     XVFB_PID=""
-    _USING_XVFB=0
     if [[ -z "${DISPLAY:-}" ]]; then
         # Gazebo Ogre2 headless EGL PBuffer fails on RK3588 (RKNPU card1 breaks Mesa EGL_EXT_device_drm).
         # Prefer an accessible local X11 display for GLX, or fall back to a private Xvfb.
@@ -430,7 +429,6 @@ if (( SIM )); then
                     done
                     if [[ -S "/tmp/.X11-unix/X${_num}" ]]; then
                         export DISPLAY=":${_num}"
-                        _USING_XVFB=1
                         echo "=== Display: 仮想 Xvfb ($DISPLAY) を起動 (ヘッドレス Gazebo 描画用) ==="
                         break
                     fi
@@ -442,20 +440,12 @@ if (( SIM )); then
         fi
     fi
 
-    # Prefer hardware GL when a real X11 display + DRI node is present (verified on Orange Pi 5 Max:
-    # RTF 0.605 -> 0.965, gz sim -57.5% CPU, rviz2 -74.1% CPU, arm_camera 10.2Hz).
-    # Fall back to llvmpipe when using Xvfb, without DRI/display, or when MEISTER_GL=software is set.
+    # RK3588/Panfrost (Orange Pi 5 Max) exposes only GL 3.3 while Ogre2 needs GL 4.3+:
+    # hardware GL corrupts Gazebo camera frames and collapses /scan to ~0.4 m, breaking SLAM/Nav2
+    # (pitfalls P13). Default aarch64 to llvmpipe and keep hardware as explicit opt-in.
     ARCH=$(uname -m)
     case "$ARCH" in
-        aarch64|arm64)
-            if (( _USING_XVFB )) || [[ -z "${DISPLAY:-}" ]]; then
-                DEFAULT_GL="software"
-            elif [[ -e /dev/dri/renderD128 || -e /dev/dri/card0 ]]; then
-                DEFAULT_GL="hardware"
-            else
-                DEFAULT_GL="software"
-            fi
-            ;;
+        aarch64|arm64) DEFAULT_GL="software" ;;
         *) DEFAULT_GL="hardware" ;;
     esac
     GL_MODE="${MEISTER_GL:-$DEFAULT_GL}"
