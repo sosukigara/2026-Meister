@@ -18,6 +18,10 @@
   <depend>std_msgs</depend>
   <depend>std_srvs</depend>
   <depend>rcl_interfaces</depend>
+  <depend>control_msgs</depend>
+  <depend>trajectory_msgs</depend>
+  <depend>umeonigiri_arm_kinematics</depend>
+  <exec_depend>umeonigiri_description</exec_depend>
   <depend>rclcpp_action</depend>
   <depend>rclcpp_components</depend>
   <depend>ament_index_cpp</depend>

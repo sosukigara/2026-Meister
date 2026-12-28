@@ -8,6 +8,7 @@ import {
   postJson,
   secondsSinceLastSuccess,
 } from './js/api.js';
+import { createArmManual } from './js/arm_manual.js';
 import { createArmPanel } from './js/arm_panel.js';
 import { createCommandPalette } from './js/cmd_palette.js';
 import { createCommandPanel } from './js/command_panel.js';
@@ -952,6 +953,37 @@ const arm = createArmPanel({
   },
 });
 
+const armManual = createArmManual({
+  badgeEl: el('arm-manual-badge'),
+  msgEl: el('arm-manual-msg'),
+  canvasEl: el('arm-manual-canvas'),
+  enableEl: el('btn-arm-manual-enable'),
+  targetXyzEl: el('arm-manual-target-xyz'),
+  tcpXyzEl: el('arm-manual-tcp-xyz'),
+  jointsEl: el('arm-manual-joints'),
+  gripperEl: el('arm-manual-gripper'),
+  j4Input: el('arm-manual-j4'),
+  j4ValEl: el('arm-manual-j4-val'),
+  gripInput: el('arm-manual-grip'),
+  gripValEl: el('arm-manual-grip-val'),
+  speedInput: el('arm-manual-speed'),
+  speedValEl: el('arm-manual-speed-val'),
+  openBtn: el('btn-arm-grip-open'),
+  closeBtn: el('btn-arm-grip-close'),
+  viewResetBtn: el('btn-arm-view-reset'),
+  applyBtn: el('btn-arm-manual-apply'),
+  stopBtn: el('btn-arm-manual-stop'),
+  estopBtn: el('btn-arm-manual-estop'),
+  isActiveTab: () => dock.currentTab() === 'arm',
+  onNotice: (message, kind) => {
+    if (kind === 'error') log.error(message);
+    else if (kind === 'warn') log.warn(message);
+    else if (kind === 'ok') log.ok(message);
+    else log.info(message);
+  },
+  onEstop: (engage) => setEstop(engage),
+});
+
 const cmdPanel = createCommandPanel({
   badgeEl: el('cmd-badge'),
   voiceBtn: el('cmd-voice-btn'),
@@ -1052,6 +1084,7 @@ function refreshAll(forceMap = false) {
   vision.poll();
   mode.poll();
   arm.poll();
+  armManual.poll();
   cmdPanel.poll();
   teleopPanel.poll();
   rosbag.poll();
@@ -1101,6 +1134,9 @@ setInterval(() => {
 setInterval(() => {
   if (!document.hidden) arm.poll();
 }, 1500);
+setInterval(() => {
+  if (!document.hidden) armManual.poll();
+}, 400);
 (function scheduleCmdPoll() {
   const delay = cmdBusy ? 250 : 1000;
   setTimeout(async () => {

@@ -110,6 +110,7 @@ ArmWorker::ArmWorker(NavSink* nav_sink, rclcpp::Node::SharedPtr shared_node)
   reset_client_ = node_->create_client<std_srvs::srv::Trigger>("/auto_grasp/reset_search");
   stop_on_detect_client_ =
       node_->create_client<std_srvs::srv::SetBool>("/auto_grasp/set_stop_on_detect");
+  manual_ = std::make_unique<ManualArmController>(node_);
   if (owns_executor_) {
     executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>(
         MakeExecutorOptions(node_));
@@ -139,6 +140,19 @@ void ArmWorker::Stop() {
   target_sub_.reset();
   telemetry_sub_.reset();
   grasp_result_sub_.reset();
+  if (manual_) manual_->Stop();
+}
+
+nlohmann::json ArmWorker::ManualStatus() const {
+  return manual_ ? manual_->Status() : nlohmann::json{{"available", false}};
+}
+
+std::string ArmWorker::ManualApply(const nlohmann::json& target) {
+  return manual_ ? manual_->Apply(target) : "手動アーム操作は利用できません";
+}
+
+std::string ArmWorker::ManualStop() {
+  return manual_ ? manual_->StopMotion() : "手動アーム操作は利用できません";
 }
 
 nlohmann::json ArmWorker::Status() const {

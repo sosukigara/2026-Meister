@@ -27,6 +27,14 @@ install(DIRECTORY urdf meshes launch config worlds
   DESTINATION share/${PROJECT_NAME}
 )
 
+# Resolved full-robot URDF (chassis + arm) for the WebUI 3D view; generated from the same xacro.
+xacro_add_files(urdf/robot.urdf.xacro
+  OUTPUT robot_full.urdf
+  REMAP with_arm:=true attach_to_chassis:=true use_gazebo:=false
+  TARGET robot_full_urdf
+  INSTALL DESTINATION urdf
+)
+
 # Expose share/ so Gazebo resolves model://umeonigiri_description/meshes/*.stl.
 ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/gz_sim_resource_path.dsv.in")
 

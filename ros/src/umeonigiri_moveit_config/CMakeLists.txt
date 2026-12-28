@@ -28,6 +28,8 @@ find_package(trajectory_msgs REQUIRED)
 find_package(vision_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
+find_package(umeonigiri_arm_kinematics REQUIRED)
+include_directories(${umeonigiri_arm_kinematics_INCLUDE_DIRS})
 
 option(MEISTER_ENABLE_PCH "Enable precompiled headers for faster C++ builds" ON)
 
