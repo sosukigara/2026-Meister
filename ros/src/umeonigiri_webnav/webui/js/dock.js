@@ -74,6 +74,30 @@ export function createDock({
     });
   }
 
+  function setCamPrimary(primary) {
+    if (!workbenchEl || !stageSwapBtn) return;
+    const isNow = workbenchEl.classList.contains('is-cam-primary');
+    if (isNow === primary) return;
+    workbenchEl.classList.toggle('is-cam-primary', primary);
+    stageSwapBtn.setAttribute('aria-pressed', String(primary));
+    stageSwapBtn.classList.toggle('is-active', primary);
+    stageSwapBtn.textContent = primary ? 'マップに戻す' : '主画面入替';
+    if (primary && camPanelEl?.classList.contains('is-collapsed')) {
+      setCamCollapsed(false);
+    }
+    window.dispatchEvent(new Event('resize'));
+  }
+
+  // Focus mode: toggle inspector dock collapse via `]` key
+  window.addEventListener('keydown', (event) => {
+    const tag = event.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.target?.isContentEditable) return;
+    if (event.key === ']' && !event.ctrlKey && !event.metaKey && !event.altKey && workbenchEl) {
+      workbenchEl.classList.toggle('is-dock-collapsed');
+      window.dispatchEvent(new Event('resize'));
+    }
+  });
+
   function renderWarnBadge() {
     if (!warnBadgeEl) return;
     warnBadgeEl.hidden = unreadWarns === 0;
@@ -99,6 +123,12 @@ export function createDock({
     if (name === 'log' && unreadWarns > 0) {
       unreadWarns = 0;
       renderWarnBadge();
+    }
+    // Mission-First auto stage focus: camera primary for teleop/arm, map primary for route
+    if (name === 'teleop' || name === 'arm') {
+      setCamPrimary(true);
+    } else if (name === 'route') {
+      setCamPrimary(false);
     }
     if (prevTab !== name) {
       onTabChange?.(name, prevTab);
