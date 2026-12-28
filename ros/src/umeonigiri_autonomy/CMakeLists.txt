@@ -33,6 +33,8 @@ find_package(nav2_util REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 
+option(MEISTER_ENABLE_PCH "Enable precompiled headers for faster C++ builds" ON)
+
 add_library(map_generator src/map_generator.cpp)
 target_include_directories(map_generator PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -112,6 +114,38 @@ target_link_libraries(generate_map map_generator)
 add_executable(waypoint_follower src/waypoint_follower_main.cpp)
 target_link_libraries(waypoint_follower waypoint_tour)
 ament_target_dependencies(waypoint_follower rclcpp rclcpp_action nav2_msgs)
+
+if(MEISTER_ENABLE_PCH)
+  target_precompile_headers(umeonigiri_nav_plugins PRIVATE
+    <algorithm>
+    <cmath>
+    <memory>
+    <string>
+    <vector>
+    <rclcpp/rclcpp.hpp>
+    <rclcpp_lifecycle/lifecycle_node.hpp>
+    <nav2_core/controller.hpp>
+    <nav2_core/global_planner.hpp>
+    <nav2_costmap_2d/costmap_2d_ros.hpp>
+    <geometry_msgs/msg/pose_stamped.hpp>
+    <nav_msgs/msg/path.hpp>
+  )
+  target_precompile_headers(umeonigiri_autonomy_components PRIVATE
+    <algorithm>
+    <chrono>
+    <memory>
+    <string>
+    <vector>
+    <rclcpp/rclcpp.hpp>
+    <rclcpp_components/register_node_macro.hpp>
+    <tf2_ros/buffer.h>
+    <tf2_ros/transform_listener.h>
+    <geometry_msgs/msg/twist.hpp>
+    <nav_msgs/msg/odometry.hpp>
+    <sensor_msgs/msg/imu.hpp>
+    <std_msgs/msg/string.hpp>
+  )
+endif()
 
 install(DIRECTORY include/ DESTINATION include)
 install(TARGETS umeonigiri_nav_core umeonigiri_nav_plugins umeonigiri_autonomy_components

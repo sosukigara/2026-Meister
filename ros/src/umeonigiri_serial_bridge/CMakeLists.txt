@@ -21,6 +21,8 @@ find_package(diagnostic_msgs REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SERIAL REQUIRED IMPORTED_TARGET libserial)
 
+option(MEISTER_ENABLE_PCH "Enable precompiled headers for faster C++ builds" ON)
+
 # Include firmware protocol headers directly (firmware is a PlatformIO tree, not an ament package).
 set(FIRMWARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../firmware/main_board")
 set(M5IMU_FIRMWARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../firmware/m5stack_imu")
@@ -98,6 +100,15 @@ target_link_libraries(umeonigiri_serial_bridge_components
 rclcpp_components_register_nodes(umeonigiri_serial_bridge_components
   "umeonigiri_serial_bridge::SerialBridgeNode"
   "umeonigiri_serial_bridge::ImuBridgeNode")
+if(MEISTER_ENABLE_PCH)
+  target_precompile_headers(umeonigiri_serial_bridge_components PRIVATE
+    <rclcpp/rclcpp.hpp>
+    <geometry_msgs/msg/twist.hpp>
+    <nav_msgs/msg/odometry.hpp>
+    <sensor_msgs/msg/imu.hpp>
+    <tf2_msgs/msg/tf_message.hpp>
+  )
+endif()
 
 install(TARGETS umeonigiri_serial_bridge umeonigiri_foc_bridge umeonigiri_imu_bridge umeonigiri_comm_check umeonigiri_hz_measure
   DESTINATION lib/${PROJECT_NAME})

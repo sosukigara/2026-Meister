@@ -34,12 +34,13 @@ find_package(std_srvs REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio dnn)
 find_package(onnxruntime_vendor REQUIRED)
-find_package(ament_cmake_gtest REQUIRED)
 # Web view: cpp-httplib は CMake config を同梱しないので pkg-config で引く
 # (umeonigiri_webnav と同じ流儀)。
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(HTTPLIB REQUIRED IMPORTED_TARGET cpp-httplib)
 find_package(nlohmann_json REQUIRED)
+
+option(MEISTER_ENABLE_PCH "Enable precompiled headers for faster C++ builds" ON)
 
 add_library(umeonigiri_vision_core SHARED
   src/letterbox.cpp
@@ -65,6 +66,21 @@ target_link_libraries(umeonigiri_vision_core
   ${OpenCV_LIBS}
   onnxruntime::onnxruntime
 )
+if(MEISTER_ENABLE_PCH)
+  target_precompile_headers(umeonigiri_vision_core PRIVATE
+    <algorithm>
+    <cmath>
+    <memory>
+    <string>
+    <vector>
+    <opencv2/core.hpp>
+    <opencv2/imgproc.hpp>
+    <opencv2/imgcodecs.hpp>
+    <rclcpp/rclcpp.hpp>
+    <sensor_msgs/msg/image.hpp>
+    <vision_msgs/msg/detection2_d_array.hpp>
+  )
+endif()
 
 set(VISION_EXECUTABLES
   detection_node
@@ -192,6 +208,7 @@ install(PROGRAMS scripts/download_model.py scripts/record_detections.py
   DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_letterbox test/test_letterbox.cpp)
   target_link_libraries(test_letterbox umeonigiri_vision_core)
 

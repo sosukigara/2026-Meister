@@ -126,7 +126,18 @@ bool IsCompiledFile(std::string_view name) {
 }
 
 bool IsCmakeInputFile(std::string_view name) {
-  return name == "CMakeLists.txt" || name == "package.xml" || EndsWith(name, ".cmake");
+  return name == "CMakeLists.txt" || EndsWith(name, ".cmake");
+}
+
+bool IsPackageXmlFile(std::string_view name) {
+  return name == "package.xml";
+}
+
+bool IsStaleWatchFile(std::string_view name) {
+  return name == "CMakeLists.txt" || EndsWith(name, ".cpp") || EndsWith(name, ".hpp") ||
+         EndsWith(name, ".h") || EndsWith(name, ".c") || EndsWith(name, ".py") ||
+         EndsWith(name, ".yaml") || EndsWith(name, ".yml") || EndsWith(name, ".xacro") ||
+         EndsWith(name, ".urdf") || EndsWith(name, ".sdf");
 }
 
 bool ShouldSkipDir(std::string_view name) {
@@ -138,6 +149,65 @@ bool ShouldSkipDir(std::string_view name) {
 bool ShouldSkipTempFile(std::string_view name) {
   return name.empty() || name[0] == '.' || EndsWith(name, "~") || EndsWith(name, ".swp") ||
          EndsWith(name, ".tmp") || EndsWith(name, ".pyc");
+}
+
+void TouchLastBuildStamp(const std::string &ws_dir) {
+  const std::string path = ws_dir + "/install/.meister_last_build";
+  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT, 0644);
+  if (fd >= 0) {
+    ::futimens(fd, nullptr);
+    ::close(fd);
+  }
+}
+
+int RunCheckStale(const std::string &src_root, const std::string &ws_dir) {
+  int64_t setup_mt = 0;
+  int64_t last_mt = 0;
+  const bool has_setup = GetStatMtimeNs(ws_dir + "/install/setup.bash", setup_mt);
+  const bool has_last = GetStatMtimeNs(ws_dir + "/install/.meister_last_build", last_mt);
+  if (!has_setup && !has_last) return 0;
+  const int64_t ref_mt = std::max(setup_mt, last_mt);
+
+  struct Frame {
+    std::string rel;
+    int depth;
+  };
+  std::vector<Frame> stack;
+  std::unordered_set<DirId, DirIdHash> visited_dirs;
+  struct stat root_st {};
+  if (::stat(src_root.c_str(), &root_st) != 0 || !S_ISDIR(root_st.st_mode)) return 0;
+  visited_dirs.insert({root_st.st_dev, root_st.st_ino});
+  stack.push_back({"", 0});
+
+  while (!stack.empty()) {
+    Frame cur = std::move(stack.back());
+    stack.pop_back();
+    const std::string cur_full = cur.rel.empty() ? src_root : (src_root + "/" + cur.rel);
+    DIR *dp = ::opendir(cur_full.c_str());
+    if (!dp) continue;
+    while (struct dirent *ent = ::readdir(dp)) {
+      std::string_view name(ent->d_name);
+      if (ShouldSkipDir(name)) continue;
+      const std::string child_rel =
+          cur.rel.empty() ? std::string(name) : (cur.rel + "/" + std::string(name));
+      const std::string child_full = src_root + "/" + child_rel;
+      struct stat st {};
+      if (::stat(child_full.c_str(), &st) != 0) continue;
+      if (S_ISDIR(st.st_mode)) {
+        if (cur.depth < 6 && visited_dirs.insert({st.st_dev, st.st_ino}).second) {
+          stack.push_back({child_rel, cur.depth + 1});
+        }
+      } else if (S_ISREG(st.st_mode)) {
+        if (!ShouldSkipTempFile(name) && IsStaleWatchFile(name) && StatMtimeNs(st) > ref_mt) {
+          std::cout << child_rel << "\n";
+          ::closedir(dp);
+          return 0;
+        }
+      }
+    }
+    ::closedir(dp);
+  }
+  return 0;
 }
 
 struct PkgInfo {
@@ -386,6 +456,7 @@ struct TreeScan {
   int64_t compile_mtime_ns = 0;
   int64_t interface_mtime_ns = 0;
   int64_t cmake_mtime_ns = 0;
+  int64_t pkg_xml_mtime_ns = 0;
   uint64_t file_list_hash = 14695981039346656037ULL;
   std::vector<std::string> all_files;
 };
@@ -411,7 +482,9 @@ void ScanTreeRec(const std::string &base, const std::string &rel, TreeScan &out,
       if (ShouldSkipTempFile(name)) continue;
       out.all_files.push_back(child_rel);
       const int64_t mt = StatMtimeNs(st);
-      if (IsCmakeInputFile(name) && mt > out.cmake_mtime_ns) {
+      if (IsPackageXmlFile(name) && mt > out.pkg_xml_mtime_ns) {
+        out.pkg_xml_mtime_ns = mt;
+      } else if (IsCmakeInputFile(name) && mt > out.cmake_mtime_ns) {
         out.cmake_mtime_ns = mt;
       }
       if (IsCompiledFile(name)) {
@@ -630,13 +703,22 @@ bool LoadCachedEnv(const std::string &ws_dir, const std::string &ros_setup) {
 
 // Under --symlink-install, binaries/libs in install/ symlink directly to build/<pkg>/,
 // so running ninja default target (without cmake_install.cmake) updates install/ instantaneously.
-int RunNinjaBuild(const std::string &ninja_bin, const std::string &build_dir, int jobs) {
+// When CMakeLists.txt changes or files are added/removed, pass run_install=true so ninja
+// triggers RERUN_CMAKE + cmake_install.cmake for just that package (~1s vs ~16s colcon).
+int RunNinjaBuild(const std::string &ninja_bin, const std::string &build_dir, int jobs,
+                  bool run_install = false) {
   pid_t pid = ::fork();
   if (pid < 0) return 1;
   if (pid == 0) {
     std::string j_arg = "-j" + std::to_string(std::max(1, jobs));
-    const char *argv[] = {ninja_bin.c_str(), "-C", build_dir.c_str(), j_arg.c_str(), nullptr};
-    ::execv(ninja_bin.c_str(), const_cast<char *const *>(argv));
+    if (run_install) {
+      const char *argv[] = {ninja_bin.c_str(), "-C", build_dir.c_str(), j_arg.c_str(),
+                            "install", nullptr};
+      ::execv(ninja_bin.c_str(), const_cast<char *const *>(argv));
+    } else {
+      const char *argv[] = {ninja_bin.c_str(), "-C", build_dir.c_str(), j_arg.c_str(), nullptr};
+      ::execv(ninja_bin.c_str(), const_cast<char *const *>(argv));
+    }
     _exit(127);
   }
   int status = 0;
@@ -959,6 +1041,9 @@ int RunCleanStale(std::string_view target_domain, bool quiet, std::string_view c
 }  // namespace
 
 int main(int argc, char **argv) {
+  if (argc >= 4 && std::strcmp(argv[1], "--check-stale") == 0) {
+    return RunCheckStale(argv[2], argv[3]);
+  }
   if (argc >= 2 && std::strcmp(argv[1], "--clean-stale") == 0) {
     std::string_view domain = "5";
     bool quiet = false;
@@ -1082,6 +1167,7 @@ int main(int argc, char **argv) {
         iface_times[idx] = ns.interface_mtime_ns;
       }
     }
+    TouchLastBuildStamp(ws_dir);
     return 0;
   }
 
@@ -1090,6 +1176,7 @@ int main(int argc, char **argv) {
     bool is_target = false;
     bool dirty = false;
     bool iface_dirty = false;
+    bool need_install = false;
     bool need_fallback = false;
     int64_t ninja_mtime_ns = 0;
     int64_t cmake_cache_mtime_ns = 0;
@@ -1143,18 +1230,23 @@ int main(int argc, char **argv) {
 
     ck.scan = ScanPackageTree(pkg.src_dir);
 
-    if (ck.scan.cmake_mtime_ns > ck.ninja_mtime_ns) {
-      DebugLog("fallback: cmake input newer than build.ninja for " + pkg.name);
+    if (ck.scan.pkg_xml_mtime_ns > ck.ninja_mtime_ns) {
+      DebugLog("fallback: package.xml newer than build.ninja for " + pkg.name);
       ck.need_fallback = true;
       any_fallback.store(true, std::memory_order_relaxed);
       return;
     }
 
+    if (ck.scan.cmake_mtime_ns > ck.ninja_mtime_ns) {
+      DebugLog("fast-reconfigure: CMakeLists.txt/.cmake newer than build.ninja for " + pkg.name);
+      ck.dirty = true;
+      ck.need_install = true;
+    }
+
     if (ck.stamp.valid && ck.stamp.file_list_hash != ck.scan.file_list_hash) {
-      DebugLog("fallback: file list changed for " + pkg.name);
-      ck.need_fallback = true;
-      any_fallback.store(true, std::memory_order_relaxed);
-      return;
+      DebugLog("fast-install: file list changed for " + pkg.name);
+      ck.dirty = true;
+      ck.need_install = true;
     }
 
     const int64_t pkg_fw_mt = (pkg.name == "umeonigiri_serial_bridge") ? fw_mtime_ns : 0;
@@ -1283,13 +1375,17 @@ int main(int argc, char **argv) {
           if (k >= dirty_in_lvl.size()) break;
           const int idx = dirty_in_lvl[k];
           const std::string bdir = ws_dir + "/build/" + pkgs[idx].name;
-          const int rc = RunNinjaBuild(ninja_bin, bdir, jobs_per_pkg);
+          auto &ck = checks[idx];
+          const int rc = RunNinjaBuild(ninja_bin, bdir, jobs_per_pkg, ck.need_install);
           if (rc != 0) {
             int expected = 0;
             first_rc.compare_exchange_strong(expected, rc);
             return;
           }
-          auto &ck = checks[idx];
+          if (ck.need_install) {
+            GetStatMtimeNs(bdir + "/build.ninja", ck.ninja_mtime_ns);
+            GetStatMtimeNs(bdir + "/CMakeCache.txt", ck.cmake_cache_mtime_ns);
+          }
           BuildStamp ns;
           ns.valid = true;
           ns.compile_mtime_ns = ck.scan.compile_mtime_ns;
@@ -1319,5 +1415,6 @@ int main(int argc, char **argv) {
     }
   }
 
+  TouchLastBuildStamp(ws_dir);
   return 0;
 }

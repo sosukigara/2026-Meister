@@ -29,6 +29,8 @@ find_package(vision_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
 
+option(MEISTER_ENABLE_PCH "Enable precompiled headers for faster C++ builds" ON)
+
 # 1. C++ Gazebo Harmonic bridge + strict 3D grasp verifier
 add_executable(arm_gazebo_bridge src/arm_gazebo_bridge.cpp)
 target_include_directories(arm_gazebo_bridge PUBLIC
@@ -56,16 +58,8 @@ ament_target_dependencies(sim_target_detector
   rclcpp nav_msgs sensor_msgs std_msgs tf2_msgs tf2_ros vision_msgs)
 
 # 4. C++ eye-in-hand autonomous pick-and-place orchestrator (60 Hz RViz + analytical IK/LIN)
-add_executable(auto_grasp_node src/auto_grasp_node.cpp)
-target_include_directories(auto_grasp_node PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>
-  ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(auto_grasp_node ${OpenCV_LIBS})
-ament_target_dependencies(auto_grasp_node
-  rclcpp rclcpp_action control_msgs geometry_msgs moveit_msgs nav2_msgs nav_msgs
-  sensor_msgs std_msgs std_srvs tf2_msgs tf2_ros trajectory_msgs vision_msgs visualization_msgs)
-
+# Compile auto_grasp_node.cpp once into the component library and generate the standalone
+# executable wrapper via rclcpp_components_register_node (halves compile time).
 add_library(auto_grasp_node_component SHARED src/auto_grasp_node.cpp)
 target_compile_definitions(auto_grasp_node_component PRIVATE UMEONIGIRI_COMPONENT_ONLY)
 target_include_directories(auto_grasp_node_component PUBLIC
@@ -76,8 +70,66 @@ target_link_libraries(auto_grasp_node_component ${OpenCV_LIBS})
 ament_target_dependencies(auto_grasp_node_component
   rclcpp rclcpp_action rclcpp_components control_msgs geometry_msgs moveit_msgs nav2_msgs nav_msgs
   sensor_msgs std_msgs std_srvs tf2_msgs tf2_ros trajectory_msgs vision_msgs visualization_msgs)
-rclcpp_components_register_nodes(auto_grasp_node_component
-  "umeonigiri_moveit_config::AutoGraspNode")
+rclcpp_components_register_node(auto_grasp_node_component
+  PLUGIN "umeonigiri_moveit_config::AutoGraspNode"
+  EXECUTABLE auto_grasp_node)
+
+if(MEISTER_ENABLE_PCH)
+  target_precompile_headers(auto_grasp_node_component PRIVATE
+    <algorithm>
+    <array>
+    <atomic>
+    <chrono>
+    <cmath>
+    <deque>
+    <future>
+    <memory>
+    <mutex>
+    <optional>
+    <sstream>
+    <string>
+    <thread>
+    <unordered_map>
+    <vector>
+    <rclcpp/rclcpp.hpp>
+    <rclcpp_action/rclcpp_action.hpp>
+    <control_msgs/action/follow_joint_trajectory.hpp>
+    <control_msgs/action/gripper_command.hpp>
+    <geometry_msgs/msg/pose_stamped.hpp>
+    <geometry_msgs/msg/twist.hpp>
+    <moveit_msgs/msg/display_robot_state.hpp>
+    <nav2_msgs/action/navigate_to_pose.hpp>
+    <nav_msgs/msg/occupancy_grid.hpp>
+    <nav_msgs/msg/odometry.hpp>
+    <nav_msgs/msg/path.hpp>
+    <sensor_msgs/msg/joint_state.hpp>
+    <std_msgs/msg/bool.hpp>
+    <std_msgs/msg/string.hpp>
+    <std_srvs/srv/set_bool.hpp>
+    <std_srvs/srv/trigger.hpp>
+    <tf2_ros/buffer.h>
+    <tf2_ros/transform_listener.h>
+    <trajectory_msgs/msg/joint_trajectory.hpp>
+    <vision_msgs/msg/detection2_d_array.hpp>
+    <visualization_msgs/msg/marker_array.hpp>
+  )
+  target_precompile_headers(arm_gazebo_bridge PRIVATE
+    <rclcpp/rclcpp.hpp>
+    <rclcpp_action/rclcpp_action.hpp>
+    <control_msgs/action/follow_joint_trajectory.hpp>
+    <geometry_msgs/msg/pose_stamped.hpp>
+    <sensor_msgs/msg/joint_state.hpp>
+  )
+  target_precompile_headers(sim_target_detector PRIVATE
+    <rclcpp/rclcpp.hpp>
+    <opencv2/core.hpp>
+    <opencv2/imgproc.hpp>
+    <sensor_msgs/msg/image.hpp>
+    <vision_msgs/msg/detection2_d_array.hpp>
+    <tf2_ros/buffer.h>
+    <tf2_ros/transform_listener.h>
+  )
+endif()
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)

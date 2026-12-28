@@ -14,23 +14,8 @@ find_package(rclcpp_components REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 
-add_executable(d500_node
-  src/d500_node.cpp
-)
-
-target_include_directories(d500_node PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  ${rclcpp_INCLUDE_DIRS}
-  ${sensor_msgs_INCLUDE_DIRS}
-  ${nav_msgs_INCLUDE_DIRS}
-)
-
-target_link_libraries(d500_node
-  ${rclcpp_LIBRARIES}
-  ${sensor_msgs_LIBRARIES}
-  ${nav_msgs_LIBRARIES}
-)
-
+# Compile d500_node.cpp once into the component library and generate the standalone
+# executable wrapper via rclcpp_components_register_node (halves compile time).
 add_library(d500_node_component SHARED
   src/d500_node.cpp
 )
@@ -48,7 +33,9 @@ target_link_libraries(d500_node_component
   ${sensor_msgs_LIBRARIES}
   ${nav_msgs_LIBRARIES}
 )
-rclcpp_components_register_nodes(d500_node_component "D500Node")
+rclcpp_components_register_node(d500_node_component
+  PLUGIN "D500Node"
+  EXECUTABLE d500_node)
 
 install(TARGETS
   d500_node

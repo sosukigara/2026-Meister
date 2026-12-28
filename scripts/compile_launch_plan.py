@@ -12,6 +12,7 @@ Exits non-zero on unsupported launch actions so ./launch falls back cleanly.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -23,6 +24,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import BinaryIO, TextIO, TypedDict
 
 import yaml
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 import launch.frontend.parse_substitution as _lps
 import launch.frontend.parser as _lfp
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
@@ -75,6 +77,18 @@ class ProcessSpec(TypedDict):
     shell: bool
     env: OrderedDict[str, str]
     delay: float
+
+
+class ContainerSpec(TypedDict):
+    name: str
+    namespace: str
+    delay: float
+    prefix: list[str]
+    thread_num: int | None
+    param_files: list[str]
+    inline_params: OrderedDict[str, ParamValue]
+    nodes: list[ComposableNodeSpec]
+    manifest_path: str
 
 
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -223,7 +237,7 @@ def _try_inline_yaml_params(
     if doc is None:
         try:
             with open(path, "r", encoding="utf-8") as f:
-                doc = yaml.safe_load(f)
+                doc = yaml.load(f, Loader=_YAML_LOADER)
         except Exception:
             doc = False
         _YAML_CACHE[path] = doc
@@ -386,7 +400,20 @@ def _resolve_ros2_run_cmd(cmd: list[str]) -> list[str]:
     return cmd
 
 
-def _extract_node_spec(context: LaunchContext, node_action: Node, delay_s: float) -> ProcessSpec:
+def _write_cached_tmp_file(prefix: str, ext: str, content: str) -> str:
+    digest = hashlib.sha1(content.encode("utf-8")).hexdigest()[:16]
+    path = f"/tmp/meister_{prefix}_{digest}.{ext}"
+    if not os.path.isfile(path):
+        _atomic_write_text(path, lambda out: out.write(content))
+    return path
+
+
+def _extract_node_spec(
+    context: LaunchContext,
+    node_action: Node,
+    delay_s: float,
+    captured_urdf: list[str],
+) -> ProcessSpec:
     pkg = _eval_sub(context, getattr(node_action, "node_package", getattr(node_action, "_Node__package", None)))
     exe = _eval_sub(context, getattr(node_action, "node_executable", getattr(node_action, "_Node__node_executable", None)))
     if not pkg or not exe:
@@ -409,12 +436,28 @@ def _extract_node_spec(context: LaunchContext, node_action: Node, delay_s: float
     if raw_params:
         for entry in evaluate_parameters(context, raw_params):
             if isinstance(entry, dict):
+                large_params: dict[str, object] = {}
                 for k, v in _flatten_params(entry):
+                    if k == "robot_description" and isinstance(v, str) and v.strip():
+                        urdf_path = _write_cached_tmp_file("robot", "urdf", v)
+                        if not captured_urdf:
+                            captured_urdf.append(urdf_path)
+                    if isinstance(v, str) and len(v) > 4096:
+                        large_params[k] = v
+                        continue
                     if isinstance(v, (bool, str, list, tuple)):
                         val = json.dumps(list(v) if isinstance(v, tuple) else v)
                     else:
                         val = str(v)
                     ros_args += ["-p", f"{k}:={val}"]
+                if large_params:
+                    yaml_body = yaml.safe_dump(
+                        {"/**": {"ros__parameters": large_params}},
+                        sort_keys=False,
+                        allow_unicode=True,
+                    )
+                    pfile = _write_cached_tmp_file("param", "yaml", yaml_body)
+                    ros_args += ["--params-file", pfile]
             elif str(entry):
                 ros_args += ["--params-file", str(entry)]
 
@@ -597,28 +640,52 @@ def _format_proc_cmd(spec: ProcessSpec) -> str:
     return f"env {env_prefix} {cmd_str}" if env_prefix else cmd_str
 
 
+def _build_container_ros_args(cont: ContainerSpec) -> list[str]:
+    args: list[str] = []
+    if cont["param_files"] or cont["inline_params"]:
+        args.append("--ros-args")
+        for pf in cont["param_files"]:
+            args.extend(["--params-file", pf])
+        for k, v in cont["inline_params"].items():
+            if isinstance(v, bool):
+                v_str = "true" if v else "false"
+            elif isinstance(v, (list, tuple)):
+                v_str = "[" + ",".join(
+                    ("true" if x else "false") if isinstance(x, bool) else str(x)
+                    for x in v
+                ) + "]"
+            else:
+                v_str = str(v)
+            args.extend(["-p", f"{k}:={v_str}"])
+    return args
+
+
+def _rewrite_gz_spawn_urdf(processes: list[ProcessSpec], urdf_path: str) -> None:
+    """Replace `ros_gz_sim create -topic /robot_description` with `-file <urdf>` to skip DDS wait."""
+    for spec in processes:
+        if spec["shell"]:
+            continue
+        cmd = spec["cmd"]
+        if not any(os.path.basename(part) == "create" and "ros_gz_sim" in part for part in cmd):
+            continue
+        for i in range(len(cmd) - 1):
+            if cmd[i] == "-topic" and cmd[i + 1] in ("/robot_description", "robot_description"):
+                cmd[i] = "-file"
+                cmd[i + 1] = urdf_path
+                break
+
+
 def _write_procs_script(
     path: str,
     env_vars: Mapping[str, str],
     processes: Sequence[ProcessSpec],
-    container_delay: float,
-    container_prefix: Sequence[str],
-    container_ros_args: Sequence[str] = (),
+    containers: Sequence[ContainerSpec],
 ) -> None:
-    if not math.isfinite(container_delay) or container_delay < 0.0:
-        raise RuntimeError(f"invalid container delay: {container_delay!r}")
     lines = ["# Auto-generated by compile_launch_plan.py; sourced by ./launch"]
     for k, v in env_vars.items():
         if not _ENV_NAME_RE.match(k):
             raise RuntimeError(f"invalid environment variable name: {k!r}")
         lines.append(f"export {k}={shlex.quote(v)}")
-    lines.append(f"CONTAINER_DELAY={shlex.quote(str(container_delay))}")
-    lines.append(
-        "CONTAINER_PREFIX=(" + " ".join(shlex.quote(x) for x in container_prefix) + ")"
-    )
-    lines.append(
-        "CONTAINER_ROS_ARGS=(" + " ".join(shlex.quote(x) for x in container_ros_args) + ")"
-    )
     lines.append("EXTRA_PIDS=()")
     for spec in processes:
         cmd_line = _format_proc_cmd(spec)
@@ -630,6 +697,29 @@ def _write_procs_script(
         else:
             lines.append(f"{cmd_line} &")
         lines.append("EXTRA_PIDS+=($!)")
+    lines.append("CONTAINER_PIDS=()")
+    lines.append(
+        "CONTAINER_MANIFESTS=("
+        + " ".join(shlex.quote(c["manifest_path"]) for c in containers)
+        + ")"
+    )
+    for cont in containers:
+        delay = cont["delay"]
+        if not math.isfinite(delay) or delay < 0.0:
+            raise RuntimeError(f"invalid container delay: {delay!r}")
+        parts = [shlex.quote(x) for x in cont["prefix"]]
+        parts.append('"$FAST_CONTAINER"')
+        parts.extend(["--manifest", shlex.quote(cont["manifest_path"])])
+        if cont["thread_num"] is not None and cont["thread_num"] > 0:
+            parts.extend(["--threads", str(cont["thread_num"])])
+        for arg in _build_container_ros_args(cont):
+            parts.append(shlex.quote(arg))
+        cmd_line = " ".join(parts)
+        if delay > 0.0:
+            lines.append(f"( sleep {delay:g}; exec {cmd_line} ) &")
+        else:
+            lines.append(f"{cmd_line} &")
+        lines.append("CONTAINER_PIDS+=($!)")
     payload = "\n".join(lines) + "\n"
     _atomic_write_text(path, lambda out: out.write(payload))
 
@@ -661,17 +751,82 @@ def main() -> None:
         )
     ])
 
-    composable_nodes: list[ComposableNodeSpec] = []
+    containers: list[ContainerSpec] = []
+    container_by_obj: dict[int, ContainerSpec] = {}
     processes: list[ProcessSpec] = []
     env_vars: OrderedDict[str, str] = OrderedDict()
-    container_delay = 0.0
-    container_prefix: list[str] = []
-    seen_container = False
-    container_param_files: list[str] = []
-    container_inline_params: OrderedDict[str, ParamValue] = OrderedDict()
+    captured_urdf: list[str] = []
+
+    def _find_or_create_container(
+        entity: ComposableNodeContainer, delay_s: float
+    ) -> ContainerSpec:
+        raw_name = getattr(entity, "_Node__node_name", None)
+        raw_ns = getattr(entity, "_Node__node_namespace", None)
+        cname = _eval_sub(context, raw_name) if raw_name else ""
+        cns = _eval_sub(context, raw_ns) if raw_ns else ""
+        pfx = _extract_prefix(context, entity)
+        for existing in containers:
+            if (
+                existing["name"] == cname
+                and existing["namespace"] == cns
+                and abs(existing["delay"] - delay_s) <= 1e-6
+                and existing["prefix"] == pfx
+            ):
+                container_by_obj[id(entity)] = existing
+                return existing
+        spec: ContainerSpec = {
+            "name": cname,
+            "namespace": cns,
+            "delay": delay_s,
+            "prefix": pfx,
+            "thread_num": None,
+            "param_files": [],
+            "inline_params": OrderedDict(),
+            "nodes": [],
+            "manifest_path": "",
+        }
+        containers.append(spec)
+        container_by_obj[id(entity)] = spec
+        return spec
+
+    def _resolve_target_container(entity: LoadComposableNodes) -> ContainerSpec:
+        raw_target = getattr(
+            entity,
+            "target_container",
+            getattr(entity, "_LoadComposableNodes__target_container", None),
+        )
+        if raw_target is not None and id(raw_target) in container_by_obj:
+            return container_by_obj[id(raw_target)]
+        target_name = ""
+        if isinstance(raw_target, ComposableNodeContainer):
+            rn = getattr(raw_target, "_Node__node_name", None)
+            target_name = _eval_sub(context, rn) if rn else ""
+        elif raw_target is not None:
+            target_name = _eval_sub(context, raw_target)
+        target_clean = target_name.lstrip("/")
+        if target_clean:
+            for c in containers:
+                c_fqn = f"{c['namespace'].strip('/')}/{c['name']}".lstrip("/")
+                if c["name"] == target_clean or c_fqn == target_clean:
+                    return c
+        if containers:
+            return containers[0]
+        # Fallback synthetic container when LoadComposableNodes appears before any container.
+        spec: ContainerSpec = {
+            "name": target_clean or "component_container",
+            "namespace": "",
+            "delay": 0.0,
+            "prefix": [],
+            "thread_num": None,
+            "param_files": [],
+            "inline_params": OrderedDict(),
+            "nodes": [],
+            "manifest_path": "",
+        }
+        containers.append(spec)
+        return spec
 
     def walk(entity: LaunchDescriptionEntity | None, delay_s: float = 0.0) -> None:
-        nonlocal container_delay, container_prefix, seen_container
         if entity is None:
             return
         cond = getattr(entity, "condition", None)
@@ -691,20 +846,7 @@ def main() -> None:
 
         if isinstance(entity, (ComposableNodeContainer, LoadComposableNodes)):
             if isinstance(entity, ComposableNodeContainer):
-                pfx = _extract_prefix(context, entity)
-                if seen_container:
-                    if abs(delay_s - container_delay) > 1e-6:
-                        raise RuntimeError(
-                            f"conflicting ComposableNodeContainer delays: {container_delay}s vs {delay_s}s"
-                        )
-                    if pfx != container_prefix:
-                        raise RuntimeError(
-                            f"conflicting ComposableNodeContainer prefixes: {container_prefix!r} vs {pfx!r}"
-                        )
-                else:
-                    seen_container = True
-                    container_delay = delay_s
-                    container_prefix = pfx
+                cont = _find_or_create_container(entity, delay_s)
                 raw_cparams = getattr(
                     entity,
                     "parameters",
@@ -714,13 +856,21 @@ def main() -> None:
                     for entry in evaluate_parameters(context, raw_cparams):
                         if isinstance(entry, dict):
                             for k, v in _flatten_params(entry):
-                                container_inline_params[k] = (
+                                if k == "thread_num":
+                                    try:
+                                        cont["thread_num"] = int(v)  # type: ignore[arg-type]
+                                    except (TypeError, ValueError):
+                                        pass
+                                    continue
+                                cont["inline_params"][k] = (
                                     list(v) if isinstance(v, tuple) else v  # type: ignore[assignment]
                                 )
                         elif str(entry):
                             pf = str(entry)
-                            if pf not in container_param_files:
-                                container_param_files.append(pf)
+                            if pf not in cont["param_files"]:
+                                cont["param_files"].append(pf)
+            else:
+                cont = _resolve_target_container(entity)
             cls_name = type(entity).__name__
             descs = getattr(
                 entity,
@@ -730,11 +880,11 @@ def main() -> None:
             for d in descs:
                 d_cond = d.condition()
                 if d_cond is None or d_cond.evaluate(context):
-                    composable_nodes.append(_extract_composable_node(context, d))
+                    cont["nodes"].append(_extract_composable_node(context, d))
             return
 
         if isinstance(entity, Node):
-            processes.append(_extract_node_spec(context, entity, delay_s))
+            processes.append(_extract_node_spec(context, entity, delay_s, captured_urdf))
             return
 
         if isinstance(entity, ExecuteProcess):
@@ -756,35 +906,28 @@ def main() -> None:
             walk(sub, delay_s)
 
     walk(root_ld, 0.0)
-    if not composable_nodes:
+    active_containers = [c for c in containers if c["nodes"]]
+    if not active_containers:
         raise RuntimeError("no composable nodes discovered in launch tree")
 
-    container_ros_args: list[str] = []
-    if container_param_files or container_inline_params:
-        container_ros_args.append("--ros-args")
-        for pf in container_param_files:
-            container_ros_args.extend(["--params-file", pf])
-        for k, v in container_inline_params.items():
-            if isinstance(v, bool):
-                v_str = "true" if v else "false"
-            elif isinstance(v, (list, tuple)):
-                v_str = "[" + ",".join(
-                    ("true" if x else "false") if isinstance(x, bool) else str(x)
-                    for x in v
-                ) + "]"
-            else:
-                v_str = str(v)
-            container_ros_args.extend(["-p", f"{k}:={v_str}"])
+    if captured_urdf:
+        _rewrite_gz_spawn_urdf(processes, captured_urdf[0])
 
-    _write_manifest(manifest_out, composable_nodes)
-    _write_procs_script(
-        procs_out,
-        env_vars,
-        processes,
-        container_delay,
-        container_prefix,
-        container_ros_args,
-    )
+    # Remove stale numbered manifests from prior runs with more containers.
+    for old_idx in range(len(active_containers), 16):
+        old_path = f"{manifest_out}.{old_idx}"
+        if os.path.exists(old_path):
+            try:
+                os.unlink(old_path)
+            except OSError:
+                pass
+
+    for idx, cont in enumerate(active_containers):
+        mpath = manifest_out if idx == 0 else f"{manifest_out}.{idx}"
+        cont["manifest_path"] = mpath
+        _write_manifest(mpath, cont["nodes"])
+
+    _write_procs_script(procs_out, env_vars, processes, active_containers)
 
 
 if __name__ == "__main__":
