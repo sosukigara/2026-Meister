@@ -3421,3 +3421,123 @@ kbd {
 .tab-btn {
   line-height: 1.25;
 }
+
+/* ---------- 10. Meister v7: Mission-First Top-Bar Architecture (no-slop-ui) ---------- */
+
+/* Reclaim 84px horizontal width: convert left rail into a single compact 40px top mode bar */
+.app-layout {
+  flex-direction: column;
+}
+
+.nav-rail {
+  width: 100%;
+  height: 40px;
+  flex-direction: row;
+  align-items: stretch;
+  border-right: 0;
+  border-bottom: 1px solid var(--sw-rule);
+  background: var(--sw-paper-pure);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.nav-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.rail-brand {
+  width: 44px;
+  height: 100%;
+  border-bottom: 0;
+  border-right: 1px solid var(--sw-rule);
+  flex: none;
+}
+
+.rail-group {
+  flex-direction: row;
+  width: auto;
+  flex: 0 0 auto;
+  align-items: stretch;
+}
+
+.rail-utils {
+  flex-direction: row;
+  width: auto;
+  margin-top: 0;
+  margin-left: auto;
+  border-top: 0;
+  border-left: 1px solid var(--sw-rule);
+  align-items: stretch;
+}
+
+.rail-item {
+  flex-direction: row;
+  gap: 6px;
+  min-height: 39px;
+  height: 100%;
+  padding: 0 12px;
+  border-left: 0;
+  border-bottom: 2px solid transparent;
+  border-right: 1px solid var(--sw-rule-subtle);
+  white-space: nowrap;
+}
+
+.rail-item.is-active,
+.rail-item[aria-pressed='true'] {
+  border-left-color: transparent;
+  border-bottom-color: var(--sw-vermilion);
+  background: var(--sw-paper);
+}
+
+.rail-ico {
+  width: 16px;
+  height: 16px;
+}
+
+.rail-ico svg {
+  width: 16px;
+  height: 16px;
+}
+
+.rail-badge {
+  position: static;
+  margin-left: 2px;
+}
+
+/* Slimmer 44px Telemetry & Safety Command Bar */
+.cmd-bar {
+  height: 44px;
+  min-height: 44px;
+}
+
+.bar-left {
+  padding: 0 12px;
+}
+
+.brand-name {
+  font-size: 13.5px;
+}
+
+/* Focus Mode (`]` key): collapse right inspector to give 100% width to Map / Camera */
+.workbench.is-dock-collapsed .inspector-dock,
+.workbench.is-dock-collapsed .splitter {
+  display: none;
+}
+
+.workbench.is-dock-collapsed .map-pane {
+  flex: 1 1 100%;
+}
+
+/* Narrow / Mobile refinement */
+@media (max-width: 1040px) {
+  .nav-rail {
+    height: 42px;
+  }
+  .rail-item {
+    min-height: 41px;
+    padding: 0 10px;
+  }
+  .cmd-bar {
+    height: auto;
+  }
+}
