@@ -57,6 +57,7 @@ if [[ "$FAST_BUILD" != "0" ]]; then
 fi
 
 DEFAULT_PKGS=(
+  umeonigiri_arm_kinematics
   umeonigiri_description
   umeonigiri_vision
   umeonigiri_webnav
