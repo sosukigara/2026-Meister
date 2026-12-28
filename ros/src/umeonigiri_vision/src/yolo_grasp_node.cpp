@@ -613,22 +613,19 @@ public:
 
   void PublishLoop()
   {
-    {
-      std::unique_lock<std::mutex> lock(mutex_);
-      stop_cv_.wait(
-        lock, [this] {return !latest_.empty() || stop_.load(std::memory_order_acquire);});
-    }
-    const auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-      std::chrono::duration<double>(output_period_));
-    auto next_tick = std::chrono::steady_clock::now();
+    uint64_t published_seq = 0;
+    bool has_published = false;
     while (!stop_.load(std::memory_order_acquire)) {
-      next_tick += period;
       cv::Mat frame;
       rclcpp::Time frame_stamp;
       {
         std::unique_lock<std::mutex> lock(mutex_);
-        stop_cv_.wait_until(
-          lock, next_tick, [this] {return stop_.load(std::memory_order_acquire);});
+        // Publish as soon as a fresh frame lands instead of waiting for the next fixed tick;
+        // fixed-period waits added up to one output period of avoidable display latency.
+        stop_cv_.wait(lock, [this, &published_seq, &has_published] {
+          return stop_.load(std::memory_order_acquire) ||
+                 (!latest_.empty() && (!has_published || latest_seq_ != published_seq));
+        });
         if (stop_.load(std::memory_order_acquire)) {
           break;
         }
@@ -638,10 +635,8 @@ public:
         // Shallow copy via cv::Mat refcount avoids 921 KB/frame clone.
         frame = latest_;
         frame_stamp = latest_stamp_;
-      }
-      const auto now = std::chrono::steady_clock::now();
-      if (now - next_tick > period) {
-        next_tick = now;
+        published_seq = latest_seq_;
+        has_published = true;
       }
       try {
         ComposeAndPublish(frame, frame_stamp);
@@ -1017,11 +1012,9 @@ private:
       last_retrieve = now_cap;
       has_latest_frame = true;
 
-      bool first_frame = false;
       const rclcpp::Time frame_stamp = node_->now();
       {
         std::lock_guard<std::mutex> lock(mutex_);
-        first_frame = latest_.empty();
         latest_ = frame;
         latest_stamp_ = frame_stamp;
         ++latest_seq_;
@@ -1029,12 +1022,10 @@ private:
           has_frame_ = true;
         }
       }
+      stop_cv_.notify_one();
       if (dispatch_infer) {
         last_infer_dispatch_ = now_cap;
         cond_.notify_one();
-      }
-      if (first_frame) {
-        stop_cv_.notify_one();
       }
 
       if (output_period_ > 0.0) {

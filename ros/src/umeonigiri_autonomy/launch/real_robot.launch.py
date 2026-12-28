@@ -168,8 +168,17 @@ def generate_launch_description():
         'vision_threads', default_value='4',
         description='ONNX inference threads (backend:=onnx 時のみ使用)')
     vision_output_fps_arg = DeclareLaunchArgument(
-        'vision_output_fps', default_value='15.0',
-        description='NPU 検出の固定配信レート [Hz] (display_fps=15.0 と 1:1・30Hz カメラ 2:1 同期)')
+        'vision_output_fps', default_value='30.0',
+        description='NPU 推論ディスパッチ周期 [Hz] (カメラ 30Hz 同期・検出遅延最小化)')
+    vision_display_fps_arg = DeclareLaunchArgument(
+        'vision_display_fps', default_value='30.0',
+        description='Web UI 配信フレームレート上限 [Hz] (カメラ同期・低遅延表示用)')
+    vision_conf_threshold_arg = DeclareLaunchArgument(
+        'vision_conf_threshold', default_value='0.30',
+        description='YOLO 信頼度しきい値 (低いほど取りこぼし減・誤検出増)')
+    vision_tracker_min_hits_arg = DeclareLaunchArgument(
+        'vision_tracker_min_hits', default_value='1',
+        description='トラッカー確定までの連続ヒット数 (1 で初回フレームから表示)')
     vision_annotated_width_arg = DeclareLaunchArgument(
         'vision_annotated_width', default_value='640',
         description='表示用画像の幅 [px]。0 は元解像度')
@@ -444,15 +453,15 @@ def generate_launch_description():
             'capture_height': 720,
             'coord_width': 640,
             'coord_height': 360,
-            'conf': 0.35,
+            'conf': LaunchConfiguration('vision_conf_threshold'),
             'iou': 0.45,
-            'display_fps': 15.0,
+            'display_fps': LaunchConfiguration('vision_display_fps'),
             'output_fps': LaunchConfiguration('vision_output_fps'),
             'annotated_width': LaunchConfiguration('vision_annotated_width'),
             'npu_workers': LaunchConfiguration('vision_npu_workers'),
             'opencv_threads': 1,
             'tracker_enabled': True,
-            'tracker_min_hits': 2,
+            'tracker_min_hits': LaunchConfiguration('vision_tracker_min_hits'),
             'tracker_max_missed': 4,
             'use_topic_input': False,
             'class_agnostic_grasp_fallback': True,
@@ -655,6 +664,9 @@ def generate_launch_description():
         vision_backend_arg,
         vision_threads_arg,
         vision_output_fps_arg,
+        vision_display_fps_arg,
+        vision_conf_threshold_arg,
+        vision_tracker_min_hits_arg,
         vision_annotated_width_arg,
         vision_npu_workers_arg,
         with_arm_arg,
