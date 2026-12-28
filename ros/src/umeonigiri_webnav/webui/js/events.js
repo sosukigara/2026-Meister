@@ -4,6 +4,7 @@
 import { clock } from './format.js';
 
 const MAX_ENTRIES = 120;
+const MAX_TOASTS = 3;
 const TOAST_MS = 4200;
 const UNDO_TOAST_MS = 9000;
 
@@ -71,17 +72,41 @@ export function createEventLog({
   }
 
   function toast(kind, text, action) {
+    while (toastsEl.children.length >= MAX_TOASTS) {
+      toastsEl.firstElementChild?.remove();
+    }
     const node = document.createElement('p');
     node.className = `toast toast-${kind}`;
+    node.setAttribute('role', kind === 'error' ? 'alert' : 'status');
     const label = document.createElement('span');
+    label.className = 'toast-text';
     label.textContent = text;
     node.append(label);
 
     let timer = null;
+    let remaining = action ? UNDO_TOAST_MS : TOAST_MS;
+    let startedAt = Date.now();
     const dismiss = () => {
       if (timer !== null) clearTimeout(timer);
+      timer = null;
       node.remove();
     };
+    const startTimer = () => {
+      if (timer !== null) clearTimeout(timer);
+      startedAt = Date.now();
+      timer = setTimeout(dismiss, Math.max(400, remaining));
+    };
+    const pauseTimer = () => {
+      if (timer === null) return;
+      clearTimeout(timer);
+      timer = null;
+      remaining -= Date.now() - startedAt;
+    };
+    node.addEventListener('pointerenter', pauseTimer);
+    node.addEventListener('pointerleave', startTimer);
+    node.addEventListener('focusin', pauseTimer);
+    node.addEventListener('focusout', startTimer);
+
     if (action) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -94,8 +119,16 @@ export function createEventLog({
       node.append(button);
     }
 
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'toast-close';
+    closeBtn.setAttribute('aria-label', '通知を閉じる');
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', dismiss);
+    node.append(closeBtn);
+
     toastsEl.append(node);
-    timer = setTimeout(dismiss, action ? UNDO_TOAST_MS : TOAST_MS);
+    startTimer();
   }
 
   function report(kind, text) {
