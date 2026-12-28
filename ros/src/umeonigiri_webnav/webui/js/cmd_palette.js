@@ -112,6 +112,7 @@ export function createCommandPalette({ getActions }) {
   }
 
   function onKeyDown(event) {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       if (filtered.length > 0) {

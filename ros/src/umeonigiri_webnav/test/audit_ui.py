@@ -26,6 +26,7 @@ VIEWPORTS = [
     ("laptop", 1024, 768),
     ("tablet", 768, 1024),
     ("mobile", 390, 844),
+    ("compact", 375, 812),
 ]
 
 AUDIT_JS = """() => {
