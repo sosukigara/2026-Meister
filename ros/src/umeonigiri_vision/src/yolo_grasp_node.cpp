@@ -332,6 +332,26 @@ public:
         "FastSAM モデルの読み込みに失敗したため輪郭フォールバックを使用します: %s",
         fastsam_model.c_str());
     }
+    fastsam_all_enabled_ = fastsam_ && fastsam_->ok() &&
+      node_->declare_parameter<bool>("fastsam_all_enabled", true);
+    {
+      const double v = node_->declare_parameter<double>("fastsam_all_interval_s", 0.2);
+      fastsam_all_interval_s_ = std::isfinite(v) ? std::clamp(v, 0.05, 10.0) : 0.2;
+      const double c = node_->declare_parameter<double>("fastsam_all_conf", 0.30);
+      fastsam_all_conf_ = std::isfinite(c) ? static_cast<float>(std::clamp(c, 0.05, 0.95)) : 0.30F;
+      const double lo = node_->declare_parameter<double>("fastsam_min_area_ratio", 0.0015);
+      fastsam_min_area_ratio_ = std::isfinite(lo)
+        ? static_cast<float>(std::clamp(lo, 0.0, 0.5)) : 0.0015F;
+      const double hi = node_->declare_parameter<double>("fastsam_max_area_ratio", 0.35);
+      fastsam_max_area_ratio_ = std::isfinite(hi)
+        ? static_cast<float>(std::clamp(hi, 0.005, 1.0)) : 0.35F;
+    }
+    if (fastsam_all_enabled_) {
+      RCLCPP_INFO(node_->get_logger(),
+        "FastSAM クラス不問検出を有効化: interval=%.2fs conf=%.2f area=[%.4f, %.2f]",
+        fastsam_all_interval_s_, fastsam_all_conf_,
+        fastsam_min_area_ratio_, fastsam_max_area_ratio_);
+    }
     pub_detections_ = node_->create_publisher<vision_msgs::msg::Detection2DArray>("detections", 10);
     // Match Web UI SensorDataQoS to drop stale annotated frames.
     pub_annotated_ = node_->create_publisher<sensor_msgs::msg::Image>(
@@ -439,6 +459,136 @@ public:
         }
       });
     }
+    StartFastSamLoop();
+  }
+
+  void StartFastSamLoop()
+  {
+    if (!fastsam_all_enabled_ ||
+        fastsam_loop_started_.exchange(true, std::memory_order_acq_rel)) {
+      return;
+    }
+    fastsam_thread_ = std::thread([this] {FastSamLoop();});
+  }
+
+  void FastSamLoop()
+  {
+    auto next_run = std::chrono::steady_clock::now();
+    uint64_t last_seq = 0;
+    bool failure_logged = false;
+    while (!stop_.load(std::memory_order_acquire)) {
+      const auto now = std::chrono::steady_clock::now();
+      if (now < next_run) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        continue;
+      }
+      cv::Mat frame;
+      uint64_t seq = 0;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!latest_.empty()) {
+          frame = latest_;
+          seq = latest_seq_;
+        }
+      }
+      if (frame.empty() || seq == last_seq) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        continue;
+      }
+      last_seq = seq;
+      next_run = now +
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+          std::chrono::duration<double>(fastsam_all_interval_s_));
+      std::vector<FastSamBox> raw;
+      bool ok = false;
+      try {
+        std::lock_guard<std::mutex> fslock(fastsam_mutex_);
+        ok = fastsam_->DetectBoxes(frame, fastsam_all_conf_, raw);
+      } catch (const std::exception & e) {
+        if (!failure_logged) {
+          failure_logged = true;
+          RCLCPP_WARN(node_->get_logger(), "FastSAM 全物体検出に失敗: %s", e.what());
+        }
+      }
+      if (!ok) {
+        continue;
+      }
+      const double frame_area =
+        static_cast<double>(frame.cols) * static_cast<double>(frame.rows);
+      const float min_w = static_cast<float>(frame.cols) * 0.02F;
+      const float min_h = static_cast<float>(frame.rows) * 0.02F;
+      std::vector<FastSamBox> filtered;
+      filtered.reserve(std::min<size_t>(raw.size(), 16));
+      for (const auto & b : raw) {
+        if (!std::isfinite(b.x0) || !std::isfinite(b.y0) ||
+            !std::isfinite(b.x1) || !std::isfinite(b.y1) ||
+            !std::isfinite(b.score)) {
+          continue;
+        }
+        const float x0 = std::clamp(b.x0, 0.0F, static_cast<float>(frame.cols));
+        const float y0 = std::clamp(b.y0, 0.0F, static_cast<float>(frame.rows));
+        const float x1 = std::clamp(b.x1, 0.0F, static_cast<float>(frame.cols));
+        const float y1 = std::clamp(b.y1, 0.0F, static_cast<float>(frame.rows));
+        const float w = x1 - x0;
+        const float h = y1 - y0;
+        if (w < min_w || h < min_h) {
+          continue;
+        }
+        const double ratio = static_cast<double>(w) * static_cast<double>(h) / frame_area;
+        if (ratio < fastsam_min_area_ratio_ || ratio > fastsam_max_area_ratio_) {
+          continue;
+        }
+        filtered.push_back({x0, y0, x1, y1, b.score});
+        if (filtered.size() >= 16) {
+          break;
+        }
+      }
+      {
+        std::lock_guard<std::mutex> lock(fastsam_boxes_mutex_);
+        fastsam_boxes_ = std::move(filtered);
+        fastsam_boxes_at_ = std::chrono::steady_clock::now();
+      }
+    }
+  }
+
+  void AppendFastSamBoxes(std::vector<YoloBox> & boxes)
+  {
+    if (!fastsam_all_enabled_) {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(fastsam_boxes_mutex_);
+    if (fastsam_boxes_.empty()) {
+      return;
+    }
+    const auto age = std::chrono::duration<double>(
+      std::chrono::steady_clock::now() - fastsam_boxes_at_).count();
+    if (age > 2.0) {
+      return;
+    }
+    for (const auto & fb : fastsam_boxes_) {
+      bool duplicate = false;
+      for (const auto & b : boxes) {
+        const float ix0 = std::max(b.x0, fb.x0);
+        const float iy0 = std::max(b.y0, fb.y0);
+        const float ix1 = std::min(b.x1, fb.x1);
+        const float iy1 = std::min(b.y1, fb.y1);
+        const float inter = std::max(0.0F, ix1 - ix0) * std::max(0.0F, iy1 - iy0);
+        const float area_a = std::max(0.0F, b.x1 - b.x0) * std::max(0.0F, b.y1 - b.y0);
+        const float area_b = std::max(0.0F, fb.x1 - fb.x0) * std::max(0.0F, fb.y1 - fb.y0);
+        const float total = area_a + area_b - inter;
+        const float iou = total > 1e-6F ? inter / total : 0.0F;
+        const bool center_inside =
+          (fb.x0 + fb.x1) * 0.5F >= b.x0 && (fb.x0 + fb.x1) * 0.5F <= b.x1 &&
+          (fb.y0 + fb.y1) * 0.5F >= b.y0 && (fb.y0 + fb.y1) * 0.5F <= b.y1;
+        if (iou > 0.35F || center_inside) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (!duplicate) {
+        boxes.push_back({fb.x0, fb.y0, fb.x1, fb.y1, fb.score, -1});
+      }
+    }
   }
 
   void RequestStop()
@@ -463,6 +613,9 @@ public:
     if (publish_thread_.joinable()) {
       publish_thread_.join();
     }
+    if (fastsam_thread_.joinable()) {
+      fastsam_thread_.join();
+    }
     for (auto & th : infer_workers_) {
       if (th.joinable()) {
         th.join();
@@ -485,6 +638,7 @@ public:
       infer_workers.emplace_back([this, w] {InferLoop(w);});
     }
 
+    StartFastSamLoop();
     std::thread publish;
     if (!topic_input_ && output_period_ > 0.0) {
       publish = std::thread([this] {PublishLoop();});
@@ -516,6 +670,9 @@ public:
     stop_cv_.notify_all();
     if (publish.joinable()) {
       publish.join();
+    }
+    if (fastsam_thread_.joinable()) {
+      fastsam_thread_.join();
     }
     for (auto & th : infer_workers) {
       if (th.joinable()) {
@@ -1135,6 +1292,7 @@ private:
           last_tracked_seq_ = seq;
           boxes = ApplyTrackingLocked(raw_boxes);
         }
+        AppendFastSamBoxes(boxes);
 
         // Skip per-frame contour/Otsu/Canny grasp analysis when no ROS consumer is listening.
         // OnGraspOnce service still computes grasp geometry on demand.
@@ -1392,7 +1550,7 @@ private:
   std::string LabelOf(int class_id) const
   {
     if (class_id < 0) {
-      return "unknown_object";
+      return "object";
     }
     if (static_cast<size_t>(class_id) < labels_.size()) {
       return labels_[static_cast<size_t>(class_id)];
@@ -1528,6 +1686,16 @@ private:
   uint64_t last_tracked_seq_ = 0;
   std::unique_ptr<RknnFastSam> fastsam_;
   std::mutex fastsam_mutex_;
+  bool fastsam_all_enabled_ = false;
+  double fastsam_all_interval_s_ = 0.2;
+  float fastsam_all_conf_ = 0.30F;
+  float fastsam_min_area_ratio_ = 0.0015F;
+  float fastsam_max_area_ratio_ = 0.35F;
+  std::vector<FastSamBox> fastsam_boxes_;
+  std::chrono::steady_clock::time_point fastsam_boxes_at_{};
+  std::mutex fastsam_boxes_mutex_;
+  std::atomic<bool> fastsam_loop_started_{false};
+  std::thread fastsam_thread_;
 
   cv::VideoCapture capture_;
   std::mutex mutex_;

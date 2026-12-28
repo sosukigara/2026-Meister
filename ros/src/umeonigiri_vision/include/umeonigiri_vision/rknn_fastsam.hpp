@@ -10,6 +10,15 @@
 namespace umeonigiri_vision
 {
 
+struct FastSamBox
+{
+  float x0 = 0.0F;
+  float y0 = 0.0F;
+  float x1 = 0.0F;
+  float y1 = 0.0F;
+  float score = 0.0F;
+};
+
 // On-demand class-agnostic FastSAM (RKNN) segmentation for stationary arm grasping.
 class RknnFastSam
 {
@@ -29,6 +38,11 @@ public:
   bool SegmentBestMask(
     const cv::Mat & image_bgr, const cv::Rect & roi, cv::Mat & mask_out,
     float conf_thres = 0.35F);
+
+  // Class-agnostic proposal boxes in source-image pixel coordinates (no semantic labels).
+  bool DetectBoxes(
+    const cv::Mat & image_bgr, float conf_thres, std::vector<FastSamBox> & boxes_out,
+    float iou_thres = 0.5F);
 
 private:
   bool Load(const std::string & model_path, int core_mask);
