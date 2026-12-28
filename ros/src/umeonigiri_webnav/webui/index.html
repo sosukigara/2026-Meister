@@ -472,6 +472,58 @@
                 </button>
               </div>
             </div>
+            <section class="arm-manual" id="arm-manual" aria-label="手動アーム操作">
+              <div class="arm-manual-head">
+                <span class="status-text" id="arm-manual-badge" data-tone="idle">手動: 待機</span>
+                <button id="btn-arm-manual-enable" class="switch" type="button" role="switch"
+                        aria-checked="false" aria-label="手動アーム操作を有効化">
+                  <span class="switch-label">操作有効</span>
+                  <span class="switch-track" aria-hidden="true"><span class="switch-dot"></span></span>
+                </button>
+              </div>
+              <p class="arm-manual-msg" id="arm-manual-msg" role="status">状態を取得中…</p>
+              <div class="arm-view-wrap" id="arm-view-wrap">
+                <canvas id="arm-manual-canvas" class="arm-view-canvas" tabindex="0"
+                        aria-label="3Dアームビュー。ドラッグで目標位置を移動、背景ドラッグで視点回転、ホイールで拡大縮小"></canvas>
+                <div class="arm-view-legend" aria-hidden="true">
+                  <span><i class="arm-axis-dot" style="background: var(--red)"></i>X</span>
+                  <span><i class="arm-axis-dot" style="background: var(--green)"></i>Y</span>
+                  <span><i class="arm-axis-dot" style="background: var(--cyan)"></i>Z</span>
+                  <span>背景ドラッグ: 視点 / ホイール: 拡大</span>
+                </div>
+              </div>
+              <dl class="arm-manual-readout">
+                <div><dt>指令 TCP</dt><dd id="arm-manual-target-xyz">—</dd></div>
+                <div><dt>実測 TCP</dt><dd id="arm-manual-tcp-xyz">—</dd></div>
+                <div><dt>関節 J1–J4</dt><dd id="arm-manual-joints">—</dd></div>
+                <div><dt>グリッパ</dt><dd id="arm-manual-gripper">—</dd></div>
+              </dl>
+              <div class="arm-manual-controls">
+                <label class="arm-slider-row" for="arm-manual-j4">
+                  <span><span>手首 J4</span><b id="arm-manual-j4-val">0.0°</b></span>
+                  <input id="arm-manual-j4" type="range" min="-149" max="149" step="1" value="0">
+                </label>
+                <label class="arm-slider-row" for="arm-manual-grip">
+                  <span><span>グリッパ開度</span><b id="arm-manual-grip-val">0 mm</b></span>
+                  <input id="arm-manual-grip" type="range" min="0" max="40" step="1" value="0">
+                </label>
+                <div class="arm-manual-quick" role="group" aria-label="グリッパ開閉と視点">
+                  <button id="btn-arm-grip-open" class="btn btn-ghost" type="button">開く</button>
+                  <button id="btn-arm-grip-close" class="btn btn-ghost" type="button">閉じる</button>
+                  <button id="btn-arm-view-reset" class="btn btn-ghost" type="button">視点リセット</button>
+                </div>
+                <label class="arm-slider-row" for="arm-manual-speed">
+                  <span><span>移動速度</span><b id="arm-manual-speed-val">30%</b></span>
+                  <input id="arm-manual-speed" type="range" min="5" max="100" step="5" value="30">
+                </label>
+              </div>
+              <div class="arm-manual-actions">
+                <button id="btn-arm-manual-apply" class="btn btn-primary" type="button" disabled>手動 適用</button>
+                <button id="btn-arm-manual-stop" class="btn btn-danger" type="button" disabled>手動停止</button>
+                <button id="btn-arm-manual-estop" class="btn btn-estop" type="button">非常停止</button>
+              </div>
+            </section>
+            <div class="arm-section-title">自動把持</div>
             <ol class="arm-pipeline" id="arm-pipeline" aria-label="把持工程">
               <li data-step="SEARCHING">探索</li>
               <li data-step="PRE_GRASP">接近</li>

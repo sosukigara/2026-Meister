@@ -15,6 +15,7 @@
 #include <std_srvs/srv/set_bool.hpp>
 #include <std_srvs/srv/trigger.hpp>
 
+#include "umeonigiri_webnav/manual_arm_controller.hpp"
 #include "umeonigiri_webnav/ports.hpp"
 
 namespace umeonigiri_webnav {
@@ -35,6 +36,9 @@ class ArmWorker : public ArmSink {
   std::string Trigger() override;
   std::string ResetSearch() override;
   std::string SetStopOnDetect(bool enabled) override;
+  nlohmann::json ManualStatus() const override;
+  std::string ManualApply(const nlohmann::json& target) override;
+  std::string ManualStop() override;
 
  private:
   std::string CallTriggerService(
@@ -55,6 +59,7 @@ class ArmWorker : public ArmSink {
   rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr trigger_client_;
   rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr reset_client_;
   rclcpp::Client<std_srvs::srv::SetBool>::SharedPtr stop_on_detect_client_;
+  std::unique_ptr<ManualArmController> manual_;
 
   mutable std::mutex mutex_;
   bool has_state_ = false;

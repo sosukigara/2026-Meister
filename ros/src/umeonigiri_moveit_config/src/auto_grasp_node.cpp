@@ -308,6 +308,12 @@ public:
     state_pub_ = this->create_publisher<std_msgs::msg::String>("/auto_grasp/state", 10);
     target_pub_ = this->create_publisher<std_msgs::msg::String>("/auto_grasp/active_target", 10);
     telemetry_pub_ = this->create_publisher<std_msgs::msg::String>("/auto_grasp/telemetry", 10);
+    gate_pub_ = this->create_publisher<std_msgs::msg::Bool>("/auto_grasp/geometry_verified", 10);
+    {
+      std_msgs::msg::Bool gate_msg;
+      gate_msg.data = geometry_verified_;
+      gate_pub_->publish(gate_msg);
+    }
     marker_pub_ =
       this->create_publisher<visualization_msgs::msg::MarkerArray>("/auto_grasp/markers", 10);
     tcp_path_pub_ = this->create_publisher<nav_msgs::msg::Path>("/auto_grasp/tcp_path", 10);
@@ -413,6 +419,16 @@ public:
         },
         rclcpp::ServicesQoS(),
         cb_group_);
+
+    // Manual arm control must fail closed even when RViz/telemetry are disabled.
+    gate_timer_ = this->create_wall_timer(
+        std::chrono::milliseconds(500),
+      [this]() {
+        std_msgs::msg::Bool gate_msg;
+        gate_msg.data = geometry_verified_;
+        gate_pub_->publish(gate_msg);
+      },
+        rviz_cb_group_);
 
     // 60 Hz RViz visualization timer (skip when geometry_verified is false fail-closed).
     if (geometry_verified_) {
@@ -2816,6 +2832,8 @@ cleanup:
   std::atomic<bool> startup_launched_{false};
   std::atomic<bool> estop_active_{false};
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr estop_sub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr gate_pub_;
+  rclcpp::TimerBase::SharedPtr gate_timer_;
   rclcpp::TimerBase::SharedPtr rviz_timer_;
   rclcpp::TimerBase::SharedPtr startup_timer_;
 };

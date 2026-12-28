@@ -24,6 +24,9 @@ find_package(ament_index_cpp REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(rcl_interfaces REQUIRED)
+find_package(control_msgs REQUIRED)
+find_package(trajectory_msgs REQUIRED)
+find_package(umeonigiri_arm_kinematics REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgcodecs imgproc)
 find_package(nlohmann_json REQUIRED)
 find_package(ZLIB REQUIRED)
@@ -38,6 +41,7 @@ pkg_check_modules(HTTPLIB REQUIRED IMPORTED_TARGET cpp-httplib)
 add_library(umeonigiri_webnav_core SHARED
   src/arm_routes.cpp
   src/arm_worker.cpp
+  src/robot_model_routes.cpp
   src/command_routes.cpp
   src/command_worker.cpp
   src/coverage_planner.cpp
@@ -52,6 +56,7 @@ add_library(umeonigiri_webnav_core SHARED
   src/map_cache.cpp
   src/map_store.cpp
   src/mode_worker.cpp
+  src/manual_arm_controller.cpp
   src/map_listener.cpp
   src/nav_worker.cpp
   src/param_routes.cpp
@@ -72,7 +77,8 @@ target_include_directories(umeonigiri_webnav_core PUBLIC
 )
 ament_target_dependencies(umeonigiri_webnav_core
   rclcpp rclcpp_action nav_msgs geometry_msgs tf2_msgs lifecycle_msgs nav2_msgs
-  ament_index_cpp sensor_msgs vision_msgs std_msgs std_srvs rcl_interfaces)
+  ament_index_cpp sensor_msgs vision_msgs std_msgs std_srvs rcl_interfaces
+  control_msgs trajectory_msgs umeonigiri_arm_kinematics)
 target_link_libraries(umeonigiri_webnav_core
   ${OpenCV_LIBS}
   nlohmann_json::nlohmann_json
@@ -162,6 +168,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_arm_routes test/test_arm_routes.cpp)
   target_link_libraries(test_arm_routes umeonigiri_webnav_core)
 
+  ament_add_gtest(test_arm_manual test/test_arm_manual.cpp)
+  target_link_libraries(test_arm_manual umeonigiri_webnav_core)
+
   ament_add_gtest(test_rosbag_routes test/test_rosbag_routes.cpp)
   target_link_libraries(test_rosbag_routes umeonigiri_webnav_core)
 
@@ -197,6 +206,6 @@ ament_export_include_directories(include)
 ament_export_libraries(umeonigiri_webnav_core)
 ament_export_dependencies(rclcpp rclcpp_action nav_msgs sensor_msgs vision_msgs
   geometry_msgs tf2_msgs lifecycle_msgs nav2_msgs ament_index_cpp std_msgs std_srvs
-  rcl_interfaces OpenCV nlohmann_json)
+  rcl_interfaces control_msgs trajectory_msgs umeonigiri_arm_kinematics OpenCV nlohmann_json)
 
 ament_package()

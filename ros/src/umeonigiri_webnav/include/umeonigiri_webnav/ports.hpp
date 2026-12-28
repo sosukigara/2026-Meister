@@ -116,6 +116,9 @@ struct ArmSink {
   virtual std::string Trigger() = 0;
   virtual std::string ResetSearch() = 0;
   virtual std::string SetStopOnDetect(bool enabled) = 0;
+  virtual nlohmann::json ManualStatus() const = 0;
+  virtual std::string ManualApply(const nlohmann::json& target) = 0;
+  virtual std::string ManualStop() = 0;
 };
 
 struct RosbagSink {

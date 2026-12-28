@@ -26,6 +26,7 @@
   <depend>vision_msgs</depend>
   <depend>visualization_msgs</depend>
   <depend>libopencv-dev</depend>
+  <depend>umeonigiri_arm_kinematics</depend>
 
   <exec_depend>umeonigiri_description</exec_depend>
   <exec_depend>moveit_configs_utils</exec_depend>

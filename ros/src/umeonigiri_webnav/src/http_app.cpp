@@ -20,6 +20,7 @@
 #include "umeonigiri_webnav/http_support.hpp"
 #include "umeonigiri_webnav/map_store.hpp"
 #include "umeonigiri_webnav/param_routes.hpp"
+#include "umeonigiri_webnav/robot_model_routes.hpp"
 #include "umeonigiri_webnav/rosbag_routes.hpp"
 #include "umeonigiri_webnav/teleop_routes.hpp"
 #include "umeonigiri_webnav/vision_routes.hpp"
@@ -386,6 +387,7 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
   RegisterTeleopRoutes(server, teleop_sink);
   RegisterGamepadRoutes(server, gamepad_sink);
   RegisterEstopRoutes(server, estop_sink);
+  RegisterRobotModelRoutes(server);
 
   // Catch-all static route must be registered last.
   server.Get(R"(/.*)", [files](const httplib::Request& req, httplib::Response& res) {

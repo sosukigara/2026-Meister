@@ -30,6 +30,14 @@ import {
 } from '../webui/js/api.js';
 import { summarizeParsed } from '../webui/js/command_panel.js';
 import {
+  armJointPositions,
+  clampGripper,
+  clampToWorkspace,
+  forwardKinematics,
+  insideWorkspace,
+  solvePositionIkFixedJ4,
+} from '../webui/js/arm_kinematics.js';
+import {
   buildVisionOverlay,
   computeCenter,
   createVisionDebug,
@@ -951,4 +959,50 @@ test('map_view: rejects invalid metadata and culls off-screen waypoints cleanly'
     globalThis.getComputedStyle = prevStyle;
     globalThis.ResizeObserver = prevRO;
   }
+});
+
+const ARM_GEOMETRY = {
+  z0: 0.131,
+  l1: 0.286,
+  l2: 0.2805,
+  l3: 0.1172,
+  limits: [[-2.5, 2.5], [-1.57, 1.85], [-2.6, 2.6], [-2.6, 2.6]],
+  gripper_min_m: 0,
+  gripper_max_m: 0.04,
+};
+
+test('arm kinematics fixed-J4 IK round-trips forward kinematics', () => {
+  const source = [0.35, 0.55, -0.45, 0.25];
+  const fk = forwardKinematics(ARM_GEOMETRY, source);
+  const target = [fk.x, fk.y, fk.z];
+  assert.equal(insideWorkspace(ARM_GEOMETRY, target), true);
+  const solved = solvePositionIkFixedJ4(ARM_GEOMETRY, target, source[3], [0.3, 0.5, -0.4, 0.2]);
+  assert.ok(solved);
+  assert.ok(Math.abs(solved[3] - source[3]) < 1e-9);
+  const out = forwardKinematics(ARM_GEOMETRY, solved);
+  assert.ok(Math.hypot(out.x - target[0], out.y - target[1], out.z - target[2]) < 2e-4);
+  for (let i = 0; i < 4; i += 1) {
+    assert.ok(solved[i] >= ARM_GEOMETRY.limits[i][0] - 1e-6);
+    assert.ok(solved[i] <= ARM_GEOMETRY.limits[i][1] + 1e-6);
+  }
+});
+
+test('arm kinematics rejects unreachable targets and clamps workspace', () => {
+  const ref = [0, 0.3, 0.3, 0];
+  assert.equal(solvePositionIkFixedJ4(ARM_GEOMETRY, [1.5, 0, 0.4], 0, ref), null);
+  assert.equal(solvePositionIkFixedJ4(ARM_GEOMETRY, [0.3, 0, 0.3], 4.0, ref), null);
+  assert.equal(insideWorkspace(ARM_GEOMETRY, [1.5, 0, 0.4]), false);
+  const clamped = clampToWorkspace(ARM_GEOMETRY, [2, -2, 3]);
+  assert.equal(insideWorkspace(ARM_GEOMETRY, clamped), true);
+  const maxX = ARM_GEOMETRY.workspace?.max_x ?? ARM_GEOMETRY.l1 + ARM_GEOMETRY.l2 + ARM_GEOMETRY.l3;
+  assert.ok(clamped[0] <= maxX);
+});
+
+test('arm kinematics gripper clamp and joint point layout', () => {
+  assert.equal(clampGripper(ARM_GEOMETRY, -1), 0);
+  assert.equal(clampGripper(ARM_GEOMETRY, 0.5), 0.04);
+  assert.ok(Math.abs(clampGripper(ARM_GEOMETRY, 0.02) - 0.02) < 1e-12);
+  const points = armJointPositions(ARM_GEOMETRY, [0, 0, 0, 0]);
+  assert.equal(points.points.length, 4);
+  assert.ok(Math.abs(points.points[3][2] - (ARM_GEOMETRY.z0 + ARM_GEOMETRY.l1 + ARM_GEOMETRY.l2 + ARM_GEOMETRY.l3)) < 1e-9);
 });
