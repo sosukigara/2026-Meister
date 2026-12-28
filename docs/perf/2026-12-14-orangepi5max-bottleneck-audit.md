@@ -7,6 +7,8 @@
 - **OS / ROS**: Ubuntu 24.04 (`Linux 6.1.0-1025-rockchip aarch64`), ROS 2 Jazzy
 - **証跡ラベル規約 (`AGENTS.md` R10)**: 本レポート内の数値はすべて Orange Pi 5 Max 実機での **実測**、コード・設定参照は **一次ソース確認済み**、未実施・要 `sudo` 項目は **★要確認★** / **✗ 未検証** として明記する。
 
+> **2026-12-28 訂正**: 下記の hardware GL 計測はフレームレートと CPU のみを評価しており、描画内容と LiDAR の正しさを検証していなかった。再計測では Panfrost GL 3.3 の hardware モードで Gazebo カメラ画像が破損し、`/scan` が ~0.36–0.47 m の自己反射に崩壊、SLAM 地図が ~0.9×0.9 m に縮小して Nav2 が計画不能になった（pitfalls P13）。`./launch` と `./launch_arm_gasp.sh` は aarch64 で `software` を既定に戻し、`MEISTER_GL=hardware` を明示した場合のみ hardware を使う。
+
 ---
 
 ## 1. エグゼクティブサマリー（発見した真のボトルネックと改善結果）

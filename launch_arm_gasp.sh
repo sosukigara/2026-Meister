@@ -117,7 +117,11 @@ export GZ_IP=127.0.0.1
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
 
-if [ "${MEISTER_GL:-hardware}" = "software" ]; then
+DEFAULT_GL="hardware"
+case "$(uname -m)" in
+    aarch64|arm64) DEFAULT_GL="software" ;;
+esac
+if [ "${MEISTER_GL:-$DEFAULT_GL}" = "software" ]; then
     export LIBGL_ALWAYS_SOFTWARE=1
     export GALLIUM_DRIVER=llvmpipe
 elif [ "$GZ_GUI" = "false" ] && [ -z "${__EGL_VENDOR_LIBRARY_FILENAMES:-}" ] && [ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]; then

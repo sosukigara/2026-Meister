@@ -70,7 +70,7 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
 
 - `launch_arm_gasp.sh` wraps `umeonigiri_moveit_config/auto_grasp.launch.py` with `mode:=sim`, `world:=grasp`, `detector:=vision`, `gz_gui:=true`, and `use_rviz:=true` (flags: `--detector`, `--no-gz-gui`, `--no-rviz`, `--bag`/`--no-bag`, `--bag-dir`). It drives the virtual arm only; the physical arm and grasping are still unimplemented.
 - Prerequisites: MoveIt 2 (`sudo apt install -y ros-jazzy-moveit ros-jazzy-moveit-configs-utils`) and `./build`, which now builds `umeonigiri_moveit_config` too.
-- `./launch --sim` selects the GL default as follows: **x86_64** defaults to `hardware`; **aarch64/arm64** defaults to `hardware` when `DISPLAY` is set and `/dev/dri/renderD128` or `/dev/dri/card0` is present, and falls back to **`software` (`llvmpipe`)** when it starts Xvfb, has no `DISPLAY`, or has no DRI node. Override with `MEISTER_GL=software` or `MEISTER_GL=hardware`.
+- `./launch --sim` selects the GL default as follows: **x86_64** defaults to `hardware`; **aarch64/arm64** defaults to **`software` (`llvmpipe`)** because Panfrost GL 3.3 breaks Ogre2 rendering/LiDAR (pitfalls P13). Override with `MEISTER_GL=hardware` on hardware whose GL stack is capable (or `MEISTER_GL=software` to force software on x86_64).
 - Hardware mode launches `umeonigiri_autonomy/real_robot.launch.py` (`robot_state_publisher` + LD-D500 + SLAM + Nav2 + `serial_bridge` + Web UI + vision).
 - Ports can be overridden via environment variables (defaults: ESP32 `/dev/ttyUSB0`, LD-D500 `/dev/ttyUSB1`; leaving both on `ttyUSB0` causes a conflict). `by-id` / `by-path` is recommended.
   ```bash
@@ -86,7 +86,7 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
   MEISTER_GUI=0 MEISTER_RVIZ=0 ./launch --sim maze
   ```
   Sensors (`/scan`, `/camera/image_raw`) still run server-side in headless mode.
-- On machines where Mali/Panfrost only exposes GL 3.3 (e.g. Orange Pi 5 Max), Ogre2 shaders fail and Gazebo's LiDAR reads a constant ~0.1 m; force `MEISTER_GL=software` on those machines. On x86_64 and on aarch64 with a real display and DRI node, `hardware` is selected by default. See [pitfalls P13](pitfalls.md).
+- On machines where Mali/Panfrost only exposes GL 3.3 (e.g. Orange Pi 5 Max), Ogre2 shaders fail, camera images are corrupted, and Gazebo's LiDAR reads a constant short range (measured ~0.36–0.47 m on the robot self-ring). aarch64 therefore selects `software` by default; hardware GL is opt-in via `MEISTER_GL=hardware`. See [pitfalls P13](pitfalls.md).
 - Sensor load is selected via `MEISTER_SIM_PROFILE`. Simulation defaults to `lite`.
   ```bash
   MEISTER_SIM_PROFILE=full ./launch --sim maze   # 640 pts/10 Hz, 640x480/10 Hz
