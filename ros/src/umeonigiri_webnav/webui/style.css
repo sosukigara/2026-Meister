@@ -3554,3 +3554,125 @@ kbd {
     height: 34px;
   }
 }
+
+/* ---------- 7. Pass 3: Command Palette (cmdk), Toast Close (sonner) & Waypoint DnD ---------- */
+
+.cmd-palette {
+  width: min(520px, calc(100vw - 24px));
+  padding: 0;
+  border: 1px solid var(--sw-ink);
+  background: var(--sw-paper-pure);
+  color: var(--sw-ink);
+  box-shadow: none;
+}
+
+.cmd-palette::backdrop {
+  background: rgba(20, 20, 19, 0.45);
+}
+
+.cmd-palette-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--sw-rule);
+}
+
+.cmd-palette-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--sw-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  outline: none;
+}
+
+.cmd-palette-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  max-height: min(360px, 60vh);
+  overflow-y: auto;
+}
+
+.cmd-palette-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 38px;
+  padding: 6px 12px;
+  cursor: pointer;
+  border-left: 3px solid transparent;
+  font-size: 13px;
+}
+
+.cmd-palette-item.is-active {
+  background: var(--sw-paper-alt);
+  border-left-color: var(--sw-vermilion);
+}
+
+.cmd-palette-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.cmd-palette-group {
+  font-size: 11.5px;
+  color: var(--sw-ink-3);
+}
+
+.cmd-palette-empty {
+  padding: 18px 12px;
+  font-size: 13px;
+  color: var(--sw-ink-3);
+  text-align: center;
+}
+
+/* Toast dismiss button (sonner-style flat control) */
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.toast-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.toast-close {
+  flex: none;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.72;
+}
+
+.toast-close:hover {
+  opacity: 1;
+}
+
+/* Waypoint drag-and-drop states */
+.waypoint[draggable='true'] {
+  cursor: grab;
+}
+
+.waypoint.is-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+
+.waypoint.is-drag-over {
+  border-top: 2px solid var(--sw-vermilion);
+}

@@ -36,6 +36,16 @@ export function createWaypointPanel({
   let completedCount = 0;
   let nextResume = null;
   let editing = null;
+  let dragFromIndex = null;
+
+  function moveWaypoint(fromIndex, toIndex) {
+    if (locked || fromIndex === toIndex) return;
+    if (fromIndex < 0 || fromIndex >= waypoints.length) return;
+    if (toIndex < 0 || toIndex >= waypoints.length) return;
+    const [moved] = waypoints.splice(fromIndex, 1);
+    waypoints.splice(toIndex, 0, moved);
+    update({ reason: 'reorder', from: fromIndex, to: toIndex });
+  }
 
   function persist() {
     try {
@@ -186,6 +196,54 @@ export function createWaypointPanel({
       item.addEventListener('pointerleave', () => onHover(null));
       item.addEventListener('focusin', () => onHover(index));
       item.addEventListener('focusout', () => onHover(null));
+
+      // Drag-and-drop + Alt+Arrow reordering (dnd-kit UX, zero dependency)
+      item.draggable = !locked;
+      item.dataset.index = String(index);
+      item.addEventListener('dragstart', (event) => {
+        if (locked) {
+          event.preventDefault();
+          return;
+        }
+        dragFromIndex = index;
+        item.classList.add('is-dragging');
+        if (event.dataTransfer) {
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', String(index));
+        }
+      });
+      item.addEventListener('dragend', () => {
+        dragFromIndex = null;
+        item.classList.remove('is-dragging');
+        listEl.querySelectorAll('.is-drag-over').forEach((n) => n.classList.remove('is-drag-over'));
+      });
+      item.addEventListener('dragover', (event) => {
+        if (locked || dragFromIndex === null || dragFromIndex === index) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        item.classList.add('is-drag-over');
+      });
+      item.addEventListener('dragleave', () => {
+        item.classList.remove('is-drag-over');
+      });
+      item.addEventListener('drop', (event) => {
+        if (locked || dragFromIndex === null) return;
+        event.preventDefault();
+        item.classList.remove('is-drag-over');
+        const from = dragFromIndex;
+        dragFromIndex = null;
+        moveWaypoint(from, index);
+      });
+      body.addEventListener('keydown', (event) => {
+        if (locked || !event.altKey) return;
+        if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          moveWaypoint(index, index - 1);
+        } else if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          moveWaypoint(index, index + 1);
+        }
+      });
 
       item.append(order, body, modeBtn, remove);
       listEl.append(item);

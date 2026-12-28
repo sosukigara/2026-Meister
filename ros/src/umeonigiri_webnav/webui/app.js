@@ -9,6 +9,7 @@ import {
   secondsSinceLastSuccess,
 } from './js/api.js';
 import { createArmPanel } from './js/arm_panel.js';
+import { createCommandPalette } from './js/cmd_palette.js';
 import { createCommandPanel } from './js/command_panel.js';
 import { createDock } from './js/dock.js';
 import { createEventLog } from './js/events.js';
@@ -1131,3 +1132,24 @@ document.addEventListener('visibilitychange', () => {
 });
 
 void mapsDialog;
+
+createCommandPalette({
+  getActions: () => [
+    { label: '01 自律ナビゲーション', group: 'タブ', shortcut: '1', keywords: 'nav route autonomy', run: () => el('tab-route')?.click() },
+    { label: '02 手動操作 (Teleop)', group: 'タブ', shortcut: '2', keywords: 'manual wasd pad', run: () => el('tab-teleop')?.click() },
+    { label: '03 アーム操作', group: 'タブ', shortcut: '3', keywords: 'arm grasp', run: () => el('tab-arm')?.click() },
+    { label: '04 音声・自然言語指令', group: 'タブ', shortcut: '4', keywords: 'cmd nlu voice', run: () => el('tab-cmd')?.click() },
+    { label: '05 イベントログ', group: 'タブ', shortcut: '5', keywords: 'log event warn', run: () => el('tab-log')?.click() },
+    { label: '地図を全体表示', group: '地図', shortcut: 'F', keywords: 'fit zoom reset', run: () => el('btn-fit')?.click() },
+    { label: 'ロボット追従 ON / OFF', group: '地図', shortcut: 'T', keywords: 'follow track', run: () => el('btn-follow')?.click() },
+    { label: '1m 格子表示 ON / OFF', group: '地図', shortcut: 'G', keywords: 'grid', run: () => el('btn-grid')?.click() },
+    { label: '移動モード ON / OFF', group: '地図', keywords: 'pan move', run: () => el('btn-pan')?.click() },
+    { label: '走行軌跡を消去', group: '地図', keywords: 'trail clear', run: () => el('btn-clear-trail')?.click() },
+    { label: '目的地を1つ戻す', group: 'ルート', shortcut: 'Z', keywords: 'undo waypoint', run: () => el('btn-undo')?.click() },
+    { label: '目的地を全消去', group: 'ルート', shortcut: 'C', keywords: 'clear waypoints', run: () => el('btn-clear')?.click() },
+    { label: '画像認識デバッグ画面', group: 'パネル', shortcut: 'D', keywords: 'vision debug camera', run: () => el('btn-vision-debug')?.click() },
+    { label: '地図一覧を開く', group: 'パネル', keywords: 'maps dialog', run: () => el('btn-maps')?.click() },
+    { label: 'ROS パラメータ設定', group: 'パネル', shortcut: 'P', keywords: 'param settings', run: () => el('btn-params')?.click() },
+    { label: 'キーボード操作一覧', group: 'ヘルプ', shortcut: '?', keywords: 'help shortcuts', run: () => el('btn-help')?.click() },
+  ],
+});
