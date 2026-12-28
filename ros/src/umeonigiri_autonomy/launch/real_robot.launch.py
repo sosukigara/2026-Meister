@@ -171,7 +171,7 @@ def generate_launch_description():
         'vision_output_fps', default_value='15.0',
         description='NPU 検出の固定配信レート [Hz] (display_fps=15.0 と 1:1・30Hz カメラ 2:1 同期)')
     vision_annotated_width_arg = DeclareLaunchArgument(
-        'vision_annotated_width', default_value='320',
+        'vision_annotated_width', default_value='640',
         description='表示用画像の幅 [px]。0 は元解像度')
     vision_npu_workers_arg = DeclareLaunchArgument(
         'vision_npu_workers', default_value='3',
@@ -672,5 +672,6 @@ def generate_launch_description():
         nav_rt_container_rpp,
         aux_ui_container,
 
+        vision_grasp_container,
         vision,
     ])
