@@ -1169,7 +1169,22 @@ private:
       last_retrieve = now_cap;
       has_latest_frame = true;
 
-      const rclcpp::Time frame_stamp = node_->now();
+      // Reconstruct the actual V4L2 capture time from the driver buffer timestamp
+      // so queue latency is visible in message stamps and cannot hide frame age.
+      double capture_age_s = 0.0;
+      const double pos_ms = capture_.get(cv::CAP_PROP_POS_MSEC);
+      if (pos_ms > 0.0) {
+        const double mono_ms = std::chrono::duration<double, std::milli>(
+          std::chrono::steady_clock::now().time_since_epoch()).count();
+        const double candidate = (mono_ms - pos_ms) / 1000.0;
+        if (candidate >= 0.0 && candidate <= 0.5) {
+          capture_age_s = candidate;
+        }
+      }
+      const rclcpp::Time now_stamp = node_->now();
+      const rclcpp::Duration capture_age = rclcpp::Duration::from_seconds(capture_age_s);
+      const rclcpp::Time frame_stamp =
+        now_stamp.nanoseconds() > capture_age.nanoseconds() ? now_stamp - capture_age : now_stamp;
       {
         std::lock_guard<std::mutex> lock(mutex_);
         latest_ = frame;
