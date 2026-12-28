@@ -110,12 +110,14 @@ int main(int argc, char** argv) {
       umeonigiri_webnav::RosbagWorker::ResolveDefaultBagRoot(*webui_dir));
 
   httplib::Server server;
-  // Keep 4 threads of headroom above kMaxMjpegStreams (4) so emergency stop / teleop stop never starve.
-  std::size_t http_threads = 8;
+  // cpp-httplib holds one pool thread per open keep-alive connection, and a browser
+  // keeps up to 6 connections per origin open. 8 threads starved as soon as a second
+  // client or an MJPEG stream was active, stalling API polls and the video stream.
+  std::size_t http_threads = 32;
   if (const char* env = std::getenv("MEISTER_WEBUI_THREADS"); env != nullptr && env[0] != '\0') {
     char* end = nullptr;
     const long parsed = std::strtol(env, &end, 10);
-    if (end != env && *end == '\0' && parsed >= 6 && parsed <= 16) {
+    if (end != env && *end == '\0' && parsed >= 6 && parsed <= 64) {
       http_threads = static_cast<std::size_t>(parsed);
     }
   }
