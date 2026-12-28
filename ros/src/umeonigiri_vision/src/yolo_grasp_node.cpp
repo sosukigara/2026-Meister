@@ -335,8 +335,8 @@ public:
     fastsam_all_enabled_ = fastsam_ && fastsam_->ok() &&
       node_->declare_parameter<bool>("fastsam_all_enabled", true);
     {
-      const double v = node_->declare_parameter<double>("fastsam_all_interval_s", 0.2);
-      fastsam_all_interval_s_ = std::isfinite(v) ? std::clamp(v, 0.05, 10.0) : 0.2;
+      const double v = node_->declare_parameter<double>("fastsam_all_interval_s", 0.05);
+      fastsam_all_interval_s_ = std::isfinite(v) ? std::clamp(v, 0.05, 10.0) : 0.05;
       const double c = node_->declare_parameter<double>("fastsam_all_conf", 0.30);
       fastsam_all_conf_ = std::isfinite(c) ? static_cast<float>(std::clamp(c, 0.05, 0.95)) : 0.30F;
       const double lo = node_->declare_parameter<double>("fastsam_min_area_ratio", 0.0015);
@@ -1702,7 +1702,7 @@ private:
   std::unique_ptr<RknnFastSam> fastsam_;
   std::mutex fastsam_mutex_;
   bool fastsam_all_enabled_ = false;
-  double fastsam_all_interval_s_ = 0.2;
+  double fastsam_all_interval_s_ = 0.05;
   float fastsam_all_conf_ = 0.30F;
   float fastsam_min_area_ratio_ = 0.0015F;
   float fastsam_max_area_ratio_ = 0.35F;

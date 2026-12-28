@@ -1130,7 +1130,7 @@ setInterval(() => {
 })();
 setInterval(() => {
   if (!document.hidden) vision.poll();
-}, 400);
+}, 200);
 setInterval(() => {
   if (!document.hidden) arm.poll();
 }, 1500);
