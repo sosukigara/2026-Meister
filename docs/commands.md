@@ -211,7 +211,7 @@ ros2 launch umeonigiri_vision pc_vision.launch.py backend:=onnx  # CPU
 
 - Both publish `./detections`, `./detection_image`, and `./target`, requiring no changes to the Web UI or arm control.
 - The NPU node opens the camera directly. **Do not combine with `use_pc_camera:=true`** (mutually exclusive).
-- The RKNN model is chosen from the package `models/` directory in priority order: `yolo11l-832x480-zoo.rknn`, `yolo11l-zoo.rknn`, `yolo11m-hybrid-zoo.rknn`, `yolo11m-zoo.rknn`, `yolo11s-640x384-zoo.rknn`, `yolo11s-zoo.rknn`, `yolov8m-zoo.rknn`, `yolov8s-zoo.rknn`, `yolov8n-640x384-zoo.rknn`, `yolov8n-zoo.rknn` (the launch file's fallback path is `yolo11s-zoo.rknn`). Generation steps are in [tools/rknn/README.md](../tools/rknn/README.md).
+- The RKNN model is chosen from the package `models/` directory in priority order: `yolo11s-640x384-zoo.rknn` (20Hz default), `yolo11l-832x480-zoo.rknn`, `yolo11l-zoo.rknn`, `yolo11m-hybrid-zoo.rknn`, `yolo11m-zoo.rknn`, `yolo11s-640x384-zoo.rknn`, `yolo11s-zoo.rknn`, `yolov8m-zoo.rknn`, `yolov8s-zoo.rknn`, `yolov8n-640x384-zoo.rknn`, `yolov8n-zoo.rknn` (the launch file's fallback path is `yolo11s-zoo.rknn`). Generation steps are in [tools/rknn/README.md](../tools/rknn/README.md).
 - In hardware mode, `launch` automatically selects NPU if the model is present.
 - **Simulation always uses ONNX.** The NPU binary opens `/dev/video0` directly and cannot read `/camera/image_raw` published by Gazebo. `mapping_nav.launch.py` explicitly sets `backend:=onnx` and `inference_threads:=2`. If the ONNX model is missing, it skips launching the detection node and logs only the download command (avoiding extra crashing processes).
   ```bash
