@@ -2330,7 +2330,7 @@ kbd {
     --sw-paper-hover: #e5e2d8;
     --sw-ink: #141413;
     --sw-ink-2: #52514c;
-    --sw-ink-3: #75736b;
+    --sw-ink-3: #5a5851;
     --sw-rule: #c8c5bc;
     --sw-rule-subtle: #e2dfd7;
     --sw-vermilion: #c82e22;
@@ -3490,5 +3490,67 @@ kbd {
   .switch {
     min-height: 38px;
     min-width: 38px;
+  }
+}
+
+/* ---------- 6. Anti-Slop Pass 2: WCAG AA Contrast, Type Scale & Mobile Single-Row Header ---------- */
+
+/* Enforce readable 11px–11.5px floor on all labels and telemetry keys */
+.rail-lbl {
+  font-size: 11.5px;
+  letter-spacing: 0.01em;
+}
+
+.rail-badge {
+  font-size: 11px;
+  min-width: 18px;
+  height: 18px;
+}
+
+.mode-tag,
+.telemetry-strip .sb-k,
+.ov-key {
+  font-size: 11.5px;
+  color: var(--sw-ink-3);
+}
+
+/* Remove wrapping gap on narrow phones so bar-left + bar-right share 1 row */
+@media (max-width: 640px) {
+  .cmd-bar {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .bar-left {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0 8px;
+    gap: 6px;
+    overflow: hidden;
+  }
+  .bar-left .brand-name,
+  .bar-left .bar-title,
+  .bar-left .mode-tag {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bar-right {
+    flex: 0 0 auto;
+    margin-left: 0;
+    padding: 0;
+    border-left: 1px solid var(--sw-rule-subtle);
+  }
+  .bar-right .btn {
+    padding: 0 10px;
+    min-width: auto;
+    font-size: 12px;
+  }
+  .bar-right .btn-primary {
+    min-width: 64px;
+  }
+  .telemetry-strip {
+    order: 3;
+    width: 100%;
+    height: 34px;
   }
 }
