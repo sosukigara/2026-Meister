@@ -2,6 +2,12 @@
    Meister 2026 Field Telemetry Console — Warm Swiss Grid × Impeccable
    Source of truth: PRODUCT.md & DESIGN.md */
 
+[data-tone='idle']   { --tone: var(--ink-3); }
+[data-tone='ok']     { --tone: var(--green); }
+[data-tone='active'] { --tone: var(--cyan); }
+[data-tone='warn']   { --tone: var(--amber); }
+[data-tone='bad']    { --tone: var(--red); }
+
 *, *::before, *::after { box-sizing: border-box; }
 html, body { height: 100%; }
 [hidden] { display: none !important; }
