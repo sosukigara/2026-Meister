@@ -1671,7 +1671,7 @@ h1, h2 { font-size: inherit; font-weight: 600; letter-spacing: -0.015em; }
   gap: 2px;
   min-width: 0;
 }
-.maps-name, .param-name { font-weight: 500; font-size: 13px; color: var(--ink); word-break: break-all; }
+.maps-name, .param-name { font-weight: 500; font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
 .maps-meta, .param-type { font-size: 11.5px; color: var(--ink-3); }
 .maps-delete { height: 28px; padding: 0 11px; min-width: 0; font-size: 12px; }
 .maps-empty, .param-empty {
@@ -3688,4 +3688,37 @@ kbd {
     background: #9f1f14;
     border-color: #9f1f14;
   }
+}
+
+/* ---------- 9. Pass 5: Japanese Typesetting (awesome-design-md-jp) ---------- */
+
+/* Proportional metrics for Japanese headings and panel titles */
+.panel-title,
+.dialog-title,
+.map-empty-title,
+.rail-lbl,
+.tab-btn,
+.cmd-palette-label {
+  font-feature-settings: "palt";
+}
+
+/* Natural Japanese line breaking & comfortable prose leading */
+.empty-note,
+.map-empty-sub,
+.help-list dd,
+.toast-text,
+.event > span,
+.cmd-palette-empty {
+  line-height: 1.65;
+  word-break: auto-phrase;
+  overflow-wrap: break-word;
+}
+
+/* Keep technical UI chrome compact */
+.panel-title,
+.dialog-title,
+.btn,
+.tool-btn,
+.tab-btn {
+  line-height: 1.25;
 }
