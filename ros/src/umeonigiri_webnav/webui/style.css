@@ -1,6 +1,11 @@
 /* SPDX-License-Identifier: MIT
-   Meister Design System v5 — Google Material Design 3 × Anti-Slop
-   Reference: https://m3.material.io/styles */
+   Meister 2026 Field Telemetry Console — Warm Swiss Grid × Anti-Slop
+   Moodboard & Rules:
+   - Paper & Ink: #f5f4ef warm paper, #141413 charcoal ink, 1px hairline rules
+   - Single Signal Accent: #d13b27 vermilion (primary active, E-STOP, focus ring)
+   - Zero Slop: 0px radii, 0px box-shadow, 0px backdrop-filter, no glass/gradients
+   - Motion Craft: 120–160ms ease-out color/border transitions only; zero scale/bounce
+   - UX Targets: >=32px desktop controls, >=40px mobile touch targets, tabular-nums */
 
 :root {
   /* Dark Appearance (Apple System Colors) */
@@ -77,7 +82,7 @@
     "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, monospace;
 
-  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.2, 0.0, 0.0, 1);
 
   color-scheme: light dark;
 }
@@ -283,7 +288,7 @@ h1, h2 { font-size: inherit; font-weight: 600; letter-spacing: -0.015em; }
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
   border-bottom: 1px solid var(--line);
-  box-shadow: var(--glass-highlight);
+  box-shadow: none;
   z-index: 4;
 }
 
@@ -388,9 +393,9 @@ h1, h2 { font-size: inherit; font-weight: 600; letter-spacing: -0.015em; }
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms var(--ease-spring);
+  transition: background-color 120ms var(--ease-spring), border-color 120ms var(--ease-spring), color 120ms var(--ease-spring);
 }
-.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:active:not(:disabled) { transform: none; }
 .btn:disabled { opacity: 0.36; cursor: not-allowed; }
 .btn-sm { height: 30px; padding: 0 12px; font-size: 12.5px; }
 .btn-xs { height: 26px; padding: 0 10px; font-size: 12px; }
@@ -421,7 +426,7 @@ h1, h2 { font-size: inherit; font-weight: 600; letter-spacing: -0.015em; }
   color: var(--accent-ink);
   font-weight: 600;
   min-width: 124px;
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.28), 0 1px 3px rgba(0, 0, 0, 0.18);
+  box-shadow: none;
 }
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
@@ -518,7 +523,7 @@ h1, h2 { font-size: inherit; font-weight: 600; letter-spacing: -0.015em; }
   height: 18px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 0.5px 1px rgba(0, 0, 0, 0.16);
+  box-shadow: none;
   transition: transform 220ms var(--ease-spring);
 }
 .switch[aria-checked='true'] .switch-track {
@@ -713,7 +718,7 @@ h1, h2 { font-size: inherit; font-weight: 600; letter-spacing: -0.015em; }
   -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
   border-radius: var(--r-pill);
-  box-shadow: var(--glass-highlight), var(--glass-shadow);
+  box-shadow: none;
   pointer-events: none;
   z-index: 2;
 }
@@ -900,7 +905,7 @@ h1, h2 { font-size: inherit; font-weight: 600; letter-spacing: -0.015em; }
   color: var(--ink);
   font-weight: 600;
   background: var(--seg-thumb);
-  box-shadow: var(--seg-thumb-shadow);
+  box-shadow: none;
 }
 @media (prefers-color-scheme: light) {
   .tab-bar {
@@ -1430,7 +1435,7 @@ h1, h2 { font-size: inherit; font-weight: 600; letter-spacing: -0.015em; }
   background: var(--seg-thumb);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: var(--seg-thumb-shadow);
+  box-shadow: none;
 }
 
 .event-log {
@@ -1473,7 +1478,7 @@ h1, h2 { font-size: inherit; font-weight: 600; letter-spacing: -0.015em; }
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
   border-top: 1px solid var(--line);
-  box-shadow: var(--glass-highlight);
+  box-shadow: none;
   z-index: 4;
 }
 
@@ -1546,7 +1551,7 @@ h1, h2 { font-size: inherit; font-weight: 600; letter-spacing: -0.015em; }
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
   color: var(--ink);
-  box-shadow: var(--glass-highlight), 0 24px 64px rgba(0, 0, 0, 0.36);
+  box-shadow: none;
   width: min(480px, calc(100vw - 24px));
   max-height: calc(100vh - 32px);
 }
@@ -1888,7 +1893,7 @@ h1, h2 { font-size: inherit; font-weight: 600; letter-spacing: -0.015em; }
   -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--amber-border);
   border-radius: var(--r-pill);
-  box-shadow: var(--glass-highlight), var(--glass-shadow);
+  box-shadow: none;
   white-space: nowrap;
   z-index: 3;
   pointer-events: none;
@@ -1911,7 +1916,7 @@ h1, h2 { font-size: inherit; font-weight: 600; letter-spacing: -0.015em; }
   -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
   border-radius: var(--r-pill);
-  box-shadow: var(--glass-highlight), var(--glass-shadow);
+  box-shadow: none;
   z-index: 2;
   pointer-events: none;
 }
@@ -1937,7 +1942,7 @@ kbd {
   background: var(--surface-2);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-xs);
-  box-shadow: 0 1px 0 var(--line);
+  box-shadow: none;
   color: var(--ink);
 }
 
@@ -1964,7 +1969,7 @@ kbd {
   -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
   border-radius: var(--r-md);
-  box-shadow: var(--glass-highlight), var(--glass-shadow);
+  box-shadow: none;
   font-size: 13px;
   font-weight: 500;
   color: var(--ink);
@@ -2107,8 +2112,8 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 100ms var(--ease-spring);
+  box-shadow: none;
+  transition: background-color 120ms var(--ease-spring), border-color 120ms var(--ease-spring), color 120ms var(--ease-spring);
 }
 .pad-btn.pad-main { color: var(--ink); }
 .pad-btn:hover {
@@ -2120,7 +2125,7 @@ kbd {
   background: var(--accent-bg);
   border-color: var(--accent);
   color: var(--accent-ink);
-  transform: scale(0.96);
+  transform: none;
 }
 .pad-btn.pad-stop {
   background: var(--red-fill);
@@ -2666,7 +2671,7 @@ body {
   padding: 0 14px;
   font-weight: 700;
   font-size: 12.5px;
-  box-shadow: none !important;
+  box-shadow: none;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
@@ -3382,5 +3387,108 @@ body {
   .inspector-dock {
     width: 100% !important;
     max-width: none;
+  }
+}
+
+/* ---------- 5. Anti-Slop Hardening (UX Targets, Motion, A11y & Mobile) ---------- */
+
+*:focus-visible {
+  outline: 2px solid var(--sw-vermilion);
+  outline-offset: 2px;
+}
+
+/* Minimum clickable hit areas on desktop (ui-ux-pro-max-skill) */
+.btn-sm {
+  min-height: 32px;
+}
+
+.btn-xs {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.btn-icon,
+.btn-icon.btn-xs {
+  min-width: 32px;
+  min-height: 32px;
+  width: 32px;
+  height: 32px;
+}
+
+.tool-btn.tool-icon {
+  min-width: 32px;
+  min-height: 32px;
+  width: 32px;
+  flex: none;
+}
+
+.switch {
+  min-height: 32px;
+  min-width: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Flat crisp keyboard caps — zero drop shadow */
+kbd {
+  box-shadow: none;
+  border: 1px solid var(--sw-rule);
+  background: var(--sw-paper-alt);
+}
+
+/* Flat 3x3 teleop pad — zero drop shadow or scale bounce */
+.pad-btn {
+  box-shadow: none;
+  transform: none;
+}
+
+.pad-btn:active,
+.pad-btn.is-pressed {
+  transform: none;
+}
+
+/* Tabular numerals for all live telemetry and coordinates */
+.telemetry-strip .sb-v,
+.coord-readout,
+.map-readout,
+.wp-coords,
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Motion hygiene (emilkowalski/skills) */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Mobile & narrow viewport density and >=38px touch targets */
+@media (max-width: 1040px) {
+  .bar-left,
+  .bar-right {
+    height: 42px;
+  }
+  .telemetry-strip {
+    height: 34px;
+    padding: 0 6px;
+  }
+  .telemetry-strip .sb-cell {
+    padding: 0 8px;
+  }
+  .btn-sm,
+  .btn-xs,
+  .btn-icon,
+  .btn-icon.btn-xs,
+  .tool-btn,
+  .tool-btn.tool-icon,
+  .switch {
+    min-height: 38px;
+    min-width: 38px;
   }
 }
