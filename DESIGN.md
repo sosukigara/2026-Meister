@@ -1,29 +1,54 @@
-# Meister Design System v5 — Google Material Design 3 × Anti-Slop
+# DESIGN.md — Meister 2026 Web UI Visual System
 
-Meister 2026 Web UI (`ros/src/umeonigiri_webnav/webui/`) follows **Google Material Design 3** (`https://m3.material.io/styles`) combined with **Anti-Slop engineering UI principles** (purposeful information architecture, zero decorative clutter, uniform geometric SVG iconography, and low-travel operational ergonomics).
+> Paired with `AGENTS.md` (how we build). This file defines how `ros/src/umeonigiri_webnav/webui/` looks, reads, and behaves so AI agents and contributors stay consistent without drifting into generic AI-slop templates.
 
-## 1. Layout Architecture (Canonical Supporting Pane + Navigation Rail)
+## 1. Visual Direction
+**Warm Swiss Grid × Field Telemetry Console** — quiet archival paper (light) or matte charcoal (dark), sharp `0px` corners, `1px` hairline structural rules, zero glassmorphism, zero drop shadows, and a single vermilion signal accent reserved for active state, E-STOP, and keyboard focus.
 
-- **Left Navigation Rail (`80px`)**: Separates the 5 operational phases (`自律`, `手動`, `アーム`, `指令`, `ログ`) using M3 `56×32px` active pill indicators (`--m3-secondary-container`), with diagnostic/configuration dialogs (`認識`, `地図`, `設定`, `ヘルプ`) anchored at the bottom.
-- **Focused Top App Bar (`58px`)**: Shows only brand identity + active mode tag, a calm tabular-monospace telemetry strip (`NAV / POSE / VEL / ARM / CAM`), ROSBAG recording toggle, and a physically isolated `E-STOP` button.
-- **Primary Spatial Canvas (Left, `24px` rounded card)**: Full-height 2D OccupancyGrid SLAM map with floating M3 HUD pills:
-  - Top-left: Layer toggles (`追従 / 格子 / 移動 / 軌跡消去`) + map reception status.
-  - Top-right: Cursor coordinates & zoom readout.
-  - Bottom-center: **Mission Action Dock** (`走行開始 / 全面探索 / 停止 / 地図名 + 地図保存`) placed directly over the map to minimize eye and pointer travel.
-  - Bottom-right: Zoom (`+ / − / 全体`) pill.
-- **Supporting Context Pane (Right, `412px`, `24px` rounded cards)**:
-  - Top card: Eye-in-hand Vision Camera with 1-click **Stage Swap** (`主画面入替`, toggling `.is-cam-primary` to promote the camera to the primary left pane), expand dialog, streaming switch, and collapse toggle.
-  - Bottom card: Active phase inspector switched by the Navigation Rail (eliminating redundant in-card tab bars).
+- **Offline-first:** Zero external font CDNs, zero third-party scripts, buildless Vanilla ES Modules for Orange Pi 5 Max.
 
-## 2. Color System (M3 Tonal Surface Stepping)
+## 2. Color Tokens (WCAG AA >= 4.5:1 Verified)
 
-- **Adaptive Light & Dark** via `prefers-color-scheme`, using tonal surface stepping (`surface-container` → `surface-low` → `surface-lowest` → `surface-high`) instead of nested hairline boxes:
-  - **Dark (default)**: `#10141c` container, `#131821` rail, `#171d27` primary panes, `#a8c7fa` primary, `#1b355e` tonal container, `#dc2626` E-STOP.
-  - **Light**: `#eaeff7` container, `#f4f6fa` rail, `#ffffff` primary panes, `#0b57d0` primary, `#d3e3fd` tonal container, `#ba1a1a` E-STOP.
-- `js/map_view.js` dynamically rethemes OccupancyGrid pixels via a 256-entry LUT to match M3 Light (`#f4f6fa` / `#ffffff`) and M3 Dark (`#11151c` / `#181e29`).
+### Light Mode (`prefers-color-scheme: light`)
+| Token | Value | Role |
+| --- | --- | --- |
+| `--sw-paper` | `#f5f4ef` | Primary background |
+| `--sw-paper-alt` | `#eceae2` | Secondary panel / map-empty surface |
+| `--sw-paper-pure` | `#faf9f5` | Input fields, dialogs, raised flat buttons |
+| `--sw-ink` | `#141413` | Primary text and strong rules |
+| `--sw-ink-2` | `#52514c` | Secondary text |
+| `--sw-ink-3` | `#5a5851` | Muted labels / telemetry keys (`>= 5.6:1`) |
+| `--sw-rule` | `#c8c5bc` | Structural `1px` hairline borders |
+| `--sw-vermilion` | `#c82e22` | Active accent, focus ring, E-STOP |
 
-## 3. Typography, Iconography & Motion
+### Dark Mode (`prefers-color-scheme: dark`)
+| Token | Value | Role |
+| --- | --- | --- |
+| `--sw-paper` | `#141413` | Primary background |
+| `--sw-paper-alt` | `#1b1b19` | Secondary panel / map-empty surface |
+| `--sw-paper-pure` | `#1f1f1d` | Rail, command bar, dialogs |
+| `--sw-ink` | `#f5f4ef` | Primary text |
+| `--sw-ink-3` | `#9e9b93` | Muted labels / telemetry keys (`>= 5.5:1`) |
+| `--sw-vermilion` | `#ff6e5e` | Text/border accent on dark (`>= 5.5:1`) |
+| `.btn-estop` bg | `#b8261a` | High-contrast emergency stop with `#faf9f5` text |
 
-- **Typography**: `Inter` / `Noto Sans JP` UI sans + `tabular-nums` monospace for all live telemetry, coordinates, FPS, and waypoint distances.
-- **Iconography**: Uniform `1.8px`-stroke geometric SVG icons only (no emoji UI icons or decorative sparkles).
-- **Motion & Accessibility**: M3 Emphasized easing (`cubic-bezier(0.2, 0, 0, 1)`), full keyboard navigation (`1–5`, `Enter`, `Esc`, `S`, `T`, `G`, `F`, `D`, `R`, `P`, `?`), `prefers-reduced-motion: reduce`, `prefers-contrast: more`, and responsive rail collapse below `1040px`.
+## 3. Typography & Japanese Typesetting (`lang="ja"`)
+- **UI Sans fallback:** `"DM Sans", "Noto Sans JP", "Noto Sans CJK JP", "Hiragino Sans", sans-serif`
+- **Telemetry Mono fallback:** `"Noto Mono", ui-monospace, "SF Mono", "DejaVu Sans Mono", Menlo, monospace`
+- **Minimum font sizes:** `11.5px` for labels/keys, `11px` for numeric badges only. Never use `< 11px` text.
+- **Japanese prose rules:**
+  - Use `line-height: 1.65` on descriptive copy, empty states, help items, and toasts; keep UI chrome/headings tight (`1.2–1.35`).
+  - Use `font-feature-settings: "palt"` on Japanese headings, panel titles, dialog titles, and tab labels.
+  - Use `word-break: auto-phrase` (progressive enhancement) for natural Japanese line breaks; avoid `word-break: break-all` (use `overflow-wrap: anywhere` for long identifiers/parameter names).
+  - Always set `font-variant-numeric: tabular-nums` on live telemetry, coordinates, distances, and timers.
+
+## 4. Layout, Motion & Interaction Budget
+- **Zero-slop hard bans:** No `box-shadow`, no `backdrop-filter`, no decorative gradients, no `border-radius > 0`, no pill soup, no `scale()` / bounce / spring hover/active animations.
+- **Motion:** `120–160ms cubic-bezier(0.2, 0, 0, 1)` on color/border/background transitions only. Always honor `@media (prefers-reduced-motion: reduce)`.
+- **Hit targets:** `>= 32×32px` on desktop; `>= 38×38px` at `@media (max-width: 1040px)`.
+- **Focus:** `2px solid var(--sw-vermilion)` with `2px` offset on `:focus-visible`.
+- **Keyboard & UX:** `Ctrl+K` / `Cmd+K` command palette (`js/cmd_palette.js`), max-3 hover-pausable toasts (`js/events.js`), drag-and-drop + `Alt+↑`/`↓` waypoint reorder (`js/waypoints.js`).
+
+## 5. Pre-Merge Verification Gate
+1. `node --test ros/src/umeonigiri_webnav/test/test_webui_unit.mjs ros/src/umeonigiri_webnav/test/test_nlu_eval.mjs` passes (`fail 0`).
+2. Playwright audit at `1440×900`, `1024×768`, and `390×844` (both `light` and `dark`): `overflow: false`, `shadowCount: 0`, `tinyBtns: 0`, `lowContrastCount: 0`, zero external network requests.
