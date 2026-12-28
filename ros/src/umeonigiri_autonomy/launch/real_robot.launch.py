@@ -58,6 +58,11 @@ def generate_launch_description():
     pkg_share = get_package_share_directory('umeonigiri_autonomy')
     pkg_vision = get_package_share_directory('umeonigiri_vision')
     pkg_moveit = get_package_share_directory('umeonigiri_moveit_config')
+    fastsam_model_path = os.path.join(pkg_vision, 'models', 'FastSAM-x_640x352.rknn')
+    if not os.path.isfile(fastsam_model_path):
+        fastsam_model_path = ''
+    # FastSAM runs on NPU core 2; keep YOLO on cores 0-1 so both stay at full rate.
+    default_vision_workers = '2' if fastsam_model_path else '3'
 
     serial_port_arg = DeclareLaunchArgument(
         'serial_port', default_value='/dev/ttyUSB0',
@@ -183,8 +188,8 @@ def generate_launch_description():
         'vision_annotated_width', default_value='640',
         description='表示用画像の幅 [px]。0 は元解像度')
     vision_npu_workers_arg = DeclareLaunchArgument(
-        'vision_npu_workers', default_value='3',
-        description='RK3588 NPU 並列ワーカー数 (1..3)')
+        'vision_npu_workers', default_value=default_vision_workers,
+        description='RK3588 NPU 並列ワーカー数 (1..3; FastSAM使用時は2でコア分離)')
     with_arm_arg = DeclareLaunchArgument(
         'with_arm', default_value='true',
         description='実機自動把持ノード (auto_grasp_node, geometry_verified=false でフェイルクローズ) を起動するか')
@@ -229,9 +234,6 @@ def generate_launch_description():
         _default_rknn_model(pkg_vision), "'"
     ])
     vision_labels_path = os.path.join(pkg_vision, 'config', 'coco_labels.txt')
-    fastsam_model_path = os.path.join(pkg_vision, 'models', 'FastSAM-x_640x352.rknn')
-    if not os.path.isfile(fastsam_model_path):
-        fastsam_model_path = ''
 
     # RK3588: CPU 0-3 = Cortex-A55, CPU 4-7 = Cortex-A76
     big_core_prefix = PythonExpression([
