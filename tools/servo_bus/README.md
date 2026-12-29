@@ -33,6 +33,16 @@ python3 tools/waveshare25514.py move --port /dev/ttyUSB0 --ids 1-4 --delta 10 --
 # Absolute angle move, then release torque
 python3 tools/waveshare25514.py move --port /dev/ttyUSB0 --ids 1 \
   --angle 180 --wait 1.0 --torque-off --yes
+
+# Interactive arm zero calibration (default IDs 5,6,7: J1, J3, J4)
+# Releases torque -> align arm straight up (+Z) -> press Enter to write Reg 40 = 128
+python3 tools/waveshare25514.py zero --port /dev/ttyUSB0
+
+# Compute software offsets for ros/config/meister_robot.yaml without writing EEPROM
+python3 tools/waveshare25514.py zero --port /dev/ttyUSB0 --soft-offset
+
+# Calibrate steering servos (IDs 1-4)
+python3 tools/waveshare25514.py zero --port /dev/ttyUSB0 --ids 1-4
 ```
 
 ### Simultaneous servo sweep

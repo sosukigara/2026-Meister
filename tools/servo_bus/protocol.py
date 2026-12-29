@@ -58,6 +58,10 @@ STEPS_PER_REV = 4096
 CENTER_STEP = 2048
 CURRENT_AMPS_PER_LSB = 0.0065
 
+TORQUE_OFF = 0
+TORQUE_ON = 1
+TORQUE_CALIBRATE_MIDPOINT = 128
+
 
 def compute_checksum(body: bytes) -> int:
     """Return the STS checksum for the bytes from ID through the last parameter."""
