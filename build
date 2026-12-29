@@ -293,9 +293,23 @@ for _a in "$@"; do
 done
 (( ! _has_cmake_args )) && COLCON_EXTRA+=(--cmake-args "${FAST_CMAKE_ARGS[@]}")
 
-echo "=== ビルド開始 (workers=$WORKERS, type=$BUILD_TYPE, tests=$BUILD_TESTING, gen=${WANT_GENERATOR:-default}) ==="
+# colcon-cmake adds -j<cpu_count> -l<cpu_count> to every package unless MAKEFLAGS already
+# contains -j/-l (colcon_cmake.task.cmake.build._get_make_arguments), ignoring
+# --parallel-workers and oversubscribing the host; -l also throttles on load average.
+# Budget jobs per package so WORKERS x JOBS_PER_PKG stays within the core count.
+# CMAKE_BUILD_PARALLEL_LEVEL covers the Ninja generator, which does not read MAKEFLAGS.
+_TOTAL_CPUS="$(nproc 2>/dev/null || echo 4)"
+JOBS_PER_PKG=1
+if (( WORKERS > 0 )); then
+  JOBS_PER_PKG=$(( _TOTAL_CPUS / WORKERS ))
+fi
+(( JOBS_PER_PKG < 1 )) && JOBS_PER_PKG=1
+unset _TOTAL_CPUS
+
+echo "=== ビルド開始 (workers=$WORKERS, jobs/pkg=$JOBS_PER_PKG, type=$BUILD_TYPE, tests=$BUILD_TESTING, gen=${WANT_GENERATOR:-default}) ==="
 cd "$WS"
 _colcon_rc=0
+MAKEFLAGS="-j$JOBS_PER_PKG" CMAKE_BUILD_PARALLEL_LEVEL="$JOBS_PER_PKG" \
 colcon build --symlink-install --parallel-workers "$WORKERS" \
     --packages-select "${PKGS[@]}" "$@" "${COLCON_EXTRA[@]}" || _colcon_rc=$?
 
