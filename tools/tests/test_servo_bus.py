@@ -135,6 +135,13 @@ class FakeSerial:
         servo.registers[address : address + len(data)] = data
         if address == protocol.REG_GOAL_POSITION and len(data) == 2:
             servo.set_word(protocol.REG_PRESENT_POSITION, int.from_bytes(data, "little"))
+        elif (
+            address == protocol.REG_TORQUE_ENABLE
+            and len(data) == 1
+            and data[0] == protocol.TORQUE_CALIBRATE_MIDPOINT
+        ):
+            servo.set_word(protocol.REG_PRESENT_POSITION, protocol.CENTER_STEP)
+            servo.registers[protocol.REG_TORQUE_ENABLE] = protocol.TORQUE_OFF
 
 
 def _bus(serial: FakeSerial) -> SerialServoBus:
@@ -357,3 +364,71 @@ def test_sweep_command_writes_csv(monkeypatch: pytest.MonkeyPatch, tmp_path: pat
     lines = csv_path.read_text(encoding="utf-8").splitlines()
     assert lines[0].startswith("elapsed_s,cycle,leg,phase,id,target_step")
     assert len(lines) == 3
+
+
+def test_zero_command_interactive_calibrates_default_arm_ids(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    servos = [FakeServo(5), FakeServo(6), FakeServo(7)]
+    servos[0].set_present(1800)
+    servos[1].set_present(2300)
+    servos[2].set_present(1950)
+    for servo in servos:
+        servo.registers[protocol.REG_TORQUE_ENABLE] = protocol.TORQUE_ON
+    serial = FakeSerial(servos, echo=True)
+    monkeypatch.setattr(cli, "open_serial_bus", lambda *args, **kwargs: _bus(serial))
+    answers = iter(["r", ""])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
+
+    rc = cli.main(["zero", "--port", "fake"])
+    assert rc == 0
+    for servo in servos:
+        assert struct.unpack_from("<H", servo.registers, 56)[0] == protocol.CENTER_STEP
+        assert servo.registers[protocol.REG_TORQUE_ENABLE] == protocol.TORQUE_OFF
+    out = capsys.readouterr().out
+    assert "torque OFF" in out
+    assert "OK" in out
+
+
+def test_zero_command_cancel_does_not_write_midpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    servos = [FakeServo(5), FakeServo(6), FakeServo(7)]
+    servos[0].set_present(1500)
+    serial = FakeSerial(servos, echo=False)
+    monkeypatch.setattr(cli, "open_serial_bus", lambda *args, **kwargs: _bus(serial))
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "q")
+
+    rc = cli.main(["zero", "--port", "fake"])
+    assert rc == 0
+    assert struct.unpack_from("<H", servos[0].registers, 56)[0] == 1500
+
+
+def test_zero_command_soft_offset_reports_yaml_values(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    servos = [FakeServo(5), FakeServo(6), FakeServo(7)]
+    servos[0].set_present(2048 + 42)
+    servos[1].set_present(2048 - 100)
+    servos[2].set_present(2048)
+    serial = FakeSerial(servos, echo=False)
+    monkeypatch.setattr(cli, "open_serial_bus", lambda *args, **kwargs: _bus(serial))
+
+    rc = cli.main(["zero", "--port", "fake", "--soft-offset", "--non-interactive"])
+    assert rc == 0
+    assert struct.unpack_from("<H", servos[0].registers, 56)[0] == 2048 + 42
+    out = capsys.readouterr().out
+    assert "meister_robot.yaml servo_offset_steps: [42, -100, 0]" in out
+
+
+def test_zero_command_non_interactive_requires_yes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    servos = [FakeServo(5), FakeServo(6), FakeServo(7)]
+    servos[0].set_present(1700)
+    serial = FakeSerial(servos, echo=False)
+    monkeypatch.setattr(cli, "open_serial_bus", lambda *args, **kwargs: _bus(serial))
+
+    rc = cli.main(["zero", "--port", "fake", "--non-interactive"])
+    assert rc == 2
+    assert struct.unpack_from("<H", servos[0].registers, 56)[0] == 1700

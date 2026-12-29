@@ -21,6 +21,13 @@ from .bench import (
     verify_torque_ready,
 )
 from .transport import BusError, BusTimeout, SerialServoBus, open_serial_bus
+from .zero import (
+    DEFAULT_ARM_IDS,
+    ZeroAxisResult,
+    calibrate_midpoint,
+    compute_soft_offsets,
+    read_positions,
+)
 
 PORT_ENV = "WAVESHARE_25514_PORT"
 DEFAULT_BAUD = 1_000_000
@@ -415,6 +422,89 @@ def sweep_command(args: argparse.Namespace) -> int:
         return 1 if result.aborted_reason else 0
 
 
+def _print_zero_results(results: list[ZeroAxisResult], *, soft_offset: bool) -> None:
+    if soft_offset:
+        print(" ID  present_steps  angle(deg)  offset_steps")
+        for row in results:
+            deg = row.after_steps * 360.0 / protocol.STEPS_PER_REV
+            print(f"{row.device_id:>3} {row.after_steps:>14} {deg:>11.2f} {row.delta_from_center:>+13}")
+        offsets = ", ".join(str(row.delta_from_center) for row in results)
+        print(f"meister_robot.yaml servo_offset_steps: [{offsets}]")
+        return
+
+    print(" ID  before   after  delta  result")
+    for row in results:
+        status = "OK" if row.ok else "NG"
+        print(
+            f"{row.device_id:>3} {row.before_steps:>7} {row.after_steps:>7} "
+            f"{row.delta_from_center:>+6}  {status}"
+        )
+
+
+def zero_command(args: argparse.Namespace) -> int:
+    if args.tolerance < 0:
+        raise ValueError("tolerance must be >= 0")
+    ids = tuple(protocol.parse_id_list(args.ids)) if args.ids else DEFAULT_ARM_IDS
+    with _open(args) as bus:
+        initial = read_positions(bus, ids)
+        print("target ids: " + ", ".join(str(device_id) for device_id in ids))
+        _print_telemetry_header()
+        for device_id in ids:
+            _print_telemetry(initial[device_id])
+
+        # Release torque first so the operator can move joints by hand without fighting the gear train.
+        torque_off(bus, ids)
+        print("torque OFF for target servo(s).")
+
+        if args.non_interactive:
+            if not args.soft_offset and not args.yes:
+                print("not calibrated: re-run with --yes in --non-interactive mode")
+                return 2
+        else:
+            print(
+                "Move the arm by hand to the zero pose (J1 forward, J2/J3/J4 straight up +Z)."
+            )
+            while True:
+                try:
+                    reply = input("[Enter=confirm / r=read / q=cancel]: ").strip().lower()
+                except EOFError:
+                    print("cancelled")
+                    return 0
+                if reply == "":
+                    break
+                if reply == "r":
+                    latest = read_positions(bus, ids)
+                    _print_telemetry_header()
+                    for device_id in ids:
+                        _print_telemetry(latest[device_id])
+                    continue
+                if reply == "q":
+                    print("cancelled")
+                    return 0
+                print("enter empty line to confirm, 'r' to re-read, or 'q' to cancel")
+
+        if args.soft_offset:
+            results = compute_soft_offsets(bus, ids)
+            _print_zero_results(results, soft_offset=True)
+            return 0
+
+        results = calibrate_midpoint(bus, ids, verify_tolerance_steps=args.tolerance)
+        _print_zero_results(results, soft_offset=False)
+
+        if args.hold_torque:
+            _configure_and_enable(
+                bus,
+                ids,
+                {row.device_id: row.after_steps for row in results},
+                speed=600,
+                acceleration=30,
+                torque_limit_percent=None,
+            )
+            print("torque ON (holding calibrated position).")
+
+        return 0 if all(row.ok for row in results) else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="PC serial client for FEETECH STS servos via a Waveshare 25514"
@@ -469,6 +559,39 @@ def build_parser() -> argparse.ArgumentParser:
     sweep.add_argument("--csv", help="write per-sample telemetry CSV to this path")
     sweep.add_argument("--yes", action="store_true", help="actually run the sweep")
     sweep.set_defaults(func=sweep_command)
+
+    zero = subparsers.add_parser(
+        "zero",
+        help="interactive midpoint zero calibration (torque OFF -> align -> Reg 40 = 128)",
+    )
+    _add_connection_options(zero)
+    zero.add_argument(
+        "--ids",
+        help="IDs or ranges (default: arm bus servos 5,6,7)",
+    )
+    zero.add_argument(
+        "--soft-offset",
+        action="store_true",
+        help="compute meister_robot.yaml servo_offset_steps without writing EEPROM",
+    )
+    zero.add_argument(
+        "--tolerance",
+        type=int,
+        default=8,
+        help="allowed step error from 2048 after calibration (default 8)",
+    )
+    zero.add_argument(
+        "--hold-torque",
+        action="store_true",
+        help="enable torque at the calibrated pose after confirming",
+    )
+    zero.add_argument(
+        "--non-interactive",
+        action="store_true",
+        help="skip the prompt and calibrate immediately (requires --yes unless --soft-offset)",
+    )
+    zero.add_argument("--yes", action="store_true", help="confirm write in --non-interactive mode")
+    zero.set_defaults(func=zero_command)
 
     return parser
 
