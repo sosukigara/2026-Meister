@@ -90,6 +90,11 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
   MEISTER_SIM_PROFILE=full ./launch --sim maze   # 640 pts/10 Hz, 640x480/10 Hz
   ```
   `lite` uses 360 pts/5 Hz and 320x240/5 Hz. Under software rendering, `lite` is required to approach real-time (measured RTF 0.89 in `maze`). `warehouse` has heavy external meshes (~0.2 RTF), so **use `maze` for algorithm validation**.
+- The arm (eye-in-hand) camera resolution/rate also follow `MEISTER_SIM_PROFILE`: `lite` defaults to **320x240 @ 4 Hz**, `full` to **640x360 @ 10 Hz**. Override each value explicitly with `MEISTER_ARM_CAMERA_WIDTH`, `MEISTER_ARM_CAMERA_HEIGHT`, or `MEISTER_ARM_CAMERA_RATE` (explicit env wins over the profile):
+  ```bash
+  MEISTER_ARM_CAMERA_WIDTH=640 MEISTER_ARM_CAMERA_HEIGHT=360 MEISTER_ARM_CAMERA_RATE=6 ./launch --sim
+  ```
+  The lite default applies on all architectures. With `MEISTER_ECO=1`, `MEISTER_SIM_PROFILE` still defaults to `lite`; an explicit `MEISTER_SIM_PROFILE=full` uses the full 640x360@10 (the old ECO-only 6 Hz override was removed).
 
 ## 5.5 Measuring CPU Breakdown
 

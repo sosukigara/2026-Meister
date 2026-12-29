@@ -42,6 +42,10 @@ auto_grasp_node:
     # Eye-in-hand camera intrinsics: EMEET SmartCam C960 (ASIN: B07M6Y7355).
     # 640x360 @ 10 Hz is the full profile; ./launch --sim lite passes image_width/image_height
     # (320x240) as launch arguments, overriding these to match the rendered camera.
+    # 320x240 is 4:3: with horizontal_fov_rad fixed, vertical FoV widens 52.24 -> 66.35 deg,
+    # so self_mask_bottom_ratio=0.30 masks a larger vertical angle. Absolute-pixel parameters
+    # align_pixel_tolerance_px=2.5 and max_pixel_jump=75.0 (C++ defaults 1.5/35.0) cover
+    # ~2x the angle at 320 px width. Grasp accuracy/convergence at lite resolution: ★要確認★.
     eye_in_hand: true
     image_width: 640
     image_height: 360
