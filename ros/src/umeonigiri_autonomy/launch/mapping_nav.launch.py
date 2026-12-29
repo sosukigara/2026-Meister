@@ -87,9 +87,10 @@ def _arm_or_vision_nodes(context):
         'self_mask_bottom_ratio': float(grasp_cfg.get('self_mask_bottom_ratio', 0.30)),
         'use_sim_time': True,
     }
-    if (cam_width, cam_height) != (640, 360):
+    if cam_width < 640:
         # sim_target_detector floors its resolution scale at 1.0; preserve the 640x360
         # angular thresholds by scaling pixel area with width^2 and radius with width.
+        # Widths above 640 are already scaled by the detector's res_scale.
         width_scale = cam_width / 640.0
         det_params['min_area_px'] = 180.0 * width_scale * width_scale
         det_params['overhead_roi_radius_px'] = 180.0 * width_scale
