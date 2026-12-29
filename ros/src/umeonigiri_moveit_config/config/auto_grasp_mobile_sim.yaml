@@ -39,7 +39,9 @@ auto_grasp_node:
     linear_acceleration_scaling: 0.95
     rviz_publish_rate_hz: 2.0
 
-    # Eye-in-hand camera intrinsics: EMEET SmartCam C960 (ASIN: B07M6Y7355), 640x360 @ 10 Hz.
+    # Eye-in-hand camera intrinsics: EMEET SmartCam C960 (ASIN: B07M6Y7355).
+    # 640x360 @ 10 Hz is the full profile; ./launch --sim lite passes image_width/image_height
+    # (320x240) as launch arguments, overriding these to match the rendered camera.
     eye_in_hand: true
     image_width: 640
     image_height: 360
