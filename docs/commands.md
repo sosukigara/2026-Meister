@@ -70,7 +70,7 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
 
 - `launch_arm_gasp.sh` wraps `umeonigiri_moveit_config/auto_grasp.launch.py` with `mode:=sim`, `world:=grasp`, `detector:=vision`, `gz_gui:=true`, and `use_rviz:=true` (flags: `--detector`, `--no-gz-gui`, `--no-rviz`, `--bag`/`--no-bag`, `--bag-dir`). It drives the virtual arm only; the physical arm and grasping are still unimplemented.
 - Prerequisites: MoveIt 2 (`sudo apt install -y ros-jazzy-moveit ros-jazzy-moveit-configs-utils`) and `./build`, which now builds `umeonigiri_moveit_config` too.
-- `./launch --sim` selects the GL default as follows: **x86_64** defaults to `hardware`; **aarch64/arm64** defaults to **`software` (`llvmpipe`)** because Panfrost GL 3.3 breaks Ogre2 rendering/LiDAR (pitfalls P13). Override with `MEISTER_GL=hardware` on hardware whose GL stack is capable (or `MEISTER_GL=software` to force software on x86_64).
+- `./launch --sim` selects the GL default as follows: **x86_64** defaults to `hardware`; **aarch64/arm64** defaults to **`software` (`llvmpipe`)** because Panfrost GL 3.3 breaks Ogre2 rendering/LiDAR (pitfalls P13). Override with `MEISTER_GL=hardware` on hardware whose GL stack is capable (or `MEISTER_GL=software` to force software on x86_64). When `software` is selected, Gazebo GUI and RViz default to off (opt in with `MEISTER_GUI=1` / `MEISTER_RVIZ=1`); hardware GL keeps both on by default.
 - Hardware mode launches `umeonigiri_autonomy/real_robot.launch.py` (`robot_state_publisher` + LD-D500 + SLAM + Nav2 + `serial_bridge` + Web UI + vision).
 - Ports can be overridden via environment variables (defaults: ESP32 `/dev/ttyUSB0`, LD-D500 `/dev/ttyUSB1`; leaving both on `ttyUSB0` causes a conflict). `by-id` / `by-path` is recommended.
   ```bash
@@ -79,13 +79,11 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
   ```
 - Without serial permissions, neither `/scan` nor `/esp32/state` will publish. If `dialout` is missing from `groups`, run `sudo usermod -a -G dialout $USER` and log back in.
 - `launch` sets `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` (replacing deprecated `ROS_LOCALHOST_ONLY=1`) to avoid VPN multicast issues, but **only for child processes**; separate terminal `ros2` CLI sessions do not inherit it.
-- Display components can be disabled (both are enabled by default):
+- Display components default to off under software GL (the aarch64 default); opt in with `MEISTER_GUI=1` / `MEISTER_RVIZ=1`. Hardware GL keeps both on by default. To disable explicitly:
   ```bash
-  # Disable Gazebo GUI and RViz. Measured savings: 66% and 34% of 1 core,
-  # allowing simulation to run ~2x faster in wall-clock time. View map and pose in the Web UI.
   MEISTER_GUI=0 MEISTER_RVIZ=0 ./launch --sim maze
   ```
-  Sensors (`/scan`, `/camera/image_raw`) still run server-side in headless mode.
+  On Orange Pi 5 Max (2026-12-29 実測), disabling GUI/RViz lowers system CPU from 691% to 409% while RTF stays 0.49–0.65. View the map and pose in the Web UI. Sensors (`/scan`, `/camera/image_raw`) still run server-side in headless mode.
 - On machines where Mali/Panfrost only exposes GL 3.3 (e.g. Orange Pi 5 Max), Ogre2 shaders fail, camera images are corrupted, and Gazebo's LiDAR reads a constant short range (measured ~0.36–0.47 m on the robot self-ring). aarch64 therefore selects `software` by default; hardware GL is opt-in via `MEISTER_GL=hardware`. See [pitfalls P13](pitfalls.md).
 - Sensor load is selected via `MEISTER_SIM_PROFILE`. Simulation defaults to `lite`.
   ```bash
