@@ -99,9 +99,6 @@
   /* Typography (offline-first system fallbacks) */
   --font-sans: "Inter", "DM Sans", "Noto Sans JP", "Noto Sans CJK JP", "Hiragino Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "Noto Mono", ui-monospace, "SF Mono", "DejaVu Sans Mono", Menlo, monospace;
-
-  --sw-paper-alt: var(--surface-2);
-  --sw-vermilion: var(--ink);
 }
 
 :root[data-theme="light"] {
@@ -762,14 +759,14 @@ b, dd, kbd, time,
 .btn-outline,
 .btn-flat,
 .btn-quiet {
-  background: transparent;
-  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  border: 0;
   color: var(--ink);
 }
 .btn-outline:hover:not(:disabled),
 .btn-flat:hover:not(:disabled),
 .btn-quiet:hover:not(:disabled) {
-  background: var(--surface-2);
+  background: var(--surface-3);
 }
 
 .btn-tonal {
@@ -1117,12 +1114,6 @@ input[type="range"]::-moz-range-thumb {
   pointer-events: none;
   color: var(--ink-3);
   text-align: center;
-}
-.map-empty-grid {
-  display: block;
-  margin: 0 auto 8px;
-  color: var(--ink-3);
-  opacity: 0.55;
 }
 .map-empty-title { font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
 .map-empty-sub { max-width: 36ch; font-size: 12px; color: var(--ink-3); }
@@ -2472,7 +2463,7 @@ input[type="range"]::-moz-range-thumb {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 0;
+  padding: 6px 0;
   border-bottom: 1px solid var(--line-subtle);
   font-size: 12.5px;
 }
@@ -2488,7 +2479,7 @@ kbd {
   font-size: 11px;
   font-weight: 500;
   background: var(--surface-2);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line);
   color: var(--ink-2);
 }
 
@@ -2735,7 +2726,6 @@ kbd {
 .nf-lit { display: inline-block; white-space: pre; }
 .nf-slot { display: inline-block; overflow: hidden; vertical-align: bottom; line-height: inherit; }
 .nf-digit { display: inline-block; }
-.rb-char { display: inline-block; }
 
 /* ---------- 23. Container Queries ---------- */
 

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Unified motion primitives for Meister 2026 Web UI.
-// Adapts core interaction patterns from bezier-easing, number-flow, motion,
-// dnd-kit, magicui, animate-ui, and react-bits to buildless Vanilla ES Modules
-// while respecting DESIGN.md (0px radius, zero shadow/blur, prefers-reduced-motion).
+// Adapts bezier-easing, rolling telemetry digits, and layout-flip helpers
+// to buildless Vanilla ES Modules while honoring prefers-reduced-motion.
 'use strict';
 
 import bezier from '../vendor/bezier-easing/bezier-easing.mjs';

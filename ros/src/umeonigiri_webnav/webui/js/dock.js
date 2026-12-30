@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 'use strict';
 
-import { animatePaneEnter, createSlidingIndicator } from './motion_kit.js';
+import { createSlidingIndicator } from './motion_kit.js';
 
 const WIDTH_KEY = 'meister.dock.width.v4';
 const CAM_KEY = 'meister.cam.collapsed.v3';
@@ -139,7 +139,6 @@ export function createDock({
     }
     if (prevTab !== name) {
       railIndicator.sync(tabButtons[name], false);
-      animatePaneEnter(tabPanes[name]);
       onTabChange?.(name, prevTab);
     }
   }

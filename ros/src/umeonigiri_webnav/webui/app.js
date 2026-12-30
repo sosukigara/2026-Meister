@@ -26,7 +26,7 @@ import { createTeleopPanel } from './js/teleop_panel.js';
 import { createVisionDebug } from './js/vision_debug.js';
 import { createVisionPanel } from './js/vision_panel.js';
 import { createWaypointPanel } from './js/waypoints.js';
-import { attachCopyFeedback, revealTitleLetters } from './js/motion_kit.js';
+import { attachCopyFeedback } from './js/motion_kit.js';
 import { clock, degrees, meters, position } from './js/format.js';
 import { initTheme, onThemeChange } from './js/theme.js';
 
@@ -110,7 +110,6 @@ const log = {
 };
 
 const signals = createSignalStrip();
-revealTitleLetters(document.querySelector('.brand-name'));
 attachCopyFeedback(el('btn-copy-pose'), () => {
   const poseVal = document.querySelector('#gauge-pose [data-value]')?.textContent?.trim();
   const poseNote = document.querySelector('#gauge-pose [data-note]')?.textContent?.trim();
@@ -1214,11 +1213,11 @@ void mapsDialog;
 
 createCommandPalette({
   getActions: () => [
-    { label: '01 自律ナビゲーション', group: 'タブ', shortcut: '1', keywords: 'nav route autonomy', run: () => el('tab-route')?.click() },
-    { label: '02 手動操作 (Teleop)', group: 'タブ', shortcut: '2', keywords: 'manual wasd pad', run: () => el('tab-teleop')?.click() },
-    { label: '03 アーム操作', group: 'タブ', shortcut: '3', keywords: 'arm grasp', run: () => el('tab-arm')?.click() },
-    { label: '04 音声・自然言語指令', group: 'タブ', shortcut: '4', keywords: 'cmd nlu voice', run: () => el('tab-cmd')?.click() },
-    { label: '05 イベントログ', group: 'タブ', shortcut: '5', keywords: 'log event warn', run: () => el('tab-log')?.click() },
+    { label: '自律ナビゲーション', group: 'タブ', shortcut: '1', keywords: 'nav route autonomy', run: () => el('tab-route')?.click() },
+    { label: '手動操作 (Teleop)', group: 'タブ', shortcut: '2', keywords: 'manual wasd pad', run: () => el('tab-teleop')?.click() },
+    { label: 'アーム操作', group: 'タブ', shortcut: '3', keywords: 'arm grasp', run: () => el('tab-arm')?.click() },
+    { label: '音声・自然言語指令', group: 'タブ', shortcut: '4', keywords: 'cmd nlu voice', run: () => el('tab-cmd')?.click() },
+    { label: 'イベントログ', group: 'タブ', shortcut: '5', keywords: 'log event warn', run: () => el('tab-log')?.click() },
     { label: '地図を全体表示', group: '地図', shortcut: 'F', keywords: 'fit zoom reset', run: () => el('btn-fit')?.click() },
     { label: 'ロボット追従 ON / OFF', group: '地図', shortcut: 'T', keywords: 'follow track', run: () => el('btn-follow')?.click() },
     { label: '1m 格子表示 ON / OFF', group: '地図', shortcut: 'G', keywords: 'grid', run: () => el('btn-grid')?.click() },
