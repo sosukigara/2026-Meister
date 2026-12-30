@@ -79,7 +79,8 @@ void OdometryPublisher::StepAndPublish(double now_s) {
   }
   if (idle_odom_rate_hz_ > 0.0 && idle_now && now_s - last_active_now_s_ >= 0.5) {
     const double idle_period = 1.0 / idle_odom_rate_hz_;
-    if (last_publish_now_s_ >= 0.0 && now_s - last_publish_now_s_ < idle_period) {
+    // Allow 8% timer-jitter margin so a 50 Hz timer never skips an extra tick on idle throttles.
+    if (last_publish_now_s_ >= 0.0 && now_s - last_publish_now_s_ < idle_period * 0.92) {
       return;
     }
   }

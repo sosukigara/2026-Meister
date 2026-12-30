@@ -66,8 +66,8 @@ def generate_launch_description():
         if os.path.isfile(_candidate):
             fastsam_model_path = _candidate
             break
-    # FastSAM runs on NPU core 2; keep YOLO on cores 0-1 so both stay at full rate.
-    default_vision_workers = '2' if fastsam_model_path else '3'
+    # Keep 2 YOLO NPU workers by default (FastSAM runs on demand on core 2).
+    default_vision_workers = '2'
 
     serial_port_arg = DeclareLaunchArgument(
         'serial_port', default_value='/dev/ttyUSB0',
@@ -178,23 +178,23 @@ def generate_launch_description():
         'vision_threads', default_value='4',
         description='ONNX inference threads (backend:=onnx 時のみ使用)')
     vision_output_fps_arg = DeclareLaunchArgument(
-        'vision_output_fps', default_value='30.0',
-        description='NPU 推論ディスパッチ周期 [Hz] (カメラ 30Hz 同期・検出遅延最小化)')
+        'vision_output_fps', default_value='20.0',
+        description='NPU 推論ディスパッチ周期 [Hz] (20Hz リアルタイム・省電力両立)')
     vision_display_fps_arg = DeclareLaunchArgument(
-        'vision_display_fps', default_value='30.0',
-        description='Web UI 配信フレームレート上限 [Hz] (カメラ同期・低遅延表示用)')
+        'vision_display_fps', default_value='15.0',
+        description='Web UI 配信フレームレート上限 [Hz] (帯域・CPU削減と滑らかさの両立)')
     vision_conf_threshold_arg = DeclareLaunchArgument(
-        'vision_conf_threshold', default_value='0.30',
+        'vision_conf_threshold', default_value='0.38',
         description='YOLO 信頼度しきい値 (低いほど取りこぼし減・誤検出増)')
     vision_tracker_min_hits_arg = DeclareLaunchArgument(
-        'vision_tracker_min_hits', default_value='1',
-        description='トラッカー確定までの連続ヒット数 (1 で初回フレームから表示)')
+        'vision_tracker_min_hits', default_value='2',
+        description='トラッカー確定までの連続ヒット数 (2 で単発誤検出を抑制)')
     vision_annotated_width_arg = DeclareLaunchArgument(
-        'vision_annotated_width', default_value='640',
-        description='表示用画像の幅 [px]。0 は元解像度')
+        'vision_annotated_width', default_value='480',
+        description='表示用画像の幅 [px] (webnav kMaxEncodeWidth=480 と一致させ二重リサイズ回避)。0 は元解像度')
     vision_npu_workers_arg = DeclareLaunchArgument(
         'vision_npu_workers', default_value=default_vision_workers,
-        description='RK3588 NPU 並列ワーカー数 (1..3; FastSAM使用時は2でコア分離)')
+        description='RK3588 NPU 並列ワーカー数 (1..3; core 2 はオンデマンド FastSAM 用に温存)')
     with_arm_arg = DeclareLaunchArgument(
         'with_arm', default_value='true',
         description='実機自動把持ノード (auto_grasp_node, geometry_verified=false でフェイルクローズ) を起動するか')
@@ -360,6 +360,7 @@ def generate_launch_description():
                 'frame_id': 'lidar_link',
                 'topic_name': '/scan',
                 'odom_topic': '/odom',
+                'bins': 500,
                 'range_min': 0.12,
                 'speckle_filter_enabled': True,
                 'deskew_enabled': True,
@@ -459,8 +460,9 @@ def generate_launch_description():
             'model': rknn_model_path,
             'labels': vision_labels_path,
             'device': LaunchConfiguration('camera_device'),
-            'capture_width': 1280,
-            'capture_height': 720,
+            # Native YUYV 640x360@30fps avoids MJPG decode overhead and matches YOLO coord space.
+            'capture_width': 640,
+            'capture_height': 360,
             'coord_width': 640,
             'coord_height': 360,
             'conf': LaunchConfiguration('vision_conf_threshold'),
@@ -475,8 +477,10 @@ def generate_launch_description():
             'tracker_max_missed': 4,
             'use_topic_input': False,
             'class_agnostic_grasp_fallback': True,
+            'dual_scale_enabled': False,
+            'compute_grasp_in_node': False,
             'fastsam_model': fastsam_model_path,
-            'fastsam_all_enabled': True,
+            'fastsam_all_enabled': False,
             'roi_zoom_ratio': 1.0,
             'camera_dynamic_fps': False,
             'camera_power_line_hz': 50,

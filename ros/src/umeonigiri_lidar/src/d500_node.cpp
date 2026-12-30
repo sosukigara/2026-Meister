@@ -209,7 +209,7 @@ private:
     scan_pub_->publish(std::move(scan));
 
     ++publish_counter_;
-    if (publish_counter_ % 50 == 0) {
+    if (publish_counter_ % 300 == 0) {
       RCLCPP_INFO(
         this->get_logger(),
         "Published /scan | speed_raw=%u | bins=%d",

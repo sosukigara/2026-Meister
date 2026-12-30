@@ -100,7 +100,7 @@ class SerialBridgeNode final : public rclcpp::Node {
       throw std::invalid_argument("odom_rate_hz must be positive");
     }
     const double odom_rate_hz = std::clamp(raw_odom_rate_hz, 1.0, 200.0);
-    const double raw_idle_rate_hz = declare_parameter<double>("idle_odom_rate_hz", 10.0);
+    const double raw_idle_rate_hz = declare_parameter<double>("idle_odom_rate_hz", 20.0);
     if (!std::isfinite(raw_idle_rate_hz) || raw_idle_rate_hz < 0.0) {
       throw std::invalid_argument("idle_odom_rate_hz must be non-negative");
     }
@@ -481,14 +481,27 @@ class SerialBridgeNode final : public rclcpp::Node {
     diagnostic_msgs::msg::DiagnosticStatus fb_status;
     fb_status.name = "umeonigiri_serial_bridge: esp32_state";
     fb_status.hardware_id = "esp32_main_board";
+    const bool estop_now = estop_latched_.load(std::memory_order_acquire);
+    const bool link_open = link_was_open_.load(std::memory_order_acquire);
+    const bool has_fb = last_feedback_s_.load(std::memory_order_acquire) >= 0.0;
     const uint8_t state_flags = fb_state_flags_.load(std::memory_order_relaxed);
     const uint8_t error_flags = fb_error_flags_.load(std::memory_order_relaxed);
     const uint8_t estop_reason = fb_estop_reason_.load(std::memory_order_relaxed);
     const bool fb_warn = error_flags != 0 || estop_reason != 0 ||
                          (state_flags & 0x08u) != 0;  // kStateHeartbeatTimeout
-    fb_status.level = fb_warn ? diagnostic_msgs::msg::DiagnosticStatus::WARN
-                              : diagnostic_msgs::msg::DiagnosticStatus::OK;
-    fb_status.message = fb_warn ? "warn" : "ok";
+    if (estop_now) {
+      fb_status.level = diagnostic_msgs::msg::DiagnosticStatus::ERROR;
+      fb_status.message = "estop_latched";
+    } else if (!link_open || !has_fb) {
+      fb_status.level = diagnostic_msgs::msg::DiagnosticStatus::WARN;
+      fb_status.message = "disconnected";
+    } else if (fb_warn) {
+      fb_status.level = diagnostic_msgs::msg::DiagnosticStatus::WARN;
+      fb_status.message = "warn";
+    } else {
+      fb_status.level = diagnostic_msgs::msg::DiagnosticStatus::OK;
+      fb_status.message = "ok";
+    }
     auto add_kv_str = [&](const char* key, uint32_t value) {
       diagnostic_msgs::msg::KeyValue kv;
       kv.key = key;
