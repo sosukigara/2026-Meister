@@ -148,6 +148,10 @@ export GZ_IP=127.0.0.1
 # Override with MEISTER_DISCOVERY_RANGE=LOCALHOST (or OFF + ROS_STATIC_PEERS) if needed.
 export ROS_AUTOMATIC_DISCOVERY_RANGE="${MEISTER_DISCOVERY_RANGE:-SUBNET}"
 
+# Meister uses FastDDS: CycloneDDS + SUBNET hangs discovery on multi-NIC/VPN hosts
+# (e.g. enp0s31f6 + tailscale0). Override with MEISTER_RMW_IMPLEMENTATION if needed.
+export RMW_IMPLEMENTATION="${MEISTER_RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}"
+
 # Clean orphaned /dev/shm/fastrtps_* segments when no other ROS processes are running.
 export MEISTER_CLEAN_SHM="${MEISTER_CLEAN_SHM:-1}"
 
