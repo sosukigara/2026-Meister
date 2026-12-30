@@ -182,17 +182,19 @@ OpenCV `CAP_V4L2` でピクセルフォーマット・解像度・バッファ�
 
 ## 7. 実験 5: Gazebo フルスタック (`./launch --sim grasp_arena`) 実機実測 [実測]
 
+> **2026-12-29 訂正**: 本節の「hardware GL 既定化」の結論は撤回済み。現行 `launch` は aarch64/arm64 で `software` (`llvmpipe`) を既定とし、`MEISTER_GL=hardware` を明示した場合のみ hardware GL を使う。Panfrost hardware モードは Gazebo カメラ画像の破損と `/scan` の自己反射崩壊を起こすため（[pitfalls P13](../pitfalls.md)）、下記 4B/4D の RTF・CPU 値は既定構成の性能として扱わないこと。software GL では llvmpipe 負荷と RTF 改善の不在から Gazebo GUI と RViz も既定オフ（有効化は `MEISTER_GUI=1` / `MEISTER_RVIZ=1`、2026-12-29 実測で GUI/RViz は RTF 律速ではない）。
+
 | モード | システム全体 CPU | `gz sim -s` | `rviz2` | `.meister_component_container` | RAM 使用量 | SoC 温度 | 起動時間 | **RTF** | `/arm_camera/image_raw` (5秒実測) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | **4A: `MEISTER_GL=software` + RViz** (従来 `aarch64` 既定) | **58.0%** (464% eq.) | **202.8%** (581 MB) | **112.4%** (270 MB) | 53.6% (118 MB) | 2.5 GiB | 55.5°C | 7.2s | **0.605** | 31枚 (6.2 Hz), mean=152.6, std=11.6 |
-| **4B: `MEISTER_GL=hardware` + RViz** (Mali-G610 Panfrost, **新既定**) | **39.3%** (314% eq.) | **86.1%** (685 MB) | **29.1%** (271 MB) | 65.4% (114 MB) | 2.7 GiB | 54.5°C | 6.3s | **0.965** | **51枚 (10.2 Hz)**, mean=102.1, std=31.5（正常非黒画） |
+| **4B: `MEISTER_GL=hardware` + RViz** (Mali-G610 Panfrost, 当時「新既定」としたが撤回) | **39.3%** (314% eq.) | **86.1%** (685 MB) | **29.1%** (271 MB) | 65.4% (114 MB) | 2.7 GiB | 54.5°C | 6.3s | **0.965** | **51枚 (10.2 Hz)**, mean=102.1, std=31.5（正常非黒画） |
 | **4C: `MEISTER_ECO=1` (SW GL, RViz OFF)** | 40.1% (321% eq.) | 179.2% (577 MB) | — | 50.8% | 2.3 GiB | 55.5°C | 6.8s | — | — |
 | **4D: `MEISTER_ECO=1` + `MEISTER_GL=hardware`** | — | — | — | — | — | — | — | **0.941** | — |
 
 **決定的な発見**:
 - 従来の `launch` L299 は `aarch64` を一律 `DEFAULT_GL="software"` に固定していたため、Orange Pi 5 Max の Mali-G610 GPU を完全に殺し、Gazebo Ogre2 と RViz2 の両方を CPU (`llvmpipe`) で描画して **RTF 0.605・システム CPU 58%** に落としていた。
 - `MEISTER_GL=hardware` (Panfrost) では **クラッシュ 0 件**、`/arm_camera/image_raw` も **10.2 Hz 正常非黒フレーム** を生成しつつ、**RTF 0.605 -> 0.965 (+59.5%)、システム CPU -32.3%、`gz sim` -57.5%、`rviz2` -74.1%** を達成。
-- **`launch` 改修済み**: `aarch64/arm64` でも `/dev/dri/renderD128` または `/dev/dri/card0` が存在する場合は `DEFAULT_GL="hardware"` を既定にし、DRI 不在時または `MEISTER_GL=software` 明示時のみ `llvmpipe` にフォールバックするよう修正した。
+- **`launch` 改修済み**: `aarch64/arm64` でも `/dev/dri/renderD128` または `/dev/dri/card0` が存在する場合は `DEFAULT_GL="hardware"` を既定にし、DRI 不在時または `MEISTER_GL=software` 明示時のみ `llvmpipe` にフォールバックするよう修正した。（2026-12-29 訂正: この既定化は撤回。現行 `launch` は aarch64/arm64 で `software` 既定、hardware は `MEISTER_GL=hardware` 明示時のみで、P13 の破損により既定用途では使わない。）
 
 ---
 

@@ -57,6 +57,14 @@ def vision_launch(image_topic='/camera/image_raw', detections_topic='detections'
                        ' `ros2 run umeonigiri_vision download_model` で取得してください。')
 
 
+def _positive_int(value, default):
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
+
+
 def _arm_or_vision_nodes(context):
     with_arm = context.launch_configurations.get('with_arm', 'false').lower() == 'true'
     if not with_arm:
@@ -65,6 +73,8 @@ def _arm_or_vision_nodes(context):
     with_yolo = context.launch_configurations.get('with_yolo', 'false').lower() == 'true'
     world_key = context.launch_configurations.get('world', 'grasp_arena')
     stop_on_detect = (world_key == 'grasp_arena')
+    cam_width = _positive_int(context.launch_configurations.get('arm_camera_width'), 640)
+    cam_height = _positive_int(context.launch_configurations.get('arm_camera_height'), 360)
     pkg_moveit = get_package_share_directory('umeonigiri_moveit_config')
     profile_yaml = os.path.join(pkg_moveit, 'config', 'auto_grasp_mobile_sim.yaml')
     with open(profile_yaml, 'r', encoding='utf-8') as f:
@@ -77,6 +87,13 @@ def _arm_or_vision_nodes(context):
         'self_mask_bottom_ratio': float(grasp_cfg.get('self_mask_bottom_ratio', 0.30)),
         'use_sim_time': True,
     }
+    if cam_width < 640:
+        # sim_target_detector floors its resolution scale at 1.0; preserve the 640x360
+        # angular thresholds by scaling pixel area with width^2 and radius with width.
+        # Widths above 640 are already scaled by the detector's res_scale.
+        width_scale = cam_width / 640.0
+        det_params['min_area_px'] = 180.0 * width_scale * width_scale
+        det_params['overhead_roi_radius_px'] = 180.0 * width_scale
     for key in (
         'horizontal_fov_rad',
         'camera_wrist_xyz',
@@ -113,7 +130,13 @@ def _arm_or_vision_nodes(context):
             executable='auto_grasp_node',
             name='auto_grasp_node',
             output='screen',
-            parameters=[profile_yaml, {'use_sim_time': True, 'stop_on_detect': stop_on_detect}],
+            parameters=[profile_yaml, {
+                'use_sim_time': True,
+                'stop_on_detect': stop_on_detect,
+                # Keep the intrinsics and pixel-ratio gates in sync with the rendered image.
+                'image_width': cam_width,
+                'image_height': cam_height,
+            }],
         ),
     ]
     if with_yolo:
@@ -143,6 +166,12 @@ def generate_launch_description():
     declare_arm_cam_rate_arg = DeclareLaunchArgument(
         'arm_camera_rate', default_value='10',
         description='手先カメラの Gazebo 配信レート [Hz]')
+    declare_arm_cam_width_arg = DeclareLaunchArgument(
+        'arm_camera_width', default_value='640',
+        description='手先カメラの画像幅 [px]')
+    declare_arm_cam_height_arg = DeclareLaunchArgument(
+        'arm_camera_height', default_value='360',
+        description='手先カメラの画像高さ [px]')
 
     robot_state_publisher = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_nav, 'launch', 'robot_state_publisher.launch.py')),
@@ -150,6 +179,8 @@ def generate_launch_description():
             'sensor_profile': LaunchConfiguration('sensor_profile'),
             'with_arm': LaunchConfiguration('with_arm'),
             'arm_camera_rate': LaunchConfiguration('arm_camera_rate'),
+            'arm_camera_width': LaunchConfiguration('arm_camera_width'),
+            'arm_camera_height': LaunchConfiguration('arm_camera_height'),
             'use_gazebo': 'true',
             'attach_to_chassis': 'true',
         }.items()
@@ -188,6 +219,8 @@ def generate_launch_description():
         declare_arm_arg,
         declare_yolo_arg,
         declare_arm_cam_rate_arg,
+        declare_arm_cam_width_arg,
+        declare_arm_cam_height_arg,
         robot_state_publisher,
         simulation,
         slam,

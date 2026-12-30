@@ -15,6 +15,8 @@
   <xacro:arg name="arm_mount_x" default="0.0419"/>
   <xacro:arg name="arm_mount_y" default="0.0"/>
   <xacro:arg name="arm_mount_z" default="-0.0545"/>
+  <!-- Defaults are the full sensor profile; the simulation launch entry point supplies
+       the lite profile's 320x240 @ 4 Hz through robot_state_publisher. -->
   <xacro:arg name="arm_camera_rate" default="10"/>
   <xacro:arg name="arm_camera_width" default="640"/>
   <xacro:arg name="arm_camera_height" default="360"/>

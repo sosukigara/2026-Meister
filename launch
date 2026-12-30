@@ -461,7 +461,11 @@ if (( SIM )); then
         unset __EGL_VENDOR_LIBRARY_FILENAMES
         export LIBGL_ALWAYS_SOFTWARE=1
         export GALLIUM_DRIVER=llvmpipe
-        echo "=== GL: software (llvmpipe)。実 GPU があるなら MEISTER_GL=hardware ==="
+        # llvmpipe renders the gz GUI + RViz on CPU with no RTF gain, so default both
+        # off; explicit MEISTER_GUI/MEISTER_RVIZ always wins.
+        MEISTER_GUI="${MEISTER_GUI:-0}"
+        MEISTER_RVIZ="${MEISTER_RVIZ:-0}"
+        echo "=== GL: software (llvmpipe)。実 GPU があるなら MEISTER_GL=hardware / GUI・RViz は既定オフ (有効化: MEISTER_GUI=1 MEISTER_RVIZ=1) ==="
     else
         unset LIBGL_ALWAYS_SOFTWARE
         unset GALLIUM_DRIVER
@@ -477,20 +481,29 @@ if (( SIM )); then
         MEISTER_GUI="${MEISTER_GUI:-0}"
         MEISTER_RVIZ="${MEISTER_RVIZ:-0}"
         MEISTER_SIM_PROFILE="${MEISTER_SIM_PROFILE:-lite}"
-        _eco_cam_rate="${MEISTER_ARM_CAMERA_RATE:-6}"
-        ECO_LAUNCH_ARGS+=("arm_camera_rate:=$_eco_cam_rate")
-        echo "=== ECO モード有効: ヘッドレス Gazebo + RViz オフ + arm_camera ${_eco_cam_rate}Hz (Web UI: http://localhost:${WEBUI_PORT}) ==="
-        unset _eco_cam_rate
-    elif [[ -n "${MEISTER_ARM_CAMERA_RATE:-}" ]]; then
-        ECO_LAUNCH_ARGS+=("arm_camera_rate:=$MEISTER_ARM_CAMERA_RATE")
-    elif [[ "$ARCH" = "aarch64" ]] && [[ "${MEISTER_SIM_PROFILE:-lite}" = "lite" ]]; then
-        ECO_LAUNCH_ARGS+=("arm_camera_rate:=6")
     fi
     SIM_PROFILE="${MEISTER_SIM_PROFILE:-lite}"
+    # lite lowers arm-camera pixel load for llvmpipe: 320x240 @ 4 Hz is 2/9 of the
+    # previous lite 640x360 @ 6 Hz pixel rate yet keeps 4 Hz for grasp frames; explicit env wins.
+    ARM_CAM_WIDTH="${MEISTER_ARM_CAMERA_WIDTH:-}"
+    ARM_CAM_HEIGHT="${MEISTER_ARM_CAMERA_HEIGHT:-}"
+    ARM_CAM_RATE="${MEISTER_ARM_CAMERA_RATE:-}"
+    if [[ "$SIM_PROFILE" = "lite" ]]; then
+        : "${ARM_CAM_WIDTH:=320}"
+        : "${ARM_CAM_HEIGHT:=240}"
+        : "${ARM_CAM_RATE:=4}"
+    fi
+    [[ -n "$ARM_CAM_WIDTH" ]] && ECO_LAUNCH_ARGS+=("arm_camera_width:=$ARM_CAM_WIDTH")
+    [[ -n "$ARM_CAM_HEIGHT" ]] && ECO_LAUNCH_ARGS+=("arm_camera_height:=$ARM_CAM_HEIGHT")
+    [[ -n "$ARM_CAM_RATE" ]] && ECO_LAUNCH_ARGS+=("arm_camera_rate:=$ARM_CAM_RATE")
+    if [[ "${MEISTER_ECO:-0}" = "1" ]]; then
+        echo "=== ECO モード有効: ヘッドレス Gazebo + RViz オフ + arm_camera ${ARM_CAM_RATE:-URDF既定}Hz (Web UI: http://localhost:${WEBUI_PORT}) ==="
+    fi
     WITH_ARM="${MEISTER_WITH_ARM:-true}"
     WITH_YOLO="${MEISTER_WITH_YOLO:-false}"
     GUI_BOOL="true"; [[ "${MEISTER_GUI:-1}" = "0" ]] && GUI_BOOL="false"
     echo "=== センサ: $SIM_PROFILE / アーム統合: $WITH_ARM ==="
+    echo "=== 手先カメラ: ${ARM_CAM_WIDTH:-640}x${ARM_CAM_HEIGHT:-360} @ ${ARM_CAM_RATE:-10}Hz ==="
     LAUNCH_FILE="mapping_nav.launch.py"
     LAUNCH_ARGS=(
         "world:=$WORLD"
@@ -767,7 +780,7 @@ _gz_alive() {
 
 # Launch RViz in parallel with Gazebo/Nav2 bringup so window init overlaps node startup.
 if [[ "${MEISTER_RVIZ:-1}" = "0" ]]; then
-    echo "=== RViz は MEISTER_RVIZ=0 のため起動しません (Web UI で地図と姿勢は見えます) ==="
+    echo "=== RViz は MEISTER_RVIZ=0 のため起動しません (有効化: MEISTER_RVIZ=1 / Web UI で地図と姿勢は見えます) ==="
 elif [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then
     echo "=== RViz はディスプレイ未検出 (DISPLAY/WAYLAND_DISPLAY 空) のため起動しません ==="
 else

@@ -1,6 +1,6 @@
 # Code Map
 
-> Target repository: `sosukigara/2026-Meister` | Created: 2026-09-27 | Updated: 2026-12-07
+> Target repository: `sosukigara/2026-Meister` | Created: 2026-09-27 | Updated: 2026-12-30
 > This file summarizes on a single page which files in this repository do what and what they depend on. **Design decisions belong in the respective design docs, and requirements belong in features.** This file is strictly a map.
 
 ---
@@ -13,20 +13,20 @@ Semi-distributed architecture. **Real-time control runs on the ESP32; perception
 ┌──────────────────────── PC (Ubuntu / ROS 2 Jazzy) ────────────────────────┐
 │  umeonigiri_webnav    Web UI (HTTP + MJPEG, :8088)                         │
 │  umeonigiri_autonomy  Nav2 / SLAM / launch scripts                         │
-│  umeonigiri_vision    YOLOv8n ONNX object detection                        │
+│  umeonigiri_vision    RKNN YOLO11s detection (ONNX yolov8n fallback)       │
 │  umeonigiri_serial_bridge  ⇅ UART ⇅ ESP32 bridge  ← ★ Sole PC–ESP32 link  │
 └────────────────────────────────┬───────────────────────────────────────────┘
                                  │  USB-UART / USB cable
                                  │  115200 bps, fixed-length binary, XOR checksum
 ┌────────────────────────────────┴───────────────────────────────────────────┐
 │  firmware/main_board/  (ESP32-WROOM-32, PlatformIO + Arduino)              │
-│  main.cpp              setup/loop and wiring only (47 lines)               │
+│  main.cpp              setup/loop and wiring only (77 lines)               │
 │  command_dispatch.*    RX frame → mechanisms (holds chassis & arm members) │
 │  base_chassis.* arm.* feedback.*  mechanisms and FB_STATE TX               │
 │  hal/*                 LEDC / servo / motor / protocol UART / bus codec    │
 │  hal/generated_config.h  Constant table generated from YAML (pins/rates/BE)│
 │  meister_protocol.*    Protocol codec (Arduino-independent, native-testable)│
-│  [Not implemented] Bus servo mechanism layer (HAL codec done; wiring pending)│
+│  [Implemented] Bus servo: arm J1/J3/J4/gripper (MSTE_ENABLE_BUS_SERVO=1)   │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -36,13 +36,14 @@ Semi-distributed architecture. **Real-time control runs on the ESP32; perception
 
 | Package | Role | Entry Points | Dependencies |
 |---|---|---|---|
+| `umeonigiri_arm_kinematics` | Shared 4-DOF arm analytical IK (`arm_ik_4dof.hpp`) | Header-only library | — |
 | `umeonigiri_description` | URDF / spawn / full-system launch | `launch/all_system.launch.py`, `launch/spawn.launch.py`, `urdf/arm_camera.xacro` (eye-in-hand camera) | — |
-| `umeonigiri_autonomy` | Nav2 / SLAM / evaluation tools (`ament_cmake`) | `launch/*.launch.py` (`arm_vision_slam.launch.py` = headless all-in-one launch for eye-in-hand camera + NPU + SLAM), `generate_map` / `waypoint_follower` / `nav_mode_manager` (all C++) | `umeonigiri_description`, `umeonigiri_serial_bridge` |
-| `umeonigiri_vision` | YOLOv8n ONNX detection → `detections` | `detection_node` / `hand_landmarks_node` / `pc_camera` (all C++) | OpenCV, ONNX Runtime |
-| `umeonigiri_webnav` | Web UI (map, pose, path, vision monitor) | `umeonigiri_webnav_server` (C++) | `umeonigiri_description` |
-| `umeonigiri_serial_bridge` | **`/cmd_vel` → UART frame, `/esp32/state` ← `FB_STATE`** | `umeonigiri_serial_bridge` / `umeonigiri_comm_check` / `umeonigiri_hz_measure` (all C++) | `libserial`, firmware protocol sources |
-| `umeonigiri_lidar` | LD-D500 LiDAR → `/scan` with deskew & 3D IMU tilt compensation (vendored, MIT) | `d500_node` (C++) | None (`termios` only) |
-| `umeonigiri_moveit_config` | 4-DOF virtual arm MoveIt 2 config, Gazebo bridge, analytical IK & auto-grasp | `auto_grasp.launch.py`, `demo.launch.py`, `arm_gazebo_bridge`, `auto_grasp_node` | `umeonigiri_description`, MoveIt 2 |
+| `umeonigiri_autonomy` | Nav2 / SLAM / evaluation tools (`ament_cmake`) | `launch/*.launch.py` (`arm_vision_slam.launch.py` = headless all-in-one launch for eye-in-hand camera + NPU + SLAM), `generate_map` / `waypoint_follower` / `nav_mode_manager` / `chassis_4ws_gazebo_bridge` / `active_suspension_controller` (C++), `umeonigiri_nav_plugins` (planner/controller/smoother/checker plugins) | `umeonigiri_description`, `umeonigiri_serial_bridge`, `umeonigiri_lidar`, `umeonigiri_vision`, `umeonigiri_webnav`, Nav2 |
+| `umeonigiri_vision` | RKNN NPU YOLO11s detection → `detections` (ONNX yolov8n fallback for simulation/CPU) | `yolo_grasp_node` / `detection_node` / `hand_landmarks_node` / `pc_camera` / `vision_web` (all C++) | OpenCV, RKNN, ONNX Runtime |
+| `umeonigiri_webnav` | Web UI (map, pose, path, vision monitor, arm manual/3D view) | `umeonigiri_webnav_server` (C++) | `umeonigiri_description`, `umeonigiri_arm_kinematics` |
+| `umeonigiri_serial_bridge` | **`/cmd_vel` → UART frame, `/esp32/state` ← `FB_STATE`** | `umeonigiri_serial_bridge` / `umeonigiri_comm_check` / `umeonigiri_hz_measure` / `umeonigiri_foc_bridge` / `umeonigiri_imu_bridge` (all C++) | `libserial`, firmware protocol sources |
+| `umeonigiri_lidar` | LD-D500 LiDAR → `/scan` with deskew & 3D IMU tilt compensation (vendored, MIT) | `d500_node` (C++) | `rclcpp`, `rclcpp_components`, `sensor_msgs`, `nav_msgs` |
+| `umeonigiri_moveit_config` | 4-DOF virtual arm MoveIt 2 config, Gazebo bridge, auto-grasp | `auto_grasp.launch.py`, `demo.launch.py`, `arm_gazebo_bridge`, `arm_serial_bridge`, `sim_target_detector`, `auto_grasp_node` | `umeonigiri_description`, `umeonigiri_arm_kinematics`, MoveIt 2 |
 
 ### Inside `umeonigiri_serial_bridge` (PC–ESP32 interface — critical path)
 
@@ -51,13 +52,13 @@ Migrated from `ament_python` to `ament_cmake` on 2026-10-05; package name, names
 | File | Role | Notes |
 |---|---|---|
 | `include/.../frames.hpp` / `src/frames.cpp` | Frame assembly and **range clamping** | Uses `hal/generated_config.h` ranges as the single definition |
-| `include/.../stream_parser.hpp` | Incremental parser (handles split UART reads) | Thin wrapper around `ParseFrame` in `firmware/src/meister_protocol.cpp` |
+| `include/.../stream_parser.hpp` | Incremental parser (handles split UART reads) | Thin wrapper around `ParseFrame` in `firmware/main_board/src/meister_protocol.cpp` |
 | `include/.../serial_io.hpp` | `SerialIo` abstraction (`Read` / `Write` / `Flush` / DTR / RTS) | `libserial` 1.0.0 `Read(numberOfBytes=0, msTimeout=0)` reads nothing; read available bytes via `GetNumberOfBytesAvailable()` |
 | `include/.../kinematics.hpp` | `Twist` → (steering angle, velocity) conversion | Pure functions; uses `std::nearbyint` to match Python `round()` (round-half-to-even) |
 | `include/.../bridge_core.hpp` | ROS-independent core (watchdog, quarantine, reopen, RX loop) | `Clock` is injected for deterministic gtest without real-time waits; broken links are quarantined to avoid `libserial` dtor exceptions |
 | `include/.../odometry_publisher.hpp` / `src/odometry_publisher.cpp` | `/odom` and `odom -> base_footprint` TF | Serializes commanded velocity and IMU yaw with a single mutex; default 50 Hz (`odom_rate_hz`) |
 | `include/.../feedback_publisher.hpp` / `src/feedback_publisher.cpp` | `/esp32/state` and `/imu/data` | Isolates publishing from the node |
-| `src/serial_bridge_node.cpp` | `rclcpp` node; thin adapter and timers for `BridgeCore` | Owns UART exclusively on hardware; 284 lines |
+| `src/serial_bridge_node.cpp` | `rclcpp` node; adapters and timers for `BridgeCore` | Owns UART exclusively on hardware; 777 lines (ROS param wiring grew it since the 284-line original) |
 | `src/comm_check.cpp` + `comm_check_main.cpp` | Bench verification CLI (3 steps: `uplink` / `downlink` / `err_flag`) | ROS-independent |
 | `src/feedback_hz_measure.cpp` + `feedback_hz_measure_main.cpp` | `FB_STATE` rate measurement CLI | ROS-independent |
 
@@ -70,7 +71,7 @@ Migrated from `ament_python` to `ament_cmake` on 2026-10-17, adding the vision m
 | File | Role | Notes |
 |---|---|---|
 | `include/.../map_cache.hpp` / `src/map_cache.cpp` | Map cropping, PNG encoding, ETag versioning | OpenCV `imencode` to PNG; crops to known cells with 5% padding (minimum 2) |
-| `include/.../vision_cache.hpp` / `src/vision_cache.cpp` | Vision image JPEG encoding, detection list, fps/staleness tracking | Validates `msg.step` and encoding before wrapping in `cv::Mat` (no `cv_bridge`) |
+| `include/.../vision_cache.hpp` / `src/vision_cache.cpp` | Vision image JPEG encoding, detection list, fps/staleness tracking | Validates `msg.step` and encoding before wrapping in `cv::Mat` (no `cv_bridge`); preview downscaled to max width 480 px at JPEG quality 45 to fit the Orange Pi WiFi link |
 | `include/.../ports.hpp` | ROS-independent interfaces (`MapSource` / `VisionSource` / `NavSink` / `ModeSink` / `ParamSource` / `TeleopSink` / `GamepadSink`) | gtest stubs reuse the real `MapCache`/`VisionCache` |
 | `include/.../gamepad_mapping.hpp` / `src/gamepad_mapping.cpp` | Gamepad sticks/✕ → `(vx, wz)` with deadzone and sign inversion | Pure function; DualShock 4 defaults from SDL (`lefty:a1`, `rightx:a3`, `a:b0`) |
 | `include/.../linux_joystick.hpp` / `src/linux_joystick.cpp` | Non-blocking `/dev/input/js*` joydev reader | `JSIOCGNAME/AXES/BUTTONS` at open; ENODEV closes the fd so the worker can reconnect |
@@ -86,7 +87,10 @@ Migrated from `ament_python` to `ament_cmake` on 2026-10-17, adding the vision m
 | `include/.../http_support.hpp` / `src/http_support.cpp` | JSON/ETag, MIME, static serving, path-traversal protection | Static files cached in memory keyed by `(mtime, size)`; `..` collapsed lexically |
 | `src/umeonigiri_webnav_server.cpp` | Entry point wiring `MapListener` / `VisionListener` / `NavWorker` / `ModeWorker` / `ParamWorker` | Binds `0.0.0.0:8088` (configurable via `MEISTER_WEBUI_BIND`; default exposes all interfaces for LAN access); listen socket is `FD_CLOEXEC` so `rosbag` children cannot keep 8088 bound; retries the bind for 10 s because the previous stack may still be releasing the port; logs `[umeonigiri_webnav] Web UI ready at http://localhost:8088 (bind ...)` |
 | `include/.../webui_bind.hpp` / `src/webui_bind.cpp` | Web UI port constant and the bounded bind-retry loop | Pure retry/timeout logic (no sockets), so it is covered by `test/test_webui_bind.cpp` |
-| `test/test_map_cache.cpp` `test/test_http_app.cpp` `test/test_map_listener.cpp` `test/test_vision_cache.cpp` `test/test_vision_routes.cpp` `test/test_param_routes.cpp` `test/test_gamepad_mapping.cpp` `test/test_gamepad_routes.cpp` | gtest | ROS-independent; pins `MapCache`/ETag/metadata/vision/parameter/gamepad API contracts (shares `test/stub_param_source.hpp`) |
+| `include/.../arm_manual.hpp` / `src/manual_arm_controller.cpp` / `src/arm_worker.cpp` / `src/arm_routes.cpp` | Arm manual jogging: `/api/arm/manual/{status,apply,stop}`; `ManualArmController` holds the target and `ArmWorker` applies it | Joint limits and rate shared with `umeonigiri_arm_kinematics` |
+| `include/.../robot_model_routes.hpp` / `src/robot_model_routes.cpp` | `/api/robot/urdf` and `/api/robot/meshes/*.stl` for the Web UI 3D arm view | Serves the URDF + STLs the browser renders with vendored three.js (`webui/vendor/three/`) |
+| `webui/js/arm_manual.js` `arm_view3d.js` `arm_kinematics.js` `urdf_loader.js` | 4-DOF arm manual panel, 3D view, forward-kinematics mirror, URDF/STL loader | Buildless ES modules; kinematics mirrors `arm_ik_4dof.hpp` |
+| `test/test_map_cache.cpp` `test/test_http_app.cpp` `test/test_map_listener.cpp` `test/test_vision_cache.cpp` `test/test_vision_routes.cpp` `test/test_param_routes.cpp` `test/test_gamepad_mapping.cpp` `test/test_gamepad_routes.cpp` `test/test_arm_manual.cpp` `test/test_arm_routes.cpp` | gtest | ROS-independent; pins `MapCache`/ETag/metadata/vision/parameter/gamepad/arm API contracts (shares `test/stub_param_source.hpp`) |
 | `launch/umeonigiri_webnav.launch.py` | Launch file | Kept in Python |
 | `webui/index.html` `webui/style.css` `webui/app.js` `webui/js/*.js` | Dashboard UI and ES modules | Buildless vanilla JS; MJPEG attached after `load`; `js/param_panel.js` handles parameter editing (fetches list only when opened) |
 
@@ -106,7 +110,7 @@ Migrated from `ament_python` to `ament_cmake` on 2026-10-05. Executable names re
 | `src/detection_node.cpp` | `rclcpp` node `umeonigiri_vision`; skips inference when subscriber count is 0 | Does not drop subscription on inference failure |
 | `src/hand_landmarks_node.cpp` | `rclcpp` node `hand_landmarks`; publishes an empty array **once** when `hand_timeout_sec` expires | Detection timestamp is **processing completion** time (slow inference eats into timeout budget) |
 | `src/pc_camera_node.cpp` | `rclcpp` node `pc_camera`; publishes `/camera/image_raw` via `cv::VideoCapture` | Logs error and reopens periodically if device is absent instead of crashing |
-| `src/yolo_grasp_node.cpp` / `src/rknn_yolo.cpp` | `rclcpp` node `yolo_grasp`; NPU inference + grasp candidates; `use_topic_input:=true` subscribes to ROS image topic | V4L2 direct capture remains default; in topic mode, draws only when subscribers exist |
+| `src/yolo_grasp_node.cpp` / `src/rknn_yolo.cpp` / `src/rknn_fastsam_boxes.cpp` | `rclcpp` node `yolo_grasp`; NPU YOLO inference + FastSAM-S class-agnostic proposals + grasp candidates; `use_topic_input:=true` subscribes to ROS image topic | V4L2 direct capture default; YOLO runs on NPU cores 0-1 and FastSAM on core 2; frames are stamped with the reconstructed V4L2 capture time (publish is event-driven, `vision_output_fps` 30, `vision_display_fps` 30) |
 | `include/.../detection_msg.hpp` / `publish_rate_gate.hpp` | Detection message `id`/numeric ID contract and publish rate cap | Both pinned by gtest |
 | `scripts/download_model.py` | Model downloader | **Kept in Python**; network fetch only, porting to C++ would just add a `libcurl` dependency |
 
@@ -122,26 +126,26 @@ Migrated from `ament_python` to `ament_cmake` on 2026-10-05. Executable names re
 
 | File | Lines | Role | Notes |
 |---|---|---|---|
-| `src/main.cpp` | 47 | `setup`/`loop` and wiring only | Arduino dependencies guarded with `#ifdef ARDUINO` |
-| `src/command_dispatch.cpp` | 112 | RX FSM (header → type → payload → checksum) and dispatch to mechanisms | Holds chassis and arm as member instances |
-| `src/base_chassis.cpp` / `src/arm.cpp` | 50 / 50 | Drive base (protocol has 6ch steering; physical robot has 4-wheel steering — see `robot:` section), 4-DOF arm (yaw, shoulder, elbow, wrist) + gripper | No static instances; initializer list shows construction order |
-| `src/feedback.cpp` | 34 | Periodic `FB_STATE` transmission | Interval defined by `config::kFeedbackIntervalMs` |
-| `src/hal/*.cpp` | 25–61 | LEDC wrapper / PWM servo / console servo / motor / protocol UART | Isolates 2.x vs 3.x API differences |
+| `src/main.cpp` | 77 | `setup`/`loop` and wiring only | Arduino dependencies guarded with `#ifdef ARDUINO` |
+| `src/command_dispatch.cpp` | 284 | RX FSM (header → type → payload → checksum) and dispatch to mechanisms | Holds chassis and arm as member instances |
+| `src/base_chassis.cpp` / `src/arm.cpp` | 233 / 309 | Drive base (protocol has 6ch steering; physical robot has 4-wheel steering — see `robot:` section), 4-DOF arm (yaw, shoulder, elbow, wrist) + gripper | No static instances; initializer list shows construction order |
+| `src/feedback.cpp` | 166 | Periodic `FB_STATE` transmission | Interval defined by `config::kFeedbackIntervalMsActive` (`meister_config.h`) |
+| `src/hal/*.cpp` | 40–525 | LEDC wrapper / PWM servo / console servo / motor / protocol UART / bus codec / BNO055 IMU | Isolates 2.x vs 3.x API differences |
 | `include/hal/generated_config.h` | Generated | Generated from `ros/config/meister_robot.yaml` via `tools/gen_config.py` (Python output removed 2026-10-05) | Shared by both firmware and PC-side bridge |
 | `include/meister_config.h` | Handwritten | `MSTE_*` macros and backend selection only; constants live in generated file | Includes the generated header |
-| `include/meister_protocol.h` | 197 | `TypeId`, axis counts, value ranges, sizes, `Frame` struct, function declarations | Compiled directly by PC bridge — no dual definitions |
-| `src/meister_protocol.cpp` | 178 | Encode / decode / checksum | Arduino-independent |
-| `test/test_protocol/` `test/test_bus_protocol/` `test/test_kinematics/` | — | Unity tests (`pio test -e native`, 55 cases) | All Arduino-independent |
+| `include/meister_protocol.h` | 202 | `TypeId`, axis counts, value ranges, sizes, `Frame` struct, function declarations | Compiled directly by PC bridge — no dual definitions |
+| `src/meister_protocol.cpp` | 382 | Encode / decode / checksum | Arduino-independent |
+| `test/test_protocol/` `test/test_bus_protocol/` `test/test_kinematics/` | — | Unity tests (`pio test -e native`, 65 cases) | All Arduino-independent |
 
 ### Pin Assignment Duplication Resolved
 
-`platformio.ini` `build_flags` supplies `-D`, and `include/meister_config.h` holds fallbacks and constant tables (`kSteerPins` / `kArmPins` / `kGripperPin`; DC motor drive moved to the FOC board so `kMotorPins` was removed). `src/` never references `MSTE_*` macros directly.
+`platformio.ini` `build_flags` supplies `-D`, and `include/meister_config.h` holds fallbacks and constant tables (`kSteerPins` / `kArmPins` / `kGripperPin`; DC motor drive moved to the FOC board so `kMotorPins` was removed). `src/` never reads configuration `MSTE_*` values directly; the one exception is `MSTE_LOG` in `src/main.cpp` and `src/imu_reporter.cpp`, which is a logging macro, not a tunable.
 
 ### Planned Structure (Agreed 2026-09-27; `main.cpp` Split and `meister_config.h` Consolidation Complete)
 
 ```
 firmware/
-├── main/                     PlatformIO project for MSTE binary protocol
+├── main_board/               PlatformIO project for MSTE binary protocol
 │   ├── include/
 │   │   ├── meister_config.h        ★ Single source of truth for config (pins / servo IDs / axes / ranges)
 │   │   ├── meister_protocol.h      Protocol codec (axis counts derived from config)
@@ -196,11 +200,13 @@ main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
 
 | Target | Command | Current Status |
 |---|---|---|
-| Firmware protocol / bus codec / kinematics | `cd firmware/main_board && pio test -e native` | 55 cases |
-| Bridge (C++, gtest) | `colcon test --packages-select umeonigiri_serial_bridge` | 67 tests (61 gtest + 6 CTest) |
-| Vision (C++, gtest) | `colcon test --packages-select umeonigiri_vision` | 54 cases (no real model required) |
-| Firmware build | `cd firmware/main_board && pio run -e esp32dev -e esp32dev_usbuart` | 2 envs |
-| Full build | `./build` | 7 packages |
+| Firmware protocol / bus codec / kinematics | `cd firmware/main_board && pio test -e native` | 65 cases |
+| ROS 2 C++/pytest suites (all packages) | `BUILD_TESTING=ON ./build && cd ros && colcon test` | bridge, vision, webnav, autonomy, lidar, moveit_config |
+| Bridge only (C++, gtest) | `colcon test --packages-select umeonigiri_serial_bridge` | 159 gtest cases |
+| Vision (C++, gtest) | `colcon test --packages-select umeonigiri_vision` | 111 gtest cases (no real model required) |
+| Python bench tools / WebUI Node tests | `pytest tools/tests` and `node --test ros/src/umeonigiri_webnav/test/*.mjs` | see `tools/ci_quality_gate.sh` |
+| Firmware build | `cd firmware/main_board && pio run -e esp32dev -e esp32dev_usbuart -e esp32s3dev_usbuart` | 3 envs |
+| Full build | `./build` | 8 packages |
 | Communication check | `ros2 run umeonigiri_serial_bridge umeonigiri_comm_check --port /dev/ttyUSB0` | 3 steps |
 | `FB_STATE` rate measurement | `ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --expect-hz 100` | — |
 
@@ -213,8 +219,8 @@ main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
 | `firmware/main_board/platformio.ini` | Build envs and `MSTE_*` overrides (defaults live in `firmware/main_board/include/meister_config.h`) |
 | `ros/src/umeonigiri_description/config/*.yaml` | URDF / Nav2 parameters / bridge (for `ros_gz`; **excludes** serial config) |
 | `build` / `launch` / `launch_arm_gasp.sh` / `launch_vision.sh` / `kill.sh` | Build and launch scripts. `launch` sets `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` (replacing deprecated `ROS_LOCALHOST_ONLY=1`) to avoid VPN multicast issues (**child processes only**; not inherited by `ros2` CLI in separate terminals) |
-| `firmware/foc_rover/`, `firmware/foc_sensorless/`, `firmware/m5stack_imu/` | Independent PlatformIO firmware projects for MKS ESP32 FOC V2.0 drive (sensored & sensorless) and M5Stack Tab5 BMI270 IMU |
-| `android/`, `android-skeleton/`, `tools/` | `MeisterVision` Android helper app, `android-skeleton/` MediaPipe hand-landmark prototype, and utility scripts (`gen_config.py`, `verify_urdf_render.py`, `fastsam/`, `grasp/`, `rknn/`, `voice_cmd_proto/`, `vision/`, `nlu_train/`, `rocker_bogie_sim/`) |
+| `firmware/foc_rover/`, `firmware/foc_sensorless/`, `firmware/m5stack_imu/`, `firmware/imu_preview/`, `firmware/pwm_servo_adjust/` | Independent PlatformIO firmware projects: MKS ESP32 FOC V2.0 drive (sensored & sensorless), M5Stack Tab5 BMI270 IMU, GY-BNO055 preview, and a standalone PWM servo bench (`firmware/foc_test/` was removed, merged into `foc_rover/`) |
+| `android/`, `android-skeleton/`, `tools/`, `scripts/` | `MeisterVision` Android helper app, `android-skeleton/` MediaPipe hand-landmark prototype, utility scripts (`gen_config.py`, `verify_urdf_render.py`, `ci_quality_gate.sh`, `run_autonomy_bench.sh`, `servo_bus/`, `waveshare25514.py`, `tests/`, `fastsam/`, `grasp/`, `rknn/`, `voice_cmd_proto/`, `vision/`, `nlu_train/`, `rocker_bogie_sim/`), and the fast launch/build C++ helpers under `scripts/` |
 
 ---
 
