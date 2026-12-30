@@ -279,7 +279,7 @@ def main():
             and theme_info.get("h") >= 32
             and persisted["theme"] == "dark"
             and persisted["bg"] != light_bg
-            and persisted["meta"] == "#09090b"
+            and persisted["meta"] == "#0a0a0a"
             and persisted["metaCount"] == 1
             and persisted["estop"] == "rgb(200, 30, 30)"
             and back_to_system["pref"] == "system"
@@ -305,7 +305,7 @@ def main():
         })""")
         explicit_light_ok = (
             explicit_light["theme"] == "light"
-            and explicit_light["bg"] == "rgb(244, 244, 245)"
+            and explicit_light["bg"] == "rgb(245, 245, 245)"
             and explicit_light["estop"] == "rgb(200, 30, 30)"
         )
         print(f"[{'PASS' if explicit_light_ok else 'FAIL'}] edge  explicit-light-under-os-dark {explicit_light}")
