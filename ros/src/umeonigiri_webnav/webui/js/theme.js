@@ -6,7 +6,7 @@
 export const THEME_STORAGE_KEY = 'meister.theme.v1';
 export const THEME_PREFS = ['system', 'light', 'dark'];
 
-const THEME_COLORS = { light: '#f4f4f5', dark: '#09090b' };
+const THEME_COLORS = { light: '#f5f5f5', dark: '#0a0a0a' };
 const NEXT_PREF = { system: 'light', light: 'dark', dark: 'system' };
 
 export function normalizeThemePref(pref) {
