@@ -35,8 +35,12 @@
 #include <vision_msgs/msg/detection2_d_array.hpp>
 #include <vision_msgs/msg/object_hypothesis_with_pose.hpp>
 
+#include "umeonigiri_vision/box_background_filter.hpp"
 #include "umeonigiri_vision/box_center_filter.hpp"
+#include "umeonigiri_vision/cross_class_nms.hpp"
 #include "umeonigiri_vision/detection_msg.hpp"
+#include "umeonigiri_vision/grasp_estimator.hpp"
+#include "umeonigiri_vision/image_enhancer.hpp"
 #include "umeonigiri_vision/image_util.hpp"
 #include "umeonigiri_vision/multi_object_tracker.hpp"
 #include "umeonigiri_vision/publish_rate_gate.hpp"
@@ -71,6 +75,16 @@ bool ValidBacklightComp(int64_t v)
   return v == -1 || (v >= 0 && v <= 160);
 }
 
+bool ValidSharpness(int64_t v)
+{
+  return v == -1 || (v >= 0 && v <= 6);
+}
+
+bool ValidContrast(int64_t v)
+{
+  return v == -1 || (v >= 0 && v <= 64);
+}
+
 struct V4l2CameraConfig
 {
   bool dynamic_fps = false;      // false -> V4L2_CID_EXPOSURE_AUTO_PRIORITY=0 (anti-blur / fixed 30fps)
@@ -78,6 +92,8 @@ struct V4l2CameraConfig
   int exposure = -1;             // -1 = auto (Aperture Priority), >=1 = manual exposure_time_absolute
   int wb_temp = -1;              // -1 = auto WB, >=2800 = manual white_balance_temperature [K]
   int backlight_comp = -1;       // -1 = leave default, >=0 = V4L2_CID_BACKLIGHT_COMPENSATION
+  int sharpness = -1;            // -1 = leave default, 0..6 = V4L2_CID_SHARPNESS
+  int contrast = -1;             // -1 = leave default, 0..64 = V4L2_CID_CONTRAST
 };
 
 #ifdef __linux__
@@ -126,11 +142,18 @@ void ApplyV4l2CameraControls(
   if (cfg.backlight_comp >= 0) {
     SetV4l2Ctrl(fd, V4L2_CID_BACKLIGHT_COMPENSATION, cfg.backlight_comp);
   }
+  if (cfg.sharpness >= 0) {
+    SetV4l2Ctrl(fd, V4L2_CID_SHARPNESS, cfg.sharpness);
+  }
+  if (cfg.contrast >= 0) {
+    SetV4l2Ctrl(fd, V4L2_CID_CONTRAST, cfg.contrast);
+  }
   ::close(fd);
   RCLCPP_INFO(
     logger,
-    "V4L2 カメラ制御適用 (%s): dynamic_fps=%s, power_line=%dHz, exposure=%d, wb_temp=%d",
-    path.c_str(), cfg.dynamic_fps ? "on" : "off", cfg.power_line_hz, cfg.exposure, cfg.wb_temp);
+    "V4L2 カメラ制御適用 (%s): dynamic_fps=%s, power_line=%dHz, exposure=%d, wb_temp=%d, sharp=%d, contrast=%d",
+    path.c_str(), cfg.dynamic_fps ? "on" : "off", cfg.power_line_hz, cfg.exposure, cfg.wb_temp,
+    cfg.sharpness, cfg.contrast);
 }
 #else
 void ApplyV4l2CameraControls(
@@ -138,148 +161,6 @@ void ApplyV4l2CameraControls(
 {
 }
 #endif
-// Min/max contour area ratio within ROI to reject noise and full-frame background.
-constexpr float kMinContourRatio = 0.12F;
-constexpr float kMaxContourRatio = 0.95F;
-struct GraspTarget
-{
-  cv::Point2f center;
-  cv::Size2f size;
-  float angle_deg = 0.0F;
-  cv::RotatedRect rect;
-};
-
-bool ExtractBestGraspFromMask(
-  const cv::Mat & binary, int x0, int y0, float roi_area, GraspTarget & out)
-{
-  if (binary.empty() || binary.type() != CV_8UC1 ||
-      !std::isfinite(roi_area) || roi_area <= 0.0F) {
-    return false;
-  }
-  std::vector<std::vector<cv::Point>> contours;
-  cv::findContours(binary, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-  const std::vector<cv::Point> * best = nullptr;
-  double best_area = 0.0;
-  for (const auto & contour : contours) {
-    const double area = cv::contourArea(contour);
-    if (area < roi_area * kMinContourRatio || area > roi_area * kMaxContourRatio) {
-      continue;
-    }
-    if (best == nullptr || area > best_area) {
-      best = &contour;
-      best_area = area;
-    }
-  }
-  if (best == nullptr) {
-    return false;
-  }
-
-  cv::RotatedRect rect = cv::minAreaRect(*best);
-  rect.center.x += static_cast<float>(x0);
-  rect.center.y += static_cast<float>(y0);
-  // Align gripper opening along major axis; cv::minAreaRect angle is in (-90, 0].
-  float width = rect.size.width;
-  float height = rect.size.height;
-  float angle = rect.angle;
-  if (width < height) {
-    std::swap(width, height);
-    angle += 90.0F;
-  }
-  if (angle > 90.0F) {
-    angle -= 180.0F;
-  }
-  out.center = rect.center;
-  out.size = cv::Size2f(width, height);
-  out.angle_deg = angle;
-  out.rect = rect;
-  return true;
-}
-
-bool ComputeGrasp(const cv::Mat & image_bgr, const YoloBox & box, GraspTarget & out)
-{
-  if (image_bgr.empty() || image_bgr.type() != CV_8UC3 ||
-      !std::isfinite(box.x0) || !std::isfinite(box.y0) ||
-      !std::isfinite(box.x1) || !std::isfinite(box.y1)) {
-    return false;
-  }
-  const int x0 = std::clamp(static_cast<int>(box.x0), 0, image_bgr.cols);
-  const int y0 = std::clamp(static_cast<int>(box.y0), 0, image_bgr.rows);
-  const int x1 = std::clamp(static_cast<int>(box.x1), 0, image_bgr.cols);
-  const int y1 = std::clamp(static_cast<int>(box.y1), 0, image_bgr.rows);
-  if (x1 - x0 < 12 || y1 - y0 < 12) {
-    return false;
-  }
-  const int roi_w = x1 - x0;
-  const int roi_h = y1 - y0;
-  const cv::Mat roi = image_bgr(cv::Rect(x0, y0, roi_w, roi_h));
-
-  // Cap grasp-contour analysis ROI to 160px on its longest side (4x fewer pixels on 320x240)
-  // while preserving orientation accuracy and reusing thread_local scratch buffers.
-  constexpr int kMaxGraspRoiDim = 160;
-  const int max_dim = std::max(roi_w, roi_h);
-  const int min_dim = std::min(roi_w, roi_h);
-  const float cand_scale = (max_dim > kMaxGraspRoiDim)
-    ? (static_cast<float>(kMaxGraspRoiDim) / static_cast<float>(max_dim))
-    : 1.0F;
-  // Skip downscaling narrow strips where clamping the short side to 12 px would distort aspect ratio.
-  const bool do_downscale =
-    cand_scale < 1.0F && (static_cast<float>(min_dim) * cand_scale >= 12.0F);
-  thread_local cv::Mat work_bgr;
-  thread_local cv::Mat gray;
-  thread_local cv::Mat binary;
-  thread_local cv::Mat edges;
-
-  const cv::Mat * src = &roi;
-  float inv_x = 1.0F;
-  float inv_y = 1.0F;
-  if (do_downscale) {
-    const int sw = std::max(12, static_cast<int>(std::lround(roi_w * cand_scale)));
-    const int sh = std::max(12, static_cast<int>(std::lround(roi_h * cand_scale)));
-    cv::resize(roi, work_bgr, cv::Size(sw, sh), 0.0, 0.0, cv::INTER_AREA);
-    src = &work_bgr;
-    inv_x = static_cast<float>(roi_w) / static_cast<float>(sw);
-    inv_y = static_cast<float>(roi_h) / static_cast<float>(sh);
-  }
-
-  cv::cvtColor(*src, gray, cv::COLOR_BGR2GRAY);
-  cv::GaussianBlur(gray, gray, cv::Size(3, 3), 0);
-  const float work_area = static_cast<float>(gray.rows * gray.cols);
-
-  auto rescale_out = [&](GraspTarget & t) {
-    if (do_downscale) {
-      const float inv_avg = 0.5F * (inv_x + inv_y);
-      t.center.x = static_cast<float>(x0) + t.center.x * inv_x;
-      t.center.y = static_cast<float>(y0) + t.center.y * inv_y;
-      t.size.width *= inv_avg;
-      t.size.height *= inv_avg;
-      t.rect.center = t.center;
-      t.rect.size.width *= inv_avg;
-      t.rect.size.height *= inv_avg;
-    } else {
-      t.center.x += static_cast<float>(x0);
-      t.center.y += static_cast<float>(y0);
-      t.rect.center = t.center;
-    }
-  };
-
-  // Stage 1: Otsu thresholding
-  cv::threshold(gray, binary, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
-  if (ExtractBestGraspFromMask(binary, 0, 0, work_area, out)) {
-    rescale_out(out);
-    return true;
-  }
-
-  // Stage 2: Canny + dilation fallback for low-contrast targets
-  static const cv::Mat kDilateKernel =
-    cv::getStructuringElement(cv::MORPH_RECT, cv::Size(5, 5));
-  cv::Canny(gray, edges, 40.0, 120.0);
-  cv::dilate(edges, edges, kDilateKernel);
-  if (ExtractBestGraspFromMask(edges, 0, 0, work_area, out)) {
-    rescale_out(out);
-    return true;
-  }
-  return false;
-}
 
 }  // namespace
 
@@ -300,11 +181,14 @@ public:
     bool dual_scale_enabled = true,
     float dual_scale_zoom = 0.55F,
     int coord_width = kCaptureWidth,
-    int coord_height = kCaptureHeight)
+    int coord_height = kCaptureHeight,
+    int tracker_max_emit_missed = -1,
+    bool auto_low_light_enhance = true)
   : node_(node), device_(device), conf_(conf), iou_(iou),
     roi_zoom_ratio_(std::clamp(roi_zoom_ratio, 0.35F, 1.0F)),
     dual_scale_enabled_(dual_scale_enabled),
     dual_scale_zoom_(std::clamp(dual_scale_zoom, 0.35F, 0.90F)),
+    auto_low_light_enhance_(auto_low_light_enhance),
     camera_cfg_(camera_cfg),
     topic_input_(topic_input),
     frame_id_(frame_id), display_period_(display_fps > 0.0 ? 1.0 / display_fps : 0.0),
@@ -321,7 +205,7 @@ public:
     publish_gate_(detection_fps),
     // Allow 5% jitter margin so 15 Hz display locks cleanly onto a 30 Hz USB camera without skipping to 10 Hz.
     display_gate_(display_fps > 0.0 ? display_fps * 1.05 : 0.0),
-    tracker_(MakeTrackerConfig(tracker_min_hits, tracker_max_missed, conf)),
+    tracker_(MakeTrackerConfig(tracker_min_hits, tracker_max_missed, conf, tracker_max_emit_missed)),
     fastsam_(fastsam_model.empty() ? nullptr : std::make_unique<RknnFastSam>(fastsam_model))
   {
     if (!detector_.ok()) {
@@ -347,10 +231,33 @@ public:
         ? static_cast<float>(std::clamp(hi, 0.005, 1.0)) : 0.35F;
     }
     if (fastsam_all_enabled_) {
+      TrackerConfig fs_cfg{};
+      fs_cfg.min_hits = 2;
+      fs_cfg.max_missed = 3;
+      fs_cfg.max_emit_missed = 1;
+      fs_cfg.high_score_thres = fastsam_all_conf_;
+      fs_cfg.low_spawn_thres = fastsam_all_conf_;
+      fs_cfg.adaptive_smoothing = true;
+      fs_cfg.min_alpha = 0.25F;
+      fs_cfg.jitter_deadzone_px = 6.0F;
+      fastsam_tracker_ = MultiObjectTracker(fs_cfg);
       RCLCPP_INFO(node_->get_logger(),
-        "FastSAM クラス不問検出を有効化: interval=%.2fs conf=%.2f area=[%.4f, %.2f]",
+        "FastSAM クラス不問検出を有効化 (専用トラッカー安定化): interval=%.2fs conf=%.2f area=[%.4f, %.2f]",
         fastsam_all_interval_s_, fastsam_all_conf_,
         fastsam_min_area_ratio_, fastsam_max_area_ratio_);
+    }
+    const bool fastsam_refine_req =
+      node_->declare_parameter<bool>("fastsam_refine_target", true);
+    fastsam_refine_target_ =
+      fastsam_refine_req && fastsam_ && fastsam_->ok() && !fastsam_all_enabled_;
+    {
+      const double rv = node_->declare_parameter<double>("fastsam_refine_interval_s", 0.25);
+      fastsam_refine_interval_s_ = std::isfinite(rv) ? std::clamp(rv, 0.1, 2.0) : 0.25;
+    }
+    if (fastsam_refine_target_) {
+      RCLCPP_INFO(node_->get_logger(),
+        "FastSAM Core2 非同期トップターゲット把持精密化を有効化: interval=%.2fs",
+        fastsam_refine_interval_s_);
     }
     pub_detections_ = node_->create_publisher<vision_msgs::msg::Detection2DArray>("detections", 10);
     // Match Web UI SensorDataQoS to drop stale annotated frames.
@@ -464,11 +371,91 @@ public:
 
   void StartFastSamLoop()
   {
-    if (!fastsam_all_enabled_ ||
-        fastsam_loop_started_.exchange(true, std::memory_order_acq_rel)) {
-      return;
+    if (fastsam_all_enabled_ &&
+        !fastsam_loop_started_.exchange(true, std::memory_order_acq_rel)) {
+      fastsam_thread_ = std::thread([this] {FastSamLoop();});
     }
-    fastsam_thread_ = std::thread([this] {FastSamLoop();});
+    if (fastsam_refine_target_ && compute_grasp_in_node_ &&
+        !fastsam_refine_started_.exchange(true, std::memory_order_acq_rel)) {
+      fastsam_refine_thread_ = std::thread([this] {FastSamRefineLoop();});
+    }
+  }
+
+  // Non-blocking Core-2 FastSAM refinement of the top-ranked detection ROI (3-5 Hz).
+  // Runs completely off the YOLO inference path so detection FPS stays locked at full speed.
+  void FastSamRefineLoop()
+  {
+    auto next_run = std::chrono::steady_clock::now();
+    uint64_t last_seq = 0;
+    while (!stop_.load(std::memory_order_acquire)) {
+      const auto now = std::chrono::steady_clock::now();
+      if (now < next_run) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        continue;
+      }
+      const bool has_sub =
+        pub_annotated_->get_subscription_count() > 0 ||
+        pub_grasp_->get_subscription_count() > 0 ||
+        pub_detections_->get_subscription_count() > 0 ||
+        pub_target_->get_subscription_count() > 0;
+      if (!has_sub) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        continue;
+      }
+      cv::Mat frame;
+      YoloBox top_box{};
+      bool have_box = false;
+      uint64_t seq = 0;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!latest_.empty() && !boxes_.empty()) {
+          frame = latest_;
+          top_box = boxes_.front();
+          have_box = true;
+          seq = latest_seq_;
+        }
+      }
+      if (!have_box || frame.empty() || seq == last_seq) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        continue;
+      }
+      const int x0 = std::clamp(static_cast<int>(top_box.x0), 0, frame.cols);
+      const int y0 = std::clamp(static_cast<int>(top_box.y0), 0, frame.rows);
+      const int x1 = std::clamp(static_cast<int>(top_box.x1), 0, frame.cols);
+      const int y1 = std::clamp(static_cast<int>(top_box.y1), 0, frame.rows);
+      const cv::Rect roi(x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0));
+      if (roi.width < 12 || roi.height < 12) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        continue;
+      }
+      last_seq = seq;
+      next_run = now +
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+          std::chrono::duration<double>(fastsam_refine_interval_s_));
+      try {
+        cv::Mat mask;
+        bool seg_ok = false;
+        {
+          std::lock_guard<std::mutex> fslock(fastsam_mutex_);
+          seg_ok = fastsam_->SegmentBestMask(frame, roi, mask);
+        }
+        if (seg_ok && mask.cols >= roi.x + roi.width && mask.rows >= roi.y + roi.height) {
+          GraspTarget refined{};
+          if (ExtractBestGraspFromMask(
+                mask(roi), roi.x, roi.y, static_cast<float>(roi.area()), refined)) {
+            std::lock_guard<std::mutex> rlock(refined_grasp_mutex_);
+            refined_grasp_ = refined;
+            refined_grasp_box_ = top_box;
+            refined_grasp_at_ = std::chrono::steady_clock::now();
+            has_refined_grasp_ = true;
+          }
+        }
+      } catch (const std::exception & e) {
+        RCLCPP_WARN_THROTTLE(
+          node_->get_logger(), *node_->get_clock(), 5000,
+          "FastSAM 非同期把持精密化に失敗: %s", e.what());
+      }
+    }
   }
 
   void FastSamLoop()
@@ -480,6 +467,15 @@ public:
       const auto now = std::chrono::steady_clock::now();
       if (now < next_run) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        continue;
+      }
+      const bool has_sub =
+        pub_annotated_->get_subscription_count() > 0 ||
+        pub_grasp_->get_subscription_count() > 0 ||
+        pub_detections_->get_subscription_count() > 0 ||
+        pub_target_->get_subscription_count() > 0;
+      if (!has_sub) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
         continue;
       }
       cv::Mat frame;
@@ -538,14 +534,39 @@ public:
         if (ratio < fastsam_min_area_ratio_ || ratio > fastsam_max_area_ratio_) {
           continue;
         }
+        BackgroundBoxFilterConfig fs_bg_cfg{};
+        fs_bg_cfg.max_area_ratio = fastsam_max_area_ratio_;
+        fs_bg_cfg.max_side_ratio = 0.85F;
+        fs_bg_cfg.border_touch_max_area = 0.22F;
+        if (IsBackgroundOrFrameBox(x0, y0, x1, y1, -1, frame.cols, frame.rows, fs_bg_cfg)) {
+          continue;
+        }
+        if (IsSpecularHighlightBox(frame, x0, y0, x1, y1)) {
+          continue;
+        }
         filtered.push_back({x0, y0, x1, y1, b.score});
-        if (filtered.size() >= 16) {
+        if (filtered.size() >= 24) {
+          break;
+        }
+      }
+      SuppressNestedDuplicates(filtered, 0.45F, 0.80F);
+      std::vector<TrackInputBox> fs_inputs;
+      fs_inputs.reserve(filtered.size());
+      for (const auto & f : filtered) {
+        fs_inputs.push_back({f.x0, f.y0, f.x1, f.y1, f.score, -1});
+      }
+      const auto fs_tracked = fastsam_tracker_.Update(fs_inputs);
+      std::vector<FastSamBox> stable;
+      stable.reserve(std::min<size_t>(fs_tracked.size(), 16));
+      for (const auto & t : fs_tracked) {
+        stable.push_back({t.x0, t.y0, t.x1, t.y1, t.score});
+        if (stable.size() >= 16) {
           break;
         }
       }
       {
         std::lock_guard<std::mutex> lock(fastsam_boxes_mutex_);
-        fastsam_boxes_ = std::move(filtered);
+        fastsam_boxes_ = std::move(stable);
         fastsam_boxes_at_ = std::chrono::steady_clock::now();
       }
     }
@@ -577,10 +598,10 @@ public:
         const float area_b = std::max(0.0F, fb.x1 - fb.x0) * std::max(0.0F, fb.y1 - fb.y0);
         const float total = area_a + area_b - inter;
         const float iou = total > 1e-6F ? inter / total : 0.0F;
-        const bool center_inside =
-          (fb.x0 + fb.x1) * 0.5F >= b.x0 && (fb.x0 + fb.x1) * 0.5F <= b.x1 &&
-          (fb.y0 + fb.y1) * 0.5F >= b.y0 && (fb.y0 + fb.y1) * 0.5F <= b.y1;
-        if (iou > 0.35F || center_inside) {
+        // Drop sub-parts (e.g. LCD screen on remote, sticker on box) mostly inside a YOLO box,
+        // while keeping distinct adjacent objects that merely overlap at the edge.
+        const float contained_ratio = area_b > 1e-6F ? inter / area_b : 0.0F;
+        if (iou > 0.35F || contained_ratio > 0.80F) {
           duplicate = true;
           break;
         }
@@ -589,6 +610,16 @@ public:
         boxes.push_back({fb.x0, fb.y0, fb.x1, fb.y1, fb.score, -1});
       }
     }
+    std::sort(
+      boxes.begin(), boxes.end(),
+      [](const YoloBox & a, const YoloBox & b) {
+        const bool af = std::isfinite(a.score);
+        const bool bf = std::isfinite(b.score);
+        if (af != bf) {
+          return af;
+        }
+        return a.score > b.score;
+      });
   }
 
   void RequestStop()
@@ -615,6 +646,9 @@ public:
     }
     if (fastsam_thread_.joinable()) {
       fastsam_thread_.join();
+    }
+    if (fastsam_refine_thread_.joinable()) {
+      fastsam_refine_thread_.join();
     }
     for (auto & th : infer_workers_) {
       if (th.joinable()) {
@@ -673,6 +707,9 @@ public:
     }
     if (fastsam_thread_.joinable()) {
       fastsam_thread_.join();
+    }
+    if (fastsam_refine_thread_.joinable()) {
+      fastsam_refine_thread_.join();
     }
     for (auto & th : infer_workers) {
       if (th.joinable()) {
@@ -979,6 +1016,26 @@ private:
         }
         next_cam.backlight_comp = static_cast<int>(v);
         camera_changed = true;
+      } else if (name == "camera_sharpness" && p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
+        const int64_t v = p.as_int();
+        if (!ValidSharpness(v)) {
+          res.successful = false;
+          res.reason = "camera_sharpness must be -1 or in [0, 6]";
+          return res;
+        }
+        next_cam.sharpness = static_cast<int>(v);
+        camera_changed = true;
+      } else if (name == "camera_contrast" && p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
+        const int64_t v = p.as_int();
+        if (!ValidContrast(v)) {
+          res.successful = false;
+          res.reason = "camera_contrast must be -1 or in [0, 64]";
+          return res;
+        }
+        next_cam.contrast = static_cast<int>(v);
+        camera_changed = true;
+      } else if (name == "auto_low_light_enhance" && p.get_type() == rclcpp::ParameterType::PARAMETER_BOOL) {
+        auto_low_light_enhance_.store(p.as_bool(), std::memory_order_relaxed);
       }
     }
 
@@ -1011,11 +1068,13 @@ private:
     return res;
   }
 
-  static TrackerConfig MakeTrackerConfig(int min_hits, int max_missed, float conf)
+  static TrackerConfig MakeTrackerConfig(
+    int min_hits, int max_missed, float conf, int max_emit_missed = -1)
   {
     TrackerConfig cfg{};
     cfg.min_hits = std::max(1, min_hits);
     cfg.max_missed = std::max(0, max_missed);
+    cfg.max_emit_missed = (max_emit_missed < 0) ? -1 : max_emit_missed;
     if (std::isfinite(conf) && conf > 0.0F) {
       cfg.high_score_thres = std::min(cfg.high_score_thres, conf);
     }
@@ -1271,16 +1330,24 @@ private:
           : cur_conf;
         const float cur_iou = iou_.load(std::memory_order_relaxed);
         const float cur_zoom = roi_zoom_ratio_.load(std::memory_order_relaxed);
+
+        // Adaptive low-light / low-contrast enhancement (bypassed with zero copy on well-lit frames).
+        thread_local cv::Mat enhanced_buf;
+        LowLightConfig ll_cfg{};
+        ll_cfg.enabled = auto_low_light_enhance_.load(std::memory_order_relaxed);
+        const cv::Mat & infer_frame =
+          EnhanceLowLightIfNeeded(frame, enhanced_buf, ll_cfg) ? enhanced_buf : frame;
+
         std::vector<YoloBox> raw_boxes;
-        if (cur_zoom < 0.999F && frame.cols >= 64 && frame.rows >= 64) {
+        if (cur_zoom < 0.999F && infer_frame.cols >= 64 && infer_frame.rows >= 64) {
           const int roi_w = std::clamp(
-            static_cast<int>(std::lround(frame.cols * cur_zoom)), 32, frame.cols);
+            static_cast<int>(std::lround(infer_frame.cols * cur_zoom)), 32, infer_frame.cols);
           const int roi_h = std::clamp(
-            static_cast<int>(std::lround(frame.rows * cur_zoom)), 32, frame.rows);
-          const int roi_x = (frame.cols - roi_w) / 2;
-          const int roi_y = (frame.rows - roi_h) / 2;
+            static_cast<int>(std::lround(infer_frame.rows * cur_zoom)), 32, infer_frame.rows);
+          const int roi_x = (infer_frame.cols - roi_w) / 2;
+          const int roi_y = (infer_frame.rows - roi_h) / 2;
           // Clone to guarantee contiguous buffer for RGA hardware resize.
-          cv::Mat cropped = frame(cv::Rect(roi_x, roi_y, roi_w, roi_h)).clone();
+          cv::Mat cropped = infer_frame(cv::Rect(roi_x, roi_y, roi_w, roi_h)).clone();
           raw_boxes = detector_.DetectOnWorker(worker_idx, cropped, detect_conf, cur_iou);
           for (auto & b : raw_boxes) {
             b.x0 += static_cast<float>(roi_x);
@@ -1292,11 +1359,19 @@ private:
                    dual_scale_enabled_.load(std::memory_order_relaxed) &&
                    detector_.worker_count() >= 2) {
           raw_boxes = detector_.DetectDualScale(
-            worker_idx, worker_idx + 1, frame, detect_conf, cur_iou,
+            worker_idx, worker_idx + 1, infer_frame, detect_conf, cur_iou,
             dual_scale_zoom_.load(std::memory_order_relaxed));
         } else {
-          raw_boxes = detector_.DetectOnWorker(worker_idx, frame, detect_conf, cur_iou);
+          raw_boxes = detector_.DetectOnWorker(worker_idx, infer_frame, detect_conf, cur_iou);
         }
+        // Drop full-frame, frame-spanning edge bars, border-hugging background regions,
+        // and huge table/bed surfaces before tracking.
+        BackgroundBoxFilterConfig yolo_bg_cfg{};
+        yolo_bg_cfg.max_area_ratio = 0.62F;
+        yolo_bg_cfg.max_side_ratio = 0.85F;
+        yolo_bg_cfg.border_touch_max_area = 0.22F;
+        yolo_bg_cfg.bg_surface_max_area = 0.35F;
+        FilterBackgroundBoxes(raw_boxes, infer_frame.cols, infer_frame.rows, yolo_bg_cfg);
         // Serialize sequence check and tracker update so slower NPU workers cannot corrupt tracker state.
         std::vector<YoloBox> boxes;
         {
@@ -1309,21 +1384,40 @@ private:
         }
         AppendFastSamBoxes(boxes);
 
-        // Skip per-frame contour/Otsu/Canny grasp analysis unless /grasp_image or /target
-        // has a subscriber; OnGraspOnce service still computes grasp geometry on demand.
+        // Compute grasp geometry when enabled and any consumer is listening (capped to top-3 boxes).
+        // Top-0 prefers fresh async Core-2 FastSAM mask refinement and passes through periodic angle smoothing.
         const bool need_grasp = compute_grasp_in_node_ && (
           pub_grasp_->get_subscription_count() > 0 ||
-          pub_target_->get_subscription_count() > 0);
+          pub_target_->get_subscription_count() > 0 ||
+          pub_annotated_->get_subscription_count() > 0 ||
+          pub_detections_->get_subscription_count() > 0);
         std::vector<GraspTarget> grasps(boxes.size());
         std::vector<char> valid(boxes.size(), 0);
         if (!boxes.empty()) {
           if (need_grasp) {
-            // Limit per-frame Otsu/Canny contour analysis to top-K highest-confidence boxes
-            // so crowded scenes (15-20 detections) don't burn A76 CPU on background objects.
-            constexpr size_t kMaxGraspCandidates = 5;
+            constexpr size_t kMaxGraspCandidates = 8;
             const size_t limit = std::min(boxes.size(), kMaxGraspCandidates);
             for (size_t i = 0; i < limit; ++i) {
-              valid[i] = ComputeGrasp(frame, boxes[i], grasps[i]) ? 1 : 0;
+              if (i == 0 && fastsam_refine_target_) {
+                std::lock_guard<std::mutex> rlock(refined_grasp_mutex_);
+                if (has_refined_grasp_) {
+                  const double age_s = std::chrono::duration<double>(
+                    std::chrono::steady_clock::now() - refined_grasp_at_).count();
+                  if (age_s <= 0.65 &&
+                      refined_grasp_box_.class_id == boxes[0].class_id &&
+                      CrossClassBoxIoU(refined_grasp_box_, boxes[0]) >= 0.55F) {
+                    grasps[0] = refined_grasp_;
+                    valid[0] = 1;
+                  }
+                }
+              }
+              if (!valid[i]) {
+                valid[i] = ComputeGrasp(infer_frame, boxes[i], grasps[i]) ? 1 : 0;
+              }
+            }
+            {
+              std::lock_guard<std::mutex> glock(grasp_smoother_mutex_);
+              multi_grasp_smoother_.SmoothAll(boxes, grasps, valid);
             }
           }
         } else if (need_grasp && class_agnostic_grasp_fallback_ && frame.cols >= 4 && frame.rows >= 4) {
@@ -1458,7 +1552,9 @@ private:
         continue;
       }
       const bool is_target = i == 0;
-      const cv::Scalar color = is_target ? cv::Scalar(0, 255, 0) : cv::Scalar(200, 200, 200);
+      const cv::Scalar color = is_target
+        ? cv::Scalar(0, 255, 0)
+        : (boxes[i].class_id < 0 ? cv::Scalar(255, 200, 60) : cv::Scalar(200, 200, 200));
       const cv::Point p0(
         std::clamp(static_cast<int>(boxes[i].x0 * draw_scale), 0, canvas.cols - 1),
         std::clamp(static_cast<int>(boxes[i].y0 * draw_scale), 0, canvas.rows - 1));
@@ -1669,6 +1765,21 @@ private:
         detection.bbox.center.theta = (sx == sy)
           ? rad
           : std::atan2(std::sin(rad) * sy, std::cos(rad) * sx);
+        // Feed solid-material grasp centroid into /detections, clamped to +/-25% of bbox size
+        // around the bbox center so single-frame contour glitches cannot jump the IBVS target.
+        const float box_w = boxes[i].x1 - boxes[i].x0;
+        const float box_h = boxes[i].y1 - boxes[i].y0;
+        const float box_cx = 0.5F * (boxes[i].x0 + boxes[i].x1);
+        const float box_cy = 0.5F * (boxes[i].y0 + boxes[i].y1);
+        if (std::isfinite(grasps[i].center.x) && std::isfinite(grasps[i].center.y) &&
+            box_w > 0.0F && box_h > 0.0F) {
+          const float clamped_cx = std::clamp(
+            grasps[i].center.x, box_cx - 0.25F * box_w, box_cx + 0.25F * box_w);
+          const float clamped_cy = std::clamp(
+            grasps[i].center.y, box_cy - 0.25F * box_h, box_cy + 0.25F * box_h);
+          detection.bbox.center.position.x = static_cast<double>(clamped_cx) * sx;
+          detection.bbox.center.position.y = static_cast<double>(clamped_cy) * sy;
+        }
       }
       message.detections.push_back(std::move(detection));
     }
@@ -1692,6 +1803,7 @@ private:
   std::atomic<float> roi_zoom_ratio_;
   std::atomic<bool> dual_scale_enabled_;
   std::atomic<float> dual_scale_zoom_;
+  std::atomic<bool> auto_low_light_enhance_;
   V4l2CameraConfig camera_cfg_;
   std::mutex camera_cfg_mutex_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_handle_;
@@ -1725,10 +1837,22 @@ private:
   float fastsam_min_area_ratio_ = 0.0015F;
   float fastsam_max_area_ratio_ = 0.35F;
   std::vector<FastSamBox> fastsam_boxes_;
+  MultiObjectTracker fastsam_tracker_;
   std::chrono::steady_clock::time_point fastsam_boxes_at_{};
   std::mutex fastsam_boxes_mutex_;
   std::atomic<bool> fastsam_loop_started_{false};
   std::thread fastsam_thread_;
+  bool fastsam_refine_target_ = false;
+  double fastsam_refine_interval_s_ = 0.25;
+  std::atomic<bool> fastsam_refine_started_{false};
+  std::thread fastsam_refine_thread_;
+  std::mutex refined_grasp_mutex_;
+  GraspTarget refined_grasp_{};
+  YoloBox refined_grasp_box_{};
+  std::chrono::steady_clock::time_point refined_grasp_at_{};
+  bool has_refined_grasp_ = false;
+  MultiGraspPoseSmoother multi_grasp_smoother_{0.35F, 40.0F, 5};
+  std::mutex grasp_smoother_mutex_;
 
   cv::VideoCapture capture_;
   std::mutex mutex_;
@@ -1804,6 +1928,8 @@ std::shared_ptr<YoloGraspNode> CreateYoloGraspFromNode(
   const bool tracker_enabled = node->declare_parameter<bool>("tracker_enabled", true);
   const int tracker_min_hits = node->declare_parameter<int>("tracker_min_hits", 2);
   const int tracker_max_missed = node->declare_parameter<int>("tracker_max_missed", 4);
+  const int tracker_max_emit_missed = node->declare_parameter<int>("tracker_max_emit_missed", -1);
+  const bool auto_low_light_enhance = node->declare_parameter<bool>("auto_low_light_enhance", true);
   const bool class_agnostic_grasp_fallback =
     node->declare_parameter<bool>("class_agnostic_grasp_fallback", true);
   const std::string fastsam_model =
@@ -1840,6 +1966,10 @@ std::shared_ptr<YoloGraspNode> CreateYoloGraspFromNode(
   camera_cfg.wb_temp = read_camera_int("camera_wb_temp", -1, ValidWbTemp);
   camera_cfg.backlight_comp =
     read_camera_int("camera_backlight_comp", -1, ValidBacklightComp);
+  camera_cfg.sharpness =
+    read_camera_int("camera_sharpness", -1, ValidSharpness);
+  camera_cfg.contrast =
+    read_camera_int("camera_contrast", -1, ValidContrast);
 
   // Cap OpenCV thread pool so it does not starve Nav2/SLAM on RK3588.
   if (opencv_threads > 0) {
@@ -1852,7 +1982,8 @@ std::shared_ptr<YoloGraspNode> CreateYoloGraspFromNode(
     npu_workers, tracker_enabled, tracker_min_hits, tracker_max_missed,
     class_agnostic_grasp_fallback, fastsam_model, compute_grasp_in_node,
     capture_width, capture_height, roi_zoom_ratio, camera_cfg,
-    dual_scale_enabled, dual_scale_zoom, coord_width, coord_height);
+    dual_scale_enabled, dual_scale_zoom, coord_width, coord_height,
+    tracker_max_emit_missed, auto_low_light_enhance);
 }
 
 #ifdef UMEONIGIRI_COMPONENT_ONLY

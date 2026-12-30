@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <vector>
 
 #include <opencv2/imgproc.hpp>
@@ -150,13 +151,32 @@ bool RknnFastSam::DetectBoxes(
         float dist[4] = {0.0F, 0.0F, 0.0F, 0.0F};
         bool decode_ok = true;
         for (int side = 0; side < 4 && decode_ok; ++side) {
-          float sum = 0.0F;
-          float weighted = 0.0F;
+          float vals[32];
+          if (dfl_bins > 32) {
+            decode_ok = false;
+            break;
+          }
+          float vmax = -std::numeric_limits<float>::infinity();
           for (int bin = 0; bin < dfl_bins; ++bin) {
             const size_t idx =
               (static_cast<size_t>(side * dfl_bins + bin) * cells) + cell;
-            const float value = std::exp(
-              Dequant(reg[idx], reg_attr.zp, reg_attr.scale));
+            const float v = Dequant(reg[idx], reg_attr.zp, reg_attr.scale);
+            if (!std::isfinite(v)) {
+              decode_ok = false;
+              break;
+            }
+            vals[bin] = v;
+            if (v > vmax) {
+              vmax = v;
+            }
+          }
+          if (!decode_ok) {
+            break;
+          }
+          float sum = 0.0F;
+          float weighted = 0.0F;
+          for (int bin = 0; bin < dfl_bins; ++bin) {
+            const float value = std::exp(vals[bin] - vmax);
             if (!std::isfinite(value)) {
               decode_ok = false;
               break;

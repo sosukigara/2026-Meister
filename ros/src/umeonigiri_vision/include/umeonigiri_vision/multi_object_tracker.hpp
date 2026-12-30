@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -13,12 +14,20 @@ struct TrackerConfig
   float iou_threshold = 0.30F;      // Min IoU for same-class association
   int min_hits = 2;                 // Consecutive hits before emitting a high-score track
   int max_missed = 4;               // Max missed frames before dropping a track (covers alternating zoom phases)
-  float alpha = 0.65F;              // Alpha-beta position/size gain
+  float alpha = 0.65F;              // Alpha-beta position/size gain (fast motion)
   float beta = 0.25F;               // Alpha-beta velocity gain
   float high_score_thres = 0.40F;   // Stage-1 high-confidence threshold (ByteTrack)
   float low_spawn_thres = 0.22F;    // Minimum score for temporal-consensus tentative track spawn
   int low_score_min_hits = 4;       // Consecutive hits required to promote a low-score tentative track
   float missed_vel_damping = 0.80F; // Velocity decay per missed frame to prevent occlusion runaway
+  float cross_class_match_iou = 0.65F;  // Stage-3 fallback match IoU across classes (<=0 disables)
+  float class_vote_decay = 0.75F;       // Per-frame decay factor for class confidence votes
+  float class_switch_margin = 0.15F;    // Required relative vote lead to switch a track's class label
+  bool adaptive_smoothing = true;       // Lower EMA gain under small sub-deadzone jitter
+  float min_alpha = 0.20F;              // Minimum EMA gain for nearly stationary boxes
+  float jitter_deadzone_px = 6.0F;      // Motion threshold [px] where gain ramps from min_alpha to alpha
+  float missed_score_decay = 0.85F;     // Output score decay per missed frame (dampens ghosts)
+  int max_emit_missed = -1;             // Max missed frames still emitted (-1 = emit up to max_missed)
 };
 
 struct TrackInputBox
@@ -44,7 +53,11 @@ struct TrackedBox
   int missed = 0;
 };
 
-// ByteTrack-style multi-object tracker with global best-pair IoU matching and damped velocity prediction.
+// ByteTrack-style multi-object tracker with:
+// - global best-pair IoU matching (same-class Stage 1/2 + high-IoU cross-class Stage 3)
+// - hysteresis class voting (stops single-frame misclassification flicker & ID splits)
+// - velocity-adaptive EMA smoothing (damps static box jitter without lag on motion)
+// - missed-frame score decay and optional emit gating (suppresses stale ghosts)
 class MultiObjectTracker
 {
 public:
@@ -89,8 +102,11 @@ public:
       }
     }
 
-    MatchStage(detections, /*high_only=*/ true);
-    MatchStage(detections, /*high_only=*/ false);
+    MatchStage(detections, /*high_only=*/ true, /*allow_cross_class=*/ false);
+    MatchStage(detections, /*high_only=*/ false, /*allow_cross_class=*/ false);
+    if (cfg_.cross_class_match_iou > 0.0F) {
+      MatchStage(detections, /*high_only=*/ false, /*allow_cross_class=*/ true);
+    }
 
     for (size_t i = 0; i < detections.size(); ++i) {
       if (det_used_[i]) {
@@ -99,9 +115,8 @@ public:
       const auto & d = detections[i];
       const bool is_low = (d.score < cfg_.high_score_thres);
       if (is_low) {
-        // Temporal consensus promotion: allow persistent low-score small/distant objects (>= low_spawn_thres)
-        // to spawn a strict tentative track that only emits after low_score_min_hits consecutive frames.
-        // Always enforce regardless of min_hits so min_hits=1 never leaks single-frame low-score noise.
+        // Temporal consensus promotion: always enforce regardless of min_hits so min_hits=1
+        // never leaks single-frame low-score noise.
         if (d.score < cfg_.low_spawn_thres || cfg_.low_score_min_hits <= 0) {
           continue;
         }
@@ -118,6 +133,7 @@ public:
       tr.missed = 0;
       tr.matched_this_frame = true;
       tr.spawned_low = is_low;
+      tr.votes[0] = ClassVote{d.class_id, d.score, true};
       tracks_.push_back(tr);
     }
 
@@ -133,18 +149,21 @@ public:
         }),
       tracks_.end());
 
+    const int emit_limit = (cfg_.max_emit_missed >= 0) ? cfg_.max_emit_missed : cfg_.max_missed;
     std::vector<TrackedBox> out;
     out.reserve(tracks_.size());
     for (const auto & tr : tracks_) {
       const int req_hits = tr.spawned_low ? cfg_.low_score_min_hits : cfg_.min_hits;
-      if (tr.hits >= req_hits) {
+      if (tr.hits >= req_hits && tr.missed <= emit_limit) {
         TrackedBox b{};
         b.track_id = tr.id;
         b.x0 = tr.x0;
         b.y0 = tr.y0;
         b.x1 = tr.x1;
         b.y1 = tr.y1;
-        b.score = tr.score;
+        b.score = (tr.missed > 0)
+          ? (tr.score * std::pow(cfg_.missed_score_decay, static_cast<float>(tr.missed)))
+          : tr.score;
         b.class_id = tr.class_id;
         b.hits = tr.hits;
         b.missed = tr.missed;
@@ -178,6 +197,15 @@ public:
   }
 
 private:
+  static constexpr size_t kMaxClassVotes = 4;
+
+  struct ClassVote
+  {
+    int class_id = 0;
+    float weight = 0.0F;
+    bool valid = false;
+  };
+
   struct TrackState
   {
     uint64_t id = 0;
@@ -193,6 +221,7 @@ private:
     int missed = 0;
     bool matched_this_frame = false;
     bool spawned_low = false;
+    std::array<ClassVote, kMaxClassVotes> votes{};
   };
 
   struct MatchPair
@@ -202,30 +231,91 @@ private:
     float iou = 0.0F;
   };
 
+  void UpdateClassVote(TrackState & tr, int class_id, float score) noexcept
+  {
+    const float decay = cfg_.class_vote_decay;
+    int match_slot = -1;
+    int free_slot = -1;
+    int weakest_slot = 0;
+    for (size_t i = 0; i < kMaxClassVotes; ++i) {
+      if (tr.votes[i].valid) {
+        tr.votes[i].weight *= decay;
+        if (tr.votes[i].class_id == class_id) {
+          match_slot = static_cast<int>(i);
+        }
+        if (!tr.votes[weakest_slot].valid || tr.votes[i].weight < tr.votes[weakest_slot].weight) {
+          weakest_slot = static_cast<int>(i);
+        }
+      } else if (free_slot < 0) {
+        free_slot = static_cast<int>(i);
+      }
+    }
+
+    const int slot = (match_slot >= 0) ? match_slot : (free_slot >= 0 ? free_slot : weakest_slot);
+    if (match_slot >= 0) {
+      tr.votes[slot].weight += score;
+    } else {
+      tr.votes[slot] = ClassVote{class_id, score, true};
+    }
+
+    float cur_weight = 0.0F;
+    int best_class = tr.class_id;
+    float best_weight = 0.0F;
+    for (const auto & v : tr.votes) {
+      if (!v.valid) {
+        continue;
+      }
+      if (v.class_id == tr.class_id) {
+        cur_weight = v.weight;
+      }
+      if (v.weight > best_weight) {
+        best_weight = v.weight;
+        best_class = v.class_id;
+      }
+    }
+    // Require margin above current class weight before relabeling to kill 1-frame flicker.
+    if (best_class != tr.class_id &&
+        best_weight > cur_weight * (1.0F + cfg_.class_switch_margin) + 1e-4F) {
+      tr.class_id = best_class;
+    }
+  }
+
   void MatchStage(
     const std::vector<TrackInputBox> & detections,
-    bool high_only)
+    bool high_only,
+    bool allow_cross_class)
   {
     pairs_.clear();
+    const float iou_thres = allow_cross_class ? cfg_.cross_class_match_iou : cfg_.iou_threshold;
     for (size_t di = 0; di < detections.size(); ++di) {
       if (det_used_[di]) {
         continue;
       }
       const auto & d = detections[di];
-      if (high_only && d.score < cfg_.high_score_thres) {
-        continue;
-      }
-      if (!high_only && d.score >= cfg_.high_score_thres) {
+      if (!allow_cross_class) {
+        if (high_only && d.score < cfg_.high_score_thres) {
+          continue;
+        }
+        if (!high_only && d.score >= cfg_.high_score_thres) {
+          continue;
+        }
+      } else if (d.score < cfg_.low_spawn_thres) {
         continue;
       }
 
       for (size_t ti = 0; ti < tracks_.size(); ++ti) {
         const auto & tr = tracks_[ti];
-        if (tr.matched_this_frame || tr.class_id != d.class_id) {
+        if (tr.matched_this_frame) {
+          continue;
+        }
+        if (!allow_cross_class && tr.class_id != d.class_id) {
+          continue;
+        }
+        if (allow_cross_class && tr.class_id == d.class_id) {
           continue;
         }
         const float iou = ComputeIoU(tr.x0, tr.y0, tr.x1, tr.y1, d.x0, d.y0, d.x1, d.y1);
-        if (iou >= cfg_.iou_threshold) {
+        if (iou >= iou_thres) {
           pairs_.push_back(MatchPair{di, ti, iou});
         }
       }
@@ -235,13 +325,10 @@ private:
       return;
     }
 
-    // Assign highest-IoU pairs first to avoid detection-order ID swaps on crossing objects.
     std::sort(
       pairs_.begin(), pairs_.end(),
       [](const MatchPair & a, const MatchPair & b) {return a.iou > b.iou;});
 
-    const float a = cfg_.alpha;
-    const float one_minus_a = 1.0F - a;
     const float b = cfg_.beta;
 
     for (const auto & p : pairs_) {
@@ -267,17 +354,28 @@ private:
         tr.vy += b * (ry / dt_frames);
       }
 
+      float a = cfg_.alpha;
+      if (cfg_.adaptive_smoothing && cfg_.jitter_deadzone_px > 0.0F) {
+        const float dw = std::abs((d.x1 - d.x0) - (tr.x1 - tr.x0));
+        const float dh = std::abs((d.y1 - d.y0) - (tr.y1 - tr.y0));
+        const float motion = std::max({std::hypot(rx, ry), 0.5F * dw, 0.5F * dh});
+        const float t = std::clamp(motion / cfg_.jitter_deadzone_px, 0.0F, 1.0F);
+        a = cfg_.min_alpha + t * (cfg_.alpha - cfg_.min_alpha);
+      }
+      const float one_minus_a = 1.0F - a;
+
       tr.x0 = a * d.x0 + one_minus_a * tr.x0;
       tr.y0 = a * d.y0 + one_minus_a * tr.y0;
       tr.x1 = a * d.x1 + one_minus_a * tr.x1;
       tr.y1 = a * d.y1 + one_minus_a * tr.y1;
-      tr.score = a * d.score + one_minus_a * tr.score;
+      tr.score = cfg_.alpha * d.score + (1.0F - cfg_.alpha) * tr.score;
       tr.hits += 1;
       tr.missed = 0;
       tr.matched_this_frame = true;
-      if (high_only) {
+      if (d.score >= cfg_.high_score_thres) {
         tr.spawned_low = false;
       }
+      UpdateClassVote(tr, d.class_id, d.score);
       det_used_[p.det_idx] = 1;
     }
   }
@@ -300,6 +398,19 @@ private:
         : 0;
     cfg.missed_vel_damping = std::isfinite(cfg.missed_vel_damping)
       ? std::clamp(cfg.missed_vel_damping, 0.0F, 1.0F) : 0.80F;
+    cfg.cross_class_match_iou = std::isfinite(cfg.cross_class_match_iou)
+      ? std::clamp(cfg.cross_class_match_iou, 0.0F, 1.0F) : 0.65F;
+    cfg.class_vote_decay = std::isfinite(cfg.class_vote_decay)
+      ? std::clamp(cfg.class_vote_decay, 0.0F, 0.99F) : 0.75F;
+    cfg.class_switch_margin = std::isfinite(cfg.class_switch_margin)
+      ? std::clamp(cfg.class_switch_margin, 0.0F, 5.0F) : 0.15F;
+    cfg.min_alpha = std::isfinite(cfg.min_alpha)
+      ? std::clamp(cfg.min_alpha, 0.05F, cfg.alpha) : std::min(0.20F, cfg.alpha);
+    cfg.jitter_deadzone_px = std::isfinite(cfg.jitter_deadzone_px)
+      ? std::max(0.0F, cfg.jitter_deadzone_px) : 6.0F;
+    cfg.missed_score_decay = std::isfinite(cfg.missed_score_decay)
+      ? std::clamp(cfg.missed_score_decay, 0.1F, 1.0F) : 0.85F;
+    cfg.max_emit_missed = (cfg.max_emit_missed < 0) ? -1 : cfg.max_emit_missed;
     return cfg;
   }
 

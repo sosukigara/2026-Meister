@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "umeonigiri_vision/cross_class_nms.hpp"
+
 namespace umeonigiri_vision
 {
 
@@ -188,9 +190,7 @@ inline std::vector<FusionBox> FuseMultiScaleBoxes(
   for (const auto & ab : acc) {
     result.push_back(ab.box);
   }
-  std::sort(
-    result.begin(), result.end(),
-    [](const FusionBox & a, const FusionBox & b) {return a.score > b.score;});
+  SuppressCrossClassDuplicates(result, 0.72F);
   return result;
 }
 
