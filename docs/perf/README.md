@@ -6,6 +6,7 @@ Orange Pi 5 Max (RK3588) および Gazebo シミュレーション環境での�
 
 | ファイル | 対象・概要 | 主な記録・結論 |
 |---|---|---|
+| [2026-12-29-sim-bottleneck.md](2026-12-29-sim-bottleneck.md) | シミュレーション ボトルネック調査・改善（2026-12-29 / Orange Pi 5 Max, `grasp_arena`・`lite`・llvmpipe） | arm_camera 640×360@6Hz の描画が gz server をブロック（/stats stall 3.2/s・42% wall、RTF 0.55–0.65）。rate=2 で 0.82–0.89、arm=false で 0.85–1.00。GUI/RViz 既定オフは CPU 691→409%・~0.8GB 減で RTF +0.05–0.1。lite を 320×240@4 に軽量化（実測待ち）、build の per-package job budget は A/B で改善なく revert |
 | [2026-12-22-autonomy-100x-1pct-load.md](2026-12-22-autonomy-100x-1pct-load.md) | 自動走行 精度100倍・負荷1/100 実装・計測レポート（2026-12-22） | 衝突判定 65,700→650 checks/s (101×)、LiDAR 44.4→24.5 µs/scan、R1 分割、3 コンテナ分離、基線 JSON `docs/perf/logs/baseline_e52b468_*.json` |
 | [2026-12-14-orangepi5max-bottleneck-audit.md](2026-12-14-orangepi5max-bottleneck-audit.md) | Orange Pi 5 Max 実機ボトルネック徹底計測・最適化監査（2026-12-14） | `score_sum` 95.2% セル破棄バグ修正（小物体検出 4 倍）、`yolo_grasp_node` CPU 57.8%→26.4% (-54.3%)、WebUI AIスロップ 10→0。HW GL の Sim RTF 0.605→0.965 / RViz -74.1% は 2026-12-29 訂正で撤回（Panfrost HW GL は描画破損・LiDAR 崩壊のため aarch64 は software 既定、hardware は `MEISTER_GL=hardware` 明示時のみ・[pitfalls P13](../pitfalls.md)） |
 | [orangepi5max-tuning.md](orangepi5max-tuning.md) | Orange Pi 5 Max (RK3588) 自律走行・アームビジョン調整ガイド | マッピング / ローカライゼーション / 低CPUフォールバック起動モードとチューニング指針 |
