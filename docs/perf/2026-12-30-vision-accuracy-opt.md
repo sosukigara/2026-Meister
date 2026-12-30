@@ -1,0 +1,116 @@
+# 実機画像認識パイプライン 根本最適化 A/B 実測レポート (2026-12-30)
+
+> 対象ホスト: Orange Pi 5 Max (RK3588, 8 cores: A55×4 + A76×4, 7.7 GiB RAM, `librknnrt.so` 有効)
+> ベースライン: `36efc627` (`origin/main`)
+> 作業ブランチ: `feat/vision-accuracy-opt`（worktree `.worktrees/vision-accuracy-opt`）
+> 接続実機: LD-D500 LiDAR (`/dev/ttyUSB0`) + EMEET SmartCam C960 (`/dev/video0`)
+> 未接続実機: ESP32 main_board / FOC 3 基板（`comm_check`・実走行・実機アーム把持は **★要確認★** / **✗ Unverified**）
+> 判定語彙は [AGENTS.md](../../AGENTS.md) §7 (R10) に準拠。
+
+## 1. ベースライン (`36efc627`) の課題
+
+1. **モデル制約**: `yolo11s-640x384-zoo.rknn`（INT8 フル量子化）を使っており、配置済み `yolo11m-hybrid-zoo.rknn`（FP16 出力ヘッドのハイブリッド量子化）と比べて小物体・中信頼度物体の取りこぼしがあった。
+2. **異クラス重複とクラス振動**: `RknnYolo::Nms` も `MultiObjectTracker` も同一クラス内のみを見ていたため、ライブ 15 秒計測で **異クラス重複 144 ペア・クラス切替 58 回** が発生。
+3. **静止ジッタとゴースト**: `MultiObjectTracker` が固定ゲイン (`alpha=0.65`) のため静止物体でも中心 **1.680 px**・サイズ **2.974 px**（動き時 6.713 / 9.097 px）の揺れが発生していた。
+4. **把持姿勢未出力 & 低照度未対応**: `compute_grasp_in_node=False` で把持角度 (`theta`) が 0 のまま、Core 2 の `FastSAM_S.rknn` も通常運用で未使用。また暗所・低コントラスト時の適応補正が未実装だった。
+
+## 2. モデル・解像度・NPU 3コア配分ベンチマーク（Measured）
+
+C++ 本番コード直結ハーネス（`rknn_yolo.cpp` / `rknn_fastsam.cpp` / `RknnYoloPool`）で実カメラ録画クリップ（`yuyv_640x360`, `mjpg_1280x720`, 同一シーン縮小 `same_640x360`）を評価。
+
+| モデル | 入力クリップ | w | dual | 単体 ms | 実効 fps | det/f | high/f | small/f | avg score | long trk | FastSAM ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `yolo11s-640x384-zoo.rknn` | `yuyv_640x360` | 2 | 0 | 18.7 | 101.3 | 2.97 | 2.45 | 0.37 | 0.743 | 4 | — |
+| `yolo11m-zoo.rknn` | `yuyv_640x360` | 2 | 0 | 71.6 | 26.6 | 4.55 | 3.83 | 0.57 | 0.751 | 5 | — |
+| **`yolo11m-hybrid-zoo.rknn`** | **`yuyv_640x360`** | **2** | **0** | **83.4** | **22.6** | **4.57** | **3.98** | **0.57** | **0.762** | **5** | — |
+| `yolo11m-hybrid-zoo.rknn` | `yuyv_640x360` | 3 | 0 | 83.3 | 32.6 | 4.57 | 3.98 | 0.57 | 0.762 | 5 | — |
+| `yolo11l-832x480-zoo.rknn` | `yuyv_640x360` | 2 | 0 | 91.2 | 20.8 | 4.42 | 3.12 | 0.52 | 0.699 | 5 | — |
+| `yolo11l-832x480-hybrid-zoo.rknn` | `yuyv_640x360` | 2 | 0 | 102.7 | 18.3 | 4.55 | 3.53 | 0.50 | 0.708 | 5 | — |
+| `yolo11l-zoo.rknn` | `yuyv_640x360` | 2 | 0 | 91.1 | 20.9 | 4.05 | 2.75 | 0.50 | 0.702 | — | — |
+| `yolo11s-640x384-zoo.rknn` | `same_640x360` | 2 | 0 | 18.5 | 102.0 | 4.00 | 3.42 | 0.98 | 0.723 | 4 | — |
+| `yolo11s-640x384-zoo.rknn` | `mjpg_1280x720` | 2 | 0 | 19.0 | 99.3 | 4.00 | 3.42 | 0.98 | 0.723 | 4 | — |
+| **`yolo11m-hybrid-zoo.rknn`** | **`same_640x360`** | **2** | **0** | **82.8** | **22.8** | **5.75** | **4.72** | **1.02** | **0.722** | **6** | — |
+| `yolo11m-hybrid-zoo.rknn` | `mjpg_1280x720` | 2 | 0 | 83.3 | 22.6 | 5.75 | 4.72 | 1.02 | 0.722 | 6 | — |
+| `yolo11l-832x480-hybrid-zoo.rknn` | `same_640x360` | 2 | 0 | 103.0 | 18.3 | 3.42 | 3.15 | 1.08 | 0.795 | 3 | — |
+| `yolo11l-832x480-hybrid-zoo.rknn` | `mjpg_1280x720` | 2 | 0 | 102.9 | 18.2 | 3.87 | 3.35 | 1.08 | 0.771 | 4 | — |
+| `yolo11m-hybrid-zoo.rknn` | `mjpg_1280x720` | 2 | 1 | 83.6 | 11.2 | 5.95 | 4.62 | 0.97 | 0.725 | 5 | — |
+| `yolo11m-hybrid-zoo.rknn` | `mjpg_1280x720` | 3 | 1 | 83.1 | 10.6 | 7.00 | 5.40 | 1.00 | 0.726 | 6 | — |
+| **`yolo11m-hybrid-zoo.rknn` + `FastSAM_S`** | `mjpg_1280x720` | **2** | **0** | **83.2** | **22.7** | 5.63 | 4.50 | 0.97 | 0.726 | 5 | **49.8** |
+
+**カメラ取得ベンチ（EMEET C960, 150 フレーム）**:
+- `YUYV 640x360`: 29.50 fps / decode **0.83 ms** / CPU 27.1% / 無圧縮（JPEG アーティファクトゼロ）
+- `MJPG 1280x720`: 29.49 fps / decode **6.82 ms** / CPU 20.3%
+
+**採用決定**:
+1. **モデル**: `yolo11m-hybrid-zoo.rknn`（`yolo11s-640x384` 比で検出数 +44〜54%、高信頼検出 +38〜62%、`yolo11l-832x480-hybrid` 比でも室内小〜中物体の取りこぼしが大幅に少ない）
+2. **NPU 3コア配分**: **案 B（Core 0–1 YOLO 2並列 + Core 2 非同期 `FastSAM_S.rknn`）**。FastSAM 併走でも YOLO スループット 22.7 fps で低下なし。
+3. **解像度**: **`640x360` YUYV**。同一シーン比較で `yolo11m-hybrid` の全指標が `1280x720` と小数点 3 桁まで一致し、デコードが 8.2 倍高速・無圧縮で把持輪郭にも有利。
+
+## 3. 実施した根本改善
+
+- **`include/umeonigiri_vision/cross_class_nms.hpp`**（新規）: 異クラス重複抑制 (`SuppressCrossClassDuplicates`, `iou_thres=0.72`) を `rknn_yolo.cpp` と `dual_scale_fusion.hpp` に接続。包含される小物体は IoU が低いため保持。
+- **`include/umeonigiri_vision/multi_object_tracker.hpp`**:
+  - Stage-3 異クラス高 IoU 紐づけ (`cross_class_match_iou=0.65`)
+  - 固定長 4 スロットの減衰クラス投票ヒステリシス (`class_vote_decay=0.75`, `class_switch_margin=0.15`)
+  - 速度適応型 EMA 平滑化 (`min_alpha=0.20`, `jitter_deadzone_px=6.0`)
+  - 欠損フレームごとのスコア減衰 (`missed_score_decay=0.85`) と出力ゲート (`max_emit_missed=2`)
+- **`include/umeonigiri_vision/image_enhancer.hpp`**（新規）: 間引きサンプリング（<0.1 ms）で明所を完全バイパスし、暗所・低コントラスト時のみ適応ガンマ LUT + Y チャネル CLAHE を適用。
+- **`include/umeonigiri_vision/grasp_estimator.hpp`**（新規）: `yolo_grasp_node.cpp` から把持推定を切り出し（R1）、Stage-0 Lab 背景境界色差分離（影耐性）＋ Otsu/Canny フォールバック＋ 180° 周期角度平滑化 (`GraspPoseSmoother`) を実装。
+- **`src/yolo_grasp_node.cpp`**: 上記モジュール統合、Core 2 非同期 `FastSAM_S.rknn` トップターゲット精密化スレッド（`fastsam_refine_target=true`, `0.25s` = 4 Hz、YOLO 推論非ブロック）、V4L2 `camera_sharpness`/`camera_contrast` および `auto_low_light_enhance` 動的パラメータ追加。
+- **`real_robot.launch.py` / `pc_vision.launch.py`**: 既定モデル優先順位を `yolo11m-hybrid-zoo.rknn` 先頭へ更新。`real_robot.launch.py` は `conf=0.35`, `output_fps=15.0`, `display_fps=15.0`, `tracker_max_emit_missed=2`, `compute_grasp_in_node=True`, `fastsam_refine_target=True` を採用。
+
+## 4. Before / After 実測比較（Measured）
+
+### 4.1 オフライン同一クリップ A/B（120 フレーム）
+
+| クリップ | 指標 | Before (`yolo11s-640x384` 旧設定) | After (`yolo11m-hybrid` 全改善) | 変化 |
+|---|---|---:|---:|---|
+| 通常 `yuyv_640x360` | 高信頼検出/frame | 2.28 | **4.01** | **+75.9%** |
+| 通常 `yuyv_640x360` | 小物体検出/frame | 0.73 | **0.83** | **+13.7%** |
+| 通常 `yuyv_640x360` | 異クラス重複ペア | 8 | **1** | **-87.5%** |
+| 通常 `yuyv_640x360` | クラス切替回数 | 5 | **0** | **-100%** |
+| 通常 `yuyv_640x360` | 中心 / サイズジッタ | 4.523 / 8.737 px | **3.062 / 5.077 px** | **-32.3% / -41.9%** |
+| 暗所 `dark_640x360` (0.35×) | 低照度補正発動フレーム | 0 | **120 / 120** | 自動発動 |
+| 暗所 `dark_640x360` (0.35×) | 高信頼検出/frame | 2.76 | **3.92** | **+42.0%** |
+| 暗所 `dark_640x360` (0.35×) | 把持抽出成功数 | 95 / 120 | **119 / 120** | **100% (有効フレーム)** |
+| 暗所 `dark_640x360` (0.35×) | 中心 / サイズジッタ | 4.326 / 7.481 px | **3.143 / 5.710 px** | **-27.3% / -23.7%** |
+| 動き `mjpg_1280x720` | 検出 / 高信頼 / frame | 6.38 / 4.21 | **7.28 / 4.93** | **+14.1% / +17.1%** |
+| 動き `mjpg_1280x720` | 異クラス重複ペア | 2 | **0** | **-100%** |
+| 動き `mjpg_1280x720` | 把持角度標準偏差 / フリップ | 48.24° / 17 | **36.36° / 11** | **-24.6% / -35.3%** |
+
+※ 注: 通常 `yuyv_640x360` のオフライン A/B では Before と After でトップ対象 (`tracked[0]`) が異なる時間帯があり、After の単体 Lab 輪郭角度標準偏差は 38.80°（Before 18.25°）となった。ライブ実機では Core 2 非同期 `FastSAM_S.rknn` マスクが優先適用される。
+
+### 4.2 ライブフルシステム `./launch` 実測（MJPEG 視聴 ON）
+
+| 指標 | Baseline (`36efc627`) | After (`feat/vision-accuracy-opt`) | 変化 |
+|---|---:|---:|---|
+| `/detections` FPS (静止 / 動き) | 14.75 / 12.59 Hz | **14.73 / 13.78 Hz** | 目標 10〜15 Hz 維持 |
+| `/detections` 遅延 p50 / max (動き) | 105.82 / 401.80 ms | **127.14 / 137.84 ms** | max スパイク **2.9× 短縮** |
+| `/detections` 遅延 p50 / max (静止) | 103.80 / 109.91 ms | **126.61 / 132.36 ms** | +22.8 ms（Mモデル化） |
+| 異クラス重複ペア (動き / 静止) | 144 / 0 | **3 / 0** | **-97.9%** |
+| クラス切替回数 (動き / 静止) | 58 / 0 | **1 / 0** | **-98.3%** |
+| 静止 中心 / サイズジッタ | 1.680 / 2.974 px | **0.795 / 1.251 px** | **-52.7% / -57.9%** |
+| 把持角度出力率 (`theta != 0`) | 0.0% | **66.4%** (動き 61.0%) | 新規リアルタイム出力 |
+| `/detection_image` FPS / 遅延 p50 | 14.75 Hz / 37.00 ms | **14.85 Hz / 36.18 ms** | 維持 |
+| `vision_grasp_container` CPU / RSS | 6.0% / 178.1 MiB | **13.9% / 283.7 MiB** | +7.9% / +105.6 MiB |
+| システム全体 CPU | 13.7% | **18.2%** (動き 16.9%) | +4.5% (余裕あり) |
+
+Web UI `http://localhost:8088/api/vision`: `fps: 14.7`, `detection_age_ms: 13`, `frame_age_ms: 37`, `stale: false`、`person 0.912`, `keyboard 0.826`, `remote 0.250`。
+
+## 5. テスト・品質ゲート結果（Measured）
+
+- `BUILD_TESTING=ON ./build`: **PASS**（8 パッケージ、コンパイル警告 0 / エラー 0）
+- `colcon test --packages-select umeonigiri_vision umeonigiri_autonomy umeonigiri_webnav`: **463 tests, 0 errors, 0 failures, 0 skipped**
+  - 新規単体テスト: `test_cross_class_nms`, `test_image_enhancer`, `test_grasp_estimator`, `test_multi_object_tracker` 追加 4 件含む
+- `./tools/ci_quality_gate.sh --fast`: **PASS**（config 一致、文字化け 0、巨大ファイル警告 0）
+
+## 6. R10 ステータス・既知事項
+
+- **Measured**: 上記ベンチマーク・オフライン A/B・ライブ実測・テスト/品質ゲートすべて。
+- **Confirmed from primary source**: `FillDetection2D` の `id`/`class_id` 契約、EMEET C960 の `YUYV 640x360` / `MJPG 1280x720` 実動作、`.meister_launch_plan_real_npu_4_*.manifest.3` が `yolo11m-hybrid-zoo.rknn` と `FastSAM_S.rknn` を読み込み済みであること。
+- **Needs confirmation (`★要確認★`)**:
+  - ESP32 main_board 未接続のため、`umeonigiri_comm_check`・`umeonigiri_hz_measure`・実走行時の認識精度未確認。
+  - `FastSAM_S` 非同期精密化および `GraspPoseSmoother` による実物体把持点の長期角度安定性。
+  - `yolo11m-hybrid-zoo.rknn` の実環境におけるさらなるクラス誤分類確認（COCO 80 クラス外の独自物体は未対応）。
+- **✗ Unverified**: 実機アームハードウェア統合・実物体把持（[AGENTS.md](../../AGENTS.md) 通り未検証）。
+- **範囲外の既知事項**: ベースライン起動時ログに `slam_toolbox: Message Filter dropping message` が約 3〜4 秒ごとに発生（本タスクの画像認識最適化範囲外）。
