@@ -133,6 +133,30 @@ Web UI `http://localhost:8088/api/vision`: `fps: 14.7`, `detection_age_ms: 13`, 
 - **検証**: `BUILD_TESTING=ON ./build` 警告 0、`taskset -c 4-7 colcon test --packages-select umeonigiri_vision umeonigiri_autonomy` **463/463 PASS**、`./tools/ci_quality_gate.sh --fast` **PASS**。
 - **安全ゲート**: `auto_grasp_real.yaml` は `target_classes: ["*"]` かつ `geometry_verified: false` のまま（実機アーム動作は未検証）。
 
+## 8. 追加対応: eye-in-hand アーム先カメラ精度・カメラ枠/反射除外・モーメント重心
+
+ユーザーから「カメラ枠全体が検出されることがある」「アーム先のカメラとして十分な精度がほしい」とのフィードバックを受け、eye-in-hand (`auto_grasp_real.yaml`: 直上 13 cm 接近・IBVS `±2.5 px`・`theta` 把持角制御) 前提で以下を実装・検証。
+
+### 8.1 実施内容
+- **`include/umeonigiri_vision/box_background_filter.hpp`**（新規）:
+  - 4 辺すべてに接する枠を無条件でカメラ枠全体として除外、3 辺張り付き大面積枠・幅/高さが画面 85% 超の縁枠・COCO 背景面 (`bed=59`, `dining table=60`, 面積比 >= 35%) を除外。
+  - `IsSpecularHighlightBox` で均一な白飛び照明反射スポット（中央 60% の平均輝度 >= 225・彩度 <= 18・輝度標準偏差 <= 20）を除外し、白いリモコン/箱等のテクスチャ付き実物体は保持。
+- **`include/umeonigiri_vision/grasp_estimator.hpp` / `grasp_pose_smoother.hpp`**（R1 に従い分離）:
+  - `ExtractBestGraspFromMask` で `cv::RotatedRect(center, size, angle_deg)` を再構成し、縦長物体の把持枠 90° 横ズレを解消。
+  - 輪郭モーメント重心（`0.7 * moment + 0.3 * rect.center`、外接矩形内確認）を採用し、L 字・非対称物体でも実体中心を狙うよう改善。
+  - `GraspPoseSmoother` のクラス切替・サイズ急変 (1.6×) 即時リセット、および固定 16 スロットの `MultiGraspPoseSmoother` による全物体独立 180° 周期角度平滑化を実装。
+- **`src/yolo_grasp_node.cpp`**: 背景/反射除外フィルタと `MultiGraspPoseSmoother` を統合し、`PublishDetections` で実体把持重心を `bbox.center.position.(x, y)` へ反映（IBVS が背景込みの BBox 中心ではなく実体重心を狙う）。
+- **`launch/real_robot.launch.py`**: `class_agnostic_grasp_fallback=False`（検出 0 件時の画面中央 50%×50% 巨大枠生成を停止）、`fastsam_max_area_ratio=0.48`（直上 13 cm 接近で対象が大きく映っても消えない上限）。
+
+### 8.2 ライブ実測・目視確認（MJPEG 視聴 ON、10s、Measured）
+- `/detections` FPS: **14.49 Hz**（Web UI **14.7 fps**、`/detection_image` 13.49 Hz）
+- `/detections` 遅延: p50 **131.06 ms** / p95 287.13 ms / max 751.91 ms（起動直後のカメラ移動・初回処理スパイク含む）
+- 検出数/frame: min 12 / avg **13.37** / max 14、異クラス重複: **0**、サイズジッタ: **1.238 px**（21 トラック）、中心ジッタ: 4.008 px（カメラ移動含む）、クラス切替: 16（同期間）
+- 把持角度出力率 (`theta != 0`): **66.2%**
+- `vision_grasp_container` CPU / RSS: **9.5% / 344.3 MiB**、システム全体 CPU: **14.4%**
+- **目視確認（Web UI `/api/vision.jpg`）**: カメラ枠全体・机の白い照明反射スポットは消滅。オレンジパーツ袋 (`TARGET 0.93`, `13.4 deg`)・鍵 (`0.91`)・電源アダプタ箱 (`0.28`)・ミニキーボード (`0.60`)・リモコン (`0.87`)・右端白箱 (`0.88`)・右下小物棒 (`0.71`)・ESP32 基板 (`0.83`) の中心と角度が実体に一致。
+- **検証**: `BUILD_TESTING=ON ./build` + 明示ターゲットビルド 警告 0、`taskset -c 4-7 colcon test --packages-select umeonigiri_vision umeonigiri_autonomy` **471/471 PASS (skipped 0)**、`./tools/ci_quality_gate.sh --fast` **PASS**。
+
 ## 6. R10 ステータス・既知事項
 
 - **Measured**: 上記ベンチマーク・オフライン A/B・ライブ実測・テスト/品質ゲートすべて。
