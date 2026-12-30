@@ -104,6 +104,35 @@ Web UI `http://localhost:8088/api/vision`: `fps: 14.7`, `detection_age_ms: 13`, 
   - 新規単体テスト: `test_cross_class_nms`, `test_image_enhancer`, `test_grasp_estimator`, `test_multi_object_tracker` 追加 4 件含む
 - `./tools/ci_quality_gate.sh --fast`: **PASS**（config 一致、文字化け 0、巨大ファイル警告 0）
 
+## 7. 追加対応: COCO クラス外全物体検出 (`FastSAM-x_640x352` 4 Hz 非同期ハイブリッド)
+
+ユーザーから「全部を検出できていない」「あらゆるものを掴みたい」とのフィードバックを受け、Web UI スナップショットを確認したところ、机上の鍵・ESP32 基板・白箱・小型部品・パーツ袋などが COCO 80 クラス外のため YOLO11m 単体では検出不可だった。
+
+### 7.1 実施内容
+- **`src/rknn_fastsam_boxes.cpp`**: DFL softmax に `vmax` 減算を追加し、`exp()` オーバーフローによる検出抜けを防止。
+- **`src/yolo_grasp_node.cpp`**:
+  - `FastSamLoop` に購読者チェック（アイドル時推論停止）と専用 `MultiObjectTracker`（`min_hits=2`, `max_missed=3`, `max_emit_missed=1`, 適応平滑化）を導入し、単発ノイズ・チラつき・ブレを排除。
+  - `AppendFastSamBoxes` の重複除外を `iou > 0.35 || inter / area_b > 0.80`（YOLO 枠内の液晶・シール等のサブパーツのみ除外し、隣接物体は保持）へ改善し、末尾をスコア降順ソートして高信頼な未知物体も `/target` 最優先候補になるよう変更。
+  - `ComputeGrasp` の対象上限を `3 → 12` へ拡大し、全検出物体に把持中心・回転矩形・`bbox.center.theta` を付与。未知物体（`class_id < 0`）をシアン枠で視覚区別。
+- **`launch/real_robot.launch.py`**: 16:9 ネイティブの `FastSAM-x_640x352.rknn` を優先し、`fastsam_all_enabled=True`, `fastsam_all_interval_s=0.25` (4 Hz), `fastsam_all_conf=0.26`, `fastsam_min_area_ratio=0.0010`, `fastsam_max_area_ratio=0.25`, `fastsam_refine_target=False` を設定。
+
+### 7.2 ライブ実測結果（MJPEG 視聴 ON、12s、Measured）
+
+| 指標 | YOLO11m 単体（第1段階） | YOLO11m + FastSAM-x 4Hz（最終） | 変化 |
+|---|---:|---:|---|
+| `/detections` FPS / `/detection_image` FPS | 14.73 / 14.85 Hz | **14.82 / 14.73 Hz** | 維持（Web UI 14.9 fps） |
+| `/detections` 遅延 p50 / p95 / max | 126.61 / 130.11 / 132.36 ms | **131.79 / 138.41 / 151.88 ms** | スパイクなし |
+| 検出数 / frame (min / avg / max) | 2 / 2.97 / 3 | **10 / 11.42 / 12** | **3.8× 全物体網羅** |
+| 異クラス重複 / クラス切替 | 0 / 0（静止） | **0 / 0** | 完全ゼロ |
+| 静止 中心 / サイズジッタ (14 トラック) | 0.795 / 1.251 px | **0.381 / 0.512 px** | **-52.1% / -59.1%** |
+| 把持角度出力率 (`theta != 0`) | 66.4%（top-3） | **53.1%（全 12 物体対象）** | 未知物体も把持枠付与 |
+| `vision_grasp_container` CPU / RSS | 13.9% / 283.7 MiB | **9.9% / 344.6 MiB** | 低 CPU 維持（+61 MiB） |
+| システム全体 CPU | 18.2% | **18.2%** | 変化なし |
+
+- **目視確認（Web UI `/api/vision.jpg`）**: 鍵 (`0.85`)・ESP32 基板 (`0.80`)・透明パーツケース (`0.60`)・リモコン (`0.79`)・電源アダプタ箱 (`0.33`)・キーボード (`0.80`)・右端白箱 (`TARGET`)・右下小物棒 (`0.67`)・左上小型電子部品 (`0.71`) のすべてに枠と黄色回転把持枠を確認。なお、机の強い照明反射光 (`0.78`) が 1 件 `object` として検出されており、環境照明による鏡面反射誤検出は **★要確認★**。
+- **検証**: `BUILD_TESTING=ON ./build` 警告 0、`taskset -c 4-7 colcon test --packages-select umeonigiri_vision umeonigiri_autonomy` **463/463 PASS**、`./tools/ci_quality_gate.sh --fast` **PASS**。
+- **安全ゲート**: `auto_grasp_real.yaml` は `target_classes: ["*"]` かつ `geometry_verified: false` のまま（実機アーム動作は未検証）。
+
 ## 6. R10 ステータス・既知事項
 
 - **Measured**: 上記ベンチマーク・オフライン A/B・ライブ実測・テスト/品質ゲートすべて。
