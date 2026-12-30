@@ -60,6 +60,8 @@ ModeWorker::ModeWorker(const std::string& maps_dir,
           "/initialpose", 10);
   pose_timer_ = node_->create_wall_timer(std::chrono::milliseconds(50),
                                          [this] { PoseBurstTick(); });
+  // Stay paused at 0 Hz until SetInitialPose() queues a burst.
+  pose_timer_->cancel();
 
   // Executor thread drives discovery; HTTP threads must not spin this node.
   if (owns_executor_) {
@@ -230,20 +232,32 @@ void ModeWorker::SetInitialPose(double x, double y, double yaw) {
   pose_burst_msg_ = message;
   pose_burst_msg_.header.stamp = node_->now();
   pose_burst_remaining_ = 10;
+  if (pose_timer_ && pose_timer_->is_canceled()) {
+    pose_timer_->reset();
+  }
 }
 
 void ModeWorker::PoseBurstTick() {
   std::lock_guard<std::mutex> lock(pose_mutex_);
   if (pose_burst_remaining_ <= 0) {
+    if (pose_timer_ && !pose_timer_->is_canceled()) {
+      pose_timer_->cancel();
+    }
     return;
   }
   if (!rclcpp::ok() || !pose_publisher_) {
     pose_burst_remaining_ = 0;
+    if (pose_timer_ && !pose_timer_->is_canceled()) {
+      pose_timer_->cancel();
+    }
     return;
   }
   pose_burst_msg_.header.stamp = node_->now();
   pose_publisher_->publish(pose_burst_msg_);
   --pose_burst_remaining_;
+  if (pose_burst_remaining_ <= 0 && pose_timer_ && !pose_timer_->is_canceled()) {
+    pose_timer_->cancel();
+  }
 }
 
 }  // namespace umeonigiri_webnav

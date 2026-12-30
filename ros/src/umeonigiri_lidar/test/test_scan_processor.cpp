@@ -273,4 +273,68 @@ TEST(ScanProcessorTest, BuildDeskewTableAppliesThresholdsSignAndClear) {
                                         table));
 }
 
+TEST(ScanProcessorTest, SpeckleFilterWithGapPreservesSparseWallAndRejectsSpikes) {
+  const float inf = std::numeric_limits<float>::infinity();
+  // Sparse wall with empty bins between valid points must survive with max_neighbor_gap=2.
+  std::vector<float> sparse_wall = {2.0f, inf, 2.02f, inf, 2.04f, inf, 2.01f};
+  std::vector<float> scratch;
+  EXPECT_EQ(ApplySpeckleFilter(sparse_wall, 0.25f, scratch, 2), 0U);
+  EXPECT_FLOAT_EQ(sparse_wall[0], 2.0f);
+  EXPECT_FLOAT_EQ(sparse_wall[2], 2.02f);
+  EXPECT_FLOAT_EQ(sparse_wall[4], 2.04f);
+  EXPECT_FLOAT_EQ(sparse_wall[6], 2.01f);
+
+  // Isolated spike between finite wall points is still removed (first finite neighbor stops scan).
+  std::vector<float> wall_with_spike = {2.0f, 2.02f, 0.40f, 2.03f, 2.01f};
+  EXPECT_EQ(ApplySpeckleFilter(wall_with_spike, 0.25f, scratch, 2), 1U);
+  EXPECT_FALSE(std::isfinite(wall_with_spike[2]));
+
+  // Isolated spike surrounded by inf between wall points is also removed.
+  std::vector<float> sparse_spike = {2.0f, inf, 5.0f, inf, 2.0f};
+  EXPECT_EQ(ApplySpeckleFilter(sparse_spike, 0.25f, scratch, 2), 1U);
+  EXPECT_FALSE(std::isfinite(sparse_spike[2]));
+}
+
+TEST(ScanProcessorTest, StationaryFastPathMatchesAddPoint) {
+  PointTransformConfig cfg{};
+  cfg.bins = 500;
+  cfg.clockwise = true;
+  cfg.angle_offset_deg = 0.0;
+  cfg.range_min = 0.12;
+  cfg.range_max = 12.0;
+  cfg.filter.min_intensity = 15;
+  cfg.filter.deskew_enabled = false;
+  ScanPointTransformer tf(cfg);
+
+  const TiltTransform tilt{};
+  std::vector<float> ref_ranges(500, std::numeric_limits<float>::infinity());
+  std::vector<float> ref_ints(500, 0.0f);
+  std::vector<float> fast_ranges(500, std::numeric_limits<float>::infinity());
+  std::vector<float> fast_ints(500, 0.0f);
+  std::vector<PendingPoint> pending;
+
+  for (int i = 0; i < 50; ++i) {
+    // Offset off exact half-bin boundaries where LUT+atan2 round-trip noise can flip lround.
+    const double angle_deg = i * 7.1 + 0.13;
+    const uint16_t dist_mm = static_cast<uint16_t>(500 + (i % 7) * 200);
+    const uint8_t inten = 120;
+    tf.AddPoint(angle_deg, static_cast<double>(i) / 50.0, 0.1, 0.0, 0.0, 0.0, false, tilt,
+                dist_mm, inten, ref_ranges, ref_ints);
+    tf.AddPendingPoint(angle_deg, static_cast<double>(i) / 50.0, false, tilt,
+                       dist_mm, inten, pending);
+  }
+  MotionDeskewTable inactive{};
+  tf.ProcessPendingScan(pending, inactive, fast_ranges, fast_ints);
+
+  for (std::size_t i = 0; i < ref_ranges.size(); ++i) {
+    if (std::isfinite(ref_ranges[i])) {
+      ASSERT_TRUE(std::isfinite(fast_ranges[i]));
+      EXPECT_NEAR(fast_ranges[i], ref_ranges[i], 1e-5f);
+      EXPECT_FLOAT_EQ(fast_ints[i], ref_ints[i]);
+    } else {
+      EXPECT_FALSE(std::isfinite(fast_ranges[i]));
+    }
+  }
+}
+
 }  // namespace umeonigiri_lidar

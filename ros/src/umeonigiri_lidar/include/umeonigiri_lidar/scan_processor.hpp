@@ -237,14 +237,19 @@ inline float ProjectRangeToHorizontal(
 }
 
 /// Speckle filter reusing a scratch buffer without modulo inside the hot loop.
+/// When max_neighbor_gap >= 2, scans up to that distance for the first finite neighbor on
+/// each side so sparse empty bins (e.g. 500 pts mapped into 720 bins) do not erase real walls
+/// while isolated spikes surrounded by finite wall points are still rejected.
 inline size_t ApplySpeckleFilter(
     std::vector<float>& ranges,
     float max_neighbor_diff_m,
-    std::vector<float>& scratch) {
+    std::vector<float>& scratch,
+    size_t max_neighbor_gap = 1) {
   const size_t n = ranges.size();
   if (n < 3 || !std::isfinite(max_neighbor_diff_m) || max_neighbor_diff_m <= 0.0f) {
     return 0;
   }
+  const size_t gap = std::max<size_t>(1, std::min(max_neighbor_gap, n / 2));
 
   scratch.assign(ranges.begin(), ranges.end());
   const float* const src = ranges.data();
@@ -252,24 +257,58 @@ inline size_t ApplySpeckleFilter(
   const float inf = std::numeric_limits<float>::infinity();
   size_t removed = 0;
 
-  auto check_idx = [&](size_t i, float prev, float next) {
-    const float r = src[i];
-    if (!std::isfinite(r)) {
-      return;
+  if (gap == 1) {
+    auto check_idx = [&](size_t i, float prev, float next) {
+      const float r = src[i];
+      if (!std::isfinite(r)) {
+        return;
+      }
+      const bool near_prev = std::isfinite(prev) && std::fabs(r - prev) <= max_neighbor_diff_m;
+      const bool near_next = std::isfinite(next) && std::fabs(r - next) <= max_neighbor_diff_m;
+      if (!near_prev && !near_next) {
+        dst[i] = inf;
+        ++removed;
+      }
+    };
+    check_idx(0, src[n - 1], src[1]);
+    for (size_t i = 1; i + 1 < n; ++i) {
+      check_idx(i, src[i - 1], src[i + 1]);
     }
-    const bool near_prev = std::isfinite(prev) && std::fabs(r - prev) <= max_neighbor_diff_m;
-    const bool near_next = std::isfinite(next) && std::fabs(r - next) <= max_neighbor_diff_m;
-    if (!near_prev && !near_next) {
-      dst[i] = inf;
-      ++removed;
+    check_idx(n - 1, src[n - 2], src[0]);
+  } else {
+    for (size_t i = 0; i < n; ++i) {
+      const float r = src[i];
+      if (!std::isfinite(r)) {
+        continue;
+      }
+      // Stop at the first finite neighbor on each side so an isolated spike between
+      // finite wall points is never rescued by a farther point behind the wall.
+      bool near_prev = false;
+      for (size_t d = 1; d <= gap; ++d) {
+        const size_t idx = (i >= d) ? (i - d) : (i + n - d);
+        const float v = src[idx];
+        if (std::isfinite(v)) {
+          near_prev = std::fabs(r - v) <= max_neighbor_diff_m;
+          break;
+        }
+      }
+      bool near_next = false;
+      if (!near_prev) {
+        for (size_t d = 1; d <= gap; ++d) {
+          const size_t idx = (i + d < n) ? (i + d) : (i + d - n);
+          const float v = src[idx];
+          if (std::isfinite(v)) {
+            near_next = std::fabs(r - v) <= max_neighbor_diff_m;
+            break;
+          }
+        }
+      }
+      if (!near_prev && !near_next) {
+        dst[i] = inf;
+        ++removed;
+      }
     }
-  };
-
-  check_idx(0, src[n - 1], src[1]);
-  for (size_t i = 1; i + 1 < n; ++i) {
-    check_idx(i, src[i - 1], src[i + 1]);
   }
-  check_idx(n - 1, src[n - 2], src[0]);
 
   ranges.swap(scratch);
   return removed;
@@ -279,7 +318,7 @@ inline size_t ApplySpeckleFilter(
     std::vector<float>& ranges,
     float max_neighbor_diff_m) {
   std::vector<float> scratch;
-  return ApplySpeckleFilter(ranges, max_neighbor_diff_m, scratch);
+  return ApplySpeckleFilter(ranges, max_neighbor_diff_m, scratch, 1);
 }
 
 }  // namespace umeonigiri_lidar

@@ -796,7 +796,7 @@ public:
         has_published = true;
       }
       try {
-        ComposeAndPublish(frame, frame_stamp);
+        ComposeAndPublishVisual(frame, frame_stamp);
       } catch (const std::exception & e) {
         RCLCPP_ERROR(node_->get_logger(), "配信ループで例外: %s", e.what());
       }
@@ -1118,13 +1118,13 @@ private:
         ? std::chrono::duration<double>(now_cap - last_retrieve).count()
         : 1e9;
       bool need_retrieve = !has_latest_frame || dispatch_infer;
+      // Always keep latest_ fresh at >=1 Hz when completely idle for on-demand /grasp_once.
       if (!need_retrieve) {
         if (output_period_ > 0.0) {
           const double visual_period = (display_period_ > 0.0) ? display_period_ : output_period_;
           if (visual_active && since_retrieve >= visual_period * 0.90) {
             need_retrieve = true;
-          } else if (since_retrieve >= 0.25) {
-            // Keep latest_ fresh at >=4 Hz for on-demand /grasp_once even when idle.
+          } else if (since_retrieve >= 1.0) {
             need_retrieve = true;
           }
         } else {
@@ -1309,13 +1309,11 @@ private:
         }
         AppendFastSamBoxes(boxes);
 
-        // Skip per-frame contour/Otsu/Canny grasp analysis when no ROS consumer is listening.
-        // OnGraspOnce service still computes grasp geometry on demand.
+        // Skip per-frame contour/Otsu/Canny grasp analysis unless /grasp_image or /target
+        // has a subscriber; OnGraspOnce service still computes grasp geometry on demand.
         const bool need_grasp = compute_grasp_in_node_ && (
-          pub_detections_->get_subscription_count() > 0 ||
-          pub_target_->get_subscription_count() > 0 ||
-          pub_annotated_->get_subscription_count() > 0 ||
-          pub_grasp_->get_subscription_count() > 0);
+          pub_grasp_->get_subscription_count() > 0 ||
+          pub_target_->get_subscription_count() > 0);
         std::vector<GraspTarget> grasps(boxes.size());
         std::vector<char> valid(boxes.size(), 0);
         if (!boxes.empty()) {
@@ -1391,7 +1389,11 @@ private:
             std::chrono::steady_clock::now().time_since_epoch()).count();
           last_nonzero_det_ns_.store(now_ns, std::memory_order_relaxed);
         }
-        if (topic_input_) {
+        if (!topic_input_) {
+          // Event-driven /detections publish right after inference completes so message stamp
+          // matches the exact source frame and avoids stale/duplicate ticks from PublishLoop.
+          PublishDetections(stamp, boxes, grasps, valid, frame.cols, frame.rows);
+        } else {
           const auto now = std::chrono::steady_clock::now();
           const double seconds =
             std::chrono::duration<double>(now.time_since_epoch()).count();
@@ -1517,10 +1519,38 @@ private:
     return display_gate_.Ready(now_s);
   }
 
-  void ComposeAndPublish(const cv::Mat & frame, const rclcpp::Time & stamp)
+  void ComposeAndPublishVisual(const cv::Mat & frame, const rclcpp::Time & stamp)
   {
+    if (pub_annotated_->get_subscription_count() == 0 &&
+        pub_grasp_->get_subscription_count() == 0)
+    {
+      return;
+    }
     const double now_s = std::chrono::duration<double>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (!ReadyToDisplay(now_s)) {
+      return;
+    }
+    std::vector<YoloBox> boxes;
+    std::vector<GraspTarget> grasps;
+    std::vector<char> valid;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      boxes = boxes_;
+      grasps = grasps_;
+      valid = valid_;
+    }
+    try {
+      const cv::Mat canvas = Compose(frame, boxes, grasps, valid);
+      Publish(canvas, stamp);
+    } catch (const std::exception & e) {
+      RCLCPP_ERROR(node_->get_logger(), "描画画像の生成・配信に失敗しました: %s", e.what());
+    }
+  }
+
+  void ComposeAndPublish(const cv::Mat & frame, const rclcpp::Time & stamp)
+  {
+    ComposeAndPublishVisual(frame, stamp);
     std::vector<YoloBox> boxes;
     std::vector<GraspTarget> grasps;
     std::vector<char> valid;
@@ -1532,18 +1562,6 @@ private:
       valid = valid_;
       if (has_boxes_stamp_) {
         det_stamp = boxes_stamp_;
-      }
-    }
-    // Throttle annotated image publishing independently of 25 Hz /detections.
-    if ((pub_annotated_->get_subscription_count() > 0 ||
-         pub_grasp_->get_subscription_count() > 0) &&
-        ReadyToDisplay(now_s))
-    {
-      try {
-        const cv::Mat canvas = Compose(frame, boxes, grasps, valid);
-        Publish(canvas, stamp);
-      } catch (const std::exception & e) {
-        RCLCPP_ERROR(node_->get_logger(), "描画画像の生成・配信に失敗しました: %s", e.what());
       }
     }
     PublishDetections(det_stamp, boxes, grasps, valid, frame.cols, frame.rows);

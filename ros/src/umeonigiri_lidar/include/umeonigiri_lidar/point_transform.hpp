@@ -81,6 +81,8 @@ struct PendingPoint {
   float x{0.0f};
   float y{0.0f};
   float fraction{0.0f};
+  float range_m{0.0f};
+  int16_t bin_idx{-1};
   uint8_t intensity{0};
 };
 
@@ -195,12 +197,14 @@ class ScanPointTransformer {
       return;
     }
     const double flipped_deg = cfg_.clockwise ? (360.0 - angle_deg) : angle_deg;
+    const double beam_deg = flipped_deg + cfg_.angle_offset_deg;
     double c = 0.0;
     double s = 0.0;
-    detail::CosSinDeg(flipped_deg + cfg_.angle_offset_deg, c, s);
+    detail::CosSinDeg(beam_deg, c, s);
     const double range_m = static_cast<double>(distance_mm) * 0.001;
     double x = range_m * c;
     double y = range_m * s;
+    int16_t bin_idx = -1;
     if (apply_tilt) {
       if (!tilt.valid) {
         return;
@@ -210,12 +214,15 @@ class ScanPointTransformer {
       if (!std::isfinite(x) || !std::isfinite(y)) {
         return;
       }
+    } else if (cfg_.bins > 0 && cfg_.bins <= 32767) {
+      bin_idx = static_cast<int16_t>(ComputeScanBinIndex(beam_deg, cfg_.bins));
     }
     const double f = std::isfinite(point_fraction)
                          ? std::clamp(point_fraction, 0.0, 1.0)
                          : 1.0;
     pending.push_back({static_cast<float>(x), static_cast<float>(y),
-                       static_cast<float>(f), intensity});
+                       static_cast<float>(f), static_cast<float>(range_m),
+                       bin_idx, intensity});
   }
 
   /// Apply the pre-integrated per-scan motion deskew table to all buffered points.
@@ -225,26 +232,42 @@ class ScanPointTransformer {
     for (const PendingPoint& p : pending) {
       double x = static_cast<double>(p.x);
       double y = static_cast<double>(p.y);
-      if (table.active) {
-        const DeskewKnot d = InterpolateMotion(table, static_cast<double>(p.fraction));
-        const double c = std::cos(d.dtheta);
-        const double s = std::sin(d.dtheta);
-        const double ax = x - d.dx;
-        const double ay = y - d.dy;
-        x = c * ax + s * ay;
-        y = -s * ax + c * ay;
+      double final_range = 0.0;
+      int index = -1;
+      if (!table.active && p.bin_idx >= 0) {
+        // Stationary fast path: reuse precomputed polar range and bin without sqrt/atan2.
+        final_range = static_cast<double>(p.range_m);
+        if (!std::isfinite(final_range) || final_range < cfg_.range_min ||
+            final_range > cfg_.range_max) {
+          continue;
+        }
+        if (cfg_.mask_box_enabled && x >= cfg_.mask_box_min_x && x <= cfg_.mask_box_max_x &&
+            y >= cfg_.mask_box_min_y && y <= cfg_.mask_box_max_y) {
+          continue;
+        }
+        index = static_cast<int>(p.bin_idx);
+      } else {
+        if (table.active) {
+          const DeskewKnot d = InterpolateMotion(table, static_cast<double>(p.fraction));
+          const double c = std::cos(d.dtheta);
+          const double s = std::sin(d.dtheta);
+          const double ax = x - d.dx;
+          const double ay = y - d.dy;
+          x = c * ax + s * ay;
+          y = -s * ax + c * ay;
+        }
+        final_range = std::sqrt(x * x + y * y);
+        if (!std::isfinite(final_range) || !std::isfinite(x) || !std::isfinite(y) ||
+            final_range < cfg_.range_min || final_range > cfg_.range_max) {
+          continue;
+        }
+        if (cfg_.mask_box_enabled && x >= cfg_.mask_box_min_x && x <= cfg_.mask_box_max_x &&
+            y >= cfg_.mask_box_min_y && y <= cfg_.mask_box_max_y) {
+          continue;
+        }
+        const double final_deg = std::atan2(y, x) * (180.0 / M_PI);
+        index = ComputeScanBinIndex(final_deg, cfg_.bins);
       }
-      const double final_range = std::sqrt(x * x + y * y);
-      if (!std::isfinite(final_range) || !std::isfinite(x) || !std::isfinite(y) ||
-          final_range < cfg_.range_min || final_range > cfg_.range_max) {
-        continue;
-      }
-      if (cfg_.mask_box_enabled && x >= cfg_.mask_box_min_x && x <= cfg_.mask_box_max_x &&
-          y >= cfg_.mask_box_min_y && y <= cfg_.mask_box_max_y) {
-        continue;
-      }
-      const double final_deg = std::atan2(y, x) * (180.0 / M_PI);
-      const int index = ComputeScanBinIndex(final_deg, cfg_.bins);
       if (index < 0) {
         continue;
       }
@@ -262,7 +285,7 @@ class ScanPointTransformer {
       return 0;
     }
     const std::size_t removed = ApplySpeckleFilter(
-        ranges, cfg_.filter.speckle_max_neighbor_diff_m, scratch);
+        ranges, cfg_.filter.speckle_max_neighbor_diff_m, scratch, /*max_neighbor_gap=*/2);
     for (std::size_t i = 0; i < ranges.size(); ++i) {
       if (!std::isfinite(ranges[i])) {
         intensities[i] = 0.0f;

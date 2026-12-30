@@ -34,8 +34,10 @@ class VisionListener : public VisionSource {
  private:
   using Clock = std::chrono::steady_clock;
 
-  void TouchClientActivity() noexcept;
-  bool IsClientRecentlyActive() const noexcept;
+  void TouchDetectionsActivity() noexcept;
+  void TouchImageActivity() noexcept;
+  bool IsDetRecentlyActive() const noexcept;
+  bool IsImageRecentlyActive() const noexcept;
   void ApplyEnabled();
 
   rclcpp::Node::SharedPtr node_;
@@ -45,9 +47,11 @@ class VisionListener : public VisionSource {
   std::mutex timer_mutex_;
   std::atomic<bool> enabled_{true};
   std::atomic<bool> shutting_down_{false};
-  std::atomic<bool> subscribed_atomic_{false};
-  std::atomic<int64_t> last_client_access_ns_{0};
-  bool subscribed_ = false;
+  std::atomic<bool> image_subscribed_atomic_{false};
+  std::atomic<int64_t> last_det_access_ns_{0};
+  std::atomic<int64_t> last_image_access_ns_{0};
+  bool image_subscribed_ = false;
+  bool det_subscribed_ = false;
   VisionCache cache_;
 };
 

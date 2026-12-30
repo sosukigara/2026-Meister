@@ -380,6 +380,89 @@ warn_webui_missing() {
 }
 
 # Real-mode serial ports (prefer /dev/serial/by-id or by-path; must not collide).
+# When callers omit the port env vars in real mode, probe /dev/ttyUSB* briefly to
+# locate LD-D500 (0x54 0x2C + CRC8 poly 0x4D) so a lone LiDAR on ttyUSB0 is not
+# hijacked by serial_bridge.
+_ORIG_SERIAL_PORT="${MEISTER_SERIAL_PORT:-${MEISTAR_SERIAL_PORT:-}}"
+_ORIG_LIDAR_PORT="${MEISTER_LIDAR_PORT:-${MEISTAR_LIDAR_PORT:-}}"
+if (( ! SIM )) && [[ -z "$_ORIG_LIDAR_PORT" ]]; then
+    _auto_ports="$(python3 - <<'PY' 2>/dev/null || true
+import glob, sys, time
+try:
+    import serial
+except Exception:
+    sys.exit(0)
+
+def crc8_d500(data):
+    crc = 0
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x4D) & 0xFF if (crc & 0x80) else (crc << 1) & 0xFF
+    return crc
+
+def is_ld_d500(port):
+    try:
+        s = serial.Serial(port, 230400, timeout=0.05)
+    except Exception:
+        return False
+    buf = bytearray()
+    t0 = time.monotonic()
+    hits = 0
+    try:
+        while time.monotonic() - t0 < 0.25 and hits < 2:
+            chunk = s.read(512)
+            if chunk:
+                buf.extend(chunk)
+            i = 0
+            while i + 47 <= len(buf):
+                if buf[i] == 0x54 and buf[i + 1] == 0x2C:
+                    pkt = buf[i:i + 47]
+                    if crc8_d500(pkt[:46]) == pkt[46]:
+                        hits += 1
+                        i += 47
+                        if hits >= 2:
+                            break
+                        continue
+                i += 1
+            if i > 0:
+                del buf[:i]
+    finally:
+        s.close()
+    return hits >= 2
+
+ports = sorted(glob.glob('/dev/ttyUSB*'))
+lidar = ''
+other = ''
+for p in ports:
+    if not lidar and is_ld_d500(p):
+        lidar = p
+    elif not other:
+        other = p
+if lidar:
+    print(f"{lidar}\t{other}")
+PY
+)"
+    if [[ -n "$_auto_ports" ]]; then
+        IFS=$'\t' read -r _auto_lidar _auto_other <<< "$_auto_ports"
+        if [[ -n "$_auto_lidar" ]]; then
+            export MEISTER_LIDAR_PORT="$_auto_lidar"
+            echo "=== Auto-detect: LD-D500 LiDAR を ${_auto_lidar} に検出 ==="
+            if [[ -z "$_ORIG_SERIAL_PORT" ]]; then
+                if [[ -n "$_auto_other" ]]; then
+                    export MEISTER_SERIAL_PORT="$_auto_other"
+                    echo "=== Auto-detect: ESP32 シリアルポート候補に ${_auto_other} を割当 ==="
+                else
+                    export MEISTER_SERIAL_PORT="/dev/meister_esp32_absent"
+                    echo "=== Auto-detect: 他の /dev/ttyUSB* が無いため ESP32 は未接続扱い (${MEISTER_SERIAL_PORT}) ==="
+                fi
+            fi
+        fi
+    fi
+    unset _auto_ports _auto_lidar _auto_other
+fi
+unset _ORIG_SERIAL_PORT _ORIG_LIDAR_PORT
+
 export MEISTER_SERIAL_PORT="${MEISTER_SERIAL_PORT:-${MEISTAR_SERIAL_PORT:-/dev/ttyUSB0}}"
 export MEISTAR_SERIAL_PORT="$MEISTER_SERIAL_PORT"
 export MEISTER_LIDAR_PORT="${MEISTER_LIDAR_PORT:-${MEISTAR_LIDAR_PORT:-/dev/ttyUSB1}}"
@@ -720,6 +803,9 @@ cleanup() {
             kill -KILL "$pid" 2>/dev/null || true
         done
     fi
+    for pid in "${ALL_PIDS[@]}"; do
+        wait "$pid" 2>/dev/null || true
+    done
     wait 2>/dev/null || true
     if [[ -x "$_FAST_CLEANER" ]]; then
         "$_FAST_CLEANER" --clean-stale "$ROS_DOMAIN_ID" --quiet || true
@@ -897,15 +983,21 @@ if (( SIM )) && [[ -n "${GZ_PID:-}" ]]; then
         exit 1
     fi
 elif (( ${#CONTAINER_PIDS[@]} > 1 )); then
-    wait -n "${CONTAINER_PIDS[@]}" || {
+    wait -n "${CONTAINER_PIDS[@]}" 2>/dev/null || {
         _rc=$?
+        if (( _CLEANED )); then
+            exit 0
+        fi
         echo "" >&2
         echo "ERROR: ROS コンテナが終了しました (exit $_rc)。上のログを確認してください。" >&2
         exit "$_rc"
     }
 else
-    wait "$LAUNCH_PID" || {
+    wait "$LAUNCH_PID" 2>/dev/null || {
         _rc=$?
+        if (( _CLEANED )); then
+            exit 0
+        fi
         echo "" >&2
         echo "ERROR: ROS スタックが終了しました (exit $_rc)。上のログを確認してください。" >&2
         exit "$_rc"

@@ -98,9 +98,10 @@ public:
       }
       const auto & d = detections[i];
       const bool is_low = (d.score < cfg_.high_score_thres);
-      if (is_low && cfg_.min_hits > 1) {
+      if (is_low) {
         // Temporal consensus promotion: allow persistent low-score small/distant objects (>= low_spawn_thres)
         // to spawn a strict tentative track that only emits after low_score_min_hits consecutive frames.
+        // Always enforce regardless of min_hits so min_hits=1 never leaks single-frame low-score noise.
         if (d.score < cfg_.low_spawn_thres || cfg_.low_score_min_hits <= 0) {
           continue;
         }
@@ -116,7 +117,7 @@ public:
       tr.hits = 1;
       tr.missed = 0;
       tr.matched_this_frame = true;
-      tr.spawned_low = is_low && (cfg_.min_hits > 1);
+      tr.spawned_low = is_low;
       tracks_.push_back(tr);
     }
 
@@ -293,7 +294,10 @@ private:
       ? std::clamp(cfg.high_score_thres, 0.0F, 1.0F) : 0.40F;
     cfg.low_spawn_thres = std::isfinite(cfg.low_spawn_thres)
       ? std::clamp(cfg.low_spawn_thres, 0.0F, cfg.high_score_thres) : 0.22F;
-    cfg.low_score_min_hits = std::max(cfg.min_hits, cfg.low_score_min_hits);
+    cfg.low_score_min_hits =
+      cfg.low_score_min_hits > 0
+        ? std::max(std::max(2, cfg.min_hits), cfg.low_score_min_hits)
+        : 0;
     cfg.missed_vel_damping = std::isfinite(cfg.missed_vel_damping)
       ? std::clamp(cfg.missed_vel_damping, 0.0F, 1.0F) : 0.80F;
     return cfg;
