@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Grasp contour/orientation estimation with Lab border-background foreground separation
-// (with Otsu and Canny fallbacks) and 180-degree-periodic grasp pose smoothing.
+// (with Otsu and Canny fallbacks) and solid-material moment centroid weighting.
 #ifndef MEISTER_VISION__GRASP_ESTIMATOR_HPP_
 #define MEISTER_VISION__GRASP_ESTIMATOR_HPP_
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -13,6 +12,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
+#include "umeonigiri_vision/grasp_pose_smoother.hpp"
 #include "umeonigiri_vision/rknn_yolo.hpp"
 
 namespace umeonigiri_vision
@@ -21,28 +21,6 @@ namespace umeonigiri_vision
 // Min/max contour area ratio within ROI to reject noise and full-frame background.
 constexpr float kMinGraspContourRatio = 0.12F;
 constexpr float kMaxGraspContourRatio = 0.95F;
-
-struct GraspTarget
-{
-  cv::Point2f center;
-  cv::Size2f size;
-  float angle_deg = 0.0F;
-  cv::RotatedRect rect;
-};
-
-inline float NormalizeGraspAngleDeg(float angle_deg) noexcept
-{
-  if (!std::isfinite(angle_deg)) {
-    return 0.0F;
-  }
-  while (angle_deg <= -90.0F) {
-    angle_deg += 180.0F;
-  }
-  while (angle_deg > 90.0F) {
-    angle_deg -= 180.0F;
-  }
-  return angle_deg;
-}
 
 inline bool ExtractBestGraspFromMask(
   const cv::Mat & binary, int x0, int y0, float roi_area, GraspTarget & out)
@@ -70,8 +48,6 @@ inline bool ExtractBestGraspFromMask(
   }
 
   cv::RotatedRect rect = cv::minAreaRect(*best);
-  rect.center.x += static_cast<float>(x0);
-  rect.center.y += static_cast<float>(y0);
   // Align gripper opening along major axis; cv::minAreaRect angle is in (-90, 0].
   float width = rect.size.width;
   float height = rect.size.height;
@@ -81,10 +57,31 @@ inline bool ExtractBestGraspFromMask(
     angle += 90.0F;
   }
   angle = NormalizeGraspAngleDeg(angle);
-  out.center = rect.center;
+
+  // Blend contour moment centroid with minAreaRect center so asymmetric/L-shaped objects
+  // pull the grasp point toward solid material rather than empty bounding-box space.
+  cv::Point2f center_local = rect.center;
+  const cv::Moments m = cv::moments(*best);
+  if (std::isfinite(m.m00) && m.m00 > 1e-3) {
+    const cv::Point2f moment_c(
+      static_cast<float>(m.m10 / m.m00), static_cast<float>(m.m01 / m.m00));
+    const cv::Rect bbox = rect.boundingRect();
+    if (std::isfinite(moment_c.x) && std::isfinite(moment_c.y) &&
+        moment_c.x >= bbox.x && moment_c.x <= bbox.x + bbox.width &&
+        moment_c.y >= bbox.y && moment_c.y <= bbox.y + bbox.height) {
+      center_local.x = 0.7F * moment_c.x + 0.3F * rect.center.x;
+      center_local.y = 0.7F * moment_c.y + 0.3F * rect.center.y;
+    }
+  }
+  center_local.x += static_cast<float>(x0);
+  center_local.y += static_cast<float>(y0);
+
+  out.center = center_local;
   out.size = cv::Size2f(width, height);
   out.angle_deg = angle;
-  out.rect = rect;
+  // Reconstruct rotated rect from canonical (major=width, minor=height, angle) so drawn
+  // rectangle matches out.size/out.angle_deg even when width/height were swapped.
+  out.rect = cv::RotatedRect(out.center, out.size, out.angle_deg);
   return true;
 }
 
@@ -143,10 +140,9 @@ inline bool BuildLabBorderForegroundMask(const cv::Mat & bgr, cv::Mat & mask_out
   double max_val = 0.0;
   cv::minMaxLoc(diff, nullptr, &max_val);
   if (max_val < 24.0) {
-    return false;  // Flat/uniform ROI without enough Lab separation
+    return false;
   }
   const double otsu_t = cv::threshold(diff, mask_out, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
-  // Reject degenerate threshold when background noise splits at near-zero deltaE.
   if (otsu_t < 18.0) {
     cv::threshold(diff, mask_out, 24.0, 255, cv::THRESH_BINARY);
   }
@@ -177,7 +173,6 @@ inline bool ComputeGrasp(const cv::Mat & image_bgr, const YoloBox & box, GraspTa
   const int roi_h = y1 - y0;
   const cv::Mat roi = image_bgr(cv::Rect(x0, y0, roi_w, roi_h));
 
-  // Cap grasp-contour analysis ROI to 160px on its longest side while preserving orientation.
   constexpr int kMaxGraspRoiDim = 160;
   const int max_dim = std::max(roi_w, roi_h);
   const int min_dim = std::min(roi_w, roi_h);
@@ -211,9 +206,7 @@ inline bool ComputeGrasp(const cv::Mat & image_bgr, const YoloBox & box, GraspTa
       t.center.y = static_cast<float>(y0) + t.center.y * inv_y;
       t.size.width *= inv_avg;
       t.size.height *= inv_avg;
-      t.rect.center = t.center;
-      t.rect.size.width *= inv_avg;
-      t.rect.size.height *= inv_avg;
+      t.rect = cv::RotatedRect(t.center, t.size, t.angle_deg);
     } else {
       t.center.x += static_cast<float>(x0);
       t.center.y += static_cast<float>(y0);
@@ -249,97 +242,6 @@ inline bool ComputeGrasp(const cv::Mat & image_bgr, const YoloBox & box, GraspTa
   }
   return false;
 }
-
-// Smooths 180-degree symmetric grasp orientation in doubled-angle (cos 2theta, sin 2theta) space
-// to prevent +89 <-> -89 degree wrap flips, alongside position and size EMA smoothing.
-class GraspPoseSmoother
-{
-public:
-  explicit GraspPoseSmoother(float alpha = 0.35F, float reset_dist_px = 40.0F) noexcept
-  : alpha_(std::isfinite(alpha) ? std::clamp(alpha, 0.05F, 1.0F) : 0.35F),
-    reset_dist_sq_((std::isfinite(reset_dist_px) && reset_dist_px > 0.0F)
-      ? reset_dist_px * reset_dist_px : 1600.0F)
-  {}
-
-  void Reset() noexcept
-  {
-    initialized_ = false;
-  }
-
-  GraspTarget Update(const GraspTarget & meas) noexcept
-  {
-    if (!std::isfinite(meas.center.x) || !std::isfinite(meas.center.y) ||
-        !std::isfinite(meas.size.width) || !std::isfinite(meas.size.height) ||
-        !std::isfinite(meas.angle_deg)) {
-      return meas;
-    }
-    constexpr float kDegToRad = 3.14159265358979323846F / 180.0F;
-    constexpr float kRadToDeg = 180.0F / 3.14159265358979323846F;
-    const float two_rad = 2.0F * NormalizeGraspAngleDeg(meas.angle_deg) * kDegToRad;
-    const float c2 = std::cos(two_rad);
-    const float s2 = std::sin(two_rad);
-
-    if (!initialized_) {
-      initialized_ = true;
-      cx_ = meas.center.x;
-      cy_ = meas.center.y;
-      w_ = meas.size.width;
-      h_ = meas.size.height;
-      cos2_ = c2;
-      sin2_ = s2;
-      return meas;
-    }
-
-    const float dx = meas.center.x - cx_;
-    const float dy = meas.center.y - cy_;
-    if (dx * dx + dy * dy > reset_dist_sq_) {
-      cx_ = meas.center.x;
-      cy_ = meas.center.y;
-      w_ = meas.size.width;
-      h_ = meas.size.height;
-      cos2_ = c2;
-      sin2_ = s2;
-      return meas;
-    }
-
-    const float a = alpha_;
-    const float oma = 1.0F - a;
-    cx_ = a * meas.center.x + oma * cx_;
-    cy_ = a * meas.center.y + oma * cy_;
-    w_ = a * meas.size.width + oma * w_;
-    h_ = a * meas.size.height + oma * h_;
-    cos2_ = a * c2 + oma * cos2_;
-    sin2_ = a * s2 + oma * sin2_;
-
-    const float norm = std::hypot(cos2_, sin2_);
-    float smooth_deg = meas.angle_deg;
-    if (norm > 1e-4F) {
-      cos2_ /= norm;
-      sin2_ /= norm;
-      smooth_deg = NormalizeGraspAngleDeg(0.5F * std::atan2(sin2_, cos2_) * kRadToDeg);
-    }
-
-    GraspTarget out = meas;
-    out.center = cv::Point2f(cx_, cy_);
-    out.size = cv::Size2f(w_, h_);
-    out.angle_deg = smooth_deg;
-    out.rect.center = out.center;
-    out.rect.size = out.size;
-    out.rect.angle = smooth_deg;
-    return out;
-  }
-
-private:
-  float alpha_;
-  float reset_dist_sq_;
-  bool initialized_ = false;
-  float cx_ = 0.0F;
-  float cy_ = 0.0F;
-  float w_ = 0.0F;
-  float h_ = 0.0F;
-  float cos2_ = 1.0F;
-  float sin2_ = 0.0F;
-};
 
 }  // namespace umeonigiri_vision
 

@@ -256,6 +256,11 @@ if(BUILD_TESTING)
   target_include_directories(test_grasp_estimator PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(test_grasp_estimator ${OpenCV_LIBS})
+
+  ament_add_gtest(test_box_background_filter test/test_box_background_filter.cpp)
+  target_include_directories(test_box_background_filter PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(test_box_background_filter ${OpenCV_LIBS})
 endif()
 
 ament_export_include_directories(include)

@@ -35,6 +35,7 @@
 #include <vision_msgs/msg/detection2_d_array.hpp>
 #include <vision_msgs/msg/object_hypothesis_with_pose.hpp>
 
+#include "umeonigiri_vision/box_background_filter.hpp"
 #include "umeonigiri_vision/box_center_filter.hpp"
 #include "umeonigiri_vision/cross_class_nms.hpp"
 #include "umeonigiri_vision/detection_msg.hpp"
@@ -531,6 +532,16 @@ public:
         }
         const double ratio = static_cast<double>(w) * static_cast<double>(h) / frame_area;
         if (ratio < fastsam_min_area_ratio_ || ratio > fastsam_max_area_ratio_) {
+          continue;
+        }
+        BackgroundBoxFilterConfig fs_bg_cfg{};
+        fs_bg_cfg.max_area_ratio = fastsam_max_area_ratio_;
+        fs_bg_cfg.max_side_ratio = 0.85F;
+        fs_bg_cfg.border_touch_max_area = 0.22F;
+        if (IsBackgroundOrFrameBox(x0, y0, x1, y1, -1, frame.cols, frame.rows, fs_bg_cfg)) {
+          continue;
+        }
+        if (IsSpecularHighlightBox(frame, x0, y0, x1, y1)) {
           continue;
         }
         filtered.push_back({x0, y0, x1, y1, b.score});
@@ -1352,6 +1363,14 @@ private:
         } else {
           raw_boxes = detector_.DetectOnWorker(worker_idx, infer_frame, detect_conf, cur_iou);
         }
+        // Drop full-frame, frame-spanning edge bars, border-hugging background regions,
+        // and huge table/bed surfaces before tracking.
+        BackgroundBoxFilterConfig yolo_bg_cfg{};
+        yolo_bg_cfg.max_area_ratio = 0.62F;
+        yolo_bg_cfg.max_side_ratio = 0.85F;
+        yolo_bg_cfg.border_touch_max_area = 0.22F;
+        yolo_bg_cfg.bg_surface_max_area = 0.35F;
+        FilterBackgroundBoxes(raw_boxes, infer_frame.cols, infer_frame.rows, yolo_bg_cfg);
         // Serialize sequence check and tracker update so slower NPU workers cannot corrupt tracker state.
         std::vector<YoloBox> boxes;
         {
@@ -1395,9 +1414,9 @@ private:
                 valid[i] = ComputeGrasp(infer_frame, boxes[i], grasps[i]) ? 1 : 0;
               }
             }
-            if (valid[0]) {
+            {
               std::lock_guard<std::mutex> glock(grasp_smoother_mutex_);
-              grasps[0] = grasp_smoother_.Update(grasps[0]);
+              multi_grasp_smoother_.SmoothAll(boxes, grasps, valid);
             }
           }
         } else if (need_grasp && class_agnostic_grasp_fallback_ && frame.cols >= 4 && frame.rows >= 4) {
@@ -1745,6 +1764,14 @@ private:
         detection.bbox.center.theta = (sx == sy)
           ? rad
           : std::atan2(std::sin(rad) * sy, std::cos(rad) * sx);
+        // Feed solid-material grasp centroid into /detections so overhead IBVS (+/-2.5 px)
+        // targets the physical grasp center rather than the background-biased bbox center.
+        if (std::isfinite(grasps[i].center.x) && std::isfinite(grasps[i].center.y) &&
+            grasps[i].center.x >= boxes[i].x0 && grasps[i].center.x <= boxes[i].x1 &&
+            grasps[i].center.y >= boxes[i].y0 && grasps[i].center.y <= boxes[i].y1) {
+          detection.bbox.center.position.x = static_cast<double>(grasps[i].center.x) * sx;
+          detection.bbox.center.position.y = static_cast<double>(grasps[i].center.y) * sy;
+        }
       }
       message.detections.push_back(std::move(detection));
     }
@@ -1816,7 +1843,7 @@ private:
   YoloBox refined_grasp_box_{};
   std::chrono::steady_clock::time_point refined_grasp_at_{};
   bool has_refined_grasp_ = false;
-  GraspPoseSmoother grasp_smoother_{0.35F, 40.0F};
+  MultiGraspPoseSmoother multi_grasp_smoother_{0.35F, 40.0F, 5};
   std::mutex grasp_smoother_mutex_;
 
   cv::VideoCapture capture_;
