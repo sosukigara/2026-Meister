@@ -35,12 +35,13 @@ def _default_real_map_yaml(pkg_share):
 
 def _default_rknn_model(pkg_vision):
     candidates = (
-        # 640x384 YOLO11s runs ~24Hz on 2 NPU workers; required for 20Hz recognition.
-        'yolo11s-640x384-zoo.rknn',
-        'yolo11l-832x480-zoo.rknn',
-        'yolo11l-zoo.rknn',
+        # Hybrid FP16-head YOLO11m runs ~22.6 Hz on 2 NPU workers (Core 2 left free for FastSAM_S)
+        # with +44-54% more detections and stronger small-object recall than yolo11s-640x384.
         'yolo11m-hybrid-zoo.rknn',
         'yolo11m-zoo.rknn',
+        'yolo11l-832x480-hybrid-zoo.rknn',
+        'yolo11l-832x480-zoo.rknn',
+        'yolo11l-zoo.rknn',
         'yolo11s-640x384-zoo.rknn',
         'yolo11s-zoo.rknn',
         'yolov8m-zoo.rknn',
@@ -178,14 +179,14 @@ def generate_launch_description():
         'vision_threads', default_value='4',
         description='ONNX inference threads (backend:=onnx 時のみ使用)')
     vision_output_fps_arg = DeclareLaunchArgument(
-        'vision_output_fps', default_value='20.0',
-        description='NPU 推論ディスパッチ周期 [Hz] (20Hz リアルタイム・省電力両立)')
+        'vision_output_fps', default_value='15.0',
+        description='NPU 推論ディスパッチ周期 [Hz] (yolo11m-hybrid 2w 実測 22.6Hz 内で 30Hz カメラ 2:1 同期)')
     vision_display_fps_arg = DeclareLaunchArgument(
         'vision_display_fps', default_value='15.0',
         description='Web UI 配信フレームレート上限 [Hz] (帯域・CPU削減と滑らかさの両立)')
     vision_conf_threshold_arg = DeclareLaunchArgument(
-        'vision_conf_threshold', default_value='0.38',
-        description='YOLO 信頼度しきい値 (低いほど取りこぼし減・誤検出増)')
+        'vision_conf_threshold', default_value='0.35',
+        description='YOLO 信頼度しきい値 (ByteTrack 時間合意・クラス投票と併用)')
     vision_tracker_min_hits_arg = DeclareLaunchArgument(
         'vision_tracker_min_hits', default_value='2',
         description='トラッカー確定までの連続ヒット数 (2 で単発誤検出を抑制)')
@@ -475,12 +476,16 @@ def generate_launch_description():
             'tracker_enabled': True,
             'tracker_min_hits': LaunchConfiguration('vision_tracker_min_hits'),
             'tracker_max_missed': 4,
+            'tracker_max_emit_missed': 2,
+            'auto_low_light_enhance': True,
             'use_topic_input': False,
             'class_agnostic_grasp_fallback': True,
             'dual_scale_enabled': False,
-            'compute_grasp_in_node': False,
+            'compute_grasp_in_node': True,
             'fastsam_model': fastsam_model_path,
             'fastsam_all_enabled': False,
+            'fastsam_refine_target': True,
+            'fastsam_refine_interval_s': 0.25,
             'roi_zoom_ratio': 1.0,
             'camera_dynamic_fps': False,
             'camera_power_line_hz': 50,
