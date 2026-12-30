@@ -1,4 +1,5 @@
 #include "umeonigiri_vision/rknn_yolo.hpp"
+#include "umeonigiri_vision/cross_class_nms.hpp"
 #include "umeonigiri_vision/dual_scale_fusion.hpp"
 #include "umeonigiri_vision/rknn_score_sum_guard.hpp"
 
@@ -793,6 +794,7 @@ std::vector<YoloBox> RknnYolo::Detect(
   result.resize(write_idx);
 
   Nms(result, safe_iou);
+  SuppressCrossClassDuplicates(result, 0.72F);
 
   last_infer_ms_.store(
     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),

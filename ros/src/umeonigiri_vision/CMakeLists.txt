@@ -242,6 +242,20 @@ if(BUILD_TESTING)
   ament_add_gtest(test_rknn_score_sum_guard test/test_rknn_score_sum_guard.cpp)
   target_include_directories(test_rknn_score_sum_guard PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+  ament_add_gtest(test_cross_class_nms test/test_cross_class_nms.cpp)
+  target_include_directories(test_cross_class_nms PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+  ament_add_gtest(test_image_enhancer test/test_image_enhancer.cpp)
+  target_include_directories(test_image_enhancer PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(test_image_enhancer ${OpenCV_LIBS})
+
+  ament_add_gtest(test_grasp_estimator test/test_grasp_estimator.cpp)
+  target_include_directories(test_grasp_estimator PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(test_grasp_estimator ${OpenCV_LIBS})
 endif()
 
 ament_export_include_directories(include)
