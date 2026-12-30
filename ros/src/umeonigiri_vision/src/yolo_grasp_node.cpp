@@ -230,8 +230,18 @@ public:
         ? static_cast<float>(std::clamp(hi, 0.005, 1.0)) : 0.35F;
     }
     if (fastsam_all_enabled_) {
+      TrackerConfig fs_cfg{};
+      fs_cfg.min_hits = 2;
+      fs_cfg.max_missed = 3;
+      fs_cfg.max_emit_missed = 1;
+      fs_cfg.high_score_thres = fastsam_all_conf_;
+      fs_cfg.low_spawn_thres = fastsam_all_conf_;
+      fs_cfg.adaptive_smoothing = true;
+      fs_cfg.min_alpha = 0.25F;
+      fs_cfg.jitter_deadzone_px = 6.0F;
+      fastsam_tracker_ = MultiObjectTracker(fs_cfg);
       RCLCPP_INFO(node_->get_logger(),
-        "FastSAM クラス不問検出を有効化: interval=%.2fs conf=%.2f area=[%.4f, %.2f]",
+        "FastSAM クラス不問検出を有効化 (専用トラッカー安定化): interval=%.2fs conf=%.2f area=[%.4f, %.2f]",
         fastsam_all_interval_s_, fastsam_all_conf_,
         fastsam_min_area_ratio_, fastsam_max_area_ratio_);
     }
@@ -458,6 +468,15 @@ public:
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         continue;
       }
+      const bool has_sub =
+        pub_annotated_->get_subscription_count() > 0 ||
+        pub_grasp_->get_subscription_count() > 0 ||
+        pub_detections_->get_subscription_count() > 0 ||
+        pub_target_->get_subscription_count() > 0;
+      if (!has_sub) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        continue;
+      }
       cv::Mat frame;
       uint64_t seq = 0;
       {
@@ -515,13 +534,27 @@ public:
           continue;
         }
         filtered.push_back({x0, y0, x1, y1, b.score});
-        if (filtered.size() >= 16) {
+        if (filtered.size() >= 24) {
+          break;
+        }
+      }
+      std::vector<TrackInputBox> fs_inputs;
+      fs_inputs.reserve(filtered.size());
+      for (const auto & f : filtered) {
+        fs_inputs.push_back({f.x0, f.y0, f.x1, f.y1, f.score, -1});
+      }
+      const auto fs_tracked = fastsam_tracker_.Update(fs_inputs);
+      std::vector<FastSamBox> stable;
+      stable.reserve(std::min<size_t>(fs_tracked.size(), 16));
+      for (const auto & t : fs_tracked) {
+        stable.push_back({t.x0, t.y0, t.x1, t.y1, t.score});
+        if (stable.size() >= 16) {
           break;
         }
       }
       {
         std::lock_guard<std::mutex> lock(fastsam_boxes_mutex_);
-        fastsam_boxes_ = std::move(filtered);
+        fastsam_boxes_ = std::move(stable);
         fastsam_boxes_at_ = std::chrono::steady_clock::now();
       }
     }
@@ -553,10 +586,10 @@ public:
         const float area_b = std::max(0.0F, fb.x1 - fb.x0) * std::max(0.0F, fb.y1 - fb.y0);
         const float total = area_a + area_b - inter;
         const float iou = total > 1e-6F ? inter / total : 0.0F;
-        const bool center_inside =
-          (fb.x0 + fb.x1) * 0.5F >= b.x0 && (fb.x0 + fb.x1) * 0.5F <= b.x1 &&
-          (fb.y0 + fb.y1) * 0.5F >= b.y0 && (fb.y0 + fb.y1) * 0.5F <= b.y1;
-        if (iou > 0.35F || center_inside) {
+        // Drop sub-parts (e.g. LCD screen on remote, sticker on box) mostly inside a YOLO box,
+        // while keeping distinct adjacent objects that merely overlap at the edge.
+        const float contained_ratio = area_b > 1e-6F ? inter / area_b : 0.0F;
+        if (iou > 0.35F || contained_ratio > 0.80F) {
           duplicate = true;
           break;
         }
@@ -565,6 +598,16 @@ public:
         boxes.push_back({fb.x0, fb.y0, fb.x1, fb.y1, fb.score, -1});
       }
     }
+    std::sort(
+      boxes.begin(), boxes.end(),
+      [](const YoloBox & a, const YoloBox & b) {
+        const bool af = std::isfinite(a.score);
+        const bool bf = std::isfinite(b.score);
+        if (af != bf) {
+          return af;
+        }
+        return a.score > b.score;
+      });
   }
 
   void RequestStop()
@@ -1332,7 +1375,7 @@ private:
         std::vector<char> valid(boxes.size(), 0);
         if (!boxes.empty()) {
           if (need_grasp) {
-            constexpr size_t kMaxGraspCandidates = 3;
+            constexpr size_t kMaxGraspCandidates = 12;
             const size_t limit = std::min(boxes.size(), kMaxGraspCandidates);
             for (size_t i = 0; i < limit; ++i) {
               if (i == 0 && fastsam_refine_target_) {
@@ -1489,7 +1532,9 @@ private:
         continue;
       }
       const bool is_target = i == 0;
-      const cv::Scalar color = is_target ? cv::Scalar(0, 255, 0) : cv::Scalar(200, 200, 200);
+      const cv::Scalar color = is_target
+        ? cv::Scalar(0, 255, 0)
+        : (boxes[i].class_id < 0 ? cv::Scalar(255, 200, 60) : cv::Scalar(200, 200, 200));
       const cv::Point p0(
         std::clamp(static_cast<int>(boxes[i].x0 * draw_scale), 0, canvas.cols - 1),
         std::clamp(static_cast<int>(boxes[i].y0 * draw_scale), 0, canvas.rows - 1));
@@ -1757,6 +1802,7 @@ private:
   float fastsam_min_area_ratio_ = 0.0015F;
   float fastsam_max_area_ratio_ = 0.35F;
   std::vector<FastSamBox> fastsam_boxes_;
+  MultiObjectTracker fastsam_tracker_;
   std::chrono::steady_clock::time_point fastsam_boxes_at_{};
   std::mutex fastsam_boxes_mutex_;
   std::atomic<bool> fastsam_loop_started_{false};

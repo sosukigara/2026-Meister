@@ -62,7 +62,8 @@ def generate_launch_description():
     pkg_vision = get_package_share_directory('umeonigiri_vision')
     pkg_moveit = get_package_share_directory('umeonigiri_moveit_config')
     fastsam_model_path = ''
-    for _name in ('FastSAM_S.rknn', 'FastSAM-x_640x352.rknn'):
+    # Prefer 16:9 native FastSAM-x_640x352 for accurate class-agnostic desk/small-object proposals.
+    for _name in ('FastSAM-x_640x352.rknn', 'FastSAM_S.rknn'):
         _candidate = os.path.join(pkg_vision, 'models', _name)
         if os.path.isfile(_candidate):
             fastsam_model_path = _candidate
@@ -483,8 +484,12 @@ def generate_launch_description():
             'dual_scale_enabled': False,
             'compute_grasp_in_node': True,
             'fastsam_model': fastsam_model_path,
-            'fastsam_all_enabled': False,
-            'fastsam_refine_target': True,
+            'fastsam_all_enabled': True,
+            'fastsam_all_interval_s': 0.25,
+            'fastsam_all_conf': 0.26,
+            'fastsam_min_area_ratio': 0.0010,
+            'fastsam_max_area_ratio': 0.25,
+            'fastsam_refine_target': False,
             'fastsam_refine_interval_s': 0.25,
             'roi_zoom_ratio': 1.0,
             'camera_dynamic_fps': False,
