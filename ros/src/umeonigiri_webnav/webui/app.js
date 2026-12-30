@@ -27,6 +27,7 @@ import { createTeleopPanel } from './js/teleop_panel.js';
 import { createVisionDebug } from './js/vision_debug.js';
 import { createVisionPanel } from './js/vision_panel.js';
 import { createWaypointPanel } from './js/waypoints.js';
+import { attachCopyFeedback, revealTitleLetters } from './js/motion_kit.js';
 import { clock, degrees, meters, position } from './js/format.js';
 
 const el = (id) => document.getElementById(id);
@@ -87,6 +88,14 @@ const log = {
 };
 
 const signals = createSignalStrip();
+revealTitleLetters(document.querySelector('.brand-name'));
+attachCopyFeedback(el('btn-copy-pose'), () => {
+  const poseVal = document.querySelector('#gauge-pose [data-value]')?.textContent?.trim();
+  const poseNote = document.querySelector('#gauge-pose [data-note]')?.textContent?.trim();
+  if (poseVal && poseVal !== '—') return `${poseVal} (${poseNote || ''})`.trim();
+  const cursor = el('map-readout')?.textContent?.trim();
+  return cursor && cursor !== '—' ? cursor : '0.00, 0.00';
+});
 let busy = false;
 let cmdBusy = false;
 let teleopBusy = false;

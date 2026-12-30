@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 'use strict';
 
+import { animateDialogEnter } from './motion_kit.js';
+
 export function createCommandPalette({ getActions }) {
   let dialog = null;
   let input = null;
@@ -143,7 +145,10 @@ export function createCommandPalette({ getActions }) {
     activeIndex = 0;
     input.value = '';
     render();
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      dialog.showModal();
+      animateDialogEnter(dialog);
+    }
     requestAnimationFrame(() => input.focus());
   }
 
