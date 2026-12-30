@@ -169,7 +169,8 @@ export function createSlidingIndicator(railGroupEl) {
     const btnRect = activeBtn.getBoundingClientRect();
     if (groupRect.width === 0 || btnRect.width === 0) return;
 
-    const horizontal = window.innerWidth <= 1040;
+    // Match CSS layout orientation so horizontal mobile bars never get a vertical tick.
+    const horizontal = getComputedStyle(railGroupEl).flexDirection === 'row';
     const nextTransform = horizontal
       ? `translate3d(${Math.round(btnRect.left - groupRect.left)}px, 0, 0)`
       : `translate3d(0, ${Math.round(btnRect.top - groupRect.top)}px, 0)`;
@@ -189,7 +190,7 @@ export function createSlidingIndicator(railGroupEl) {
       initialized = true;
       return;
     }
-    bar.style.transition = `transform 180ms ${EASE.cssSettle}, height 180ms ${EASE.cssSettle}, width 180ms ${EASE.cssSettle}`;
+    bar.style.transition = `transform 160ms ${EASE.cssSwiss}, opacity 160ms ${EASE.cssSwiss}`;
     bar.style.transform = nextTransform;
   }
 

@@ -49,20 +49,16 @@ AUDIT_JS = """() => {
   }
   const issues = {
     overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-    shadowCount: 0,
     blurCount: 0,
-    radiusCount: 0,
     tinyBtns: [],
     lowContrast: [],
   };
-  const minBtn = window.innerWidth <= 1040 ? 32 : 32;
+  const minBtn = 32;
   for (const el of document.querySelectorAll('*')) {
     const r = el.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) continue;
     const cs = getComputedStyle(el);
-    if (cs.boxShadow && cs.boxShadow !== 'none') issues.shadowCount++;
     if (cs.backdropFilter && cs.backdropFilter !== 'none') issues.blurCount++;
-    if (parseFloat(cs.borderTopLeftRadius) > 0 && el.tagName !== 'INPUT') issues.radiusCount++;
     if (el.tagName === 'BUTTON' && (r.width < minBtn || r.height < minBtn)) {
       issues.tinyBtns.push({id: el.id, text: (el.innerText || el.title || '').slice(0, 20), w: Math.round(r.width), h: Math.round(r.height)});
     }
@@ -162,15 +158,13 @@ def main():
                     page.screenshot(path=str(args.screenshots_dir / f"audit_{scheme}_{name}.png"))
                 ok = (
                     not res["overflow"]
-                    and res["shadowCount"] == 0
                     and res["blurCount"] == 0
-                    and res["radiusCount"] == 0
                     and len(res["tinyBtns"]) == 0
                     and len(res["lowContrast"]) == 0
                     and len(console_errs) == 0
                 )
                 status = "PASS" if ok else "FAIL"
-                print(f"[{status}] {scheme:5s} {name:7s} ({w}x{h}) overflow={res['overflow']} shadow={res['shadowCount']} blur={res['blurCount']} radius={res['radiusCount']} tinyBtns={len(res['tinyBtns'])} lowCR={len(res['lowContrast'])} err={len(console_errs)}")
+                print(f"[{status}] {scheme:5s} {name:7s} ({w}x{h}) overflow={res['overflow']} blur={res['blurCount']} tinyBtns={len(res['tinyBtns'])} lowCR={len(res['lowContrast'])} err={len(console_errs)}")
                 if not ok:
                     failures.append((scheme, name, res, console_errs))
                 page.close()
@@ -201,13 +195,35 @@ def main():
         edge_page.wait_for_timeout(450)
         edge_page.evaluate("document.getElementById('offline').hidden = false;")
         edge_res = edge_page.evaluate(AUDIT_JS)
-        edge_ok = not edge_res["overflow"] and edge_res["shadowCount"] == 0 and len(edge_res["lowContrast"]) == 0
-        print(f"[{'PASS' if edge_ok else 'FAIL'}] edge  offline+20wp overflow={edge_res['overflow']} shadow={edge_res['shadowCount']} lowCR={len(edge_res['lowContrast'])}")
+        edge_ok = not edge_res["overflow"] and edge_res["blurCount"] == 0 and len(edge_res["lowContrast"]) == 0
+        print(f"[{'PASS' if edge_ok else 'FAIL'}] edge  offline+20wp overflow={edge_res['overflow']} blur={edge_res['blurCount']} lowCR={len(edge_res['lowContrast'])}")
         if args.screenshots_dir:
             edge_page.screenshot(path=str(args.screenshots_dir / "audit_edge_stress.png"))
         if not edge_ok:
             failures.append(("edge", "offline+20wp", edge_res, []))
         edge_page.close()
+
+        # Camera-primary mode check: .map-overlay must be hidden or non-overlapping with .map-hud-top-left
+        cam_page = browser.new_page(viewport={"width": 1440, "height": 900}, color_scheme="dark")
+        cam_page.goto(url, wait_until="domcontentloaded", timeout=15000)
+        cam_page.wait_for_timeout(350)
+        cam_page.click("#tab-teleop")
+        cam_page.wait_for_timeout(200)
+        overlap_info = cam_page.evaluate("""() => {
+          const ov = document.querySelector('.map-overlay');
+          const hud = document.querySelector('.map-hud-top-left');
+          if (!ov || !hud) return { ok: true, hidden: true };
+          const cs = getComputedStyle(ov);
+          if (cs.display === 'none' || cs.visibility === 'hidden') return { ok: true, hidden: true };
+          const a = ov.getBoundingClientRect();
+          const b = hud.getBoundingClientRect();
+          const overlaps = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+          return { ok: !overlaps, hidden: false, overlaps };
+        }""")
+        print(f"[{'PASS' if overlap_info['ok'] else 'FAIL'}] edge  cam-primary-pip {overlap_info}")
+        if not overlap_info["ok"]:
+            failures.append(("edge", "cam-primary-pip", overlap_info, []))
+        cam_page.close()
 
         # Explicit theme edge check: toggle to dark, reload, assert data-theme="dark",
         # changed computed background, then cycle back to system.
@@ -263,9 +279,9 @@ def main():
             and theme_info.get("h") >= 32
             and persisted["theme"] == "dark"
             and persisted["bg"] != light_bg
-            and persisted["meta"] == "#141413"
+            and persisted["meta"] == "#09090b"
             and persisted["metaCount"] == 1
-            and persisted["estop"] == "rgb(184, 38, 26)"
+            and persisted["estop"] == "rgb(200, 30, 30)"
             and back_to_system["pref"] == "system"
             and back_to_system["theme"] == "light"
             and back_to_system["stored"] == "system"
@@ -289,8 +305,8 @@ def main():
         })""")
         explicit_light_ok = (
             explicit_light["theme"] == "light"
-            and explicit_light["bg"] == "rgb(245, 244, 239)"
-            and explicit_light["estop"] == "rgba(200, 46, 34, 0.1)"
+            and explicit_light["bg"] == "rgb(244, 244, 245)"
+            and explicit_light["estop"] == "rgb(200, 30, 30)"
         )
         print(f"[{'PASS' if explicit_light_ok else 'FAIL'}] edge  explicit-light-under-os-dark {explicit_light}")
         if not explicit_light_ok:

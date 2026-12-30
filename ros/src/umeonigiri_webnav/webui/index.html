@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#f5f4ef">
+<meta name="theme-color" content="#f4f4f5">
 <title>Meister</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
@@ -16,7 +16,7 @@
 </p>
 
 <div class="app-layout">
-  <!-- 1. Material Design 3 Navigation Rail -->
+  <!-- 1. Navigation Rail -->
   <nav class="nav-rail" aria-label="作業フェーズと管理ツール">
     <div class="rail-brand" title="Meister">
       <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -33,7 +33,7 @@
             <circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
           </svg>
         </span>
-        <span class="rail-lbl">01 自律</span>
+        <span class="rail-lbl">自律</span>
         <span class="rail-badge" id="tour-count" hidden>0</span>
       </button>
 
@@ -46,7 +46,7 @@
           </svg>
           <span class="pip rail-dot" id="teleop-tab-dot" data-tone="idle" aria-hidden="true"></span>
         </span>
-        <span class="rail-lbl">02 手動</span>
+        <span class="rail-lbl">手動</span>
       </button>
 
       <button id="tab-arm" class="rail-item" type="button" role="tab"
@@ -57,7 +57,7 @@
           </svg>
           <span class="pip rail-dot" id="arm-tab-dot" data-tone="idle" aria-hidden="true"></span>
         </span>
-        <span class="rail-lbl">03 アーム</span>
+        <span class="rail-lbl">アーム</span>
       </button>
 
       <button id="tab-cmd" class="rail-item" type="button" role="tab"
@@ -68,7 +68,7 @@
           </svg>
           <span class="pip rail-dot" id="cmd-tab-dot" data-tone="idle" aria-hidden="true"></span>
         </span>
-        <span class="rail-lbl">04 指令</span>
+        <span class="rail-lbl">指令</span>
       </button>
 
       <button id="tab-log" class="rail-item" type="button" role="tab"
@@ -78,7 +78,7 @@
             <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
           </svg>
         </span>
-        <span class="rail-lbl">05 ログ</span>
+        <span class="rail-lbl">ログ</span>
         <span class="rail-badge rail-badge-warn" id="log-warn-badge" hidden>0</span>
       </button>
     </div>
@@ -192,7 +192,7 @@
       </div>
     </header>
 
-    <!-- 3. Material Design 3 Canonical Supporting Pane Workbench -->
+    <!-- 3. Primary Canvas & Supporting Inspector Workbench -->
     <main class="workbench" id="workbench">
       <!-- Primary Spatial Canvas: 2D Map -->
       <section class="panel map-pane" id="map-pane" aria-label="2D マップ">
@@ -243,7 +243,7 @@
             </button>
           </div>
 
-          <!-- Bottom-Center Floating M3 Mission Action Dock -->
+          <!-- Bottom-Center Floating Mission Action Dock -->
           <div class="map-action-dock" role="group" aria-label="走行・地図保存操作">
             <button id="btn-send" class="btn btn-primary" type="button">走行開始</button>
             <button id="btn-coverage" class="btn btn-tonal" type="button"
@@ -280,7 +280,7 @@
 
       <!-- Supporting Context Pane (Right Inspector Dock) -->
       <aside class="inspector-dock" id="inspector-dock" aria-label="インスペクタドック">
-        <!-- Top M3 Card: Vision Camera -->
+        <!-- Top Card: Vision Camera -->
         <section class="panel cam-panel" id="cam-panel" aria-label="認識カメラ">
           <div class="panel-head">
             <span class="panel-title">認識カメラ</span>
@@ -326,7 +326,7 @@
           </div>
         </section>
 
-        <!-- Bottom M3 Card: Active Phase Inspector (Switched via Navigation Rail) -->
+        <!-- Bottom Card: Active Phase Inspector (Switched via Navigation Rail) -->
         <section class="panel deck-panel" aria-label="制御インスペクタ">
           <div class="route-progress" id="route-progress" aria-hidden="true">
             <div class="route-progress-bar" id="route-progress-bar"></div>
