@@ -37,14 +37,14 @@ void VisionListener::Shutdown() {
   cache_.Shutdown();
 }
 
-void VisionListener::TouchClientActivity() noexcept {
+void VisionListener::TouchDetectionsActivity() noexcept {
   if (shutting_down_.load(std::memory_order_acquire)) {
     return;
   }
   const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                           Clock::now().time_since_epoch())
                           .count();
-  last_client_access_ns_.store(now_ns, std::memory_order_relaxed);
+  last_det_access_ns_.store(now_ns, std::memory_order_relaxed);
   std::lock_guard<std::mutex> lock(timer_mutex_);
   if (shutting_down_.load(std::memory_order_acquire)) {
     return;
@@ -54,8 +54,39 @@ void VisionListener::TouchClientActivity() noexcept {
   }
 }
 
-bool VisionListener::IsClientRecentlyActive() const noexcept {
-  const auto last_ns = last_client_access_ns_.load(std::memory_order_relaxed);
+void VisionListener::TouchImageActivity() noexcept {
+  if (shutting_down_.load(std::memory_order_acquire)) {
+    return;
+  }
+  const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          Clock::now().time_since_epoch())
+                          .count();
+  last_det_access_ns_.store(now_ns, std::memory_order_relaxed);
+  last_image_access_ns_.store(now_ns, std::memory_order_relaxed);
+  std::lock_guard<std::mutex> lock(timer_mutex_);
+  if (shutting_down_.load(std::memory_order_acquire)) {
+    return;
+  }
+  if (reconcile_timer_ && reconcile_timer_->is_canceled()) {
+    reconcile_timer_->reset();
+  }
+}
+
+bool VisionListener::IsDetRecentlyActive() const noexcept {
+  const auto last_ns = last_det_access_ns_.load(std::memory_order_relaxed);
+  if (last_ns <= 0) {
+    return false;
+  }
+  const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          Clock::now().time_since_epoch())
+                          .count();
+  const auto timeout_ns =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(kIdleSuspendTimeout).count();
+  return (now_ns - last_ns) <= timeout_ns;
+}
+
+bool VisionListener::IsImageRecentlyActive() const noexcept {
+  const auto last_ns = last_image_access_ns_.load(std::memory_order_relaxed);
   if (last_ns <= 0) {
     return false;
   }
@@ -68,45 +99,61 @@ bool VisionListener::IsClientRecentlyActive() const noexcept {
 }
 
 void VisionListener::ApplyEnabled() {
-  const bool want = enabled_.load(std::memory_order_relaxed) && IsClientRecentlyActive();
-  if (want == subscribed_) {
-    if (!subscribed_) {
-      std::lock_guard<std::mutex> lock(timer_mutex_);
-      if (reconcile_timer_ && !reconcile_timer_->is_canceled()) {
-        reconcile_timer_->cancel();
-      }
+  const bool enabled = enabled_.load(std::memory_order_relaxed);
+  // Subscribe to /detection_image only when snapshot/MJPEG endpoints are actively accessed,
+  // so polling GET /api/vision never pulls raw BGR frames over FastDDS.
+  const bool want_det = enabled && IsDetRecentlyActive();
+  const bool want_img = enabled && IsImageRecentlyActive();
+  bool changed = false;
+
+  if (want_det != det_subscribed_) {
+    if (want_det) {
+      const rclcpp::QoS detection_qos = rclcpp::SensorDataQoS();
+      detections_sub_ = node_->create_subscription<vision_msgs::msg::Detection2DArray>(
+          kDetectionsTopic, detection_qos,
+          [this](vision_msgs::msg::Detection2DArray::ConstSharedPtr msg) {
+            cache_.SetDetections(*msg);
+          });
+    } else {
+      detections_sub_.reset();
     }
-    return;
+    det_subscribed_ = want_det;
+    changed = true;
   }
-  if (want) {
-    // SensorDataQoS (best_effort, depth 1): reliable QoS on 921 KB images stalls publisher ACKs.
-    const rclcpp::QoS image_qos = rclcpp::SensorDataQoS();
-    image_sub_ = node_->create_subscription<sensor_msgs::msg::Image>(
-        kImageTopic, image_qos,
-        [this](sensor_msgs::msg::Image::ConstSharedPtr msg) { cache_.SetFrame(std::move(msg)); });
-    const rclcpp::QoS detection_qos = rclcpp::SensorDataQoS();
-    detections_sub_ = node_->create_subscription<vision_msgs::msg::Detection2DArray>(
-        kDetectionsTopic, detection_qos,
-        [this](vision_msgs::msg::Detection2DArray::ConstSharedPtr msg) {
-          cache_.SetDetections(*msg);
-        });
-  } else {
-    image_sub_.reset();
-    detections_sub_.reset();
+
+  if (want_img != image_subscribed_) {
+    if (want_img) {
+      // SensorDataQoS (best_effort, depth 1): reliable QoS on raw images stalls publisher ACKs.
+      const rclcpp::QoS image_qos = rclcpp::SensorDataQoS();
+      image_sub_ = node_->create_subscription<sensor_msgs::msg::Image>(
+          kImageTopic, image_qos,
+          [this](sensor_msgs::msg::Image::ConstSharedPtr msg) {
+            cache_.SetFrame(std::move(msg));
+          });
+    } else {
+      image_sub_.reset();
+    }
+    image_subscribed_ = want_img;
+    image_subscribed_atomic_.store(want_img, std::memory_order_release);
+    changed = true;
+  }
+
+  if (!det_subscribed_ && !image_subscribed_) {
     std::lock_guard<std::mutex> lock(timer_mutex_);
-    if (reconcile_timer_) {
+    if (reconcile_timer_ && !reconcile_timer_->is_canceled()) {
       reconcile_timer_->cancel();
     }
   }
-  subscribed_ = want;
-  subscribed_atomic_.store(want, std::memory_order_release);
-  RCLCPP_INFO(node_->get_logger(), "認識モニター購読状態: %s (enabled=%d)",
-              want ? "ACTIVE" : "SUSPENDED",
-              static_cast<int>(enabled_.load(std::memory_order_relaxed)));
+  if (changed) {
+    RCLCPP_INFO(node_->get_logger(), "認識モニター購読状態: det=%s img=%s (enabled=%d)",
+                det_subscribed_ ? "ACTIVE" : "SUSPENDED",
+                image_subscribed_ ? "ACTIVE" : "SUSPENDED",
+                static_cast<int>(enabled));
+  }
 }
 
 nlohmann::json VisionListener::Status() {
-  TouchClientActivity();
+  TouchDetectionsActivity();
   nlohmann::json payload = cache_.Status();
   payload["monitor"] = enabled_.load(std::memory_order_relaxed);
   // Include publisher counts so UI can distinguish monitor-off from missing publishers.
@@ -116,9 +163,9 @@ nlohmann::json VisionListener::Status() {
 }
 
 std::optional<VisionFrame> VisionListener::Latest(long after_seq, double timeout_s) {
-  TouchClientActivity();
+  TouchImageActivity();
   if (timeout_s <= 0.0 && enabled_.load(std::memory_order_relaxed) &&
-      !subscribed_atomic_.load(std::memory_order_acquire) &&
+      !image_subscribed_atomic_.load(std::memory_order_acquire) &&
       node_->count_publishers(kImageTopic) > 0) {
     return cache_.Latest(after_seq, kColdStartFrameWaitSeconds);
   }
@@ -126,7 +173,17 @@ std::optional<VisionFrame> VisionListener::Latest(long after_seq, double timeout
 }
 
 void VisionListener::SetEnabled(bool enabled) {
-  TouchClientActivity();
+  if (enabled) {
+    TouchDetectionsActivity();
+  } else {
+    last_det_access_ns_.store(0, std::memory_order_relaxed);
+    last_image_access_ns_.store(0, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lock(timer_mutex_);
+    if (!shutting_down_.load(std::memory_order_acquire) &&
+        reconcile_timer_ && reconcile_timer_->is_canceled()) {
+      reconcile_timer_->reset();
+    }
+  }
   enabled_.store(enabled, std::memory_order_relaxed);
   if (!enabled) {
     cache_.NotifyAll();

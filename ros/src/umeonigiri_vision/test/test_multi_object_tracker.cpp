@@ -115,5 +115,27 @@ TEST(MultiObjectTrackerTest, RejectsFlickeringLowScoreNoiseImmediatelyOnMiss)
   EXPECT_TRUE(tracker.Update({noise}).empty());  // hit 2 -> still not emitted
 }
 
+TEST(MultiObjectTrackerTest, EnforcesLowScoreConsensusEvenWhenMinHitsIsOne)
+{
+  TrackerConfig cfg{};
+  cfg.min_hits = 1;
+  cfg.max_missed = 4;
+  cfg.high_score_thres = 0.35F;
+  cfg.low_spawn_thres = 0.22F;
+  cfg.low_score_min_hits = 4;
+  MultiObjectTracker tracker(cfg);
+
+  // Score 0.17 (below low_spawn_thres) must never be emitted.
+  const TrackInputBox garbage{10.0F, 10.0F, 40.0F, 40.0F, 0.17F, 63};
+  // Score 0.26 (between low_spawn_thres and high_score_thres) needs 4 consecutive hits.
+  const TrackInputBox faint{100.0F, 100.0F, 140.0F, 140.0F, 0.26F, 39};
+  EXPECT_TRUE(tracker.Update({garbage, faint}).empty());
+  EXPECT_TRUE(tracker.Update({garbage, faint}).empty());
+  EXPECT_TRUE(tracker.Update({garbage, faint}).empty());
+  auto out4 = tracker.Update({garbage, faint});
+  ASSERT_EQ(out4.size(), 1U);
+  EXPECT_EQ(out4[0].class_id, 39);
+}
+
 }  // namespace
 }  // namespace umeonigiri_vision
