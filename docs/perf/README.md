@@ -6,8 +6,9 @@ Orange Pi 5 Max (RK3588) および Gazebo シミュレーション環境での�
 
 | ファイル | 対象・概要 | 主な記録・結論 |
 |---|---|---|
+| [2026-12-29-sim-bottleneck.md](2026-12-29-sim-bottleneck.md) | シミュレーション ボトルネック調査・改善（2026-12-29〜30 / Orange Pi 5 Max, `grasp_arena`・`lite`・llvmpipe） | arm_camera 640×360@6Hz の描画が gz server をブロック（/stats stall 3.2/s・42% wall、RTF 0.55–0.65）。rate=2 で 0.82–0.89、arm=false で 0.85–1.00。GUI/RViz 既定オフは CPU 691→409%・~0.8GB 減で RTF +0.03–0.10。lite を 320×240@4 に軽量化し実測: RTF 0.71–0.84（idle 0.711、look_floor 0.786/0.842）で目標 0.9 には未達、実効カメラ 3.0–3.5fps、把持回帰は ★要確認★。build の per-package job budget は A/B で new 573.60s vs old 536.26s（約 7% 遅い）のため revert |
 | [2026-12-22-autonomy-100x-1pct-load.md](2026-12-22-autonomy-100x-1pct-load.md) | 自動走行 精度100倍・負荷1/100 実装・計測レポート（2026-12-22） | 衝突判定 65,700→650 checks/s (101×)、LiDAR 44.4→24.5 µs/scan、R1 分割、3 コンテナ分離、基線 JSON `docs/perf/logs/baseline_e52b468_*.json` |
-| [2026-12-14-orangepi5max-bottleneck-audit.md](2026-12-14-orangepi5max-bottleneck-audit.md) | Orange Pi 5 Max 実機ボトルネック徹底計測・最適化監査（2026-12-14） | `score_sum` 95.2% セル破棄バグ修正（小物体検出 4 倍）、`yolo_grasp_node` CPU 57.8%→26.4% (-54.3%)、Panfrost HW GL 既定化で Sim RTF 0.605→0.965 / RViz -74.1%、WebUI AIスロップ 10→0 |
+| [2026-12-14-orangepi5max-bottleneck-audit.md](2026-12-14-orangepi5max-bottleneck-audit.md) | Orange Pi 5 Max 実機ボトルネック徹底計測・最適化監査（2026-12-14） | `score_sum` 95.2% セル破棄バグ修正（小物体検出 4 倍）、`yolo_grasp_node` CPU 57.8%→26.4% (-54.3%)、WebUI AIスロップ 10→0。HW GL の Sim RTF 0.605→0.965 / RViz -74.1% は 2026-12-29 訂正で撤回（Panfrost HW GL は描画破損・LiDAR 崩壊のため aarch64 は software 既定、hardware は `MEISTER_GL=hardware` 明示時のみ・[pitfalls P13](../pitfalls.md)） |
 | [orangepi5max-tuning.md](orangepi5max-tuning.md) | Orange Pi 5 Max (RK3588) 自律走行・アームビジョン調整ガイド | マッピング / ローカライゼーション / 低CPUフォールバック起動モードとチューニング指針 |
 | [accuracy-cpu-25hz.md](accuracy-cpu-25hz.md) | 固定 25Hz・高精度検出・CPU <= 40%（2026-11-26） | `yolov8n-zoo.rknn` + `conf=0.45` で 24.7Hz・検出ノード CPU 32.3–32.6%・GT 7/7 検出 (0 FP) |
 | [real-camera-30fps.md](real-camera-30fps.md) | 実カメラ入力での 30Hz 検出達成（2026-11-26 / RK3588） | USB カメラ実入力上限 25fps の裏付けと、30Hz 固定パブリッシュスケジューラの挙動記録 |

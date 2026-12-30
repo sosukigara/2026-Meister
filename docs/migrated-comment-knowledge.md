@@ -135,7 +135,7 @@ Source: `ros/src/umeonigiri_vision/include/umeonigiri_vision/hand_landmark_detec
 - **Gazebo / GPU / Simulation (`launch.sh`)**:
   - On NVIDIA hosts, `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json` is required for `gz sim` LiDAR rendering (otherwise `/scan` silently stops). Do not set it on non-NVIDIA hosts.
   - On ARM Mali (RK3588), Panfrost only exposes GL 3.3 while Ogre2 SSBOs need GL 4.3+, causing LiDAR to output `0.1 m`; `llvmpipe` (GL 4.5) is required.
-  - Gazebo GUI uses ~66% of a CPU core and RViz ~34% (`MEISTER_GUI=0` / `MEISTER_RVIZ=0` disable them). Under `llvmpipe`, `lite` (360 pts @ 5 Hz, 320×240) reaches ~0.92 RTF in `maze`.
+  - Gazebo GUI uses ~144% and RViz ~111% of a CPU core under `llvmpipe` (2026-12-29 実測, step 4ms). 旧記録の ~66% / ~34%（`5fd7f2d4:docs/bench/2026-11-20-cpu-analysis.md`）も当時 llvmpipe の GL コンテキストでの実測だが、step 1ms・RTF≈0.2 の条件で GUI/RViz を切ったときの節約量であり、2026-12-29 の絶対使用率とは条件が異なる。Under software GL both default to off (`MEISTER_GUI=1` / `MEISTER_RVIZ=1` opt in). Under `llvmpipe`, `lite` (360 pts @ 5 Hz, 320×240) reached ~0.92 RTF in `maze` (2026-12-28); the 2026-12-29 default was arm_camera-limited at RTF 0.55–0.65 (640×360 / 6 Hz, 2 Hz gave 0.82–0.89).
 - **RK3588 Core Pinning (`launch_vision.sh`)**: Pins inference to Cortex-A76 big cores (`4-7`) and camera capture/conversion to Cortex-A55 LITTLE cores (`0-3`) because inference on LITTLE cores is ~4× slower.
 - **`tools/gen_config.py`**: PC-side ROS C++ nodes include `generated_config.h` and `meister_protocol.h` directly since 2026-10-05; `generated_config.py` was removed.
 - **`tools/fastsam/fastsam_stream.cc`**: Decouples 25 fps capture/publish from ~180 ms (~5.5 fps) FastSAM-x NPU inference.
