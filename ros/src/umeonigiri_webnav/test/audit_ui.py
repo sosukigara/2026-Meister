@@ -10,7 +10,6 @@ Exits non-zero on any regression.
 import argparse
 import http.server
 import json
-import os
 import shutil
 import socketserver
 import sys
@@ -94,7 +93,7 @@ def make_handler(mock_state):
 
         def do_GET(self):
             p = self.path.split("?", 1)[0]
-            if p.startswith("/api/vision/stream") or p.startswith("/api/vision/mjpeg"):
+            if p.startswith(("/api/vision/stream", "/api/vision/mjpeg")):
                 self.send_response(204)
                 self.end_headers()
                 return
@@ -145,17 +144,16 @@ def main():
     failures = []
     external_reqs = []
     chrome = find_chrome()
-    launch_kwargs = {"executable_path": chrome} if chrome else {}
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(**launch_kwargs)
+        browser = pw.chromium.launch(executable_path=chrome)
 
         for scheme in ("light", "dark"):
             for name, w, h in VIEWPORTS:
                 page = browser.new_page(viewport={"width": w, "height": h}, color_scheme=scheme)
                 console_errs = []
-                page.on("console", lambda m: console_errs.append(m.text) if m.type == "error" else None)
-                page.on("request", lambda req: external_reqs.append(req.url) if not req.url.startswith(host) and not req.url.startswith("data:") else None)
+                page.on("console", lambda m, errs=console_errs: errs.append(m.text) if m.type == "error" else None)
+                page.on("request", lambda req: external_reqs.append(req.url) if not req.url.startswith((host, "data:")) else None)
                 page.goto(url, wait_until="domcontentloaded", timeout=15000)
                 page.wait_for_timeout(450)
                 res = page.evaluate(AUDIT_JS)
@@ -210,6 +208,96 @@ def main():
         if not edge_ok:
             failures.append(("edge", "offline+20wp", edge_res, []))
         edge_page.close()
+
+        # Explicit theme edge check: toggle to dark, reload, assert data-theme="dark",
+        # changed computed background, then cycle back to system.
+        theme_page = browser.new_page(viewport={"width": 1440, "height": 900}, color_scheme="light")
+        theme_page.on("request", lambda req: external_reqs.append(req.url) if not req.url.startswith((host, "data:")) else None)
+        theme_page.goto(url, wait_until="domcontentloaded", timeout=15000)
+        theme_page.wait_for_timeout(450)
+        light_bg = theme_page.evaluate("getComputedStyle(document.body).backgroundColor")
+        theme_info = theme_page.evaluate("""() => {
+          const btn = document.getElementById('btn-theme');
+          if (!btn) return { hasButton: false };
+          const r = btn.getBoundingClientRect();
+          const before = document.documentElement.dataset.theme;
+          btn.click();
+          const afterFirst = document.documentElement.dataset.theme;
+          btn.click();
+          const afterSecond = document.documentElement.dataset.theme;
+          return {
+            hasButton: true,
+            before,
+            afterFirst,
+            afterSecond,
+            pref: btn.dataset.themePref,
+            stored: localStorage.getItem('meister.theme.v1'),
+            w: Math.round(r.width),
+            h: Math.round(r.height),
+          };
+        }""")
+        theme_page.reload(wait_until="domcontentloaded", timeout=15000)
+        theme_page.wait_for_timeout(450)
+        persisted = theme_page.evaluate("""() => ({
+          theme: document.documentElement.dataset.theme,
+          bg: getComputedStyle(document.body).backgroundColor,
+          meta: document.querySelector('meta[name="theme-color"]')?.getAttribute('content') || null,
+          metaCount: document.querySelectorAll('meta[name="theme-color"]').length,
+          estop: getComputedStyle(document.getElementById('btn-estop')).backgroundColor,
+        })""")
+        back_to_system = theme_page.evaluate("""() => {
+          const btn = document.getElementById('btn-theme');
+          btn.click();
+          return {
+            pref: btn.dataset.themePref,
+            theme: document.documentElement.dataset.theme,
+            stored: localStorage.getItem('meister.theme.v1'),
+          };
+        }""")
+        theme_ok = (
+            theme_info.get("hasButton") is True
+            and theme_info.get("afterSecond") == "dark"
+            and theme_info.get("pref") == "dark"
+            and theme_info.get("stored") == "dark"
+            and theme_info.get("w") >= 32
+            and theme_info.get("h") >= 32
+            and persisted["theme"] == "dark"
+            and persisted["bg"] != light_bg
+            and persisted["meta"] == "#141413"
+            and persisted["metaCount"] == 1
+            and persisted["estop"] == "rgb(184, 38, 26)"
+            and back_to_system["pref"] == "system"
+            and back_to_system["theme"] == "light"
+            and back_to_system["stored"] == "system"
+        )
+        print(f"[{'PASS' if theme_ok else 'FAIL'}] edge  explicit-theme toggle={theme_info} persisted={persisted} system={back_to_system} lightBg={light_bg}")
+        if not theme_ok:
+            failures.append(("edge", "explicit-theme", {"info": theme_info, "persisted": persisted, "system": back_to_system, "light_bg": light_bg}, []))
+        theme_page.close()
+
+        # Explicit light under OS dark must win over prefers-color-scheme.
+        os_dark_page = browser.new_page(viewport={"width": 1440, "height": 900}, color_scheme="dark")
+        os_dark_page.on("request", lambda req: external_reqs.append(req.url) if not req.url.startswith((host, "data:")) else None)
+        os_dark_page.goto(url, wait_until="domcontentloaded", timeout=15000)
+        os_dark_page.evaluate("localStorage.setItem('meister.theme.v1', 'light')")
+        os_dark_page.reload(wait_until="domcontentloaded", timeout=15000)
+        os_dark_page.wait_for_timeout(450)
+        explicit_light = os_dark_page.evaluate("""() => ({
+          theme: document.documentElement.dataset.theme,
+          bg: getComputedStyle(document.body).backgroundColor,
+          estop: getComputedStyle(document.getElementById('btn-estop')).backgroundColor,
+        })""")
+        explicit_light_ok = (
+            explicit_light["theme"] == "light"
+            and explicit_light["bg"] == "rgb(245, 244, 239)"
+            and explicit_light["estop"] == "rgba(200, 46, 34, 0.1)"
+        )
+        print(f"[{'PASS' if explicit_light_ok else 'FAIL'}] edge  explicit-light-under-os-dark {explicit_light}")
+        if not explicit_light_ok:
+            failures.append(("edge", "explicit-light-os-dark", explicit_light, []))
+        os_dark_page.evaluate("localStorage.removeItem('meister.theme.v1')")
+        os_dark_page.close()
+
         browser.close()
 
     srv.shutdown()

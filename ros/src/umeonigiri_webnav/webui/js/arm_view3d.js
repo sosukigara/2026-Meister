@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-'use strict';
 
 import * as THREE from '../vendor/three/three.module.min.js';
 import { clampToWorkspace } from './arm_kinematics.js';
+import { isDarkTheme } from './theme.js';
 import { loadRobotDescription } from './urdf_loader.js';
 
 const AXIS_COLORS = { x: '--red', y: '--green', z: '--cyan' };
@@ -197,7 +197,7 @@ export function createArmView({ canvas, onTargetChange }) {
   }
 
   function startRobotModelLoad() {
-    if (view.modelLoading || view.robotModel || view.disposed) return;
+    if (view.modelLoading || view.robotModel || view.disposed) { return; }
     view.modelLoading = true;
     loadRobotDescription()
       .then((model) => {
@@ -207,8 +207,8 @@ export function createArmView({ canvas, onTargetChange }) {
         }
         view.robotModel = model;
         scene.add(model.root);
-        if (grid) grid.position.z = model.groundZ + 0.0005;
-        model.setDarkMode(Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches));
+        if (grid) { grid.position.z = model.groundZ + 0.0005; }
+        model.setDarkMode(isDarkTheme());
         applyState();
       })
       .catch(() => {
@@ -220,10 +220,10 @@ export function createArmView({ canvas, onTargetChange }) {
   }
 
   function ensureRenderer() {
-    if (renderer || view.disposed) return renderer !== null;
+    if (renderer || view.disposed) { return renderer !== null; }
     const width = canvas.clientWidth || canvas.parentElement?.clientWidth || 0;
     const height = canvas.clientHeight || canvas.parentElement?.clientHeight || 0;
-    if (width <= 0 || height <= 0) return false;
+    if (width <= 0 || height <= 0) { return false; }
     try {
       renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     } catch {
@@ -239,10 +239,10 @@ export function createArmView({ canvas, onTargetChange }) {
   }
 
   function resize() {
-    if (!renderer || !camera) return;
+    if (!renderer || !camera) { return; }
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
-    if (width <= 0 || height <= 0) return;
+    if (width <= 0 || height <= 0) { return; }
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
@@ -250,7 +250,7 @@ export function createArmView({ canvas, onTargetChange }) {
   }
 
   function updateCamera() {
-    if (!camera) return;
+    if (!camera) { return; }
     const cosEl = Math.cos(orbit.elevation);
     camera.position.set(
       orbit.center.x + orbit.radius * cosEl * Math.cos(orbit.azimuth),
@@ -262,17 +262,17 @@ export function createArmView({ canvas, onTargetChange }) {
   }
 
   function requestRender() {
-    if (renderQueued || view.disposed) return;
+    if (renderQueued || view.disposed) { return; }
     renderQueued = true;
     requestAnimationFrame(() => {
       renderQueued = false;
-      if (!renderer || !scene || !camera) return;
+      if (!renderer || !scene || !camera) { return; }
       renderer.render(scene, camera);
     });
   }
 
   function updateRig(rig, joints, gripper, geometry) {
-    if (!rig || !geometry || !Array.isArray(joints) || joints.length < 4) return;
+    if (!rig || !geometry || !Array.isArray(joints) || joints.length < 4) { return; }
     const [q0, q1, q2, q3] = joints;
     const cos0 = Math.cos(q0);
     const sin0 = Math.sin(q0);
@@ -318,7 +318,7 @@ export function createArmView({ canvas, onTargetChange }) {
 
   function updateTargetGroup() {
     if (!targetGroup || !view.target) {
-      if (targetGroup) targetGroup.visible = false;
+      if (targetGroup) { targetGroup.visible = false; }
       return;
     }
     const geometry = view.geometry;
@@ -351,11 +351,11 @@ export function createArmView({ canvas, onTargetChange }) {
   }
 
   function applyState() {
-    if (!renderer) return;
+    if (!renderer) { return; }
     if (view.robotModel) {
       view.robotModel.applyJoints(view.measuredJoints, view.measuredGripper);
       measured.group.visible = false;
-      if (view.geometry) updateRig(ghost, view.previewJoints, view.targetGripper, view.geometry);
+      if (view.geometry) { updateRig(ghost, view.previewJoints, view.targetGripper, view.geometry); }
       const showGhost = Boolean(view.geometry && view.showGhost && view.previewJoints && view.targetValid);
       ghost.group.visible = showGhost;
     } else if (view.geometry) {
@@ -375,13 +375,13 @@ export function createArmView({ canvas, onTargetChange }) {
   }
 
   function refreshColors() {
-    if (!renderer || !scene) return;
+    if (!renderer || !scene) { return; }
     const palette = readPalette();
-    view.robotModel?.setDarkMode(Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches));
-    if (grid) grid.material.color.set(palette.line);
+    view.robotModel?.setDarkMode(isDarkTheme());
+    if (grid) { grid.material.color.set(palette.line); }
     const baseMesh = scene.children.find((child) => child.geometry?.type === 'CylinderGeometry'
       && child !== measured?.links[0]);
-    if (baseMesh?.material) baseMesh.material.color.set(palette.ink);
+    if (baseMesh?.material) { baseMesh.material.color.set(palette.ink); }
     if (measured) {
       measured.material.color.set(palette.ink);
       measured.jointMaterial.color.set(palette.accent);
@@ -400,7 +400,7 @@ export function createArmView({ canvas, onTargetChange }) {
   }
 
   function hitHandle(event) {
-    if (!raycaster || !camera || !targetGroup?.visible) return null;
+    if (!raycaster || !camera || !targetGroup?.visible) { return null; }
     setPointerFromEvent(event);
     raycaster.setFromCamera(pointer, camera);
     const hits = raycaster.intersectObjects(handleMeshes, false);
@@ -408,9 +408,9 @@ export function createArmView({ canvas, onTargetChange }) {
   }
 
   function onPointerDown(event) {
-    if (event.button !== undefined && event.button !== 0 && event.pointerType === 'mouse') return;
+    if (event.button !== undefined && event.button !== 0 && event.pointerType === 'mouse') { return; }
     ensureRenderer();
-    if (!renderer) return;
+    if (!renderer) { return; }
     canvas.focus?.();
     canvas.setPointerCapture?.(event.pointerId);
     const axis = view.interactive ? hitHandle(event) : null;
@@ -432,7 +432,7 @@ export function createArmView({ canvas, onTargetChange }) {
   }
 
   function onPointerMove(event) {
-    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!drag || event.pointerId !== drag.pointerId) { return; }
     if (drag.type === 'orbit') {
       const dx = event.clientX - drag.x;
       const dy = event.clientY - drag.y;
@@ -444,38 +444,38 @@ export function createArmView({ canvas, onTargetChange }) {
       requestRender();
       return;
     }
-    if (!view.target || !view.geometry) return;
+    if (!view.target || !view.geometry) { return; }
     setPointerFromEvent(event);
     raycaster.setFromCamera(pointer, camera);
     if (drag.axis === 'free') {
       const denom = raycaster.ray.direction.dot(drag.planeNormal);
-      if (Math.abs(denom) < 1e-6) return;
+      if (Math.abs(denom) < 1e-6) { return; }
       const t = drag.planePoint.clone().sub(raycaster.ray.origin).dot(drag.planeNormal) / denom;
-      if (!Number.isFinite(t)) return;
+      if (!Number.isFinite(t)) { return; }
       const next = raycaster.ray.origin.clone().addScaledVector(raycaster.ray.direction, t);
       const clamped = clampToWorkspace(view.geometry, [next.x, next.y, next.z]);
       onTargetChange?.(clamped);
       return;
     }
     const vector = AXIS_VECTORS[drag.axis];
-    if (!vector) return;
+    if (!vector) { return; }
     const origin = new THREE.Vector3(...view.target);
     const w0 = raycaster.ray.origin.clone().sub(origin);
     const b = raycaster.ray.direction.dot(vector);
     const d = raycaster.ray.direction.dot(w0);
     const e = vector.dot(w0);
     const denom = 1 - b * b;
-    if (Math.abs(denom) < 1e-6) return;
+    if (Math.abs(denom) < 1e-6) { return; }
     const s = (b * e - d) / denom;
     const t = s * b + e;
-    if (!Number.isFinite(t)) return;
+    if (!Number.isFinite(t)) { return; }
     const next = origin.addScaledVector(vector, t);
     const clamped = clampToWorkspace(view.geometry, [next.x, next.y, next.z]);
     onTargetChange?.(clamped);
   }
 
   function onPointerUp(event) {
-    if (!drag || (event.pointerId !== undefined && event.pointerId !== drag.pointerId)) return;
+    if (!drag || (event.pointerId !== undefined && event.pointerId !== drag.pointerId)) { return; }
     drag = null;
     canvas.releasePointerCapture?.(event.pointerId);
     canvas.style.cursor = view.interactive && view.target ? 'grab' : 'default';
@@ -483,7 +483,7 @@ export function createArmView({ canvas, onTargetChange }) {
   }
 
   function onWheel(event) {
-    if (!ensureRenderer()) return;
+    if (!ensureRenderer()) { return; }
     event.preventDefault();
     const factor = Math.exp(event.deltaY * 0.0012);
     orbit.radius = Math.min(2.8, Math.max(0.55, orbit.radius * factor));
@@ -501,7 +501,7 @@ export function createArmView({ canvas, onTargetChange }) {
 
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
-      if (!ensureRenderer()) return;
+      if (!ensureRenderer()) { return; }
       resize();
     });
     resizeObserver.observe(canvas);
@@ -510,10 +510,11 @@ export function createArmView({ canvas, onTargetChange }) {
   }
   const themeMedia = window.matchMedia?.('(prefers-color-scheme: dark)');
   themeMedia?.addEventListener?.('change', refreshColors);
+  window.addEventListener?.('meister:themechange', refreshColors);
 
   function applyGeometryCenter() {
-    if (!view.geometry) return;
-    if (camera) updateCamera();
+    if (!view.geometry) { return; }
+    if (camera) { updateCamera(); }
   }
 
   return {
@@ -530,7 +531,7 @@ export function createArmView({ canvas, onTargetChange }) {
       if (Array.isArray(joints) && joints.length >= 4 && joints.slice(0, 4).every(Number.isFinite)) {
         view.measuredJoints = joints.slice(0, 4);
       }
-      if (Number.isFinite(gripper)) view.measuredGripper = gripper;
+      if (Number.isFinite(gripper)) { view.measuredGripper = gripper; }
       applyState();
     },
     updateTarget({ target, previewJoints, gripper, valid, showGhost }) {
@@ -544,14 +545,14 @@ export function createArmView({ canvas, onTargetChange }) {
     setInteractive(interactive) {
       view.interactive = Boolean(interactive);
       canvas.style.cursor = view.interactive && view.target ? 'grab' : 'default';
-      if (!view.interactive && drag?.type === 'target') drag = null;
+      if (!view.interactive && drag?.type === 'target') { drag = null; }
     },
     resetView() {
       orbit.center.set(0, 0, 0.1);
       orbit.radius = initialState.radius;
       orbit.azimuth = initialState.azimuth;
       orbit.elevation = initialState.elevation;
-      if (camera) updateCamera();
+      if (camera) { updateCamera(); }
       requestRender();
     },
     dispose() {
@@ -559,6 +560,7 @@ export function createArmView({ canvas, onTargetChange }) {
       resizeObserver?.disconnect?.();
       window.removeEventListener('resize', resize);
       themeMedia?.removeEventListener?.('change', refreshColors);
+      window.removeEventListener?.('meister:themechange', refreshColors);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-'use strict';
 
 import { getJson, postJson } from './api.js';
+import { createEmptyState } from './empty_state.js';
 
 const LIST_TIMEOUT_MS = 15000;
 const SET_TIMEOUT_MS = 10000;
@@ -9,8 +9,8 @@ const DEFAULT_NODE = '/controller_server';
 const ARRAY_HINT = 'JSON 配列 (例: [0.5, 1.0])';
 
 function formatText(value) {
-  if (value === null || value === undefined) return '';
-  if (Array.isArray(value)) return JSON.stringify(value);
+  if (value === null || value === undefined) { return ''; }
+  if (Array.isArray(value)) { return JSON.stringify(value); }
   return String(value);
 }
 
@@ -31,16 +31,16 @@ function readValue(param, input) {
   }
   if (param.type === 'integer') {
     const text = input.value.trim();
-    if (text === '') throw new Error('値を入力してください');
+    if (text === '') { throw new Error('値を入力してください'); }
     const number = Number(text);
-    if (!Number.isInteger(number)) throw new Error('整数を入力してください');
+    if (!Number.isInteger(number)) { throw new Error('整数を入力してください'); }
     return number;
   }
   if (param.type === 'double') {
     const text = input.value.trim();
-    if (text === '') throw new Error('値を入力してください');
+    if (text === '') { throw new Error('値を入力してください'); }
     const number = Number(text);
-    if (!Number.isFinite(number)) throw new Error('数値を入力してください');
+    if (!Number.isFinite(number)) { throw new Error('数値を入力してください'); }
     return number;
   }
   if (typeIsArray(param.type)) {
@@ -50,7 +50,7 @@ function readValue(param, input) {
     } catch {
       throw new Error('JSON 配列で入力してください');
     }
-    if (!Array.isArray(parsed)) throw new Error('JSON 配列で入力してください');
+    if (!Array.isArray(parsed)) { throw new Error('JSON 配列で入力してください'); }
     return parsed;
   }
   throw new Error(`未対応の型です (${param.type})`);
@@ -73,9 +73,9 @@ function buildEditor(param) {
   const input = document.createElement('input');
   input.className = 'param-input';
   input.type = typeIsNumber(param.type) ? 'number' : 'text';
-  if (param.type === 'integer') input.step = '1';
-  if (param.type === 'double') input.step = 'any';
-  if (typeIsArray(param.type)) input.placeholder = ARRAY_HINT;
+  if (param.type === 'integer') { input.step = '1'; }
+  if (param.type === 'double') { input.step = 'any'; }
+  if (typeIsArray(param.type)) { input.placeholder = ARRAY_HINT; }
   input.value = formatText(param.value);
   input.autocomplete = 'off';
   input.spellcheck = false;
@@ -110,9 +110,9 @@ export function createParamPanel({
     for (const row of rows) {
       const match = query === '' || row.name.toLowerCase().includes(query);
       row.rowEl.hidden = !match;
-      if (match) visible += 1;
+      if (match) { visible += 1; }
     }
-    if (rows.length === 0) return;
+    if (rows.length === 0) { return; }
     setStatus(
       query === ''
         ? `${rows.length} 個のパラメータ。値はその場で反映されます（再起動不要）`
@@ -126,7 +126,7 @@ export function createParamPanel({
     if (parameters.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'param-empty';
-      empty.textContent = 'このノードはパラメータを持っていません。';
+      empty.append(createEmptyState({ title: 'このノードはパラメータを持っていません。', icon: 'param', bare: true }));
       listEl.append(empty);
       return;
     }
@@ -161,7 +161,7 @@ export function createParamPanel({
       edit.append(input, button);
 
       async function submit() {
-        if (button.disabled) return;
+        if (button.disabled) { return; }
         let value;
         try {
           value = read();
@@ -183,7 +183,7 @@ export function createParamPanel({
           const applied = payload.value;
           if (seq === loadSeq) {
             input.value = formatText(applied);
-            if (param.type === 'bool') input.value = applied ? 'true' : 'false';
+            if (param.type === 'bool') { input.value = applied ? 'true' : 'false'; }
             rowEl.dataset.state = 'ok';
             setStatus(`${param.name} = ${formatText(applied)} に設定しました`, 'ok');
           }
@@ -197,19 +197,19 @@ export function createParamPanel({
         } finally {
           button.disabled = false;
           setTimeout(() => {
-            if (rowEl.dataset.state !== 'error') rowEl.dataset.state = '';
+            if (rowEl.dataset.state !== 'error') { rowEl.dataset.state = ''; }
           }, 1800);
         }
       }
 
       button.addEventListener('click', submit);
       input.addEventListener('keydown', (event) => {
-        if (event.key !== 'Enter' || event.isComposing) return;
+        if (event.key !== 'Enter' || event.isComposing) { return; }
         event.preventDefault();
         submit();
       });
       input.addEventListener('input', () => {
-        if (rowEl.dataset.state !== '') rowEl.dataset.state = '';
+        if (rowEl.dataset.state !== '') { rowEl.dataset.state = ''; }
       });
 
       rowEl.append(ident, edit);
@@ -220,7 +220,7 @@ export function createParamPanel({
 
   async function loadParams() {
     const node = nodeEl.value;
-    if (!node) return;
+    if (!node) { return; }
     const seq = ++loadSeq;
     setStatus(`${node} のパラメータを読み込み中…`);
     listEl.replaceChildren();
@@ -229,7 +229,7 @@ export function createParamPanel({
         `/api/params?node=${encodeURIComponent(node)}`,
         LIST_TIMEOUT_MS,
       );
-      if (seq !== loadSeq) return;
+      if (seq !== loadSeq) { return; }
       selectedNode = node;
       const parameters = Array.isArray(payload.parameters) ? payload.parameters : [];
       render(parameters);
@@ -239,7 +239,7 @@ export function createParamPanel({
         applyFilter();
       }
     } catch (error) {
-      if (seq !== loadSeq) return;
+      if (seq !== loadSeq) { return; }
       rows = [];
       listEl.replaceChildren();
       setStatus(`読み込めません: ${error.message}`, 'error');
@@ -251,7 +251,7 @@ export function createParamPanel({
     setStatus('ノードを一覧しています…');
     try {
       const payload = await getJson('/api/params/nodes', LIST_TIMEOUT_MS);
-      if (seq !== loadNodesSeq) return;
+      if (seq !== loadNodesSeq) { return; }
       const nodes = Array.isArray(payload.nodes) ? payload.nodes : [];
       nodeEl.replaceChildren();
       for (const name of nodes) {
@@ -273,7 +273,7 @@ export function createParamPanel({
       }
       await loadParams();
     } catch (error) {
-      if (seq !== loadNodesSeq) return;
+      if (seq !== loadNodesSeq) { return; }
       setStatus(`ノードを取得できません: ${error.message}`, 'error');
     }
   }
@@ -288,7 +288,7 @@ export function createParamPanel({
       loadNodes();
     } else {
       // Reload on reopen in case parameters changed externally.
-      if (selectedNode) nodeEl.value = selectedNode;
+      if (selectedNode) { nodeEl.value = selectedNode; }
       loadParams();
     }
     filterEl.focus();
@@ -307,11 +307,11 @@ export function createParamPanel({
   filterEl.addEventListener('input', applyFilter);
   formEl.addEventListener('submit', (event) => event.preventDefault());
   dialogEl.addEventListener('click', (event) => {
-    if (event.target === dialogEl) close();
+    if (event.target === dialogEl) { close(); }
   });
   // Stop Escape here so it closes the dialog without triggering global cancel.
   dialogEl.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') event.stopPropagation();
+    if (event.key === 'Escape') { event.stopPropagation(); }
   });
 
   return { open, close };

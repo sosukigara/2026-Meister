@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
-'use strict';
 
 import { getJson, postJson } from './api.js';
+import { createCommandCard } from './command_card.js';
+import { createDecisionInbox } from './decision_inbox.js';
+import { createEmptyState } from './empty_state.js';
 import { clearParseCache, parseCommand } from './nlu/nlu.js';
 import { saveAlias } from './nlu/nlu_aliases.js';
+import { createWorkingPill } from './working_pill.js';
 
 const INTENT_LABELS = {
   move: '移動',
@@ -32,23 +35,21 @@ const TIER_LABELS = {
 };
 
 function summarizeStep(cmd) {
-  if (!cmd || typeof cmd !== 'object') return '—';
-  if (cmd.action === 'emergency_stop') return '緊急停止';
-  if (cmd.action === 'grasp') return '自動把持';
-  if (cmd.action === 'release') return 'グリッパー開放';
-  if (cmd.action === 'place') return '配置';
-  if (cmd.action === 'wait') return `待機 ${cmd.duration_s ?? 3}秒`;
+  if (!cmd || typeof cmd !== 'object') { return '—'; }
+  if (cmd.action === 'emergency_stop') { return '緊急停止'; }
+  if (cmd.action === 'grasp') { return '自動把持'; }
+  if (cmd.action === 'release') { return 'グリッパー開放'; }
+  if (cmd.action === 'place') { return '配置'; }
+  if (cmd.action === 'wait') { return `待機 ${cmd.duration_s ?? 3}秒`; }
   if (cmd.action === 'goto_waypoint' || cmd.action === 'navigate') {
     return `${cmd.label || '指定地点'}へ移動 (${cmd.x ?? 0}, ${cmd.y ?? 0})`;
   }
   if (cmd.action === 'move') {
     const parts = [];
     if (cmd.angular_z_deg) {
-      const dir = cmd.direction === 'turn_around'
-        ? '反転'
-        : cmd.direction?.startsWith('spin_')
-          ? '一回転'
-          : cmd.angular_z_deg > 0 ? '左旋回' : '右旋回';
+      let dir = cmd.angular_z_deg > 0 ? '左旋回' : '右旋回';
+      if (cmd.direction === 'turn_around') { dir = '反転'; }
+      else if (cmd.direction?.startsWith('spin_')) { dir = '一回転'; }
       parts.push(`${dir} ${Math.abs(cmd.angular_z_deg)}°`);
       if (cmd.linear_x_m) {
         parts.push(`${cmd.linear_x_m > 0 ? '前進' : '後退'} ${Math.abs(cmd.linear_x_m)}m`);
@@ -62,15 +63,15 @@ function summarizeStep(cmd) {
       const dir = cmd.linear_x_m > 0 ? '前進' : '後退';
       parts.push(`${dir} ${Math.abs(cmd.linear_x_m)}m`);
     }
-    if (cmd.speed === 'slow') parts.push('(低速)');
-    else if (cmd.speed === 'fast') parts.push('(高速)');
+    if (cmd.speed === 'slow') { parts.push('(低速)'); }
+    else if (cmd.speed === 'fast') { parts.push('(高速)'); }
     return parts.join(' + ') || '移動';
   }
   return cmd.action || '—';
 }
 
 export function summarizeParsed(parsed) {
-  if (!parsed || parsed.intent === 'unknown') return '指令として認識できません';
+  if (!parsed || parsed.intent === 'unknown') { return '指令として認識できません'; }
   if (parsed.intent === 'sequence' && Array.isArray(parsed.commands)) {
     return parsed.commands.map(summarizeStep).join(' → ');
   }
@@ -94,6 +95,8 @@ export function createCommandPanel({
   getWaypoints,
   statusMsgEl,
   progressBarEl,
+  workingPillEl,
+  workingPillLabelEl,
   historyEl,
   onNotice,
   onState,
@@ -109,46 +112,61 @@ export function createCommandPanel({
   let lastState = 'idle';
   let lastExecuted = null;
   let history = [];
+  const decisionPayloads = new Map();
+
+  const workingPill = workingPillEl
+    ? createWorkingPill({
+        rootEl: workingPillEl,
+        labelEl: workingPillLabelEl || null,
+      })
+    : null;
+
+  function handleDecision(decision, choice) {
+    const payload = decisionPayloads.get(decision?.id);
+    if (choice !== 'primary' || !payload) { return; }
+    const { rawText, cand, parsed } = payload;
+    saveAlias(rawText, cand.canonical_text);
+    clearParseCache();
+    onNotice?.(`学習しました: 「${rawText}」→ ${summarizeStep(cand.command)}`, 'ok');
+    executeParsed(rawText, {
+      ...parsed,
+      intent: cand.intent,
+      command: cand.command,
+      confidence: cand.score,
+      needs_confirmation: false,
+      nlu_tier: 'alias',
+    }, 'text');
+  }
+
+  const inbox = candidatesEl
+    ? createDecisionInbox({ containerEl: candidatesEl, onDecide: handleDecision })
+    : null;
 
   function setVoiceStatus(text, tone = 'idle') {
-    if (!voiceStatusEl) return;
+    if (!voiceStatusEl) { return; }
     voiceStatusEl.textContent = text;
     voiceStatusEl.dataset.tone = tone;
   }
 
   function renderCandidates(rawText, parsed) {
-    if (!candidatesEl) return;
-    candidatesEl.replaceChildren();
+    if (!candidatesEl || !inbox) { return; }
+    decisionPayloads.clear();
     if (!parsed || !parsed.needs_confirmation || !Array.isArray(parsed.candidates) || parsed.candidates.length === 0) {
-      candidatesEl.hidden = true;
+      inbox.show([]);
       return;
     }
-    const lbl = document.createElement('span');
-    lbl.className = 'cmd-cand-label';
-    lbl.textContent = 'もしかして:';
-    candidatesEl.appendChild(lbl);
-    for (const cand of parsed.candidates) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'cmd-cand-chip';
-      btn.textContent = summarizeStep(cand.command);
-      btn.title = `「${rawText}」を「${cand.canonical_text}」として学習・実行`;
-      btn.addEventListener('click', () => {
-        saveAlias(rawText, cand.canonical_text);
-        clearParseCache();
-        onNotice?.(`学習しました: 「${rawText}」→ ${summarizeStep(cand.command)}`, 'ok');
-        executeParsed(rawText, {
-          ...parsed,
-          intent: cand.intent,
-          command: cand.command,
-          confidence: cand.score,
-          needs_confirmation: false,
-          nlu_tier: 'alias',
-        }, 'text');
-      });
-      candidatesEl.appendChild(btn);
-    }
-    candidatesEl.hidden = false;
+    const decisions = parsed.candidates.map((cand, index) => {
+      const id = `cand-${index}`;
+      decisionPayloads.set(id, { rawText, cand, parsed });
+      return {
+        id,
+        title: summarizeStep(cand.command),
+        detail: `「${rawText}」 → ${cand.canonical_text}`,
+        primary: '実行',
+        secondary: '実行しない',
+      };
+    });
+    inbox.show(decisions);
   }
 
   function renderPreview(text) {
@@ -170,13 +188,15 @@ export function createCommandPanel({
       ? INTENT_LABELS[parsed.intent]
       : parsed.intent;
     const confPct = Math.round((parsed.confidence || 0) * 100);
-    previewIntentEl.textContent = parsed.intent === 'unknown'
-      ? (parsed.needs_confirmation ? '要確認' : '不明')
-      : `${intentLabel} (${confPct}%)`;
-    previewIntentEl.dataset.tone =
-      parsed.intent === 'stop' ? 'bad'
-        : parsed.intent === 'unknown' ? 'warn'
-          : 'ok';
+    if (parsed.intent === 'unknown') {
+      previewIntentEl.textContent = parsed.needs_confirmation ? '要確認' : '不明';
+    } else {
+      previewIntentEl.textContent = `${intentLabel} (${confPct}%)`;
+    }
+    let previewTone = 'ok';
+    if (parsed.intent === 'stop') { previewTone = 'bad'; }
+    else if (parsed.intent === 'unknown') { previewTone = 'warn'; }
+    previewIntentEl.dataset.tone = previewTone;
     previewTierEl.textContent = Object.hasOwn(TIER_LABELS, parsed.nlu_tier)
       ? TIER_LABELS[parsed.nlu_tier]
       : (parsed.nlu_tier || 'Rule');
@@ -200,47 +220,34 @@ export function createCommandPanel({
       tier: Object.hasOwn(TIER_LABELS, parsed.nlu_tier) ? TIER_LABELS[parsed.nlu_tier] : (parsed.nlu_tier || 'Rule'),
       statusText,
       tone,
+      parsed,
     });
-    if (history.length > 20) history = history.slice(0, 20);
+    if (history.length > 20) { history = history.slice(0, 20); }
     renderHistory();
   }
 
   function renderHistory() {
-    if (!historyEl) return;
+    if (!historyEl) { return; }
     historyEl.replaceChildren();
     if (history.length === 0) {
       const li = document.createElement('li');
       li.className = 'cmd-history-empty';
-      li.textContent = '実行履歴はありません';
+      li.append(createEmptyState({ title: '実行履歴はありません', icon: 'cmd', bare: true }));
       historyEl.appendChild(li);
       return;
     }
-    for (const item of history) {
-      const li = document.createElement('li');
-      li.className = 'cmd-history-item';
-      li.dataset.tone = item.tone;
-      const meta = document.createElement('div');
-      meta.className = 'cmd-history-meta';
-      const t = document.createElement('time');
-      t.textContent = item.time;
-      const tier = document.createElement('span');
-      tier.className = 'cmd-history-tier';
-      tier.textContent = item.tier;
-      const st = document.createElement('span');
-      st.className = 'cmd-history-status';
-      st.textContent = item.statusText;
-      meta.append(t, tier, st);
-
-      const main = document.createElement('div');
-      main.className = 'cmd-history-text';
-      main.textContent = `「${item.text}」 → ${item.summary}`;
-      li.append(meta, main);
-      historyEl.appendChild(li);
+    for (let index = 0; index < history.length; index += 1) {
+      const item = history[index];
+      historyEl.appendChild(createCommandCard({
+        item,
+        idPrefix: `cmd-hist-${index}`,
+        onRetry: (entry) => executeParsed(entry.text, entry.parsed, 'text'),
+      }));
     }
   }
 
   async function executeParsed(text, parsed, source = 'text') {
-    if (inFlightCount > 0 && parsed.intent !== 'stop') return;
+    if (inFlightCount > 0 && parsed.intent !== 'stop') { return; }
     inFlightCount += 1;
     const seq = ++stateSeq;
     try {
@@ -266,18 +273,14 @@ export function createCommandPanel({
 
   async function executeText(rawText, source = 'text') {
     const text = (rawText || '').trim();
-    if (!text) return;
+    if (!text) { return; }
     const parsed = renderPreview(text);
     if (!parsed || parsed.intent === 'unknown') {
-      const reason = parsed?.reason === 'negated_command'
-        ? '否定表現のため実行しませんでした'
-        : parsed?.reason === 'missing_waypoint'
-          ? `目的地 ${parsed.missing_waypoint} が登録されていません`
-          : parsed?.reason === 'no_previous_command'
-            ? '直前の指令履歴がありません'
-            : parsed?.needs_confirmation
-              ? '候補チップから意図を選択してください'
-              : 'ロボット指令として解釈できませんでした';
+      let reason = 'ロボット指令として解釈できませんでした';
+      if (parsed?.reason === 'negated_command') { reason = '否定表現のため実行しませんでした'; }
+      else if (parsed?.reason === 'missing_waypoint') { reason = `目的地 ${parsed.missing_waypoint} が登録されていません`; }
+      else if (parsed?.reason === 'no_previous_command') { reason = '直前の指令履歴がありません'; }
+      else if (parsed?.needs_confirmation) { reason = '候補チップから意図を選択してください'; }
       onNotice?.(`指令: ${reason}（「${text}」）`, 'warn');
       pushHistory(text, parsed || { intent: 'unknown' }, parsed?.needs_confirmation ? '要確認' : '未実行', 'warn');
       return;
@@ -290,14 +293,14 @@ export function createCommandPanel({
     try {
       const resp = await postJson('/api/command/cancel');
       onNotice?.('音声/テキスト指令を停止しました', 'warn');
-      if (seq === stateSeq && resp && resp.command) applyStatus(resp.command);
+      if (seq === stateSeq && resp && resp.command) { applyStatus(resp.command); }
     } catch (error) {
       onNotice?.(`指令を停止できません: ${error.message}`, 'error');
     }
   }
 
   function applyStatus(st) {
-    if (!st || typeof st !== 'object') return;
+    if (!st || typeof st !== 'object') { return; }
     const state = st.state || 'idle';
     const meta = Object.hasOwn(STATE_META, state) ? STATE_META[state] : STATE_META.idle;
     running = state === 'running';
@@ -312,9 +315,30 @@ export function createCommandPanel({
         : '';
       statusMsgEl.textContent = (st.message || '待機中') + stepInfo;
     }
+    if (workingPill) {
+      const stepInfo = st.step_count > 1 && running
+        ? ` [${(st.step_index || 0) + 1}/${st.step_count}]`
+        : '';
+      const statusLabel = (st.message || '待機中') + stepInfo;
+      if (running) {
+        if (workingPill.isActive()) { workingPill.setPhase(statusLabel); }
+        else { workingPill.start(statusLabel); }
+      } else if (state === 'succeeded') {
+        workingPill.finish('完了');
+      } else if (state === 'failed') {
+        workingPill.finish('失敗');
+      } else if (state === 'stopped' || state === 'canceled') {
+        workingPill.finish(meta.label);
+      } else if (state === 'idle' || state === 'unavailable') {
+        workingPill.reset();
+      } else {
+        workingPill.reset();
+      }
+    }
     if (progressBarEl) {
-      const pct = running ? Math.max(4, Math.min(100, Math.round((st.progress || 0) * 100)))
-        : state === 'succeeded' ? 100 : 0;
+      let pct = 0;
+      if (running) { pct = Math.max(4, Math.min(100, Math.round((st.progress || 0) * 100))); }
+      else if (state === 'succeeded') { pct = 100; }
       progressBarEl.style.width = `${pct}%`;
     }
     if (cancelEl) {
@@ -332,12 +356,12 @@ export function createCommandPanel({
   }
 
   async function poll() {
-    if (pollBusy) return;
+    if (pollBusy) { return; }
     pollBusy = true;
     const seq = stateSeq;
     try {
       const st = await getJson('/api/command/status');
-      if (seq === stateSeq) applyStatus(st);
+      if (seq === stateSeq) { applyStatus(st); }
     } catch {
       // Offline banner is handled globally by api.js.
     } finally {
@@ -346,12 +370,12 @@ export function createCommandPanel({
   }
 
   function stopVoice() {
-    if (!listening && !voiceStarting) return;
+    if (!listening && !voiceStarting) { return; }
     listening = false;
     voiceStarting = false;
     voiceBtn?.classList.remove('is-listening');
     voiceBtn?.setAttribute('aria-pressed', 'false');
-    if (voiceBtn) voiceBtn.textContent = '音声入力';
+    if (voiceBtn) { voiceBtn.textContent = '音声入力'; }
     try {
       recognition?.stop();
     } catch {
@@ -379,7 +403,7 @@ export function createCommandPanel({
         listening = true;
         voiceBtn?.classList.add('is-listening');
         voiceBtn?.setAttribute('aria-pressed', 'true');
-        if (voiceBtn) voiceBtn.textContent = '聞き取り停止';
+        if (voiceBtn) { voiceBtn.textContent = '聞き取り停止'; }
         setVoiceStatus('聞き取り中...', 'active');
       };
 
@@ -412,12 +436,10 @@ export function createCommandPanel({
         listening = false;
         voiceBtn?.classList.remove('is-listening');
         voiceBtn?.setAttribute('aria-pressed', 'false');
-        if (voiceBtn) voiceBtn.textContent = '音声入力';
-        const msg = event.error === 'not-allowed'
-          ? 'マイク権限が拒否されました'
-          : event.error === 'no-speech'
-            ? '音声が検出されませんでした'
-            : `音声認識エラー (${event.error})`;
+        if (voiceBtn) { voiceBtn.textContent = '音声入力'; }
+        let msg = `音声認識エラー (${event.error})`;
+        if (event.error === 'not-allowed') { msg = 'マイク権限が拒否されました'; }
+        else if (event.error === 'no-speech') { msg = '音声が検出されませんでした'; }
         setVoiceStatus(msg, 'warn');
         if (event.error !== 'no-speech' && event.error !== 'aborted') {
           onNotice?.(msg, 'warn');
@@ -429,7 +451,7 @@ export function createCommandPanel({
         listening = false;
         voiceBtn?.classList.remove('is-listening');
         voiceBtn?.setAttribute('aria-pressed', 'false');
-        if (voiceBtn) voiceBtn.textContent = '音声入力';
+        if (voiceBtn) { voiceBtn.textContent = '音声入力'; }
         if (voiceStatusEl && voiceStatusEl.dataset.tone === 'active') {
           setVoiceStatus('音声待機 (ja-JP)', 'idle');
         }
@@ -475,9 +497,9 @@ export function createCommandPanel({
 
   presetsEl?.addEventListener('click', (event) => {
     const btn = event.target.closest('button[data-cmd]');
-    if (!btn) return;
+    if (!btn) { return; }
     const text = btn.dataset.cmd || '';
-    if (inputEl) inputEl.value = text;
+    if (inputEl) { inputEl.value = text; }
     executeText(text, 'text');
   });
 

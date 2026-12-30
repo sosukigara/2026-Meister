@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-'use strict';
 
 const LETTER_SHORTCUTS = [
   ['f', 'fit'],
@@ -12,6 +11,7 @@ const LETTER_SHORTCUTS = [
   ['d', 'toggleVisionDebug'],
   ['r', 'toggleRosbag'],
   ['p', 'openParams'],
+  ['y', 'toggleTheme'],
   ['1', 'tabRoute'],
   ['2', 'tabTeleop'],
   ['3', 'tabArm'],
@@ -25,14 +25,14 @@ const LETTER_SHORTCUTS = [
 
 export function createShortcuts({ actions, sendButton, cancelButton, isTeleopKeyBlocked }) {
   window.addEventListener('keydown', (event) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.isComposing) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) { return; }
+    if (event.isComposing) { return; }
     const target = event.target instanceof Element ? event.target : null;
-    if (!target) return;
+    if (!target) { return; }
 
     // Escape triggers emergency cancel when no modal dialog is open.
     if (event.key === 'Escape') {
-      if (document.querySelector('dialog[open]')) return;
+      if (document.querySelector('dialog[open]')) { return; }
       if (!cancelButton.disabled) {
         actions.cancel();
         event.preventDefault();
@@ -40,8 +40,8 @@ export function createShortcuts({ actions, sendButton, cancelButton, isTeleopKey
       return;
     }
 
-    if (document.querySelector('dialog[open]')) return;
-    if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (document.querySelector('dialog[open]')) { return; }
+    if (target.closest('input, textarea, select, [contenteditable="true"]')) { return; }
 
     // Let focused buttons/links handle Enter/Space.
     if (
@@ -50,7 +50,7 @@ export function createShortcuts({ actions, sendButton, cancelButton, isTeleopKey
     ) {
       return;
     }
-    if (event.repeat) return;
+    if (event.repeat) { return; }
 
     if (event.key === 'Enter') {
       if (!sendButton.disabled) {
@@ -61,11 +61,11 @@ export function createShortcuts({ actions, sendButton, cancelButton, isTeleopKey
     }
 
     const lowerKey = event.key.toLowerCase();
-    if (typeof isTeleopKeyBlocked === 'function' && isTeleopKeyBlocked(lowerKey)) return;
+    if (typeof isTeleopKeyBlocked === 'function' && isTeleopKeyBlocked(lowerKey)) { return; }
     const found = LETTER_SHORTCUTS.find(([key]) => key === lowerKey);
-    if (!found) return;
+    if (!found) { return; }
     const action = actions[found[1]];
-    if (typeof action !== 'function') return;
+    if (typeof action !== 'function') { return; }
     action();
     event.preventDefault();
   });

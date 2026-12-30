@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-'use strict';
 
 import { clock } from './format.js';
-import { animateToastEnter, createToastProgressBar } from './motion_kit.js';
+import { createEmptyState } from './empty_state.js';
+import { createNotificationStack } from './notification_stack.js';
 
 const MAX_ENTRIES = 120;
 const MAX_TOASTS = 3;
@@ -18,6 +18,12 @@ export function createEventLog({
 }) {
   const entries = [];
   let warnOnly = false;
+  const notifications = createNotificationStack({
+    containerEl: toastsEl,
+    maxVisible: MAX_TOASTS,
+    toastMs: TOAST_MS,
+    undoMs: UNDO_TOAST_MS,
+  });
 
   // Auto-scroll only when already at the bottom.
   function followingLatest() {
@@ -25,7 +31,7 @@ export function createEventLog({
   }
 
   function visibleEntries() {
-    if (!warnOnly) return entries;
+    if (!warnOnly) { return entries; }
     return entries.filter((entry) => entry.kind === 'warn' || entry.kind === 'error');
   }
 
@@ -35,7 +41,11 @@ export function createEventLog({
     if (list.length === 0) {
       const empty = document.createElement('li');
       empty.className = 'event-empty';
-      empty.textContent = warnOnly ? '警告・エラーはありません' : 'イベントはまだありません';
+      empty.append(createEmptyState({
+        title: warnOnly ? '警告・エラーはありません' : 'イベントはまだありません',
+        icon: 'log',
+        bare: true,
+      }));
       listEl.append(empty);
       return;
     }
@@ -49,7 +59,7 @@ export function createEventLog({
       item.append(time, text);
       listEl.append(item);
     });
-    if (follow) listEl.scrollTop = listEl.scrollHeight;
+    if (follow) { listEl.scrollTop = listEl.scrollHeight; }
   }
 
   function setFilter(nextWarnOnly) {
@@ -68,74 +78,12 @@ export function createEventLog({
   function add(kind, text) {
     const follow = followingLatest();
     entries.push({ kind, text, at: new Date() });
-    if (entries.length > MAX_ENTRIES) entries.shift();
+    if (entries.length > MAX_ENTRIES) { entries.shift(); }
     render(follow);
   }
 
   function toast(kind, text, action) {
-    while (toastsEl.children.length >= MAX_TOASTS) {
-      toastsEl.firstElementChild?.remove();
-    }
-    const node = document.createElement('p');
-    node.className = `toast toast-${kind}`;
-    node.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-    const label = document.createElement('span');
-    label.className = 'toast-text';
-    label.textContent = text;
-    node.append(label);
-
-    let timer = null;
-    const totalMs = action ? UNDO_TOAST_MS : TOAST_MS;
-    let remaining = totalMs;
-    let startedAt = Date.now();
-    let progress = null;
-    const dismiss = () => {
-      if (timer !== null) clearTimeout(timer);
-      timer = null;
-      node.remove();
-    };
-    const startTimer = () => {
-      if (timer !== null) clearTimeout(timer);
-      startedAt = Date.now();
-      progress?.resume();
-      timer = setTimeout(dismiss, Math.max(400, remaining));
-    };
-    const pauseTimer = () => {
-      if (timer === null) return;
-      clearTimeout(timer);
-      timer = null;
-      remaining -= Date.now() - startedAt;
-      progress?.pause();
-    };
-    node.addEventListener('pointerenter', pauseTimer);
-    node.addEventListener('pointerleave', startTimer);
-    node.addEventListener('focusin', pauseTimer);
-    node.addEventListener('focusout', startTimer);
-
-    if (action) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'toast-action';
-      button.textContent = action.label;
-      button.addEventListener('click', () => {
-        dismiss();
-        action.onClick();
-      });
-      node.append(button);
-    }
-
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'toast-close';
-    closeBtn.setAttribute('aria-label', '通知を閉じる');
-    closeBtn.textContent = '×';
-    closeBtn.addEventListener('click', dismiss);
-    node.append(closeBtn);
-
-    toastsEl.append(node);
-    animateToastEnter(node);
-    progress = createToastProgressBar(node, totalMs);
-    startTimer();
+    notifications.push(kind, text, action);
   }
 
   function report(kind, text) {

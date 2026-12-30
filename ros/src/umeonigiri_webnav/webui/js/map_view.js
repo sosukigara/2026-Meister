@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-'use strict';
 
 import { meters } from './format.js';
+import { isDarkTheme } from './theme.js';
 
 const DRAG_THRESHOLD_PX = 6;
 const TRAIL_MAX_POINTS = 450;
@@ -56,7 +56,15 @@ export function createMapView({
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-color-scheme: light)')
       : null;
-  const isLightTheme = () => Boolean(colorSchemeMql && colorSchemeMql.matches);
+  // Explicit `data-theme` (theme.js) wins over the OS scheme; falls back to
+  // prefers-color-scheme when no explicit preference is applied yet.
+  const isLightTheme = () => {
+    const explicit = typeof document !== 'undefined' && document.documentElement?.dataset
+      ? document.documentElement.dataset.theme
+      : undefined;
+    if (explicit === 'light' || explicit === 'dark') { return explicit === 'light'; }
+    return !isDarkTheme();
+  };
 
   // Precomputed 256-entry packed ABGR LUT (little-endian) for zero-float map retheming.
   const rethemeLut = new Uint32Array(256);
@@ -111,7 +119,7 @@ export function createMapView({
   function rethemeMapImage(source) {
     const w = source.width || source.naturalWidth;
     const h = source.height || source.naturalHeight;
-    if (!w || !h) return source;
+    if (!w || !h) { return source; }
     const off = document.createElement('canvas');
     off.width = w;
     off.height = h;
@@ -141,6 +149,9 @@ export function createMapView({
   };
   if (colorSchemeMql && typeof colorSchemeMql.addEventListener === 'function') {
     colorSchemeMql.addEventListener('change', onAppearanceChange);
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('meister:themechange', onAppearanceChange);
   }
 
   let meta = null; // {resolution, origin:{x,y}, width, height}
@@ -181,15 +192,15 @@ export function createMapView({
   };
 
   function emitZoom() {
-    if (!onZoom || fitScale <= 0) return;
+    if (!onZoom || fitScale <= 0) { return; }
     onZoom((view.scale / fitScale) * 100);
   }
 
   function setFollowInternal(next, notify = false) {
     const flag = Boolean(next);
-    if (flag === followRobot) return;
+    if (flag === followRobot) { return; }
     followRobot = flag;
-    if (notify) onFollowChange?.(followRobot);
+    if (notify) { onFollowChange?.(followRobot); }
   }
 
   function activeRobotPose() {
@@ -198,14 +209,14 @@ export function createMapView({
 
   function centerOnRobot() {
     const pose = activeRobotPose();
-    if (!meta || !pose) return;
+    if (!meta || !pose) { return; }
     const mp = worldToMapPixels(pose.x, pose.y);
     view.x = size.width * 0.5 - mp.x * view.scale;
     view.y = size.height * 0.5 - mp.y * view.scale;
   }
 
   function stepRobotSmoothing(now) {
-    if (!robot) return false;
+    if (!robot) { return false; }
     if (!displayRobot) {
       displayRobot = { ...robot };
       lastFrameMs = now;
@@ -233,7 +244,7 @@ export function createMapView({
   }
 
   function requestDraw() {
-    if (frame !== 0) return;
+    if (frame !== 0) { return; }
     frame = requestAnimationFrame((now) => {
       frame = 0;
       draw(now);
@@ -255,16 +266,16 @@ export function createMapView({
   }
 
   function hitTestWaypoint(sx, sy) {
-    if (!meta || waypoints.length === 0) return null;
+    if (!meta || waypoints.length === 0) { return null; }
     for (let i = waypoints.length - 1; i >= 0; i -= 1) {
       const p = mapToScreen(waypoints[i].x, waypoints[i].y);
-      if (Math.hypot(sx - p.x, sy - p.y) <= MARKER_HIT_RADIUS) return i;
+      if (Math.hypot(sx - p.x, sy - p.y) <= MARKER_HIT_RADIUS) { return i; }
     }
     return null;
   }
 
   function emitCursor(screenX, screenY, yaw) {
-    if (!onCursor) return;
+    if (!onCursor) { return; }
     if (!meta) {
       onCursor(null);
       return;
@@ -291,14 +302,14 @@ export function createMapView({
         fit();
         return;
       }
-      if (followRobot && robot) centerOnRobot();
+      if (followRobot && robot) { centerOnRobot(); }
       emitZoom();
     }
     requestDraw();
   }
 
   function fit() {
-    if (!meta) return;
+    if (!meta) { return; }
     fitScale = Math.min(size.width / meta.width, size.height / meta.height) * 0.92;
     view = {
       scale: fitScale,
@@ -312,25 +323,27 @@ export function createMapView({
   }
 
   function zoomAt(factor, anchor) {
-    if (!meta) return;
+    if (!meta) { return; }
     const center = anchor ?? { x: size.width / 2, y: size.height / 2 };
     const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, view.scale * factor));
-    if (next === view.scale) return;
+    if (next === view.scale) { return; }
     const before = toMapPixels(center.x, center.y);
     view.scale = next;
     view.x = center.x - before.x * view.scale;
     view.y = center.y - before.y * view.scale;
     userAdjusted = true;
-    if (followRobot && robot) centerOnRobot();
+    if (followRobot && robot) { centerOnRobot(); }
     emitZoom();
     requestDraw();
   }
 
   function drawGrid() {
-    if (!showGrid || !meta) return;
+    if (!showGrid || !meta) { return; }
     const pxPerMeter = view.scale / meta.resolution;
-    if (pxPerMeter < 8) return;
-    const step = pxPerMeter < 20 ? 5 : pxPerMeter < 42 ? 2 : 1;
+    if (pxPerMeter < 8) { return; }
+    let step = 1;
+    if (pxPerMeter < 20) { step = 5; }
+    else if (pxPerMeter < 42) { step = 2; }
 
     const tlPx = toMapPixels(0, 0);
     const brPx = toMapPixels(size.width, size.height);
@@ -390,7 +403,7 @@ export function createMapView({
   function drawTrail() {
     const pose = activeRobotPose();
     const hasTip = Boolean(pose && trail.length >= 1);
-    if (trail.length < 2 && !hasTip) return;
+    if (trail.length < 2 && !hasTip) { return; }
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -442,7 +455,7 @@ export function createMapView({
   }
 
   function drawTour() {
-    if (waypoints.length === 0) return;
+    if (waypoints.length === 0) { return; }
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -478,8 +491,8 @@ export function createMapView({
       ctx.beginPath();
       waypoints.forEach((point, index) => {
         const p = mapToScreen(point.x, point.y);
-        if (index === 0) ctx.moveTo(p.x, p.y);
-        else ctx.lineTo(p.x, p.y);
+        if (index === 0) { ctx.moveTo(p.x, p.y); }
+        else { ctx.lineTo(p.x, p.y); }
       });
       ctx.setLineDash([10, 8]);
       ctx.strokeStyle = palette.surface;
@@ -515,7 +528,7 @@ export function createMapView({
   }
 
   function drawWaypoints() {
-    if (waypoints.length === 0) return;
+    if (waypoints.length === 0) { return; }
     const cullMargin = 48;
     ctx.save();
     ctx.font = labelFont(10);
@@ -542,8 +555,12 @@ export function createMapView({
         (activeWaypoint !== null && index < activeWaypoint) ||
         (index < completedWaypoints && !current);
       const baseColor = isPass ? palette.cyan : palette.accent;
-      const activeColor = isResumeTarget ? palette.amber : isRunningActive ? palette.cyan : palette.accentStrong;
-      const color = done ? palette.green : highlighted || current ? activeColor : baseColor;
+      let activeColor = palette.accentStrong;
+      if (isResumeTarget) { activeColor = palette.amber; }
+      else if (isRunningActive) { activeColor = palette.cyan; }
+      let color = baseColor;
+      if (done) { color = palette.green; }
+      else if (highlighted || current) { color = activeColor; }
 
       drawArrow(
         p,
@@ -585,9 +602,9 @@ export function createMapView({
   }
 
   function drawPreview() {
-    if (!drag || drag.mode !== 'place') return;
+    if (!drag || drag.mode !== 'place') { return; }
     const distance = Math.hypot(drag.currentX - drag.startX, drag.currentY - drag.startY);
-    if (distance < DRAG_THRESHOLD_PX) return;
+    if (distance < DRAG_THRESHOLD_PX) { return; }
     drawArrow(
       { x: drag.startX, y: drag.startY },
       { x: drag.currentX, y: drag.currentY },
@@ -598,7 +615,7 @@ export function createMapView({
 
   function drawRobot() {
     const pose = activeRobotPose();
-    if (!pose) return;
+    if (!pose) { return; }
     const p = mapToScreen(pose.x, pose.y);
     const pxPerMeter = view.scale / meta.resolution;
     const bodyL = Math.max(14, 0.48 * pxPerMeter);
@@ -649,7 +666,7 @@ export function createMapView({
   }
 
   function drawScaleBar() {
-    if (!meta) return;
+    if (!meta) { return; }
     const target = (120 / view.scale) * meta.resolution;
     const distance = SCALE_CHOICES.find((value) => value >= target) ?? SCALE_CHOICES.at(-1);
     const width = (distance / meta.resolution) * view.scale;
@@ -687,10 +704,10 @@ export function createMapView({
 
   function draw(now = performance.now()) {
     const animating = stepRobotSmoothing(now);
-    if (followRobot && meta && displayRobot) centerOnRobot();
+    if (followRobot && meta && displayRobot) { centerOnRobot(); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.width, size.height);
-    if (!meta || !image) return;
+    if (!meta || !image) { return; }
     const origin = toScreen(0, 0);
     ctx.save();
     ctx.imageSmoothingEnabled = false;
@@ -703,7 +720,7 @@ export function createMapView({
     drawPreview();
     drawRobot();
     drawScaleBar();
-    if (animating) requestDraw();
+    if (animating) { requestDraw(); }
   }
 
   canvas.addEventListener('pointerdown', (event) => {
@@ -716,7 +733,7 @@ export function createMapView({
       canvas.classList.add('is-panning');
       return;
     }
-    if (event.button !== 0) return;
+    if (event.button !== 0) { return; }
     const point = screenPoint(event);
     drag = {
       mode: 'place',
@@ -764,7 +781,7 @@ export function createMapView({
   });
 
   function endDrag(event) {
-    if (!drag) return;
+    if (!drag) { return; }
     const finished = drag;
     drag = null;
     canvas.classList.remove('is-panning');
@@ -806,7 +823,7 @@ export function createMapView({
   }
 
   function cancelDrag(event) {
-    if (!drag) return;
+    if (!drag) { return; }
     drag = null;
     canvas.classList.remove('is-panning');
     if (canvas.hasPointerCapture?.(event.pointerId)) {
@@ -832,7 +849,7 @@ export function createMapView({
   canvas.addEventListener(
     'wheel',
     (event) => {
-      if (!meta) return;
+      if (!meta) { return; }
       event.preventDefault();
       const point = screenPoint(event);
       zoomAt(event.deltaY < 0 ? 1.12 : 1 / 1.12, point);
@@ -842,15 +859,15 @@ export function createMapView({
   );
 
   canvas.addEventListener('keydown', (event) => {
-    if (event.defaultPrevented || isArrowKeyBlocked?.()) return;
+    if (event.defaultPrevented || isArrowKeyBlocked?.()) { return; }
     const step = KEY_PAN_STEP;
     let dx = 0;
     let dy = 0;
-    if (event.key === 'ArrowLeft') dx = step;
-    else if (event.key === 'ArrowRight') dx = -step;
-    else if (event.key === 'ArrowUp') dy = step;
-    else if (event.key === 'ArrowDown') dy = -step;
-    else return;
+    if (event.key === 'ArrowLeft') { dx = step; }
+    else if (event.key === 'ArrowRight') { dx = -step; }
+    else if (event.key === 'ArrowUp') { dy = step; }
+    else if (event.key === 'ArrowDown') { dy = -step; }
+    else { return; }
     view.x += dx;
     view.y += dy;
     userAdjusted = true;
@@ -863,10 +880,10 @@ export function createMapView({
     canvas.classList.toggle('is-pose-mode', on);
   }
   window.addEventListener('keydown', (event) => {
-    if (event.key === 'Shift') setPoseMode(true);
+    if (event.key === 'Shift') { setPoseMode(true); }
   });
   window.addEventListener('keyup', (event) => {
-    if (event.key === 'Shift') setPoseMode(false);
+    if (event.key === 'Shift') { setPoseMode(false); }
   });
   window.addEventListener('blur', () => setPoseMode(false));
 
@@ -918,7 +935,7 @@ export function createMapView({
         (next.height - prev.height) + (next.origin.y - prev.origin.y) / next.resolution;
       view.x += dxPx * view.scale;
       view.y -= dyPx * view.scale;
-      if (followRobot && robot) centerOnRobot();
+      if (followRobot && robot) { centerOnRobot(); }
       emitZoom();
       requestDraw();
     },
@@ -926,7 +943,7 @@ export function createMapView({
       if (image && image !== next && typeof image.close === 'function') {
         image.close();
       }
-      if (!next) rawGrayMap = null;
+      if (!next) { rawGrayMap = null; }
       const themed = next ? rethemeMapImage(next) : null;
       if (next && themed !== next && typeof next.close === 'function') {
         next.close();
@@ -936,7 +953,7 @@ export function createMapView({
     },
     setWaypoints(list) {
       waypoints = list;
-      if (activeWaypoint !== null && activeWaypoint >= list.length) activeWaypoint = null;
+      if (activeWaypoint !== null && activeWaypoint >= list.length) { activeWaypoint = null; }
       requestDraw();
     },
     setRobot(pose) {
@@ -955,9 +972,9 @@ export function createMapView({
       const last = trail[trail.length - 1];
       if (!last || Math.hypot(robot.x - last.x, robot.y - last.y) >= TRAIL_MIN_SPACING) {
         trail.push({ x: robot.x, y: robot.y });
-        if (trail.length > TRAIL_MAX_POINTS) trail.shift();
+        if (trail.length > TRAIL_MAX_POINTS) { trail.shift(); }
       }
-      if (followRobot && meta) centerOnRobot();
+      if (followRobot && meta) { centerOnRobot(); }
       requestDraw();
     },
     clearTrail() {
@@ -965,7 +982,7 @@ export function createMapView({
       requestDraw();
     },
     highlight(index) {
-      if (hovered === index) return;
+      if (hovered === index) { return; }
       hovered = index;
       requestDraw();
     },
@@ -973,7 +990,7 @@ export function createMapView({
       const a = Number.isInteger(active) ? active : null;
       const c = Number.isInteger(completed) ? Math.max(0, completed) : 0;
       const n = Number.isInteger(nextResume) ? nextResume : null;
-      if (a === activeWaypoint && c === completedWaypoints && n === nextResumeWaypoint) return;
+      if (a === activeWaypoint && c === completedWaypoints && n === nextResumeWaypoint) { return; }
       activeWaypoint = a;
       completedWaypoints = c;
       nextResumeWaypoint = n;
@@ -981,7 +998,7 @@ export function createMapView({
     },
     setActiveWaypoint(index) {
       const next = Number.isInteger(index) ? index : null;
-      if (next === activeWaypoint) return;
+      if (next === activeWaypoint) { return; }
       activeWaypoint = next;
       requestDraw();
     },
@@ -1004,7 +1021,7 @@ export function createMapView({
     },
     getRobot: () => (robot ? { ...robot } : null),
     contains(x, y) {
-      if (!meta) return false;
+      if (!meta) { return false; }
       return insideMap(worldToMapPixels(x, y));
     },
     hasMap: () => Boolean(meta && image),

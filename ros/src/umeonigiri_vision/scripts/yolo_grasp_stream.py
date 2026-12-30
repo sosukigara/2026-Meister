@@ -8,14 +8,13 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import List, Optional, Tuple
 
 import cv2
 import numpy as np
-
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.utilities import ok as rclpy_ok
 from sensor_msgs.msg import Image
 from vision_msgs.msg import Detection2D, Detection2DArray, ObjectHypothesisWithPose
 
@@ -25,9 +24,12 @@ NMS_THRES = 0.45
 MAX_DET = 30
 
 
-def load_labels(path: str) -> List[str]:
-    with open(path, encoding="utf-8") as f:
-        return [line.strip() for line in f if line.strip()]
+def load_labels(path: str) -> list[str]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return [line.strip() for line in f if line.strip()]
+    except OSError as exc:
+        raise RuntimeError(f"ラベルファイルを読めません: {path}: {exc}") from exc
 
 
 def sigmoid(x: np.ndarray) -> np.ndarray:
@@ -77,7 +79,7 @@ def anchor_decode(reg: np.ndarray, cls: np.ndarray, thres: float,
     return boxes[finite_mask], class_ids[finite_mask], scores[finite_mask]
 
 
-def post_process(outputs: Optional[List[np.ndarray]], obj_thres: float,
+def post_process(outputs: list[np.ndarray] | None, obj_thres: float,
                  raw_logits: bool = False):
     empty = (np.zeros((0, 4), np.float32), np.zeros((0,), np.int32),
              np.zeros((0,), np.float32))
@@ -134,7 +136,7 @@ class GraspTarget:
         self.min_area_ratio = min_area_ratio
 
     def compute(self, image_bgr: np.ndarray,
-                box: Tuple[int, int, int, int]) -> Optional[dict]:
+                box: tuple[int, int, int, int]) -> dict | None:
         if (image_bgr is None or image_bgr.size == 0
                 or image_bgr.ndim != 3 or image_bgr.shape[2] != 3):
             return None
@@ -181,11 +183,11 @@ class GraspTarget:
 
 
 class GraspNode(Node):
-    def __init__(self, model: str, labels: List[str], device: str, topic: str,
+    def __init__(self, model: str, labels: list[str], device: str, topic: str,
                  capture_w: int, capture_h: int, conf: float,
                  display_fps: float) -> None:
         super().__init__("yolo_grasp")
-        from rknnlite.api import RKNNLite
+        from rknnlite.api import RKNNLite  # pyright: ignore[reportMissingImports]  (Orange Pi RKNN runtime only)
 
         self._labels = labels
         self._conf = conf if math.isfinite(conf) else OBJ_THRES
@@ -231,7 +233,7 @@ class GraspNode(Node):
         self._frame_cond = threading.Condition(self._lock)
         self._has_frame = False
         self._latest = None
-        self._detections: List[dict] = []
+        self._detections: list[dict] = []
         self._infer_ms = 0.0
         self._frames = 0
         self._last_publish = 0.0
@@ -260,14 +262,13 @@ class GraspNode(Node):
         if self._cap is not None:
             self._cap.release()
             self._cap = None
-        if release_rknn and self._rknn is not None:
-            if self._rknn_lock.acquire(timeout=1.0):
-                try:
-                    if self._rknn is not None:
-                        self._rknn.release()
-                        self._rknn = None
-                finally:
-                    self._rknn_lock.release()
+        if release_rknn and self._rknn is not None and self._rknn_lock.acquire(timeout=1.0):
+            try:
+                if self._rknn is not None:
+                    self._rknn.release()
+                    self._rknn = None
+            finally:
+                self._rknn_lock.release()
 
     def run(self) -> None:
         infer = threading.Thread(target=self._infer_loop, daemon=True)
@@ -280,20 +281,25 @@ class GraspNode(Node):
             self.close(release_rknn=not infer.is_alive())
 
     def _capture_loop(self) -> None:
-        while rclpy.ok() and not self._stop:
-            ok, frame = self._cap.read()
+        while rclpy_ok() and not self._stop:
+            cap = self._cap
+            if cap is None:
+                time.sleep(0.05)
+                continue
+            ok, frame = cap.read()
             if not ok or frame is None:
                 self._read_failures += 1
                 if self._read_failures % 50 == 0:
                     self.get_logger().warn("カメラを開き直します")
-                    self._cap.release()
-                    self._cap = cv2.VideoCapture(self._device, cv2.CAP_V4L2)
-                    if self._cap.isOpened():
-                        self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, self._capture_w)
-                        self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self._capture_h)
-                        self._cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                    cap.release()
+                    cap = cv2.VideoCapture(self._device, cv2.CAP_V4L2)
+                    self._cap = cap
+                    if cap.isOpened():
+                        cap.set(cv2.CAP_PROP_FRAME_WIDTH, self._capture_w)
+                        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self._capture_h)
+                        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
                     else:
-                        self._cap.release()
+                        cap.release()
                         time.sleep(0.2)
                         continue
                 time.sleep(0.005)
@@ -329,7 +335,7 @@ class GraspNode(Node):
                     f"検出 {len(detections)}")
 
     def _infer_loop(self) -> None:
-        while rclpy.ok() and not self._stop:
+        while rclpy_ok() and not self._stop:
             with self._frame_cond:
                 if not self._has_frame and not self._stop:
                     self._frame_cond.wait(timeout=0.05)
@@ -337,6 +343,8 @@ class GraspNode(Node):
                     continue
                 frame = self._latest
                 self._has_frame = False
+            if frame is None:
+                continue
             try:
                 t0 = time.perf_counter()
                 detections = self._detect(frame)
@@ -347,7 +355,7 @@ class GraspNode(Node):
             except Exception as exc:  # noqa: BLE001
                 self.get_logger().error(f"推論に失敗しました (フレームを捨てます): {exc}")
 
-    def _detect(self, frame: np.ndarray) -> List[dict]:
+    def _detect(self, frame: np.ndarray) -> list[dict]:
         # Letterbox to 640x640 preserving aspect ratio.
         if frame is None or frame.size == 0 or frame.ndim != 3 or frame.shape[2] != 3:
             return []
@@ -355,8 +363,8 @@ class GraspNode(Node):
         if h <= 0 or w <= 0:
             return []
         scale = min(IMG_SIZE[0] / w, IMG_SIZE[1] / h)
-        nw = min(IMG_SIZE[0], max(1, int(round(w * scale))))
-        nh = min(IMG_SIZE[1], max(1, int(round(h * scale))))
+        nw = min(IMG_SIZE[0], max(1, round(w * scale)))
+        nh = min(IMG_SIZE[1], max(1, round(h * scale)))
         dx, dy = (IMG_SIZE[0] - nw) // 2, (IMG_SIZE[1] - nh) // 2
         if self._last_pad_shape != (w, h):
             self._canvas_rgb.fill(114)
@@ -374,7 +382,7 @@ class GraspNode(Node):
         boxes, class_ids, scores = post_process(outputs, self._conf)
 
         results = []
-        for box, cid, score in zip(boxes, class_ids, scores):
+        for box, cid, score in zip(boxes, class_ids, scores, strict=True):
             if not np.isfinite(box).all() or not math.isfinite(float(score)):
                 continue
             x0 = int((box[0] - dx) / scale)
@@ -435,10 +443,11 @@ class GraspNode(Node):
                     (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
         return canvas
 
-    def _publish_detections(self, stamp, detections: List[dict]) -> None:
+    def _publish_detections(self, stamp, detections: list[dict]) -> None:
         message = Detection2DArray()
         message.header.stamp = stamp
         message.header.frame_id = "camera_link"
+        boxes: list[Detection2D] = []
         for det in detections:
             box = Detection2D()
             box.header = message.header
@@ -453,13 +462,14 @@ class GraspNode(Node):
             hypothesis = ObjectHypothesisWithPose()
             hypothesis.hypothesis.class_id = str(det["class_id"])
             hypothesis.hypothesis.score = det["score"]
-            box.results.append(hypothesis)
-            message.detections.append(box)
+            box.results = [hypothesis]
+            boxes.append(box)
+        message.detections = boxes
         self._pub_detections.publish(message)
         target = Detection2DArray()
         target.header = message.header
-        if message.detections:
-            target.detections = [message.detections[0]]
+        if boxes:
+            target.detections = [boxes[0]]
         self._pub_target.publish(target)
 
     def _publish_annotated(self, canvas: np.ndarray, stamp) -> None:
@@ -480,7 +490,7 @@ class GraspNode(Node):
         self._pub.publish(self._to_msg(canvas, stamp))
 
 
-def default_model_labels() -> Tuple[str, str]:
+def default_model_labels() -> tuple[str, str]:
     script_dir = Path(__file__).resolve().parent
     prefix = script_dir.parent.parent
     cwd = Path.cwd()
@@ -534,7 +544,7 @@ def main() -> int:
         if node is not None:
             node.close()
         # rclpy may already be shut down on SIGTERM.
-        if rclpy.ok():
+        if rclpy_ok():
             rclpy.shutdown()
     return 0
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-'use strict';
 
 import { getJson, postJson } from './api.js';
+import { createProgressSteps } from './progress_steps.js';
 
 const ARM_LABELS = {
   OFFLINE: { label: '未接続', tone: 'idle' },
@@ -30,6 +30,16 @@ const PIPELINE_ORDER = [
   'RETURN_SCAN',
 ];
 
+const PIPELINE_STEPS = [
+  { id: 'SEARCHING', label: '探索' },
+  { id: 'PRE_GRASP', label: '接近' },
+  { id: 'VISUAL_ALIGN', label: '位置合' },
+  { id: 'GRASPING', label: '把持' },
+  { id: 'LIFTING', label: '持上' },
+  { id: 'DROPPING', label: '投下' },
+  { id: 'RETURN_SCAN', label: '復帰' },
+];
+
 function describeState(baseState) {
   return ARM_LABELS[baseState] || { label: baseState || '—', tone: 'idle' };
 }
@@ -41,6 +51,10 @@ export function createArmPanel({
   collectedEl,
   accuracyEl,
   pipelineEl,
+  progressEl,
+  progressCountEl,
+  progressBarEl,
+  progressFillEl,
   triggerEl,
   resetEl,
   stopToggleEl,
@@ -54,17 +68,31 @@ export function createArmPanel({
   let actionInFlight = false;
   let stateSeq = 0;
 
-  const stepNodes = pipelineEl
-    ? [...pipelineEl.querySelectorAll('[data-step]')]
-    : [];
+  const progress = pipelineEl
+    ? createProgressSteps({
+        rootEl: progressEl || pipelineEl.parentElement || pipelineEl,
+        listEl: pipelineEl,
+        countEl: progressCountEl || null,
+        barEl: progressBarEl || null,
+        fillEl: progressFillEl || null,
+        steps: PIPELINE_STEPS,
+      })
+    : null;
 
   function updatePipeline(baseState, available) {
-    if (stepNodes.length === 0) return;
-    const activeIdx = available ? PIPELINE_ORDER.indexOf(baseState) : -1;
-    stepNodes.forEach((node, idx) => {
-      node.classList.toggle('is-active', idx === activeIdx);
-      node.classList.toggle('is-done', activeIdx > 0 && idx < activeIdx);
-    });
+    if (!progress) { return; }
+    if (!available) {
+      progress.render({ activeId: null, doneIds: [], complete: false });
+      return;
+    }
+    if (baseState === 'MISSION_COMPLETE') {
+      progress.render({ complete: true });
+      return;
+    }
+    const activeIdx = PIPELINE_ORDER.indexOf(baseState);
+    const activeId = activeIdx >= 0 ? baseState : null;
+    const doneIds = activeIdx > 0 ? PIPELINE_ORDER.slice(0, activeIdx) : [];
+    progress.render({ activeId, doneIds, complete: false });
   }
 
   function apply(status) {
@@ -135,12 +163,12 @@ export function createArmPanel({
   }
 
   async function poll() {
-    if (busy) return;
+    if (busy) { return; }
     busy = true;
     const seq = stateSeq;
     try {
       const status = await getJson('/api/arm/status');
-      if (seq === stateSeq) apply(status);
+      if (seq === stateSeq) { apply(status); }
     } catch {
       // Offline banner is handled by api.js.
     } finally {
@@ -149,12 +177,12 @@ export function createArmPanel({
   }
 
   async function runAction(path, label, payload = {}) {
-    if (actionInFlight) return;
+    if (actionInFlight) { return; }
     actionInFlight = true;
     stateSeq += 1;
     triggerEl.disabled = true;
     resetEl.disabled = true;
-    if (stopToggleEl) stopToggleEl.disabled = true;
+    if (stopToggleEl) { stopToggleEl.disabled = true; }
     let appliedFromRes = false;
     try {
       const res = await postJson(path, payload);

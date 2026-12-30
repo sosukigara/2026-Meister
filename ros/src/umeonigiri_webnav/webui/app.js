@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-'use strict';
 
 import {
   fetchMapImage,
@@ -29,8 +28,31 @@ import { createVisionPanel } from './js/vision_panel.js';
 import { createWaypointPanel } from './js/waypoints.js';
 import { attachCopyFeedback, revealTitleLetters } from './js/motion_kit.js';
 import { clock, degrees, meters, position } from './js/format.js';
+import { initTheme, onThemeChange } from './js/theme.js';
 
 const el = (id) => document.getElementById(id);
+
+// Theme preference must be applied before the map/arm views resolve their palette.
+const theme = initTheme();
+const THEME_LABELS = { system: 'システム', light: 'ライト', dark: 'ダーク' };
+const themeBtn = el('btn-theme');
+
+function syncThemeButton(pref) {
+  if (!themeBtn) { return; }
+  const label = THEME_LABELS[pref] || THEME_LABELS.system;
+  themeBtn.dataset.themePref = pref;
+  themeBtn.title = `テーマ切替 (Y): ${label}`;
+  themeBtn.setAttribute('aria-label', `テーマ切替（現在: ${label}）`);
+}
+
+function toggleTheme() {
+  const next = theme.cycle();
+  syncThemeButton(next.pref);
+}
+
+syncThemeButton(theme.getPref());
+themeBtn?.addEventListener('click', toggleTheme);
+onThemeChange(({ pref }) => syncThemeButton(pref));
 
 const dock = createDock({
   dockEl: el('inspector-dock'),
@@ -82,7 +104,7 @@ const log = {
     rawLog.error(text);
   },
   undoable: (text, label, onClick, kind = 'warn') => {
-    if (kind === 'warn' || kind === 'error') dock.notifyWarn();
+    if (kind === 'warn' || kind === 'error') { dock.notifyWarn(); }
     rawLog.undoable(text, label, onClick, kind);
   },
 };
@@ -92,7 +114,7 @@ revealTitleLetters(document.querySelector('.brand-name'));
 attachCopyFeedback(el('btn-copy-pose'), () => {
   const poseVal = document.querySelector('#gauge-pose [data-value]')?.textContent?.trim();
   const poseNote = document.querySelector('#gauge-pose [data-note]')?.textContent?.trim();
-  if (poseVal && poseVal !== '—') return `${poseVal} (${poseNote || ''})`.trim();
+  if (poseVal && poseVal !== '—') { return `${poseVal} (${poseNote || ''})`.trim(); }
   const cursor = el('map-readout')?.textContent?.trim();
   return cursor && cursor !== '—' ? cursor : '0.00, 0.00';
 });
@@ -352,25 +374,25 @@ const rosbag = createRosbagControl({
   buttonEl: el('btn-rosbag'),
   labelEl: el('rosbag-label'),
   onNotice: (message, kind) => {
-    if (kind === 'error') log.error(message);
-    else if (kind === 'ok') log.ok(message);
-    else log.info(message);
+    if (kind === 'error') { log.error(message); }
+    else if (kind === 'ok') { log.ok(message); }
+    else { log.info(message); }
   },
 });
 
 const helpDialog = el('help-dialog');
 el('btn-help').addEventListener('click', () => {
-  if (!helpDialog.open) helpDialog.showModal();
+  if (!helpDialog.open) { helpDialog.showModal(); }
 });
 el('help-close').addEventListener('click', () => helpDialog.close());
 helpDialog.addEventListener('click', (event) => {
-  if (event.target === helpDialog) helpDialog.close();
+  if (event.target === helpDialog) { helpDialog.close(); }
 });
 
 const progressBar = el('route-progress-bar');
 
 function updateProgress(status) {
-  if (!progressBar) return;
+  if (!progressBar) { return; }
   const total = waypoints.count();
   const active =
     BUSY_STATES.has(status.state) &&
@@ -501,9 +523,9 @@ function refreshActions() {
 }
 
 async function loadMap(force = false) {
-  if (document.hidden) return;
+  if (document.hidden) { return; }
   if (mapBusy) {
-    if (force) pendingForceMap = true;
+    if (force) { pendingForceMap = true; }
     return;
   }
   const now = Date.now();
@@ -512,7 +534,7 @@ async function loadMap(force = false) {
     : mode.currentMode() === 'mapping'
       ? 950
       : 1900;
-  if (!force && now - lastMapPollAt < minInterval) return;
+  if (!force && now - lastMapPollAt < minInterval) { return; }
   lastMapPollAt = now;
   mapBusy = true;
   try {
@@ -535,7 +557,7 @@ async function loadMap(force = false) {
       tone: mode.currentMode() === 'mapping' ? 'active' : 'ok',
     });
     const mapGauge = el('gauge-map');
-    if (mapGauge) mapGauge.title = `${meta.width}×${meta.height} セル`;
+    if (mapGauge) { mapGauge.title = `${meta.width}×${meta.height} セル`; }
 
     if (!fetched.unchanged) {
       lastMapEtag = fetched.etag;
@@ -579,7 +601,7 @@ function formatVelocityHud(vx, wz) {
 
 function stepVelocitySmoothing(now) {
   velFrame = 0;
-  if (!targetVel) return;
+  if (!targetVel) { return; }
   if (!displayVel) {
     displayVel = { ...targetVel };
     velLastMs = now;
@@ -619,7 +641,7 @@ function setTargetVelocity(vx, wz) {
 }
 
 async function pollPose() {
-  if (document.hidden || poseBusy) return;
+  if (document.hidden || poseBusy) { return; }
   poseBusy = true;
   try {
     const pose = await getJson('/api/pose');
@@ -665,7 +687,7 @@ async function pollPose() {
 
 async function sendTour() {
   const all = waypoints.list();
-  if (all.length === 0 || busy || tourSending || !navReady) return;
+  if (all.length === 0 || busy || tourSending || !navReady) { return; }
   teleopPanel.stopDrive({ sendRequest: false });
   const startIdx = resumeIndex > 0 && resumeIndex < all.length ? resumeIndex : 0;
   const slice = all.slice(startIdx);
@@ -698,7 +720,7 @@ async function sendTour() {
 }
 
 async function startCoverage() {
-  if (busy || tourSending || coverageBusy || !mapView.hasMap()) return;
+  if (busy || tourSending || coverageBusy || !mapView.hasMap()) { return; }
   teleopPanel.stopDrive({ sendRequest: false });
   coverageBusy = true;
   refreshActions();
@@ -733,13 +755,13 @@ async function startCoverage() {
 
 function syncEstopButton() {
   const button = el('btn-estop');
-  if (!button) return;
+  if (!button) { return; }
   button.setAttribute('aria-pressed', String(estopEngaged));
   button.textContent = estopEngaged ? 'E-STOP 中' : 'E-STOP';
 }
 
 async function setEstop(engage) {
-  if (estopBusy) return;
+  if (estopBusy) { return; }
   estopBusy = true;
   try {
     if (engage) teleopPanel.stopDrive({ sendRequest: false });
@@ -768,7 +790,7 @@ async function callFoc(path, okText) {
 }
 
 async function pollEstop() {
-  if (document.hidden) return;
+  if (document.hidden) { return; }
   try {
     const status = await getJson('/api/estop', 1500);
     const next = Boolean(status.engaged);
@@ -795,7 +817,7 @@ async function cancelTour() {
 }
 
 function clearRoute() {
-  if (busy || tourSending || waypoints.count() === 0) return;
+  if (busy || tourSending || waypoints.count() === 0) { return; }
   const snapshot = waypoints.list();
   const prevResume = resumeIndex;
   resetResume();
@@ -818,7 +840,7 @@ function clearRoute() {
 }
 
 function undoLast() {
-  if (busy || tourSending || waypoints.count() === 0) return;
+  if (busy || tourSending || waypoints.count() === 0) { return; }
   waypoints.undo();
   log.info('最後の目的地を取り消しました');
 }
@@ -845,13 +867,14 @@ el('btn-undo').addEventListener('click', undoLast);
 el('btn-clear').addEventListener('click', clearRoute);
 el('btn-add-coord').addEventListener('click', () => waypoints.openAdd());
 el('btn-add-home').addEventListener('click', () => {
-  if (busy || tourSending) return;
+  if (busy || tourSending) { return; }
   waypoints.add({ x: 0, y: 0, yaw: 0, stop: true });
   log.info('原点 (0.00, 0.00) を追加しました');
 });
 el('btn-reverse').addEventListener('click', () => {
-  if (busy || tourSending || waypoints.count() < 2) return;
+  if (busy || tourSending || waypoints.count() < 2) { return; }
   resetResume();
+  // pi-lens-ignore: no-array-reverse-mutation-js -- waypoints.reverse() is the waypoint store API, not Array.prototype.reverse
   waypoints.reverse();
   log.info('目的地の順番を逆転しました');
 });
@@ -880,11 +903,11 @@ panButton.addEventListener('click', () => {
 
 onConnectionChange((online) => {
   el('offline').hidden = online;
-  if (!online) log.warn('サーバーに接続できません');
+  if (!online) { log.warn('サーバーに接続できません'); }
 });
 
 setInterval(() => {
-  if (el('offline').hidden) return;
+  if (el('offline').hidden) { return; }
   const seconds = secondsSinceLastSuccess();
   el('offline-age').textContent =
     seconds === null ? '未受信' : `${Math.floor(seconds)} 秒前`;
@@ -920,9 +943,10 @@ createShortcuts({
       cmdPanel.focusInput();
     },
     tabLog: () => dock.setTab('log'),
+    toggleTheme,
     openHelp: () => {
       teleopPanel.stopDrive();
-      if (!helpDialog.open) helpDialog.showModal();
+      if (!helpDialog.open) { helpDialog.showModal(); }
     },
   },
   sendButton: el('btn-send'),
@@ -938,14 +962,18 @@ const arm = createArmPanel({
   collectedEl: el('arm-collected'),
   accuracyEl: el('arm-accuracy'),
   pipelineEl: el('arm-pipeline'),
+  progressEl: el('arm-progress'),
+  progressCountEl: el('arm-progress-count'),
+  progressBarEl: el('arm-progress-bar'),
+  progressFillEl: el('arm-progress-fill'),
   triggerEl: el('btn-arm-trigger'),
   resetEl: el('btn-arm-reset'),
   stopToggleEl: el('btn-arm-stop-toggle'),
   onNotice: (message, kind) => {
-    if (kind === 'error') log.error(message);
-    else if (kind === 'warn') log.warn(message);
-    else if (kind === 'ok') log.ok(message);
-    else log.info(message);
+    if (kind === 'error') { log.error(message); }
+    else if (kind === 'warn') { log.warn(message); }
+    else if (kind === 'ok') { log.ok(message); }
+    else { log.info(message); }
   },
   onState: (status) => {
     let value = status.available ? status.label : '—';
@@ -953,7 +981,7 @@ const arm = createArmPanel({
       value = status.targetCount > 0 ? `${status.collected}/${status.targetCount}` : `${status.collected}件`;
     }
     const armDot = el('arm-tab-dot');
-    if (armDot) armDot.dataset.tone = status.tone;
+    if (armDot) { armDot.dataset.tone = status.tone; }
     signals.setArm({
       value,
       note: status.label,
@@ -985,10 +1013,10 @@ const armManual = createArmManual({
   estopBtn: el('btn-arm-manual-estop'),
   isActiveTab: () => dock.currentTab() === 'arm',
   onNotice: (message, kind) => {
-    if (kind === 'error') log.error(message);
-    else if (kind === 'warn') log.warn(message);
-    else if (kind === 'ok') log.ok(message);
-    else log.info(message);
+    if (kind === 'error') { log.error(message); }
+    else if (kind === 'warn') { log.warn(message); }
+    else if (kind === 'ok') { log.ok(message); }
+    else { log.info(message); }
   },
   onEstop: (engage) => setEstop(engage),
 });
@@ -1010,16 +1038,18 @@ const cmdPanel = createCommandPanel({
   getWaypoints: () => waypoints.list(),
   statusMsgEl: el('cmd-status-msg'),
   progressBarEl: el('cmd-progress-bar'),
+  workingPillEl: el('cmd-working-pill'),
+  workingPillLabelEl: el('cmd-working-pill-label'),
   historyEl: el('cmd-history'),
   onNotice: (message, kind) => {
-    if (kind === 'error') log.error(message);
-    else if (kind === 'warn') log.warn(message);
-    else if (kind === 'ok') log.ok(message);
-    else log.info(message);
+    if (kind === 'error') { log.error(message); }
+    else if (kind === 'warn') { log.warn(message); }
+    else if (kind === 'ok') { log.ok(message); }
+    else { log.info(message); }
   },
   onState: (status) => {
     const dot = el('cmd-tab-dot');
-    if (dot) dot.dataset.tone = status.tone;
+    if (dot) { dot.dataset.tone = status.tone; }
     if (status.running !== cmdBusy) {
       cmdBusy = status.running;
       refreshActions();
@@ -1071,14 +1101,14 @@ const teleopPanel = createTeleopPanel({
   gamepadAxisRxValEl: el('gamepad-axis-rx-val'),
   isActiveTab: () => dock.currentTab() === 'teleop',
   onNotice: (message, kind) => {
-    if (kind === 'error') log.error(message);
-    else if (kind === 'warn') log.warn(message);
-    else if (kind === 'ok') log.ok(message);
-    else log.info(message);
+    if (kind === 'error') { log.error(message); }
+    else if (kind === 'warn') { log.warn(message); }
+    else if (kind === 'ok') { log.ok(message); }
+    else { log.info(message); }
   },
   onState: ({ active }) => {
     const dot = el('teleop-tab-dot');
-    if (dot) dot.dataset.tone = active ? 'active' : 'idle';
+    if (dot) { dot.dataset.tone = active ? 'active' : 'idle'; }
     if (active !== teleopBusy) {
       teleopBusy = active;
       refreshActions();
@@ -1110,10 +1140,12 @@ refreshAll(true);
 
 // Adaptive map polling: fast 250ms while waiting for initial SLAM map, then 1s/2s with ETag/304.
 (function scheduleMapPoll() {
-  const delay = !mapView.hasMap() ? 250 : mode.currentMode() === 'mapping' ? 1000 : 2000;
+  let delay = 2000;
+  if (!mapView.hasMap()) { delay = 250; }
+  else if (mode.currentMode() === 'mapping') { delay = 1000; }
   setTimeout(async () => {
     try {
-      if (!document.hidden) await loadMap(false);
+      if (!document.hidden) { await loadMap(false); }
     } catch {
     } finally {
       scheduleMapPoll();
@@ -1123,14 +1155,16 @@ refreshAll(true);
 // 20 Hz pose/velocity polling paired with 60 fps interpolation keeps icon and HUD smooth.
 setInterval(pollPose, 50);
 setInterval(() => {
-  if (!document.hidden) mode.poll();
+  if (!document.hidden) { mode.poll(); }
 }, 3000);
 // Adaptive nav status polling: 200ms during bringup/navigation, 750ms while idle.
 (function scheduleNavPoll() {
-  const delay = !navReady ? 200 : busy ? 250 : 750;
+  let delay = 750;
+  if (!navReady) { delay = 200; }
+  else if (busy) { delay = 250; }
   setTimeout(async () => {
     try {
-      if (!document.hidden) await nav.poll();
+      if (!document.hidden) { await nav.poll(); }
     } catch {
     } finally {
       scheduleNavPoll();
@@ -1138,19 +1172,19 @@ setInterval(() => {
   }, delay);
 })();
 setInterval(() => {
-  if (!document.hidden) vision.poll();
+  if (!document.hidden) { vision.poll(); }
 }, 200);
 setInterval(() => {
-  if (!document.hidden) arm.poll();
+  if (!document.hidden) { arm.poll(); }
 }, 1500);
 setInterval(() => {
-  if (!document.hidden) armManual.poll();
+  if (!document.hidden) { armManual.poll(); }
 }, 400);
 (function scheduleCmdPoll() {
   const delay = cmdBusy ? 250 : 1000;
   setTimeout(async () => {
     try {
-      if (!document.hidden) await cmdPanel.poll();
+      if (!document.hidden) { await cmdPanel.poll(); }
     } catch {
     } finally {
       scheduleCmdPoll();
@@ -1158,11 +1192,11 @@ setInterval(() => {
   }, delay);
 })();
 setInterval(() => {
-  if (!document.hidden) teleopPanel.poll();
+  if (!document.hidden) { teleopPanel.poll(); }
 }, 400);
 setInterval(pollEstop, 1500);
 setInterval(() => {
-  if (!document.hidden) rosbag.poll();
+  if (!document.hidden) { rosbag.poll(); }
 }, 2500);
 
 document.addEventListener('visibilitychange', () => {
@@ -1196,5 +1230,6 @@ createCommandPalette({
     { label: '地図一覧を開く', group: 'パネル', keywords: 'maps dialog', run: () => el('btn-maps')?.click() },
     { label: 'ROS パラメータ設定', group: 'パネル', shortcut: 'P', keywords: 'param settings', run: () => el('btn-params')?.click() },
     { label: 'キーボード操作一覧', group: 'ヘルプ', shortcut: '?', keywords: 'help shortcuts', run: () => el('btn-help')?.click() },
+    { label: 'テーマ切替（システム / ライト / ダーク）', group: '設定', shortcut: 'Y', keywords: 'theme dark light system toggleTheme', run: () => toggleTheme() },
   ],
 });

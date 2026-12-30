@@ -716,6 +716,13 @@ h1, h2 { font-size: inherit; font-weight: 600; letter-spacing: -0.015em; }
     background: var(--surface-2);
   }
 }
+/* Explicit theme preference wins over the OS scheme */
+:where(:root[data-theme="light"]) .tab-bar {
+  background: var(--surface-2);
+}
+:where(:root[data-theme="dark"]) .tab-bar {
+  background: var(--surface);
+}
 
 .tab-badge {
   padding: 0 6px;
@@ -1117,25 +1124,6 @@ h1, h2 { font-size: inherit; font-weight: 600; letter-spacing: -0.015em; }
   align-items: center;
   gap: 6px;
   margin-top: 2px;
-}
-.cmd-cand-label {
-  font-size: 11.5px;
-  color: var(--ink-3);
-}
-.cmd-cand-chip {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--cyan-border);
-  background: var(--cyan-fill);
-  color: var(--cyan);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.cmd-cand-chip:hover {
-  background: var(--accent-dim);
-  color: var(--ink);
 }
 .cmd-json-details {
   font-size: 12px;
@@ -2053,8 +2041,69 @@ kbd {
   --font-mono: "Noto Mono", ui-monospace, "SF Mono", "DejaVu Sans Mono", Menlo, monospace;
 }
 
+:root[data-theme="light"] {
+  /* Light Mode — Archival Paper + Pure Ink + Swiss Vermilion */
+  --sw-paper: #f5f4ef;
+  --sw-paper-alt: #eceae2;
+  --sw-paper-pure: #faf9f5;
+  --sw-paper-hover: #e5e2d8;
+  --sw-ink: #141413;
+  --sw-ink-2: #52514c;
+  --sw-ink-3: #5a5851;
+  --sw-rule: #c8c5bc;
+  --sw-rule-subtle: #e2dfd7;
+  --sw-vermilion: #c82e22;
+  --sw-vermilion-ink: #faf9f5;
+  --sw-vermilion-soft: rgba(200, 46, 34, 0.1);
+  --sw-forest: #1e6b43;
+  --sw-ochre: #a86400;
+
+  --bg: var(--sw-paper);
+  --chrome: var(--sw-paper);
+  --chrome-solid: var(--sw-paper);
+  --surface: var(--sw-paper);
+  --surface-2: var(--sw-paper-alt);
+  --surface-3: var(--sw-paper-hover);
+  --field-bg: var(--sw-paper-pure);
+  --line: var(--sw-rule);
+  --line-subtle: var(--sw-rule-subtle);
+  --line-strong: var(--sw-ink);
+
+  --ink: var(--sw-ink);
+  --ink-2: var(--sw-ink-2);
+  --ink-3: var(--sw-ink-3);
+
+  --accent: var(--sw-vermilion);
+  --accent-strong: var(--sw-vermilion);
+  --accent-bg: var(--sw-ink);
+  --accent-hover: #2d2c29;
+  --accent-ink: var(--sw-paper-pure);
+  --accent-dim: var(--sw-vermilion-soft);
+
+  --cyan: var(--sw-vermilion);
+  --cyan-fill: var(--sw-vermilion-soft);
+  --cyan-border: var(--sw-vermilion);
+  --green: var(--sw-forest);
+  --green-fill: rgba(30, 107, 67, 0.12);
+  --amber: var(--sw-ochre);
+  --amber-text: var(--sw-ochre);
+  --amber-fill: rgba(168, 100, 0, 0.12);
+  --amber-border: var(--sw-ochre);
+  --red: var(--sw-vermilion);
+  --red-text: var(--sw-vermilion);
+  --red-fill: var(--sw-vermilion-soft);
+  --red-border: var(--sw-vermilion);
+
+  --seg-track: var(--sw-paper-alt);
+  --seg-thumb: var(--sw-ink);
+  --switch-off: var(--sw-paper-hover);
+  --switch-on: var(--sw-vermilion);
+  --stage-dark: #1a1a18;
+  --focus-ring: var(--sw-vermilion);
+}
+
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-theme]) {
     /* Light Mode — Archival Paper + Pure Ink + Swiss Vermilion */
     --sw-paper: #f5f4ef;
     --sw-paper-alt: #eceae2;
@@ -3352,8 +3401,8 @@ kbd {
 
 .toast-close {
   flex: none;
-  min-width: 28px;
-  min-height: 28px;
+  min-width: 32px;
+  min-height: 32px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -3362,6 +3411,9 @@ kbd {
   line-height: 1;
   cursor: pointer;
   opacity: 0.72;
+}
+.toast-action {
+  min-height: 32px;
 }
 
 .toast-close:hover {
@@ -3393,6 +3445,26 @@ kbd {
     background: #9f1f14;
     border-color: #9f1f14;
   }
+}
+/* Explicit theme preference wins over the OS scheme (0-specificity :where wrapper) */
+:where(:root[data-theme="light"]) .btn-estop {
+  background: var(--red-fill);
+  border-color: var(--red);
+  color: var(--red-text);
+}
+:where(:root[data-theme="light"]) .btn-estop:hover:not(:disabled) {
+  background: var(--red);
+  border-color: var(--red);
+  color: #ffffff;
+}
+:where(:root[data-theme="dark"]) .btn-estop {
+  background: #b8261a;
+  border-color: #b8261a;
+  color: #faf9f5;
+}
+:where(:root[data-theme="dark"]) .btn-estop:hover:not(:disabled) {
+  background: #9f1f14;
+  border-color: #9f1f14;
 }
 
 /* ---------- 9. Pass 5: Japanese Typesetting (awesome-design-md-jp) ---------- */
@@ -3871,6 +3943,311 @@ kbd {
     border-top-color: var(--line-strong);
   }
 }
+/* Explicit theme preference wins over the OS scheme */
+:where(:root[data-theme="dark"]) .map-action-dock,
+:where(:root[data-theme="dark"]) .map-overlay,
+:where(:root[data-theme="dark"]) .cmd-palette {
+  border-top-color: var(--line-strong);
+}
+:where(:root[data-theme="light"]) .map-action-dock,
+:where(:root[data-theme="light"]) .map-overlay,
+:where(:root[data-theme="light"]) .cmd-palette {
+  border-top-color: var(--line);
+}
+
+/* ---------- 11. affectUI-Aligned Primitives ---------- */
+
+/* Progress tracker (arm auto-grasp pipeline) */
+.arm-progress {
+  border-bottom: 1px solid var(--line-subtle);
+  background: var(--surface-2);
+}
+.arm-progress-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 0;
+}
+.arm-progress-count {
+  flex: none;
+  min-width: 34px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.arm-progress-bar {
+  flex: 1 1 auto;
+  height: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+.arm-progress-fill {
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 160ms cubic-bezier(0.2, 0, 0, 1);
+}
+.arm-progress[data-complete] .arm-progress-fill {
+  background: var(--green);
+}
+.arm-progress .arm-pipeline {
+  border-bottom: 0;
+  background: transparent;
+}
+.arm-pipeline li[data-done] {
+  border-top-color: var(--green);
+  color: var(--ink-2);
+}
+.arm-pipeline li[data-active] {
+  border-top-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Working pill (NLU command execution) */
+.working-pill {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line-subtle);
+}
+.working-pill .working-spinner,
+.working-pill .working-check {
+  display: none;
+  flex: none;
+}
+.working-pill[data-state="active"] .working-spinner {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  animation: working-spin 0.8s linear infinite;
+}
+.working-pill[data-state="done"] .working-check {
+  display: inline-block;
+  color: var(--green);
+  font-weight: 700;
+}
+.working-pill .working-label {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+@keyframes working-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Decision inbox (ambiguous NLU candidates) */
+.cmd-candidates[hidden] { display: none; }
+.decision-inbox-head {
+  flex: 1 1 100%;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.decision-inbox-list {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.decision-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.decision-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.decision-detail {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.decision-actions .btn {
+  min-width: 64px;
+  min-height: 32px;
+}
+.decision-confirm {
+  margin: 0;
+  font-size: 12px;
+  color: var(--green);
+}
+
+/* Command card (expandable history rows) */
+.cmd-card {
+  padding: 0;
+}
+.cmd-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.cmd-card-head:hover {
+  background: var(--surface-2);
+}
+.cmd-card-head .cmd-history-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.cmd-card-head .cmd-history-text {
+  font-size: 13px;
+  color: var(--ink);
+  word-break: break-word;
+}
+.cmd-card-detail {
+  padding: 0 12px 10px;
+}
+.cmd-card-json {
+  margin: 0 0 8px;
+  padding: 8px;
+  max-height: 160px;
+  overflow: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.cmd-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cmd-card-actions .btn {
+  min-height: 32px;
+}
+
+/* Shared empty state */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 12px;
+  text-align: center;
+  color: var(--ink-3);
+  line-height: 1.65;
+  word-break: auto-phrase;
+  overflow-wrap: break-word;
+}
+.empty-state[data-bare] {
+  padding: 10px 8px;
+  border: 0;
+  background: transparent;
+}
+.empty-state[data-tall] {
+  padding: 28px 14px;
+}
+.empty-state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-3);
+}
+.empty-state-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.empty-state-text {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.empty-state-action {
+  margin-top: 4px;
+}
+.detection-empty .empty-state {
+  padding: 0;
+}
+.detection-empty .empty-state-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+.event-empty .empty-state-title,
+.maps-empty .empty-state-title,
+.param-empty .empty-state-title,
+.cmd-history-empty .empty-state-title {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* ---------- 12. Container Queries: Inspector Adaptation ---------- */
+.inspector-dock,
+.deck-panel,
+.cam-panel {
+  container-type: inline-size;
+}
+
+@container (max-width: 360px) {
+  .panel-head,
+  .sub-bar,
+  .cmd-input-row {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 40px;
+    row-gap: 6px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .sub-tools {
+    margin-left: 0;
+    flex-wrap: wrap;
+  }
+  .cmd-input-row .cmd-input {
+    flex: 1 1 140px;
+  }
+  .decision-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .decision-actions .btn {
+    width: 100%;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .rail-indicator,
@@ -3878,8 +4255,13 @@ kbd {
   .waypoint-mode,
   .tool-btn,
   .btn,
-  .btn-copy-pose {
+  .btn-copy-pose,
+  .arm-progress-fill,
+  .cmd-card-head {
     transition: none !important;
+  }
+  .working-pill[data-state="active"] .working-spinner {
+    animation: none;
   }
   .toast-progress {
     display: none;

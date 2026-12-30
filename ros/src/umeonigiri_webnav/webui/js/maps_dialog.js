@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-'use strict';
 
 import { deleteJson, getJson } from './api.js';
+import { createEmptyState } from './empty_state.js';
 
 export function createMapsDialog({
   dialogEl,
@@ -16,8 +16,8 @@ export function createMapsDialog({
 
   function setStatus(text, tone = '') {
     statusEl.textContent = text;
-    if (tone) statusEl.dataset.tone = tone;
-    else delete statusEl.dataset.tone;
+    if (tone) { statusEl.dataset.tone = tone; }
+    else { delete statusEl.dataset.tone; }
   }
 
   function render(maps) {
@@ -25,13 +25,13 @@ export function createMapsDialog({
     if (!Array.isArray(maps) || maps.length === 0) {
       const empty = document.createElement('li');
       empty.className = 'maps-empty';
-      empty.textContent = '保存された地図はまだありません';
+      empty.append(createEmptyState({ title: '保存された地図はまだありません', icon: 'map', bare: true }));
       listEl.append(empty);
       return;
     }
-    maps.forEach((entry) => {
+    for (const entry of maps) {
       const name = typeof entry === 'string' ? entry : entry.name;
-      if (!name) return;
+      if (!name) { continue; }
       const item = document.createElement('li');
       item.className = 'maps-row';
 
@@ -54,7 +54,7 @@ export function createMapsDialog({
       del.className = 'btn btn-danger maps-delete';
       del.textContent = '削除';
       del.addEventListener('click', async () => {
-        if (!window.confirm(`地図「${name}」を削除しますか？`)) return;
+        if (!window.confirm(`地図「${name}」を削除しますか？`)) { return; }
         del.disabled = true;
         try {
           await deleteJson(`/api/maps/${encodeURIComponent(name)}`);
@@ -68,7 +68,7 @@ export function createMapsDialog({
 
       item.append(ident, del);
       listEl.append(item);
-    });
+    }
   }
 
   async function refresh() {
@@ -77,12 +77,12 @@ export function createMapsDialog({
     setStatus('読み込み中…');
     try {
       const payload = await getJson('/api/maps');
-      if (seq !== loadSeq) return;
+      if (seq !== loadSeq) { return; }
       const maps = Array.isArray(payload?.maps) ? payload.maps : [];
       render(maps);
       setStatus(`${maps.length} 件の保存済み地図`, 'ok');
     } catch (error) {
-      if (seq !== loadSeq) return;
+      if (seq !== loadSeq) { return; }
       render([]);
       setStatus(`取得できません: ${error.message}`, 'error');
     } finally {
@@ -93,7 +93,7 @@ export function createMapsDialog({
   }
 
   function open() {
-    if (dialogEl.open) return;
+    if (dialogEl.open) { return; }
     dialogEl.showModal();
     refresh();
   }
@@ -102,7 +102,7 @@ export function createMapsDialog({
   closeEl.addEventListener('click', () => dialogEl.close());
   refreshEl.addEventListener('click', refresh);
   dialogEl.addEventListener('click', (event) => {
-    if (event.target === dialogEl) dialogEl.close();
+    if (event.target === dialogEl) { dialogEl.close(); }
   });
 
   return { open, refresh };

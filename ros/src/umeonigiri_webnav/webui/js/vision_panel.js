@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-'use strict';
 
 import { getJson, postJson } from './api.js';
+import { createEmptyState } from './empty_state.js';
 import { age, percent, pixels } from './format.js';
 
 const STREAM_URL = '/api/vision.mjpg';
@@ -50,8 +50,8 @@ export function createVisionPanel({
 
   function ensureStream(shouldStream) {
     const active = Boolean(shouldStream) && !dialogOpen;
-    if (!pageLoaded) return;
-    if (retryTimer !== null) return;
+    if (!pageLoaded) { return; }
+    if (retryTimer !== null) { return; }
     if (imageEl.naturalWidth > 0) {
       stallRetryMs = STALL_MS;
       stallNotified = false;
@@ -69,7 +69,7 @@ export function createVisionPanel({
       stallRetryMs = Math.min(stallRetryMs * 2, STALL_MAX_MS);
       streaming = false;
     }
-    if (active === streaming) return;
+    if (active === streaming) { return; }
     streaming = active;
     if (active) {
       imageEl.hidden = false;
@@ -112,7 +112,7 @@ export function createVisionPanel({
       streaming = false;
       imageEl.removeAttribute('src');
       imageEl.hidden = true;
-      if (dialogEl?.open) dialogEl.close();
+      if (dialogEl?.open) { dialogEl.close(); }
       return;
     }
     if (current) {
@@ -134,14 +134,14 @@ export function createVisionPanel({
     });
     const closeDialog = () => {
       dialogImgEl.removeAttribute('src');
-      if (dialogEl.open) dialogEl.close();
+      if (dialogEl.open) { dialogEl.close(); }
     };
     dialogCloseEl?.addEventListener('click', closeDialog);
     dialogEl.addEventListener('click', (event) => {
-      if (event.target === dialogEl) closeDialog();
+      if (event.target === dialogEl) { closeDialog(); }
     });
     dialogImgEl.addEventListener('error', () => {
-      if (!dialogOpen) return;
+      if (!dialogOpen) { return; }
       dialogImgEl.removeAttribute('src');
       onNotice('拡大表示の認識映像が途切れました', 'warn');
     });
@@ -159,18 +159,22 @@ export function createVisionPanel({
     const key = `${Boolean(status.monitor)}|${detections
       .map((d) => `${d.label},${percent(d.score)},${pixels(d.width)},${pixels(d.height)}`)
       .join(';')}`;
-    if (key === detectionsKey) return;
+    if (key === detectionsKey) { return; }
     detectionsKey = key;
 
     listEl.replaceChildren();
     if (detections.length === 0) {
       const item = document.createElement('li');
       item.className = 'detection detection-empty';
-      item.textContent = status.monitor ? '検出なし' : '推論を停止しています';
+      item.append(createEmptyState({
+        title: status.monitor ? '検出なし' : '推論を停止しています',
+        icon: null,
+        bare: true,
+      }));
       listEl.append(item);
       return;
     }
-    detections.forEach((detection) => {
+    for (const detection of detections) {
       const item = document.createElement('li');
       item.className = 'detection';
       const scoreRatio = Math.max(0, Math.min(1, Number(detection.score) || 0));
@@ -187,7 +191,7 @@ export function createVisionPanel({
       size.textContent = `${pixels(detection.width)}×${pixels(detection.height)}`;
       item.append(label, score, size);
       listEl.append(item);
-    });
+    }
   }
 
   function render(status) {
@@ -227,7 +231,7 @@ export function createVisionPanel({
 
     const publishers = status.publishers ?? {};
     const source = [`配信 ${publishers.detection_image ? 'あり' : 'なし'}`];
-    if (status.frame_id) source.push(status.frame_id);
+    if (status.frame_id) { source.push(status.frame_id); }
     if (status.detection_age_ms !== null && status.detection_age_ms !== undefined) {
       source.push(`推論 ${age(status.detection_age_ms)} 前`);
     }
@@ -239,7 +243,7 @@ export function createVisionPanel({
       ? 'カメラと検出ノードの起動を待っています'
       : '推論を止めて CPU を空けています';
 
-    if (expandEl) expandEl.disabled = !(monitor && hasFrame);
+    if (expandEl) { expandEl.disabled = !(monitor && hasFrame); }
     if (!monitor && dialogEl?.open) {
       dialogImgEl?.removeAttribute('src');
       dialogEl.close();
@@ -258,9 +262,9 @@ export function createVisionPanel({
   }
 
   async function poll(force = false) {
-    if (document.hidden) return;
+    if (document.hidden) { return; }
     if (polling) {
-      if (force) repollRequested = true;
+      if (force) { repollRequested = true; }
       return;
     }
     polling = true;
