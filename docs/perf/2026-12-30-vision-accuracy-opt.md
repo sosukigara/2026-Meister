@@ -157,6 +157,26 @@ Web UI `http://localhost:8088/api/vision`: `fps: 14.7`, `detection_age_ms: 13`, 
 - **目視確認（Web UI `/api/vision.jpg`）**: カメラ枠全体・机の白い照明反射スポットは消滅。オレンジパーツ袋 (`TARGET 0.93`, `13.4 deg`)・鍵 (`0.91`)・電源アダプタ箱 (`0.28`)・ミニキーボード (`0.60`)・リモコン (`0.87`)・右端白箱 (`0.88`)・右下小物棒 (`0.71`)・ESP32 基板 (`0.83`) の中心と角度が実体に一致。
 - **検証**: `BUILD_TESTING=ON ./build` + 明示ターゲットビルド 警告 0、`taskset -c 4-7 colcon test --packages-select umeonigiri_vision umeonigiri_autonomy` **471/471 PASS (skipped 0)**、`./tools/ci_quality_gate.sh --fast` **PASS**。
 
+## 9. 最終仕上げ: 周辺見切れ構造物・入れ子重複除外 & `ComputeGrasp` 軽量化
+
+§8 評価で残っていた弱点（下端モニター縁・左端網棚・ESP32 基板二重枠・750 ms 遅延スパイク・把持中心ブレ）を解消して `main` へ統合。
+
+### 9.1 実施内容
+- **`include/umeonigiri_vision/box_background_filter.hpp`**:
+  - `edge_touch_max_side_ratio=0.65`（画面端に接し幅/高さが 65% 超の周辺構造物を除外）と `corner_touch_max_area=0.04`（未知枠が角 2 辺に張り付き面積比 >= 4% を除外）を追加。
+  - `SuppressNestedDuplicates(iou=0.45, contain=0.80)` を追加し、`FastSamLoop` 内で入れ子重複提案を統合。
+- **`include/umeonigiri_vision/grasp_pose_smoother.hpp`**: 中心移動 `dist <= 6.0 px` で実効ゲインを `min_alpha=0.12`（角度 `0.15`）へ絞る適応デッドゾーン平滑化を追加。
+- **`include/umeonigiri_vision/grasp_estimator.hpp`**: `kMaxGraspRoiDim` を `160 → 96` へ軽量化し、Lab 距離計算のピクセルごと `sqrt()` を重み付きマンハッタン距離（`0.6*|dl| + |da| + |db|`）へ変更。
+- **`src/yolo_grasp_node.cpp`**: `kMaxGraspCandidates` を `12 → 8` へ調整し、`PublishDetections` の把持重心反映を BBox 中心から `±25%` 以内にクランプ。
+
+### 9.2 最終ライブ実測・目視検証（15s、MJPEG ON、Measured）
+- `/detections` FPS: **14.76 Hz**（Web UI **14.8 fps**、`/detection_image` 14.69 Hz）
+- `/detections` 遅延: p50 **130.21 ms** / p95 **135.65 ms** / max **295.18 ms**（旧 750.48 ms から **2.5× 短縮**）
+- 異クラス重複: **0**、検出数/frame: 15〜17（平均 15.59）、`vision_grasp_container` CPU: **14.4%**（定常 9.3%）、RSS: **344.2 MiB**、システム全体 CPU: **20.0%**
+- **目視確認（Web UI `/api/vision.jpg`）**: 下端モニター縁・左端網棚・机上の白い照明反射スポット・カメラ枠全体は完全消滅。鍵 (`TARGET 0.93`, `0.0 deg`, `(193, 242)`)・オレンジ袋 (`0.93`)・リモコン (`0.70`)・キーボード (`0.78`)・透明ケース (`0.20`)・電源箱 (`0.33`)・ESP32 基板 (`0.91`)・右端白箱 (`0.82`)・右下小物棒 (`0.62`) を検出確認。
+- **検証**: ビルド警告 0、`taskset -c 4-7 colcon test --packages-select umeonigiri_vision umeonigiri_autonomy umeonigiri_webnav` **473/473 PASS (skipped 0)**、`./tools/ci_quality_gate.sh --fast` **PASS**。
+- **残存する軽微事項（★要確認★）**: 左下隅の見切れ隙間（面積 2.8% < `corner_touch_max_area=0.04`）が 1 件残存、また ESP32 基板の縦長ピンヘッダ部と本体が隣接枠として残るケースあり。計測中に画面右上へ腕（`person 0.86`）が映り込んだため一時的に `center_jitter=2.78 px` / `class_switches=31` が計上された。実機アーム把持は未接続のため **✗ Unverified**。
+
 ## 6. R10 ステータス・既知事項
 
 - **Measured**: 上記ベンチマーク・オフライン A/B・ライブ実測・テスト/品質ゲートすべて。
