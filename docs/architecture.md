@@ -11,13 +11,15 @@ Real-time control runs on the ESP32; perception and decision-making run on the P
 flowchart TB
   subgraph PC["PC / Orange Pi 5 Max (Ubuntu / ROS 2 Jazzy)"]
     WEB["umeonigiri_webnav<br/>Web UI (:8088)"]
-    NAV["umeonigiri_autonomy<br/>Nav2 / SLAM / MoveIt 2"]
-    VIS["umeonigiri_vision<br/>YOLOv8n / RKNN"]
+    NAV["umeonigiri_autonomy<br/>Nav2 / SLAM"]
+    MOVE["umeonigiri_moveit_config<br/>MoveIt 2 / Gazebo arm bridge"]
+    VIS["umeonigiri_vision<br/>RKNN YOLO11s (default) / ONNX yolov8n (sim)"]
     SB["umeonigiri_serial_bridge<br/>6W 4WS Kinematics / Odom"]
-    FB["umeonigiri_foc_bridge<br/>/cmd_vel -> 6W rps (<=14 rps)<br/>/foc/arm, /foc/stop, /foc/wheel_states"]
-    IB["umeonigiri_imu_bridge<br/>0xA5 0x84 -> /imu/data"]
-    NAV -->|"/cmd_vel, /cmd_arm_joint, /cmd_gripper"| SB
+    FB["umeonigiri_serial_bridge: umeonigiri_foc_bridge<br/>/cmd_vel -> 6W rps (<=14 rps)<br/>/foc/arm, /foc/stop, /foc/wheel_states"]
+    IB["umeonigiri_serial_bridge: umeonigiri_imu_bridge<br/>0xA5 0x84 -> /imu/data"]
+    NAV -->|"/cmd_vel"| SB
     NAV -->|"/cmd_vel"| FB
+    MOVE -->|"/cmd_arm_joint, /cmd_gripper"| SB
     IB -->|"/imu/data"| NAV
     IB -->|"/imu/data"| SB
   end
@@ -35,7 +37,7 @@ flowchart TB
 
 - Simulation (Gazebo) and the physical robot are **different stages of the same robot**, with simulation serving as the pre-stage for hardware development.
 - The `robot:` section of `ros/config/meister_robot.yaml` is the single source of truth for the physical hardware configuration (6 wheels, 4-wheel front/rear steering = STS3235 12V bus servos, LA8308 1:20 drive motors, 180 mm tire diameter, 3S LiPo direct power). See [docs/hardware-configuration.md](hardware-configuration.md) for the consolidated hardware/actuator overview and `docs/datasheets/` for primary specs.
-- `firmware/foc_rover/` is the unified PlatformIO project for **MKS ESP32 FOC V2.0** boards driving **LA8308 90KV** motors on the **12 V** rail (3 axle roles × M0/M1 simultaneous dual-channel, independent of `firmware/main_board/`). `foc_winch/` was removed on 2026-11-09 and `foc_test/` was merged into `foc_rover/` on 2026-12-02.
+- `firmware/foc_rover/` is the unified PlatformIO project for **MKS ESP32 FOC V2.0** boards driving **LA8308 90KV** motors on the **12 V** rail (3 axle roles × M0/M1 simultaneous dual-channel, independent of `firmware/main_board/`). `foc_winch/` was removed on 2026-11-09 and `foc_test/` was merged into `foc_rover/` on 2026-12-02 (the `firmware/foc_test/` directory was removed; no source remains).
 - `firmware/foc_sensorless/` is a separate PlatformIO project for sensorless FOC operation (open-loop I/f startup + `MXLEMMINGObserverSensor` + 1:20 wheel-side AS5600 outer-loop monitoring).
 - Recent runtime architecture optimizations: Nav2 servers run composed in `component_container_mt`, `umeonigiri_webnav` shares a single ROS node / `MultiThreadedExecutor` across lightweight workers, and `umeonigiri_lidar` (`d500_node`) supports full 3D azimuth + range tilt compensation from IMU.
 
@@ -59,7 +61,7 @@ hal/bus_protocol ← Arduino-independent (testable with pio test -e native)
 | `command_dispatch` | RX FSM (header → type → payload → checksum) and dispatch to mechanisms | Holds chassis and arm as member instances |
 | `base_chassis` | Drive base (6 motors + steering) | No static instances |
 | `arm` | 4-DOF arm (yaw, shoulder, elbow, wrist) + gripper | Same as above |
-| `feedback` | Periodic `FB_STATE` transmission | Interval defined by `config::kFeedbackIntervalMs` |
+| `feedback` | Periodic `FB_STATE` transmission | Interval defined by `config::kFeedbackIntervalMsActive` (`meister_config.h`) |
 | `hal/ledc_pwm` | LEDC wrapper (supports both arduino-esp32 2.x and 3.x) | Isolates API differences here |
 | `hal/pwm_servo` | PWM servo (50 Hz LEDC) | DS 150kg, etc. |
 | `hal/motor` | DC motor (velocity → duty cycle + direction) | |

@@ -12,33 +12,43 @@
 ## 2. Build
 
 ```bash
-# Full build (7 packages in parallel)
+# Full build (8 packages in parallel)
 ./build
 
-# Firmware (both envs)
+# Tests are only built when BUILD_TESTING=ON (./build defaults to OFF for speed)
+BUILD_TESTING=ON ./build
+
+# Firmware (all three envs the CI gate builds)
 cd firmware/main_board
-pio run -e esp32dev -e esp32dev_usbuart
+pio run -e esp32dev -e esp32dev_usbuart -e esp32s3dev_usbuart
 
 # Build with debug flags as well so conditional compilation branches do not break silently
 PLATFORMIO_BUILD_FLAGS="-DMSTE_SERVO_DRIVER_DEBUG=1" pio run -e esp32dev
 
-# Flash
-cd firmware/main_board
+# Flash (cwd: firmware/main_board)
 pio run -e esp32dev -t upload
 ```
 
 ## 3. Tests
 
 ```bash
-# Firmware protocol / bus codec (Unity, 38 cases)
-cd firmware/main_board
-pio test -e native
+# Firmware protocol / bus codec / kinematics (Unity, 65 cases)
+cd firmware/main_board && pio test -e native && cd ../..
 
-# ROS bridge (C++/gtest, 61 gtest cases; colcon test-result reports 67 including 6 CTest entries)
-cd ros
-colcon test --packages-select umeonigiri_serial_bridge
-colcon test-result --verbose
+# ROS 2 C++ tests. Build them first: ./build defaults to BUILD_TESTING=OFF, so
+# `colcon test` alone runs 0 tests. Enable tests, then run them (run from repo root).
+BUILD_TESTING=ON ./build
+cd ros && colcon test --packages-select umeonigiri_serial_bridge   # single package
+colcon test && colcon test-result --verbose                        # every package with tests
+cd ..
+
+# Python bench tools and WebUI Node tests (also run by tools/ci_quality_gate.sh, from repo root)
+pytest tools/tests
+node --test ros/src/umeonigiri_webnav/test/test_webui_unit.mjs \
+  ros/src/umeonigiri_webnav/test/test_nlu_eval.mjs
 ```
+
+Per-package ROS 2 test suites (`colcon test` covers all of them): `umeonigiri_serial_bridge`, `umeonigiri_vision`, `umeonigiri_webnav`, `umeonigiri_autonomy`, `umeonigiri_lidar`, `umeonigiri_moveit_config`. Firmware `pio test -e native` also exists for `foc_rover/`, `foc_sensorless/`, and `m5stack_imu/` (run from each project directory).
 
 ## 4. Hardware Verification (`comm_check`)
 
@@ -108,12 +118,13 @@ done   # Run again after 20 seconds and convert delta to 1 core = 100%
 
 **Do not extrapolate simulation CPU figures to hardware estimates.** `gz` publishes `/clock` on every step, inflating each Nav2 node's CPU cost proportionally to message volume (hardware has no `/clock`).
 
-## 6. Four Build Variants (Conditional Compilation Check)
+## 6. Firmware Build Variants (Conditional Compilation Check)
 
 1. `pio run -e esp32dev`
 2. `pio run -e esp32dev_usbuart`
-3. `PLATFORMIO_BUILD_FLAGS="-DMSTE_SERVO_DRIVER_DEBUG=1" pio run -e esp32dev`
-4. `pio test -e native`
+3. `pio run -e esp32s3dev_usbuart`
+4. `PLATFORMIO_BUILD_FLAGS="-DMSTE_SERVO_DRIVER_DEBUG=1" pio run -e esp32dev`
+5. `pio test -e native`
 
 ## 6.5 Worktree Workflow and Landing Changes (R13)
 
@@ -138,9 +149,12 @@ git worktree remove .worktrees/<topic> && git branch -d <type>/<topic>
 ## 7. Automated Checks
 
 ```bash
-# Compile / brace balance / namespace pairing / duplicate identifiers / mojibake
-bash .omo/session-work/check_header.sh
+# Config single-source check: generated_config.h matches ros/config/meister_robot.yaml
+python3 tools/gen_config.py --check
 ```
+
+The repo-wide gate in §16 (`tools/ci_quality_gate.sh`) subsumes the old ad-hoc
+`check_header.sh`; that per-session script is not part of the repository.
 
 ## 8. Checklist for Configuration Changes
 
@@ -219,7 +233,7 @@ ros2 launch umeonigiri_vision pc_vision.launch.py backend:=onnx  # CPU
 - **Simulation always uses ONNX.** The NPU binary opens `/dev/video0` directly and cannot read `/camera/image_raw` published by Gazebo. `mapping_nav.launch.py` explicitly sets `backend:=onnx` and `inference_threads:=2`. If the ONNX model is missing, it skips launching the detection node and logs only the download command (avoiding extra crashing processes).
   ```bash
   # *.onnx files are gitignored; download once on first setup.
-  ros2 run umeonigiri_vision download_model
+  ros2 run umeonigiri_vision download_model.py
   # Place the 320 variant (lighter, for simulation) at an explicit path:
   # ros/src/umeonigiri_vision/models/yolov8n-320.onnx
   ```
@@ -290,10 +304,11 @@ Run the whole-repository gate before merging (`AGENTS.md` R6):
 
 ```bash
 ./tools/ci_quality_gate.sh --fast          # config check + mojibake + huge-file guard only
-./tools/ci_quality_gate.sh                 # + firmware builds/Unity + ROS 2 colcon test + tools/WebUI tests
+./tools/ci_quality_gate.sh                 # + firmware builds/Unity + tools/WebUI tests
 ./tools/ci_quality_gate.sh --with-sim-bench  # + headless autonomy benchmark (Track 1 T1.4)
 ```
 
+- Save ROS test coverage for `BUILD_TESTING=ON ./build` + `colcon test` (§3). The gate's current ROS step runs `./build` (defaults `BUILD_TESTING=OFF`) then `colcon test`, so it builds but does not exercise the ROS 2 gtest suites — run §3 explicitly to cover them.
 - Saved maps are written to `$MEISTER_MAPS_DIR` (default `~/.local/share/meister/maps`) and are no longer deleted by `rm -rf ros/install`. Read-only built-in maps are loaded from the package share directory.
 
 
@@ -308,3 +323,29 @@ python3 ros/src/umeonigiri_autonomy/scripts/replay_odom_bag.py --bag ROSBAG_DIR 
 - The benchmark forces `LIBGL_ALWAYS_SOFTWARE=1`, `GALLIUM_DRIVER=llvmpipe`, `MEISTER_GL=software`,
   `MEISTER_SENSOR_PROFILE=lite` and rejects a frozen `0.092-0.130 m` `/scan` (P13).
 - Results are written to `docs/perf/autonomy/<scenario>.json` and `summary.md`.
+
+## 18. Servo Bus Bench (Waveshare 25514, direct PC control)
+
+`tools/servo_bus` drives FEETECH STS3235 bus servos directly from the PC through a
+Waveshare 25514 (Bus Servo Adapter A) without flashing the ESP32. It is used for
+wiring checks, position sweeps, and midpoint (`zero`) calibration. Entry point is
+`tools/waveshare25514.py`; full details and options are in
+[tools/servo_bus/README.md](../tools/servo_bus/README.md).
+
+```bash
+# Probe / telemetry (auto-detects the CH343 port, or pass --port)
+python3 tools/waveshare25514.py scan --port /dev/ttyUSB0
+python3 tools/waveshare25514.py info --port /dev/ttyUSB0 --ids 1-8 --json
+
+# One synchronized move (without --yes it only prints the plan)
+python3 tools/waveshare25514.py move --port /dev/ttyUSB0 --ids 1-4 --delta 10 --yes
+
+# Interactive arm zero calibration (default IDs 5,6,7 = J1, J3, J4):
+# release torque -> align straight up (+Z) -> Enter writes Reg 40 = 128 (midpoint 2048)
+python3 tools/waveshare25514.py zero --port /dev/ttyUSB0
+# Compute software offsets for ros/config/meister_robot.yaml without EEPROM writes
+python3 tools/waveshare25514.py zero --port /dev/ttyUSB0 --soft-offset
+```
+
+- Protocol encoding, echo filtering, telemetry scaling, sweep control and CSV output are covered by `pytest tools/tests/test_servo_bus.py` (in-memory STS simulator). **A physical board/servo run is ★要確認★** (not yet performed).
+- The 25514 board is rated **5 A** total, so the practical simultaneous servo count is a power/wiring/thermal limit, not a protocol one.

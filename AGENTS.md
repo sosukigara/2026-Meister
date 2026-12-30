@@ -16,7 +16,7 @@ simulation serves as the preliminary stage for real-machine development.
 - Simulation stage (implemented): mapping with SLAM, autonomous navigation with Nav2,
   4-DOF virtual arm with MoveIt 2 / Gazebo auto-grasp (`umeonigiri_moveit_config`), and
   teleoperation via Web UI (`umeonigiri_webnav`).
-- Real machine (in progress): 6-wheel rocker-bogie + 4WS + ESP32 + 4-DOF arm + LD-D500 LiDAR + M5Stack IMU.
+- Real machine (in progress): 6-wheel rocker-bogie + 4WS + ESP32 + 4-DOF arm + LD-D500 LiDAR + GY-BNO055 IMU.
   Physical arm hardware integration and real-world grasping remain **unverified**; treat any
   untested physical-arm claim as ✗ unverified. Where each behaviour lives: [docs/code-map.md](docs/code-map.md).
 
@@ -25,6 +25,9 @@ MCU / firmware projects (PlatformIO):
 - `firmware/foc_rover/`: unified FOC drive project (MKS ESP32 FOC V2.0, LA8308 90KV @ 12 V, 3 axle roles × M0/M1 dual-channel; `foc_test/` merged on 2026-12-02).
 - `firmware/foc_sensorless/`: sensorless FOC drive (hybrid I/f + MXLEMMING observer + 1:20 wheel-side AS5600).
 - `firmware/m5stack_imu/`: M5Stack Tab5 BMI270 IMU (`0xA5 0x84` 22-byte frame @ 50 Hz).
+- `firmware/imu_preview/`: bench preview firmware for the GY-BNO055 IMU (live serial + web view).
+- `firmware/pwm_servo_adjust/`: standalone PWM servo bench (drive/adjust a single PWM channel).
+- `firmware/foc_test/`: removed (merged into `foc_rover/` on 2026-12-02; no source remains).
 
 Goals: **G1** auto-drive / **G2** retrieve objects with the arm / **G3** manual operation.
 G1 is served by the nav, LiDAR, serial bridge and FOC layers. G2 is implemented in Gazebo
@@ -41,7 +44,7 @@ Web UI command path (`umeonigiri_webnav`).
 | Build (ROS) | colcon (workspace root: `ros/`) |
 | Build (FW) | PlatformIO |
 | Languages | Python 3 / C++17 / YAML |
-| Detection | ONNX Runtime + YOLOv8n |
+| Detection | RKNN NPU (YOLO11s default model, 20Hz-rated on NPU) + ONNX Runtime (yolov8n, simulation/CPU fallback) |
 | FW framework | Arduino (both arduino-esp32 2.x/3.x supported) |
 | Tests (C++) | Unity (`pio test -e native`) |
 | Tests (ROS/C++) | gtest (`colcon test`) |
@@ -53,18 +56,18 @@ Details: [docs/coding-standards.md](docs/coding-standards.md) §1-2.
 Use `firmware/main_board/` as cwd for pio commands, `ros/` as cwd for ros2 commands (R6).
 
 ```bash
-# Build
+# Build (from repo root)
 ./build
-cd firmware/main_board && pio run -e esp32dev -e esp32dev_usbuart
-# Tests
-cd firmware/main_board && pio test -e native
-cd ros && colcon test --packages-select umeonigiri_serial_bridge && colcon test-result --verbose
+(cd firmware/main_board && pio run -e esp32dev -e esp32dev_usbuart -e esp32s3dev_usbuart)
+# Tests (./build defaults to BUILD_TESTING=OFF, so build tests first)
+(cd firmware/main_board && pio test -e native)
+BUILD_TESTING=ON ./build && (cd ros && colcon test --packages-select umeonigiri_serial_bridge && colcon test-result --verbose)
 # Real-machine verification
 ros2 run umeonigiri_serial_bridge umeonigiri_comm_check --port /dev/ttyUSB0
 ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --expect-hz 100
 ```
 
-Do not commit until the real-machine `comm_check` passes all 3 steps. Run all 4 builds.
+Do not commit until the real-machine `comm_check` passes all 3 steps. Run all 5 firmware builds/variants.
 Full version: [docs/commands.md](docs/commands.md).
 
 ## 4. Absolute Rules (NG List)
@@ -127,7 +130,9 @@ Additional NGs:
 | [docs/cad-urdf-import-guide.md](docs/cad-urdf-import-guide.md) | STEP CAD → URDF / STL インポート手順 |
 | [docs/perf/README.md](docs/perf/README.md) | 性能・精度ベンチマーク記録インデックス |
 | [docs/superpowers/README.md](docs/superpowers/README.md) | 個別機能の短期設計書（specs）・実装計画（plans） |
-| [DESIGN.md](DESIGN.md) | Web UI 運行コンソールのデザインシステム仕様（v5 / Material Design 3 × Anti-Slop） |
+| [tools/servo_bus/README.md](tools/servo_bus/README.md) | STS3235 バスサーボの PC 直接制御（Waveshare 25514）・zero 較正・スイープ |
+| [DESIGN.md](DESIGN.md) | Web UI 運行コンソールのビジュアル仕様（Warm Swiss Grid × Field Telemetry Console） |
+| [PRODUCT.md](PRODUCT.md) | 運行コンソールのプロダクト定義（DESIGN.md と対になる） |
 
 ## 6. Tacit Knowledge (Excerpt — Not Obvious from Code Alone)
 
