@@ -5,7 +5,7 @@ set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 DOMAIN="${ROS_DOMAIN_ID:-5}"
-CONFIG="${RVIZ_CONFIG:-$SCRIPT_DIR/ros/src/umeonigiri_autonomy/config/nav2_rviz.rviz}"
+CONFIG="${RVIZ_CONFIG:-$SCRIPT_DIR/ros/src/umeonigiri_autonomy/config/rviz_remote.rviz}"
 USE_SIM_TIME="${USE_SIM_TIME:-false}"
 DISCOVERY_RANGE="${MEISTER_DISCOVERY_RANGE:-SUBNET}"
 
