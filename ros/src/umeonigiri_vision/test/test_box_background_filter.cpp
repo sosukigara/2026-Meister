@@ -62,7 +62,34 @@ TEST(BoxBackgroundFilterTest, PreservesNormalForegroundObjectsAndRejectsNaN)
   BackgroundBoxFilterConfig relaxed{};
   relaxed.max_area_ratio = 1.0F;
   relaxed.max_side_ratio = 1.0F;
+  relaxed.edge_touch_max_side_ratio = 0.0F;
+  relaxed.corner_touch_max_area = 0.0F;
   EXPECT_TRUE(IsBackgroundOrFrameBox(0.0F, 0.0F, 640.0F, 360.0F, -1, fw, fh, relaxed));
+
+  // Bottom monitor bezel (width 76%, touching bottom border) -> rejected
+  EXPECT_TRUE(IsBackgroundOrFrameBox(150.0F, 285.0F, 636.0F, 360.0F, -1, fw, fh, cfg));
+  // Left wire rack (height 76%, touching left border) -> rejected
+  EXPECT_TRUE(IsBackgroundOrFrameBox(0.0F, 0.0F, 95.0F, 275.0F, -1, fw, fh, cfg));
+  // Lower-left corner gap (touches left+bottom corner, area 5.8%) -> rejected
+  EXPECT_TRUE(IsBackgroundOrFrameBox(0.0F, 240.0F, 112.0F, 360.0F, -1, fw, fh, cfg));
+  // 1-edge touching normal remote (top edge, height 32%) & white box (right edge, height 38%) -> kept
+  EXPECT_FALSE(IsBackgroundOrFrameBox(270.0F, 0.0F, 345.0F, 116.0F, 65, fw, fh, cfg));
+  EXPECT_FALSE(IsBackgroundOrFrameBox(520.0F, 60.0F, 640.0F, 196.0F, -1, fw, fh, cfg));
+  // Centered large foreground object (width 70%, touching 0 borders) -> kept
+  EXPECT_FALSE(IsBackgroundOrFrameBox(96.0F, 60.0F, 544.0F, 240.0F, -1, fw, fh, cfg));
+}
+
+TEST(BoxBackgroundFilterTest, SuppressesNestedFastSamDuplicates)
+{
+  std::vector<FilterTestBox> boxes = {
+    {130.0F, 40.0F, 190.0F, 100.0F, 0.83F, -1},  // ESP32 inner module (higher score)
+    {115.0F, 30.0F, 210.0F, 115.0F, 0.78F, -1},  // Full PCB enclosing inner module
+    {300.0F, 120.0F, 380.0F, 170.0F, 0.85F, -1}, // Distinct object elsewhere
+  };
+  SuppressNestedDuplicates(boxes, 0.45F, 0.80F);
+  ASSERT_EQ(boxes.size(), 2U);
+  EXPECT_FLOAT_EQ(boxes[0].score, 0.85F);
+  EXPECT_FLOAT_EQ(boxes[1].score, 0.83F);
 }
 
 TEST(BoxBackgroundFilterTest, RejectsUniformSpecularGlareButKeepsTexturedWhiteObject)

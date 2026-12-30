@@ -126,7 +126,24 @@ TEST(GraspEstimatorTest, MultiGraspPoseSmootherTracksMultipleObjectsIndependentl
   smoother.SmoothAll(boxes, g2, valid);
 
   EXPECT_GT(std::abs(g2[0].angle_deg), 85.0F);
-  EXPECT_NEAR(g2[1].angle_deg, 15.0F, 2.0F);
+  // Stationary object uses damped angular gain (ang_a=0.15): 10 -> ~11.5 deg.
+  EXPECT_NEAR(g2[1].angle_deg, 11.5F, 1.0F);
+}
+
+TEST(GraspEstimatorTest, AdaptiveDeadzoneSmootherDampsSmallCenterJitter)
+{
+  GraspPoseSmoother smoother(0.50F, 40.0F);
+  GraspTarget t1{};
+  t1.center = cv::Point2f(100.0F, 100.0F);
+  t1.size = cv::Size2f(60.0F, 30.0F);
+  t1.angle_deg = 20.0F;
+  smoother.Update(t1, 67);
+
+  GraspTarget t2 = t1;
+  t2.center = cv::Point2f(102.0F, 100.0F);
+  auto o2 = smoother.Update(t2, 67);
+  // Effective gain for 2px jitter should be well below nominal 0.50 (so shift < 0.7px).
+  EXPECT_LT(o2.center.x - 100.0F, 0.7F);
 }
 
 TEST(GraspEstimatorTest, RejectsTinyOrNaNRoi)

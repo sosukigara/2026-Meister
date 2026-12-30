@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Filters out full-frame, frame-spanning edge bars, border-hugging background regions,
-// huge table/bed surfaces, and uniform specular glare spots so only graspable objects remain.
+// huge table/bed surfaces, corner-clipped fixtures, nested duplicate proposals, and
+// uniform specular glare spots so only graspable foreground objects remain.
 #ifndef MEISTER_VISION__BOX_BACKGROUND_FILTER_HPP_
 #define MEISTER_VISION__BOX_BACKGROUND_FILTER_HPP_
 
@@ -16,11 +17,13 @@ namespace umeonigiri_vision
 
 struct BackgroundBoxFilterConfig
 {
-  float max_area_ratio = 0.55F;         // Reject boxes covering more than this fraction of the frame
-  float max_side_ratio = 0.82F;         // Reject boxes whose width or height spans most of the frame
-  float border_margin_ratio = 0.025F;   // Margin considered "touching" an image edge
-  float border_touch_max_area = 0.20F;  // Reject large boxes touching >= 3 frame borders
-  float bg_surface_max_area = 0.35F;    // Reject COCO bed(59)/dining table(60) above this area ratio
+  float max_area_ratio = 0.55F;           // Reject boxes covering more than this fraction of the frame
+  float max_side_ratio = 0.82F;           // Reject boxes whose width or height spans most of the frame
+  float border_margin_ratio = 0.025F;     // Margin considered "touching" an image edge
+  float border_touch_max_area = 0.20F;    // Reject large boxes touching >= 3 frame borders
+  float edge_touch_max_side_ratio = 0.65F;  // Reject edge-touching fixtures spanning >65% of one axis
+  float corner_touch_max_area = 0.04F;    // Reject unknown FastSAM boxes wedged into a frame corner
+  float bg_surface_max_area = 0.35F;      // Reject COCO bed(59)/dining table(60) above this area ratio
 };
 
 inline bool IsBackgroundOrFrameBox(
@@ -59,16 +62,28 @@ inline bool IsBackgroundOrFrameBox(
 
   const float mx = fw * std::max(0.0F, cfg.border_margin_ratio);
   const float my = fh * std::max(0.0F, cfg.border_margin_ratio);
-  int touched = 0;
-  if (cx0 <= mx) ++touched;
-  if (cy0 <= my) ++touched;
-  if (cx1 >= fw - mx) ++touched;
-  if (cy1 >= fh - my) ++touched;
+  const bool touch_l = (cx0 <= mx);
+  const bool touch_t = (cy0 <= my);
+  const bool touch_r = (cx1 >= fw - mx);
+  const bool touch_b = (cy1 >= fh - my);
+  const int touched = (touch_l ? 1 : 0) + (touch_t ? 1 : 0) + (touch_r ? 1 : 0) + (touch_b ? 1 : 0);
+
   // Touching all 4 borders unconditionally means the box spans the camera frame itself.
   if (touched >= 4) {
     return true;
   }
   if (cfg.border_touch_max_area > 0.0F && area_ratio >= cfg.border_touch_max_area && touched >= 3) {
+    return true;
+  }
+  // Edge-touching long strips (e.g. monitor bezel at bottom, wire rack on side).
+  if (cfg.edge_touch_max_side_ratio > 0.0F && touched >= 1 &&
+      (w_ratio > cfg.edge_touch_max_side_ratio || h_ratio > cfg.edge_touch_max_side_ratio)) {
+    return true;
+  }
+  // Unknown (FastSAM) proposals wedged into a frame corner (e.g. clipped wall/floor gaps).
+  const bool touches_corner = (touch_l || touch_r) && (touch_t || touch_b);
+  if (cfg.corner_touch_max_area > 0.0F && class_id < 0 && touches_corner &&
+      area_ratio >= cfg.corner_touch_max_area) {
     return true;
   }
 
@@ -78,6 +93,63 @@ inline bool IsBackgroundOrFrameBox(
     return true;
   }
   return false;
+}
+
+// Removes lower-scoring overlapping or nested duplicate proposals (e.g. PCB inner chip + full PCB)
+// within class-agnostic FastSAM detections.
+template <typename BoxT>
+inline void SuppressNestedDuplicates(
+  std::vector<BoxT> & boxes, float iou_thres = 0.45F, float contain_thres = 0.80F)
+{
+  if (boxes.size() <= 1) {
+    return;
+  }
+  std::sort(
+    boxes.begin(), boxes.end(),
+    [](const BoxT & a, const BoxT & b) {
+      const bool af = std::isfinite(a.score);
+      const bool bf = std::isfinite(b.score);
+      if (af != bf) {
+        return af;
+      }
+      return a.score > b.score;
+    });
+
+  std::vector<BoxT> kept;
+  kept.reserve(boxes.size());
+  for (const auto & cand : boxes) {
+    if (!std::isfinite(cand.x0) || !std::isfinite(cand.y0) ||
+        !std::isfinite(cand.x1) || !std::isfinite(cand.y1) ||
+        cand.x1 <= cand.x0 || cand.y1 <= cand.y0) {
+      continue;
+    }
+    const float area_b = (cand.x1 - cand.x0) * (cand.y1 - cand.y0);
+    bool dup = false;
+    for (const auto & ref : kept) {
+      const float iw = std::min(ref.x1, cand.x1) - std::max(ref.x0, cand.x0);
+      if (iw <= 0.0F) {
+        continue;
+      }
+      const float ih = std::min(ref.y1, cand.y1) - std::max(ref.y0, cand.y0);
+      if (ih <= 0.0F) {
+        continue;
+      }
+      const float inter = iw * ih;
+      const float area_a = (ref.x1 - ref.x0) * (ref.y1 - ref.y0);
+      const float uni = area_a + area_b - inter;
+      const float iou = uni > 1e-6F ? (inter / uni) : 0.0F;
+      const float min_area = std::min(area_a, area_b);
+      const float contain = min_area > 1e-6F ? (inter / min_area) : 0.0F;
+      if (iou > iou_thres || contain > contain_thres) {
+        dup = true;
+        break;
+      }
+    }
+    if (!dup) {
+      kept.push_back(cand);
+    }
+  }
+  boxes.swap(kept);
 }
 
 // Rejects flat blown-out specular glare spots (very bright, near-achromatic, low internal texture)

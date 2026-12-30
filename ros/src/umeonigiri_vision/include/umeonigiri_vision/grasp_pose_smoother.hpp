@@ -100,14 +100,22 @@ public:
       return meas;
     }
 
-    const float a = alpha_;
-    const float oma = 1.0F - a;
-    cx_ = a * meas.center.x + oma * cx_;
-    cy_ = a * meas.center.y + oma * cy_;
-    w_ = a * meas.size.width + oma * w_;
-    h_ = a * meas.size.height + oma * h_;
-    cos2_ = a * c2 + oma * cos2_;
-    sin2_ = a * s2 + oma * sin2_;
+    // Velocity-adaptive deadzone smoothing: damp small contour jitter (<1 px) while
+    // keeping fast response on real arm/object motion.
+    const float dist = std::hypot(dx, dy);
+    const float t = std::clamp(dist / 6.0F, 0.0F, 1.0F);
+    const float min_pos_alpha = std::min(0.12F, alpha_);
+    const float pos_a = min_pos_alpha + t * (alpha_ - min_pos_alpha);
+    const float pos_oma = 1.0F - pos_a;
+    const float ang_a = 0.15F + t * (alpha_ - 0.15F);
+    const float ang_oma = 1.0F - ang_a;
+
+    cx_ = pos_a * meas.center.x + pos_oma * cx_;
+    cy_ = pos_a * meas.center.y + pos_oma * cy_;
+    w_ = pos_a * meas.size.width + pos_oma * w_;
+    h_ = pos_a * meas.size.height + pos_oma * h_;
+    cos2_ = ang_a * c2 + ang_oma * cos2_;
+    sin2_ = ang_a * s2 + ang_oma * sin2_;
 
     const float norm = std::hypot(cos2_, sin2_);
     float smooth_deg = meas.angle_deg;

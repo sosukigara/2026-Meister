@@ -549,6 +549,7 @@ public:
           break;
         }
       }
+      SuppressNestedDuplicates(filtered, 0.45F, 0.80F);
       std::vector<TrackInputBox> fs_inputs;
       fs_inputs.reserve(filtered.size());
       for (const auto & f : filtered) {
@@ -1394,7 +1395,7 @@ private:
         std::vector<char> valid(boxes.size(), 0);
         if (!boxes.empty()) {
           if (need_grasp) {
-            constexpr size_t kMaxGraspCandidates = 12;
+            constexpr size_t kMaxGraspCandidates = 8;
             const size_t limit = std::min(boxes.size(), kMaxGraspCandidates);
             for (size_t i = 0; i < limit; ++i) {
               if (i == 0 && fastsam_refine_target_) {
@@ -1764,13 +1765,20 @@ private:
         detection.bbox.center.theta = (sx == sy)
           ? rad
           : std::atan2(std::sin(rad) * sy, std::cos(rad) * sx);
-        // Feed solid-material grasp centroid into /detections so overhead IBVS (+/-2.5 px)
-        // targets the physical grasp center rather than the background-biased bbox center.
+        // Feed solid-material grasp centroid into /detections, clamped to +/-25% of bbox size
+        // around the bbox center so single-frame contour glitches cannot jump the IBVS target.
+        const float box_w = boxes[i].x1 - boxes[i].x0;
+        const float box_h = boxes[i].y1 - boxes[i].y0;
+        const float box_cx = 0.5F * (boxes[i].x0 + boxes[i].x1);
+        const float box_cy = 0.5F * (boxes[i].y0 + boxes[i].y1);
         if (std::isfinite(grasps[i].center.x) && std::isfinite(grasps[i].center.y) &&
-            grasps[i].center.x >= boxes[i].x0 && grasps[i].center.x <= boxes[i].x1 &&
-            grasps[i].center.y >= boxes[i].y0 && grasps[i].center.y <= boxes[i].y1) {
-          detection.bbox.center.position.x = static_cast<double>(grasps[i].center.x) * sx;
-          detection.bbox.center.position.y = static_cast<double>(grasps[i].center.y) * sy;
+            box_w > 0.0F && box_h > 0.0F) {
+          const float clamped_cx = std::clamp(
+            grasps[i].center.x, box_cx - 0.25F * box_w, box_cx + 0.25F * box_w);
+          const float clamped_cy = std::clamp(
+            grasps[i].center.y, box_cy - 0.25F * box_h, box_cy + 0.25F * box_h);
+          detection.bbox.center.position.x = static_cast<double>(clamped_cx) * sx;
+          detection.bbox.center.position.y = static_cast<double>(clamped_cy) * sy;
         }
       }
       message.detections.push_back(std::move(detection));
