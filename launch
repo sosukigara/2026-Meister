@@ -144,11 +144,9 @@ fi
 # Force TCP localhost; UDP multicast discovery fails when VPN (tun0) is active.
 export GZ_IP=127.0.0.1
 
-# Restrict DDS to localhost. ROS 2 Jazzy setup.bash sets SUBNET by default and the cached
-# env inherits it; with CycloneDDS on a multi-NIC/VPN host SUBNET breaks discovery, so
-# LOCALHOST must win regardless of the inherited ROS setup value. Opt into SUBNET
-# explicitly with MEISTER_DISCOVERY_RANGE=SUBNET (or OFF + ROS_STATIC_PEERS).
-export ROS_AUTOMATIC_DISCOVERY_RANGE="${MEISTER_DISCOVERY_RANGE:-LOCALHOST}"
+# Default to SUBNET so remote hosts on the same ROS_DOMAIN_ID can discover topics.
+# Override with MEISTER_DISCOVERY_RANGE=LOCALHOST (or OFF + ROS_STATIC_PEERS) if needed.
+export ROS_AUTOMATIC_DISCOVERY_RANGE="${MEISTER_DISCOVERY_RANGE:-SUBNET}"
 
 # Clean orphaned /dev/shm/fastrtps_* segments when no other ROS processes are running.
 export MEISTER_CLEAN_SHM="${MEISTER_CLEAN_SHM:-1}"
