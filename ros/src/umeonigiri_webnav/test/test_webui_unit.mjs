@@ -1006,3 +1006,24 @@ test('arm kinematics gripper clamp and joint point layout', () => {
   assert.equal(points.points.length, 4);
   assert.ok(Math.abs(points.points[3][2] - (ARM_GEOMETRY.z0 + ARM_GEOMETRY.l1 + ARM_GEOMETRY.l2 + ARM_GEOMETRY.l3)) < 1e-9);
 });
+
+test('motion_kit: bezier-easing curves stay monotonic on [0, 1] and tokenizeNumberFlow isolates digits', async () => {
+  const { EASE, tokenizeNumberFlow, renderNumberFlow } = await import('../webui/js/motion_kit.js');
+  for (const fn of [EASE.swiss, EASE.settle, EASE.press]) {
+    assert.equal(fn(0), 0);
+    assert.equal(fn(1), 1);
+    let prev = 0;
+    for (let i = 1; i <= 20; i += 1) {
+      const val = fn(i / 20);
+      assert.ok(val >= prev && val <= 1, `non-monotonic easing at ${i / 20}: ${val} < ${prev}`);
+      prev = val;
+    }
+  }
+  const tokens = tokenizeNumberFlow('-12.4 m/s');
+  assert.equal(tokens.filter((t) => t.isDigit).map((t) => t.ch).join(''), '124');
+  assert.equal(tokens.filter((t) => !t.isDigit).map((t) => t.ch).join(''), '-. m/s');
+
+  const stub = { textContent: '' };
+  renderNumberFlow(stub, '0.35 m/s');
+  assert.equal(stub.textContent, '0.35 m/s');
+});

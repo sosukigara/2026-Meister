@@ -2,6 +2,7 @@
 'use strict';
 
 import { degrees, meters, position } from './format.js';
+import { animateFlip, capturePositions, renderNumberFlow } from './motion_kit.js';
 
 const STORAGE_KEY = 'meister.waypoints.v1';
 
@@ -37,14 +38,26 @@ export function createWaypointPanel({
   let nextResume = null;
   let editing = null;
   let dragFromIndex = null;
+  let nextFlipId = 1;
+  const flipIds = new WeakMap();
+  const flipKeyFor = (point) => {
+    let id = flipIds.get(point);
+    if (!id) {
+      id = `wp-${nextFlipId++}`;
+      flipIds.set(point, id);
+    }
+    return id;
+  };
 
   function moveWaypoint(fromIndex, toIndex) {
     if (locked || fromIndex === toIndex) return;
     if (fromIndex < 0 || fromIndex >= waypoints.length) return;
     if (toIndex < 0 || toIndex >= waypoints.length) return;
+    const snapshot = capturePositions(listEl, '.waypoint');
     const [moved] = waypoints.splice(fromIndex, 1);
     waypoints.splice(toIndex, 0, moved);
     update({ reason: 'reorder', from: fromIndex, to: toIndex });
+    animateFlip(listEl, '.waypoint', snapshot, { duration: 200 });
   }
 
   function persist() {
@@ -200,6 +213,7 @@ export function createWaypointPanel({
       // Drag-and-drop + Alt+Arrow reordering (dnd-kit UX, zero dependency)
       item.draggable = !locked;
       item.dataset.index = String(index);
+      item.dataset.flipKey = flipKeyFor(point);
       item.addEventListener('dragstart', (event) => {
         if (locked) {
           event.preventDefault();
@@ -250,9 +264,9 @@ export function createWaypointPanel({
     });
 
     emptyEl.hidden = waypoints.length > 0;
-    countEl.textContent = String(waypoints.length);
+    renderNumberFlow(countEl, String(waypoints.length));
     countEl.hidden = waypoints.length === 0;
-    distanceEl.textContent = meters(totalDistance());
+    renderNumberFlow(distanceEl, meters(totalDistance()));
   }
 
   function update(change = { reason: 'update' }) {

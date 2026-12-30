@@ -193,6 +193,11 @@
             <canvas id="map-canvas" tabindex="0"
                     aria-label="地図キャンバス。クリックで目的地を追加、ドラッグで向きを指定"></canvas>
             <div class="map-empty" id="map-empty">
+              <svg class="map-empty-grid" viewBox="0 0 120 40" width="120" height="40" aria-hidden="true">
+                <line x1="0" y1="20" x2="120" y2="20" stroke="currentColor" stroke-width="1" stroke-dasharray="2 4"/>
+                <line x1="60" y1="0" x2="60" y2="40" stroke="currentColor" stroke-width="1" stroke-dasharray="2 4"/>
+                <rect x="52" y="12" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1"/>
+              </svg>
               <p class="map-empty-title">地図データ待機中</p>
               <p class="map-empty-sub">SLAM が OccupancyGrid を配信すると自動で表示されます</p>
             </div>
@@ -224,6 +229,10 @@
             <span class="ov-val" id="map-readout">—</span>
             <span class="v-rule-sm" aria-hidden="true"></span>
             <span class="ov-val ov-zoom" id="map-zoom-readout">100%</span>
+            <span class="v-rule-sm" aria-hidden="true"></span>
+            <button id="btn-copy-pose" class="btn-copy-pose" type="button" title="現在座標をコピー" aria-label="現在座標をコピー">
+              <span data-copy-label>座標コピー</span>
+            </button>
           </div>
 
           <!-- Bottom-Center Floating M3 Mission Action Dock -->

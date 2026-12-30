@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 'use strict';
 
+import { renderNumberFlow } from './motion_kit.js';
+
 function gauge(root, name) {
   const element = root.getElementById(`gauge-${name}`);
   if (!element) return null;
@@ -24,7 +26,7 @@ export function createSignalStrip(root = document) {
   function set(name, { value, note, tone = 'idle' }) {
     const target = gauges[name];
     if (!target) return;
-    if (target.value) target.value.textContent = value;
+    if (target.value) renderNumberFlow(target.value, value);
     if (target.note) target.note.textContent = note;
     target.element.dataset.tone = tone;
   }

@@ -2,6 +2,7 @@
 'use strict';
 
 import { clock } from './format.js';
+import { animateToastEnter, createToastProgressBar } from './motion_kit.js';
 
 const MAX_ENTRIES = 120;
 const MAX_TOASTS = 3;
@@ -84,8 +85,10 @@ export function createEventLog({
     node.append(label);
 
     let timer = null;
-    let remaining = action ? UNDO_TOAST_MS : TOAST_MS;
+    const totalMs = action ? UNDO_TOAST_MS : TOAST_MS;
+    let remaining = totalMs;
     let startedAt = Date.now();
+    let progress = null;
     const dismiss = () => {
       if (timer !== null) clearTimeout(timer);
       timer = null;
@@ -94,6 +97,7 @@ export function createEventLog({
     const startTimer = () => {
       if (timer !== null) clearTimeout(timer);
       startedAt = Date.now();
+      progress?.resume();
       timer = setTimeout(dismiss, Math.max(400, remaining));
     };
     const pauseTimer = () => {
@@ -101,6 +105,7 @@ export function createEventLog({
       clearTimeout(timer);
       timer = null;
       remaining -= Date.now() - startedAt;
+      progress?.pause();
     };
     node.addEventListener('pointerenter', pauseTimer);
     node.addEventListener('pointerleave', startTimer);
@@ -128,6 +133,8 @@ export function createEventLog({
     node.append(closeBtn);
 
     toastsEl.append(node);
+    animateToastEnter(node);
+    progress = createToastProgressBar(node, totalMs);
     startTimer();
   }
 
