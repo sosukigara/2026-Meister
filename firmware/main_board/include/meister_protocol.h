@@ -87,7 +87,7 @@ constexpr size_t kPayloadEstop         = 2;                                     
 constexpr size_t kPayloadHeartbeat     = sizeof(uint32_t) + 1;                  // 5
 constexpr size_t kPayloadState         = 1 + 1 + 1 + 1 + 2 + 2 + 4;             // 12
 constexpr size_t kPayloadError         = 1 + 1 + sizeof(int16_t);               // 4
-constexpr size_t kPayloadImu           = sizeof(int16_t) + 1;                   // 3
+constexpr size_t kPayloadImu           = 3 * sizeof(int16_t) + 1;               // 7 (yaw, calib, roll, pitch)
 constexpr size_t kPayloadArmFeedback   = kNumArmServos * sizeof(int16_t);       // 8
 constexpr size_t kPayloadSteerFeedback = kNumSteeringServos * sizeof(int16_t);  // 8
 constexpr size_t kPayloadServoHealth   = 1 + 2 + 2 + 1 + 1 + 1;                 // 8
@@ -166,7 +166,8 @@ size_t EncodeState(uint8_t* buf, size_t cap, uint8_t seq, uint8_t stateFlags,
                    uint16_t rxCrcErr = 0, uint16_t busErrCnt = 0, uint32_t uptimeMs = 0);
 size_t EncodeError(uint8_t* buf, size_t cap, uint8_t seq, uint8_t errorCode,
                    uint8_t detailId = 0, int16_t detailVal = 0);
-size_t EncodeImu(uint8_t* buf, size_t cap, uint8_t seq, int16_t yawTenths, uint8_t calib);
+size_t EncodeImu(uint8_t* buf, size_t cap, uint8_t seq, int16_t yawTenths, uint8_t calib,
+                 int16_t rollTenths = 0, int16_t pitchTenths = 0);
 size_t EncodeArmFeedback(uint8_t* buf, size_t cap, uint8_t seq,
                          const int16_t (&angle)[kNumArmServos]);
 size_t EncodeSteerFeedback(uint8_t* buf, size_t cap, uint8_t seq,

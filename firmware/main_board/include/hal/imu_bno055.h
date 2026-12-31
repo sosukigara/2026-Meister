@@ -18,6 +18,9 @@ InitStatus pollInit(uint32_t nowMs);
 
 bool ready();
 
+// Reads Euler attitude in 0.1 deg (CCW yaw 0..3600, signed roll/pitch) and raw CALIB_STAT byte.
+bool readEuler(int16_t* yawTenths, int16_t* rollTenths, int16_t* pitchTenths, uint8_t* calib);
+
 // Reads heading in 0.1 deg (0..3600) and raw CALIB_STAT byte.
 bool readYaw(int16_t* yawTenths, uint8_t* calib);
 

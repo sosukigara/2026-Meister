@@ -1,5 +1,6 @@
 #include "umeonigiri_serial_bridge/feedback_publisher.hpp"
 
+#include <cmath>
 #include <memory>
 #include <utility>
 
@@ -41,15 +42,21 @@ void FeedbackPublisher::PublishImu(const ImuReport& imu) {
   auto msg = std::make_unique<sensor_msgs::msg::Imu>();
   msg->header.stamp = node_.now();
   msg->header.frame_id = "imu_link";
-  const YawQuat q = YawTenthsToQuat(imu.yaw_tenths);
-  msg->orientation.x = 0.0;
-  msg->orientation.y = 0.0;
-  msg->orientation.z = q.z;
-  msg->orientation.w = q.w;
-  // Yaw-only quaternion (roll/pitch unmeasured -> huge variance so tilt compensation/EKF ignore them).
+  // Intrinsic ZYX Euler (0.1 deg) -> quaternion (REP-103)
+  constexpr double kHalfDegToRad = M_PI / 3600.0;
+  const double hy = static_cast<double>(imu.yaw_tenths) * kHalfDegToRad;
+  const double hp = static_cast<double>(imu.pitch_tenths) * kHalfDegToRad;
+  const double hr = static_cast<double>(imu.roll_tenths) * kHalfDegToRad;
+  const double cy = std::cos(hy), sy = std::sin(hy);
+  const double cp = std::cos(hp), sp = std::sin(hp);
+  const double cr = std::cos(hr), sr = std::sin(hr);
+  msg->orientation.w = cr * cp * cy + sr * sp * sy;
+  msg->orientation.x = sr * cp * cy - cr * sp * sy;
+  msg->orientation.y = cr * sp * cy + sr * cp * sy;
+  msg->orientation.z = cr * cp * sy - sr * sp * cy;
   msg->orientation_covariance = {
-      1e6, 0.0, 0.0,
-      0.0, 1e6, 0.0,
+      0.005, 0.0, 0.0,
+      0.0, 0.005, 0.0,
       0.0, 0.0, 0.0015};
   // -1 marks angular velocity and linear acceleration as unavailable.
   msg->angular_velocity_covariance[0] = -1.0;

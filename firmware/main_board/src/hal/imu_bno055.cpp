@@ -159,11 +159,12 @@ InitStatus pollInit(uint32_t nowMs) {
 
 bool ready() { return gPhase == InitPhase::kReady; }
 
-bool readYaw(int16_t* yawTenths, uint8_t* calib) {
-  if (gPhase != InitPhase::kReady || yawTenths == nullptr || calib == nullptr) {
+bool readEuler(int16_t* yawTenths, int16_t* rollTenths, int16_t* pitchTenths, uint8_t* calib) {
+  if (gPhase != InitPhase::kReady || yawTenths == nullptr || rollTenths == nullptr ||
+      pitchTenths == nullptr || calib == nullptr) {
     return false;
   }
-  uint8_t raw[2] = {};
+  uint8_t raw[6] = {};
   if (!readRegs(kRegEulerHeading, raw, sizeof(raw))) {
     gPhase = InitPhase::kFailed;
     return false;
@@ -174,6 +175,11 @@ bool readYaw(int16_t* yawTenths, uint8_t* calib) {
     gPhase = InitPhase::kFailed;
     return false;
   }
+  const int16_t rollRaw = static_cast<int16_t>(
+      static_cast<uint16_t>(raw[2]) | static_cast<uint16_t>(static_cast<uint16_t>(raw[3]) << 8));
+  const int16_t pitchRaw = static_cast<int16_t>(
+      static_cast<uint16_t>(raw[4]) | static_cast<uint16_t>(static_cast<uint16_t>(raw[5]) << 8));
+
   uint8_t calibByte = 0;
   if (!readRegs(kRegCalibStat, &calibByte, 1)) {
     gPhase = InitPhase::kFailed;
@@ -186,8 +192,18 @@ bool readYaw(int16_t* yawTenths, uint8_t* calib) {
   *yawTenths = (cwTenths == 0u || cwTenths >= 3600u)
                    ? 0
                    : static_cast<int16_t>(3600u - cwTenths);
+  const int32_t rollScaled = static_cast<int32_t>(rollRaw) * 5;
+  const int32_t pitchScaled = static_cast<int32_t>(pitchRaw) * 5;
+  *rollTenths = static_cast<int16_t>((rollScaled + (rollScaled >= 0 ? 4 : -4)) / 8);
+  *pitchTenths = static_cast<int16_t>((pitchScaled + (pitchScaled >= 0 ? 4 : -4)) / 8);
   *calib = calibByte;
   return true;
+}
+
+bool readYaw(int16_t* yawTenths, uint8_t* calib) {
+  int16_t roll = 0;
+  int16_t pitch = 0;
+  return readEuler(yawTenths, &roll, &pitch, calib);
 }
 
 }  // namespace imu_bno055
