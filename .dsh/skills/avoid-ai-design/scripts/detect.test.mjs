@@ -185,3 +185,76 @@ test("v0.5: stack score marks six or more distinct tells as a template", () => {
   const s = Object.values(out.stacks)[0];
   assert.ok(s.distinct >= 6 && s.template === true);
 });
+
+test("v0.6: product UI (A1-A5)", () => {
+  const dash = `export default function Dashboard() {
+    return (<main>
+      <div className="grid grid-cols-4 gap-4">
+        <div><p>Total Revenue</p><p className="text-2xl">$45,231.89</p><p>+20.1% from last month</p></div>
+        <div><p>Subscriptions</p><p className="text-2xl">+2350</p><p>+180.1% from last month</p></div>
+      </div>
+      <section><h3>AI Insights</h3><p>Your signups rose this week.</p></section>
+      <section><h3>Tip of the day</h3><p>Pin your favorite reports.</p></section>
+      <section><h3>Getting started</h3><ul><li>Invite your team</li></ul></section>
+      <section><p>No reports yet</p><p>Get started by creating your first report.</p></section>
+      <Toast title="Something went wrong" />
+    </main>);
+  }`;
+  const found = ids(put("v6/Dashboard.tsx", dash));
+  for (const id of ["A2", "A3", "A4", "A5"]) assert.ok(found.has(id), `expected ${id}`);
+  const onboarding = `export function Onboarding() {
+    const steps = [{ title: "Welcome" }, { title: "Connect" }, { title: "Invite" }];
+    return (<div>
+      <h1>{steps[i].title}</h1>
+      <div className="flex gap-2">{steps.map((_, n) => <span key={n} className="rounded-full h-2 w-2 bg-gray-300" />)}</div>
+      <button>Skip</button><button>Next</button>
+    </div>);
+  }`;
+  assert.ok(ids(put("v6/Onboarding.tsx", onboarding)).has("A1"));
+});
+
+test("v0.6: tilted mockup (L12), placeholders (IM6), initial-only testimonials (CP9), starter leftovers (F3), mono controls (SD4m)", () => {
+  const html = `<!doctype html><html><head><title>Create Next App</title><style>
+    .shot { transform: perspective(1200px) rotateX(12deg); }
+    button { font-family: "JetBrains Mono", monospace; }
+  </style></head><body>
+    <img class="shot" src="app.png" alt="">
+    <blockquote>Changed how we ship. <cite>Sarah K., Product Manager</cite></blockquote>
+    <blockquote>We cut churn in half. <cite>Mike T., Founder</cite></blockquote>
+    <p>Acme Inc · m@example.com</p>
+    <button>Run</button>
+  </body></html>`;
+  const found = ids(put("v6/page.html", html));
+  for (const id of ["L12", "IM6", "CP9", "F3", "SD4m"]) assert.ok(found.has(id), `expected ${id}`);
+});
+
+test("v0.6: no false positives on a specific error and a real empty state", () => {
+  const ok = `<!doctype html><html><head><style>a:focus-visible{outline:2px solid #333}</style></head><body>
+    <p>Couldn't save the report: the event source "billing" is disconnected. Reconnect it in Sources.</p>
+    <p>This cohort has no users who signed up in week 32.</p>
+  </body></html>`;
+  const found = ids(put("v6/ok.html", ok));
+  for (const id of ["A2", "A3", "CP9"]) assert.ok(!found.has(id), `did not expect ${id}`);
+});
+
+test("v0.7: a red status color on cream is not the Claude look (SD1), a clay accent still is", () => {
+  const status = "<style>:root{--ground:#f5f4ef;--accent:#1e6b58;--neg:#b3452c}body{background:var(--ground)}.cta{background:var(--accent)}.delta{color:var(--neg)}.st-Lost{color:#9a3a2d}input:invalid{border-color:#c2412d}</style><h1>Orders</h1>";
+  const found = ids(put("v7/status.html", status));
+  assert.ok(!found.has("SD1"), "status red is not an accent");
+  assert.ok(found.has("SD9"), "the cream ground is still reported");
+  const clay = "<style>:root{--ground:#f5f4ef;--accent:#b8432a}body{background:var(--ground)}.cta{background:var(--accent)}</style><h1>Bread</h1>";
+  assert.ok(ids(put("v7/clay.html", clay)).has("SD1"));
+});
+
+test("v0.7: flat vivid hero (SD10), CSS and Tailwind, and no hit on a small accent or a pale ground", () => {
+  assert.ok(ids(put("v7/yellow.html", "<style>.hero{background:#ffd126}</style><header class='hero'><h1>Ship it</h1></header>")).has("SD10"));
+  assert.ok(ids(put("v7/pink.html", "<style>:root{--bg:#f3bcc6}body{background:var(--bg)}</style><h1>Bread</h1>")).has("SD10"));
+  assert.ok(ids(put("v7/tw.html", "<body><header class=\"bg-yellow-300 p-8\"><h1>Notes</h1></header></body>")).has("SD10"));
+  assert.ok(!ids(put("v7/btn.html", "<style>body{background:#fff}.hero .btn{background:#ffd126}</style><h1>Notes</h1>")).has("SD10"));
+  assert.ok(!ids(put("v7/pale.html", "<style>body{background:#eef1ef}</style><h1>Trees</h1>")).has("SD10"));
+});
+
+test("v0.7: stock cast of names (CP10) needs three of them", () => {
+  assert.ok(ids(put("v7/cast.html", "<td>Priya Raman</td><td>Marcus Webb</td><td>Maya Chen</td>")).has("CP10"));
+  assert.ok(!ids(put("v7/team.html", "<td>Priya Raman</td><td>Olga Sidorova</td><td>Kenji Mori</td>")).has("CP10"));
+});

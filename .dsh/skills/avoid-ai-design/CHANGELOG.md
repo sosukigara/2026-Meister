@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.0 (2026-12-22)
+
+A new model shipped, so we measured what it falls back on: 40 pages, the same ten briefs on Opus 5.5 and Opus 5.6. The cream look went away and a new one took its place.
+
+### Added
+
+- **SD10, the flat vivid color block as the hero.** All 14 Opus 5.6 marketing pages opened on a colored ground, four of them nearly the same yellow. The scanner reports the vivid yellow, pink, and sky grounds.
+- **CP10, the model's stock cast of names.** A Priya appeared on 12 of the 40 pages. Reported at three or more names from the list in one file.
+- **K15, pill-shaped buttons by reflex.** Named in Anthropic's Opus 5.5 guide. In the catalog only: our own test found them on 1 of 20 pages per model, so the scanner does not flag them.
+- **`docs/model-defaults.md`**, with the briefs, settings, counts, and limits of the test, and `docs/model-defaults.png`, seven prompts side by side.
+- 75 scanner rules, 93 catalog tells, 21 regression tests. Catalog sources 34 to 36.
+
+### Fixed
+
+- **SD1 no longer mistakes a status color for the accent.** A red used only for errors, losses, or warnings on an off-white page was reported as cream plus terracotta. Four of 18 SD1 reports on the Opus 5.5 pages were wrong this way. Those pages now get SD9 when the ground is cream.
+
+## 0.6.0 (2026-12-07)
+
+The skill looked at landing pages. Generated apps converge inside the product too, so this release covers the screens behind the sign-in.
+
+### Added
+
+- **Product UI (A1 to A5), a new catalog category, all checked by the scanner:** the templated three-slide onboarding (A1), the stock empty state, "No projects yet, create your first project" (A2), vague error copy, "Something went wrong" (A3), the overstuffed dashboard with an AI-insights banner, tip of the day, and getting-started checklist (A4), and the stock KPI card row with "+20.1% from last month" (A5).
+- **Four more tells:** the tilted product mockup (L12), template placeholder content such as "Acme Inc" and "m@example.com" (IM6), testimonials signed "Sarah K." (CP9), and framework starters left in, such as "Create Next App" and `vite.svg` (F3). SD4m now also flags monospace on buttons and inputs.
+- 73 scanner rules and 90 catalog tells. 18 regression tests, including false-positive checks for a specific error message and a real empty state.
+- **An app demo.** `examples/demo/app-slop.html` is the Cadence dashboard as an AI tool builds it (21 findings); `app-refined.html` is the same data on the Cohort design system, built around one question (no findings). `docs/demo-app.png` shows both. `AUDIT.md` section 7 has the run.
+- Catalog sources 30 to 33: Built In on stock product UI (Nov 25, 2026), Paralect, Sailop, and DIXI's HTTP Archive counts for shadcn/ui.
+
 ## 0.5.0 (2026-11-15)
 
 Both model vendors now publish lists of the looks their own models fall back on. This release checks for the new names, and admits that this repo's own demo was one of them.

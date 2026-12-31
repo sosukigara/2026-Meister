@@ -20,7 +20,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const VERSION = "0.5.0";
+const VERSION = "0.7.0";
 const SEV = { P0: 0, P1: 1, P2: 2 };
 const STACK = 6; // distinct tells in one file at which the page reads as a template
 const EXT = new Set([".html", ".htm", ".css", ".scss", ".sass", ".less", ".js", ".jsx", ".ts", ".tsx",
@@ -79,6 +79,10 @@ const is = {
   espresso: (c) => { const { h, s, l } = hsl(c); return inHue(h, 10, 45) && s >= 12 && l <= 22; },
   sand: (c) => { const { h, s, l } = hsl(c); return inHue(h, 20, 60) && s >= 12 && l >= 72 && l < 99.5; },
   orange: (c) => { const { h, s, l } = hsl(c); return inHue(h, 12, 42) && s >= 60 && l >= 40 && l <= 65; },
+  // the flat, vivid hero grounds counted on Opus 5.6 pages (SD10)
+  heroYellow: (c) => { const { h, s, l } = hsl(c); return inHue(h, 40, 56) && s >= 85 && l >= 50 && l <= 75; },
+  heroPink: (c) => { const { h, s, l } = hsl(c); return inHue(h, 335, 360) && s >= 60 && l >= 75 && l <= 92; },
+  heroSky: (c) => { const { h, s, l } = hsl(c); return inHue(h, 190, 212) && s >= 60 && l >= 65 && l <= 88; },
   chromatic: (c) => { const { s, l } = hsl(c); return s >= 12 && l >= 6 && l <= 97; },
 };
 const TW_HEX = { "zinc-950": "#09090b", "neutral-950": "#0a0a0a", "stone-950": "#0c0a09", "gray-950": "#030712",
@@ -142,6 +146,22 @@ const EFFECTS = /\b(Spotlight|BackgroundBeams|BackgroundBeamsWithCollision|Anima
 const HEADLINE_FLUFF = /\b(elevate your|build the future|all-in-one (?:platform|solution|workspace)|scale without limits|unleash the power|revolutioni[sz]e (?:your|the way)|transform (?:your|the way)|supercharge your|reimagine (?:your|how)|next-generation|the future of \w+ is here)\b/i;
 const SUPERLATIVES = /\b(seamless(?:ly)?|cutting-edge|best-in-class|world-class|powerful|robust|effortless(?:ly)?|game-?changing|next-level|state-of-the-art|revolutionary|blazing(?:ly)?[- ]fast)\b/gi;
 
+// A red or rust that only marks errors, losses, or warnings is a status color, not the page's accent.
+const STATUS = /(?:^|[-_.:\s])(?:neg(?:ative)?|down|danger|warn(?:ing)?|err(?:or)?|bad|del(?:eted?)?|loss|lost|critical|destructive|alert|overdue|late|fail(?:ed|ure)?|invalid)(?=$|[-_.:\s,\d])/i;
+function hasClayAccent(ctx) {
+  let inCss = false;
+  for (const r of ctx.rules) for (const decl of r.body.split(";")) {
+    const clay = [...decl.matchAll(COLOR_RE)].map((m) => parseColor(m[0])).some((c) => c && is.terracotta(c));
+    if (!clay) continue;
+    inCss = true;
+    const name = decl.match(/^\s*--([\w-]+)\s*:/);
+    if (!STATUS.test(name ? name[1] : r.sel)) return true;
+  }
+  return !inCss && ctx.allColors.some(is.terracotta);
+}
+// First names the test pages in docs/model-defaults.md kept reusing (CP10).
+const STOCK_NAMES = /\b(Priya|Marcus|Maya|Tom|Daniel|Hannah|Ruth|Dana|Owen|Lena|Ines)\b(?=\s+[A-Z][a-z]+|\s*["'<,])/g;
+
 function cssRuleHits(ctx, pred) { return ctx.rules.filter(pred).map((r) => ({ idx: r.idx + (r.sel.length ? 0 : 0) })); }
 
 const RULES = [
@@ -151,7 +171,7 @@ const RULES = [
     run(ctx) {
       const tw = ctx.classAttrs.some((c) => /\bbg-(amber|orange|yellow)-50\b|\bbg-\[#f[0-9a-f]{5}\]/i.test(c.cls)) &&
         ctx.classAttrs.some((c) => /\b(text|bg)-(orange|amber)-(6|7)00\b|\[#(d97757|c96442|cc785c)\]/i.test(c.cls));
-      const css = ctx.pageBg && is.cream(ctx.pageBg) && ctx.allColors.some(is.terracotta);
+      const css = ctx.pageBg && is.cream(ctx.pageBg) && hasClayAccent(ctx);
       if (!tw && !css) return [];
       const m = ctx.text.search(/#d97757|#f4f1ea|terracotta|clay/i);
       return [{ idx: Math.max(0, m), note: css ? `page ground ${fmt(ctx.pageBg)} + a terracotta/clay accent` : "Tailwind cream + orange/amber accent" }];
@@ -181,8 +201,11 @@ const RULES = [
         const px = fs[2] === "px" ? +fs[1] : +fs[1] * 16; return px <= 12.5;
       }).map((r) => ({ idx: r.idx }));
       const tw = clsHits(ctx, (c) => /\bfont-mono\b/.test(c) && /\btext-(xs|\[1[0-2]px\]|\[\d\.?\d*rem\])/.test(c));
+      // mono on controls: buttons and inputs set in a code face for "technical" flavor
+      const ctl = ctx.rules.filter((r) => /(^|[\s,>])(button|input|select|textarea|\.btn[\w-]*)\b/i.test(r.sel) && /font-family\s*:\s*([^;]+)/.test(r.body) && MONO.test(ctx.resolve(r.body.match(/font-family\s*:\s*([^;]+)/)[1])))
+        .map((r) => ({ idx: r.idx, note: "mono on controls" }));
       const hits = [...css, ...tw];
-      return hits.length >= 3 ? hits : [];
+      return [...(hits.length >= 3 ? hits : []), ...ctl];
     } },
   { id: "SD4d", sev: "P2", name: "Template chrome: meta strings joined with middle dots",
     why: "'A · B · C' metadata strings are a stock chrome move, not a decision about this content.",
@@ -226,9 +249,25 @@ const RULES = [
       let note = null;
       if ((bg && is.slate(bg)) || twBg(/\bbg-(slate|blue|sky)-(900|950)\b|\bbg-\[#0f172a\]/)) note = "dark blue / slate ground";
       else if ((bg && is.espresso(bg) && ctx.allColors.some(is.orange)) || (twBg(/\bbg-(stone|amber|orange)-(900|950)\b/) && ctx.classAttrs.some((c) => /\b(text|bg)-(orange|amber)-(400|500|600)\b/.test(c.cls)))) note = "espresso ground + orange accent";
-      else if (bg && is.sand(bg) && !(is.cream(bg) && ctx.allColors.some(is.terracotta))) note = "beige / sand / cream ground";
+      else if (bg && is.sand(bg) && !(is.cream(bg) && hasClayAccent(ctx))) note = "beige / sand / cream ground";
       else if (twBg(/\bbg-(amber|orange|yellow)-(50|100)\b/) && !ctx.classAttrs.some((c) => /\b(text|bg)-(orange|amber)-(6|7)00\b/.test(c.cls))) note = "beige / sand / cream ground";
       return note ? [{ idx: Math.max(0, ctx.text.search(/<body\b|background/)), note: bg ? `${note} (${fmt(bg)})` : note }] : [];
+    } },
+  { id: "SD10", sev: "P2", name: "Flat vivid color block as the hero",
+    why: "A hero flooded with one flat yellow, pink, or sky blue under a heavy sans headline is what replaced cream on Opus 5.6 test pages, whatever the product.",
+    run(ctx) {
+      const kind = (c) => is.heroYellow(c) ? "yellow" : is.heroPink(c) ? "pink" : is.heroSky(c) ? "sky blue" : null;
+      for (const r of ctx.rules) {
+        if (!r.sel.split(",").some((s) => /^(?:body|html|header|(?:header|section|div)?[.#](?:hero|top|band|masthead|banner|intro)(?:-section)?)$/i.test(s.trim()))) continue;
+        const m = r.body.match(/(?:^|[;\s])background(?:-color)?\s*:\s*([^;]+)/);
+        if (!m || /gradient|url\(/.test(m[1])) continue;
+        const c = ctx.colorsIn(m[1])[0], k = c && kind(c);
+        if (k) return [{ idx: r.idx, note: `flat ${k} ground ${fmt(c)}` }];
+      }
+      // Tailwind: only the page root, the header, or the first section
+      const m = ctx.text.match(/<(?:body|header|section)\b[^>]*class(?:Name)?=["']([^"']*)["']/);
+      return m && /(?:^|\s)bg-(?:(?:yellow|amber)-(?:300|400)|pink-(?:200|300)|rose-(?:200|300)|sky-(?:200|300))(?=\s|$)/.test(m[1]) && !/\bbg-gradient|\bbg-linear/.test(m[1])
+        ? [{ idx: m.index, note: "Tailwind flat vivid ground" }] : [];
     } },
 
   // ── Typography ──
@@ -452,6 +491,11 @@ const RULES = [
     why: "Spotlights, animated beams, shimmer buttons, 3D tilt cards: the same effects across dozens of launches.",
     run: (ctx) => [...matches(ctx.text, new RegExp(`<${EFFECTS.source.replace(/^\\b/, "")}|components\\/(?:magicui|aceternity|ui\\/(?:spotlight|background-beams|animated-beam|shimmer-button|number-ticker|border-beam|meteors|marquee|sparkles|lamp|3d-card|aurora-background))`))]
       .map((m) => ({ idx: m.index, note: (m[1] || m[0]).replace(/^</, "") })) },
+  { id: "L12", sev: "P2", name: "Tilted product mockup",
+    why: "A screenshot leaning back in 3D perspective is the stock hero shot; it makes the product harder to read in order to look dynamic.",
+    run: (ctx) => [...ctx.rules.filter((r) => /perspective\s*\(|perspective\s*:/.test(r.body) && /rotate[XY]?\(\s*-?\d|rotate3d/.test(r.body)).map((r) => ({ idx: r.idx })),
+      ...idxOf(/transform\s*:\s*perspective\([^)]*\)\s*rotate[XY]\(/i)(ctx),
+      ...clsHits(ctx, (c) => /\[transform:perspective\([^\]]*rotate|\brotate-x-\d+|\[transform:rotateX\(/.test(c))].filter((h, i, a) => a.findIndex((x) => x.idx === h.idx) === i) },
   { id: "K13", sev: "P2", name: "Pulsing status dot",
     why: "A pinging green dot beside 'Live' or 'Now in beta' signals activity the page does not have.",
     run: (ctx) => [...clsHits(ctx, (c) => /\banimate-ping\b/.test(c) || (/\banimate-pulse\b/.test(c) && /\brounded-full\b/.test(c) && /\b(h|w|size)-(1\.5|2|2\.5|3)\b/.test(c))),
@@ -545,6 +589,20 @@ const RULES = [
         /\b(?:[Ii]t'?s|[Tt]his is|[Ii]t is) not (?:just )?(?:a |an )?[^.,;\n]{1,30}[,;]\s*(?:it'?s|it is)\b/,
       ].flatMap((re) => [...matches(t, re)].map((m) => ({ idx: m.index + (m[0].length - m[0].trimStart().length), note: m[0].trim().slice(0, 48) })));
     } },
+  { id: "CP9", sev: "P2", name: "Testimonials signed with a first name and an initial",
+    why: "'Sarah K., Product Manager' cannot be checked by anyone; real testimonials carry a full name, a company, or a link.",
+    run(ctx) {
+      const t = ctx.visible.replace(/<[^>]+>/g, (s) => " ".repeat(s.length));
+      const h = [...matches(t, /(?:^|[\s(—–-])[A-Z][a-z]{2,12} [A-Z]\.(?=\s*(?:,|\s{2,}|$|\n|·|\||—|–|-\s))/m)].map((m) => ({ idx: m.index + (m[0].length - m[0].trimStart().length), note: m[0].trim() }));
+      return h.length >= 2 ? h : [];
+    } },
+  { id: "CP10", sev: "P2", name: "The model's stock cast of names",
+    why: "Generated sample data draws on the same few people: a Priya appeared on 12 of 40 test pages, across two models. Fine in a fixture, a giveaway on a shipped page.",
+    run(ctx) {
+      const seen = new Map();
+      for (const m of matches(ctx.text, STOCK_NAMES)) if (!seen.has(m[1])) seen.set(m[1], m.index);
+      return seen.size >= 3 ? [{ idx: Math.min(...seen.values()), note: [...seen.keys()].join(", ") }] : [];
+    } },
   { id: "CP8", sev: "P2", name: "Unsourced social-proof claim",
     why: "'Trusted by 10,000+ teams' with no names, link, or source is placeholder proof, often for a product with no users yet.",
     run: (ctx) => [...matches(ctx.visible.replace(/<[^>]+>/g, (s) => " ".repeat(s.length)),
@@ -559,14 +617,55 @@ const RULES = [
   { id: "IM5", sev: "P1", name: "A five-star row on every testimonial",
     why: "Five of five stars above each quote is decoration, not a rating anyone gave.",
     run: (ctx) => idxOf(/★{5}|(?:<Star(?:Icon)?\b[^>]*\/>\s*){5}|(?:\[\.\.\.Array\(5\)\]|Array\.from\(\{\s*length\s*:\s*5\s*\}|Array\(5\)\.fill|\[\s*1\s*,\s*2\s*,\s*3\s*,\s*4\s*,\s*5\s*\])[\s\S]{0,200}?(?:<Star|★)/)(ctx) },
+  { id: "IM6", sev: "P1", name: "Template placeholder content left in",
+    why: "'Acme Inc', 'm@example.com', 'John Doe', 'Lorem ipsum': the example data from a starter or a component docs page, shipped as if it were real.",
+    run: (ctx) => [...matches(ctx.visible, /\bAcme(?: Inc\.?| Corp\.?| Co\.?)\b|\b[mj]@example\.com\b|\b(?:john|jane)(?:\.doe)?@(?:example|acme)\.com\b|\b(?:John|Jane) Doe\b|\blorem ipsum\b/i)]
+      .map((m) => ({ idx: m.index, note: m[0] })) },
   { id: "F1", sev: "P1", name: "Generator signature left in",
     why: "lovable-tagger, v0/Bolt meta tags, or builder attribution tell everyone which tool shipped it.",
     run: idxOf(/lovable-tagger|lovable\.dev|gpt-?engineer|v0\.dev|v0\.app|bolt\.new|name=["']generator["'][^>]*content=["'](?:v0|Lovable|Bolt)/i) },
+  { id: "F3", sev: "P1", name: "Framework starter left in",
+    why: "'Create Next App', 'Vite + React', the next.svg / vite.svg logos, 'Get started by editing': the scaffold shipped as the product.",
+    run: idxOf(/Create Next App|Generated by create next app|Vite \+ React(?: \+ TS)?|<title>\s*Vite App\s*<\/title>|Get started by editing|\/(?:next|vercel|vite)\.svg["']|Edit <code>src\/App\.[jt]sx<\/code>|count is \{count\}/) },
   { id: "F2", sev: "P2", name: "Section-label comments",
     why: "'{/* Hero Section */}', '<!-- Features Section -->' on every block: the comment trail generated pages leave behind.",
     run(ctx) {
       const h = [...matches(ctx.text, /(?:\{\s*\/\*|<!--|\/\/)\s*(?:Hero|Features?|Pricing|Testimonials?|CTA|Call to Action|FAQ|Footer|Header|Navigation|Navbar|Stats|Logos?|Logo Cloud|How It Works|Main Content|Social Proof)(?:\s+Section)?\s*(?:\*\/\s*\}|-->|$)/im)].map((m) => ({ idx: m.index }));
       return h.length >= 3 ? h : [];
+    } },
+
+  // ── Product UI (the app behind the landing page) ──
+  { id: "A1", sev: "P2", name: "Templated onboarding",
+    why: "Three slides, a big headline each, one button, progress dots along the bottom: the onboarding every generated app ships, whatever the first task is.",
+    run(ctx) {
+      if (!/onboard|welcome|walkthrough|tour/i.test(ctx.rel + ctx.text.slice(0, 4000))) return [];
+      const dots = /\.map\([^)]*\)\s*=>[\s\S]{0,200}?rounded-full[^"'`]*\b(?:h|w|size)-(?:1\.5|2|2\.5)\b|class(?:Name)?=["'][^"']*\b(?:dots|progress-dots|step-dots|pagination-dots)\b/;
+      const nav = /\b(?:Skip|Next|Continue)\b/;
+      const steps = /step\s*\{?\s*\w*\s*\+?\s*1?\s*\}?\s*of\s*\{?\s*\w*\.?length|Step \d of \d/i;
+      return (dots.test(ctx.text) || steps.test(ctx.text)) && nav.test(ctx.text) ? [{ idx: Math.max(0, ctx.text.search(dots.test(ctx.text) ? dots : steps)) }] : [];
+    } },
+  { id: "A2", sev: "P2", name: "Stock empty state",
+    why: "'No projects yet. Get started by creating your first project.' with a friendly illustration: the empty state that teaches nothing about this product.",
+    run: (ctx) => [...matches(ctx.visible.replace(/<[^>]+>/g, (s) => " ".repeat(s.length)),
+      /\bno [a-z]+(?: [a-z]+)? (?:yet|found)\b|\bnothing (?:here|to show|to see) (?:yet|here)\b|\bget started by (?:creating|adding|connecting)\b|\bcreate your first [a-z]+\b|\byou (?:don'?t|do not) have any [a-z]+ yet\b/i)]
+      .map((m) => ({ idx: m.index, note: m[0] })) },
+  { id: "A3", sev: "P1", name: "Vague error copy",
+    why: "'Something went wrong. Please try again.' tells the person neither what failed nor what to do; Anthropic lists apologetic, vague errors among the defaults.",
+    run: (ctx) => [...matches(ctx.text, /["'`>]\s*(?:Oops[!.,]?\s*)?(?:Something went wrong|An (?:unexpected |unknown )?error (?:has )?occurred|Please try again later|Oops[!.]|Uh oh[!.]|Whoops[!.])/i)]
+      .map((m) => ({ idx: m.index, note: m[0].replace(/^["'`>]\s*/, "") })) },
+  { id: "A4", sev: "P1", name: "Overstuffed dashboard",
+    why: "An AI-insight banner, a tip of the day, a getting-started checklist, and a what's-new box on one screen: every module a dashboard could have, none chosen for this user's job.",
+    run(ctx) {
+      const t = ctx.visible.replace(/<[^>]+>/g, " ");
+      const mods = [/\bAI (?:insights?|summary|suggestions?)\b/i, /\b(?:pro )?tip of the day\b|\bquick tip\b|\bpro tip\b/i, /\bgetting started\b|\bsetup (?:checklist|guide)\b|\bcomplete your (?:setup|profile)\b/i,
+        /\bwhat'?s new\b|\bchangelog\b|\bnew features?\b/i, /\brecent activity\b/i, /\bquick actions\b/i, /\bupgrade to pro\b/i].filter((re) => re.test(t));
+      return mods.length >= 3 ? [{ idx: Math.max(0, ctx.visible.search(/AI (?:insight|summary)|tip of the day|getting started|what'?s new|recent activity|quick actions/i)), note: `${mods.length} stock modules on one screen` }] : [];
+    } },
+  { id: "A5", sev: "P1", name: "The stock KPI card row",
+    why: "Four cards, a big number each, '+20.1% from last month' in green: the shadcn dashboard example, copied down to its sentence.",
+    run(ctx) {
+      const h = [...matches(ctx.visible.replace(/<[^>]+>/g, (s) => " ".repeat(s.length)), /[+\-−]\s?\d+(?:\.\d+)?%\s+(?:from|vs\.?|since|compared to) last (?:month|week|year|period)/i)].map((m) => ({ idx: m.index, note: m[0] }));
+      return h.length >= 2 ? h : [];
     } },
 
   // ── Craft & accessibility (whole-page checks) ──
