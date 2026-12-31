@@ -57,7 +57,7 @@ static_assert(1000 % MSTE_FEEDBACK_HZ == 0,
 #endif
 
 #ifndef MSTE_IMU_HZ
-#define MSTE_IMU_HZ 20
+#define MSTE_IMU_HZ 50
 #endif
 static_assert(1000 % MSTE_IMU_HZ == 0,
               "MSTE_IMU_HZ must divide 1000");

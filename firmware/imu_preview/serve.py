@@ -42,7 +42,7 @@ FB_HEADER = b"\xA5\x5A"
 FB_FRAME_PAYLOAD_SIZES: Dict[int, int] = {
     0x81: 12,  # FB_STATE
     0x82: 4,   # FB_ERROR
-    0x83: 3,   # FB_IMU (int16 yaw tenths + uint8 calib)
+    0x83: 7,   # FB_IMU (int16 yaw + uint8 calib + int16 roll + int16 pitch)
     0x84: 8,   # FB_ARM
     0x85: 8,   # FB_STEER
     0x86: 8,   # FB_HEALTH
@@ -247,9 +247,14 @@ def decode_fb_frame(frame: bytes) -> Optional[Dict[str, Any]]:
         "payload": bytes(frame[4 : total_size - 1]),
     }
     if frame_type == FB_IMU_TYPE:
-        yaw_tenths = struct.unpack_from("<h", decoded["payload"], 0)[0]
-        decoded["yaw"] = (yaw_tenths / 10.0) % 360.0
-        decoded["calib"] = decode_bno055_calib(decoded["payload"][2])
+        yaw_tenths, calib_raw, roll_tenths, pitch_tenths = struct.unpack_from(
+            "<hBhh", decoded["payload"], 0
+        )
+        # main_board encodes REP-103 CCW yaw; convert to CW heading for the viewer.
+        decoded["yaw"] = (360.0 - (yaw_tenths / 10.0)) % 360.0
+        decoded["roll"] = roll_tenths / 10.0
+        decoded["pitch"] = pitch_tenths / 10.0
+        decoded["calib"] = decode_bno055_calib(calib_raw)
     return decoded
 
 
@@ -261,11 +266,13 @@ def sample_from_fb_frame(frame: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     calib = frame.get("calib")
     if not isinstance(yaw, (int, float)) or not isinstance(calib, dict):
         return None
+    roll = frame.get("roll")
+    pitch = frame.get("pitch")
     return {
         "source": "fb_imu",
         "yaw": float(yaw),
-        "roll": None,
-        "pitch": None,
+        "roll": float(roll) if isinstance(roll, (int, float)) else None,
+        "pitch": float(pitch) if isinstance(pitch, (int, float)) else None,
         "calib": calib,
     }
 
@@ -625,7 +632,8 @@ def serial_worker(
         try:
             while not stop_event.is_set():
                 try:
-                    data = ser.read(512)
+                    pending = ser.in_waiting
+                    data = ser.read(min(512, pending) if pending > 0 else 1)
                 except Exception as exc:
                     _log(f"serial read error on {port}: {exc}")
                     state.set_port(port, False, f"serial read error: {exc}")

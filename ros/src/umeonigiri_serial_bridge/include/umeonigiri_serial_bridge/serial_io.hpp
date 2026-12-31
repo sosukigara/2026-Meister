@@ -79,10 +79,12 @@ struct ServoHealth {
 
 ServoHealth DecodeServoHealthFrame(const meister::proto::Frame& frame);
 
-/// Decoded FB_IMU frame; yaw_tenths is raw BNO055 heading [0.1 deg].
+/// Decoded FB_IMU frame; yaw_tenths is CCW [0.1 deg, 0..3600], roll/pitch_tenths signed [0.1 deg].
 struct ImuReport {
   int16_t yaw_tenths = 0;
   uint8_t calib = 0;  // BNO055 CALIB_STAT (sys/gyro/acc/mag, 2 bits each)
+  int16_t roll_tenths = 0;
+  int16_t pitch_tenths = 0;
 };
 
 ImuReport DecodeImuFrame(const meister::proto::Frame& frame);

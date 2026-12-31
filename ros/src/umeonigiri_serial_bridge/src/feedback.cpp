@@ -33,6 +33,8 @@ ImuReport DecodeImuFrame(const meister::proto::Frame& frame) {
   }
   imu.yaw_tenths = meister::proto::FrameGetInt16(frame, 0);
   imu.calib = meister::proto::FrameGetU8(frame, 2);
+  imu.roll_tenths = meister::proto::FrameGetInt16(frame, 3);
+  imu.pitch_tenths = meister::proto::FrameGetInt16(frame, 5);
   return imu;
 }
 

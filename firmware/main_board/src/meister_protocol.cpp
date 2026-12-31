@@ -181,10 +181,13 @@ size_t EncodeError(uint8_t* buf, size_t cap, uint8_t seq, uint8_t errorCode,
   return BuildFrame(buf, cap, kFbError, seq, payload, sizeof(payload));
 }
 
-size_t EncodeImu(uint8_t* buf, size_t cap, uint8_t seq, int16_t yawTenths, uint8_t calib) {
+size_t EncodeImu(uint8_t* buf, size_t cap, uint8_t seq, int16_t yawTenths, uint8_t calib,
+                 int16_t rollTenths, int16_t pitchTenths) {
   uint8_t payload[kPayloadImu];
   PutI16(&payload[0], yawTenths);
   payload[2] = calib;
+  PutI16(&payload[3], rollTenths);
+  PutI16(&payload[5], pitchTenths);
   return BuildFrame(buf, cap, kFbImu, seq, payload, sizeof(payload));
 }
 

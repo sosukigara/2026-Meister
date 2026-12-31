@@ -61,15 +61,17 @@ void ImuReporter::tick() {
   lastSendMs_ = now;
 
   int16_t yaw = 0;
+  int16_t roll = 0;
+  int16_t pitch = 0;
   uint8_t calib = 0;
-  if (!hal::imu_bno055::readYaw(&yaw, &calib)) {
+  if (!hal::imu_bno055::readEuler(&yaw, &roll, &pitch, &calib)) {
     ok_ = false;
     lastRetryMs_ = now;
     return;
   }
 
   uint8_t buf[proto::kMaxFrameSize];
-  const size_t n = proto::EncodeImu(buf, sizeof(buf), txSeq_++, yaw, calib);
+  const size_t n = proto::EncodeImu(buf, sizeof(buf), txSeq_++, yaw, calib, roll, pitch);
   if (n == 0) {
     return;
   }
