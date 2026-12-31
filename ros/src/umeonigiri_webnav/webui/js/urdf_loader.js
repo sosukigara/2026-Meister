@@ -154,6 +154,8 @@ async function loadVisuals(linkEl, namedMaterials, meshBase) {
         const radius = Number(cylinder.getAttribute('radius')) || 0.01;
         const length = Number(cylinder.getAttribute('length')) || 0.01;
         geometry = new THREE.CylinderGeometry(radius, radius, length, 20);
+        // URDF cylinders are Z-aligned; Three.js CylinderGeometry is Y-aligned.
+        geometry.rotateX(Math.PI / 2);
       } else if (sphere) {
         const radius = Number(sphere.getAttribute('radius')) || 0.01;
         geometry = new THREE.SphereGeometry(radius, 20, 14);
