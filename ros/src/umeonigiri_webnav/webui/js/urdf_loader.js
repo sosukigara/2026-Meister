@@ -117,6 +117,7 @@ function materialFor(visual, namedMaterials) {
     color: color || new THREE.Color(0x8a8f98),
     roughness: 0.72,
     metalness: 0.12,
+    side: THREE.DoubleSide,
   });
 }
 
