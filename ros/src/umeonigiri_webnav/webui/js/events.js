@@ -15,6 +15,7 @@ export function createEventLog({
   clearButton,
   filterAllButton,
   filterWarnButton,
+  onFilterChange,
 }) {
   const entries = [];
   let warnOnly = false;
@@ -62,7 +63,7 @@ export function createEventLog({
     if (follow) { listEl.scrollTop = listEl.scrollHeight; }
   }
 
-  function setFilter(nextWarnOnly) {
+  function setFilter(nextWarnOnly, { silent = false } = {}) {
     warnOnly = Boolean(nextWarnOnly);
     if (filterAllButton) {
       filterAllButton.classList.toggle('is-active', !warnOnly);
@@ -73,6 +74,7 @@ export function createEventLog({
       filterWarnButton.setAttribute('aria-pressed', String(warnOnly));
     }
     render(true);
+    if (!silent) { onFilterChange?.(warnOnly); }
   }
 
   function add(kind, text) {
@@ -107,5 +109,7 @@ export function createEventLog({
       add(kind, text);
       toast(kind, text, { label, onClick });
     },
+    setFilter,
+    isWarnOnly: () => warnOnly,
   };
 }

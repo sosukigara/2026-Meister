@@ -333,7 +333,7 @@ export function createWaypointPanel({
     editing = null;
     const base = defaults?.() ?? { x: 0, y: 0, yaw: 0 };
     titleEl.textContent = '目的地を追加';
-    submitEl.textContent = '追加';
+    submitEl.textContent = '目的地を追加';
     fillPoint(base);
     clearError();
     syncEditor();
@@ -346,7 +346,7 @@ export function createWaypointPanel({
     if (locked || dialogEl.open || !waypoints[index]) return;
     editing = index;
     titleEl.textContent = `目的地 ${index + 1} を編集`;
-    submitEl.textContent = '保存';
+    submitEl.textContent = '変更を保存';
     fillPoint(waypoints[index]);
     clearError();
     syncEditor();

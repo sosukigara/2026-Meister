@@ -54,6 +54,26 @@ syncThemeButton(theme.getPref());
 themeBtn?.addEventListener('click', toggleTheme);
 onThemeChange(({ pref }) => syncThemeButton(pref));
 
+let urlSyncReady = false;
+const VALID_TABS = new Set(['route', 'teleop', 'arm', 'cmd', 'log']);
+
+function syncUrlState() {
+  if (!urlSyncReady || typeof window === 'undefined' || !window.history?.replaceState) { return; }
+  const url = new URL(window.location.href);
+  const tab = dock.currentTab();
+  if (tab && tab !== 'route') { url.searchParams.set('tab', tab); }
+  else { url.searchParams.delete('tab'); }
+  if (rawLog.isWarnOnly()) { url.searchParams.set('log', 'warn'); }
+  else { url.searchParams.delete('log'); }
+  if (visionDebug.isOpen()) { url.searchParams.set('view', 'vision-debug'); }
+  else { url.searchParams.delete('view'); }
+  const next = `${url.pathname}${url.search}${url.hash}`;
+  const cur = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (next !== cur) {
+    window.history.replaceState(null, '', next);
+  }
+}
+
 const dock = createDock({
   dockEl: el('inspector-dock'),
   splitterEl: el('dock-splitter'),
@@ -84,6 +104,7 @@ const dock = createDock({
     if (prevTab === 'arm' && nextTab !== 'arm') {
       armManual.setFullscreen(false);
     }
+    syncUrlState();
   },
 });
 
@@ -93,6 +114,7 @@ const rawLog = createEventLog({
   clearButton: el('btn-log-clear'),
   filterAllButton: el('btn-log-all'),
   filterWarnButton: el('btn-log-warn'),
+  onFilterChange: () => syncUrlState(),
 });
 
 const log = {
@@ -329,6 +351,7 @@ const visionDebug = createVisionDebug({
     el('map-pane').hidden = true;
     el('dock-splitter').hidden = true;
     el('inspector-dock').hidden = true;
+    queueMicrotask(syncUrlState);
   },
   onAfterClose: () => {
     el('map-pane').hidden = false;
@@ -336,6 +359,7 @@ const visionDebug = createVisionDebug({
     el('inspector-dock').hidden = false;
     mapView.resize();
     refreshAll(false);
+    syncUrlState();
   },
   onToggleMonitor: () => vision.toggle(),
   onNotice: (message, kind) => (kind === 'error' ? log.error(message) : log.info(message)),
@@ -402,20 +426,20 @@ function updateProgress(status) {
     status.waypoint_count > 0;
   if (!active) {
     if (resumeIndex > 0 && total > 0) {
-      const pct = Math.min(100, (resumeIndex / total) * 100);
-      progressBar.style.width = `${pct.toFixed(1)}%`;
+      const ratio = Math.min(1, resumeIndex / total);
+      progressBar.style.transform = `scaleX(${ratio.toFixed(4)})`;
       progressBar.parentElement.classList.add('is-paused');
       progressBar.parentElement.classList.remove('is-active');
     } else {
-      progressBar.style.width = '0%';
+      progressBar.style.transform = 'scaleX(0)';
       progressBar.parentElement.classList.remove('is-active', 'is-paused');
     }
     return;
   }
   const denom = Math.max(total, runBaseOffset + status.waypoint_count);
   const idx = runBaseOffset + (Number.isInteger(status.current_waypoint) ? status.current_waypoint : 0);
-  const pct = Math.max(4, Math.min(100, ((idx + 0.5) / denom) * 100));
-  progressBar.style.width = `${pct.toFixed(1)}%`;
+  const ratio = Math.max(0.04, Math.min(1, (idx + 0.5) / denom));
+  progressBar.style.transform = `scaleX(${ratio.toFixed(4)})`;
   progressBar.parentElement.classList.add('is-active');
   progressBar.parentElement.classList.remove('is-paused');
 }
@@ -1215,6 +1239,35 @@ document.addEventListener('visibilitychange', () => {
 });
 
 void mapsDialog;
+
+// Restore tab, log filter, and vision debug view from URL query parameters.
+function applyUrlState() {
+  if (typeof window === 'undefined') { return; }
+  const params = new URLSearchParams(window.location.search);
+  const tab = params.get('tab');
+  if (tab && VALID_TABS.has(tab) && tab !== dock.currentTab()) {
+    dock.setTab(tab);
+  }
+  const wantWarn = params.get('log') === 'warn';
+  if (wantWarn !== rawLog.isWarnOnly()) {
+    rawLog.setFilter(wantWarn, { silent: true });
+  }
+  const wantVision = params.get('view') === 'vision-debug';
+  if (wantVision && !visionDebug.isOpen()) {
+    visionDebug.open();
+  } else if (!wantVision && visionDebug.isOpen()) {
+    visionDebug.close();
+  }
+}
+
+applyUrlState();
+urlSyncReady = true;
+syncUrlState();
+window.addEventListener('popstate', () => {
+  urlSyncReady = false;
+  applyUrlState();
+  urlSyncReady = true;
+});
 
 createCommandPalette({
   getActions: () => [
