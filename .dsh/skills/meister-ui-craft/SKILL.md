@@ -1,102 +1,115 @@
 ---
 name: meister-ui-craft
-description: Design, build, audit, and polish the Meister 2026 Web UI (`ros/src/umeonigiri_webnav/webui/`) with zero AI slop and strict alignment to `DESIGN.md` and `PRODUCT.md`. Use whenever creating, editing, refactoring, or reviewing any HTML, CSS, JS, or Canvas/WebGL UI under `umeonigiri_webnav/webui/`. Pairs the vendored `avoid-ai-design` scanner with Meister's Warm Swiss Grid × Field Telemetry Console rules, Japanese typesetting, offline-first ES module constraints, primitive reuse, and Playwright verification gate.
+description: Design, build, audit, and polish the Meister 2026 Web UI (`ros/src/umeonigiri_webnav/webui/`) with zero AI slop and strict alignment to `DESIGN.md` and `PRODUCT.md`. Use whenever creating, editing, refactoring, or reviewing any HTML, CSS, JS, or Canvas/WebGL UI under `umeonigiri_webnav/webui/`. Combines the vendored `avoid-ai-design` v0.7.0 scanner (75 rules, A1–A5 app checks) with Meister's Monochrome Instrument Console visual system, Japanese (`lang="ja"`) CJK typesetting, non-bouncy motion engineering, offline-first ES module rules, and the Playwright audit gate.
 license: MIT
-compatibility: Works in any agent that reads agentskills.io SKILL.md files (dsh, OpenCode, Pi, Claude Code, Codex CLI, Cursor). Requires Node 18+ for unit tests and `avoid-ai-design/scripts/detect.mjs`, and Python 3 + Playwright for `audit_ui.py`.
+compatibility: Works in any agent that reads agentskills.io SKILL.md files (dsh, OpenCode, Pi, Codex CLI, Cursor, Claude Code). Optional Node 18+ for unit tests and `avoid-ai-design/scripts/detect.mjs`, and Python 3 + Playwright for `audit_ui.py`.
 metadata:
   author: 2026-Meister
-  version: "1.0.0"
-  tags: ui design anti-slop webui robotics swiss-grid japanese
+  version: "2.0.0"
+  tags: ui design anti-slop webui robotics monochrome japanese telemetry
   agentskills_spec: "1.0"
 ---
 
-# Meister UI Craft — Anti-Slop & Design-System Execution
+# Meister UI Craft — Anti-Slop & Monochrome Instrument Console
 
-Build and refine `ros/src/umeonigiri_webnav/webui/` so every screen feels deliberately engineered for field robotics operators — never like an AI-generated dashboard template.
+Build, audit, and refine `ros/src/umeonigiri_webnav/webui/` so every view feels like a purpose-built robotics instrument console — never an AI-generated SaaS dashboard template.
 
-This skill is the **single operational guide** for UI work in `2026-Meister`. It never replaces the contracts it points to:
-- **Visual contract:** `DESIGN.md` (color tokens, typography, motion, primitives, verification gate)
-- **Product contract:** `PRODUCT.md` (operator task priority, E-STOP dominance, honest status)
-- **Repo rules:** `AGENTS.md` (especially R1 file splitting, R2 single source of truth, R13 worktree-only edits)
-- **Generic slop scanner:** `.dsh/skills/avoid-ai-design/` (`scripts/detect.mjs` + `references/ai-tells-catalog.md`)
+## Authority & Precedence
 
-> Treat `DESIGN.md` and `PRODUCT.md` as authoritative. If a generic anti-slop rule conflicts with `DESIGN.md` (e.g., Warm Swiss Grid intentionally uses warm paper tones or mono telemetry labels), **`DESIGN.md` wins**.
+This skill coordinates UI engineering without duplicating source-of-truth specs (`AGENTS.md` R2):
+1. **`DESIGN.md`** — Authoritative visual system (**Monochrome Instrument Console**, color tokens, typography, layout, motion, z-index, verification gate).
+2. **`PRODUCT.md`** — Authoritative operator task priority (`E-STOP < 1 s` > situational awareness `< 2 s` > mission control > field debugging).
+3. **`AGENTS.md`** — Repo engineering rules (especially R1 file splitting, R2 single source of truth, R6 pre-push review, R10 honest verification, R13 worktree-only edits).
+4. **`.dsh/skills/avoid-ai-design/` (`v0.7.0`)** — Zero-dependency static slop scanner (`scripts/detect.mjs`, 75 rules, 93 catalog tells incl. `A1`–`A5` post-login product UI checks).
+
+> **`DESIGN.md` always wins** over any generic anti-slop heuristic. For example, `DESIGN.md` intentionally uses `"Inter"` / `"JetBrains Mono"` in the local fallback chain and crisp `scale(0.98)` press feedback — do not fight documented tokens; mark intentional choices with `avoid-ai-design-ignore: <ID>` if the scanner flags them.
+
+## Mode Selection
+
+- **`polish` (default for existing screens):** Fix audited slop tells, layout bugs, and craft gaps while strictly preserving the existing Monochrome Instrument Console palette, tokens, layout, and working behavior.
+- **`audit` (read-only):** Scan, inspect, and output a `PASS` / `REVISE` / `ESCALATE` verdict with concrete locations and fixes without editing files. Use when asked to "audit", "review", or "scan only".
+- **`build` (new panel/control):** Derive layout from the operator task in `PRODUCT.md`, reuse existing primitives and tokens from `DESIGN.md`, then run the full verification gate.
 
 ## Workflow
 
-Execute in this order. Do not skip steps 1, 2, or 5.
+Execute in this order. Never skip steps 1, 2, or 6.
 
 ### 1. Scope & Read Real Files
-- Edit inside a git worktree (`.worktrees/<topic>`, `AGENTS.md` R13). Never edit `main` directly.
-- Read the exact files in scope under `ros/src/umeonigiri_webnav/webui/` (`index.html`, `style.css`, and relevant `js/*.js` modules) plus `DESIGN.md` §2–§4.1 before proposing or writing code.
-- Identify which **operator task** from `PRODUCT.md` the change serves (1. `E-STOP` safety `< 1 s`, 2. situational awareness `< 2 s`, 3. mission control, 4. field debugging).
+- Work strictly inside a git worktree (`.worktrees/<topic>`, `AGENTS.md` R13). Never edit `main` directly.
+- Read `DESIGN.md`, `PRODUCT.md`, and the exact target files under `ros/src/umeonigiri_webnav/webui/` (`index.html`, `style.css`, and relevant `js/*.js`) before proposing or editing code.
+- Map the change to one concrete operator task in `PRODUCT.md` and check adjacent views/modes (normal map view, `.is-cam-primary` camera-primary PiP mode, light/dark themes, narrow mobile widths).
 
 ### 2. Baseline AI-Slop Scan
-Run the vendored zero-dependency scanner on the files in scope:
+Run the vendored zero-dependency `avoid-ai-design` v0.7.0 scanner (75 rules, incl. `A1`–`A5` app/dashboard checks):
 
 ```bash
 node .dsh/skills/avoid-ai-design/scripts/detect.mjs ros/src/umeonigiri_webnav/webui/
 ```
 
-For targeted audits, pass specific files (`index.html`, `style.css`, `js/<file>.js`). Keep in mind the scanner catches code-certain tells only; visual hierarchy, rhythm, and Japanese line breaks must be checked visually in step 5.
+Pass specific files for targeted reviews. Treat scanner output as the code-certain half only; visual hierarchy, spacing rhythm, and Japanese line breaks must be verified via `audit_ui.py` / rendered screenshots in step 6.
 
-### 3. Design & Architecture Checklist (Before Editing)
-
-Check every change against these hard rules:
+### 3. Design & Anti-Slop Ruleset
 
 #### A. Hard Bans (Zero Tolerance)
-- **No decorative slop:** `box-shadow`, `backdrop-filter`, decorative gradients, `border-radius > 0`, pill soup, glowing borders, neon accents, or floating rounded cards.
-- **No bouncy/scale motion:** No `scale()`, spring, or bounce hover/active animations. Transitions are `120–160ms cubic-bezier(0.2, 0, 0, 1)` on color, border, or background only. Always honor `@media (prefers-reduced-motion: reduce)`.
-- **No external runtime dependencies:** Zero Google Fonts CDNs, zero third-party scripts, zero npm/bundler steps. Everything runs offline as buildless Vanilla ES Modules on Orange Pi 5 Max.
-- **No unrequested emojis or decorative badges:** No waving emojis, "PRO"/"New" chips, decorative `01/02/03` numbering, icon-in-a-rounded-square placeholders, or arrow glyphs stapled to routine buttons.
-- **No second-order default drift:** Do not sneak in cream-with-terracotta, near-black-with-acid-green, slate-blue SaaS palettes, or random hex literals that bypass `--sw-*` tokens.
+- **No generic AI/SaaS slop:** Zero Tailwind-blue CTAs, zero purple/indigo/aurora gradients, zero tinted translucent bordered pill soup, zero box-in-box nesting inside floating toolbars or inspector panels, zero decorative hero/KPI card grids inside the console.
+- **Zero `backdrop-filter`:** Banned across the entire UI for smooth Orange Pi 5 Max rendering (`audit_ui.py` enforces `blur=0`).
+- **Zero external runtime dependencies:** No Google Fonts CDNs, no external icon CDNs, no third-party scripts, no build/bundler steps. Everything runs offline as buildless Vanilla ES Modules.
+- **No decorative noise or fabricated content:** No emojis as UI icons/status markers, no filler icons/sparklines inside numeric readouts, no decorative `01/02/03` numbering, no eyebrow labels (`<small>LABEL</small>` + `h2`), no hype microcopy (`革新的`, `次世代`, `シームレス`, `Elevate`, `Command Center`). Never invent fake telemetry or overwrite live ROS bindings.
 
-#### B. Color, Contrast & Theme Parity
-- Use `--sw-*` tokens from `DESIGN.md` §2 only. Never hardcode hex values when a token exists.
-- Reserve `--sw-vermilion` (`#c82e22` light / `#ff6e5e` dark) strictly for active state, keyboard focus, and danger. `E-STOP` (`.btn-estop`) keeps high-contrast `#b8261a` bg with `#faf9f5` text.
-- Maintain **WCAG AA >= 4.5:1** contrast in both light and dark modes.
-- Every color change must respect explicit theme selection managed by `js/theme.js` (`:root[data-theme="light"]` / dark base tokens + `@media (prefers-color-scheme: light)` fallback). If touching 2D/3D canvas rendering, keep `js/map_view.js` LUT and `js/arm_view3d.js` materials subscribed to `meister:themechange`.
+#### B. Monochrome Instrument Console & Color Tokens (`DESIGN.md` §1–§2)
+- Use only the documented CSS tokens (`--bg`, `--surface`, `--surface-2`, `--surface-3`, `--line`, `--line-subtle`, `--line-strong`, `--ink`, `--ink-2`, `--ink-3`, `--accent-bg`, `--accent-ink`, `--cyan`, `--green`, `--amber`, `--red`, `--estop-bg`, `--estop-ink`). Never hardcode raw hex values when a token exists.
+- **One saturated fill:** `E-STOP` (`--estop-bg: #c81e1e`, `--estop-ink: #ffffff`, `>= 5.6:1`) is the sole saturated solid button across the entire interface so safety hierarchy resolves in `< 1 s`.
+- **Bare statuses:** Show status with a crisp geometric dot + plain text — never boxed pill badges. Reserve `--cyan` / `--green` / `--amber` / `--red` strictly for dots, text states, and 3D XYZ axes.
+- **WCAG AA >= 4.5:1** in both dark (`:root[data-theme="dark"]`) and light (`:root[data-theme="light"]`). Respect `js/theme.js` (`system` / `light` / `dark`) and keep `js/map_view.js` and `js/arm_view3d.js` synced via `meister:themechange`.
 
-#### C. Typography & Japanese Typesetting (`lang="ja"`)
-- Sans: `"DM Sans", "Noto Sans JP", "Noto Sans CJK JP", "Hiragino Sans", sans-serif`
-- Mono: `"Noto Mono", ui-monospace, "SF Mono", "DejaVu Sans Mono", Menlo, monospace`
-- Minimum sizes: `11.5px` for labels/keys, `11px` for numeric badges only. Never `< 11px`.
-- Descriptive Japanese prose (empty states, help text, toasts): `line-height: 1.65`. Chrome/headings: `1.2–1.35`.
-- Japanese headings, panel/dialog titles, tab labels: `font-feature-settings: "palt"`.
-- Natural wrapping: `word-break: auto-phrase` for prose; `overflow-wrap: anywhere` for long ROS topic/parameter names (avoid `word-break: break-all`).
-- Live telemetry, coordinates, distances, and timers: always `font-variant-numeric: tabular-nums`.
+#### C. Typography & Japanese (`lang="ja"`) Typesetting (`DESIGN.md` §3 + CJK Rules)
+- **Local fallback stacks:**
+  - Sans: `"Inter", "DM Sans", "Noto Sans JP", "Noto Sans CJK JP", "Hiragino Sans", system-ui, sans-serif`
+  - Mono: `"JetBrains Mono", "Noto Mono", ui-monospace, "SF Mono", "DejaVu Sans Mono", Menlo, monospace`
+- **Fixed `rem`/`px` operational scale (no fluid `clamp()`):** `11px` floor for numeric badges/labels; `>= 11.5–13px` for controls and body copy.
+- **Japanese prose & chrome:**
+  - `line-height: 1.65`, `word-break: auto-phrase`, `text-wrap: pretty`, `line-break: strict` on Japanese prose/descriptions/toasts/empty states; keep headings/chrome tight (`1.2–1.35`).
+  - `font-feature-settings: "palt"` on headings, panel titles, dialog titles, and tab labels; `text-wrap: balance` on headings.
+  - **No italic** on Japanese text. Use full-width Japanese punctuation (`、。「」`); keep `。` on full sentences, omit on labels/buttons/titles.
+  - Use `overflow-wrap: anywhere` (not `word-break: break-all`) for long ROS topic/parameter names.
+  - Always set `font-variant-numeric: tabular-nums` and consistent decimal precision on live telemetry, coordinates, distances, and timers.
 
-#### D. Reuse Existing Primitives (Do Not Reinvent)
-Before writing new UI chrome, reuse the existing modules under `ros/src/umeonigiri_webnav/webui/js/`:
-- `theme.js` — explicit `system` / `light` / `dark` state machine (`#btn-theme`, `Y`, command palette)
-- `notification_stack.js` / `events.js` — max-3 hover/focus-pausable notifications & undoable actions
-- `progress_steps.js` — accessible `role="progressbar"` pipeline steps
-- `working_pill.js` — `data-state` spinner/check pill with elapsed time
-- `decision_inbox.js` — explicit two-button candidate decisions with `role="status"` confirmation
-- `command_card.js` — expandable parsed JSON cards, retry only for failed entries
-- `empty_state.js` — consistent icon tile + title + optional text/action empty states
-- `cmd_palette.js` / `shortcuts.js` — keyboard parity (`Ctrl+K` / single-key shortcuts)
+#### D. Layout, Single-Seam Toolbars & Primitive Reuse (`DESIGN.md` §4)
+- **Single-seam toolbars:** Floating map trays (`.map-layer-pill`, `.map-overlay`, `.map-action-dock`, `.map-zoom-pill`) share `40px` height on desktop (`46px` on mobile) with borderless internal controls separated by space and at most one hairline divider.
+- **Inspector & Camera-primary mode:** `408px` resizable right inspector uses full-bleed hairline sections (zero nested card boxes). In `.is-cam-primary`, keep `.map-overlay`, dock, zoom, and status chip hidden in the `236px` map PiP so controls never overlap.
+- **Z-index discipline:** Use only `--z-base` (`1`), `--z-hud` (`10`), `--z-chrome` (`20`), `--z-toast` (`40`), `--z-modal` (`50`).
+- **Reuse existing modules under `webui/js/`** instead of reinventing chrome: `theme.js`, `notification_stack.js`, `events.js`, `progress_steps.js`, `working_pill.js`, `decision_inbox.js`, `command_card.js`, `empty_state.js`, `cmd_palette.js`, `shortcuts.js`, `motion_kit.js`. Keep styles centralized in `webui/style.css`.
+- Prefer inline / progressive disclosure over modal-first flows.
 
-Styles stay centralized in `webui/style.css`. Keep `.inspector-dock`, `.deck-panel`, and `.cam-panel` responsive via `@container (max-width: 360px)` wrapping — never hide or disable controls at narrow widths.
+#### E. Motion Engineering & Touch/Keyboard Parity
+- **Frequency gate first:** Never animate keyboard-initiated or high-frequency repeated telemetry updates — motion must never make operator controls feel sluggish.
+- **Budget & curve (`DESIGN.md` §4):** `120–160ms cubic-bezier(0.2, 0, 0, 1)` on color, background, border, or opacity, plus crisp `scale(0.98)` press feedback on buttons.
+- **No `ease-in`, no `transition: all`, no bounce/spring, no layout-property animation** (`width`/`height`/`top`/`left`). Use CSS `transition` (not `@keyframes`) for rapidly retriggered UI so state changes interrupt and retarget smoothly.
+- **Touch & hover hygiene:** Guard hover styles with `@media (hover: hover) and (pointer: fine)` where sticky touch hover would distract field operators. Hit targets: `>= 32×32px` desktop, `>= 38×38px` at `<= 1040px`, zero horizontal overflow down to `375px`.
+- **Reduced motion:** Honor `@media (prefers-reduced-motion: reduce)` by disabling transforms/spinners and keeping transitions instant or minimal.
 
-#### E. Safety, Honesty & Hit Targets
-- `E-STOP` stays reachable and visually dominant in every state and viewport (`1440×900` down to `375×812`).
-- Never hide stale telemetry or server disconnect; show explicit recovery actions in empty/error states.
-- Hit targets: `>= 32×32px` on desktop, `>= 38×38px` at `@media (max-width: 1040px)`.
-- Focus ring: `2px solid var(--sw-vermilion)` with `2px` offset on `:focus-visible`.
+#### F. Honest States & Actionable Microcopy
+- Never hide stale telemetry or server disconnect; empty and error states must name what failed and offer the smallest concrete recovery action.
+- Use consistent action-specific Japanese verbs on buttons and toasts (never vague `"送信"` / `"エラーが発生しました"` / `"Something went wrong"`).
+- Avoid middle dots (`·`) and em dashes (`—`) as metadata separators in new UI copy; drop redundant totals (`全 8 件` when already obvious) while keeping meaningful filter counts (`2 / 8`).
 
 ### 4. Edit Surgically
-- Preserve existing API contracts, DOM IDs relied on by tests/shortcuts, ROS routes, keyboard bindings, and accessibility roles (`aria-*`, `role="status"`, `role="progressbar"`).
-- Do not add silent dependencies or rewrite working modules unrelated to the task.
-- If a microcopy label is generic or vague ("Submit", "Something went wrong", "Elevate"), sharpen it to name the exact robot action or failure recovery in concise, natural Japanese (or matching repo terminology like `E-STOP`, `ROS`, `Nav2`).
-- If adding a new reusable primitive or design token, document it in `DESIGN.md` in the same branch so design stays single-source.
+- Preserve API contracts, DOM IDs relied on by `test_webui_unit.mjs` / `audit_ui.py` / shortcuts, ROS routes, keyboard bindings (`Ctrl+K`, `Y`, etc.), and ARIA roles.
+- Never silently introduce external libraries or rewrite unrelated modules.
+- If adding a new token, z-index layer, or reusable primitive, update `DESIGN.md` in the same branch so design stays single-source.
 
-### 5. Mandatory Pre-Merge Verification Gate
+### 5. Pre-Report Craft Audit (`PASS` / `REVISE` / `ESCALATE`)
+Before finalizing, compare the changed UI from a neutral starting state against adjacent screens and score:
+- **`PASS`**: All automated gates pass, zero unwaived P0/P1 slop tells, `E-STOP` dominance intact, both themes and `375px` mobile verified.
+- **`REVISE`**: Any hard ban violated, `>= 2` checklist gaps, or critical interaction untested — fix before committing.
+- **`ESCALATE`**: A requested change conflicts with `DESIGN.md`, `PRODUCT.md`, accessibility, or safety — flag explicitly to the user before overriding.
+
+### 6. Mandatory Pre-Merge Verification Gate (`DESIGN.md` §5)
 
 Run all three checks inside the worktree before committing/merging:
 
 ```bash
-# 1. Re-scan for AI slop (target: 0 unapproved P0/P1 hits)
+# 1. Static AI-slop scan (0 unwaived P0/P1 hits)
 node .dsh/skills/avoid-ai-design/scripts/detect.mjs ros/src/umeonigiri_webnav/webui/
 
 # 2. Unit & NLU tests (must report fail 0)
@@ -106,9 +119,6 @@ node --test ros/src/umeonigiri_webnav/test/test_webui_unit.mjs ros/src/umeonigir
 python3 ros/src/umeonigiri_webnav/test/audit_ui.py
 ```
 
-`audit_ui.py` covers `1440×900`, `1024×768`, `768×1024`, `390×844`, and `375×812` in both `light` and `dark`, plus `Ctrl+K`, offline banner, 20-waypoint stress, explicit theme toggle/reload/cycle, explicit light under OS dark, and `0` external network requests.
+`audit_ui.py` verifies `1440×900`, `1024×768`, `768×1024`, `390×844`, `375×812` × `light`/`dark`, `overflow=False`, `blur=0`, `tinyBtns=0`, `lowCR=0`, `err=0`, `Ctrl+K`, offline+20wp, `.is-cam-primary` PiP non-overlap, explicit theme toggle/reload/cycle, explicit light under OS dark, and `0` external network requests.
 
-When reporting completion, clearly state:
-1. Which checks passed with exact results (`fail 0`, exit `0`, scanner summary).
-2. What visual/slop issues were removed or intentionally kept (with `DESIGN.md` justification).
-3. Any unverified behavior (e.g., real-hardware telemetry or touch device checks) per `AGENTS.md` R10.
+When reporting completion, state: (1) exact verdict (`PASS`/`REVISE`/`ESCALATE`) and verification command outputs, (2) concrete slop tells removed or intentionally waived via `DESIGN.md`, and (3) any unverified checks (e.g., if `node` or real hardware was unavailable) per `AGENTS.md` R10.
