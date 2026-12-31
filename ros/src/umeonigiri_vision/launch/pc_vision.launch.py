@@ -88,11 +88,11 @@ def _build_onnx_nodes(context):
         ))
     model, tried = _onnx_model_search(context, share)
     if not model:
-        tried_lines = "\n  - ".join(tried) if tried else "(候補なし)"
+        tried_lines = "\n  - ".join(tried) if tried else "(none)"
         nodes.append(LogInfo(msg=(
-            "[vision] ONNX モデルが見つからないため detection_node を起動しません。"
-            " `ros2 run umeonigiri_vision download_model.py` で取得するか model_path を指定してください。\n"
-            f"  探索したパス:\n  - {tried_lines}")))
+            "[vision] ONNX model not found; skipping detection_node."
+            " Download with `ros2 run umeonigiri_vision download_model.py` or pass model_path.\n"
+            f"  Searched paths:\n  - {tried_lines}")))
         return nodes
     nodes.append(Node(
         package="umeonigiri_vision",

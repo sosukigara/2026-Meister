@@ -18,8 +18,8 @@ def arm_vision_node():
     model = next((os.path.join(pkg_vision, "models", name) for name in candidates
                   if os.path.isfile(os.path.join(pkg_vision, "models", name))), "")
     if not model:
-        return LogInfo(msg="[vision] RKNN モデルが無いため NPU 検出を起動しません。"
-                           " tools/rknn/README.md の手順で生成してください。")
+        return LogInfo(msg="[vision] RKNN model not found; skipping NPU detection."
+                           " Generate it following tools/rknn/README.md.")
     return Node(
         package="umeonigiri_vision",
         executable="yolo_grasp_node",

@@ -235,7 +235,7 @@ cleanup() {
     trap - INT TERM EXIT
     echo ""
     if [ "$RECORD_BAG" = "true" ]; then
-        echo "=== 終了処理: rosbag を停止します ==="
+        echo "[meister] Stopping rosbag..."
     fi
     stop_pid "${LAUNCH_PID:-}"
     stop_pid "${BAG_PID:-}"
@@ -245,7 +245,7 @@ cleanup() {
         write_run_meta
         local bag_size
         bag_size=$(du -sh "$BAG_DIR" 2>/dev/null | cut -f1 || echo "?")
-        echo "=== rosbag 保存先: $BAG_DIR ($bag_size) ==="
+        echo "[meister] Rosbag saved: $BAG_DIR ($bag_size)"
         ros2 bag info "$BAG_DIR" 2>/dev/null || true
     fi
     exit "$rc"
@@ -258,7 +258,7 @@ kill_stale_nodes
 if [ "$RECORD_BAG" = "true" ]; then
     BAG_EXCLUDE_REGEX='(^|/)(image_raw|image_rect|detection_image|grasp_image)$|/transition_event$|^/parameter_events$|^/bond$|^/model/[^/]+/joint_states$|^/map_metadata$|^/(local|global)_costmap/(costmap_raw|costmap_raw_updates|costmap_updates|published_footprint|.*_layer(_raw)?(_updates)?|voxel_grid|clearing_endpoints)$|^/auto_grasp/(markers|tcp_path|planned_path)$|^/gz/(chassis|arm)/|^/gz/world/poses$|^/(monitored_planning_scene|planning_scene|planning_scene_world|attached_collision_object|display_contacts|pipeline_state|trajectory_execution_event|display_planned_path)$|^/rviz_|^/events/|/_action/(feedback|send_goal|cancel_goal|get_result)|/_buf(_cpu|/|$)|^/rosbag2_recorder/'
 
-    echo "=== rosbag: MCAP (zstd_fast) 分析用トピック + アクション状態 + 圧縮HUD画像を保存 -> $BAG_DIR ==="
+    echo "[meister] Recording rosbag (MCAP zstd_fast: analysis topics + action state + compressed HUD) -> $BAG_DIR"
     ros2 bag record --all-topics -s mcap --storage-preset-profile zstd_fast \
         --max-cache-size 16777216 --disable-keyboard-controls \
         --custom-data mode=arm_grasp_sim -o "$BAG_DIR" \

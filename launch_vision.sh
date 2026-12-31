@@ -29,7 +29,7 @@ SCRIPT_DIR="${_SELF%/*}"
 cd "$SCRIPT_DIR"
 
 if [ ! -f "ros/install/setup.bash" ]; then
-    echo "ERROR: ros/install/setup.bash が見つかりません。先に ./build を実行してください。" >&2
+    echo "[meister] ERROR: ros/install/setup.bash not found. Run ./build first." >&2
     exit 1
 fi
 
@@ -101,7 +101,7 @@ kill_vision() {
   fi
 }
 
-echo "=== 既存の画像認識プロセスを終了します ==="
+echo "[meister] Stopping existing vision processes..."
 kill_vision
 sleep 1
 
@@ -119,7 +119,7 @@ cleanup() {
     _CLEANED=1
     trap - SIGINT SIGTERM EXIT
     echo ""
-    echo "画像認識を終了しています..."
+    echo "[meister] Shutting down vision..."
     for _pid in "${LAUNCH_PID:-}" "${VIEWER_PID:-}" "${RVIZ_PID:-}"; do
         if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
             kill "$_pid" 2>/dev/null || true
@@ -137,7 +137,7 @@ trap cleanup EXIT
 trap 'exit 130' SIGINT
 trap 'exit 143' SIGTERM
 
-echo "=== 画像認識を起動します ==="
+echo "[meister] Starting vision pipeline..."
 if [ -z "$BACKEND" ]; then
     if [ "$(uname -m)" = "aarch64" ] && { [ -f /usr/lib/librknnrt.so ] || [ -f /usr/local/lib/librknnrt.so ]; }; then
         BACKEND="npu"
@@ -164,14 +164,14 @@ if [ -z "$MODEL" ] && [ "$BACKEND" = "npu" ]; then
         fi
     done
 fi
-echo "--- バックエンド: $BACKEND / カメラ: $DEVICE (${CAM_WIDTH}x${CAM_HEIGHT} @ $CAM_FPS Hz) / 処理レート: $RATE Hz / 推論スレッド: $THREADS ---"
+echo "[meister] Vision     backend=$BACKEND  cam=$DEVICE (${CAM_WIDTH}x${CAM_HEIGHT} @ ${CAM_FPS}Hz)  rate=${RATE}Hz  threads=$THREADS"
 TASKSET_CMD=()
 if [ -n "$AFFINITY" ]; then
     if command -v taskset >/dev/null 2>&1; then
-        echo "--- CPU affinity: $AFFINITY (big コア固定) ---"
+        echo "[meister] Affinity   cores=$AFFINITY (big-core pinned)"
         TASKSET_CMD=(taskset -c "$AFFINITY")
     else
-        echo "--- WARN: taskset が見つからないため CPU affinity ($AFFINITY) をスキップします ---" >&2
+        echo "[meister] WARN: taskset not found; skipping CPU affinity ($AFFINITY)." >&2
     fi
 fi
 LAUNCH_ARGS=(
@@ -187,7 +187,7 @@ LAUNCH_ARGS=(
     conf_threshold:="$CONF"
 )
 if [ -n "$MODEL" ]; then
-    echo "--- モデル: $MODEL ---"
+    echo "[meister] Model      $MODEL"
     export MEISTER_VISION_MODEL="$MODEL"
     if [ "$BACKEND" = "npu" ]; then
         LAUNCH_ARGS+=(rknn_model:="$MODEL")
@@ -210,14 +210,14 @@ if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
         RVIZ_PID=$!
     fi
 else
-    echo "--- ヘッドレス環境のため rqt_image_view / RViz は起動しません ---"
+    echo "[meister] Display    headless; skipping rqt_image_view / RViz"
 fi
 
 if [ "$HAS_DISPLAY" = "1" ]; then
     # detection_node pauses inference when /detection_image has 0 subscribers; verify viewer attached.
     for _ in $(seq 1 15); do
       if ! _pid_alive "$LAUNCH_PID"; then
-        echo "ERROR: ros2 launch exited unexpectedly" >&2
+        echo "[meister] ERROR: ros2 launch exited unexpectedly" >&2
         wait "$LAUNCH_PID" || exit $?
         exit 1
       fi
@@ -229,20 +229,24 @@ if [ "$HAS_DISPLAY" = "1" ]; then
     done
     _topic_info="$(timeout 3 ros2 topic info --no-daemon /detection_image 2>/dev/null || true)"
     if [[ ! "$_topic_info" =~ Subscription\ count:\ [1-9] ]]; then
-      echo "ERROR: rqt_image_view が /detection_image を購読していません。" >&2
-      echo "       映像窓が開いていないか、rqt_image_view が入っていない可能性があります。" >&2
+      echo "[meister] ERROR: rqt_image_view is not subscribed to /detection_image." >&2
+      echo "          Check whether the viewer window opened or rqt_image_view is installed." >&2
     fi
 fi
 
-echo "------------------------------------------"
-echo "起動完了！ 枠線とラベル付きの映像が rqt_image_view の窓に出ます。"
-echo "- 検出結果の数値:  ros2 topic echo /detections --once"
-echo "- 実際の処理速度:  ros2 topic hz /detection_image"
-echo "- 元の素映像:      ros2 run rqt_image_view rqt_image_view /camera/image_raw"
+echo ""
+echo "────────────────────────────────────────────────────────────"
+echo "  VISION READY"
+echo "────────────────────────────────────────────────────────────"
+echo "  Viewer      rqt_image_view (/detection_image)"
+echo "  Detections  ros2 topic echo /detections --once"
+echo "  Rate        ros2 topic hz /detection_image"
+echo "  Raw feed    ros2 run rqt_image_view rqt_image_view /camera/image_raw"
 if [ "$RVIZ" = "1" ]; then
-  echo "- RViz:            Detection Image に /detection_image を表示中"
+  echo "  RViz        showing /detection_image in Detection Image"
 fi
-echo "終了するには Ctrl+C を押してください。"
-echo "------------------------------------------"
+echo "────────────────────────────────────────────────────────────"
+echo "  Press Ctrl+C to stop."
+echo ""
 
 wait "$LAUNCH_PID"

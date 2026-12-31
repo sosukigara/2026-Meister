@@ -48,7 +48,7 @@ std::optional<std::filesystem::path> WebuiDir() {
                ament_index_cpp::get_package_share_directory("umeonigiri_webnav")) /
            "webui";
   } catch (const std::exception& error) {
-    std::cerr << "[umeonigiri_webnav] Web UI の share ディレクトリを解決できない: "
+    std::cerr << "[umeonigiri_webnav] Failed to resolve Web UI share directory: "
               << error.what() << std::endl;
     return std::nullopt;
   }
@@ -150,7 +150,7 @@ int main(int argc, char** argv) {
   if (!bound) {
     // 原因はほぼ常に他プロセスによる 8088 の占有。ここで落ちると Web UI 無しで
     // 動き続けてしまうので、次に何を見ればよいかまで出す。
-    std::cerr << "[umeonigiri_webnav] " << bind_address << ":" << webui_port << " を listen できない"
+    std::cerr << "[umeonigiri_webnav] Failed to listen on " << bind_address << ":" << webui_port
               << " (" << umeonigiri_webnav::kBindRetryTimeout.count() << " ms 再試行しても空かない)"
               << std::endl
               << "  占有元の確認: ss -ltnp 'sport = :" << webui_port << "'" << std::endl

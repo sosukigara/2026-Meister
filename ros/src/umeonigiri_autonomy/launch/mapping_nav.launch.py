@@ -53,8 +53,8 @@ def vision_launch(image_topic='/camera/image_raw', detections_topic='detections'
                     # Cap ONNX to 2 threads so it does not contend with Gazebo CPU rendering.
                     'inference_threads': '2',
                 }.items())
-    return LogInfo(msg='[vision] ONNX モデルが無いため画像認識を起動しません。'
-                       ' `ros2 run umeonigiri_vision download_model` で取得してください。')
+    return LogInfo(msg='[vision] ONNX model not found; skipping vision node.'
+                       ' Download with `ros2 run umeonigiri_vision download_model`.')
 
 
 def _positive_int(value, default):

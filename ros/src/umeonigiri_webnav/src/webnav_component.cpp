@@ -64,7 +64,7 @@ std::optional<std::filesystem::path> ResolveWebuiDir() {
                ament_index_cpp::get_package_share_directory("umeonigiri_webnav")) /
            "webui";
   } catch (const std::exception& error) {
-    std::cerr << "[umeonigiri_webnav] Web UI の share ディレクトリを解決できない: "
+    std::cerr << "[umeonigiri_webnav] Failed to resolve Web UI share directory: "
               << error.what() << std::endl;
     return std::nullopt;
   }
