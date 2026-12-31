@@ -76,11 +76,11 @@ list_target_pids() {
 
 mapfile -t PIDS < <(list_target_pids)
 if [ "${#PIDS[@]}" -eq 0 ]; then
-  echo "==> domain $TARGET_DOMAIN に残存プロセスはありません"
+  echo "[meister] No stale ROS processes on domain $TARGET_DOMAIN."
   exit 0
 fi
 
-echo "==> ROS 関連プロセスを SIGINT で graceful 終了..."
+echo "[meister] Stopping ROS processes on domain $TARGET_DOMAIN (SIGINT)..."
 kill -INT "${PIDS[@]}" 2>/dev/null || true
 
 # Poll every 50ms up to 1.5s instead of unconditional sleep 3.
@@ -91,7 +91,7 @@ for _ in $(seq 1 30); do
 done
 
 if [ "${#PIDS[@]}" -gt 0 ]; then
-  echo "==> 残存プロセスを SIGKILL で強制終了..."
+  echo "[meister] Force-stopping remaining processes (SIGKILL)..."
   kill -KILL "${PIDS[@]}" 2>/dev/null || true
   for _ in $(seq 1 10); do
     mapfile -t PIDS < <(list_target_pids)
@@ -101,9 +101,9 @@ if [ "${#PIDS[@]}" -gt 0 ]; then
 fi
 
 if [ "${#PIDS[@]}" -eq 0 ]; then
-  echo "==> domain $TARGET_DOMAIN の ROS 関連プロセスを全て停止しました"
+  echo "[meister] All ROS processes on domain $TARGET_DOMAIN stopped."
 else
   left="${#PIDS[@]}"
-  echo "==> 警告: domain $TARGET_DOMAIN に $left プロセスが残っています"
+  echo "[meister] WARN: $left process(es) still running on domain $TARGET_DOMAIN:"
   (IFS=,; ps -o pid=,args= -p "${PIDS[*]}" 2>/dev/null) || true
 fi

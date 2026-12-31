@@ -103,13 +103,13 @@ class NavModeManager : public rclcpp::Node {
         ok = BringUp(map_server_target_);
         std::string map_error;
         if (ok && !LoadLatestMap(&map_error)) {
-          RCLCPP_ERROR(get_logger(), "起動時の地図ロードに失敗しました: %s", map_error.c_str());
+          RCLCPP_ERROR(get_logger(), "Failed to load startup map: %s", map_error.c_str());
           ok = false;
         }
         ok = ok && BringUp(amcl_target_);
       }
       if (!ok) {
-        RCLCPP_ERROR(get_logger(), "起動時のモードを確立できません");
+        RCLCPP_ERROR(get_logger(), "Failed to establish startup navigation mode");
       }
     });
     RCLCPP_INFO(get_logger(), "nav_mode_manager ready (mode=%s)",
@@ -180,7 +180,7 @@ class NavModeManager : public rclcpp::Node {
     // Do not call spin_some() here; MultiThreadedExecutor already spins this node.
     if (!WaitForServiceInterruptible(target.change_state, kServiceWait)) {
       if (rclcpp::ok()) {
-        RCLCPP_ERROR(get_logger(), "%s が見つかりません",
+        RCLCPP_ERROR(get_logger(), "Service not found: %s",
                      target.change_state->get_service_name());
       }
       return false;
@@ -205,7 +205,7 @@ class NavModeManager : public rclcpp::Node {
         if (const auto state = QueryState(target); state && *state == expected_state) {
           return true;
         }
-        RCLCPP_ERROR(get_logger(), "%s が transition=%u を拒否しました",
+        RCLCPP_ERROR(get_logger(), "%s rejected transition=%u",
                      target.change_state->get_service_name(), transition);
         return false;
       }
@@ -216,15 +216,15 @@ class NavModeManager : public rclcpp::Node {
       // FastDDS can drop the reply even when the server completed the transition.
       if (const auto state = QueryState(target); state && *state == expected_state) {
         RCLCPP_INFO(get_logger(),
-                    "%s の応答がタイムアウトしましたが状態=%u を確認しました",
+                    "%s timed out waiting for reply, but state=%u confirmed",
                     target.change_state->get_service_name(), expected_state);
         return true;
       }
-      RCLCPP_WARN(get_logger(), "%s が応答しません (試行 %d/%d)",
+      RCLCPP_WARN(get_logger(), "%s did not respond (attempt %d/%d)",
                   target.change_state->get_service_name(), attempt, kMaxTransitionAttempts);
     }
     if (rclcpp::ok()) {
-      RCLCPP_ERROR(get_logger(), "%s が応答しません",
+      RCLCPP_ERROR(get_logger(), "%s did not respond",
                    target.change_state->get_service_name());
     }
     return false;

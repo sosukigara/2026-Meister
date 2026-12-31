@@ -7,10 +7,35 @@ set -eo pipefail
 # Raise soft FD limit (1024 -> 65536) for FastDDS SHM + multi-node + MJPEG streams.
 ulimit -n 65536 2>/dev/null || true
 
+# Color helpers: enabled only on interactive TTYs when NO_COLOR is unset.
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+    _C_RST=$'\033[0m'
+    _C_BOLD=$'\033[1m'
+    _C_DIM=$'\033[2m'
+    _C_CYAN=$'\033[36m'
+    _C_GREEN=$'\033[32m'
+    _C_YELLOW=$'\033[33m'
+    _C_RED=$'\033[31m'
+else
+    _C_RST="" _C_BOLD="" _C_DIM="" _C_CYAN="" _C_GREEN="" _C_YELLOW="" _C_RED=""
+fi
+if [[ -t 2 && -z "${NO_COLOR:-}" ]]; then
+    _CE_RST=$'\033[0m' _CE_YELLOW=$'\033[33m' _CE_RED=$'\033[31m' _CE_BOLD=$'\033[1m'
+else
+    _CE_RST="" _CE_YELLOW="" _CE_RED="" _CE_BOLD=""
+fi
+
+_log()  { printf '%s[meister]%s %s\n' "${_C_CYAN}${_C_BOLD}" "${_C_RST}" "$*"; }
+_kv()   { printf '%s[meister]%s %-10s %s\n' "${_C_CYAN}${_C_BOLD}" "${_C_RST}" "$1" "$2"; }
+_ok()   { printf '%s[meister]%s %s%s%s\n' "${_C_GREEN}${_C_BOLD}" "${_C_RST}" "${_C_GREEN}" "$*" "${_C_RST}"; }
+_warn() { printf '%s[meister] WARN:%s %s\n' "${_CE_YELLOW}${_CE_BOLD}" "${_CE_RST}" "$*" >&2; }
+_err()  { printf '%s[meister] ERROR:%s %s\n' "${_CE_RED}${_CE_BOLD}" "${_CE_RST}" "$*" >&2; }
+_rule() { printf '%s────────────────────────────────────────────────────────────%s\n' "${_C_DIM}" "${_C_RST}"; }
+
 usage() {
     echo "Usage: $0 [--sim|--gazebo [grasp_arena|warehouse|maze|dynamic_obstacle|empty|stairs]]"
-    echo "  (no args) : 実機配線モード (real_robot.launch.py)"
-    echo "  --sim     : シミュレーションモード (Gazebo full stack)"
+    echo "  (no args) : real-hardware mode (real_robot.launch.py)"
+    echo "  --sim     : simulation mode (Gazebo full stack)"
 }
 
 SIM=0
@@ -56,7 +81,7 @@ WS="$WORKSPACE_ROOT/ros"
 cd "$WORKSPACE_ROOT"
 
 if [[ ! -f "$WS/install/setup.bash" ]]; then
-    echo "ERROR: ros/install/setup.bash が見つかりません。先に ./build を実行してください。" >&2
+    _err "ros/install/setup.bash not found. Run ./build first."
     exit 1
 fi
 
@@ -227,14 +252,14 @@ _ensure_fastdds_profile
 
 # Clear leftover ROS/gz/Web UI processes in this domain (~1.5 ms native vs ~50-200 ms bash).
 _FAST_CLEANER="$WS/install/.meister_fast_build"
-echo "=== 既存の ROS プロセスを終了します ==="
+_log "Cleaning stale ROS processes (domain ${ROS_DOMAIN_ID})..."
 if [[ -x "$_FAST_CLEANER" ]]; then
     "$_FAST_CLEANER" --clean-stale "$ROS_DOMAIN_ID" || true
 else
     "$WORKSPACE_ROOT/kill.sh" || true
 fi
 
-echo "=== DDS: domain=${ROS_DOMAIN_ID} / range=${ROS_AUTOMATIC_DISCOVERY_RANGE} / rmw=${RMW_IMPLEMENTATION:-default} ==="
+_kv "DDS" "domain=${ROS_DOMAIN_ID}  range=${ROS_AUTOMATIC_DISCOVERY_RANGE}  rmw=${RMW_IMPLEMENTATION:-default}"
 
 # Warn when sources are newer than the last build (setup.bash or incremental .meister_last_build).
 if [[ -f "$WS/install/setup.bash" ]]; then
@@ -253,7 +278,7 @@ if [[ -f "$WS/install/setup.bash" ]]; then
         unset _ref_stamp
     fi
     if [[ -n "$_newer_src" ]]; then
-        echo "WARNING: ros/src に未ビルドの変更があります (例: ${_newer_src}). 先に ./build を実行してください。" >&2
+        _warn "Unbuilt changes in ros/src (e.g. ${_newer_src}). Run ./build first."
     fi
     unset _newer_src
 fi
@@ -371,12 +396,12 @@ _ensure_gz_fast_start() {
     fi
 }
 
-# Web UI が上がらなかった時の案内。シミュレーション/実機の両方から呼ぶ。
+# Guidance when Web UI does not respond (shared by sim and real modes).
 warn_webui_missing() {
     local port="${WEBUI_PORT}"
-    echo "   警告: Web UI (http://localhost:${port}) が応答しません。"
-    echo "         占有元の確認: ss -ltnp 'sport = :${port}'"
-    echo "         残存サーバの停止: pkill -f umeonigiri_webnav_server"
+    _warn "Web UI (http://localhost:${port}) is not responding."
+    echo "          Check port owner : ss -ltnp 'sport = :${port}'" >&2
+    echo "          Stop stale server: pkill -f umeonigiri_webnav_server" >&2
 }
 
 # Real-mode serial ports (prefer /dev/serial/by-id or by-path; must not collide).
@@ -447,14 +472,14 @@ PY
         IFS=$'\t' read -r _auto_lidar _auto_other <<< "$_auto_ports"
         if [[ -n "$_auto_lidar" ]]; then
             export MEISTER_LIDAR_PORT="$_auto_lidar"
-            echo "=== Auto-detect: LD-D500 LiDAR を ${_auto_lidar} に検出 ==="
+            _kv "LiDAR" "auto-detected LD-D500 on ${_auto_lidar}"
             if [[ -z "$_ORIG_SERIAL_PORT" ]]; then
                 if [[ -n "$_auto_other" ]]; then
                     export MEISTER_SERIAL_PORT="$_auto_other"
-                    echo "=== Auto-detect: ESP32 シリアルポート候補に ${_auto_other} を割当 ==="
+                    _kv "Serial" "assigned ${_auto_other} to ESP32"
                 else
                     export MEISTER_SERIAL_PORT="/dev/meister_esp32_absent"
-                    echo "=== Auto-detect: 他の /dev/ttyUSB* が無いため ESP32 は未接続扱い (${MEISTER_SERIAL_PORT}) ==="
+                    _kv "Serial" "no other /dev/ttyUSB* found; marking ESP32 absent (${MEISTER_SERIAL_PORT})"
                 fi
             fi
         fi
@@ -485,8 +510,7 @@ if [[ -n "${MEISTER_LAUNCH_ARGS:-}" ]]; then
 fi
 
 if (( SIM )); then
-    echo "=== Gazebo + SLAM + Nav2 + アーム自動把持 + Web UI を起動します ==="
-    echo "=== Mode: simulation (Gazebo full stack) / World: $WORLD ==="
+    _kv "Mode" "simulation (Gazebo + SLAM + Nav2 + Arm + Web UI)  world=${WORLD}"
     export MEISTER_USE_SIM_TIME=true
     export MEISTAR_USE_SIM_TIME=true
     export MEISTER_RUN_MODE=sim
@@ -505,7 +529,7 @@ if (( SIM )); then
         for _d in :0 :1; do
             if [[ -S "/tmp/.X11-unix/X${_d#:}" ]] && DISPLAY="$_d" xset q >/dev/null 2>&1; then
                 export DISPLAY="$_d"
-                echo "=== Display: $DISPLAY を自動検出 (Gazebo Ogre2 GLX 描画に使用) ==="
+                _kv "Display" "auto-detected $DISPLAY (Gazebo Ogre2 GLX)"
                 break
             fi
         done
@@ -522,7 +546,7 @@ if (( SIM )); then
                     done
                     if [[ -S "/tmp/.X11-unix/X${_num}" ]]; then
                         export DISPLAY=":${_num}"
-                        echo "=== Display: 仮想 Xvfb ($DISPLAY) を起動 (ヘッドレス Gazebo 描画用) ==="
+                        _kv "Display" "started virtual Xvfb ($DISPLAY) for headless Gazebo"
                         break
                     fi
                     kill "$XVFB_PID" 2>/dev/null || true
@@ -550,7 +574,7 @@ if (( SIM )); then
         # off; explicit MEISTER_GUI/MEISTER_RVIZ always wins.
         MEISTER_GUI="${MEISTER_GUI:-0}"
         MEISTER_RVIZ="${MEISTER_RVIZ:-0}"
-        echo "=== GL: software (llvmpipe)。実 GPU があるなら MEISTER_GL=hardware / GUI・RViz は既定オフ (有効化: MEISTER_GUI=1 MEISTER_RVIZ=1) ==="
+        _kv "Graphics" "software (llvmpipe; GUI/RViz off by default, override with MEISTER_GL=hardware)"
     else
         unset LIBGL_ALWAYS_SOFTWARE
         unset GALLIUM_DRIVER
@@ -559,7 +583,7 @@ if (( SIM )); then
         fi
         # Suppress harmless Mesa RKNPU card1 probe warning on RK3588.
         export EGL_LOG_LEVEL="${EGL_LOG_LEVEL:-fatal}"
-        echo "=== GL: hardware ($ARCH ネイティブGPU。ソフトウェア描画は MEISTER_GL=software) ==="
+        _kv "Graphics" "hardware ($ARCH native GPU; override with MEISTER_GL=software)"
     fi
     ECO_LAUNCH_ARGS=()
     if [[ "${MEISTER_ECO:-0}" = "1" ]]; then
@@ -582,13 +606,12 @@ if (( SIM )); then
     [[ -n "$ARM_CAM_HEIGHT" ]] && ECO_LAUNCH_ARGS+=("arm_camera_height:=$ARM_CAM_HEIGHT")
     [[ -n "$ARM_CAM_RATE" ]] && ECO_LAUNCH_ARGS+=("arm_camera_rate:=$ARM_CAM_RATE")
     if [[ "${MEISTER_ECO:-0}" = "1" ]]; then
-        echo "=== ECO モード有効: ヘッドレス Gazebo + RViz オフ + arm_camera ${ARM_CAM_RATE:-URDF既定}Hz (Web UI: http://localhost:${WEBUI_PORT}) ==="
+        _kv "Eco" "enabled (headless Gazebo, RViz off, arm_cam ${ARM_CAM_RATE:-default} Hz)"
     fi
     WITH_ARM="${MEISTER_WITH_ARM:-true}"
     WITH_YOLO="${MEISTER_WITH_YOLO:-false}"
     GUI_BOOL="true"; [[ "${MEISTER_GUI:-1}" = "0" ]] && GUI_BOOL="false"
-    echo "=== センサ: $SIM_PROFILE / アーム統合: $WITH_ARM ==="
-    echo "=== 手先カメラ: ${ARM_CAM_WIDTH:-640}x${ARM_CAM_HEIGHT:-360} @ ${ARM_CAM_RATE:-10}Hz ==="
+    _kv "Profile" "sensor=${SIM_PROFILE}  arm=${WITH_ARM}  yolo=${WITH_YOLO}  arm_cam=${ARM_CAM_WIDTH:-640}x${ARM_CAM_HEIGHT:-360}@${ARM_CAM_RATE:-10}Hz"
     LAUNCH_FILE="mapping_nav.launch.py"
     LAUNCH_ARGS=(
         "world:=$WORLD"
@@ -601,8 +624,7 @@ if (( SIM )); then
     )
     PLAN_KEY="sim_${WORLD}_gui${GUI_BOOL}_${SIM_PROFILE}_arm${WITH_ARM}_yolo${WITH_YOLO}"
 else
-    echo "=== 実機配線モード (SLAM + Nav2 + センサ/ドライバ + Web UI) を起動します ==="
-    echo "=== Mode: real robot wiring (LD-D500: $MEISTAR_LIDAR_PORT / ESP32: $MEISTAR_SERIAL_PORT / IMU: $MEISTER_IMU_PORT) ==="
+    _kv "Mode" "real robot (LD-D500=${MEISTAR_LIDAR_PORT}  ESP32=${MEISTAR_SERIAL_PORT}  IMU=${MEISTER_IMU_PORT})"
     export MEISTER_USE_SIM_TIME=false
     export MEISTAR_USE_SIM_TIME=false
     export MEISTER_RUN_MODE=real
@@ -627,25 +649,25 @@ else
         for _rknn_cand in yolo11s-640x384-zoo.rknn yolo11l-832x480-zoo.rknn yolo11l-zoo.rknn yolo11m-hybrid-zoo.rknn yolo11m-zoo.rknn yolo11s-zoo.rknn yolov8m-zoo.rknn yolov8s-zoo.rknn yolov8n-640x384-zoo.rknn yolov8n-zoo.rknn; do
             if [[ -f "$_VISION_MODELS_DIR/$_rknn_cand" ]]; then
                 VISION_BACKEND="npu"
-                echo "=== Vision: NPU (RKNN $_rknn_cand) ==="
+                _kv "Vision" "NPU (RKNN $_rknn_cand)"
                 break
             fi
         done
         unset _rknn_cand
     else
-        echo "=== Vision: librknnrt.so 未検出のため NPU を使わず ONNX にフォールバック ==="
+        _kv "Vision" "librknnrt.so not found; falling back to ONNX CPU"
     fi
     unset _RKNN_LIB_OK
     if [[ "$VISION_BACKEND" = "onnx" ]] && \
        [[ -f "$_VISION_MODELS_DIR/yolov8n-320.onnx" ]]; then
         VISION_MODEL="$_VISION_MODELS_DIR/yolov8n-320.onnx"
         VISION_THREADS="2"
-        echo "=== Vision: yolov8n-320 + 2 threads (10Hz eco) ==="
+        _kv "Vision" "ONNX yolov8n-320 (2 threads, 10 Hz eco)"
     elif [[ "$VISION_BACKEND" = "onnx" ]] && [[ -f "$_VISION_MODELS_DIR/yolov8n.onnx" ]]; then
         VISION_MODEL="$_VISION_MODELS_DIR/yolov8n.onnx"
-        echo "=== Vision: yolov8n-640 既定 (320 が無いため。5Hz 級) ==="
+        _kv "Vision" "ONNX yolov8n-640 default (5 Hz class)"
     elif [[ "$VISION_BACKEND" = "onnx" ]]; then
-        echo "=== Vision: ONNX モデル無し ($_VISION_MODELS_DIR)。detection_node は起動しません (ros2 run umeonigiri_vision download_model.py で取得可) ==="
+        _kv "Vision" "no ONNX model in $_VISION_MODELS_DIR (run: ros2 run umeonigiri_vision download_model.py)"
     fi
     unset _VISION_MODELS_DIR
     LAUNCH_FILE="real_robot.launch.py"
@@ -755,7 +777,7 @@ cleanup() {
     _CLEANED=1
     trap - SIGINT SIGTERM EXIT
     echo ""
-    echo "システムを終了しています..."
+    _log "Shutting down..."
     local pid _i _alive _alive_procs _p _g _is_c _cp
     # Signal containers first. They own the Nav2 lifecycle manager; if standalone nodes
     # got SIGINT first, the manager sees a lost bond and fires a bogus CRITICAL FAILURE
@@ -812,7 +834,7 @@ cleanup() {
     else
         "$WORKSPACE_ROOT/kill.sh" >/dev/null 2>&1 || true
     fi
-    echo "完了。"
+    _ok "Stopped."
     exit "$rc"
 }
 trap cleanup EXIT
@@ -868,29 +890,30 @@ _gz_alive() {
 
 # Launch RViz in parallel with Gazebo/Nav2 bringup so window init overlaps node startup.
 if [[ "${MEISTER_RVIZ:-1}" = "0" ]]; then
-    echo "=== RViz は MEISTER_RVIZ=0 のため起動しません (有効化: MEISTER_RVIZ=1 / Web UI で地図と姿勢は見えます) ==="
+    _kv "RViz" "disabled (MEISTER_RVIZ=0; enable with MEISTER_RVIZ=1 or use Web UI)"
 elif [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then
-    echo "=== RViz はディスプレイ未検出 (DISPLAY/WAYLAND_DISPLAY 空) のため起動しません ==="
+    _kv "RViz" "skipped (no DISPLAY / WAYLAND_DISPLAY)"
 else
-    echo "=== RViz を並列起動します ==="
+    _kv "RViz" "launching in parallel"
     rviz2 -d "$WORKSPACE_ROOT/ros/src/umeonigiri_autonomy/config/nav2_rviz.rviz" \
         --ros-args -p "use_sim_time:=${MEISTAR_USE_SIM_TIME:-true}" &
     ALL_PIDS+=($!)
 fi
 
+READY_ELAPSED=""
 if (( SIM )); then
-    echo "=== Gazebo + SLAM + Nav2 の準備ができるまで待機中… ==="
+    _log "Waiting for Gazebo, SLAM, and Nav2..."
     # Poll C++ webnav /api/status (5ms/req, no Python ros2 CLI or daemon startup overhead).
     READY=0
     WEBUI_SEEN=0
     for i in $(seq 1 1200); do
       if ! _launch_alive; then
-        echo "ERROR: launch exited unexpectedly" >&2
+        _err "Launch exited unexpectedly."
         wait "$LAUNCH_PID" || exit $?
         exit 1
       fi
       if ! _gz_alive; then
-        echo "ERROR: Gazebo (gz sim) が予期せず終了しました。GL/DISPLAY 設定 (MEISTER_GL=software 等) と上のログを確認してください。" >&2
+        _err "Gazebo (gz sim) exited unexpectedly. Check GL/DISPLAY settings (e.g. MEISTER_GL=software) and logs above."
         exit 1
       fi
       STATUS_JSON=$(webui_curl -sf --max-time 0.5 "http://127.0.0.1:${WEBUI_PORT}/api/status" 2>/dev/null || true)
@@ -899,37 +922,39 @@ if (( SIM )); then
       fi
       if [[ "$STATUS_JSON" == *'"nav2_ready":true'* ]]; then
         ELAPSED_MS=$(( $(date +%s%3N) - START_MS ))
-        echo "   全システム準備完了 ($((ELAPSED_MS / 1000)).$(((ELAPSED_MS % 1000) / 100)) 秒)"
+        READY_ELAPSED="$((ELAPSED_MS / 1000)).$(((ELAPSED_MS % 1000) / 100))s"
+        _ok "All systems ready (${READY_ELAPSED})"
         READY=1
         break
       fi
       if (( i % 100 == 0 )); then
-        echo "   待機中… $((i / 20))秒経過"
+        _log "Waiting... ($((i / 20))s elapsed)"
       fi
       sleep 0.05
     done
     if (( READY == 0 && WEBUI_SEEN == 0 )); then
       warn_webui_missing
     elif (( READY == 0 )); then
-      echo "   警告: 60秒以内に Nav2 が準備完了になりませんでした。ログを確認してください。"
+      _warn "Nav2 did not become ready within 60s. Check the logs above."
     fi
 else
     REAL_SCAN_WAIT="${MEISTER_REAL_SCAN_WAIT:-10}"
     SCAN_READY=0
-    echo "=== 実機センサ (LD-D500 /scan 実データ) の準備ができるまで待機中… (最大${REAL_SCAN_WAIT}秒) ==="
+    _log "Waiting for real sensor data (LD-D500 /scan, timeout ${REAL_SCAN_WAIT}s)..."
     for i in $(seq 1 "$REAL_SCAN_WAIT"); do
       if ! _launch_alive; then
-        echo "ERROR: launch exited unexpectedly" >&2
+        _err "Launch exited unexpectedly."
         wait "$LAUNCH_PID" || exit $?
         exit 1
       fi
       if timeout 2 ros2 topic echo --no-daemon /scan --once --no-arr >/dev/null 2>&1; then
-        echo "   /scan 実データ受信 (${i} 秒)"
+        READY_ELAPSED="${i}s"
+        _ok "/scan live (${READY_ELAPSED})"
         SCAN_READY=1
         break
       fi
       if (( i == REAL_SCAN_WAIT )); then
-        echo "   警告: /scan の実データを受信できません。LD-D500 ($MEISTAR_LIDAR_PORT) の接続・権限(dialout)を確認してください。"
+        _warn "No /scan data received. Check LD-D500 ($MEISTAR_LIDAR_PORT) connection and dialout permissions."
       fi
       sleep 1
     done
@@ -938,48 +963,48 @@ else
     fi
 fi
 
-echo "------------------------------------------"
+echo ""
+_rule
 if (( SIM && READY == 0 )); then
-    echo "警告: 起動未完了 (Nav2 がタイムアウトしました)"
+    printf '  %sMEISTER DEGRADED%s  %s(Nav2 timed out)%s\n' "${_C_YELLOW}${_C_BOLD}" "${_C_RST}" "${_C_DIM}" "${_C_RST}"
 elif (( ! SIM && SCAN_READY == 0 )); then
-    echo "警告: 起動未完了 (/scan 未受信: LD-D500 未接続または dialout 権限不足)"
+    printf '  %sMEISTER DEGRADED%s  %s(/scan unavailable: check LD-D500 / dialout)%s\n' "${_C_YELLOW}${_C_BOLD}" "${_C_RST}" "${_C_DIM}" "${_C_RST}"
 else
-    echo "起動完了！"
+    printf '  %sMEISTER READY%s  %s(%s)%s\n' "${_C_GREEN}${_C_BOLD}" "${_C_RST}" "${_C_DIM}" "${READY_ELAPSED:-ready}" "${_C_RST}"
 fi
-echo "- 手動操作: 別ターミナルで teleop を実行。"
-echo "- 自動移動: RVizで '2D Nav Goal' を指定。"
-echo "- Web UI: http://localhost:${WEBUI_PORT} で地図上に複数地点を指定して移動できます。"
+_rule
+printf '  %s%-10s%s http://localhost:%s\n' "${_C_BOLD}" "Web UI" "${_C_RST}" "${WEBUI_PORT}"
+printf '  %s%-10s%s %s\n' "${_C_BOLD}" "Teleop" "${_C_RST}" "run teleop in another terminal"
+printf '  %s%-10s%s %s\n' "${_C_BOLD}" "Autonomy" "${_C_RST}" "set '2D Nav Goal' in RViz or waypoints in Web UI"
 if (( SIM )); then
     if [[ "${WITH_YOLO:-false}" = "true" ]]; then
-        echo "- 画像認識: with_yolo=true (/detection_image を RViz で確認)"
+        printf '  %s%-10s%s %s\n' "${_C_BOLD}" "Vision" "${_C_RST}" "enabled (with_yolo=true; inspect /detection_image in RViz)"
     else
-        echo "- 画像認識: 無効 (有効化は MEISTER_WITH_YOLO=true; ONNX モデルが必要)"
+        printf '  %s%-10s%s %s\n' "${_C_BOLD}" "Vision" "${_C_RST}" "disabled (enable with MEISTER_WITH_YOLO=true; ONNX required)"
     fi
+    printf '  %s%-10s%s %s\n' "${_C_BOLD}" "Camera" "${_C_RST}" "Gazebo stream (use_pc_camera:=true for host webcam)"
 else
-    echo "- 画像認識: backend=${VISION_BACKEND} (/detection_image を RViz で確認)"
+    printf '  %s%-10s%s %s\n' "${_C_BOLD}" "Vision" "${_C_RST}" "backend=${VISION_BACKEND} (inspect /detection_image in RViz)"
+    printf '  %s%-10s%s %s\n' "${_C_BOLD}" "Camera" "${_C_RST}" "host webcam (/dev/video0)"
 fi
-if (( SIM )); then
-    echo "- ロボット目線カメラ: Gazebo映像を使用 (PCカメラはuse_pc_camera:=trueで切替可)"
-else
-    echo "- ロボット目線カメラ: PCカメラを使用 (/dev/video0)"
-fi
-echo "終了するには Ctrl+C を押してください。"
-echo "------------------------------------------"
+_rule
+printf '  %sPress Ctrl+C to stop.%s\n' "${_C_DIM}" "${_C_RST}"
+echo ""
 
 if (( SIM )) && [[ -n "${GZ_PID:-}" ]]; then
     wait -n "${CONTAINER_PIDS[@]:-$LAUNCH_PID}" "$GZ_PID" || {
         _rc=$?
         echo "" >&2
         if ! _gz_alive; then
-            echo "ERROR: Gazebo (gz sim) が終了しました (exit $_rc)。上のログを確認してください。" >&2
+            _err "Gazebo (gz sim) exited (exit ${_rc}). Check the logs above."
         else
-            echo "ERROR: ROS スタックが終了しました (exit $_rc)。上のログを確認してください。" >&2
+            _err "ROS stack exited (exit ${_rc}). Check the logs above."
         fi
         exit "$_rc"
     }
     if ! _gz_alive; then
         echo "" >&2
-        echo "ERROR: Gazebo (gz sim) が終了しました。上のログを確認してください。" >&2
+        _err "Gazebo (gz sim) exited unexpectedly. Check the logs above."
         exit 1
     fi
 elif (( ${#CONTAINER_PIDS[@]} > 1 )); then
@@ -989,7 +1014,7 @@ elif (( ${#CONTAINER_PIDS[@]} > 1 )); then
             exit 0
         fi
         echo "" >&2
-        echo "ERROR: ROS コンテナが終了しました (exit $_rc)。上のログを確認してください。" >&2
+        _err "ROS container exited (exit ${_rc}). Check the logs above."
         exit "$_rc"
     }
 else
@@ -999,7 +1024,7 @@ else
             exit 0
         fi
         echo "" >&2
-        echo "ERROR: ROS スタックが終了しました (exit $_rc)。上のログを確認してください。" >&2
+        _err "ROS stack exited (exit ${_rc}). Check the logs above."
         exit "$_rc"
     }
 fi

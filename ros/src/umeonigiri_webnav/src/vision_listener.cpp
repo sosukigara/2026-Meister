@@ -145,7 +145,7 @@ void VisionListener::ApplyEnabled() {
     }
   }
   if (changed) {
-    RCLCPP_INFO(node_->get_logger(), "認識モニター購読状態: det=%s img=%s (enabled=%d)",
+    RCLCPP_INFO(node_->get_logger(), "Vision monitor subscriptions: det=%s img=%s (enabled=%d)",
                 det_subscribed_ ? "ACTIVE" : "SUSPENDED",
                 image_subscribed_ ? "ACTIVE" : "SUSPENDED",
                 static_cast<int>(enabled));

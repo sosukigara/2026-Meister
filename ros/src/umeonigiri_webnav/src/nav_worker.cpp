@@ -208,7 +208,7 @@ void NavWorker::WaitUntilNav2Active() {
     if (!bt_active) {
       if (!bt_client->wait_for_service(std::chrono::milliseconds(200))) {
         if (!logged_wait) {
-          RCLCPP_INFO(node_->get_logger(), "bt_navigator/get_state を待っています...");
+          RCLCPP_INFO(node_->get_logger(), "Waiting for bt_navigator/get_state...");
           logged_wait = true;
         }
         continue;
@@ -227,11 +227,11 @@ void NavWorker::WaitUntilNav2Active() {
       }
     }
     if (try_manager(sim_manager) || try_manager(real_manager)) {
-      RCLCPP_INFO(node_->get_logger(), "Nav2 が起動しました");
+      RCLCPP_INFO(node_->get_logger(), "Nav2 is active");
       return;
     }
     if (!logged_manager) {
-      RCLCPP_INFO(node_->get_logger(), "Nav2 管理ノードの active を待っています...");
+      RCLCPP_INFO(node_->get_logger(), "Waiting for Nav2 lifecycle manager to become active...");
       logged_manager = true;
     }
     WaitFor(kNavigationPoll);

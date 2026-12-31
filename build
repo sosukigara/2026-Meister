@@ -293,7 +293,7 @@ for _a in "$@"; do
 done
 (( ! _has_cmake_args )) && COLCON_EXTRA+=(--cmake-args "${FAST_CMAKE_ARGS[@]}")
 
-echo "=== ビルド開始 (workers=$WORKERS, type=$BUILD_TYPE, tests=$BUILD_TESTING, gen=${WANT_GENERATOR:-default}) ==="
+echo "[meister] Building workspace (workers=$WORKERS, type=$BUILD_TYPE, tests=$BUILD_TESTING, gen=${WANT_GENERATOR:-default})..."
 cd "$WS"
 _colcon_rc=0
 colcon build --symlink-install --parallel-workers "$WORKERS" \
@@ -307,5 +307,5 @@ if (( _colcon_rc == 0 )) && [[ "$FAST_BUILD" != "0" && -n "$NINJA_BIN" ]]; then
     "$_FAST_BUILD_BIN" --stamp-only "$SRC_ROOT" "$WS" "$NINJA_BIN" "$WORKSPACE_ROOT" "$BUILD_TYPE" "$BUILD_TESTING" "$ROS_SETUP" "${PKGS[@]}" 2>/dev/null || true
   fi
 fi
-(( _colcon_rc == 0 )) && echo "=== ビルド完了 ==="
+(( _colcon_rc == 0 )) && echo "[meister] Build complete."
 exit "$_colcon_rc"
