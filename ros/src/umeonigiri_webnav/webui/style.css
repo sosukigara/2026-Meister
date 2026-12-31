@@ -1979,7 +1979,7 @@ body.arm-manual-fullscreen .deck-panel {
 .arm-manual.is-fullscreen {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: var(--z-chrome);
   display: flex;
   flex-direction: column;
   overflow-y: auto;
