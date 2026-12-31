@@ -37,9 +37,11 @@ function setRangeValue(input, value) {
 }
 
 export function createArmManual({
+  panelEl,
   badgeEl,
   msgEl,
   canvasEl,
+  expandBtn,
   enableEl,
   targetXyzEl,
   tcpXyzEl,
@@ -81,6 +83,28 @@ export function createArmManual({
   let wasMoving = false;
   let lastApplyError = '';
   let j4Range = { minDeg: -148.5, maxDeg: 148.5 };
+  let fullscreen = false;
+
+  function setFullscreen(next) {
+    const active = Boolean(next && panelEl);
+    fullscreen = active;
+    if (panelEl) panelEl.classList.toggle('is-fullscreen', active);
+    document.body.classList.toggle('arm-manual-fullscreen', active);
+    if (expandBtn) {
+      expandBtn.setAttribute('aria-pressed', String(active));
+      expandBtn.textContent = active ? '元に戻す' : '全面表示';
+      expandBtn.title = active ? 'アーム手動操作を元に戻す (Esc)' : 'アーム手動操作を全面表示';
+      expandBtn.setAttribute('aria-label', active ? 'アーム手動操作を元に戻す' : 'アーム手動操作を全面表示');
+    }
+    requestAnimationFrame(() => view.resize?.());
+  }
+
+  function onKeyDown(event) {
+    if (fullscreen && event.key === 'Escape') {
+      event.preventDefault();
+      setFullscreen(false);
+    }
+  }
 
   const view = createArmView({
     canvas: canvasEl,
@@ -520,6 +544,8 @@ export function createArmManual({
     await refreshSoon();
   }
 
+  if (expandBtn) expandBtn.addEventListener('click', () => setFullscreen(!fullscreen));
+  document.addEventListener('keydown', onKeyDown);
   if (enableEl) enableEl.addEventListener('click', () => { void toggleEnable(); });
   if (j4Input) {
     j4Input.addEventListener('input', () => {
@@ -572,7 +598,10 @@ export function createArmManual({
   return {
     poll,
     refresh: refreshSoon,
+    setFullscreen,
     dispose() {
+      document.removeEventListener('keydown', onKeyDown);
+      if (fullscreen) setFullscreen(false);
       view.dispose();
     },
   };

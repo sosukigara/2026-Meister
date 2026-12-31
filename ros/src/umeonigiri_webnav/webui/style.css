@@ -1865,6 +1865,12 @@ input[type="range"]::-moz-range-thumb {
   gap: 10px;
   padding: 10px 14px 4px;
 }
+.arm-manual-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
 .arm-manual-msg {
   margin: 0;
   padding: 0 14px 8px;
@@ -1963,6 +1969,55 @@ input[type="range"]::-moz-range-thumb {
 .arm-manual-quick .btn,
 .arm-manual-actions .btn { min-width: 0; padding: 0 8px; }
 .arm-manual-actions { padding: 10px 14px 12px; }
+
+body.arm-manual-fullscreen { overflow: hidden; }
+/* Drop container-type on ancestors so position: fixed fills the viewport. */
+body.arm-manual-fullscreen .inspector-dock,
+body.arm-manual-fullscreen .deck-panel {
+  container-type: normal;
+}
+.arm-manual.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  border-bottom: 0;
+  background: var(--surface);
+}
+.arm-manual.is-fullscreen .arm-view-wrap {
+  flex: 1 1 280px;
+  min-height: 260px;
+  display: flex;
+}
+.arm-manual.is-fullscreen .arm-view-canvas {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 260px;
+}
+@media (min-width: 900px) {
+  .arm-manual.is-fullscreen .arm-manual-readout {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .arm-manual.is-fullscreen .arm-manual-readout > div {
+    border-bottom: 0;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .arm-manual.is-fullscreen .arm-manual-controls {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: end;
+    gap: 12px;
+  }
+  .arm-manual.is-fullscreen .arm-manual-actions {
+    max-width: 540px;
+  }
+}
 
 .arm-section-title {
   padding: 9px 14px;

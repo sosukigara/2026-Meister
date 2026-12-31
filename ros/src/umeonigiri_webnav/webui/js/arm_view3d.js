@@ -61,6 +61,7 @@ export function createArmView({ canvas, onTargetChange }) {
   let scene = null;
   let camera = null;
   let grid = null;
+  let baseMesh = null;
   let measured = null;
   let ghost = null;
   let targetGroup = null;
@@ -148,13 +149,15 @@ export function createArmView({ canvas, onTargetChange }) {
     );
     scene.add(grid);
 
+    measured = buildArmRig(false);
     const baseGeometry = new THREE.CylinderGeometry(0.075, 0.085, 1, 16);
-    const baseMesh = new THREE.Mesh(baseGeometry, makeLinkMaterial(palette.ink));
+    baseMesh = new THREE.Mesh(baseGeometry, makeLinkMaterial(palette.ink));
+    // CylinderGeometry is Y-up; rotate into Z-up and attach to the fallback rig
+    // so it hides once the URDF mesh loads.
+    baseMesh.rotation.x = Math.PI / 2;
     baseMesh.position.set(0, 0, 0.04);
     baseMesh.scale.set(1, 0.08, 1);
-    scene.add(baseMesh);
-
-    measured = buildArmRig(false);
+    measured.group.add(baseMesh);
     scene.add(measured.group);
     ghost = buildArmRig(true);
     scene.add(ghost.group);
@@ -379,8 +382,6 @@ export function createArmView({ canvas, onTargetChange }) {
     const palette = readPalette();
     view.robotModel?.setDarkMode(isDarkTheme());
     if (grid) { grid.material.color.set(palette.line); }
-    const baseMesh = scene.children.find((child) => child.geometry?.type === 'CylinderGeometry'
-      && child !== measured?.links[0]);
     if (baseMesh?.material) { baseMesh.material.color.set(palette.ink); }
     if (measured) {
       measured.material.color.set(palette.ink);
@@ -555,6 +556,7 @@ export function createArmView({ canvas, onTargetChange }) {
       if (camera) { updateCamera(); }
       requestRender();
     },
+    resize,
     dispose() {
       view.disposed = true;
       resizeObserver?.disconnect?.();

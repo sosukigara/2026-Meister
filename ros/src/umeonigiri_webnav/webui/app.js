@@ -81,6 +81,9 @@ const dock = createDock({
     if (prevTab === 'teleop' && nextTab !== 'teleop') {
       teleopPanel.stopDrive();
     }
+    if (prevTab === 'arm' && nextTab !== 'arm') {
+      armManual.setFullscreen(false);
+    }
   },
 });
 
@@ -990,9 +993,11 @@ const arm = createArmPanel({
 });
 
 const armManual = createArmManual({
+  panelEl: el('arm-manual'),
   badgeEl: el('arm-manual-badge'),
   msgEl: el('arm-manual-msg'),
   canvasEl: el('arm-manual-canvas'),
+  expandBtn: el('btn-arm-manual-expand'),
   enableEl: el('btn-arm-manual-enable'),
   targetXyzEl: el('arm-manual-target-xyz'),
   tcpXyzEl: el('arm-manual-tcp-xyz'),
