@@ -202,7 +202,7 @@
                     aria-label="地図キャンバス。クリックで目的地を追加、ドラッグで向きを指定"></canvas>
             <div class="map-empty" id="map-empty">
               <p class="map-empty-title">地図データ待機中</p>
-              <p class="map-empty-sub">SLAM が OccupancyGrid を配信すると自動で表示されます</p>
+              <p class="map-empty-sub">地図データを受信すると自動で表示されます</p>
             </div>
           </div>
 
@@ -535,7 +535,7 @@
                 </label>
               </div>
               <div class="arm-manual-actions">
-                <button id="btn-arm-manual-apply" class="btn btn-primary" type="button" disabled>手動 適用</button>
+                <button id="btn-arm-manual-apply" class="btn btn-primary" type="button" disabled>目標を適用</button>
                 <button id="btn-arm-manual-stop" class="btn btn-danger" type="button" disabled>手動停止</button>
                 <button id="btn-arm-manual-estop" class="btn btn-estop" type="button">非常停止</button>
               </div>
@@ -561,14 +561,14 @@
               </ol>
             </div>
             <dl class="arm-kv">
-              <div><dt>状態</dt><dd id="arm-state-raw">OFFLINE</dd></div>
+              <div><dt>状態</dt><dd id="arm-state-raw">未接続</dd></div>
               <div><dt>対象</dt><dd id="arm-target">—</dd></div>
               <div><dt>回収</dt><dd id="arm-collected">—</dd></div>
               <div><dt>精度</dt><dd id="arm-accuracy">—</dd></div>
             </dl>
             <div class="arm-actions">
-              <button id="btn-arm-trigger" class="btn btn-tonal" type="button" disabled>自動把持 開始</button>
-              <button id="btn-arm-reset" class="btn btn-ghost" type="button" disabled>探索リセット</button>
+              <button id="btn-arm-trigger" class="btn btn-tonal" type="button" disabled>自動把持を開始</button>
+              <button id="btn-arm-reset" class="btn btn-ghost" type="button" disabled>探索をリセット</button>
             </div>
           </div>
 
@@ -620,12 +620,12 @@
             <div class="cmd-preview" aria-label="NLU 解析プレビュー">
               <div class="cmd-preview-head">
                 <span class="cmd-intent-tag" id="cmd-preview-intent" data-tone="idle">待機</span>
-                <span class="cmd-tier-tag" id="cmd-preview-tier">N-gram TF-IDF</span>
+                <span class="cmd-tier-tag" id="cmd-preview-tier">テキスト解析</span>
               </div>
               <p class="cmd-preview-summary" id="cmd-preview-summary">音声またはテキストで指示を入力してください</p>
               <div class="cmd-candidates" id="cmd-candidates" hidden role="group" aria-label="候補指令"></div>
               <details class="cmd-json-details">
-                <summary>指令 JSON (REP-103)</summary>
+                <summary>解析結果 (JSON)</summary>
                 <pre class="cmd-json-pre" id="cmd-preview-json">{}</pre>
               </details>
             </div>
@@ -689,7 +689,7 @@
 </div>
 
 <!-- 座標の直接入力と並べ替え -->
-<dialog id="point-dialog" class="dialog" aria-labelledby="point-dialog-title" aria-describedby="point-dialog-note">
+<dialog id="point-dialog" class="dialog" aria-labelledby="point-dialog-title">
   <form id="point-form" novalidate>
     <div class="dialog-head">
       <h2 id="point-dialog-title">目的地を追加</h2>
@@ -697,7 +697,6 @@
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
       </button>
     </div>
-    <p class="dialog-note" id="point-dialog-note">地図座標 (m) と向き (°) を入力します。</p>
     <div class="dialog-grid">
       <label>x (m)<input id="point-x" type="number" step="0.01" inputmode="decimal" required></label>
       <label>y (m)<input id="point-y" type="number" step="0.01" inputmode="decimal" required></label>
@@ -716,13 +715,13 @@
         <button id="point-next" class="btn btn-flat btn-sm" type="button">後ろへ</button>
       </div>
       <button id="point-cancel" class="btn btn-ghost btn-sm" type="button">キャンセル</button>
-      <button id="point-submit" class="btn btn-primary btn-sm" type="submit">追加</button>
+      <button id="point-submit" class="btn btn-primary btn-sm" type="submit">目的地を追加</button>
     </div>
   </form>
 </dialog>
 
 <!-- 保存済み地図管理 -->
-<dialog id="maps-dialog" class="dialog maps-dialog" aria-labelledby="maps-title" aria-describedby="maps-note">
+<dialog id="maps-dialog" class="dialog maps-dialog" aria-labelledby="maps-title">
   <div class="dialog-body">
     <div class="dialog-head">
       <h2 id="maps-title">保存済み地図</h2>
@@ -730,7 +729,6 @@
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 4 12 12M12 4 4 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
       </button>
     </div>
-    <p class="dialog-note" id="maps-note">保存されている地図の一覧です。</p>
     <div class="maps-toolbar">
       <p class="param-status" id="maps-status" role="status">—</p>
       <button id="maps-refresh" class="btn btn-flat btn-xs" type="button">再読込</button>

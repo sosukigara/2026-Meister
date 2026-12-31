@@ -218,6 +218,26 @@ export function createParamPanel({
     }
   }
 
+  function renderError(title, message, onRetry) {
+    rows = [];
+    listEl.replaceChildren();
+    const box = document.createElement('div');
+    box.className = 'param-empty';
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'btn btn-tonal btn-xs';
+    retry.textContent = '再試行';
+    retry.addEventListener('click', onRetry);
+    box.append(createEmptyState({
+      title,
+      text: message,
+      icon: 'param',
+      action: retry,
+      bare: true,
+    }));
+    listEl.append(box);
+  }
+
   async function loadParams() {
     const node = nodeEl.value;
     if (!node) { return; }
@@ -240,8 +260,7 @@ export function createParamPanel({
       }
     } catch (error) {
       if (seq !== loadSeq) { return; }
-      rows = [];
-      listEl.replaceChildren();
+      renderError('パラメータを読み込めません', error.message, () => loadParams());
       setStatus(`読み込めません: ${error.message}`, 'error');
     }
   }
@@ -274,6 +293,7 @@ export function createParamPanel({
       await loadParams();
     } catch (error) {
       if (seq !== loadNodesSeq) { return; }
+      renderError('ノード一覧を取得できません', error.message, () => loadNodes());
       setStatus(`ノードを取得できません: ${error.message}`, 'error');
     }
   }

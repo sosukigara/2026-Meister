@@ -71,6 +71,25 @@ export function createMapsDialog({
     }
   }
 
+  function renderError(message) {
+    listEl.replaceChildren();
+    const row = document.createElement('li');
+    row.className = 'maps-empty';
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'btn btn-tonal btn-xs';
+    retry.textContent = '再試行';
+    retry.addEventListener('click', () => refresh());
+    row.append(createEmptyState({
+      title: '地図一覧を読み込めません',
+      text: message,
+      icon: 'map',
+      action: retry,
+      bare: true,
+    }));
+    listEl.append(row);
+  }
+
   async function refresh() {
     const seq = ++loadSeq;
     refreshEl.disabled = true;
@@ -83,7 +102,7 @@ export function createMapsDialog({
       setStatus(`${maps.length} 件の保存済み地図`, 'ok');
     } catch (error) {
       if (seq !== loadSeq) { return; }
-      render([]);
+      renderError(error.message);
       setStatus(`取得できません: ${error.message}`, 'error');
     } finally {
       if (seq === loadSeq) {

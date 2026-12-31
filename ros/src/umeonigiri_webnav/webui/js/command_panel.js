@@ -29,8 +29,8 @@ const STATE_META = {
 };
 
 const TIER_LABELS = {
-  rule: 'Rule',
-  semantic: 'Linear+TF-IDF',
+  rule: 'ルール',
+  semantic: '類似一致',
   alias: '学習済',
 };
 
