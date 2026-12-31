@@ -32,7 +32,11 @@ De-slop passes land here constantly, this skill's own first demo included. Treat
 
 **The vendors now name the defaults too.** OpenAI's frontend guidance for GPT-5.4 and GPT-5.5 ([sources 24-25](#sources)) tells its own model to avoid purple and purple-blue gradients, and also "beige/cream/sand/tan," "dark blue/slate," and "brown/orange/espresso" palettes, one-note palettes built from a single hue, gradient orbs and bokeh blobs, and cards as the default container. Anthropic's revised `frontend-design` adds "a big number with a small label" as the default hero and hover transitions on every card. When both model vendors list a look as what their models fall back on, it is a default by definition: SD9, C10, C11, L11, and M8 track these lists.
 
+**The default moves with the model.** We gave Opus 5.5 and Opus 5.6 the same ten briefs, twice each, with no style direction ([source 36](#sources)). Opus 5.5 put all 14 marketing pages on a warm off-white ground. Opus 5.6 put none there: every one of its 14 opened on a colored ground instead, half of them a flat vivid yellow, pink, or sky blue. The old tells were gone and the pages still resembled each other. SD10 tracks the new look.
+
 **Judge the stack, not the hit.** A 2026 count of 120 AI-built pages ([source 26](#sources)) found 57 with six or more tells and only 20 with two or fewer. The scanner reports this as a per-file **stack**: the number of distinct tells, with six or more marked as a template.
+
+**The app behind the landing page converges too.** Most writing about AI design is about landing pages. Inside the product the same averaging happens, with its own stock parts: three onboarding slides with progress dots, an empty state with a friendly illustration and "Create your first project," an error that says "Something went wrong," a dashboard with a card per metric and every module a dashboard could have ([sources 30-31](#sources)). The **A** category below covers them. Use the `dashboard` and `app-component` profiles in `SKILL.md` when judging them.
 
 **A third order is already forming.** Design forecasts name a handmade "anti-AI" reaction (grain, hand-drawn type, scrapbook collage). It is legitimate when the subject earns it and the next reflex when it is reached for to look human.
 
@@ -42,17 +46,18 @@ De-slop passes land here constantly, this skill's own first demo included. Treat
 
 | Category | Tells |
 |---|---|
-| Second-order defaults | SD1 P1 ⚙ · SD2 P1 ⚙ · SD3 P2 👁 · SD4 P1 ⚙ · SD5 P1 ⚙ · SD6 P1 ⚙ · SD7 P2 ⚙ · SD8 P2 ⚙ · SD9 P1 ⚙ |
+| Second-order defaults | SD1 P1 ⚙ · SD2 P1 ⚙ · SD3 P2 👁 · SD4 P1 ⚙ · SD5 P1 ⚙ · SD6 P1 ⚙ · SD7 P2 ⚙ · SD8 P2 ⚙ · SD9 P1 ⚙ · SD10 P2 ⚙ |
 | Typography | T1 P0 ⚙ · T2 P1 ⚙ · T3 P1 ⚙ · T4 P1 ⚙ · T5 P1 ⚙ · T6 P2 👁 · T7 P1 ⚙ |
 | Color & gradients | C1 P0 ⚙ · C2 P1 ⚙ · C3 P1 👁 · C4 P0/P1 👁 · C5 P2 ⚙ · C6 P0 ⚙ · C7 P1 🧠 · C8 P2 ⚙ · C9 P1 ⚙👁 · C10 P1 ⚙ · C11 P1 ⚙ |
-| Layout & composition | L1 P0 ⚙ · L2 P0 ⚙ · L3 P1/P2 🧠 · L4 P1 ⚙ · L5 P2 🧠 · L6 P1 ⚙ · L7 P1 ⚙ · L8 P1 ⚙ · L9 P1 ⚙👁 · L10 P2 ⚙ · L11 P1 ⚙ |
-| Components | K1 P0 ⚙ · K2 P1 ⚙ · K3 P1 ⚙ · K4 P1 ⚙ · K5 P2 ⚙ · K6 P1 ⚙ · K7 P1 ⚙ · K8 P1 ⚙ · K9 P1 ⚙ · K10 P1 ⚙ · K11 P2 👁 · K12 P2 👁 · K13 P2 ⚙ · K14 P2 ⚙ |
+| Layout & composition | L1 P0 ⚙ · L2 P0 ⚙ · L3 P1/P2 🧠 · L4 P1 ⚙ · L5 P2 🧠 · L6 P1 ⚙ · L7 P1 ⚙ · L8 P1 ⚙ · L9 P1 ⚙👁 · L10 P2 ⚙ · L11 P1 ⚙ · L12 P2 ⚙ |
+| Components | K1 P0 ⚙ · K2 P1 ⚙ · K3 P1 ⚙ · K4 P1 ⚙ · K5 P2 ⚙ · K6 P1 ⚙ · K7 P1 ⚙ · K8 P1 ⚙ · K9 P1 ⚙ · K10 P1 ⚙ · K11 P2 👁 · K12 P2 👁 · K13 P2 ⚙ · K14 P2 ⚙ · K15 P2 👁 |
 | Spacing | S1 P2 👁 |
 | Motion | M1 P2 ⚙ · M2 P2 👁 · M3 P2 👁 · M4 P2 ⚙ · M5 P2 ⚙ · M6 P1 ⚙ · M7 P2 ⚙ · M8 P2 ⚙ · M9 P2 ⚙ |
 | Icons | I1 (see K6) · I2 P1 ⚙ · I3 P1 ⚙ |
-| Copy & microcopy | CP1 P1 ⚙ · CP2 P2 ⚙ · CP3 P1 ⚙ · CP4 P2 ⚙ · CP5 P2 🧠 · CP6 P2 ⚙ · CP7 P2 ⚙ · CP8 P2 ⚙ |
-| Imagery | IM1 P1 👁 · IM2 P1 👁 · IM3 P2 👁 · IM4 P1 ⚙ · IM5 P1 ⚙ |
-| Fingerprints | F1 P1 ⚙ · F2 P2 ⚙ |
+| Copy & microcopy | CP1 P1 ⚙ · CP2 P2 ⚙ · CP3 P1 ⚙ · CP4 P2 ⚙ · CP5 P2 🧠 · CP6 P2 ⚙ · CP7 P2 ⚙ · CP8 P2 ⚙ · CP9 P2 ⚙ · CP10 P2 ⚙ |
+| Imagery | IM1 P1 👁 · IM2 P1 👁 · IM3 P2 👁 · IM4 P1 ⚙ · IM5 P1 ⚙ · IM6 P1 ⚙ |
+| Product UI | A1 P2 ⚙ · A2 P2 ⚙ · A3 P1 ⚙ · A4 P1 ⚙ · A5 P1 ⚙ |
+| Fingerprints | F1 P1 ⚙ · F2 P2 ⚙ · F3 P1 ⚙ |
 | Cross-page consistency | X1 P0 👁 |
 
 ---
@@ -77,7 +82,7 @@ The "tasteful AI" looks: what models produce when told to avoid the first order.
 **Fix:** Use rules and a column grid when the content is editorial (many articles, sections, bylines). For a product page, let the structure follow the product.
 
 ### SD4: Template chrome · P1 · ⚙
-**Detection:** Chrome that appears whatever the subject: a tracked-out ALL-CAPS eyebrow above every heading; metadata joined with middle dots (`A · B · C`); labels built as `WORD — fragment`; a monospace face for small data labels; tinted near-black (`#0B0B0B`, `#111`) standing in for black; a `→` on every link and button (see CP3). The scanner reports the pieces separately: SD4 (all-caps labels), SD4m (mono labels), SD4d (middle dots), SD4w (`WORD — fragment`).
+**Detection:** Chrome that appears whatever the subject: a tracked-out ALL-CAPS eyebrow above every heading; metadata joined with middle dots (`A · B · C`); labels built as `WORD — fragment`; a monospace face for small data labels, or for buttons and inputs; tinted near-black (`#0B0B0B`, `#111`) standing in for black; a `→` on every link and button (see CP3). The scanner reports the pieces separately: SD4 (all-caps labels), SD4m (mono labels and mono controls), SD4d (middle dots), SD4w (`WORD — fragment`).
 **Why AI:** Every piece reads as "designed," so models add them everywhere. Anthropic lists the set as its fifth cluster and calls all-caps labels and unnecessary labels above content "the commonest tells of a generated page."
 **Fix:** Keep a label only when it carries information the heading does not. Set it in the body face, sentence case. Mono is for code and tabular data a reader actually scans, not decoration. Use your palette's ink on purpose.
 
@@ -105,6 +110,11 @@ The "tasteful AI" looks: what models produce when told to avoid the first order.
 **Detection:** The page ground is dark blue or slate (`#0f172a`, `#0f1f33`, Tailwind `slate-900`), a brown or espresso ground with an orange accent, or a beige, sand, tan, or cream ground (the cream-plus-terracotta case stays SD1).
 **Why AI:** OpenAI's GPT-5.5 frontend guide lists these exact palette families, alongside purple, as what its model should avoid by default. They are the escapes models took once purple and the Claude look were named; navy-and-slate in particular reads as "serious" without anyone deciding it should. This skill's own v0.4 demo landed in it twice (a blue-grey page with navy ink, a navy wallboard).
 **Fix:** As SD1: take the ground from the subject (its materials, place, era, signage). If a dark page is earned, choose a dark that is not navy by habit, and test it against the product, not against "looks premium."
+
+### SD10: Flat vivid color block as the hero · P2 · ⚙
+**Detection:** The first screen is flooded with one flat color, most often a warm yellow near `#ffd126`, a candy pink, or a sky blue. On top: a heavy sans headline set left, ink tinted toward the same palette, and a small paragraph with one button. White sections follow, then one dark band. The scanner catches the vivid yellow, pink, and sky grounds; paler tints need a render.
+**Why AI:** In our test all 14 Opus 5.6 marketing pages opened on a colored ground, and four unrelated products (a bakery, a command-line tool, a notes app, a tree nonprofit) got nearly the same yellow. Avenir Next was the body face on 12 of its 20 pages, though the prompt asked for a single self-contained file, which favors system fonts. It is P2 because it is new, bold color is often a real brand decision, and one page alone does not show the pattern.
+**Fix:** Ask whether a competitor in another industry could wear the same color. Take it from something the product owns (packaging, signage, material, an existing logo), and let color carry information further down the page instead of only filling the first screen.
 
 ---
 
@@ -279,6 +289,11 @@ body { font-family: var(--font-body); }
 **Why AI:** Anthropic's revised skill names it as a default hero, and OpenAI's guide bans stats and metadata rows in the hero. A number with no source is the fastest way to look data-driven.
 **Fix:** Lead with the product. Keep a hero number only when the number is the product (a wallboard, a live status page, a price), and then make it true and specific.
 
+### L12: Tilted product mockup · P2 · ⚙
+**Detection:** A screenshot or dashboard leaning back in 3D: `transform: perspective(1200px) rotateX(12deg)`, Tailwind `[transform:perspective(...)_rotateX(...)]`, usually with a fade mask at the bottom.
+**Why AI:** Write-ups of generated pages list the "dashboard mockup at a slight angle" beside the four-column footer and left-hand sidebar. The tilt makes the product harder to read in order to look dynamic.
+**Fix:** Show the screen flat, at a size where its content can be read, cropped to the part that proves the claim next to it.
+
 ---
 
 ## Components
@@ -353,6 +368,11 @@ body { font-family: var(--font-body); }
 **Detection:** A check icon inside a soft colored circle on every line of a feature or pricing list: `rounded-full bg-green-500/10` around a Lucide `Check`.
 **Why AI:** It is one of the eight tells a 2026 write-up finds across AI builders, the list-item twin of the icon chip (K6).
 **Fix:** A plain list reads fine. If the list is a comparison, make it a table where a mark means something (included, not included, limited).
+
+### K15: Pill-shaped buttons by reflex · P2 · 👁
+**Detection:** Every button is fully rounded (`rounded-full`, `border-radius: 999px`) while nothing else in the design is round. Not scanned: the shape alone proves nothing.
+**Why AI:** Anthropic's prompting guide for Opus 5.5 names pill-shaped buttons among the patterns to avoid ([source 34](#sources)). The evidence is mixed: a contributor counted them on 10 of 21 Opus 5.5 pages ([source 35](#sources)), while our test found them on 1 of 20 for Opus 5.5 and 1 of 20 for Opus 5.6.
+**Fix:** Take the button radius from the same scale as inputs and panels. Keep pills where the brand is round throughout, or for filters and tags.
 
 ---
 
@@ -474,6 +494,16 @@ See **K6**. The default set used as-is, one per feature card.
 **Why AI:** Write-ups flag unsourced claims such as "Trusted by 2,400+ forward-thinking companies" and anonymous testimonials as the sign of a fast, unreviewed build. It is L4 in a sentence.
 **Fix:** Name customers who agreed to be named, link a case study, or cut the line. A true small number beats a round large one.
 
+### CP9: Testimonials signed with a first name and an initial · P2 · ⚙
+**Detection:** Two or more quotes signed "Sarah K., Product Manager" or "Mike T., Founder."
+**Why AI:** Write-ups list first-name-and-initial testimonials with round numbers and generic logos as proof nobody can check. A real customer usually agrees to a full name, a company, or a link.
+**Fix:** Use full names and companies with permission, link the case study, or cut the quote.
+
+### CP10: The model's stock cast of names · P2 · ⚙
+**Detection:** Sample people drawn from the same short list: Priya, Marcus, Maya, Tom, Daniel, Hannah, Ruth, Dana, Owen, Lena, Ines. The scanner reports three or more in one file.
+**Why AI:** A Priya appeared on 12 of our 40 test pages, across two models and unrelated briefs ([source 36](#sources)). Real people have these names too, so check before changing anything.
+**Fix:** Use real customers with permission, or names that fit the product's market and place. In fixtures and tests, leave them alone.
+
 ---
 
 ## Imagery
@@ -503,6 +533,42 @@ See **K6**. The default set used as-is, one per feature card.
 **Why AI:** One of the eight tells a 2026 write-up finds on AI-built sites, usually paired with generated avatars (IM4). Nobody rated anything; it is decoration that imitates a review.
 **Fix:** Show a rating only when it comes from a real source, and link the source. Otherwise let the quote and a real name carry it.
 
+### IM6: Template placeholder content left in · P1 · ⚙
+**Detection:** "Acme Inc," "m@example.com," "John Doe," "Lorem ipsum," and the other sample data that ships with starters and component docs (the shadcn sidebar's "Acme Inc" team switcher is the common one).
+**Why AI:** Generated apps start from the same blocks and keep their demo data. Anyone who has opened the component docs recognizes it.
+**Fix:** Replace it with the product's own names and a realistic sample, or with the signed-in user's real data.
+
+---
+
+## Product UI
+
+The app behind the landing page. These tells live in onboarding, empty states, errors, and dashboards, where generated apps reuse the same component examples. Judge them with the `dashboard` or `app-component` profile: density and clarity first, decoration last.
+
+### A1: Templated onboarding · P2 · ⚙
+**Detection:** Three slides, each with a big headline, one line of text, an illustration, a single CTA, "Skip" and "Next," and progress dots along the bottom.
+**Why AI:** A Built In essay on generated product UI names "a three-step onboarding with a large headline, a single CTA and progress dots" as one of the stock screens. It is the same tour whatever the product's first task is.
+**Fix:** Start the person on the first real task with real data, and teach in place (inline hints on the actual screen, a sample project they can explore). If a tour is needed, make each step do something.
+
+### A2: Stock empty state · P2 · ⚙
+**Detection:** "No projects yet," "Nothing here yet," "Get started by creating your first project," usually under a friendly illustration and above one button.
+**Why AI:** The same essay lists "an empty state with a friendly illustration and two lines of copy." It fills the space without saying what this screen will hold or why it matters.
+**Fix:** Show what the screen looks like with data (a sample or a ghosted preview), say exactly what will appear and where it comes from, and offer the one action that fills it.
+
+### A3: Vague error copy · P1 · ⚙
+**Detection:** "Something went wrong," "An error occurred," "Please try again later," "Oops!" in toasts, error boundaries, and form messages.
+**Why AI:** Anthropic's skill lists "apologetic or vague error messages" among the defaults; Built In calls them "polite but do not say what went wrong." It is also a usability defect: the person cannot act on it.
+**Fix:** Say what failed, why if known, and what to do next, in the product's words: "Couldn't save the report: the billing source is disconnected. Reconnect it in Sources."
+
+### A4: Overstuffed dashboard · P1 · ⚙
+**Detection:** Three or more stock modules on one screen: an "AI insights" banner, a tip of the day, a getting-started checklist, a what's-new box, recent activity, quick actions, an upgrade prompt.
+**Why AI:** Paralect's list names the overstuffed dashboard with "AI insight banner, tip of the day, getting-started checklist, 'What's new' box." Each module is plausible; together they are every module a dashboard could have, none chosen for this user's job.
+**Fix:** Ask what question this person opens the dashboard to answer, and build the first screen around that answer. Move the rest behind navigation or cut it.
+
+### A5: The stock KPI card row · P1 · ⚙
+**Detection:** A row of four cards, each with a big number and a green or red "+20.1% from last month," often with a donut chart in the corner below.
+**Why AI:** It is the shadcn dashboard example, down to the sentence, and generated dashboards copy it whatever the metrics mean. Built In names the card layout with the donut "top right" among the stock product screens.
+**Fix:** Choose the few numbers that drive a decision, show each with its context (target, trend, the cohort it belongs to), and let the layout follow how they relate instead of one card each.
+
 ---
 
 ## Fingerprints
@@ -516,6 +582,11 @@ See **K6**. The default set used as-is, one per feature card.
 **Detection:** Three or more comments that only name the section below them: `{/* Hero Section */}`, `<!-- Features Section -->`, `// Pricing`.
 **Why AI:** Generated code labels every block for itself; write-ups list generic section labels such as "Header," "Main Content," and "Footer" among the signs of an unreviewed build. Harmless at runtime, but a reviewer sees it at once.
 **Fix:** Delete comments that repeat what the markup already says. Keep the ones that explain a decision.
+
+### F3: Framework starter left in · P1 · ⚙
+**Detection:** "Create Next App" in the title or metadata, "Vite + React," `next.svg` / `vercel.svg` / `vite.svg` still referenced, "Get started by editing," the Vite counter.
+**Why AI:** The scaffold shipped as the product. Write-ups list the default 404, the default favicon, and generic metadata among the signs of an unreviewed build.
+**Fix:** Set real metadata (title, description, Open Graph), replace the favicon, and delete the starter assets and demo code.
 
 ---
 
@@ -579,5 +650,12 @@ A pattern is a tell when it is a **default reached for without reason**, not whe
 27. Maxiality, "How to spot an AI-generated website" (grid backdrops, pulsing dots, auto-scrolling logos, "Not this. That." slogans, unsourced claims, section-label comments): https://maxiality.com/how-to-spot-an-ai-generated-website/
 28. Rottoways, "Why your AI-generated website looks generic" (check marks in tinted circles, DiceBear avatars, five-star rows): https://rottoways.com/blog/ai-generated-website-looks-generic
 29. Anthropic, `frontend-design` revision (the big-number hero, hover on every card): https://github.com/anthropics/skills/commit/2235be7c60b551f5de82ade908fd3816455afcda
+30. Tanya Donska, "The New Skeuomorphism: How AI Makes Bad Design Look Good Enough," Built In, Nov. 25, 2026 (stock onboarding, empty states, errors, dashboards): https://builtin.com/articles/ai-design-slop-era
+31. Paralect, "Signs of AI slop in design: 21 patterns" (overstuffed dashboards, first-name testimonials, mono controls): https://www.paralect.com/blog/signs-of-ai-slop-in-design
+32. Sailop, "From AI Slop to Signature: 73 Design Patterns" (tilted mockups, starter leftovers, default microcopy): https://sailop.com/blog/from-ai-slop-to-signature-73-patterns-2026
+33. DIXI, "Why AI websites all look the same" (HTTP Archive counts: shadcn/ui on 123,921 sites in October 2026, up from 42,449 a year earlier): https://www.dixi.agency/blog/why-ai-websites-look-the-same
+34. Anthropic, "Prompting Claude Opus 5.5" (frontend design defaults, pill-shaped buttons): https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5
+35. fcsouza, proposed `frontend-design` change with a 42-page evaluation (open, not merged, as of Dec. 22, 2026): https://github.com/anthropics/skills/pull/1806
+36. This project, "What Opus 5.5 and Opus 5.6 default to," 40 pages, Dec. 22, 2026: https://github.com/funboy322/avoid-ai-design/blob/main/docs/model-defaults.md
 
 *The "colored left borders ≈ em-dashes" line is from source 1. Per-pattern percentages are from sources 1-2. The Tailwind `indigo-500` origin and Adam Wathan's 2025 acknowledgment are from sources 4-5. The drift definition is from sources 11-12. The tell-ranking data is from source 13. The five clusters, the typographic treatments to avoid, and the CTA and reduced-motion guidance are from source 14. The vendor-named palettes and the one-note rule are from sources 24-25; the stack figures (57 of 120 pages with six or more tells) are from source 26, which counted some habits from screenshots rather than by script.*

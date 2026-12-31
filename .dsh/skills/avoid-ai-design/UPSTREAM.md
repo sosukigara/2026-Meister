@@ -1,9 +1,9 @@
 # Upstream
 
 - Source: https://github.com/funboy322/avoid-ai-design
-- Pinned commit: `60f5853a706873da3a30b3ddf3cc29f9683c885c` (tag `v0.5.0`)
-- Imported: 2026-11-30
+- Pinned commit: `4be4bd52cb176f323d974379ff31ca594a3c36e5` (tag `v0.7.0`)
+- Updated: 2026-12-31 (originally imported 2026-11-30 at `v0.5.0`)
 - License: MIT (see `LICENSE`)
 
-Vendored here as a DSH project skill: `<projectRoot>/.dsh/skills/<name>/SKILL.md`.
+Vendored here as a DSH project skill: `<projectRoot>/.dsh/skills/<name>/SKILL.md` (and symlinked from `.agents/skills/avoid-ai-design`).
 To update, replace the bundled files from the upstream tag and update this pin.
