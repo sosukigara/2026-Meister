@@ -487,11 +487,16 @@
             <section class="arm-manual" id="arm-manual" aria-label="手動アーム操作">
               <div class="arm-manual-head">
                 <span class="status-text" id="arm-manual-badge" data-tone="idle">手動: 待機</span>
-                <button id="btn-arm-manual-enable" class="switch" type="button" role="switch"
-                        aria-checked="false" aria-label="手動アーム操作を有効化">
-                  <span class="switch-label">操作有効</span>
-                  <span class="switch-track" aria-hidden="true"><span class="switch-dot"></span></span>
-                </button>
+                <div class="arm-manual-head-tools">
+                  <button id="btn-arm-manual-expand" class="btn btn-tonal btn-xs" type="button"
+                          title="アーム手動操作を全面表示" aria-label="アーム手動操作を全面表示"
+                          aria-pressed="false">全面表示</button>
+                  <button id="btn-arm-manual-enable" class="switch" type="button" role="switch"
+                          aria-checked="false" aria-label="手動アーム操作を有効化">
+                    <span class="switch-label">操作有効</span>
+                    <span class="switch-track" aria-hidden="true"><span class="switch-dot"></span></span>
+                  </button>
+                </div>
               </div>
               <p class="arm-manual-msg" id="arm-manual-msg" role="status">状態を取得中…</p>
               <div class="arm-view-wrap" id="arm-view-wrap">
