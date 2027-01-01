@@ -388,7 +388,9 @@ void test_ping_request_echo_is_not_a_success_response(void) {
   TEST_ASSERT_TRUE(bus::ParseStatus(request, n, &status));
   TEST_ASSERT_TRUE(bus::IsPingRequestEcho(status, 0x05));
   TEST_ASSERT_FALSE(bus::IsPingRequestEcho(status, 0x06));
-  TEST_ASSERT_FALSE(bus::IsPingRequestEcho(kStatusB, 0x06));
+  Status statusB;
+  TEST_ASSERT_TRUE(bus::ParseStatus(kStatusB, sizeof(kStatusB), &statusB));
+  TEST_ASSERT_FALSE(bus::IsPingRequestEcho(statusB, 0x06));
 }
 
 void test_broadcast_write_torque_off_packet(void) {
