@@ -12,6 +12,7 @@
 #include <geometry_msgs/msg/twist.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 
 #include "umeonigiri_autonomy/active_suspension_core.hpp"
@@ -22,6 +23,7 @@ constexpr const char* kAutoFrameId = "active_suspension_auto";
 constexpr double kControlPeriodSec = 0.04;  // 25 Hz
 constexpr double kCmdTimeoutSec = 0.5;
 constexpr double kOdomTimeoutSec = 0.5;
+constexpr double kImuTimeoutSec = 0.5;
 constexpr std::array<const char*, 4> kJointNames = {{
     "rocker_left_joint",
     "rocker_right_joint",
@@ -102,6 +104,12 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
         "/odom", 10,
         [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
           OnOdom(*msg);
+        });
+
+    imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
+        "/imu/data", rclcpp::SensorDataQoS(),
+        [this](const sensor_msgs::msg::Imu::SharedPtr msg) {
+          OnImu(*msg);
         });
 
     // Listen for external (Web UI manual) suspension commands so auto-climb never fights teleop.
@@ -205,6 +213,27 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
     has_odom_pose_ = true;
   }
 
+  void OnImu(const sensor_msgs::msg::Imu& msg) {
+    const auto& q = msg.orientation;
+    if (!std::isfinite(q.x) || !std::isfinite(q.y) ||
+        !std::isfinite(q.z) || !std::isfinite(q.w)) {
+      return;
+    }
+    const double norm_sq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+    if (norm_sq < 1e-12) {
+      return;
+    }
+    const double inv_norm = 1.0 / std::sqrt(norm_sq);
+    const double qx = q.x * inv_norm;
+    const double qy = q.y * inv_norm;
+    const double qz = q.z * inv_norm;
+    const double qw = q.w * inv_norm;
+    const double sinp = std::clamp(2.0 * (qw * qy - qz * qx), -1.0, 1.0);
+    meas_pitch_rad_ = std::asin(sinp);
+    last_imu_time_ = now();
+    has_imu_ = true;
+  }
+
   void Step() {
     const rclcpp::Time t_now = now();
     const double dt = (t_now - last_step_time_).seconds();
@@ -216,6 +245,7 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
         has_cmd_ = false;
         has_odom_pose_ = false;
         has_odom_vel_ = false;
+        has_imu_ = false;
         if (!gated_off_) {
           susp_msg_.header.stamp = t_now;
           std::fill(susp_msg_.position.begin(), susp_msg_.position.end(), 0.0);
@@ -241,6 +271,13 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
         in.meas_vx_mps = meas_vx_;
       }
     }
+    if (has_imu_) {
+      const double imu_age = (t_now - last_imu_time_).seconds();
+      if (imu_age >= 0.0 && imu_age <= kImuTimeoutSec) {
+        in.has_imu = true;
+        in.pitch_rad = meas_pitch_rad_;
+      }
+    }
 
     const auto out = core_.Step(in);
     if (out.should_publish) {
@@ -263,13 +300,17 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
   double last_odom_x_{0.0};
   double last_odom_y_{0.0};
   double meas_vx_{0.0};
+  bool has_imu_{false};
+  double meas_pitch_rad_{0.0};
   rclcpp::Time last_odom_time_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_odom_vel_time_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_imu_time_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_step_time_{0, 0, RCL_ROS_TIME};
 
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr susp_pub_;
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr susp_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
 

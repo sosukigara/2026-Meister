@@ -17,12 +17,19 @@ ActiveSuspensionConfig SanitizeConfig(ActiveSuspensionConfig cfg) {
   cfg.max_turn_rate_rads = std::max(0.0, finite_or(cfg.max_turn_rate_rads, 0.25));
   cfg.stall_speed_ratio = std::clamp(finite_or(cfg.stall_speed_ratio, 0.20), 0.0, 1.0);
   cfg.stall_trigger_sec = std::max(0.01, finite_or(cfg.stall_trigger_sec, 0.85));
+  cfg.pitch_trigger_rad = std::clamp(finite_or(cfg.pitch_trigger_rad, 0.10), 0.02, 0.75);
+  cfg.pitch_stall_trigger_sec =
+      std::clamp(finite_or(cfg.pitch_stall_trigger_sec, 0.30), 0.01, cfg.stall_trigger_sec);
   cfg.post_turn_grace_sec = std::max(0.0, finite_or(cfg.post_turn_grace_sec, 0.80));
   cfg.speed_filter_alpha = std::clamp(finite_or(cfg.speed_filter_alpha, 0.25), 0.01, 1.0);
   cfg.front_lift_sec = std::max(0.01, finite_or(cfg.front_lift_sec, 0.90));
   cfg.mid_lift_sec = std::max(0.01, finite_or(cfg.mid_lift_sec, 0.90));
   cfg.rear_lift_sec = std::max(0.01, finite_or(cfg.rear_lift_sec, 0.80));
   cfg.settle_sec = std::max(0.01, finite_or(cfg.settle_sec, 0.40));
+  cfg.min_phase_sec = std::clamp(finite_or(cfg.min_phase_sec, 0.25), 0.01, 5.0);
+  cfg.front_lift_dist_m = std::max(0.0, finite_or(cfg.front_lift_dist_m, 0.30));
+  cfg.mid_lift_dist_m = std::max(0.0, finite_or(cfg.mid_lift_dist_m, 0.30));
+  cfg.rear_lift_dist_m = std::max(0.0, finite_or(cfg.rear_lift_dist_m, 0.30));
   cfg.abort_loss_sec = std::max(0.0, finite_or(cfg.abort_loss_sec, 0.50));
   cfg.cycle_cooldown_sec = std::max(0.0, finite_or(cfg.cycle_cooldown_sec, 1.50));
   for (double& sign : cfg.axis_sign) {
@@ -51,6 +58,7 @@ void ActiveSuspensionCore::NotifyManualOverride(bool is_neutral_reset) {
   }
   phase_ = SuspensionPhase::kManualHold;
   phase_elapsed_sec_ = 0.0;
+  phase_travel_m_ = 0.0;
   stall_accum_sec_ = 0.0;
   need_neutral_publish_ = false;
 }
@@ -58,6 +66,7 @@ void ActiveSuspensionCore::NotifyManualOverride(bool is_neutral_reset) {
 void ActiveSuspensionCore::Reset() {
   phase_ = SuspensionPhase::kIdle;
   phase_elapsed_sec_ = 0.0;
+  phase_travel_m_ = 0.0;
   stall_accum_sec_ = 0.0;
   abort_accum_sec_ = 0.0;
   cooldown_rem_sec_ = 0.0;
@@ -116,9 +125,16 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
       stall_accum_sec_ = std::max(0.0, stall_accum_sec_ - 2.0 * dt);
     }
 
-    if (stall_accum_sec_ >= cfg_.stall_trigger_sec) {
+    const bool pitch_step_contact =
+        in.has_imu && std::isfinite(in.pitch_rad) &&
+        std::abs(in.pitch_rad) >= cfg_.pitch_trigger_rad;
+    const double effective_stall_trigger_sec =
+        pitch_step_contact ? cfg_.pitch_stall_trigger_sec : cfg_.stall_trigger_sec;
+
+    if (stall_accum_sec_ >= effective_stall_trigger_sec) {
       phase_ = SuspensionPhase::kFrontLift;
       phase_elapsed_sec_ = 0.0;
+      phase_travel_m_ = 0.0;
       stall_accum_sec_ = 0.0;
       abort_accum_sec_ = 0.0;
       need_neutral_publish_ = true;
@@ -126,6 +142,9 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
     }
   } else {
     phase_elapsed_sec_ += dt;
+    if (in.has_odom && std::isfinite(in.meas_vx_mps) && in.meas_vx_mps > 0.0) {
+      phase_travel_m_ += in.meas_vx_mps * dt;
+    }
     // Abort active lift phases back to neutral settle if forward drive or odom is lost.
     if (phase_ != SuspensionPhase::kSettle) {
       if (!in.has_odom || !forward_driving) {
@@ -133,24 +152,39 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
         if (abort_accum_sec_ >= cfg_.abort_loss_sec) {
           phase_ = SuspensionPhase::kSettle;
           phase_elapsed_sec_ = 0.0;
+          phase_travel_m_ = 0.0;
           abort_accum_sec_ = 0.0;
         }
       } else {
         abort_accum_sec_ = 0.0;
       }
     }
-    if (phase_ == SuspensionPhase::kFrontLift && phase_elapsed_sec_ >= cfg_.front_lift_sec) {
+    auto phase_done = [&](double max_sec, double target_dist_m) -> bool {
+      if (phase_elapsed_sec_ >= max_sec) {
+        return true;
+      }
+      return target_dist_m > 0.0 && phase_elapsed_sec_ >= cfg_.min_phase_sec &&
+             phase_travel_m_ >= target_dist_m;
+    };
+    if (phase_ == SuspensionPhase::kFrontLift &&
+        phase_done(cfg_.front_lift_sec, cfg_.front_lift_dist_m)) {
       phase_ = SuspensionPhase::kMidLift;
       phase_elapsed_sec_ = 0.0;
-    } else if (phase_ == SuspensionPhase::kMidLift && phase_elapsed_sec_ >= cfg_.mid_lift_sec) {
+      phase_travel_m_ = 0.0;
+    } else if (phase_ == SuspensionPhase::kMidLift &&
+               phase_done(cfg_.mid_lift_sec, cfg_.mid_lift_dist_m)) {
       phase_ = SuspensionPhase::kRearLift;
       phase_elapsed_sec_ = 0.0;
-    } else if (phase_ == SuspensionPhase::kRearLift && phase_elapsed_sec_ >= cfg_.rear_lift_sec) {
+      phase_travel_m_ = 0.0;
+    } else if (phase_ == SuspensionPhase::kRearLift &&
+               phase_done(cfg_.rear_lift_sec, cfg_.rear_lift_dist_m)) {
       phase_ = SuspensionPhase::kSettle;
       phase_elapsed_sec_ = 0.0;
+      phase_travel_m_ = 0.0;
     } else if (phase_ == SuspensionPhase::kSettle && phase_elapsed_sec_ >= cfg_.settle_sec) {
       phase_ = SuspensionPhase::kIdle;
       phase_elapsed_sec_ = 0.0;
+      phase_travel_m_ = 0.0;
       cooldown_rem_sec_ = cfg_.cycle_cooldown_sec;
     }
   }

@@ -246,3 +246,75 @@ TEST(ActiveSuspensionCoreTest, AppliesPerAxisPolaritySigns) {
   }
   FAIL() << "front lift phase never published";
 }
+
+TEST(ActiveSuspensionCoreTest, TriggersFasterWhenImuPitchIndicatesStepContact) {
+  ActiveSuspensionCore core(EnabledConfig());
+  ActiveSuspensionInput in;
+  in.dt_sec = 0.02;
+  in.cmd_vx_mps = 0.25;
+  in.meas_vx_mps = 0.01;
+  in.has_odom = true;
+  in.has_imu = true;
+  in.pitch_rad = 0.14;  // > default pitch_trigger_rad (0.10)
+
+  // Should trigger at ~0.30 s (15 steps) rather than waiting 0.85 s (43 steps).
+  bool triggered_early = false;
+  for (int i = 0; i < 20; ++i) {
+    const auto out = core.Step(in);
+    if (out.phase == SuspensionPhase::kFrontLift) {
+      triggered_early = true;
+      break;
+    }
+  }
+  EXPECT_TRUE(triggered_early);
+  EXPECT_EQ(core.climb_cycles(), 1);
+}
+
+TEST(ActiveSuspensionCoreTest, AdvancesPhasesEarlyOnTravelDistance) {
+  ActiveSuspensionConfig cfg = EnabledConfig();
+  cfg.front_lift_sec = 2.0;
+  cfg.mid_lift_sec = 2.0;
+  cfg.rear_lift_sec = 2.0;
+  cfg.min_phase_sec = 0.20;
+  cfg.front_lift_dist_m = 0.30;
+  cfg.mid_lift_dist_m = 0.30;
+  cfg.rear_lift_dist_m = 0.30;
+  ActiveSuspensionCore core(cfg);
+
+  // Trigger climb via stall + IMU pitch.
+  ActiveSuspensionInput trig;
+  trig.dt_sec = 0.02;
+  trig.cmd_vx_mps = 0.30;
+  trig.meas_vx_mps = 0.0;
+  trig.has_odom = true;
+  trig.has_imu = true;
+  trig.pitch_rad = 0.15;
+  for (int i = 0; i < 20 && core.phase() == SuspensionPhase::kIdle; ++i) {
+    core.Step(trig);
+  }
+  ASSERT_EQ(core.phase(), SuspensionPhase::kFrontLift);
+
+  // Drive forward at 0.50 m/s -> 0.30 m takes 0.60 s per phase (< 2.0 s timer).
+  ActiveSuspensionInput move;
+  move.dt_sec = 0.02;
+  move.cmd_vx_mps = 0.50;
+  move.meas_vx_mps = 0.50;
+  move.has_odom = true;
+
+  bool saw_mid = false;
+  bool saw_rear = false;
+  bool saw_settle = false;
+  // 120 steps = 2.40 s total (< 6.0 s timer sum for 3 phases).
+  for (int i = 0; i < 120; ++i) {
+    const auto out = core.Step(move);
+    if (out.phase == SuspensionPhase::kMidLift) saw_mid = true;
+    if (out.phase == SuspensionPhase::kRearLift) saw_rear = true;
+    if (out.phase == SuspensionPhase::kSettle) {
+      saw_settle = true;
+      break;
+    }
+  }
+  EXPECT_TRUE(saw_mid);
+  EXPECT_TRUE(saw_rear);
+  EXPECT_TRUE(saw_settle);
+}
