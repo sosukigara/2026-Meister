@@ -2451,9 +2451,9 @@ private:
 cleanup:
     if (!cycle_completed && !mission_done && rclcpp::ok()) {
       const bool estop_active = estop_active_.load();
-      set_state(estop_active ? "ESTOP" : "RECOVERY");
+      set_state(umeonigiri_grasp::cleanup_state_name(estop_active));
       cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
-      if (!estop_active) {
+      if (umeonigiri_grasp::cleanup_motion_allowed(estop_active)) {
         Joint4 q_now{};
         {
           std::lock_guard<std::mutex> lk(mtx_);

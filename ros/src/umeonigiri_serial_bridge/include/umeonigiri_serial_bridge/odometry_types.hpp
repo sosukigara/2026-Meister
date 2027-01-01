@@ -13,7 +13,7 @@ struct OdometryConfig {
   double wheelbase_m = 0.6075;           // [m] front-to-rear steerable axle distance (meister_robot.yaml)
   double track_width_m = 0.3425;         // [m] track width (meister_robot.yaml; 0 = bicycle 4WS model)
   bool four_wheel_steering = true;       // Counter-phase front/rear 4WS (matches kinematics.cpp)
-  double max_linear_vel_mps = 0.396;     // [m/s] wheel speed cap for linear vx and 4WS pivot wz clamp
+  double max_linear_vel_mps = 0.339;     // [m/s] wheel speed cap for linear vx and 4WS pivot wz clamp
   double max_steering_deg = 30.0;
   double imu_yaw_fusion_gain = 0.85;     // Legacy absolute-yaw fusion gain
   double imu_wz_fusion_gain = 0.70;      // Differential wz fusion gain

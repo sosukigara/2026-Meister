@@ -750,6 +750,13 @@ bool test_audit_bugfix_regressions()
       }
     }
   }
+  // E-STOP during cleanup must keep state latched and suppress cleanup motion.
+  {
+    if (std::string(cleanup_state_name(true)) != "ESTOP") {return false;}
+    if (cleanup_motion_allowed(true)) {return false;}
+    if (std::string(cleanup_state_name(false)) != "RECOVERY") {return false;}
+    if (!cleanup_motion_allowed(false)) {return false;}
+  }
   // Base motion invalidates the old camera ray and the joint pose used to project it.
   {
     double scan_u = 120.0;
@@ -1009,8 +1016,8 @@ bool test_safety_and_nonfinite_guards()
     const auto align_nan = compute_base_alignment_maneuver(
       Vec3{kNaN, 0.0, 0.0}, 0.2, 0.5, 0.04, 0.0, 0.04, -1.0, -1.0);
     if (align_nan.needed) {return fail(__LINE__);}
-    const auto orient_nan = compute_oriented_base_alignment(
-      Vec3{0.4, 0.1, -0.2}, kInf, 0.2, 0.5, 0.04, 0.0, 0.04, -1.0, -1.0);
+    const auto orient_nan = compute_base_alignment_maneuver(
+      Vec3{0.4, 0.1, -0.2}, kInf, 0.5, 0.04, 0.0, 0.04, -1.0, -1.0);
     if (orient_nan.needed) {return fail(__LINE__);}
 
     std::unordered_map<std::string, Vec3> models{{"bad", Vec3{kNaN, 0.0, 0.0}}};
@@ -1114,8 +1121,7 @@ int main()
     test_ground_plane_homography_parallax_rejects_flat_floor);
   run("test_two_view_triangulation_and_grasp_geometry",
     test_two_view_triangulation_and_grasp_geometry);
-  run("test_online_floor_model_and_oriented_4ws_alignment",
-    test_online_floor_model_and_oriented_4ws_alignment);
+  run("test_online_floor_model", test_online_floor_model);
   run("test_audit_bugfix_regressions", test_audit_bugfix_regressions);
   run("test_safety_and_nonfinite_guards", test_safety_and_nonfinite_guards);
 

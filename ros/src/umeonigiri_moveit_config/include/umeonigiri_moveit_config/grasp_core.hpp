@@ -1050,6 +1050,16 @@ struct BaseAlignmentManeuver
   bool needed = false;
 };
 
+inline const char * cleanup_state_name(bool estop_active) noexcept
+{
+  return estop_active ? "ESTOP" : "RECOVERY";
+}
+
+inline bool cleanup_motion_allowed(bool estop_active) noexcept
+{
+  return !estop_active;
+}
+
 inline void invalidate_scan_observation(
   double & u, double & v, std::optional<Joint4> & joints) noexcept
 {
