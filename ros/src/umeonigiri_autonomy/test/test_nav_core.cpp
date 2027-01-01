@@ -490,6 +490,36 @@ TEST(ExactPathTrackerCore, EnforcesGoalYawBeforeReachingGoal) {
   EXPECT_LE(std::abs(yaw_err), cfg.goal_yaw_tolerance + 1e-6);
 }
 
+TEST(ExactPathTrackerCore, GoalYawAlignmentTransitionRespectsMinimumTurningRadius) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 40; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  TrackerConfig cfg;
+  cfg.max_linear_vel = 0.25;
+  cfg.min_linear_vel = 0.025;
+  cfg.max_angular_accel = 20.0;
+  cfg.min_turning_radius_m = 0.70;
+  cfg.allow_in_place_rotation_with_min_radius = true;
+  cfg.goal_xy_tolerance = 0.12;
+  cfg.goal_yaw_tolerance = 0.05;
+  cfg.actuator_lag_s = 0.0;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path, 1.57079632679);
+
+  // Build forward speed while approaching the goal, then transition immediately into
+  // goal-yaw alignment while still translating: steering must respect the turning radius.
+  constexpr double kDt = 0.02;
+  for (int k = 0; k < 20; ++k) {
+    (void)tracker.ComputeVelocity({1.0, 0.0, 0.0}, kDt, 0.0, 0.0);
+  }
+  const auto transition = tracker.ComputeVelocity({1.95, 0.0, 0.0}, kDt, 0.0, 0.0);
+  ASSERT_TRUE(transition.rotating_to_goal);
+  ASSERT_GT(transition.vx, 0.01);
+  EXPECT_LE(std::abs(transition.wz),
+            std::abs(transition.vx) / cfg.min_turning_radius_m + 1e-6);
+}
+
 TEST(ExactPathTrackerCore, DoesNotDeclareGoalReachedOutsideXyToleranceWhileYawAligned) {
   std::vector<Point2D> path;
   for (int i = 0; i <= 40; ++i) {
