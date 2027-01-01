@@ -5,5 +5,5 @@
 - Updated: 2026-12-31 (originally imported 2026-11-30 at `v0.5.0`)
 - License: MIT (see `LICENSE`)
 
-Vendored here as a project skill: `<projectRoot>/.agents/skills/<name>/SKILL.md` (`.dsh/skills` is a symlink to `.agents/skills` for DSH).
+Vendored here as a project skill: `<projectRoot>/.agents/skills/<name>/SKILL.md`.
 To update, replace the bundled files from the upstream tag and update this pin.

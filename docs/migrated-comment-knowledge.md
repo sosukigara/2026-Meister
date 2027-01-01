@@ -140,7 +140,7 @@ Source: `ros/src/umeonigiri_vision/include/umeonigiri_vision/hand_landmark_detec
 - **`tools/gen_config.py`**: PC-side ROS C++ nodes include `generated_config.h` and `meister_protocol.h` directly since 2026-10-05; `generated_config.py` was removed.
 - **`tools/fastsam/fastsam_stream.cc`**: Decouples 25 fps capture/publish from ~180 ms (~5.5 fps) FastSAM-x NPU inference.
 - **`tools/voice_cmd_proto/fetch_assets.sh`**: `whisper-base` (~73 MB, default) vs. `whisper-tiny` (~41 MB); downloaded assets under `assets/` are gitignored.
-- **`android/` & `android-skeleton/`**:
+- **`android/meister-vision/` & `android/meister-skeleton/`**:
   - Target device: OPPO A5 2020 (Snapdragon 665, `arm64-v8a`, assumed Android 10 / API 29).
-  - `android/` requires the full `onnxruntime-android` AAR (mobile build fails with `ORT_INVALID_ARGUMENT`) and uses a `0.5` confidence threshold to suppress false `person` detections.
-  - `android-skeleton/` fetches `hand_landmarker.task` (`float16/latest`), uses `VIDEO` mode at `320×240` (internal input 256 px), and JPEG quality `80` to target 25 fps on Snapdragon 665.
+  - `android/meister-vision/` requires the full `onnxruntime-android` AAR (mobile build fails with `ORT_INVALID_ARGUMENT`) and uses a `0.5` confidence threshold to suppress false `person` detections.
+  - `android/meister-skeleton/` fetches `hand_landmarker.task` (`float16/latest`), uses `VIDEO` mode at `320×240` (internal input 256 px), and JPEG quality `80` to target 25 fps on Snapdragon 665.
