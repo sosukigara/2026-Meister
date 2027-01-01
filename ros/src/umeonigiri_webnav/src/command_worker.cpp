@@ -476,7 +476,13 @@ std::string CommandWorker::Execute(const nlohmann::json& payload) {
           {"progress", 0.0},
       });
     }
-    if (nav_sink_ != nullptr) {
+    if (EstopSink* estop = estop_sink_.load(std::memory_order_acquire); estop != nullptr) {
+      const std::string estop_err = estop->Engage();
+      if (!estop_err.empty()) {
+        std::lock_guard<std::mutex> lock(lock_);
+        status_["message"] = "緊急停止しました（E-STOP 送信済み、FOC 応答なし）";
+      }
+    } else if (nav_sink_ != nullptr) {
       nav_sink_->Cancel();
     }
     PublishZeroBurst();

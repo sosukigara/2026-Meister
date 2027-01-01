@@ -129,14 +129,45 @@ void ConfigureServer(httplib::Server& server) {
       }
       return diff == 0;
     };
+    auto extract_cookie = [](const std::string& cookie_header,
+                             const std::string& name) -> std::string {
+      std::size_t pos = 0;
+      while (pos < cookie_header.size()) {
+        while (pos < cookie_header.size() &&
+               (cookie_header[pos] == ' ' || cookie_header[pos] == ';')) {
+          ++pos;
+        }
+        const std::size_t semi = cookie_header.find(';', pos);
+        const std::size_t end = (semi == std::string::npos) ? cookie_header.size() : semi;
+        const std::size_t eq = cookie_header.find('=', pos);
+        if (eq != std::string::npos && eq < end) {
+          const std::string key = cookie_header.substr(pos, eq - pos);
+          if (key == name) {
+            return cookie_header.substr(eq + 1, end - (eq + 1));
+          }
+        }
+        if (semi == std::string::npos) break;
+        pos = semi + 1;
+      }
+      return "";
+    };
     const char* tok = std::getenv("MEISTER_WEBUI_TOKEN");
     const bool has_token = (tok != nullptr && tok[0] != '\0');
     if (req.method == "GET" || req.method == "HEAD" || req.method == "OPTIONS") {
       // Protect /api/* GET and HEAD endpoints when MEISTER_WEBUI_TOKEN is configured while keeping static UI assets loadable.
+      // Accept either Bearer header (fetch) or HttpOnly session cookie (<img src="/api/vision.mjpg">).
       if (has_token && (req.method == "GET" || req.method == "HEAD") &&
           req.path.rfind("/api/", 0) == 0) {
-        const std::string expected = std::string("Bearer ") + tok;
-        if (!constant_time_equals(req.get_header_value("Authorization"), expected)) {
+        const std::string expected_bearer = std::string("Bearer ") + tok;
+        const std::string expected_cookie(tok);
+        const bool bearer_ok =
+            constant_time_equals(req.get_header_value("Authorization"), expected_bearer);
+        const bool cookie_ok =
+            req.has_header("Cookie") &&
+            constant_time_equals(
+                extract_cookie(req.get_header_value("Cookie"), "meister_webui_session"),
+                expected_cookie);
+        if (!bearer_ok && !cookie_ok) {
           SendJson(res, json{{"error", "unauthorized"}}, 401);
           return httplib::Server::HandlerResponse::Handled;
         }
@@ -226,6 +257,18 @@ void RegisterRoutes(httplib::Server& server, const std::filesystem::path& webui_
 
   server.Get("/", [files](const httplib::Request& req, httplib::Response& res) {
     files->Serve(res, "/index.html", JoinedIfNoneMatch(req));
+  });
+  // Exchanges a verified Bearer token (checked by pre-routing handler) for an HttpOnly
+  // SameSite=Strict cookie so <img src="/api/vision.mjpg"> works when MEISTER_WEBUI_TOKEN is set.
+  server.Post("/api/auth/session", [](const httplib::Request&, httplib::Response& res) {
+    const char* tok = std::getenv("MEISTER_WEBUI_TOKEN");
+    if (tok != nullptr && tok[0] != '\0') {
+      res.set_header(
+          "Set-Cookie",
+          std::string("meister_webui_session=") + tok +
+              "; Path=/api/; HttpOnly; SameSite=Strict");
+    }
+    SendJson(res, json{{"ok", true}});
   });
   server.Get("/index.html", [files](const httplib::Request& req, httplib::Response& res) {
     files->Serve(res, "/index.html", JoinedIfNoneMatch(req));

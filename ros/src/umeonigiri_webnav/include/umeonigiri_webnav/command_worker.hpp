@@ -61,6 +61,9 @@ class CommandWorker : public CommandSink {
 
   void Start();
   void Stop();
+  void SetEstopSink(EstopSink* estop_sink) {
+    estop_sink_.store(estop_sink, std::memory_order_release);
+  }
 
   nlohmann::json Status() const override;
   std::string Execute(const nlohmann::json& payload) override;
@@ -99,6 +102,7 @@ class CommandWorker : public CommandSink {
   NavSink* nav_sink_ = nullptr;
   ArmSink* arm_sink_ = nullptr;
   const MapListener* map_listener_ = nullptr;
+  std::atomic<EstopSink*> estop_sink_{nullptr};
 
   std::shared_ptr<rclcpp::Node> node_;
   bool owns_executor_ = true;

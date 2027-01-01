@@ -140,9 +140,9 @@ struct ManualArmController::Impl : std::enable_shared_from_this<Impl> {
 
   void OnJointState(const sensor_msgs::msg::JointState& msg) {
     std::array<bool, 4> found = {false, false, false, false};
-    Joint4 joints = joints_;
+    Joint4 joints = {};
     bool found_gripper = false;
-    double gripper = gripper_m_;
+    double gripper = 0.0;
     const size_t count = std::min(msg.name.size(), msg.position.size());
     for (size_t i = 0; i < count; ++i) {
       for (size_t j = 0; j < 4; ++j) {
