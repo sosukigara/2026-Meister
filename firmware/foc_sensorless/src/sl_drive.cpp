@@ -1725,13 +1725,16 @@ void SlDrive::fillBinaryTelemetry(sl_proto::DualStateFeedback* fb, int channel_i
   }
   m.st_flags = flags;
   if (channel_index == 0) {
-    fb->vin_mv = static_cast<uint16_t>(std::max(0.0f, board_.vinVolts()) * 1000.0f);
-    fb->ibus_ma = static_cast<uint16_t>(std::max(0.0f, last_bus_current_est_) * 1000.0f);
+    fb->vin_mv = static_cast<uint16_t>(
+        std::min(65535.0f, std::max(0.0f, board_.vinVolts()) * 1000.0f));
+    fb->ibus_ma = static_cast<uint16_t>(
+        std::min(65535.0f, std::max(0.0f, last_bus_current_est_) * 1000.0f));
     fb->thermal_pct = thermalPercent();
     fb->fault_code = fault_code_;
   } else {
+    const float channel_ma = std::max(0.0f, last_bus_current_est_) * 1000.0f;
     const uint32_t total_ma = static_cast<uint32_t>(fb->ibus_ma) +
-        static_cast<uint32_t>(std::max(0.0f, last_bus_current_est_) * 1000.0f);
+        static_cast<uint32_t>(std::min(65535.0f, channel_ma));
     fb->ibus_ma = static_cast<uint16_t>(std::min<uint32_t>(65535U, total_ma));
     if (faulted() && fb->fault_code == sl_proto::kFaultNone) {
       fb->fault_code = fault_code_;
