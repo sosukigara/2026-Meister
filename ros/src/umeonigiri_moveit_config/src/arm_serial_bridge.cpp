@@ -289,10 +289,17 @@ private:
       const double elapsed =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
       if (!positions.empty()) {
-        const auto q = has_all_vel ?
+        const auto interpolated = has_all_vel ?
           umeonigiri_grasp::interpolate_trajectory_hermite(times_s, positions, velocities,
             elapsed) :
           umeonigiri_grasp::interpolate_trajectory(times_s, positions, elapsed);
+        static const umeonigiri_grasp::ArmGeometry kGeom{};
+        auto command_q = interpolated;
+        for (size_t i = 0; i < command_q.size(); ++i) {
+          const auto [lo, hi] = kGeom.limits[i];
+          command_q[i] = std::isfinite(command_q[i]) ?
+            std::clamp(command_q[i], lo, hi) : 0.0;
+        }
         {
           std::lock_guard<std::mutex> lk(mtx_);
           if (traj_gen_.load() != my_gen) {
@@ -300,8 +307,8 @@ private:
             gh->abort(result);
             return;
           }
-          current_pos_ = q;
-          send_arm_radians(q);
+          current_pos_ = command_q;
+          send_arm_radians(command_q);
         }
       }
       if (elapsed >= total_s) {

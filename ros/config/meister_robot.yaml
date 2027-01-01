@@ -73,7 +73,7 @@ protocol:
     arm: [0, 3600]
     rocker: [-600, 600]
     shoulder: [0, 1800]
-    gripper: [0, 1800]
+    gripper: [0, 600]
     joint: [0, 3600]    # 旋回 / 肘 / 手首 (STS3235 360 deg)
 
 uart:
@@ -155,7 +155,7 @@ kinematics:
   # 出所は robot.drive.wheel_diameter_mm（唯一の出所）。ここは同値の派生値。
   wheel_radius: 0.09   # == robot.drive.wheel_diameter_mm / 2000 (180 mm / 2)
   # 直進速度の上限 [mm/s]。-twist はこれに相対して千分率へ正規化する
-  max_linear_mm_per_sec: 396  # foc_rover 上限 14 rev/s (1:20, φ180mm -> 0.396 m/s) に整合
+  max_linear_mm_per_sec: 339  # ★要確認★ FOC 上限 12 rps (1:20, φ180mm -> 0.339 m/s)
   wheels:
     # x, y, steerable（ボギー位置によって舵角が変わるか）, rocker_group
     # 出所: A0000_2026マイスター_全体.STEP（ホイールベース 607.5 mm, トレッド幅 342.5 mm）

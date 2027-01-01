@@ -170,7 +170,7 @@ def _build_vision_actions(
                             'display_fps': 10.0,
                             'compute_grasp_in_node': False,
                             'class_agnostic_grasp_fallback': False,
-                            'frame_id': 'virtual_arm_camera_link',
+                            'frame_id': 'virtual_arm_camera_optical_frame',
                             'conf': 0.35,
                             'iou': 0.45,
                             'use_sim_time': use_sim_time,
