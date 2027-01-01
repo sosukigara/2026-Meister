@@ -57,7 +57,7 @@ onThemeChange(({ pref }) => syncThemeButton(pref));
 let urlSyncReady = false;
 const VALID_TABS = new Set(['route', 'teleop', 'arm', 'cmd', 'log']);
 
-function syncUrlState() {
+function syncUrlState({ push = false } = {}) {
   if (!urlSyncReady || typeof window === 'undefined' || !window.history?.replaceState) { return; }
   const url = new URL(window.location.href);
   const tab = dock.currentTab();
@@ -70,7 +70,11 @@ function syncUrlState() {
   const next = `${url.pathname}${url.search}${url.hash}`;
   const cur = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (next !== cur) {
-    window.history.replaceState(null, '', next);
+    if (push && typeof window.history.pushState === 'function') {
+      window.history.pushState(null, '', next);
+    } else {
+      window.history.replaceState(null, '', next);
+    }
   }
 }
 
@@ -104,7 +108,7 @@ const dock = createDock({
     if (prevTab === 'arm' && nextTab !== 'arm') {
       armManual.setFullscreen(false);
     }
-    syncUrlState();
+    syncUrlState({ push: true });
   },
 });
 
@@ -114,7 +118,7 @@ const rawLog = createEventLog({
   clearButton: el('btn-log-clear'),
   filterAllButton: el('btn-log-all'),
   filterWarnButton: el('btn-log-warn'),
-  onFilterChange: () => syncUrlState(),
+  onFilterChange: () => syncUrlState({ push: true }),
 });
 
 const log = {
@@ -202,11 +206,25 @@ function resetResume() {
   syncProgressViews(null, 0);
 }
 
+const mapScaleHudEl = el('map-scale-hud');
+const mapScaleBarEl = el('map-scale-bar');
+const mapScaleLabelEl = el('map-scale-label');
+
 const mapView = createMapView({
   canvas: el('map-canvas'),
   stage: el('map-stage'),
   onCursor: readout.update,
   onZoom: readout.setZoom,
+  onScale: (scaleInfo) => {
+    if (!mapScaleHudEl || !mapScaleBarEl || !mapScaleLabelEl) { return; }
+    if (!scaleInfo) {
+      mapScaleHudEl.hidden = true;
+      return;
+    }
+    mapScaleHudEl.hidden = false;
+    mapScaleBarEl.style.width = `${scaleInfo.widthPx}px`;
+    mapScaleLabelEl.textContent = scaleInfo.label;
+  },
   onFollowChange: syncFollowButton,
   onDisplayPose: (pose) => {
     signals.setPose({ value: position(pose.x, pose.y), note: degrees(pose.yaw), tone: 'ok' });
@@ -351,7 +369,7 @@ const visionDebug = createVisionDebug({
     el('map-pane').hidden = true;
     el('dock-splitter').hidden = true;
     el('inspector-dock').hidden = true;
-    queueMicrotask(syncUrlState);
+    queueMicrotask(() => syncUrlState({ push: true }));
   },
   onAfterClose: () => {
     el('map-pane').hidden = false;
@@ -359,7 +377,7 @@ const visionDebug = createVisionDebug({
     el('inspector-dock').hidden = false;
     mapView.resize();
     refreshAll(false);
-    syncUrlState();
+    syncUrlState({ push: true });
   },
   onToggleMonitor: () => vision.toggle(),
   onNotice: (message, kind) => (kind === 'error' ? log.error(message) : log.info(message)),
@@ -779,28 +797,73 @@ async function startCoverage() {
   }
 }
 
+let estopReleaseArmed = false;
+let estopReleaseTimer = 0;
+
+function clearEstopReleaseArm() {
+  estopReleaseArmed = false;
+  if (estopReleaseTimer !== 0) {
+    clearTimeout(estopReleaseTimer);
+    estopReleaseTimer = 0;
+  }
+}
+
 function syncEstopButton() {
   const button = el('btn-estop');
   if (!button) { return; }
   button.setAttribute('aria-pressed', String(estopEngaged));
-  button.textContent = estopEngaged ? '非常停止中' : '非常停止';
+  if (!estopEngaged) {
+    clearEstopReleaseArm();
+    button.textContent = '非常停止';
+    button.removeAttribute('aria-label');
+    return;
+  }
+  if (estopReleaseArmed) {
+    button.textContent = '再押下で解除';
+    button.setAttribute('aria-label', '非常停止中。もう一度押すと解除します');
+  } else {
+    button.textContent = '非常停止中';
+    button.setAttribute('aria-label', '非常停止中（クリックして解除確認へ）');
+  }
+}
+
+function handleEstopClick() {
+  if (!estopEngaged) {
+    void setEstop(true);
+    return;
+  }
+  if (!estopReleaseArmed) {
+    estopReleaseArmed = true;
+    syncEstopButton();
+    estopReleaseTimer = setTimeout(() => {
+      estopReleaseTimer = 0;
+      if (estopReleaseArmed) {
+        estopReleaseArmed = false;
+        syncEstopButton();
+      }
+    }, 4000);
+    return;
+  }
+  clearEstopReleaseArm();
+  void setEstop(false);
 }
 
 async function setEstop(engage) {
   if (estopBusy) { return; }
   estopBusy = true;
+  clearEstopReleaseArm();
   try {
     if (engage) teleopPanel.stopDrive({ sendRequest: false });
     const result = await postJson('/api/estop', { engage }, 4000);
     estopEngaged = Boolean(result.estop?.engaged ?? engage);
     syncEstopButton();
     if (engage) {
-      log.warn('E-STOP を発動しました（FOC 停止・走行停止）');
+      log.warn('非常停止を発動しました（モーター停止・走行停止）');
     } else {
-      log.ok('E-STOP を解除しました。FOC は再度 FOC ARM で起動してください');
+      log.ok('非常停止を解除しました。駆動モーターは手動タブの「モーター有効」で再度有効化してください');
     }
   } catch (error) {
-    log.error(`E-STOP を切り替えできません: ${error.message}`);
+    log.error(`非常停止を切り替えできません: ${error.message}`);
   } finally {
     estopBusy = false;
   }
@@ -885,7 +948,7 @@ function toggleGrid() {
 
 el('btn-send').addEventListener('click', sendTour);
 el('btn-cancel').addEventListener('click', cancelTour);
-el('btn-estop').addEventListener('click', () => setEstop(!estopEngaged));
+el('btn-estop').addEventListener('click', handleEstopClick);
 el('btn-foc-arm').addEventListener('click', () => callFoc('/api/foc/arm', 'FOC をアームしました'));
 el('btn-foc-stop').addEventListener('click', () => callFoc('/api/foc/stop', 'FOC を停止しました'));
 el('btn-coverage').addEventListener('click', startCoverage);
@@ -1276,7 +1339,9 @@ createCommandPalette({
     { label: '移動モード ON / OFF', group: '地図', keywords: 'pan move', run: () => el('btn-pan')?.click() },
     { label: '走行軌跡を消去', group: '地図', keywords: 'trail clear', run: () => el('btn-clear-trail')?.click() },
     { label: '目的地を1つ戻す', group: 'ルート', shortcut: 'Z', keywords: 'undo waypoint', run: () => el('btn-undo')?.click() },
-    { label: '目的地を全消去', group: 'ルート', shortcut: 'C', keywords: 'clear waypoints', run: () => el('btn-clear')?.click() },
+    { label: '目的地を全消去', group: 'ルート', shortcut: 'Shift+C', keywords: 'clear waypoints', run: () => el('btn-clear')?.click() },
+    { label: '全面を探索', group: 'ルート', shortcut: 'Shift+S', keywords: 'coverage explore scan', run: () => el('btn-coverage')?.click() },
+    { label: '現在の地図を保存', group: '地図', keywords: 'save map export', run: () => el('btn-save-map')?.click() },
     { label: '画像認識デバッグ画面', group: 'パネル', shortcut: 'D', keywords: 'vision debug camera', run: () => el('btn-vision-debug')?.click() },
     { label: '地図一覧を開く', group: 'パネル', keywords: 'maps dialog', run: () => el('btn-maps')?.click() },
     { label: 'ROS パラメータ設定', group: 'パネル', shortcut: 'P', keywords: 'param settings', run: () => el('btn-params')?.click() },

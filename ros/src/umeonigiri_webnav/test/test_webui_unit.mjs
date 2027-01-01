@@ -1770,6 +1770,16 @@ test('events: event log renders shared empty state and toasts delegate to the no
     assert.equal(emptyLi.className, 'event-empty');
     assert.equal(emptyLi.children[0].className, 'empty-state');
     assert.equal(emptyLi.children[0].children[1].textContent, 'イベントはまだありません');
+    // Clearing entries offers an undo toast that restores the snapshot.
+    assert.equal(toastsEl.children.length, 1);
+    const clearUndoBtn = findChild(toastsEl.children[0], 'toast-action');
+    assert.equal(clearUndoBtn.textContent, '元に戻す');
+    clearUndoBtn.click();
+    assert.equal(listEl.children.length, 1);
+    assert.equal(listEl.children[0].className, 'event event-info');
+    clearButton.click();
+    const dismissClearBtn = findChild(toastsEl.children[0], 'toast-close');
+    dismissClearBtn?.click();
 
     filterWarnButton.click();
     assert.equal(listEl.children[0].children[0].children[1].textContent, '警告・エラーはありません');

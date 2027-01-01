@@ -30,6 +30,7 @@ export function createMapView({
   onNotice,
   onCursor,
   onZoom,
+  onScale,
   onFollowChange,
   onDisplayPose,
   isArrowKeyBlocked,
@@ -665,11 +666,28 @@ export function createMapView({
     ctx.restore();
   }
 
+  function emitScale(distance, widthPx) {
+    if (!onScale) { return; }
+    if (!meta || !Number.isFinite(widthPx) || widthPx <= 0) {
+      onScale(null);
+      return;
+    }
+    const label = `${meters(distance, distance < 1 ? 1 : 0)} m`;
+    onScale({ widthPx: Math.round(widthPx), label });
+  }
+
   function drawScaleBar() {
-    if (!meta) { return; }
+    if (!meta) {
+      emitScale(0, 0);
+      return;
+    }
     const target = (120 / view.scale) * meta.resolution;
     const distance = SCALE_CHOICES.find((value) => value >= target) ?? SCALE_CHOICES.at(-1);
     const width = (distance / meta.resolution) * view.scale;
+    if (onScale) {
+      emitScale(distance, width);
+      return;
+    }
     const x = size.width - 16 - width;
     const y = size.height - 16;
     ctx.save();

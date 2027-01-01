@@ -151,7 +151,7 @@ export function createArmManual({
     if (!solved) {
       previewJoints = null;
       previewValid = false;
-      previewError = '到達不能（関節限界）— 位置または J4 を調整してください';
+      previewError = '到達不能（関節限界）。位置または J4 を調整してください';
       return;
     }
     previewJoints = solved;
@@ -366,7 +366,7 @@ export function createArmManual({
     } else if (dirty) {
       badge = '手動: 適用待ち';
       tone = 'warn';
-      message = 'ゴースト目標を確認して「手動 適用」を押してください';
+      message = 'ゴースト目標を確認して「目標を適用」を押してください';
       msgTone = 'warn';
     } else {
       badge = '手動: 準備完了';
@@ -530,7 +530,7 @@ export function createArmManual({
       try {
         await postJson('/api/estop', { engage: true }, 4000);
       } catch (error) {
-        onNotice?.(`E-STOP を発射できません: ${error?.message || error}`, 'error');
+        onNotice?.(`非常停止を発動できません: ${error?.message || error}`, 'error');
       }
     }
     try {

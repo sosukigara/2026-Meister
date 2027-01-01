@@ -21,6 +21,7 @@ export function createDock({
 }) {
   let activeTab = 'route';
   let unreadWarns = 0;
+  let userSwapped = false;
 
   function applyWidth(px) {
     if (!dockEl) return;
@@ -64,6 +65,7 @@ export function createDock({
   if (workbenchEl && stageSwapBtn) {
     stageSwapBtn.addEventListener('click', () => {
       const swapped = workbenchEl.classList.toggle('is-cam-primary');
+      userSwapped = true;
       stageSwapBtn.setAttribute('aria-pressed', String(swapped));
       stageSwapBtn.classList.toggle('is-active', swapped);
       stageSwapBtn.textContent = swapped ? 'マップに戻す' : '主画面入替';
@@ -113,6 +115,7 @@ export function createDock({
       const active = key === name;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-selected', String(active));
+      btn.setAttribute('tabindex', active ? '0' : '-1');
     });
     Object.entries(tabPanes).forEach(([key, pane]) => {
       if (!pane) return;
@@ -124,19 +127,36 @@ export function createDock({
       unreadWarns = 0;
       renderWarnBadge();
     }
-    // Mission-First auto stage focus: camera primary for teleop/arm, map primary for route
-    if (name === 'teleop' || name === 'arm') {
-      setCamPrimary(true);
-    } else if (name === 'route') {
-      setCamPrimary(false);
+    // Mission-First auto stage focus unless the operator explicitly swapped the stage.
+    if (!userSwapped) {
+      if (name === 'teleop' || name === 'arm') {
+        setCamPrimary(true);
+      } else if (name === 'route') {
+        setCamPrimary(false);
+      }
     }
     if (prevTab !== name) {
       onTabChange?.(name, prevTab);
     }
   }
 
+  const tabOrder = Object.keys(tabButtons).filter((key) => Boolean(tabButtons[key]));
   Object.entries(tabButtons).forEach(([key, btn]) => {
     btn?.addEventListener('click', () => setTab(key));
+    btn?.addEventListener('keydown', (event) => {
+      const idx = tabOrder.indexOf(key);
+      if (idx < 0) return;
+      let nextIdx = -1;
+      if (event.key === 'ArrowRight') nextIdx = (idx + 1) % tabOrder.length;
+      else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + tabOrder.length) % tabOrder.length;
+      else if (event.key === 'Home') nextIdx = 0;
+      else if (event.key === 'End') nextIdx = tabOrder.length - 1;
+      if (nextIdx < 0) return;
+      event.preventDefault();
+      const nextKey = tabOrder[nextIdx];
+      setTab(nextKey);
+      tabButtons[nextKey]?.focus();
+    });
   });
 
   jumpButtons.forEach((btn) => {

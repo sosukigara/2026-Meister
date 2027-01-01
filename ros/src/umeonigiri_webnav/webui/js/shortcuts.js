@@ -4,9 +4,7 @@ const LETTER_SHORTCUTS = [
   ['f', 'fit'],
   ['t', 'toggleFollow'],
   ['g', 'toggleGrid'],
-  ['s', 'startCoverage'],
   ['z', 'undo'],
-  ['c', 'clear'],
   ['v', 'toggleVision'],
   ['d', 'toggleVisionDebug'],
   ['r', 'toggleRosbag'],
@@ -21,6 +19,11 @@ const LETTER_SHORTCUTS = [
   ['=', 'zoomIn'],
   ['-', 'zoomOut'],
   ['?', 'openHelp'],
+];
+
+const SHIFT_SHORTCUTS = [
+  ['s', 'startCoverage'],
+  ['c', 'clear'],
 ];
 
 export function createShortcuts({ actions, sendButton, cancelButton, isTeleopKeyBlocked }) {
@@ -62,7 +65,17 @@ export function createShortcuts({ actions, sendButton, cancelButton, isTeleopKey
 
     const lowerKey = event.key.toLowerCase();
     if (typeof isTeleopKeyBlocked === 'function' && isTeleopKeyBlocked(lowerKey)) { return; }
-    const found = LETTER_SHORTCUTS.find(([key]) => key === lowerKey);
+    const table = event.shiftKey ? SHIFT_SHORTCUTS : LETTER_SHORTCUTS;
+    const found = table.find(([key]) => key === lowerKey);
+    if (!found && event.shiftKey) {
+      // Allow Shift-produced symbols such as '?' or '+'.
+      const sym = LETTER_SHORTCUTS.find(([key]) => key === event.key);
+      if (sym && typeof actions[sym[1]] === 'function') {
+        actions[sym[1]]();
+        event.preventDefault();
+      }
+      return;
+    }
     if (!found) { return; }
     const action = actions[found[1]];
     if (typeof action !== 'function') { return; }
