@@ -135,7 +135,7 @@ bus:
 # 実用の軸数とは分離して管理する。
 # BOM にあるがアーム 4 軸に含まれないもの。将来軸を増やすとき用。
 unused_actuators:
-  shoulder_yaw_sts3215: 1  # 肩位置角。四:Parallel 軸に含めていない
+  shoulder_yaw_sts3235: 1  # 肩旋回軸（現行 4 軸アーム構成には未組込）
 
 planned:
   steering_count: 4     # BOM のステアリングは 4 個
