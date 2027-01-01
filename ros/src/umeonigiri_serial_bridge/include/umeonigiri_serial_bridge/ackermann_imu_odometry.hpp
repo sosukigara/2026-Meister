@@ -155,17 +155,8 @@ class AckermannImuOdometry {
         const double wy = cfg_.wheel_y_m[static_cast<std::size_t>(kWheel[k])];
         const double vx_ref = cmd_fresh ? cmd_vx_ : prev_vx_;
         const double wz_ref = cmd_fresh ? cmd_wz_ : prev_wz_;
-        double target = 0.0;
-        if (std::fabs(vx_ref) < 1e-4 && std::fabs(wz_ref) < 1e-4) {
-          target = 0.0;
-        } else if (std::fabs(vx_ref) < 1e-3 && std::fabs(wz_ref) >= 1e-6) {
-          target = -std::atan(wx / wy);
-        } else if (std::fabs(denom) < 1e-3) {
-          target = std::copysign(max_steer, wz_ref * wx);
-        } else {
-          target = WrapSteerToHalfPi(std::atan2(wz_ref * wx, denom));
-        }
-        target = std::clamp(target, -max_steer, max_steer);
+        const double target = SteeringFallbackTarget(vx_ref, wz_ref, wx, wy, denom,
+                                                     max_steer);
         const double delta = std::clamp(alpha * (target - steer_est_[k]), -max_step, max_step);
         steer_est_[static_cast<std::size_t>(k)] =
             std::clamp(steer_est_[static_cast<std::size_t>(k)] + delta, -max_steer, max_steer);
@@ -285,7 +276,18 @@ class AckermannImuOdometry {
     }
     return a;
   }
- private:
+  static double SteeringFallbackTarget(double vx_ref, double wz_ref, double wx, double wy,
+                                       double denom, double max_steer) noexcept {
+    if (std::fabs(vx_ref) < 1e-4 && std::fabs(wz_ref) < 1e-4) return 0.0;
+    if (std::fabs(vx_ref) < 1e-3 && std::fabs(wz_ref) >= 1e-6) {
+      return std::clamp(-std::atan(wx / wy), -max_steer, max_steer);
+    }
+    if (std::fabs(denom) < 1e-3) {
+      return std::copysign(max_steer, wz_ref * wx);
+    }
+    return std::clamp(WrapSteerToHalfPi(std::atan2(wz_ref * wx, denom)),
+                      -max_steer, max_steer);
+  }
   OdometryConfig cfg_;
   double max_kappa_ = 0.0;
   double max_pivot_wz_ = 0.0;

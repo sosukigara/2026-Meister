@@ -563,6 +563,13 @@ TEST(AckermannImuOdometryTest, ImuReportUpdatesPitchForSlopeProjection) {
 }
 
 TEST(AckermannImuOdometryTest, MissingSteeringFeedbackKeepsZeroAndPivotSigns) {
+  constexpr double max_steer = 30.0 * M_PI / 180.0;
+  EXPECT_DOUBLE_EQ(AckermannImuOdometry::SteeringFallbackTarget(0.0, 0.0, 0.25, 0.17,
+                                                                 0.0, max_steer), 0.0);
+  EXPECT_LT(AckermannImuOdometry::SteeringFallbackTarget(0.0, 0.1, 0.25, 0.17,
+                                                         -0.017, max_steer), 0.0);
+  EXPECT_GT(AckermannImuOdometry::SteeringFallbackTarget(0.0, 0.1, -0.25, 0.17,
+                                                         -0.017, max_steer), 0.0);
   OdometryConfig cfg{};
   cfg.four_wheel_steering = true;
   cfg.use_steer_angle_wls = false;
