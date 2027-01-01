@@ -47,12 +47,12 @@
   --md-sys-color-inverse-on-surface: #131519;
   --md-sys-color-inverse-primary: #2563eb;
 
-  /* Industrial Compact Shape Scale */
-  --md-sys-shape-corner-xs: 3px;
+  /* Industrial Compact Shape Scale (strict 2/4/5/6px concentric steps) */
+  --md-sys-shape-corner-xs: 2px;
   --md-sys-shape-corner-sm: 4px;
-  --md-sys-shape-corner-md: 6px;
-  --md-sys-shape-corner-lg: 8px;
-  --md-sys-shape-corner-xl: 8px;
+  --md-sys-shape-corner-md: 5px;
+  --md-sys-shape-corner-lg: 6px;
+  --md-sys-shape-corner-xl: 6px;
   --md-sys-shape-corner-full: 9999px;
 
   /* Alias bindings */
@@ -138,11 +138,11 @@
   --z-toast: 40;
   --z-modal: 50;
 
-  /* Compact Console Dimensions */
-  --rail-w: 64px;
-  --bar-h: 46px;
+  /* Compact Console Dimensions (strict 4px grid) */
+  --rail-w: 60px;
+  --bar-h: 44px;
   --head-h: 40px;
-  --dock-w: 364px;
+  --dock-w: 368px;
 
   /* Crisp Motion curves */
   --ease: cubic-bezier(0.2, 0, 0, 1);
@@ -356,8 +356,8 @@
     --red-fill: rgba(201, 42, 42, 0.08);
     --red-border: rgba(201, 42, 42, 0.3);
 
-    --estop-bg: #c92a2a;
-    --estop-hover: #a61e1e;
+    --estop-bg: #b91c1c;
+    --estop-hover: #991b1b;
     --estop-ink: #ffffff;
 
     --switch-off: #dce0e8;
@@ -567,8 +567,8 @@ b, dd, kbd, time,
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 12px 0;
+  gap: 4px;
+  padding: 10px 0;
 }
 
 .rail-spacer {
@@ -578,7 +578,7 @@ b, dd, kbd, time,
 .rail-item {
   position: relative;
   width: 100%;
-  min-height: 56px;
+  min-height: 52px;
   padding: 4px 0;
   border: 0;
   border-radius: 0;
@@ -588,7 +588,7 @@ b, dd, kbd, time,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   font: inherit;
   cursor: pointer;
   transition: color 150ms var(--ease);
@@ -600,9 +600,10 @@ b, dd, kbd, time,
   align-items: center;
   justify-content: center;
   width: 40px;
-  height: 32px;
+  height: 28px;
+  border: 1px solid transparent;
   border-radius: var(--md-sys-shape-corner-sm);
-  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+  transition: background-color 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
 }
 .rail-pill::after {
   content: "";
@@ -621,6 +622,7 @@ b, dd, kbd, time,
 .rail-item.is-active .rail-pill,
 .rail-item[aria-pressed='true'] .rail-pill {
   background: var(--md-sys-color-surface-container-high);
+  border-color: var(--md-sys-color-outline-variant);
   color: var(--md-sys-color-on-surface);
 }
 .rail-item.is-active::before,
@@ -640,7 +642,7 @@ b, dd, kbd, time,
 .rail-item.is-active .rail-pill svg,
 .rail-item[aria-pressed='true'] .rail-pill svg {
   stroke-width: 2.0;
-  color: var(--accent);
+  color: var(--md-sys-color-on-surface);
 }
 
 .rail-pill svg {
@@ -711,8 +713,8 @@ b, dd, kbd, time,
   height: var(--bar-h);
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 16px;
+  gap: 0;
+  padding: 0 12px 0 14px;
   background: var(--md-sys-color-surface-container);
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
   z-index: var(--z-chrome);
@@ -721,7 +723,7 @@ b, dd, kbd, time,
 .bar-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: none;
   min-width: 0;
 }
@@ -737,9 +739,9 @@ b, dd, kbd, time,
 .mode-tag {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 7px;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
   border-radius: var(--md-sys-shape-corner-xs);
   background: var(--md-sys-color-surface-container-high);
   border: 1px solid var(--md-sys-color-outline-variant);
@@ -753,14 +755,6 @@ b, dd, kbd, time,
   flex: none;
 }
 .mode-tag::before {
-  content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: var(--md-sys-shape-corner-full);
-  background: var(--tone, var(--ink-3));
-  flex: none;
-}
-.mode-tag[data-tone='idle']::before {
   display: none;
 }
 
@@ -772,16 +766,16 @@ b, dd, kbd, time,
   gap: 0;
   overflow: hidden;
   padding: 0;
-  margin-left: 6px;
+  margin-left: 12px;
   border-left: 1px solid var(--line);
 }
 
 .sb-cell {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 28px;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: 0;
   border-right: 1px solid var(--line-subtle);
   background: transparent;
@@ -847,6 +841,10 @@ b, dd, kbd, time,
   align-items: center;
   gap: 2px;
   flex: none;
+  margin-left: auto;
+}
+.bar-util-sep {
+  margin: 0 4px;
 }
 .bar-util-btn {
   width: 32px;
@@ -857,16 +855,17 @@ b, dd, kbd, time,
   color: var(--md-sys-color-on-surface-variant);
 }
 .bar-util-btn[aria-pressed='true'] {
-  background: var(--md-sys-color-secondary-container);
-  color: var(--accent);
+  background: var(--md-sys-color-surface-container-high);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  color: var(--md-sys-color-on-surface);
 }
 
 .bar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex: none;
-  margin-left: 8px;
+  margin-left: 10px;
   padding-left: 12px;
   border-left: 1px solid var(--line);
 }
@@ -960,8 +959,8 @@ b, dd, kbd, time,
 .btn:active:not(:disabled)::after { opacity: 0.12; }
 .btn:disabled { opacity: 0.38; cursor: not-allowed; }
 
-.btn-sm { height: 34px; min-height: 34px; padding: 0 14px; font-size: 12px; }
-.btn-xs { height: 32px; min-height: 32px; padding: 0 12px; font-size: 12px; }
+.btn-sm { height: 32px; min-height: 32px; padding: 0 14px; font-size: 12px; }
+.btn-xs { height: 32px; min-height: 32px; padding: 0 10px; font-size: 12px; }
 
 .btn-icon,
 .btn-icon.btn-sm,
@@ -1045,16 +1044,28 @@ b, dd, kbd, time,
   opacity: 0.72;
 }
 
-/* Outlined Danger Action Key (Never floating bare red text) */
+/* Restrained Stop/Danger Action Key (Never competes with E-STOP red when idle) */
 .btn-danger {
-  background: var(--red-fill);
-  border: 1px solid var(--red-border);
-  box-shadow: var(--btn-highlight);
+  background: var(--md-sys-color-surface-container-high);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  box-shadow: var(--btn-highlight), var(--btn-shadow);
   color: var(--red-text);
   font-weight: 600;
 }
+:root[data-theme="light"] .btn-danger {
+  background: #ffffff;
+  border-color: #cfd5de;
+}
 .btn-danger:hover:not(:disabled) {
-  border-color: var(--red);
+  background: var(--red-fill);
+  border-color: var(--red-border);
+}
+.btn-danger:disabled {
+  background: var(--md-sys-color-surface-container-high);
+  border-color: var(--md-sys-color-outline-variant);
+  box-shadow: none;
+  color: var(--ink-3);
+  opacity: 0.52;
 }
 
 /* High-Salience E-STOP (ISO 13850 inspired red, tactile physical keycap) */
@@ -1107,8 +1118,9 @@ b, dd, kbd, time,
 }
 
 .btn-rec:disabled {
-  opacity: 0.56;
-  border-color: var(--line-subtle);
+  opacity: 0.78;
+  color: var(--ink-2);
+  border-color: var(--line);
   background: transparent;
 }
 .btn-rec:disabled .rec-dot {
@@ -1238,8 +1250,10 @@ input[type="range"]::-moz-range-thumb {
   color: var(--md-sys-color-on-surface);
 }
 .seg-btn.is-active {
-  background: var(--md-sys-color-secondary-container);
-  color: var(--md-sys-color-on-secondary-container);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 /* Map Tool Buttons */
@@ -1265,8 +1279,10 @@ input[type="range"]::-moz-range-thumb {
 .tool-btn svg { width: 15px; height: 15px; }
 .tool-btn:hover { background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface); }
 .tool-btn.is-active {
-  background: var(--md-sys-color-secondary-container);
-  color: var(--md-sys-color-on-secondary-container);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 /* ---------- 8. Main Workbench Layout ---------- */
@@ -1338,11 +1354,12 @@ input[type="range"]::-moz-range-thumb {
   overflow: hidden;
 }
 
-/* Flat Docked Top Map Toolbar (Replaces Floating Pills) */
+/* Flat Docked Top Map Toolbar (40px height, 12px strict left/right inset) */
 .map-toolbar {
   flex: none;
-  min-height: 42px;
-  padding: 5px 12px;
+  min-height: 40px;
+  height: 40px;
+  padding: 0 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1376,7 +1393,7 @@ input[type="range"]::-moz-range-thumb {
   position: relative;
   width: 52px;
   height: 52px;
-  margin-bottom: 14px;
+  margin-bottom: 20px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-full);
   opacity: 0.85;
@@ -1423,7 +1440,7 @@ input[type="range"]::-moz-range-thumb {
   color: var(--green);
 }
 
-/* Bottom-Left Instrument Frame / Scale Bar HUD */
+/* Bottom-Left Instrument Frame / Scale Bar HUD (12px exact baseline with zoom cluster) */
 .map-scale-hud {
   position: absolute;
   left: 12px;
@@ -1431,8 +1448,8 @@ input[type="range"]::-moz-range-thumb {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 24px;
-  padding: 0 9px;
+  height: 26px;
+  padding: 0 10px;
   border-radius: var(--md-sys-shape-corner-xs);
   background: var(--md-sys-color-surface-container);
   border: 1px solid var(--md-sys-color-outline-variant);
@@ -1530,8 +1547,15 @@ input[type="range"]::-moz-range-thumb {
 }
 .map-layer-pill .tool-btn:last-child { border-right: 0; }
 .map-layer-pill .tool-btn.is-active {
-  background: var(--md-sys-color-secondary-container);
-  color: var(--accent);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+:root[data-theme="light"] .map-layer-pill .tool-btn.is-active,
+:root[data-theme="light"] .seg-btn.is-active {
+  background: #ebeff6;
+  color: #111318;
 }
 
 .map-status-chip {
@@ -1612,11 +1636,12 @@ input[type="range"]::-moz-range-thumb {
   background: var(--green-fill);
 }
 
-/* Flat Docked Bottom Mission Action Bar (Replaces Floating Bottom Pill) */
+/* Flat Docked Bottom Mission Action Bar (48px height, 12px strict left/right inset) */
 .map-action-dock {
   flex: none;
-  min-height: 46px;
-  padding: 6px 12px;
+  min-height: 48px;
+  height: 48px;
+  padding: 0 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1631,7 +1656,16 @@ input[type="range"]::-moz-range-thumb {
   gap: 8px;
 }
 .map-action-dock .btn-primary {
-  padding: 0 20px;
+  min-width: 108px;
+  padding: 0 16px;
+}
+.map-action-dock .btn-tonal {
+  min-width: 92px;
+  padding: 0 14px;
+}
+.map-action-dock .btn-danger {
+  min-width: 72px;
+  padding: 0 14px;
 }
 
 .save-inline {
@@ -1642,7 +1676,7 @@ input[type="range"]::-moz-range-thumb {
   border-left: 1px solid var(--line);
 }
 .field-inline {
-  width: 164px;
+  width: 196px;
   height: 32px;
   padding: 0 10px;
   background: var(--field-bg);
@@ -1664,7 +1698,7 @@ input[type="range"]::-moz-range-thumb {
 .field-inline::placeholder { color: var(--ink-3); }
 .field-inline[aria-invalid='true'] { color: var(--md-sys-color-error); }
 
-/* Bottom-Right Compact Engineering Zoom Cluster (6px outer / 2px pad / 4px inner) */
+/* Bottom-Right Compact Engineering Zoom Cluster (5px outer / 2px pad / 3px inner = concentric) */
 .map-zoom-pill {
   position: absolute;
   bottom: 12px;
@@ -1685,7 +1719,7 @@ input[type="range"]::-moz-range-thumb {
   min-width: 32px;
   height: 32px;
   min-height: 32px;
-  border-radius: var(--md-sys-shape-corner-sm);
+  border-radius: 3px;
 }
 
 /* ---------- 10. Splitter & Right Inspector Dock ---------- */
@@ -1737,10 +1771,10 @@ input[type="range"]::-moz-range-thumb {
 }
 .cam-panel .panel-head {
   flex-wrap: nowrap;
-  gap: 6px;
-  padding: 0 8px 0 14px;
+  gap: 8px;
+  padding: 0 10px 0 12px;
 }
-.cam-panel .panel-tools { gap: 4px; }
+.cam-panel .panel-tools { gap: 6px; }
 #btn-stage-swap { padding: 0 9px; font-size: 11px; }
 .cam-panel.is-collapsed .cam-body { display: none; }
 .cam-panel.is-collapsed #btn-cam-collapse svg { transform: rotate(180deg); }
@@ -1756,7 +1790,7 @@ input[type="range"]::-moz-range-thumb {
 }
 .vision-stage[data-monitor="off"] {
   aspect-ratio: auto;
-  height: 116px;
+  height: 156px;
   background: var(--md-sys-color-surface-container-low);
   box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.24);
 }
@@ -1925,12 +1959,12 @@ input[type="range"]::-moz-range-thumb {
 
 .sub-bar {
   flex: none;
-  min-height: 42px;
-  padding: 6px 14px;
+  min-height: 40px;
+  padding: 4px 12px;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 6px 8px;
   background: var(--surface);
   border-bottom: 1px solid var(--line-subtle);
 }
@@ -2098,13 +2132,17 @@ input[type="range"]::-moz-range-thumb {
 .waypoint-remove:disabled { opacity: 0.25; cursor: not-allowed; }
 
 .empty-note {
-  flex: 1 1 auto;
+  flex: none;
+  margin: 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 28px 20px;
+  gap: 5px;
+  padding: 28px 16px;
+  border: 1px dashed var(--line);
+  border-radius: var(--md-sys-shape-corner-sm);
+  background: var(--md-sys-color-surface-container-low);
   text-align: center;
   font-size: var(--text-base);
   color: var(--ink-3);
@@ -3335,7 +3373,8 @@ kbd {
   .brand-name { font-size: 15px; }
   .mode-tag { display: none; }
   .telemetry-strip { display: none; }
-  .bar-utils { gap: 2px; }
+  .bar-utils { gap: 2px; margin-left: 4px; }
+  .bar-util-sep { display: none; }
   .bar-util-btn { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
   #btn-help, #btn-vision-debug { display: none; }
   .bar-right { gap: 6px; margin-left: auto; padding-left: 8px; }
@@ -3343,8 +3382,9 @@ kbd {
   .bar-right .btn-estop { padding: 0 12px; font-size: 12px; }
 
   .map-toolbar {
+    height: auto;
     flex-wrap: wrap;
-    padding: 8px 10px;
+    padding: 6px 10px;
     gap: 8px;
   }
   .map-status-chip { display: none; }
@@ -3353,6 +3393,7 @@ kbd {
 
   .map-pane { min-height: 46vh; }
   .map-action-dock {
+    height: auto;
     padding: 8px 10px;
     gap: 8px;
   }
@@ -3361,7 +3402,10 @@ kbd {
     display: flex;
     gap: 6px;
   }
-  .map-action-primary > .btn {
+  .map-action-primary > .btn,
+  .map-action-dock .btn-primary,
+  .map-action-dock .btn-tonal,
+  .map-action-dock .btn-danger {
     flex: 1 1 0;
     min-width: 0;
     padding: 0 8px;
@@ -3372,10 +3416,17 @@ kbd {
     bottom: 10px;
     flex-direction: row;
   }
+  .map-scale-hud {
+    left: 10px;
+    bottom: 10px;
+  }
+  .vision-stage[data-monitor="off"] {
+    height: 124px;
+  }
 
   .vdbg-legend { display: none; }
   .panel-head { flex-wrap: wrap; gap: 6px; }
-  .cam-panel .panel-tools { margin-left: auto; }
+  .cam-panel .panel-tools { margin-left: auto; gap: 4px; }
   .toasts { bottom: 78px; }
 }
 
