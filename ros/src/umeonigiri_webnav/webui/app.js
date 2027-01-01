@@ -310,7 +310,7 @@ const vision = createVisionPanel({
     let note = '受信中';
     let tone = 'ok';
     if (!status.monitor) {
-      note = '停止中';
+      note = '停止';
       tone = 'idle';
     } else if (!status.has_frame) {
       note = '映像待ち';
@@ -783,7 +783,7 @@ function syncEstopButton() {
   const button = el('btn-estop');
   if (!button) { return; }
   button.setAttribute('aria-pressed', String(estopEngaged));
-  button.textContent = estopEngaged ? 'E-STOP 中' : 'E-STOP';
+  button.textContent = estopEngaged ? '非常停止中' : '非常停止';
 }
 
 async function setEstop(engage) {

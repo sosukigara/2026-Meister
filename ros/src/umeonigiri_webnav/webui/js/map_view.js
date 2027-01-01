@@ -75,22 +75,22 @@ export function createMapView({
       let gr;
       let b;
       if (g >= 198 && g <= 212) {
-        // Unknown space: Pure neutral (#f0f0f0) / carbon (#0e0e0e).
-        r = light ? 240 : 14;
-        gr = light ? 240 : 14;
-        b = light ? 240 : 14;
+        // Unknown space: industrial slate (#eff2f6 light / #1b1e24 dark).
+        r = light ? 239 : 27;
+        gr = light ? 242 : 30;
+        b = light ? 246 : 36;
       } else {
         const t = g / 255;
         if (light) {
-          // Wall (#171717) -> Free (#ffffff)
+          // Wall (#171c20) -> Free (#ffffff)
           r = Math.round(23 + (255 - 23) * t);
-          gr = Math.round(23 + (255 - 23) * t);
-          b = Math.round(23 + (255 - 23) * t);
+          gr = Math.round(28 + (255 - 28) * t);
+          b = Math.round(32 + (255 - 32) * t);
         } else {
-          // Wall (#e6e6e6) -> Free (#181818)
-          r = Math.round(230 + (24 - 230) * t);
-          gr = Math.round(230 + (24 - 230) * t);
-          b = Math.round(230 + (24 - 230) * t);
+          // Wall (#e6e8ec) -> Free (#171a21)
+          r = Math.round(230 + (23 - 230) * t);
+          gr = Math.round(232 + (26 - 232) * t);
+          b = Math.round(236 + (33 - 236) * t);
         }
       }
       rethemeLut[g] = (255 << 24) | (b << 16) | (gr << 8) | r;

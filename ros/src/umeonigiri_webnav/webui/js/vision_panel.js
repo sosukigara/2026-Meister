@@ -164,10 +164,11 @@ export function createVisionPanel({
 
     listEl.replaceChildren();
     if (detections.length === 0) {
+      if (!status.monitor) { return; }
       const item = document.createElement('li');
       item.className = 'detection detection-empty';
       item.append(createEmptyState({
-        title: status.monitor ? '検出なし' : '推論を停止しています',
+        title: '検出なし',
         icon: null,
         bare: true,
       }));
@@ -210,7 +211,7 @@ export function createVisionPanel({
     let badge = '待機';
     let tone = 'idle';
     if (!monitor) {
-      badge = '停止中';
+      badge = '停止';
     } else if (!hasFrame) {
       badge = '映像待ち';
       tone = 'warn';
@@ -238,10 +239,12 @@ export function createVisionPanel({
     sourceEl.textContent = source.join(' / ');
 
     emptyEl.hidden = hasFrame && monitor;
-    emptyTitleEl.textContent = monitor ? '認識画像を待っています…' : 'モニターを停止しています';
-    emptyDetailEl.textContent = monitor
-      ? 'カメラと検出ノードの起動を待っています'
-      : '推論を止めて CPU を空けています';
+    emptyTitleEl.textContent = monitor ? '映像を待機中' : 'カメラ停止中';
+    emptyDetailEl.textContent = monitor ? 'カメラ配信の開始を待っています' : '';
+    emptyDetailEl.hidden = !monitor;
+    const camMetaEl = fpsEl?.closest?.('.cam-meta');
+    if (camMetaEl) { camMetaEl.hidden = !monitor; }
+    if (stageEl) { stageEl.dataset.monitor = monitor ? 'on' : 'off'; }
 
     if (expandEl) { expandEl.disabled = !(monitor && hasFrame); }
     if (!monitor && dialogEl?.open) {
