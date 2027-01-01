@@ -7,6 +7,7 @@
 #include <random>
 #include <vector>
 
+#include "umeonigiri_autonomy/clearance_horizon.hpp"
 #include "umeonigiri_autonomy/forward_clearance_checker.hpp"
 
 namespace umeonigiri_autonomy {
@@ -152,6 +153,11 @@ void SetWall(std::vector<uint8_t>& map, int w, int h, int x0, int y0, int x1, in
       }
     }
   }
+}
+
+TEST(ForwardClearanceCheckerTest, ReverseSweepNeverExpandsConfiguredPredictionHorizon) {
+  EXPECT_DOUBLE_EQ(ReverseClearanceHorizon(0.65, -0.05), 0.65);
+  EXPECT_DOUBLE_EQ(ReverseClearanceHorizon(0.65, -0.40), 0.50);
 }
 
 TEST(ForwardClearanceCheckerTest, PruningFreeSpaceCutsChecksByMoreThan100x) {

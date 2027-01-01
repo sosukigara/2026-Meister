@@ -104,3 +104,21 @@ def test_nav_override_is_scoped_and_does_not_change_default_params():
     assert "use_smoother_path" in stable
     assert "'use_smoother_path', default_value='false'" in (
         (PKG / "launch" / "navigation.launch.py").read_text(encoding="utf-8"))
+
+
+def test_nav2_behavior_and_mppi_overrides_use_jazzy_parameters():
+    for config_name in ("nav2_params.yaml", "mapping_nav_params.yaml", "real_nav2_params.yaml"):
+        params = yaml.safe_load((PKG / "config" / config_name).read_text(encoding="utf-8"))["behavior_server"]["ros__parameters"]
+        assert params["local_costmap_topic"] == "local_costmap/costmap_raw"
+        assert params["global_costmap_topic"] == "global_costmap/costmap_raw"
+        assert params["local_footprint_topic"] == "local_costmap/published_footprint"
+        assert params["global_footprint_topic"] == "global_costmap/published_footprint"
+        assert params["local_frame"] == "odom"
+        assert params["global_frame"] == "map"
+
+    overlay = yaml.safe_load((PKG / "config" / "mppi_overlay.yaml").read_text(encoding="utf-8"))["controller_server"]["ros__parameters"]
+    model_dt = overlay["FollowPath"]["model_dt"]
+    assert overlay["controller_frequency"] == 1.0 / model_dt
+    goal_checker = overlay["general_goal_checker"]
+    assert goal_checker["xy_goal_tolerance"] == 0.05
+    assert goal_checker["yaw_goal_tolerance"] == 0.10

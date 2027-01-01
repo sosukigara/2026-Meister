@@ -28,6 +28,7 @@
 #include "tf2_ros/buffer.h"
 #include "umeonigiri_autonomy/exact_path_tracker_core.hpp"
 #include "umeonigiri_autonomy/forward_clearance_checker.hpp"
+#include "umeonigiri_autonomy/clearance_horizon.hpp"
 #include "umeonigiri_autonomy/steer_feedback.hpp"
 
 namespace umeonigiri_autonomy {
@@ -504,7 +505,7 @@ class ExactPathTracker : public nav2_core::Controller {
     }
     if (vx < -0.005) {
       // Do not let terminal reverse extend the configured collision prediction horizon.
-      check_time = std::min(check_time, 0.20 / std::max(std::abs(vx), 0.05));
+      check_time = ReverseClearanceHorizon(check_time, vx);
     }
     if (check_time <= 0.02) {
       return res;
