@@ -25,6 +25,8 @@
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <diagnostic_msgs/msg/key_value.hpp>
 
+#include "umeonigiri_serial_bridge/uptime.hpp"
+#include "umeonigiri_serial_bridge/estop_clear_sync.hpp"
 #include "umeonigiri_serial_bridge/ackermann_imu_odometry.hpp"
 #include "umeonigiri_serial_bridge/bridge_core.hpp"
 #include "umeonigiri_serial_bridge/feedback_publisher.hpp"
@@ -41,6 +43,13 @@ namespace {
 double NowSeconds() {
   using namespace std::chrono;
   return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+uint32_t UptimeMilliseconds() {
+  using Clock = std::chrono::steady_clock;
+  using Milliseconds = std::chrono::milliseconds;
+  return MillisecondsToUptime(static_cast<uint64_t>(
+      std::chrono::duration_cast<Milliseconds>(Clock::now().time_since_epoch()).count()));
 }
 
 /// RX poll wait [ms]; non-zero timeout avoids 100% CPU spin on idle UART.
@@ -149,6 +158,7 @@ class SerialBridgeNode final : public rclcpp::Node {
     const std::string default_ext_imu = (imu_topic != "/imu/data") ? "/imu/data" : "";
     const std::string external_imu_topic =
         declare_parameter<std::string>("external_imu_topic", default_ext_imu);
+    external_imu_enabled_ = !external_imu_topic.empty();
     const std::string cmd_vel_eff_topic =
         declare_parameter<std::string>("cmd_vel_eff_topic", "/chassis/cmd_vel_eff");
     const std::string foc_wheel_topic =
@@ -552,9 +562,16 @@ class SerialBridgeNode final : public rclcpp::Node {
       return;
     }
     bool wrote = false;
-    const std::string error = RunSerialOp(*core_, [&] { wrote = core_->SendEstop(desired); });
+    uint8_t sent_seq = 0;
+    const std::string error = RunSerialOp(*core_, [&] {
+      wrote = core_->SendEstop(desired, meister::proto::kEstopSourceOperator,
+                               desired ? nullptr : &sent_seq);
+    });
     if (wrote) {
       estop_board_state_.store(desired_state, std::memory_order_release);
+      if (!desired) {
+        estop_clear_gate_.RecordClearSent(sent_seq, NowSeconds());
+      }
     } else if (!error.empty()) {
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
                             "serial bridge E-STOP frame I/O error: %s", error.c_str());
@@ -565,7 +582,7 @@ class SerialBridgeNode final : public rclcpp::Node {
     const double now_s = NowSeconds();
     // 10 Hz deadman heartbeat (main_board fails safe to neutral/hold after 500 ms silence).
     const std::string hb_error = RunSerialOp(*core_, [&] {
-      core_->SendHeartbeat(static_cast<uint32_t>(now_s * 1000.0), false);
+      core_->SendHeartbeat(UptimeMilliseconds(), false);
     });
     if (!hb_error.empty()) {
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
@@ -677,7 +694,7 @@ class SerialBridgeNode final : public rclcpp::Node {
         last_feedback_s_.store(rx_now, std::memory_order_release);
       }
       for (const auto& fb : states) {
-        if (fb.EstopActive()) {
+        if (estop_clear_gate_.ShouldLatch(fb.EstopActive(), fb.last_rx_seq, rx_now)) {
           LatchEstop("main_board reported E-STOP");
         }
         fb_state_flags_.store(fb.state, std::memory_order_relaxed);
@@ -693,7 +710,13 @@ class SerialBridgeNode final : public rclcpp::Node {
         feedback_publisher_->PublishState(fb);
       }
       for (const auto& imu : imus) {
-        odometry_->UpdateImuReport(imu, rx_now);
+        bool external_imu_fresh = false;
+        {
+          std::lock_guard<std::mutex> lock(ext_imu_mutex_);
+          external_imu_fresh = ExternalImuOwnsFusion(
+              external_imu_enabled_, has_ext_imu_wz_, rx_now, last_ext_imu_s_);
+        }
+        RouteOnboardImuReport(external_imu_fresh, imu, rx_now, *odometry_);
         feedback_publisher_->PublishImu(imu);
       }
       for (const auto& arm_fb : arm_fbs) {
@@ -740,6 +763,7 @@ class SerialBridgeNode final : public rclcpp::Node {
   double last_ext_imu_s_{-1.0};
   double last_cmd_trim_s_{-1.0};
   double wz_trim_int_{0.0};
+  bool external_imu_enabled_{false};
   rclcpp::Subscription<std_msgs::msg::Int16MultiArray>::SharedPtr arm_sub_;
   rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr gripper_sub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr estop_pub_;
@@ -747,6 +771,7 @@ class SerialBridgeNode final : public rclcpp::Node {
   std::atomic<bool> estop_latched_{false};
   // Last E-STOP state (1/0) acknowledged by the main board; -1 = unknown for this link.
   std::atomic<int> estop_board_state_{-1};
+  EstopFeedbackGate estop_clear_gate_;
   std::atomic<uint8_t> fb_state_flags_{0};
   std::atomic<uint8_t> fb_error_flags_{0};
   std::atomic<uint8_t> fb_estop_reason_{0};

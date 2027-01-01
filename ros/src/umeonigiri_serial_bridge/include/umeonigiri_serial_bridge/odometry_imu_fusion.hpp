@@ -11,6 +11,22 @@
 
 namespace umeonigiri_serial_bridge {
 
+inline bool ExternalImuOwnsFusion(bool enabled, bool has_sample, double now_s,
+                                  double sample_time_s) noexcept {
+  const double age = now_s - sample_time_s;
+  return enabled && has_sample && age >= 0.0 && age <= 0.25;
+}
+
+/// Feed the main-board IMU into odometry only while the external IMU is not fresh.
+/// Generic over AckermannImuOdometry and OdometryPublisher so the node and tests share one path.
+template <typename OdometryT>
+inline void RouteOnboardImuReport(bool external_owns_fusion, const ImuReport& imu,
+                                  double now_s, OdometryT& odometry) {
+  if (!external_owns_fusion) {
+    odometry.UpdateImuReport(imu, now_s);
+  }
+}
+
 /// IMU yaw / gyro state shared by AckermannImuOdometry (extracted for R1 file size).
 struct ImuFusionState {
   bool has_imu{false};
@@ -32,9 +48,9 @@ struct ImuFusionState {
     }
     constexpr double kTenthsDegToRad = M_PI / 1800.0;
     const double raw_yaw = WrapAngle(static_cast<double>(imu.yaw_tenths) * kTenthsDegToRad);
-    UpdateSample(raw_yaw, std::numeric_limits<double>::quiet_NaN(), now_s,
-                 std::numeric_limits<double>::quiet_NaN(),
-                 std::numeric_limits<double>::quiet_NaN(), cfg, state);
+    const double pitch = static_cast<double>(imu.pitch_tenths) * kTenthsDegToRad;
+    const double roll = static_cast<double>(imu.roll_tenths) * kTenthsDegToRad;
+    UpdateSample(raw_yaw, std::numeric_limits<double>::quiet_NaN(), now_s, pitch, roll, cfg, state);
   }
 
   void UpdateSample(double raw_yaw_rad, double gyro_z_rad_s, double now_s, double pitch_rad,

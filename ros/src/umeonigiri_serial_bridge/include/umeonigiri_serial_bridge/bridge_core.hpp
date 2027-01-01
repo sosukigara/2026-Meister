@@ -49,7 +49,8 @@ class BridgeCore {
   void SendStop();
 
   /// Returns true when the E-STOP frame was written to an active link.
-  bool SendEstop(bool engage, uint8_t sourceMask = meister::proto::kEstopSourceOperator);
+  bool SendEstop(bool engage, uint8_t sourceMask = meister::proto::kEstopSourceOperator,
+                 uint8_t* sent_seq = nullptr);
   void SendHeartbeat(uint32_t uptimeMs, bool armedRequest = false);
 
   WatchdogVerdict OnWatchdog(double now_s);
