@@ -284,7 +284,7 @@ void test_power_cap_12v_6a_and_vin_foldback() {
 void test_decel_slew_is_gentler_than_accel() {
   DriveStateMachine sm;
   StateInput in;
-  in.use_observer = false;
+  in.decel_slew_rad_s2 = 17.5f;  // Test profile-specific deceleration instead of the default.
   in.cmd_motor_rad_s = 30.0f;
   in.now_ms = 0;
   sm.step(in);
@@ -292,13 +292,13 @@ void test_decel_slew_is_gentler_than_accel() {
     in.now_ms = static_cast<uint32_t>(i * 20);
     sm.step(in);
   }
-  // Drop command sharply to 2.0 rad/s: one 20 ms step should decelerate by kDecelSlewRadS2 * 0.02 = 0.70 rad/s.
+  // The profile decel limit is 17.5 rad/s^2: 0.35 rad/s per 20 ms step.
   in.cmd_motor_rad_s = 2.0f;
   in.now_ms += 20;
   const StateOutput before = sm.step(in);
   in.now_ms += 20;
   const StateOutput after = sm.step(in);
-  TEST_ASSERT_FLOAT_WITHIN(0.05f, sl_cfg::kDecelSlewRadS2 * 0.02f,
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 17.5f * 0.02f,
                            before.motor_target_rad_s - after.motor_target_rad_s);
 }
 

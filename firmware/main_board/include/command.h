@@ -23,7 +23,8 @@ struct WheelCommand {
 };
 
 struct RockerCommand {
-  int16_t angle[2] = {0, 0};  // 0.1 deg (front, rear)
+  // Four physical servos receive mirrored front/rear group setpoints (★要確認★ left/right coupling).
+  int16_t angle[config::kNumRockerAxes] = {0, 0, 0, 0};  // 0.1 deg
 };
 
 // 4-axis arm (0.1 deg: yaw, shoulder_pitch, elbow, wrist) + separate gripper.
@@ -77,8 +78,9 @@ inline RobotCommand ClampCommand(const RobotCommand& c) {
     out.wheels[i].velocity = Clamp(c.wheels[i].velocity, config::kMinVelocity, config::kMaxVelocity);
     out.wheels[i].steering = Clamp(c.wheels[i].steering, config::kMinSteering, config::kMaxSteering);
   }
-  out.rocker.angle[0] = Clamp(c.rocker.angle[0], config::kMinRocker, config::kMaxRocker);
-  out.rocker.angle[1] = Clamp(c.rocker.angle[1], config::kMinRocker, config::kMaxRocker);
+  for (uint8_t i = 0; i < config::kNumRockerAxes; ++i) {
+    out.rocker.angle[i] = Clamp(c.rocker.angle[i], config::kMinRocker, config::kMaxRocker);
+  }
   out.arm = ClampArm(c.arm);
   return out;
 }

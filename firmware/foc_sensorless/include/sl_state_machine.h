@@ -33,6 +33,7 @@ struct StateInput {
   float flux_norm_ratio = 1.0f;     // Active-flux norm / psi_m (must converge near 1.0 before handoff)
   float id_meas_a = 0.0f;           // Measured d-axis current for pre-emptive desync guard
   float openloop_current_max_a = sl_cfg::kOpenLoopCurrentDefaultA;
+  float decel_slew_rad_s2 = sl_cfg::kDecelSlewRadS2;
   float active_power_w = 0.0f;      // Mechanical active power for pre-emptive adaptive I/f current
   float flux_linkage_wb = 0.00306f; // Motor flux linkage for power-based Iq_load estimate
   int pole_pairs = sl_cfg::kDefaultPolePairs;

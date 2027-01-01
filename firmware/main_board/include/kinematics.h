@@ -39,7 +39,7 @@ struct RockerPosition {
 struct DriveSetpoint {
   int16_t wheel_velocity[config::kNumDriveMotors] = {};  // per mille
   int16_t wheel_steering[config::kNumDriveMotors] = {};  // 0.1 deg
-  int16_t rocker_angle[2] = {0, 0};                      // 0.1 deg
+  int16_t rocker_angle[config::kNumRockerAxes] = {};  // Physical outputs; front/rear pairs mirrored
   int8_t rocker_row = -1;                                // -1 = no solution
 };
 

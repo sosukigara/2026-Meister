@@ -688,7 +688,7 @@ bool test_two_view_triangulation_and_grasp_geometry()
 }
 
 
-bool test_online_floor_model_and_oriented_4ws_alignment()
+bool test_online_floor_model()
 {
   // Build a uniform beige floor with a bright blue trash item in the center.
   cv::Mat floor_img(180, 320, CV_8UC3, cv::Scalar(160, 175, 190));
@@ -707,18 +707,37 @@ bool test_online_floor_model_and_oriented_4ws_alignment()
   const double trash_dev = fm.box_floor_deviation(scene, 160.0, 90.0, 36.0, 36.0);
   if (floor_dev > 0.5 || trash_dev < 3.0) {return false;}
 
-  // Verify 4WS oriented alignment triggers a turn for an elongated object rotated 30 deg
-  // even when its XY is already inside the workspace sweet spot.
-  const Vec3 sweet{0.36, 0.0, -0.206};
-  const auto m_aligned = compute_oriented_base_alignment(sweet, 0.5 * kPi, 0.18, 0.54);
-  if (m_aligned.needed) {return false;}  // Already perpendicular to radial (jaws straddle short axis)
-  const auto m_rotated = compute_oriented_base_alignment(sweet, 0.5 * kPi - 0.50, 0.18, 0.54);
-  if (!m_rotated.needed || std::abs(m_rotated.turn_rad) < 0.10) {return false;}
   return true;
 }
 
 bool test_audit_bugfix_regressions()
 {
+  // J2 must stay within the 1800-tenths (+90 degree) protocol limit.
+  {
+    const ArmGeometry geom;
+    if (std::abs(geom.limits[1].second - 0.5 * kPi) > 1e-12) {return false;}
+    if (geom.limits[1].second > 1.57079632679) {return false;}
+  }
+  {
+    const ServoAxisMap j2_map{90.0, 1.0, 0, 1800};
+    const double limited_j2 = 0.5 * kPi;
+    const auto command = rad_to_servo_tenths(limited_j2, j2_map);
+    if (command != 1800 ||
+      std::abs(servo_tenths_to_rad(command, j2_map) - limited_j2) > 1e-12)
+    {
+      return false;
+    }
+  }
+  // Base motion invalidates the old camera ray and the joint pose used to project it.
+  {
+    double scan_u = 120.0;
+    double scan_v = 80.0;
+    std::optional<Joint4> scan_joints = Joint4{0.1, 0.2, 0.3, 0.4};
+    invalidate_scan_observation(scan_u, scan_v, scan_joints);
+    if (scan_u != -1.0 || scan_v != -1.0 || scan_joints.has_value()) {return false;}
+  }
+
+
   // 1. OnlineFloorModel::update must handle 640x360 image with 320x180 downsampled ParallaxEvidence.
   {
     cv::Mat floor_640(360, 640, CV_8UC3, cv::Scalar(160, 175, 190));
@@ -1158,8 +1177,8 @@ TEST(GraspCoreCpp, GroundPlaneHomographyParallaxRejectsFlatFloor) {
 TEST(GraspCoreCpp, TwoViewTriangulationAndGraspGeometry) {
   EXPECT_TRUE(test_two_view_triangulation_and_grasp_geometry());
 }
-TEST(GraspCoreCpp, OnlineFloorModelAndOriented4wsAlignment) {
-  EXPECT_TRUE(test_online_floor_model_and_oriented_4ws_alignment());
+TEST(GraspCoreCpp, OnlineFloorModel) {
+  EXPECT_TRUE(test_online_floor_model());
 }
 TEST(GraspCoreCpp, AuditBugfixRegressions) {
   EXPECT_TRUE(test_audit_bugfix_regressions());

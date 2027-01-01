@@ -432,6 +432,8 @@ void test_clamp_command_clamps_rocker_along_with_everything_else() {
   c.wheels[0].steerable = false;
   c.rocker.angle[0] = 5000;
   c.rocker.angle[1] = -5000;
+  c.rocker.angle[2] = 700;
+  c.rocker.angle[3] = -700;
   c.arm.yaw = 9999;
   c.arm.shoulder_pitch = -10;
   c.arm.elbow = 5000;
@@ -446,6 +448,8 @@ void test_clamp_command_clamps_rocker_along_with_everything_else() {
   TEST_ASSERT_FALSE(out.wheels[0].steerable);
   TEST_ASSERT_EQUAL_INT16(meister::config::kMaxRocker, out.rocker.angle[0]);
   TEST_ASSERT_EQUAL_INT16(meister::config::kMinRocker, out.rocker.angle[1]);
+  TEST_ASSERT_EQUAL_INT16(meister::config::kMaxRocker, out.rocker.angle[2]);
+  TEST_ASSERT_EQUAL_INT16(meister::config::kMinRocker, out.rocker.angle[3]);
   TEST_ASSERT_EQUAL_INT16(meister::config::kMaxJoint, out.arm.yaw);
   TEST_ASSERT_EQUAL_INT16(meister::config::kMinShoulder, out.arm.shoulder_pitch);
   TEST_ASSERT_EQUAL_INT16(meister::config::kMaxJoint, out.arm.elbow);

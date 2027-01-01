@@ -319,7 +319,7 @@
       <mu2>2.0</mu2>
     </gazebo>
 
-    <gazebo reference="virtual_arm_camera_link">
+    <gazebo reference="virtual_arm_camera_optical_frame">
       <sensor name="arm_camera" type="camera">
         <topic>/arm_camera_image</topic>
         <gz_frame_id>virtual_arm_camera_optical_frame</gz_frame_id>

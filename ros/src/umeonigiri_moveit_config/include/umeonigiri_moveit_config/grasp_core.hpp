@@ -1050,6 +1050,14 @@ struct BaseAlignmentManeuver
   bool needed = false;
 };
 
+inline void invalidate_scan_observation(
+  double & u, double & v, std::optional<Joint4> & joints) noexcept
+{
+  joints.reset();
+  u = -1.0;
+  v = -1.0;
+}
+
 // Computes a turn-then-drive chassis maneuver that places a detected target (in
 // virtual_arm_base_link) directly in front of the arm at (x_ideal, y = 0).
 inline BaseAlignmentManeuver compute_base_alignment_maneuver(
@@ -1111,67 +1119,6 @@ inline BaseAlignmentManeuver compute_base_alignment_maneuver(
   return m;
 }
 
-// Computes an oriented 4WS base alignment maneuver for elongated objects when the 4-DOF arm
-// has no wrist-roll axis: steers chassis heading so parallel jaws (opening perpendicular to
-// the arm radial ray) align with the object's short-axis yaw `grasp_yaw_rad`.
-inline BaseAlignmentManeuver compute_oriented_base_alignment(
-  const Vec3 & target_arm_xyz,
-  double grasp_yaw_rad,
-  double workspace_min_r,
-  double workspace_max_r,
-  double arm_mount_x = 0.0419,
-  double arm_mount_y = 0.0,
-  double xy_tol_m = 0.045,
-  double max_turn_rad = 1.20,
-  double max_drive_m = 0.50) noexcept
-{
-  auto m = compute_base_alignment_maneuver(
-      target_arm_xyz, workspace_min_r, workspace_max_r,
-      arm_mount_x, arm_mount_y, xy_tol_m, max_turn_rad, max_drive_m);
-  if (!std::isfinite(grasp_yaw_rad) || std::abs(grasp_yaw_rad) < 1e-4 ||
-    !std::isfinite(target_arm_xyz[0]) || !std::isfinite(target_arm_xyz[1]) ||
-    !std::isfinite(max_turn_rad))
-  {
-    return m;
-  }
-  const double safe_max_turn = std::max(0.0, max_turn_rad);
-  // Parallel jaws open along the tangential direction (radial + pi/2).
-  // Desired radial approach yaw is perpendicular to grasp_yaw_rad; pick the +/-pi/2 branch
-  // closest to the current target heading so the rover makes a minimal re-heading turn.
-  const double px = target_arm_xyz[0] + arm_mount_x;
-  const double py = target_arm_xyz[1] + arm_mount_y;
-  const double cur_heading = std::atan2(py, px);
-  const double cand_a = wrap_angle_pi(grasp_yaw_rad + 0.5 * kPi);
-  const double cand_b = wrap_angle_pi(grasp_yaw_rad - 0.5 * kPi);
-  const double err_a = wrap_angle_pi(cand_a - cur_heading);
-  const double err_b = wrap_angle_pi(cand_b - cur_heading);
-  const double yaw_err = (std::abs(err_a) <= std::abs(err_b)) ? err_a : err_b;
-  if (std::abs(yaw_err) > 0.18 && std::abs(yaw_err) <= 0.75 && !m.needed) {
-    // Limit in-place orientation twist so the target stays inside the arm's reachable radial band
-    // and front hemisphere after the rover rotates.
-    const double eff_max_turn = std::min(safe_max_turn, 0.35);
-    double cand_turn = std::clamp(0.5 * yaw_err, -eff_max_turn, eff_max_turn);
-    const double r_min_safe = workspace_min_r + 0.02;
-    const double r_max_safe = workspace_max_r - 0.02;
-    bool turn_safe = false;
-    for (int attempt = 0; attempt < 3; ++attempt) {
-      const double c = std::cos(cand_turn);
-      const double s = std::sin(cand_turn);
-      const double ax_new = (px * c + py * s) - arm_mount_x;
-      const double ay_new = (-px * s + py * c) - arm_mount_y;
-      const double r_new = std::hypot(ax_new, ay_new);
-      if (ax_new > 0.05 && r_new >= r_min_safe && r_new <= r_max_safe) {
-        turn_safe = true;
-        break;
-      }
-      cand_turn *= 0.5;
-    }
-    if (turn_safe && std::abs(cand_turn) > 0.06) {
-      m.turn_rad = cand_turn;
-      m.needed = true;
-    }
-  }
-  return m;
 }
 
 }  // namespace umeonigiri_grasp

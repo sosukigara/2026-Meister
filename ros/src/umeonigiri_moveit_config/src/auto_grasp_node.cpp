@@ -2023,8 +2023,8 @@ private:
             }
           }
 
-          const auto maneuver = umeonigiri_grasp::compute_oriented_base_alignment(
-              target_xyz, target_theta, grasp_cfg_.workspace_min_r, grasp_cfg_.workspace_max_r,
+          const auto maneuver = umeonigiri_grasp::compute_base_alignment_maneuver(
+              target_xyz, grasp_cfg_.workspace_min_r, grasp_cfg_.workspace_max_r,
               arm_mount_x_, arm_mount_y_, 0.045, 1.20, 0.50);
           if (!maneuver.needed) {
             if (fresh.has_value()) {break;}
@@ -2066,6 +2066,8 @@ private:
                 "Base alignment blocked by map wall safety guard; attempting arm grasp from current pose.");
             break;
           }
+
+          umeonigiri_grasp::invalidate_scan_observation(scan_u, scan_v, scan_joints);
           if (have_odom) {
             BasePose2D odom_after{};
             {
@@ -2184,6 +2186,8 @@ private:
             set_state("BASE_ALIGN");
             if (std::abs(m.turn_rad) > 0.03) {rotate_base_by(m.turn_rad, 0.90);}
             if (std::abs(m.drive_m) > 0.02) {shift_base_by(m.drive_m, 0.10);}
+
+          umeonigiri_grasp::invalidate_scan_observation(scan_u, scan_v, scan_joints);
           }
           auto re = reacquire_stationary_target(retry_hint, 0.40);
           if (re.has_value()) {
@@ -2472,7 +2476,7 @@ cleanup:
       planned_tcp_pts_.clear();
     }
     if (!mission_done) {
-      set_state("SEARCHING");
+      set_state(estop_active_.load() ? "ESTOP" : "SEARCHING");
     }
   }
 
