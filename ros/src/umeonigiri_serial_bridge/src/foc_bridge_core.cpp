@@ -99,6 +99,93 @@ FocParsedLine ParseFocLineView(std::string_view line) {
   return out;
 }
 
+template <typename Fn>
+class ScopeExitGuard {
+ public:
+  explicit ScopeExitGuard(Fn fn) : fn_(std::move(fn)) {}
+  ScopeExitGuard(const ScopeExitGuard&) = delete;
+  ScopeExitGuard& operator=(const ScopeExitGuard&) = delete;
+  ~ScopeExitGuard() {
+    try {
+      fn_();
+    } catch (...) {
+    }
+  }
+
+ private:
+  Fn fn_;
+};
+
+struct PendingBoardState {
+  std::size_t board_idx = 0;
+  uint8_t seq = 0;
+  sl_proto::DualStateFeedback feedback;
+};
+
+struct PendingDebug {
+  std::size_t board_idx = 0;
+  uint8_t seq = 0;
+  sl_proto::DebugStateFeedback feedback;
+};
+
+struct PendingFault {
+  std::size_t board_idx = 0;
+  uint8_t seq = 0;
+  sl_proto::FaultEvent event;
+};
+
+struct PendingCommand {
+  std::size_t board_idx = 0;
+  uint8_t seq = 0;
+  sl_proto::DualVelCommand command;
+};
+
+void FlushTelemetryCallbacks(
+    const std::shared_ptr<const FocTelemetryCallbacks>& callbacks,
+    const std::vector<PendingBoardState>& board_states,
+    const std::vector<PendingDebug>& debugs, const std::vector<PendingFault>& faults) {
+  if (!callbacks) {
+    return;
+  }
+  if (callbacks->on_board_state) {
+    for (const PendingBoardState& p : board_states) {
+      try {
+        callbacks->on_board_state(p.board_idx, p.seq, p.feedback);
+      } catch (...) {
+      }
+    }
+  }
+  if (callbacks->on_debug) {
+    for (const PendingDebug& p : debugs) {
+      try {
+        callbacks->on_debug(p.board_idx, p.seq, p.feedback);
+      } catch (...) {
+      }
+    }
+  }
+  if (callbacks->on_fault) {
+    for (const PendingFault& p : faults) {
+      try {
+        callbacks->on_fault(p.board_idx, p.seq, p.event);
+      } catch (...) {
+      }
+    }
+  }
+}
+
+void FlushCommandCallbacks(const std::shared_ptr<const FocTelemetryCallbacks>& callbacks,
+                           const std::vector<PendingCommand>& commands) {
+  if (!callbacks || !callbacks->on_command) {
+    return;
+  }
+  for (const PendingCommand& p : commands) {
+    try {
+      callbacks->on_command(p.board_idx, p.seq, p.command);
+    } catch (...) {
+    }
+  }
+}
+
 }  // namespace
 
 double LinearMpsToMotorRps(double v_mps, double wheel_diameter_m, double gear_ratio,
@@ -141,6 +228,15 @@ FocBridgeCore::FocBridgeCore(FocBridgeParams params, LinkFactory factory, Clock 
       factory_(std::move(factory)),
       clock_(std::move(clock)),
       last_cmd_time_s_(clock_()) {}
+
+void FocBridgeCore::SetTelemetryCallbacks(FocTelemetryCallbacks callbacks) {
+  std::shared_ptr<const FocTelemetryCallbacks> stored;
+  if (callbacks.on_board_state || callbacks.on_debug || callbacks.on_fault ||
+      callbacks.on_command) {
+    stored = std::make_shared<const FocTelemetryCallbacks>(std::move(callbacks));
+  }
+  std::atomic_store(&telemetry_callbacks_, std::move(stored));
+}
 
 std::shared_ptr<SerialIo> FocBridgeCore::EnsureLink(std::size_t board_idx, std::string* error,
                                                     bool force_open) {
@@ -493,6 +589,12 @@ bool FocBridgeCore::WaitForCalOkLocked(std::size_t board_idx,
 }
 
 bool FocBridgeCore::ArmAll(std::string* error) {
+  const std::shared_ptr<const FocTelemetryCallbacks> callbacks =
+      std::atomic_load(&telemetry_callbacks_);
+  const bool emit_command = callbacks && static_cast<bool>(callbacks->on_command);
+  std::vector<PendingCommand> pending_commands;
+  auto flush = [&]() { FlushCommandCallbacks(callbacks, pending_commands); };
+  ScopeExitGuard<decltype(flush)> command_guard(flush);
   std::lock_guard<std::mutex> arm_lock(arm_mtx_);
   std::uint64_t start_generation = 0;
   {
@@ -567,11 +669,15 @@ bool FocBridgeCore::ArmAll(std::string* error) {
                         ": binary config write failed: " + err);
       }
       sl_proto::DualVelCommand idle_cmd;
+      const uint8_t idle_seq = bin_tx_seq_[i].fetch_add(1);
       const std::size_t n_idle =
-          sl_proto::EncodeDualVel(frame, sizeof(frame), bin_tx_seq_[i].fetch_add(1), idle_cmd);
+          sl_proto::EncodeDualVel(frame, sizeof(frame), idle_seq, idle_cmd);
       if (n_idle == 0 || !WriteArmBytes(i, frame, n_idle, &err, start_generation)) {
         return fail_arm(std::string(FocRoleName(static_cast<FocBoardRole>(i))) +
                         ": binary idle write failed: " + err);
+      }
+      if (emit_command) {
+        pending_commands.push_back(PendingCommand{i, idle_seq, idle_cmd});
       }
       {
         std::lock_guard<std::mutex> io_lock(io_mtx_[i]);
@@ -694,6 +800,12 @@ double FocBridgeCore::ComputeCooperativeSyncScaleLocked(
 }
 
 void FocBridgeCore::StepControl(double now_s) {
+  const std::shared_ptr<const FocTelemetryCallbacks> callbacks =
+      std::atomic_load(&telemetry_callbacks_);
+  const bool emit_command = callbacks && static_cast<bool>(callbacks->on_command);
+  std::vector<PendingCommand> pending_commands;
+  auto flush = [&]() { FlushCommandCallbacks(callbacks, pending_commands); };
+  ScopeExitGuard<decltype(flush)> command_guard(flush);
   std::array<double, 6> send_rps{};
   std::uint64_t generation = 0;
   {
@@ -763,9 +875,13 @@ void FocBridgeCore::StepControl(double now_s) {
       bin_cmd.flags = moving ? static_cast<uint8_t>(sl_proto::kCmdDualVelArm |
                                                     sl_proto::kCmdDualVelProfileLipo)
                              : 0;
-      const std::size_t n = sl_proto::EncodeDualVel(
-          bin_frame, sizeof(bin_frame), bin_tx_seq_[i].fetch_add(1), bin_cmd);
+      const uint8_t seq = bin_tx_seq_[i].fetch_add(1);
+      const std::size_t n =
+          sl_proto::EncodeDualVel(bin_frame, sizeof(bin_frame), seq, bin_cmd);
       write_ok = (n > 0) && WriteBoardBytes(i, bin_frame, n);
+      if (write_ok && emit_command) {
+        pending_commands.push_back(PendingCommand{i, seq, bin_cmd});
+      }
     } else {
       const bool moving = std::abs(safe_m0) >= 0.01 && std::abs(safe_m1) >= 0.01;
       const double send_m0 = moving ? safe_m0 : 0.0;
@@ -809,6 +925,19 @@ bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* f
   std::string local_fault_text;
   std::vector<FocTelemetrySample> samples;
 
+  const std::shared_ptr<const FocTelemetryCallbacks> callbacks =
+      std::atomic_load(&telemetry_callbacks_);
+  const bool emit_board_state = callbacks && static_cast<bool>(callbacks->on_board_state);
+  const bool emit_debug = callbacks && static_cast<bool>(callbacks->on_debug);
+  const bool emit_fault = callbacks && static_cast<bool>(callbacks->on_fault);
+  std::vector<PendingBoardState> pending_board_states;
+  std::vector<PendingDebug> pending_debugs;
+  std::vector<PendingFault> pending_faults;
+  auto flush = [&]() {
+    FlushTelemetryCallbacks(callbacks, pending_board_states, pending_debugs, pending_faults);
+  };
+  ScopeExitGuard<decltype(flush)> telemetry_guard(flush);
+
   {
     // ArmAll holds rx_mtx_[board] for its role/CAL_OK handshake; PollRx waits (<=20 ms read)
     // and never steals those response lines. Release before fault handling to avoid lock cycles.
@@ -842,6 +971,9 @@ bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* f
             if (!sl_proto::DecodeDualState(frame, &fb)) {
               continue;
             }
+            if (emit_board_state) {
+              pending_board_states.push_back(PendingBoardState{board_idx, frame.seq, fb});
+            }
             if (fb.fault_code != sl_proto::kFaultNone || (fb.m0.st_flags & 0x01) != 0 ||
                 (fb.m1.st_flags & 0x01) != 0) {
               saw_fault = true;
@@ -866,9 +998,17 @@ bool FocBridgeCore::PollRx(std::size_t board_idx, int timeout_ms, std::string* f
               }
               samples.push_back(std::move(sample));
             }
+          } else if (frame.type == sl_proto::kFbDebug) {
+            sl_proto::DebugStateFeedback dbg;
+            if (sl_proto::DecodeDebugState(frame, &dbg) && emit_debug) {
+              pending_debugs.push_back(PendingDebug{board_idx, frame.seq, dbg});
+            }
           } else if (frame.type == sl_proto::kFbFaultEvent) {
             sl_proto::FaultEvent ev;
             if (sl_proto::DecodeFaultEvent(frame, &ev)) {
+              if (emit_fault) {
+                pending_faults.push_back(PendingFault{board_idx, frame.seq, ev});
+              }
               saw_fault = true;
               local_fault_text = "#SL_FAULT ch=" + std::to_string(ev.ch) +
                                  " code=" + std::to_string(ev.fault_code);

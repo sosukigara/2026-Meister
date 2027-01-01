@@ -113,6 +113,20 @@ std::string FormatWheelVelocityCommands(double rps_m0, double rps_m1);
 /// Parse a single newline-stripped line from foc_rover serial output.
 FocParsedLine ParseFocLine(const std::string& line);
 
+/// Observation-only telemetry callbacks; empty functionals are disabled.
+struct FocTelemetryCallbacks {
+  std::function<void(std::size_t board_idx, uint8_t seq,
+                     const sl_proto::DualStateFeedback&)>
+      on_board_state;
+  std::function<void(std::size_t board_idx, uint8_t seq,
+                     const sl_proto::DebugStateFeedback&)>
+      on_debug;
+  std::function<void(std::size_t board_idx, uint8_t seq, const sl_proto::FaultEvent&)>
+      on_fault;
+  std::function<void(std::size_t board_idx, uint8_t seq, const sl_proto::DualVelCommand&)>
+      on_command;
+};
+
 class FocBridgeCore {
  public:
   using LinkFactory = std::function<std::shared_ptr<SerialIo>(const std::string&, int)>;
@@ -138,6 +152,9 @@ class FocBridgeCore {
 
   /// Read available bytes from one board; triggers StopAll() if #FAULT or link drop occurs.
   bool PollRx(std::size_t board_idx, int timeout_ms, std::string* fault_msg = nullptr);
+
+  /// Replace all telemetry callbacks atomically (intended before I/O threads start).
+  void SetTelemetryCallbacks(FocTelemetryCallbacks callbacks);
 
   bool is_armed() const;
   bool is_faulted() const;
@@ -202,6 +219,7 @@ class FocBridgeCore {
   std::array<bool, 6> has_rx_sample_{};
   std::array<bool, 6> wheel_resyncing_{};
   double last_sync_scale_ = 1.0;
+  std::shared_ptr<const FocTelemetryCallbacks> telemetry_callbacks_;
 };
 
 }  // namespace umeonigiri_serial_bridge
