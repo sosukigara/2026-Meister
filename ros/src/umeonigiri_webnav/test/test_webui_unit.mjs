@@ -248,6 +248,77 @@ test('api: onConnectionChange unsubscribes, timeout+external signal fallback wor
   }
 });
 
+test('vision_panel: starts MJPEG stream when detection_image publisher is active even before has_frame is true', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+
+  globalThis.window = { addEventListener() {} };
+  globalThis.document = {
+    readyState: 'complete',
+    hidden: false,
+    addEventListener() {},
+    createElement: (tag) => createFakeElement(tag),
+  };
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      monitor: true,
+      has_frame: false,
+      stale: false,
+      fps: 0,
+      frame_age_ms: null,
+      width: 0,
+      height: 0,
+      detection_count: 2,
+      detections: [{ label: 'cup', score: 0.91, width: 80, height: 60 }],
+      publishers: { detection_image: 1, detections: 1 },
+    }),
+  });
+
+  try {
+    const { createVisionPanel } = await import('../webui/js/vision_panel.js');
+    const imageEl = createFakeElement('img');
+    const emptyEl = createFakeElement('div');
+    const expandEl = createFakeElement('button');
+    const panel = createVisionPanel({
+      stageEl: createFakeElement('div'),
+      imageEl,
+      emptyEl,
+      emptyTitleEl: createFakeElement('div'),
+      emptyDetailEl: createFakeElement('div'),
+      badgeEl: createFakeElement('span'),
+      fpsEl: createFakeElement('span'),
+      ageEl: createFakeElement('span'),
+      sizeEl: createFakeElement('span'),
+      countEl: createFakeElement('span'),
+      listEl: createFakeElement('ul'),
+      sourceEl: createFakeElement('span'),
+      toggleEl: createFakeElement('button'),
+      expandEl,
+      dialogEl: createFakeElement('dialog'),
+      dialogImgEl: createFakeElement('img'),
+      dialogCloseEl: createFakeElement('button'),
+      onState() {},
+      onNotice() {},
+    });
+
+    await panel.poll();
+    assert.ok(imageEl.src.startsWith('/api/vision.mjpg?t='));
+    assert.equal(expandEl.disabled, false);
+
+    // First frame load hides the waiting overlay immediately before next poll.
+    imageEl.naturalWidth = 640;
+    imageEl.dispatch('load');
+    assert.equal(emptyEl.hidden, true);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});
+
 test('vision_panel: image error reconnects after retry delay and visibilitychange cancels/resumes cleanly', async () => {
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
@@ -2126,5 +2197,73 @@ test('map_view: explicit data-theme drives the map LUT and re-themes on meister:
     globalThis.requestAnimationFrame = prevRaf;
     globalThis.getComputedStyle = prevStyle;
     globalThis.ResizeObserver = prevRO;
+  }
+});
+
+test('map_view: velocity feedforward advances display pose smoothly between sparse pose polls', async () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevPerf = globalThis.performance;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  const prevGcs = globalThis.getComputedStyle;
+  const prevRo = globalThis.ResizeObserver;
+
+  let nowMs = 1000;
+  let rafCb = null;
+  globalThis.performance = { now: () => nowMs };
+  globalThis.requestAnimationFrame = (cb) => { rafCb = cb; return 1; };
+  globalThis.cancelAnimationFrame = () => { rafCb = null; };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  globalThis.window = {
+    devicePixelRatio: 1,
+    addEventListener() {},
+    removeEventListener() {},
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+  };
+  globalThis.document = {
+    documentElement: { getAttribute: () => 'dark' },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    const { createMapView } = await import('../webui/js/map_view.js');
+    const canvas = createFakeElement('canvas');
+    canvas.getContext = () => ({
+      setTransform() {}, clearRect() {}, save() {}, restore() {},
+      beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fill() {},
+      rect() {}, fillRect() {}, translate() {}, rotate() {}, closePath() {},
+      arc() {}, strokeText() {}, fillText() {}, drawImage() {},
+    });
+    canvas.getBoundingClientRect = () => ({ width: 400, height: 300, left: 0, top: 0 });
+    const stage = createFakeElement('div');
+    stage.getBoundingClientRect = () => ({ width: 400, height: 300, left: 0, top: 0 });
+
+    const displayed = [];
+    const view = createMapView({
+      canvas,
+      stage,
+      onDisplayPose: (pose) => displayed.push({ ...pose }),
+    });
+    view.setRobot({ x: 0, y: 0, yaw: 0, vx: 0.5, vy: 0, wz: 0 });
+    assert.equal(displayed.length, 1);
+
+    // Advance 100 ms without a new pose poll -> display pose should glide forward smoothly.
+    nowMs = 1100;
+    if (rafCb) rafCb(nowMs);
+    assert.ok(displayed.length >= 2);
+    const last = displayed[displayed.length - 1];
+    assert.ok(last.x > 0.01 && last.x <= 0.055, );
+    assert.equal(last.y, 0);
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+    globalThis.performance = prevPerf;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+    globalThis.getComputedStyle = prevGcs;
+    globalThis.ResizeObserver = prevRo;
   }
 });

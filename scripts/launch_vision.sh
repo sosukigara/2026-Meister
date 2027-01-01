@@ -145,19 +145,27 @@ if [ -z "$BACKEND" ]; then
         BACKEND="onnx"
     fi
 fi
+_MODELS_ROOT="$SCRIPT_DIR/ros/src/umeonigiri_vision/models"
+if [ ! -d "$_MODELS_ROOT" ]; then
+    _git_common="$(git -C "$SCRIPT_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    if [ -n "$_git_common" ] && [ -d "${_git_common%/.git}/ros/src/umeonigiri_vision/models" ]; then
+        _MODELS_ROOT="${_git_common%/.git}/ros/src/umeonigiri_vision/models"
+    fi
+fi
 if [ -z "$MODEL" ] && [ "$BACKEND" = "npu" ]; then
     for _cand in \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11l-832x480-zoo.rknn" \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11l-zoo.rknn" \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11m-hybrid-zoo.rknn" \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11m-zoo.rknn" \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11s-640x384-zoo.rknn" \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolo11s-zoo.rknn" \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8m-zoo.rknn" \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8s-zoo.rknn" \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8n-640x384-zoo.rknn" \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8n.rknn" \
-        "$SCRIPT_DIR/ros/src/umeonigiri_vision/models/yolov8n-zoo.rknn"; do
+        "$_MODELS_ROOT/yolo11m-hybrid-zoo.rknn" \
+        "$_MODELS_ROOT/yolo11m-zoo.rknn" \
+        "$_MODELS_ROOT/yolo11l-832x480-hybrid-zoo.rknn" \
+        "$_MODELS_ROOT/yolo11l-832x480-zoo.rknn" \
+        "$_MODELS_ROOT/yolo11l-zoo.rknn" \
+        "$_MODELS_ROOT/yolo11s-640x384-zoo.rknn" \
+        "$_MODELS_ROOT/yolo11s-zoo.rknn" \
+        "$_MODELS_ROOT/yolov8m-zoo.rknn" \
+        "$_MODELS_ROOT/yolov8s-zoo.rknn" \
+        "$_MODELS_ROOT/yolov8n-640x384-zoo.rknn" \
+        "$_MODELS_ROOT/yolov8n.rknn" \
+        "$_MODELS_ROOT/yolov8n-zoo.rknn"; do
         if [ -f "$_cand" ]; then
             MODEL="$_cand"
             break

@@ -95,9 +95,9 @@ public:
     self_mask_bottom_ratio_ = std::clamp(
         this->declare_parameter<double>("self_mask_bottom_ratio", 0.30), 0.0, 0.45);
     publish_hud_ = this->declare_parameter<bool>("publish_hud", true);
-    raw_hud_rate_hz_ = this->declare_parameter<double>("raw_hud_rate_hz", 3.0);
+    raw_hud_rate_hz_ = this->declare_parameter<double>("raw_hud_rate_hz", 15.0);
     idle_detect_rate_hz_ = this->declare_parameter<double>("idle_detect_rate_hz", 2.0);
-    compressed_hud_rate_hz_ = this->declare_parameter<double>("compressed_hud_rate_hz", 2.0);
+    compressed_hud_rate_hz_ = this->declare_parameter<double>("compressed_hud_rate_hz", 10.0);
     compressed_hud_jpeg_quality_ = this->declare_parameter<int>("compressed_hud_jpeg_quality", 75);
 
     // Class-agnostic 3D geometry & parallax gating parameters.
@@ -507,12 +507,14 @@ private:
       return;
     }
 
-    // Throttle stationary SEARCHING/INIT frames independently of HUD subscribers
-    // so an open RViz viewer cannot defeat idle CPU savings.
+    // Throttle stationary SEARCHING/INIT frames when no live HUD viewer is
+    // actively subscribed; keep full camera cadence while a live viewer is open.
     const bool idle_state =
       state_copy.empty() || state_copy.rfind("INIT", 0) == 0 ||
       state_copy.rfind("SEARCHING", 0) == 0;
-    if (vision_active && idle_state && has_odom && has_joints) {
+    if (vision_active && idle_state && has_odom && has_joints &&
+      !want_raw_hud && !want_compressed_hud)
+    {
       const double d_pos = std::hypot(odom.x - last_idle_odom_.x, odom.y - last_idle_odom_.y);
       const double d_yaw = std::abs(umeonigiri_grasp::wrap_angle_pi(odom.yaw -
           last_idle_odom_.yaw));

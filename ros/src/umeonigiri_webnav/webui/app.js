@@ -702,7 +702,14 @@ async function pollPose() {
       return;
     }
     const nowMs = performance.now();
-    mapView.setRobot({ x: pose.x, y: pose.y, yaw: pose.yaw });
+    mapView.setRobot({
+      x: pose.x,
+      y: pose.y,
+      yaw: pose.yaw,
+      vx: pose.has_velocity && Number.isFinite(pose.vx) ? pose.vx : 0,
+      vy: pose.has_velocity && Number.isFinite(pose.vy) ? pose.vy : 0,
+      wz: pose.has_velocity && Number.isFinite(pose.wz) ? pose.wz : 0,
+    });
     if (pose.has_velocity && Number.isFinite(pose.vx) && Number.isFinite(pose.wz)) {
       setTargetVelocity(pose.vx, pose.wz);
     } else if (prevRawPose) {
