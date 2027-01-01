@@ -106,24 +106,24 @@
         <span class="sb-cell" id="gauge-pose" data-tone="idle">
           <span class="pip" aria-hidden="true"></span>
           <span class="sb-k">位置</span>
-          <span class="sb-v" data-value>—</span>
+          <span class="sb-v" data-value hidden>—</span>
           <span class="sb-n" data-note>待機</span>
         </span>
         <span class="sb-cell" id="gauge-velocity" data-tone="idle">
           <span class="sb-k">速度</span>
           <span class="sb-v" data-value>—</span>
-          <span class="sb-n" data-note>—</span>
+          <span class="sb-n" data-note hidden>—</span>
         </span>
         <button class="sb-cell sb-btn" id="gauge-arm" data-tone="idle" data-jump-tab="arm" type="button" title="アームパネルを表示">
           <span class="pip" aria-hidden="true"></span>
           <span class="sb-k">アーム</span>
-          <span class="sb-v" data-value>—</span>
+          <span class="sb-v" data-value hidden>—</span>
           <span class="sb-n" data-note>未接続</span>
         </button>
         <span class="sb-cell" id="gauge-vision" data-tone="idle">
           <span class="pip" aria-hidden="true"></span>
           <span class="sb-k">カメラ</span>
-          <span class="sb-v" data-value>—</span>
+          <span class="sb-v" data-value hidden>—</span>
           <span class="sb-n" data-note>停止</span>
         </span>
       </div>
@@ -194,7 +194,7 @@
             <div class="map-status-chip">
               <span class="panel-meta" id="gauge-map" data-tone="idle">
                 <span class="pip" aria-hidden="true"></span>
-                <span data-value>—</span>
+                <span data-value hidden>—</span>
                 <span class="meta-sub" data-note>未受信</span>
               </span>
               <span class="live-stamp" id="map-live-stamp" title="SLAM 地図の最終更新時刻" hidden></span>
@@ -220,7 +220,8 @@
                 <span class="axis-lbl axis-lbl-x">+X</span>
                 <span class="axis-lbl axis-lbl-y">+Y</span>
               </div>
-              <p class="map-empty-title">地図未受信</p>
+              <p class="map-empty-title">地図データ待機中</p>
+              <p class="map-empty-topic" aria-hidden="true">/map · OccupancyGrid</p>
               <p class="map-empty-sub" hidden></p>
             </div>
           </div>
@@ -301,6 +302,11 @@
             <div class="vision-stage" id="vision-stage">
               <img id="vision-stream" alt="認識カメラ映像" hidden>
               <div class="vision-empty" id="vision-empty">
+                <svg class="vision-empty-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M16.5 7.5H20a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-1"/>
+                  <path d="M14 18.5H4A1.5 1.5 0 0 1 2.5 17V9A1.5 1.5 0 0 1 4 7.5h3.5"/>
+                  <line x1="2.5" y1="3.5" x2="21.5" y2="20.5"/>
+                </svg>
                 <p id="vision-empty-title">映像待機中</p>
                 <p id="vision-empty-detail">カメラ配信を待っています</p>
               </div>
@@ -325,7 +331,7 @@
           <!-- Tab Pane 1: Route & Waypoints -->
           <div id="pane-route" class="tab-pane is-active" role="tabpanel" aria-labelledby="tab-route">
             <div class="sub-bar">
-              <span class="status-text" id="nav-badge" data-tone="idle">—</span>
+              <span class="status-text" id="nav-badge" data-tone="idle">待機中</span>
               <span class="route-dist"><b id="tour-distance">0.0</b> m</span>
               <div class="sub-tools">
                 <button id="btn-add-home" class="btn btn-ghost btn-xs" type="button" title="原点 (0,0) を追加">原点</button>
@@ -342,7 +348,14 @@
             <p class="nav-msg-bar" id="nav-message" role="status">—</p>
             <div class="route-scroll">
               <ol class="waypoint-list" id="waypoint-list"></ol>
-              <p class="empty-note" id="waypoint-empty">地図をクリックして目的地を追加</p>
+              <div class="empty-note" id="waypoint-empty">
+                <svg class="empty-note-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="10" r="3"/>
+                  <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 1 1 13 0c0 5.4-6.5 11-6.5 11Z"/>
+                </svg>
+                <p class="empty-note-title">地図をクリックして目的地を追加</p>
+                <p class="empty-note-sub">ドラッグで到達時の向きを指定</p>
+              </div>
             </div>
           </div>
 

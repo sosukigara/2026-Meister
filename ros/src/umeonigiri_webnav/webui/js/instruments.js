@@ -26,8 +26,19 @@ export function createSignalStrip(root = document) {
   function set(name, { value, note, tone = 'idle' }) {
     const target = gauges[name];
     if (!target) return;
-    if (target.value) renderNumberFlow(target.value, value);
-    if (target.note) target.note.textContent = note;
+    const valStr = value == null ? '' : String(value).trim();
+    const noteStr = note == null ? '' : String(note).trim();
+    const isEmptyVal = !valStr || valStr === '—';
+    const isEmptyNote = !noteStr || noteStr === '—';
+
+    if (target.value) {
+      renderNumberFlow(target.value, value);
+      target.value.hidden = isEmptyVal && !isEmptyNote;
+    }
+    if (target.note) {
+      target.note.textContent = note;
+      target.note.hidden = isEmptyNote || (!isEmptyVal && noteStr === valStr);
+    }
     target.element.dataset.tone = tone;
   }
 
