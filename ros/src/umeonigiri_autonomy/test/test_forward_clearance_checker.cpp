@@ -7,6 +7,7 @@
 #include <random>
 #include <vector>
 
+#include "umeonigiri_autonomy/clearance_horizon.hpp"
 #include "umeonigiri_autonomy/forward_clearance_checker.hpp"
 
 namespace umeonigiri_autonomy {
@@ -154,6 +155,11 @@ void SetWall(std::vector<uint8_t>& map, int w, int h, int x0, int y0, int x1, in
   }
 }
 
+TEST(ForwardClearanceCheckerTest, ReverseSweepNeverExpandsConfiguredPredictionHorizon) {
+  EXPECT_DOUBLE_EQ(ReverseClearanceHorizon(0.65, -0.05), 0.65);
+  EXPECT_DOUBLE_EQ(ReverseClearanceHorizon(0.65, -0.40), 0.50);
+}
+
 TEST(ForwardClearanceCheckerTest, PruningFreeSpaceCutsChecksByMoreThan100x) {
   const int w = 200, h = 200;
   const double res = 0.025, ox = -2.5, oy = -2.5;
@@ -175,6 +181,18 @@ TEST(ForwardClearanceCheckerTest, PruningFreeSpaceCutsChecksByMoreThan100x) {
   EXPECT_FALSE(ref.blocked);
   EXPECT_LT(checks * 100U, ref.checks);
   EXPECT_LE(checks, 13U);
+}
+
+TEST(ForwardClearanceCheckerTest, RebuildsPerimeterAfterResolutionChangeAndClearsInvalidFootprint) {
+  ForwardClearanceChecker checker;
+  checker.Configure(0.1, 0.8, 8.0);
+  checker.SetFootprint(RectFootprint());
+  const std::size_t coarse_samples = checker.perimeter_sample_count();
+  checker.Configure(0.025, 0.8, 8.0);
+  EXPECT_GT(checker.perimeter_sample_count(), coarse_samples);
+  checker.SetFootprint({{0.1, 0.1}});
+  EXPECT_FALSE(checker.pruning_available());
+  EXPECT_DOUBLE_EQ(checker.circumradius(), 0.0);
 }
 
 TEST(ForwardClearanceCheckerTest, MatchesFineReferenceWithNoFalseNegatives) {

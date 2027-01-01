@@ -262,11 +262,10 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
 
     {
       std::lock_guard<std::mutex> lock(cached_plans_mutex_);
-      const Point2D path_goal{res.poses.back().x, res.poses.back().y};
       bool updated = false;
       for (auto& entry : cached_plans_) {
         if (std::hypot(entry.goal.x - goal_pt.x, entry.goal.y - goal_pt.y) < 0.05) {
-          entry.goal = path_goal;
+          entry.goal = goal_pt;
           entry.poses = res.poses;
           updated = true;
           break;
@@ -277,7 +276,7 @@ class ShortestSmoothPlanner : public nav2_core::GlobalPlanner {
         if (cached_plans_.size() >= kMaxCachedGoals) {
           cached_plans_.erase(cached_plans_.begin());
         }
-        cached_plans_.push_back({path_goal, res.poses});
+        cached_plans_.push_back({goal_pt, res.poses});
       }
     }
 

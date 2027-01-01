@@ -169,7 +169,14 @@ bool ExactPathTrackerCore::TryGoalYawAlignment(
       const double max_dv_dn = cfg_.max_linear_decel * dt;
       const double max_dw = cfg_.max_angular_accel * dt;
       const double vx_cmd = std::clamp(0.0, prev_vx_ - max_dv_dn, prev_vx_ + cfg_.max_linear_accel * dt);
-      const double wz_cmd = std::clamp(target_wz_goal, prev_wz_ - max_dw, prev_wz_ + max_dw);
+      double wz_cmd = std::clamp(target_wz_goal, prev_wz_ - max_dw, prev_wz_ + max_dw);
+      if (cfg_.min_turning_radius_m > 1e-3 &&
+          (!cfg_.allow_in_place_rotation_with_min_radius || std::abs(vx_cmd) > 0.01)) {
+        const double max_wz_radius = std::abs(vx_cmd) / cfg_.min_turning_radius_m;
+        if (std::abs(wz_cmd) > max_wz_radius) {
+          wz_cmd = std::copysign(max_wz_radius, wz_cmd);
+        }
+      }
       prev_vx_ = vx_cmd;
       prev_wz_ = wz_cmd;
       RecordCommand(dt, vx_cmd, wz_cmd);
@@ -241,7 +248,7 @@ void ExactPathTrackerCore::SlewAndClampCommand(double dt, bool in_place_pivot,
   const double vx_cmd = std::clamp(target_vx, prev_vx_ - max_dv_dn, prev_vx_ + max_dv_up);
   double wz_cmd = std::clamp(target_wz, prev_wz_ - max_dw, prev_wz_ + max_dw);
   if ((!in_place_pivot || std::abs(vx_cmd) > 0.01) && cfg_.min_turning_radius_m > 1e-3) {
-    const double max_wz_radius = std::max(0.0, vx_cmd) / cfg_.min_turning_radius_m;
+    const double max_wz_radius = std::abs(vx_cmd) / cfg_.min_turning_radius_m;
     if (std::abs(wz_cmd) > max_wz_radius) {
       wz_cmd = std::copysign(max_wz_radius, wz_cmd);
       // Bleed lateral integrator when post-slew radius clamping saturates steering.

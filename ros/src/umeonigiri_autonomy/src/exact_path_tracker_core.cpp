@@ -277,8 +277,5 @@ TrackerCommand ExactPathTrackerCore::ComputeVelocity(
     target_vx = 0.0;
   }
   SlewAndClampCommand(dt, in_place_pivot, target_vx, target_wz, cmd);
-  if (hold_for_steer) {
-    cmd.vx = 0.0;
-  }
   return cmd;
 }}  // namespace umeonigiri_autonomy

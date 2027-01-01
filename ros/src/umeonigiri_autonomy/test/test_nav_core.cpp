@@ -9,6 +9,7 @@
 
 #include "umeonigiri_autonomy/exact_path_tracker_core.hpp"
 #include "umeonigiri_autonomy/shortest_smooth_planner_core.hpp"
+#include "umeonigiri_autonomy/steer_feedback.hpp"
 
 namespace umeonigiri_autonomy {
 namespace {
@@ -489,6 +490,36 @@ TEST(ExactPathTrackerCore, EnforcesGoalYawBeforeReachingGoal) {
   EXPECT_LE(std::abs(yaw_err), cfg.goal_yaw_tolerance + 1e-6);
 }
 
+TEST(ExactPathTrackerCore, GoalYawAlignmentTransitionRespectsMinimumTurningRadius) {
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 40; ++i) {
+    path.push_back({0.05 * i, 0.0});
+  }
+  TrackerConfig cfg;
+  cfg.max_linear_vel = 0.25;
+  cfg.min_linear_vel = 0.025;
+  cfg.max_angular_accel = 20.0;
+  cfg.min_turning_radius_m = 0.70;
+  cfg.allow_in_place_rotation_with_min_radius = true;
+  cfg.goal_xy_tolerance = 0.12;
+  cfg.goal_yaw_tolerance = 0.05;
+  cfg.actuator_lag_s = 0.0;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath(path, 1.57079632679);
+
+  // Build forward speed while approaching the goal, then transition immediately into
+  // goal-yaw alignment while still translating: steering must respect the turning radius.
+  constexpr double kDt = 0.02;
+  for (int k = 0; k < 20; ++k) {
+    (void)tracker.ComputeVelocity({1.0, 0.0, 0.0}, kDt, 0.0, 0.0);
+  }
+  const auto transition = tracker.ComputeVelocity({1.95, 0.0, 0.0}, kDt, 0.0, 0.0);
+  ASSERT_TRUE(transition.rotating_to_goal);
+  ASSERT_GT(transition.vx, 0.01);
+  EXPECT_LE(std::abs(transition.wz),
+            std::abs(transition.vx) / cfg.min_turning_radius_m + 1e-6);
+}
+
 TEST(ExactPathTrackerCore, DoesNotDeclareGoalReachedOutsideXyToleranceWhileYawAligned) {
   std::vector<Point2D> path;
   for (int i = 0; i <= 40; ++i) {
@@ -806,6 +837,20 @@ TEST(ShortestSmoothPlannerCore, LargeFilletDoesNotClipThinWall) {
   }
 }
 
+TEST(ExactPathTrackerCore, XSteeringFeedbackDoesNotCancelAsStraightAhead) {
+  constexpr double a = 0.4;
+  EXPECT_NEAR(ComputeSteerRotationComponentRad(-a, a, a, -a), a, 1e-12);
+  EXPECT_DOUBLE_EQ(ComputeSteerRotationComponentRad(0.0, 0.0, 0.0, 0.0), 0.0);
+}
+
+TEST(ExactPathTrackerCore, RejectsNegativeAndStaleSteeringFeedbackAge) {
+  EXPECT_FALSE(IsSteerFeedbackFresh(-0.001));
+  EXPECT_TRUE(IsSteerFeedbackFresh(0.0));
+  EXPECT_TRUE(IsSteerFeedbackFresh(0.25));
+  EXPECT_FALSE(IsSteerFeedbackFresh(0.251));
+  EXPECT_FALSE(IsSteerFeedbackFresh(std::numeric_limits<double>::quiet_NaN()));
+}
+
 TEST(ExactPathTrackerCore, MinTurningRadiusDisablesStartInPlaceRotation) {
   std::vector<Point2D> path;
   for (int i = 0; i <= 40; ++i) path.push_back({0.05 * i, 0.0});
@@ -819,6 +864,38 @@ TEST(ExactPathTrackerCore, MinTurningRadiusDisablesStartInPlaceRotation) {
   const auto cmd = tracker.ComputeVelocity({0.0, 0.0, 2.1}, 0.025, 0.1, 0.0);
   EXPECT_FALSE(cmd.rotating_to_start);
   EXPECT_LE(std::abs(cmd.wz), cmd.vx / cfg.min_turning_radius_m + 1e-6);
+}
+
+TEST(ExactPathTrackerCore, ResetRestartsSteerAlignmentHoldTimeout) {
+  TrackerConfig cfg;
+  cfg.steer_align_timeout_s = 1.0;
+  cfg.steer_align_tolerance_rad = 0.05;
+  ExactPathTrackerCore tracker(cfg);
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 40; ++i) path.push_back({0.05 * i, 0.0});
+  tracker.SetPath(path);
+  tracker.SetSteerAngleMeasurementRad(0.5);
+  for (int i = 0; i < 10; ++i) {
+    (void)tracker.ComputeVelocity({0.0, 0.0, 0.0}, 0.1, 0.0, 0.0);
+  }
+  tracker.Reset();
+  tracker.SetPath(path);
+  tracker.SetSteerAngleMeasurementRad(0.5);
+  const auto after_reset = tracker.ComputeVelocity({0.0, 0.0, 0.0}, 0.1, 0.0, 0.0);
+  EXPECT_DOUBLE_EQ(after_reset.vx, 0.0);
+}
+
+TEST(ExactPathTrackerCore, ReverseTerminalCommandPreservesCurvatureUnderMinimumRadius) {
+  TrackerConfig cfg;
+  cfg.enable_bidirectional_terminal = true;
+  cfg.terminal_max_reverse_m = 0.15;
+  cfg.min_turning_radius_m = 0.70;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath({{0.0, 0.0}, {1.0, 0.0}});
+  const auto cmd = tracker.ComputeVelocity({1.1, 0.0, 0.0}, 0.2, 0.0, 0.0);
+  EXPECT_LT(cmd.vx, 0.0);
+  EXPECT_NE(cmd.wz, 0.0);
+  EXPECT_LE(std::abs(cmd.wz), std::abs(cmd.vx) / cfg.min_turning_radius_m + 1e-6);
 }
 
 TEST(ExactPathTrackerCore, DynamicSpeedLimitAndOverrideSyncAndSanitizeConfig) {
