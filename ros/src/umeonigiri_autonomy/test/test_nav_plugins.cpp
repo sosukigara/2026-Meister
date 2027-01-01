@@ -580,6 +580,64 @@ TEST_F(NavPluginsFixture, ClearanceSlowdownKeepsCreepVelocityAbovePivotDeadband)
   controller.reset();
 }
 
+TEST_F(NavPluginsFixture, ClearanceSlowdownFloorsScaledVelocityBelowPivotDeadband) {
+  pluginlib::ClassLoader<nav2_core::Controller> loader("nav2_core", "nav2_core::Controller");
+  auto node = std::make_shared<rclcpp_lifecycle::LifecycleNode>("test_clearance_creep_floor_low");
+  auto tf_buf = std::make_shared<tf2_ros::Buffer>(node->get_clock());
+  auto controller = loader.createSharedInstance("umeonigiri_autonomy::ExactPathTracker");
+  controller->configure(node, "FollowPath", tf_buf, *local_costmap_);
+  controller->activate();
+
+  auto* cm = (*local_costmap_)->getCostmap();
+  ASSERT_NE(cm, nullptr);
+  cm->resetMap(0, 0, cm->getSizeInCellsX(), cm->getSizeInCellsY());
+  const auto params = node->set_parameters({
+      rclcpp::Parameter("FollowPath.max_linear_vel", 0.019),
+      rclcpp::Parameter("FollowPath.min_linear_vel", 0.019),
+      rclcpp::Parameter("FollowPath.max_linear_accel", 1.0),
+      rclcpp::Parameter("FollowPath.goal_xy_tolerance", 0.01),
+      rclcpp::Parameter("FollowPath.actuator_lag_s", 0.0),
+      rclcpp::Parameter("FollowPath.min_turning_radius_m", 0.0),
+  });
+  for (const auto& result : params) EXPECT_TRUE(result.successful);
+
+  nav_msgs::msg::Path path;
+  path.header.frame_id = "odom";
+  for (int i = 0; i <= 40; ++i) {
+    geometry_msgs::msg::PoseStamped ps;
+    ps.header.frame_id = "odom";
+    ps.pose.position.x = 1.0 + 0.05 * i;
+    ps.pose.position.y = 2.5;
+    ps.pose.orientation.w = 1.0;
+    path.poses.push_back(ps);
+  }
+  controller->setPlan(path);
+
+  unsigned int mx = 0, my = 0;
+  ASSERT_TRUE(cm->worldToMap(1.02, 2.5, mx, my));
+  cm->setCost(mx, my, 252);
+  geometry_msgs::msg::PoseStamped pose;
+  pose.header.frame_id = "odom";
+  pose.pose.position.x = 1.0;
+  pose.pose.position.y = 2.5;
+  pose.pose.orientation.w = 1.0;
+  geometry_msgs::msg::Twist measured;
+  geometry_msgs::msg::TwistStamped cmd;
+  for (int i = 0; i < 30; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    cmd = controller->computeVelocityCommands(pose, measured, nullptr);
+  }
+  // Scaled speed is ~0.019 * 0.507 < 0.010, below the 4WS pivot threshold, and must
+  // still be raised to the 0.015 creep floor instead of stalling.
+  EXPECT_GE(cmd.twist.linear.x, 0.015);
+  EXPECT_LE(cmd.twist.linear.x, 0.019 + 1e-6);
+
+  cm->resetMap(0, 0, cm->getSizeInCellsX(), cm->getSizeInCellsY());
+  controller->deactivate();
+  controller->cleanup();
+  controller.reset();
+}
+
 TEST_F(NavPluginsFixture, ExactPathTrackerPublishesDebugTelemetryWhenSubscribed) {
   pluginlib::ClassLoader<nav2_core::Controller> loader("nav2_core", "nav2_core::Controller");
   {

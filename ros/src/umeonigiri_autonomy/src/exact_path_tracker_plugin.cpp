@@ -413,7 +413,7 @@ class ExactPathTracker : public nav2_core::Controller {
         const double curvature = std::abs(cmd.vx) > 1e-9 ? cmd.wz / cmd.vx : 0.0;
         cmd.vx *= clearance_speed_scale_;
         cmd.wz *= clearance_speed_scale_;
-        if (!clearance.blocked && std::abs(cmd.vx) > 0.01 && std::abs(cmd.vx) < 0.015) {
+        if (!clearance.blocked && std::abs(cmd.vx) > 1e-6 && std::abs(cmd.vx) < 0.015) {
           cmd.vx = std::copysign(0.015, cmd.vx);
           cmd.wz = curvature * cmd.vx;
         }
