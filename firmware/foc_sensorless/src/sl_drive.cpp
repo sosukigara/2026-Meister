@@ -4,6 +4,8 @@
 
 #include <cmath>
 
+#include "sl_fault_map.h"
+
 SlDrive::SlDrive(SlBoard& board, const sl_cfg::ChannelPins& pins, int channel_id)
     : board_(board),
       pins_(pins),
@@ -927,12 +929,7 @@ void SlDrive::poll(bool peer_active) {
       Serial.println(out.resync_count);
     }
     if (out.state == sl_ctrl::DriveState::FAULT && last_out_.state != sl_ctrl::DriveState::FAULT) {
-      switch (out.fault) {
-        case sl_ctrl::FaultReason::STARTUP_TIMEOUT: fault_code_ = sl_proto::kFaultWatchdog; break;
-        case sl_ctrl::FaultReason::STALL_MAX_RESYNC: fault_code_ = sl_proto::kFaultStall; break;
-        case sl_ctrl::FaultReason::EXTERNAL_FAULT: fault_code_ = sl_proto::kFaultExternal; break;
-        case sl_ctrl::FaultReason::NONE: fault_code_ = sl_proto::kFaultExternal; break;
-      }
+      fault_code_ = sl_ctrl::faultCodeForReason(out.fault);
       cmd_motor_rad_s_ = 0.0f;
       outer_loop_enabled_ = false;
       Serial.print(F("#FAULT state_machine code="));
@@ -1725,17 +1722,12 @@ void SlDrive::fillBinaryTelemetry(sl_proto::DualStateFeedback* fb, int channel_i
   }
   m.st_flags = flags;
   if (channel_index == 0) {
-    fb->vin_mv = static_cast<uint16_t>(
-        std::min(65535.0f, std::max(0.0f, board_.vinVolts()) * 1000.0f));
-    fb->ibus_ma = static_cast<uint16_t>(
-        std::min(65535.0f, std::max(0.0f, last_bus_current_est_) * 1000.0f));
+    fb->vin_mv = sl_proto::scaledToMilliSaturated(board_.vinVolts());
+    fb->ibus_ma = sl_proto::ampsToMilliampsSaturated(last_bus_current_est_);
     fb->thermal_pct = thermalPercent();
     fb->fault_code = fault_code_;
   } else {
-    const float channel_ma = std::max(0.0f, last_bus_current_est_) * 1000.0f;
-    const uint32_t total_ma = static_cast<uint32_t>(fb->ibus_ma) +
-        static_cast<uint32_t>(std::min(65535.0f, channel_ma));
-    fb->ibus_ma = static_cast<uint16_t>(std::min<uint32_t>(65535U, total_ma));
+    fb->ibus_ma = sl_proto::addChannelCurrentMilliamps(fb->ibus_ma, last_bus_current_est_);
     if (faulted() && fb->fault_code == sl_proto::kFaultNone) {
       fb->fault_code = fault_code_;
     }

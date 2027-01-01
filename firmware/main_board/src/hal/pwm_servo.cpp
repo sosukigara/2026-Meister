@@ -57,40 +57,16 @@ bool PwmServoChannel::setAngleTenths(int16_t tenths) {
                          (static_cast<double>(delta) *
                           static_cast<double>(maxUs_ - minUs_)) /
                              static_cast<double>(span);
-  const double maxTicks = static_cast<double>(1ULL << resolutionBits_);
-  const double rawDuty = (pulseUs * static_cast<double>(freqHz_) * maxTicks) / 1000000.0;
-  const uint32_t maxDuty = static_cast<uint32_t>((1ULL << resolutionBits_) - 1ULL);
-  uint32_t targetDuty = 0;
-  if (rawDuty >= static_cast<double>(maxDuty)) {
-    targetDuty = maxDuty;
-  } else if (rawDuty > 0.0) {
-    targetDuty = static_cast<uint32_t>(rawDuty + 0.5);
-    if (targetDuty > maxDuty) {
-      targetDuty = maxDuty;
-    }
-  }
+  const uint32_t targetDuty = pwmDutyForPulseUs(pulseUs, freqHz_, resolutionBits_);
   static constexpr uint32_t kRampMs = 300;
   const uint32_t now_us = micros();
-  const uint32_t minPulseDuty = static_cast<uint32_t>(
-      (static_cast<uint64_t>(minUs_) * freqHz_ * (1ULL << resolutionBits_)) / 1000000ULL);
-  const uint32_t maxPulseDuty = static_cast<uint32_t>(
-      (static_cast<uint64_t>(maxUs_) * freqHz_ * (1ULL << resolutionBits_)) / 1000000ULL);
-  uint32_t maxStep = 0;
-  if (!has_duty_) {
-    last_duty_ = targetDuty;
-  } else {
-    const uint32_t dt_us =
-        (now_us - last_write_us_ > 1000000u) ? 1000000u : (now_us - last_write_us_);
-    maxStep = static_cast<uint32_t>(
-        (static_cast<uint64_t>(maxPulseDuty - minPulseDuty) * dt_us) /
-        (static_cast<uint64_t>(kRampMs) * 1000ULL));
-  }
-  uint32_t duty = targetDuty;
-  if (targetDuty > last_duty_ && targetDuty - last_duty_ > maxStep) {
-    duty = last_duty_ + maxStep;
-  } else if (last_duty_ > targetDuty && last_duty_ - targetDuty > maxStep) {
-    duty = last_duty_ - maxStep;
-  }
+  const uint32_t minPulseDuty = pwmPulseDutyTicks(minUs_, freqHz_, resolutionBits_);
+  const uint32_t maxPulseDuty = pwmPulseDutyTicks(maxUs_, freqHz_, resolutionBits_);
+  const uint32_t dt_us = (now_us - last_write_us_ > 1000000u)
+                             ? 1000000u
+                             : (now_us - last_write_us_);
+  const uint32_t duty = rampedPwmDuty(targetDuty, has_duty_, last_duty_, dt_us,
+                                      minPulseDuty, maxPulseDuty, kRampMs);
   ledc::write(static_cast<uint8_t>(pin_), duty);
   last_duty_ = duty;
   last_write_us_ = now_us;

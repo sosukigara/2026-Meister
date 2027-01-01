@@ -317,8 +317,8 @@ void sendFaultEvent(int ch, uint8_t code, float peak_a, float vin_v) {
   sl_proto::FaultEvent ev;
   ev.ch = static_cast<uint8_t>(ch);
   ev.fault_code = code;
-  ev.peak_ma = static_cast<uint16_t>(std::min(65535.0f, std::max(0.0f, peak_a) * 1000.0f));
-  ev.vin_mv = static_cast<uint16_t>(std::min(65535.0f, std::max(0.0f, vin_v) * 1000.0f));
+  ev.peak_ma = sl_proto::ampsToMilliampsSaturated(peak_a);
+  ev.vin_mv = sl_proto::scaledToMilliSaturated(vin_v);
   ev.uptime_ms = millis();
   uint8_t buf[sl_proto::kMaxFrameSize];
   const size_t n = sl_proto::EncodeFaultEvent(buf, sizeof(buf), bin_tx_seq++, ev);
@@ -425,10 +425,10 @@ void handleBinaryFrame(const sl_proto::Frame& f) {
         if (n > 0) Serial.write(out, n);
       };
 #if FOC_DUAL_CHANNEL
-      if (mask & 0x01) runCalibration(drive0, 0);
-      if (mask & 0x02) runCalibration(drive1, 1);
+      if (sl_proto::calibrationMaskIncludes(mask, 0)) runCalibration(drive0, 0);
+      if (sl_proto::calibrationMaskIncludes(mask, 1)) runCalibration(drive1, 1);
 #else
-      if (mask & 0x01) runCalibration(drive0, 0);
+      if (sl_proto::calibrationMaskIncludes(mask, 0)) runCalibration(drive0, 0);
 #endif
       break;
     }

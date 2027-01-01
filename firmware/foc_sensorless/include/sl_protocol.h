@@ -59,6 +59,28 @@ constexpr size_t kPayloadCalibAck  = 11;
 constexpr size_t kMaxPayloadSize = kPayloadDualState;
 constexpr size_t kMaxFrameSize   = 2 + 1 + 1 + kMaxPayloadSize + 1;  // 34
 
+inline bool calibrationMaskIncludes(uint8_t mask, uint8_t channel) {
+  return channel < 2 && (mask & static_cast<uint8_t>(1U << channel)) != 0;
+}
+
+inline uint16_t scaledToMilliSaturated(float value) {
+  if (!(value > 0.0f)) {
+    return 0;
+  }
+  const float scaled = value * 1000.0f;
+  return (scaled >= 65535.0f) ? 65535u : static_cast<uint16_t>(scaled);
+}
+
+inline uint16_t ampsToMilliampsSaturated(float amps) {
+  return scaledToMilliSaturated(amps);
+}
+
+inline uint16_t addChannelCurrentMilliamps(uint16_t accumulated_ma, float channel_amps) {
+  const uint32_t total = static_cast<uint32_t>(accumulated_ma) +
+                         static_cast<uint32_t>(ampsToMilliampsSaturated(channel_amps));
+  return (total > 65535u) ? 65535u : static_cast<uint16_t>(total);
+}
+
 inline constexpr size_t PayloadSize(TypeId t) {
   switch (t) {
     case kCmdDualVel:   return kPayloadDualVel;

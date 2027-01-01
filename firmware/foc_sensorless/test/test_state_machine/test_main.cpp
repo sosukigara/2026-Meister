@@ -5,6 +5,7 @@
 #include "sl_config.h"
 #include "sl_control_math.h"
 #include "sl_encoder_guard.h"
+#include "sl_fault_map.h"
 #include "sl_observer.h"
 #include "sl_power_profile.h"
 #include "sl_protocol.h"
@@ -1158,9 +1159,53 @@ void test_sl_protocol_fault_event_and_calib_ack() {
   TEST_ASSERT_TRUE(sl_proto::DecodeCalib(f, &op, &channelMask));
   TEST_ASSERT_EQUAL_UINT8(sl_proto::kCalibCurrentSense, op);
   TEST_ASSERT_EQUAL_UINT8(0x02, channelMask);
-
 }
 
+void test_state_machine_external_fault_latch_and_clear(void) {
+  DriveStateMachine sm;
+  sm.latchExternalFault();
+  TEST_ASSERT_EQUAL(DriveState::FAULT, sm.state());
+  TEST_ASSERT_EQUAL(FaultReason::EXTERNAL_FAULT, sm.fault());
+  sm.clearFault();
+  TEST_ASSERT_EQUAL(DriveState::IDLE, sm.state());
+  TEST_ASSERT_EQUAL(FaultReason::NONE, sm.fault());
+}
+
+void test_phase1_fault_code_and_telemetry_helpers(void) {
+  TEST_ASSERT_EQUAL_UINT8(sl_proto::kFaultWatchdog,
+                          sl_ctrl::faultCodeForReason(FaultReason::STARTUP_TIMEOUT));
+  TEST_ASSERT_EQUAL_UINT8(sl_proto::kFaultStall,
+                          sl_ctrl::faultCodeForReason(FaultReason::STALL_MAX_RESYNC));
+  TEST_ASSERT_EQUAL_UINT8(sl_proto::kFaultExternal,
+                          sl_ctrl::faultCodeForReason(FaultReason::EXTERNAL_FAULT));
+
+  TEST_ASSERT_TRUE(sl_proto::calibrationMaskIncludes(0x01, 0));
+  TEST_ASSERT_FALSE(sl_proto::calibrationMaskIncludes(0x01, 1));
+  TEST_ASSERT_FALSE(sl_proto::calibrationMaskIncludes(0x02, 0));
+  TEST_ASSERT_TRUE(sl_proto::calibrationMaskIncludes(0x02, 1));
+  TEST_ASSERT_FALSE(sl_proto::calibrationMaskIncludes(0x00, 0));
+  TEST_ASSERT_FALSE(sl_proto::calibrationMaskIncludes(0x03, 2));
+
+  TEST_ASSERT_EQUAL_UINT16(0, sl_proto::ampsToMilliampsSaturated(-1.0f));
+  TEST_ASSERT_EQUAL_UINT16(0, sl_proto::ampsToMilliampsSaturated(std::nanf("")));
+  TEST_ASSERT_EQUAL_UINT16(2350, sl_proto::ampsToMilliampsSaturated(2.35f));
+  TEST_ASSERT_EQUAL_UINT16(65535, sl_proto::ampsToMilliampsSaturated(70.0f));
+  TEST_ASSERT_EQUAL_UINT16(11600, sl_proto::scaledToMilliSaturated(11.6f));
+
+  // C-10: M1 current is added to M0's ibus_ma, saturating at the protocol limit.
+  TEST_ASSERT_EQUAL_UINT16(3600, sl_proto::addChannelCurrentMilliamps(2400, 1.2f));
+  TEST_ASSERT_EQUAL_UINT16(65535, sl_proto::addChannelCurrentMilliamps(65000, 1.0f));
+  sl_proto::CalibAck failed{sl_proto::kCalibStep2, 1, 1, 0, 0};
+  uint8_t buf[sl_proto::kMaxFrameSize];
+  const size_t n = sl_proto::EncodeCalibAck(buf, sizeof(buf), 12, failed);
+  sl_proto::Frame f;
+  sl_proto::CalibAck decoded;
+  TEST_ASSERT_TRUE(sl_proto::ParseFrame(buf, n, &f));
+  TEST_ASSERT_TRUE(sl_proto::DecodeCalibAck(f, &decoded));
+  TEST_ASSERT_EQUAL_UINT8(sl_proto::kCalibStep2, decoded.op);
+  TEST_ASSERT_EQUAL_UINT8(1, decoded.ch);
+  TEST_ASSERT_EQUAL_UINT8(1, decoded.status);
+}
 
 namespace {
 
@@ -1471,6 +1516,8 @@ int main() {
   RUN_TEST(test_thermal_i2t_recovers_after_cooling);
   RUN_TEST(test_sl_protocol_roundtrip_and_stream);
   RUN_TEST(test_sl_protocol_fault_event_and_calib_ack);
+  RUN_TEST(test_state_machine_external_fault_latch_and_clear);
+  RUN_TEST(test_phase1_fault_code_and_telemetry_helpers);
   RUN_TEST(test_as5600_byte_validation_and_shortest_delta);
   RUN_TEST(test_as5600_consistent_sample_selection);
   RUN_TEST(test_as5600_tracker_tracks_rotation_across_wrap);
