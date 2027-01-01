@@ -5,6 +5,8 @@ import { createEmptyState } from './empty_state.js';
 import { createNotificationStack } from './notification_stack.js';
 
 const MAX_ENTRIES = 120;
+const INITIAL_VISIBLE = 12;
+const PAGE_STEP = 24;
 const MAX_TOASTS = 3;
 const TOAST_MS = 4200;
 const UNDO_TOAST_MS = 9000;
@@ -19,6 +21,7 @@ export function createEventLog({
 }) {
   const entries = [];
   let warnOnly = false;
+  let visibleLimit = INITIAL_VISIBLE;
   const notifications = createNotificationStack({
     containerEl: toastsEl,
     maxVisible: MAX_TOASTS,
@@ -50,7 +53,23 @@ export function createEventLog({
       listEl.append(empty);
       return;
     }
-    list.forEach((entry) => {
+    const hiddenCount = Math.max(0, list.length - visibleLimit);
+    if (hiddenCount > 0) {
+      const moreRow = document.createElement('li');
+      moreRow.className = 'event-more-row';
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'btn btn-ghost btn-xs event-more-btn';
+      moreBtn.textContent = `さらに表示（残り ${hiddenCount} 件）`;
+      moreBtn.addEventListener('click', () => {
+        visibleLimit += PAGE_STEP;
+        render(false);
+      });
+      moreRow.append(moreBtn);
+      listEl.append(moreRow);
+    }
+    const slice = hiddenCount > 0 ? list.slice(hiddenCount) : list;
+    slice.forEach((entry) => {
       const item = document.createElement('li');
       item.className = `event event-${entry.kind}`;
       const time = document.createElement('time');
@@ -65,6 +84,7 @@ export function createEventLog({
 
   function setFilter(nextWarnOnly, { silent = false } = {}) {
     warnOnly = Boolean(nextWarnOnly);
+    visibleLimit = INITIAL_VISIBLE;
     if (filterAllButton) {
       filterAllButton.classList.toggle('is-active', !warnOnly);
       filterAllButton.setAttribute('aria-pressed', String(!warnOnly));
@@ -95,6 +115,7 @@ export function createEventLog({
 
   clearButton.addEventListener('click', () => {
     entries.length = 0;
+    visibleLimit = INITIAL_VISIBLE;
     render(false);
   });
   filterAllButton?.addEventListener('click', () => setFilter(false));
