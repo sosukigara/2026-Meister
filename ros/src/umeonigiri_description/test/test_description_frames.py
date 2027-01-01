@@ -27,6 +27,15 @@ def assert_optical_frame(root: ET.Element, frame: str, sensor_name: str) -> None
     sensor = root.find(f".//sensor[@name='{sensor_name}']")
     assert sensor is not None
     assert sensor.findtext('gz_frame_id') == frame
+    # Gazebo cameras look along +X with +Z up; mount on the physical camera link,
+    # not the REP-103 optical frame, while keeping gz_frame_id on the optical frame.
+    parent_link = joint.find('parent').get('link')
+    gazebo = next(
+        (g for g in root.findall('gazebo') if g.find(f"sensor[@name='{sensor_name}']") is not None),
+        None,
+    )
+    assert gazebo is not None
+    assert gazebo.get('reference') == parent_link
 
 
 def test_real_rockers_are_independent_and_camera_frames_are_optical() -> None:
