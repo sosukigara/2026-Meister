@@ -38,7 +38,7 @@ constexpr int16_t kMaxRocker   = 600;
 constexpr int16_t kMinShoulder = 0;
 constexpr int16_t kMaxShoulder = 1800;
 constexpr int16_t kMinGripper = 0;
-constexpr int16_t kMaxGripper = 1800;
+constexpr int16_t kMaxGripper = 600;
 constexpr int16_t kMinJoint   = 0;
 constexpr int16_t kMaxJoint   = 3600;
 constexpr int16_t kMinRockerAngle = -600;
@@ -84,7 +84,7 @@ static_assert(kUsedLedcChannels <= kMaxLedcChannels,
 // ---- 運動学 ----
 constexpr bool kKinematicsGeometryFilled = true;
 constexpr float kWheelRadius = 0.09;
-constexpr float kMaxLinearMmPerSec = 396;
+constexpr float kMaxLinearMmPerSec = 339;
 
 // ---- バス（FEETECH STS3235 12V / Waveshare 25514）----
 constexpr bool     kBusEnabled    = true;

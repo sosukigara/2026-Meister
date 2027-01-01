@@ -21,8 +21,8 @@ using GripperServoImpl = hal::PwmServoChannel;
 
 class Gripper {
  public:
-  static constexpr int16_t kOpenTenths = 600;  // 60.0 deg; tune on hardware
-  static constexpr int16_t kCloseTenths = 0;   // 0.0 deg
+  static constexpr int16_t kOpenTenths = config::kMaxGripper;  // 60.0 deg; ★要確認★ hardware travel
+  static constexpr int16_t kCloseTenths = config::kMinGripper;
 
   explicit Gripper(hal::IServoChannel& servo) : servo_(servo) {}
 

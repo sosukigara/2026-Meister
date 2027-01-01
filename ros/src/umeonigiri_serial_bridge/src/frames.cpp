@@ -43,8 +43,10 @@ size_t EncodeArm(uint8_t* buf, std::size_t cap, uint8_t seq, const ArmArray& ten
 size_t EncodeGripper(uint8_t* buf, std::size_t cap, uint8_t seq, uint8_t cmd,
                      int16_t angleTenths) {
   const uint8_t safe = std::min<uint8_t>(cmd, static_cast<uint8_t>(meister::proto::kGripperAngle));
+  const int16_t safeAngle = std::clamp(angleTenths, meister::config::kMinGripper,
+                                       meister::config::kMaxGripper);
   return meister::proto::EncodeGripper(
-      buf, cap, seq, static_cast<meister::proto::GripperCommand>(safe), angleTenths);
+      buf, cap, seq, static_cast<meister::proto::GripperCommand>(safe), safeAngle);
 }
 
 size_t EncodeRocker(uint8_t* buf, std::size_t cap, uint8_t seq, const RockerArray& tenths) {

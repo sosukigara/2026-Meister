@@ -61,8 +61,8 @@ struct FocBridgeParams {
     TwistKinematics k;
     k.wheelbase_m = 0.6075;
     k.track_width_m = 0.3425;
-    // LA8308 90KV @ 12V, 20:1 gearbox, phi180mm (CAD P0038_EPDM_T10): 14 rps / 20 * pi * 0.18 = 0.3958 m/s.
-    k.max_linear_vel_mps = 0.396;
+    // LA8308 90KV @ 12V, 20:1 gearbox, phi180mm (CAD P0038_EPDM_T10): FOC 12 rps / 20 * pi * 0.18 = 0.339 m/s.
+    k.max_linear_vel_mps = 0.339;
     k.max_steering_deg = 30.0;
     k.use_4ws_ackermann = true;
     return k;

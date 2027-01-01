@@ -340,7 +340,7 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
         cmd, in.wheel_meas_rad_s, in.outer_loop_enabled, in.as5600_ok);
     const float desired = clampValue(cmd * slip_scale, -max_motor_rad_s, max_motor_rad_s);
     ramp_vel_rad_s_ = slewAsymmetric(ramp_vel_rad_s_, desired, sl_cfg::kStartupAccelRadS2,
-                                     sl_cfg::kDecelSlewRadS2, dt_s);
+                                     in.decel_slew_rad_s2, dt_s);
     out.state = state_;
     out.motor_enabled = true;
     out.closed_loop = false;
@@ -419,7 +419,7 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
       const float low_goal =
           clampValue(cmd * slip_scale, -sl_cfg::kHandoffMotorRadS, sl_cfg::kHandoffMotorRadS);
       ramp_vel_rad_s_ = slewAsymmetric(ramp_vel_rad_s_, low_goal, sl_cfg::kStartupAccelRadS2,
-                                       sl_cfg::kDecelSlewRadS2, dt_s);
+                                       in.decel_slew_rad_s2, dt_s);
       obs_stable_ = false;
       has_phase_lpf_ = false;
       state_enter_ms_ = in.now_ms;
@@ -430,7 +430,7 @@ StateOutput DriveStateMachine::step(const StateInput& in) {
                                   ? cmd
                                   : (dir * sl_cfg::kHandoffMotorRadS);
       ramp_vel_rad_s_ = slewAsymmetric(ramp_vel_rad_s_, ramp_goal, sl_cfg::kStartupAccelRadS2,
-                                       sl_cfg::kDecelSlewRadS2, dt_s);
+                                       in.decel_slew_rad_s2, dt_s);
 
       const bool obs_vel_ok = std::fabs(in.observer_rad_s) >= sl_cfg::kHandoffObsStableRadS &&
                               sameSign(in.observer_rad_s, cmd);

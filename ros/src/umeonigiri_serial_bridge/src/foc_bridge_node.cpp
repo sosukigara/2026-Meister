@@ -56,7 +56,7 @@ class FocBridgeNode final : public rclcpp::Node {
     params.kinematics.wheelbase_m = declare_parameter<double>("wheelbase", 0.6075);
     params.kinematics.track_width_m = declare_parameter<double>("track_width", 0.3425);
     params.kinematics.use_4ws_ackermann = declare_parameter<bool>("use_4ws_ackermann", true);
-    params.kinematics.max_linear_vel_mps = declare_parameter<double>("max_linear_vel", 0.396);
+    params.kinematics.max_linear_vel_mps = declare_parameter<double>("max_linear_vel", 0.339);
     params.kinematics.max_steering_deg = declare_parameter<double>("max_steering_deg", 30.0);
     params.wheel_diameter_m = declare_parameter<double>("wheel_diameter_m", 0.180);
     params.gear_ratio = declare_parameter<double>("gear_ratio", 20.0);

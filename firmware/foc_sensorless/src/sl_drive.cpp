@@ -891,6 +891,7 @@ void SlDrive::poll(bool peer_active) {
     in.flux_norm_ratio = 1.0f;
 #endif
     in.id_meas_a = motor_.current.d;
+    in.decel_slew_rad_s2 = power_profile_.decel_slew_rad_s2;
     in.openloop_current_max_a = openloop_current_;
     in.active_power_w = if_damper_.activePowerW();
     in.flux_linkage_wb =

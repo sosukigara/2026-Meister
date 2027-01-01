@@ -189,8 +189,11 @@ SolveStatus SolveWithGeometry(const TwistCommand& twist, const RobotGeometry& ge
       if (steer < config::kMinSteering) steer = config::kMinSteering;
       out->wheel_steering[i] = static_cast<int16_t>(steer);
     }
+    // The logical model has front/rear groups; duplicate each setpoint to the left/right pair.
     out->rocker_angle[0] = row.servo_angle[0];
-    out->rocker_angle[1] = row.servo_angle[1];
+    out->rocker_angle[1] = row.servo_angle[0];
+    out->rocker_angle[2] = row.servo_angle[1];
+    out->rocker_angle[3] = row.servo_angle[1];
     out->rocker_row = static_cast<int8_t>(r);
     return SolveStatus::kOk;
   }

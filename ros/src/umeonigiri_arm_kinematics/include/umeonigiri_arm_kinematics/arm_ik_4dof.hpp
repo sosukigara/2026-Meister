@@ -27,7 +27,7 @@ struct ArmGeometry
   double l3 = 0.1172;  // J4 wrist -> pinch center [m] (CAD)
   std::array<std::pair<double, double>, 4> limits = {{
     {-2.5, 2.5},
-    {-1.57, 1.85},
+    {-1.57, 1.5707963267948966},
     {-2.60, 2.60},
     {-2.60, 2.60},
   }};
@@ -179,7 +179,8 @@ inline std::optional<Joint4> solve_ik_4dof_fixed_pitch(
     for (double sgn : signs) {
       const double sin_j3 = sgn * sin_mag;
       const double j3 = std::atan2(sin_j3, cos_j3);
-      const double j2 = base_angle - std::atan2(geom.l2 * sin_j3, l1_plus_l2c3);
+      const double j2 = wrap_angle_pi(
+        base_angle - std::atan2(geom.l2 * sin_j3, l1_plus_l2c3));
       const double j4 = wrap_angle_pi(yc.pitch - j2 - j3);
       const Joint4 cand{yc.j1, j2, j3, j4};
 
@@ -449,8 +450,12 @@ inline std::optional<std::vector<TrajectoryPoint4>> build_cartesian_linear_traje
   if (!goal_sol.has_value()) {
     return std::nullopt;
   }
-  const double start_pitch = start_fk.pitch;
-  const double goal_pitch = wrist_pitch_rad(*goal_sol);
+  const double start_r = start_fk.x * std::cos(start_q[0]) + start_fk.y * std::sin(start_q[0]);
+  const double goal_r = goal_xyz[0] * std::cos((*goal_sol)[0]) +
+    goal_xyz[1] * std::sin((*goal_sol)[0]);
+  const double start_pitch = (start_r < 0.0) ? -start_fk.pitch : start_fk.pitch;
+  const double raw_goal_pitch = wrist_pitch_rad(*goal_sol);
+  const double goal_pitch = (goal_r < 0.0) ? -raw_goal_pitch : raw_goal_pitch;
   const double d_pitch = wrap_angle_pi(goal_pitch - start_pitch);
 
   const int steps = std::max(8, num_steps);

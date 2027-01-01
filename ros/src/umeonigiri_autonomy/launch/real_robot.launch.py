@@ -117,8 +117,8 @@ def generate_launch_description():
         description='前後ステア間ホイールベース [m]（実測後に上書き）')
 
     max_linear_vel_arg = DeclareLaunchArgument(
-        'max_linear_vel', default_value='0.396',
-        description='駆動上限速度 [m/s]（foc_rover 閉ループ上限 14 rps / 20:1 / φ180mm -> 0.396）')
+        'max_linear_vel', default_value='0.339',
+        description='駆動上限速度 [m/s]（FOC 上限 12 rps / 20:1 / φ180mm -> 0.339。meister_robot.yaml と一致）')
     max_steering_deg_arg = DeclareLaunchArgument(
         'max_steering_deg', default_value='30.0',
         description='4WS 機構最大切れ角 [deg]（★要確認★ D3: 30 か 60 以上か。実測後に確定）')

@@ -110,7 +110,7 @@
     <child link="virtual_arm_upper_link"/>
     <origin xyz="0 0 0.0841" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
-    <limit lower="-1.57" upper="1.85" effort="50.0" velocity="3.0"/>
+    <limit lower="-1.57" upper="1.57079632679" effort="50.0" velocity="3.0"/>
     <dynamics damping="0.25" friction="0.005"/>
   </joint>
   <link name="virtual_arm_upper_link">
@@ -319,7 +319,7 @@
       <mu2>2.0</mu2>
     </gazebo>
 
-    <gazebo reference="virtual_arm_camera_link">
+    <gazebo reference="virtual_arm_camera_optical_frame">
       <sensor name="arm_camera" type="camera">
         <topic>/arm_camera_image</topic>
         <gz_frame_id>virtual_arm_camera_optical_frame</gz_frame_id>

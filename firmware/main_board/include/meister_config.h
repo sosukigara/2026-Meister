@@ -131,11 +131,12 @@ constexpr uint8_t kSteeringFirstId = kBusSteeringIds[0];
 constexpr uint8_t kArmFirstId      = kBusArmIds[0];
 
 constexpr uint8_t SteeringId(uint8_t index) {
-  return kSteeringFirstId + index;
+  return index < kBusSteeringCount ? kBusSteeringIds[index] : 0;
 }
 constexpr uint8_t ArmId(uint8_t index) {
-  return kArmFirstId + index;
+  return index < 3 ? kBusArmIds[index] : 0;
 }
+
 
 // Bus UART1 pins (derived from meister_robot.yaml; overridable via -DMSTE_BUS_*).
 #ifndef MSTE_BUS_TX_PIN
@@ -176,15 +177,25 @@ static_assert(!(kImuEnabled && kBusServoEnabledActive && (MSTE_BUS_UART0 == 0) &
 // Steering PWM fallback (derived from meister_robot.yaml; 4WS -> 4 channels).
 #ifndef MSTE_STEER_PIN0
 #define MSTE_STEER_PIN0 ::meister::config::kSteerPins[0]
+#endif
+#ifndef MSTE_STEER_PIN1
 #define MSTE_STEER_PIN1 ::meister::config::kSteerPins[1]
+#endif
+#ifndef MSTE_STEER_PIN2
 #define MSTE_STEER_PIN2 ::meister::config::kSteerPins[2]
+#endif
+#ifndef MSTE_STEER_PIN3
 #define MSTE_STEER_PIN3 ::meister::config::kSteerPins[3]
 #endif
 
-// Arm PWM pins: J2 (shoulder pitch) = GPIO23 only (derived from meister_robot.yaml).
+// Arm PWM pins: each channel can be individually overridden.
 #ifndef MSTE_ARM_PIN0
 #define MSTE_ARM_PIN0 ::meister::config::kArmPins[0]
+#endif
+#ifndef MSTE_ARM_PIN1
 #define MSTE_ARM_PIN1 ::meister::config::kArmPins[1]
+#endif
+#ifndef MSTE_ARM_PIN2
 #define MSTE_ARM_PIN2 ::meister::config::kArmPins[2]
 #endif
 #ifndef MSTE_ARM_PIN3
