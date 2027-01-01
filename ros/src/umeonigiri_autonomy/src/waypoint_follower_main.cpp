@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include <csignal>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -13,27 +14,31 @@
 #include "umeonigiri_autonomy/waypoint_tour.hpp"
 
 namespace {
+volatile std::sig_atomic_t g_interrupted = 0;
+
+void HandleSigint(int) { g_interrupted = 1; }
 
 using NavigateToPose = nav2_msgs::action::NavigateToPose;
 
-/// Goal acceptance timeout [s].
-constexpr auto kGoalResponseTimeout = std::chrono::seconds(10);
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  rclcpp::init(argc, argv);
+  rclcpp::InitOptions init_options;
+  init_options.shutdown_on_signal = false;
+  rclcpp::init(argc, argv, init_options);
+  std::signal(SIGINT, HandleSigint);
   auto node = std::make_shared<rclcpp::Node>("waypoint_follower");
   auto client = rclcpp_action::create_client<NavigateToPose>(node, "navigate_to_pose");
 
-  if (!client->wait_for_action_server(std::chrono::seconds(30))) {
+  if (!client->wait_for_action_server(std::chrono::seconds(30)) || g_interrupted) {
     std::fprintf(stderr, "ERROR: navigate_to_pose action server not available\n");
     rclcpp::shutdown();
     return 1;
   }
 
   const auto& waypoints = umeonigiri_autonomy::TourWaypoints();
-  for (std::size_t i = 0; i < waypoints.size() && rclcpp::ok(); ++i) {
+  for (std::size_t i = 0; i < waypoints.size() && rclcpp::ok() && !g_interrupted; ++i) {
     const auto& waypoint = waypoints[i];
     std::printf("\n[%zu/%zu] Navigating to %s (%.1f, %.1f)...\n", i + 1, waypoints.size(),
                 waypoint.label, waypoint.x, waypoint.y);
@@ -56,9 +61,13 @@ int main(int argc, char** argv) {
 
     // Must spin executor while waiting for goal future so action responses are delivered.
     auto goal_future = client->async_send_goal(goal, send_options);
-    const auto goal_rc = rclcpp::spin_until_future_complete(node, goal_future, kGoalResponseTimeout);
+    auto goal_rc = rclcpp::FutureReturnCode::TIMEOUT;
+    while (!g_interrupted && goal_rc == rclcpp::FutureReturnCode::TIMEOUT) {
+      goal_rc = rclcpp::spin_until_future_complete(
+          node, goal_future, std::chrono::milliseconds(100));
+    }
     if (goal_rc != rclcpp::FutureReturnCode::SUCCESS) {
-      if (!rclcpp::ok() || goal_rc == rclcpp::FutureReturnCode::INTERRUPTED) {
+      if (g_interrupted || !rclcpp::ok() || goal_rc == rclcpp::FutureReturnCode::INTERRUPTED) {
         std::printf("\nWaypoint tour interrupted.\n");
         rclcpp::shutdown();
         return 1;
@@ -73,13 +82,15 @@ int main(int argc, char** argv) {
     }
 
     auto result_future = client->async_get_result(handle);
-    if (rclcpp::spin_until_future_complete(node, result_future) !=
-        rclcpp::FutureReturnCode::SUCCESS) {
-      // Cancel active goal on Ctrl+C if context is still valid.
-      if (rclcpp::ok()) {
-        auto cancel_future = client->async_cancel_goal(handle);
-        rclcpp::spin_until_future_complete(node, cancel_future, std::chrono::seconds(2));
-      }
+    auto result_rc = rclcpp::FutureReturnCode::TIMEOUT;
+    while (!g_interrupted && result_rc == rclcpp::FutureReturnCode::TIMEOUT) {
+      result_rc = rclcpp::spin_until_future_complete(
+          node, result_future, std::chrono::milliseconds(100));
+    }
+    if (g_interrupted || result_rc != rclcpp::FutureReturnCode::SUCCESS) {
+      // Keep the ROS context alive until Nav2 acknowledges cancellation.
+      auto cancel_future = client->async_cancel_goal(handle);
+      rclcpp::spin_until_future_complete(node, cancel_future, std::chrono::seconds(2));
       std::printf("\nWaypoint tour interrupted.\n");
       rclcpp::shutdown();
       return 1;
@@ -102,6 +113,11 @@ int main(int argc, char** argv) {
     }
   }
 
+  if (g_interrupted) {
+    std::printf("\nWaypoint tour interrupted.\n");
+    rclcpp::shutdown();
+    return 1;
+  }
   std::printf("\nWaypoint tour complete!\n");
   rclcpp::shutdown();
   return 0;

@@ -1,7 +1,14 @@
 # MPPI controller overlay on top of mapping_nav_params.yaml.
 controller_server:
   ros__parameters:
+    controller_frequency: 25.0
     controller_plugins: ["FollowPath"]
+    goal_checker_plugins: ["general_goal_checker"]
+    general_goal_checker:
+      plugin: "nav2_controller::SimpleGoalChecker"
+      stateful: true
+      xy_goal_tolerance: 0.05
+      yaw_goal_tolerance: 0.10
     FollowPath:
       plugin: "nav2_mppi_controller::MPPIController"
       time_steps: 56

@@ -141,7 +141,7 @@ class ExactPathTracker : public nav2_core::Controller {
           const double rl = msg->data[2] * kTenthsDegToRad;
           const double rr = msg->data[3] * kTenthsDegToRad;
           std::lock_guard<std::mutex> slock(steer_mutex_);
-          latest_steer_avg_rad_ = 0.25 * (fl + fr - rl - rr);
+          latest_steer_avg_rad_ = 0.25 * (-fl + fr + rl - rr);
           latest_steer_time_ = clock_ ? clock_->now() : rclcpp::Time(0, 0, RCL_ROS_TIME);
           has_steer_feedback_ = true;
         });
@@ -314,7 +314,8 @@ class ExactPathTracker : public nav2_core::Controller {
     double steer_meas = std::numeric_limits<double>::quiet_NaN();
     {
       std::lock_guard<std::mutex> slock(steer_mutex_);
-      if (has_steer_feedback_ && (now - latest_steer_time_).seconds() <= 0.25) {
+      const double steer_age = (now - latest_steer_time_).seconds();
+      if (has_steer_feedback_ && steer_age >= 0.0 && steer_age <= 0.25) {
         steer_meas = latest_steer_avg_rad_;
       }
     }
@@ -343,6 +344,9 @@ class ExactPathTracker : public nav2_core::Controller {
           tf_ok = false;
         }
       }
+      geometry_msgs::msg::Pose goal_tolerance;
+      geometry_msgs::msg::Twist velocity_tolerance;
+      const bool has_goal_tolerance = goal_checker->getTolerances(goal_tolerance, velocity_tolerance);
       if (tf_ok && !goal_checker->isGoalReached(pose.pose, goal_in_pose_frame.pose, velocity)) {
         const double gdx = goal_in_pose_frame.pose.position.x - pose.pose.position.x;
         const double gdy = goal_in_pose_frame.pose.position.y - pose.pose.position.y;
@@ -354,7 +358,7 @@ class ExactPathTracker : public nav2_core::Controller {
           const bool can_pivot =
               (active_cfg_.min_turning_radius_m <= 1e-3) ||
               active_cfg_.allow_in_place_rotation_with_min_radius;
-          if (gdist > 0.5 * active_cfg_.goal_xy_tolerance) {
+          if (has_goal_tolerance && gdist > goal_tolerance.position.x) {
             const double bearing = std::atan2(gdy, gdx);
             const double e_b = std::remainder(bearing - cur_yaw, 2.0 * M_PI);
             if (can_pivot && std::abs(e_b) > 0.25) {
@@ -404,13 +408,12 @@ class ExactPathTracker : public nav2_core::Controller {
           clearance_speed_scale_ + max_step_up);
       if (clearance_speed_scale_ < 0.999) {
         // Scale vx and wz together to preserve path curvature while yielding to high-cost cells.
+        const double curvature = std::abs(cmd.vx) > 1e-9 ? cmd.wz / cmd.vx : 0.0;
         cmd.vx *= clearance_speed_scale_;
         cmd.wz *= clearance_speed_scale_;
-        // Avoid boosting vx back up when yielding to nearby obstacles; clamp to clean stop below pivot deadband.
-        if (!cmd.rotating_to_start && !cmd.rotating_to_goal &&
-            std::abs(cmd.vx) > 1e-6 && std::abs(cmd.vx) < 0.015) {
-          cmd.vx = 0.0;
-          cmd.wz = 0.0;
+        if (!clearance.blocked && std::abs(cmd.vx) > 0.01 && std::abs(cmd.vx) < 0.015) {
+          cmd.vx = std::copysign(0.015, cmd.vx);
+          cmd.wz = curvature * cmd.vx;
         }
         core_.OverrideLastCommand(cmd.vx, cmd.wz);
       }
@@ -499,9 +502,8 @@ class ExactPathTracker : public nav2_core::Controller {
       check_time = std::min(collision_check_time_s_, max_check_dist / std::max(std::abs(vx), 0.05));
     }
     if (vx < -0.005) {
-      // Bidirectional terminal micro-reverse requires an explicit 0.20 m rear clearance sweep.
-      const double reverse_time = 0.20 / std::max(std::abs(vx), 0.05);
-      check_time = std::max(check_time, std::min(reverse_time, 20.0));
+      // Do not let terminal reverse extend the configured collision prediction horizon.
+      check_time = std::min(check_time, 0.20 / std::max(std::abs(vx), 0.05));
     }
     if (check_time <= 0.02) {
       return res;

@@ -177,6 +177,18 @@ TEST(ForwardClearanceCheckerTest, PruningFreeSpaceCutsChecksByMoreThan100x) {
   EXPECT_LE(checks, 13U);
 }
 
+TEST(ForwardClearanceCheckerTest, RebuildsPerimeterAfterResolutionChangeAndClearsInvalidFootprint) {
+  ForwardClearanceChecker checker;
+  checker.Configure(0.1, 0.8, 8.0);
+  checker.SetFootprint(RectFootprint());
+  const std::size_t coarse_samples = checker.perimeter_sample_count();
+  checker.Configure(0.025, 0.8, 8.0);
+  EXPECT_GT(checker.perimeter_sample_count(), coarse_samples);
+  checker.SetFootprint({{0.1, 0.1}});
+  EXPECT_FALSE(checker.pruning_available());
+  EXPECT_DOUBLE_EQ(checker.circumradius(), 0.0);
+}
+
 TEST(ForwardClearanceCheckerTest, MatchesFineReferenceWithNoFalseNegatives) {
   const int w = 120, h = 120;
   const double res = 0.025, ox = -1.5, oy = -1.5;

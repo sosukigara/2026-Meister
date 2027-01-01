@@ -40,7 +40,7 @@ void ForwardClearanceChecker::Configure(double resolution, double inflation_radi
                              : 0.0;
   // Re-sample the cached perimeter when the grid resolution changes.
   if (!footprint_.empty()) {
-    SetFootprint(footprint_);
+    RebuildPerimeter();
   }
   UpdateDerived();
 }
@@ -54,14 +54,18 @@ void ForwardClearanceChecker::SetFootprint(const std::vector<Point2D>& footprint
         break;
       }
     }
-    if (same) {
-      return;
-    }
+    if (same) return;
   }
   footprint_ = footprint;
+  RebuildPerimeter();
+  UpdateDerived();
+}
+
+void ForwardClearanceChecker::RebuildPerimeter() {
   perimeter_.clear();
   if (footprint_.size() < 2) {
-    UpdateDerived();
+    circumradius_ = 0.0;
+    inscribed_radius_ = 0.0;
     return;
   }
   double max_r = 0.0;
@@ -82,14 +86,13 @@ void ForwardClearanceChecker::SetFootprint(const std::vector<Point2D>& footprint
   }
   circumradius_ = max_r;
   inscribed_radius_ = std::isfinite(min_edge_dist) ? min_edge_dist : 0.0;
-  UpdateDerived();
 }
 
 void ForwardClearanceChecker::UpdateDerived() {
   // Safe pruning requires the inflation radius to cover the circumradius plus one
   // cell of discretization margin, otherwise never skip the footprint perimeter.
   const bool geometry_valid = circumradius_ > 1e-6 && cost_scaling_factor_ > 1e-6 &&
-                              inflation_radius_ > circumradius_ + resolution_;
+                              inflation_radius_ > circumradius_ + 1.4142135623730951 * resolution_;
   prune_enabled_ = geometry_valid;
   if (!geometry_valid) {
     safe_center_cost_threshold_ = 0.0;
@@ -98,7 +101,7 @@ void ForwardClearanceChecker::UpdateDerived() {
   // A cell with cost c < c_safe is farther than circumradius + half cell diagonal
   // from every lethal cell center (Nav2 InflationLayer cost decay:
   // c(d) = floor(252 * exp(-k_scale * (d - r_in)))).
-  const double d_safe = circumradius_ + kHalfCellDiagonalFactor * resolution_;
+  const double d_safe = circumradius_ + 1.4142135623730951 * resolution_;
   const double c_safe =
       252.0 * std::exp(-cost_scaling_factor_ * std::max(0.0, d_safe - inscribed_radius_));
   safe_center_cost_threshold_ = std::max(0.0, std::floor(c_safe) - 2.0);

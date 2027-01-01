@@ -47,6 +47,7 @@ class ForwardClearanceChecker {
   };
 
   void UpdateDerived();
+  void RebuildPerimeter();
 
   double resolution_{0.025};
   double inflation_radius_{0.55};

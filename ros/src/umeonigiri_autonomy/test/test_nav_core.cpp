@@ -821,6 +821,38 @@ TEST(ExactPathTrackerCore, MinTurningRadiusDisablesStartInPlaceRotation) {
   EXPECT_LE(std::abs(cmd.wz), cmd.vx / cfg.min_turning_radius_m + 1e-6);
 }
 
+TEST(ExactPathTrackerCore, ResetRestartsSteerAlignmentHoldTimeout) {
+  TrackerConfig cfg;
+  cfg.steer_align_timeout_s = 1.0;
+  cfg.steer_align_tolerance_rad = 0.05;
+  ExactPathTrackerCore tracker(cfg);
+  std::vector<Point2D> path;
+  for (int i = 0; i <= 40; ++i) path.push_back({0.05 * i, 0.0});
+  tracker.SetPath(path);
+  tracker.SetSteerAngleMeasurementRad(0.5);
+  for (int i = 0; i < 10; ++i) {
+    (void)tracker.ComputeVelocity({0.0, 0.0, 0.0}, 0.1, 0.0, 0.0);
+  }
+  tracker.Reset();
+  tracker.SetPath(path);
+  tracker.SetSteerAngleMeasurementRad(0.5);
+  const auto after_reset = tracker.ComputeVelocity({0.0, 0.0, 0.0}, 0.1, 0.0, 0.0);
+  EXPECT_DOUBLE_EQ(after_reset.vx, 0.0);
+}
+
+TEST(ExactPathTrackerCore, ReverseTerminalCommandPreservesCurvatureUnderMinimumRadius) {
+  TrackerConfig cfg;
+  cfg.enable_bidirectional_terminal = true;
+  cfg.terminal_max_reverse_m = 0.15;
+  cfg.min_turning_radius_m = 0.70;
+  ExactPathTrackerCore tracker(cfg);
+  tracker.SetPath({{0.0, 0.0}, {1.0, 0.0}});
+  const auto cmd = tracker.ComputeVelocity({1.1, 0.0, 0.0}, 0.2, 0.0, 0.0);
+  EXPECT_LT(cmd.vx, 0.0);
+  EXPECT_NE(cmd.wz, 0.0);
+  EXPECT_LE(std::abs(cmd.wz), std::abs(cmd.vx) / cfg.min_turning_radius_m + 1e-6);
+}
+
 TEST(ExactPathTrackerCore, DynamicSpeedLimitAndOverrideSyncAndSanitizeConfig) {
   std::vector<Point2D> path;
   for (int i = 0; i <= 60; ++i) path.push_back({0.05 * i, 0.0});

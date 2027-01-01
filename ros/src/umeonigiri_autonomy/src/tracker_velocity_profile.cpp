@@ -18,6 +18,8 @@ void ExactPathTrackerCore::Reset() {
   goal_yaw_ = 0.0;
   prev_vx_ = 0.0;
   prev_wz_ = 0.0;
+  steer_aligning_ = false;
+  steer_align_timer_s_ = 0.0;
   lat_integral_ = 0.0;
   cmd_hist_head_ = 0;
   cmd_hist_count_ = 0;

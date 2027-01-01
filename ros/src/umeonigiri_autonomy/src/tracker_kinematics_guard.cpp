@@ -241,7 +241,7 @@ void ExactPathTrackerCore::SlewAndClampCommand(double dt, bool in_place_pivot,
   const double vx_cmd = std::clamp(target_vx, prev_vx_ - max_dv_dn, prev_vx_ + max_dv_up);
   double wz_cmd = std::clamp(target_wz, prev_wz_ - max_dw, prev_wz_ + max_dw);
   if ((!in_place_pivot || std::abs(vx_cmd) > 0.01) && cfg_.min_turning_radius_m > 1e-3) {
-    const double max_wz_radius = std::max(0.0, vx_cmd) / cfg_.min_turning_radius_m;
+    const double max_wz_radius = std::abs(vx_cmd) / cfg_.min_turning_radius_m;
     if (std::abs(wz_cmd) > max_wz_radius) {
       wz_cmd = std::copysign(max_wz_radius, wz_cmd);
       // Bleed lateral integrator when post-slew radius clamping saturates steering.

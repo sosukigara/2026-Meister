@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 /// Single-owner map->odom switcher via direct /change_state calls (avoids nav2_lifecycle_manager bond tears).
+#include <atomic>
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -90,7 +91,7 @@ class NavModeManager : public rclcpp::Node {
               mode_ == NavMode::kMapping ? "mapping" : "localization";
         });
 
-    PublishMode();
+    // Publish only after the configured owner has activated successfully.
     // Activate initial mode owner immediately once executor starts spinning;
     // wait_for_service() inside ApplyTransition blocks only until the target node appears.
     startup_timer_ = create_wall_timer(std::chrono::milliseconds(50), [this] {
@@ -109,7 +110,13 @@ class NavModeManager : public rclcpp::Node {
         ok = ok && BringUp(amcl_target_);
       }
       if (!ok) {
+        if (mode_ == NavMode::kLocalization) {
+          (void)EnsureDeactivated(map_server_target_);
+          (void)EnsureDeactivated(amcl_target_);
+        }
         RCLCPP_ERROR(get_logger(), "Failed to establish startup navigation mode");
+      } else {
+        PublishMode();
       }
     });
     RCLCPP_INFO(get_logger(), "nav_mode_manager ready (mode=%s)",
@@ -474,7 +481,7 @@ class NavModeManager : public rclcpp::Node {
   std::string builtin_maps_dir_;
   std::string initial_mode_;
   std::mutex switch_mutex_;
-  NavMode mode_{NavMode::kMapping};
+  std::atomic<NavMode> mode_{NavMode::kMapping};
   rclcpp::CallbackGroup::SharedPtr client_group_;
   LifecycleTarget slam_target_;
   LifecycleTarget map_server_target_;
