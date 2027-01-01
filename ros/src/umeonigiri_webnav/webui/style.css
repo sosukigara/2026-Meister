@@ -149,9 +149,9 @@
   --ease-settle: cubic-bezier(0.05, 0.7, 0.1, 1);
 
   /* Offline-first Latin-first Japanese + Latin typography */
-  --font-sans: "Inter", "SF Pro Text", Roboto, "Segoe UI", "Helvetica Neue", Arial, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", "Noto Sans JP", "BIZ UDPGothic", "Yu Gothic", YuGothic, Meiryo, sans-serif;
+  --font-sans: system-ui, -apple-system, "SF Pro Text", Roboto, "Segoe UI", "Helvetica Neue", Arial, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", "Noto Sans JP", "BIZ UDPGothic", "Yu Gothic", YuGothic, Meiryo, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", "Ubuntu Mono", "Roboto Mono", "DejaVu Sans Mono", Menlo, Consolas, "BIZ UDGothic", monospace;
-  --text-xs: 11px;
+  --text-xs: 12px;
   --text-sm: 12px;
   --text-base: 13px;
   --text-lg: 14px;
@@ -595,7 +595,7 @@ b, dd, kbd, time,
   background: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   display: inline-flex;
@@ -656,7 +656,7 @@ b, dd, kbd, time,
   border: 1px solid var(--md-sys-color-outline-variant);
   color: var(--md-sys-color-on-surface-variant);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   flex: none;
@@ -726,7 +726,7 @@ b, dd, kbd, time,
 
 .sb-k {
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink-3);
   letter-spacing: 0.02em;
@@ -738,7 +738,7 @@ b, dd, kbd, time,
   color: var(--md-sys-color-on-surface);
 }
 .sb-n {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
@@ -1314,7 +1314,7 @@ input[type="range"]::-moz-range-thumb {
 .axis-lbl {
   position: absolute;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   letter-spacing: 0.02em;
@@ -1347,7 +1347,7 @@ input[type="range"]::-moz-range-thumb {
   background: var(--md-sys-color-surface-container);
   border: 1px solid var(--md-sys-color-outline-variant);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--md-sys-color-on-surface-variant);
   pointer-events: none;
@@ -1587,7 +1587,8 @@ input[type="range"]::-moz-range-thumb {
   border-color: var(--md-sys-color-outline-variant);
 }
 .field-inline:focus {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   border-color: var(--md-sys-color-primary);
   box-shadow: inset 0 0 0 1px var(--md-sys-color-primary);
 }
@@ -1671,7 +1672,7 @@ input[type="range"]::-moz-range-thumb {
   padding: 0 10px 0 12px;
 }
 .cam-panel .panel-tools { gap: 6px; }
-#btn-stage-swap { padding: 0 9px; font-size: 11px; }
+#btn-stage-swap { padding: 0 9px; font-size: 12px; }
 #btn-vision-expand:disabled { display: none; }
 .cam-panel.is-collapsed .cam-body { display: none; }
 .cam-panel.is-collapsed #btn-cam-collapse svg { transform: rotate(180deg); }
@@ -1683,7 +1684,6 @@ input[type="range"]::-moz-range-thumb {
   aspect-ratio: 16 / 9;
   background: var(--stage-dark);
   overflow: hidden;
-  transition: height 180ms var(--ease);
 }
 .vision-stage[data-monitor="off"] {
   aspect-ratio: auto;
@@ -1745,7 +1745,7 @@ input[type="range"]::-moz-range-thumb {
   background: var(--surface);
   border-top: 1px solid var(--line-subtle);
 }
-.meta-k { color: var(--ink-3); font-weight: 500; margin-right: 3px; font-size: 11px; }
+.meta-k { color: var(--ink-3); font-weight: 500; margin-right: 3px; font-size: 12px; }
 
 .detections {
   list-style: none;
@@ -1773,7 +1773,7 @@ input[type="range"]::-moz-range-thumb {
 }
 .detection-empty { background: transparent; color: var(--ink-3); padding: 0; }
 .detection-score { color: var(--cyan); font-weight: 600; }
-.detection-size { color: var(--ink-3); font-size: 11px; }
+.detection-size { color: var(--ink-3); font-size: 12px; }
 
 /* Stage Swap: Camera Primary <-> Map PiP */
 .workbench.is-cam-primary {
@@ -1932,7 +1932,7 @@ input[type="range"]::-moz-range-thumb {
   align-items: center;
   justify-content: center;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink-2);
   background: var(--surface-2);
@@ -1960,7 +1960,7 @@ input[type="range"]::-moz-range-thumb {
   content: "再開";
   margin-left: 6px;
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--amber-text);
 }
@@ -2047,7 +2047,7 @@ input[type="range"]::-moz-range-thumb {
   border-bottom: 1px solid var(--line-subtle);
   background: var(--md-sys-color-surface-container-low);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink-3);
 }
@@ -2277,7 +2277,7 @@ input[type="range"]::-moz-range-thumb {
   border-radius: var(--r-sm);
   background: var(--surface);
   border: 1px solid var(--line);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-2);
   pointer-events: none;
 }
@@ -2449,7 +2449,7 @@ body.arm-manual-fullscreen .deck-panel {
   border: 1px solid var(--line-subtle);
   border-radius: var(--r-xs);
   background: var(--surface-2);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   text-align: center;
   color: var(--ink-3);
@@ -2582,7 +2582,8 @@ body.arm-manual-fullscreen .deck-panel {
   transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
 }
 .cmd-input:focus {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   border-color: var(--focus-ring);
   background: var(--field-bg);
   box-shadow: inset 0 0 0 1px var(--focus-ring);
@@ -2644,7 +2645,7 @@ body.arm-manual-fullscreen .deck-panel {
 .cmd-intent-tag { font-size: 12px; font-weight: 600; color: var(--tone, var(--ink-3)); }
 .cmd-tier-tag {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 .cmd-preview-summary { font-size: var(--text-base); color: var(--ink); }
@@ -2830,7 +2831,8 @@ body.arm-manual-fullscreen .deck-panel {
   font-size: 13px;
 }
 .dialog input:focus, .dialog select:focus {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   border-color: var(--focus-ring);
   background: var(--field-bg);
   box-shadow: inset 0 0 0 1px var(--focus-ring);
@@ -2918,7 +2920,7 @@ kbd {
   padding: 2px 6px;
   border-radius: var(--r-xs);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   background: var(--surface-2);
   border: 1px solid var(--line);
@@ -3033,7 +3035,7 @@ kbd {
   white-space: nowrap;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.35;
   color: #ededed;
@@ -3203,13 +3205,28 @@ kbd {
   width: 100%;
 }
 
+.maps-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
 @media (max-width: 1320px) {
   .telemetry-strip .sb-n { display: none; }
   .field-inline { width: 124px; }
 }
 
 @media (max-width: 1160px) {
-  .map-action-dock .save-inline { display: none; }
+  .map-action-dock {
+    height: auto;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .map-action-dock .save-inline {
+    margin-left: auto;
+  }
   .telemetry-strip { display: none; }
 }
 
@@ -3229,7 +3246,6 @@ kbd {
   .mode-tag { display: none; }
   .top-tabs { margin-left: 8px; padding-left: 8px; gap: 0; }
   .top-tab { padding: 0 7px; font-size: 12px; }
-  #btn-help { display: none; }
 }
 
 /* Compact Breakpoint (< 640px): Bottom Navigation Bar + Single-Row Top Bar */
@@ -3265,21 +3281,21 @@ kbd {
   }
 
   .cmd-bar {
-    height: 48px;
-    padding: 0 10px;
+    height: auto;
+    min-height: 48px;
+    padding: 4px 10px;
     gap: 6px;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
   .brand-name { font-size: 15px; }
   .mode-tag { display: none; }
   .telemetry-strip { display: none; }
-  .bar-utils { gap: 2px; margin-left: 4px; }
+  .bar-utils { gap: 4px; margin-left: 0; }
   .bar-util-sep { display: none; }
-  .bar-util-btn { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
-  #btn-help, #btn-vision-debug { display: none; }
-  .bar-right { gap: 6px; margin-left: auto; padding-left: 8px; }
-  .bar-right .btn-rec { padding: 0 8px; }
-  .bar-right .btn-estop { padding: 0 10px; font-size: 12px; }
+  .bar-util-btn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+  .bar-right { gap: 6px; margin-left: auto; padding-left: 6px; }
+  .bar-right .btn-rec { min-height: 44px; height: 44px; padding: 0 10px; }
+  .bar-right .btn-estop { min-height: 44px; height: 44px; padding: 0 12px; font-size: 13px; }
 
   .map-toolbar {
     height: auto;
@@ -3302,12 +3318,27 @@ kbd {
     display: flex;
     gap: 6px;
   }
+  .map-action-dock .save-inline {
+    width: 100%;
+    margin-left: 0;
+  }
+  .map-action-dock .save-inline .field-inline {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .map-action-dock .save-inline .btn {
+    min-height: 44px;
+  }
   .map-action-primary > .btn,
   .map-action-dock .btn-primary,
   .map-action-dock .btn-tonal,
   .map-action-dock .btn-danger {
     flex: 1 1 0;
     min-width: 0;
+    min-height: 44px;
     padding: 0 8px;
     font-size: 12px;
   }
@@ -3315,6 +3346,12 @@ kbd {
     right: 10px;
     bottom: 10px;
     flex-direction: row;
+  }
+  .map-zoom-pill .tool-btn.tool-icon {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
   }
   .map-scale-hud {
     left: 10px;
@@ -3328,6 +3365,35 @@ kbd {
   .panel-head { flex-wrap: wrap; gap: 6px; }
   .cam-panel .panel-tools { margin-left: auto; gap: 4px; }
   .toasts { bottom: 78px; }
+
+  .field-inline,
+  .cmd-input,
+  .dialog input,
+  .dialog select,
+  .param-input,
+  .cmd-palette-input {
+    font-size: 16px;
+  }
+}
+
+@media (pointer: coarse) {
+  .bar-util-btn,
+  .btn-estop,
+  .btn-rec,
+  .tool-btn,
+  .btn-copy-pose,
+  .map-zoom-pill .tool-btn.tool-icon {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .field-inline,
+  .cmd-input,
+  .dialog input,
+  .dialog select,
+  .param-input,
+  .cmd-palette-input {
+    font-size: 16px;
+  }
 }
 
 /* ---------- 25. Reduced Motion ---------- */

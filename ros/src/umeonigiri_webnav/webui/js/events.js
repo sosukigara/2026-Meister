@@ -114,9 +114,19 @@ export function createEventLog({
   }
 
   clearButton.addEventListener('click', () => {
+    if (entries.length === 0) { return; }
+    const snapshot = entries.slice();
     entries.length = 0;
     visibleLimit = INITIAL_VISIBLE;
     render(false);
+    toast('warn', 'イベントログを消去しました', {
+      label: '元に戻す',
+      onClick: () => {
+        entries.unshift(...snapshot);
+        if (entries.length > MAX_ENTRIES) { entries.splice(0, entries.length - MAX_ENTRIES); }
+        render(true);
+      },
+    });
   });
   filterAllButton?.addEventListener('click', () => setFilter(false));
   filterWarnButton?.addEventListener('click', () => setFilter(true));

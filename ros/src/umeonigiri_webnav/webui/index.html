@@ -12,7 +12,7 @@
 <body>
 <noscript><p class="noscript">JavaScript を有効にしてください。</p></noscript>
 <p id="offline" class="offline" hidden role="status" aria-live="polite">
-  サーバーと切断されています（最終受信 <span id="offline-age">—</span>）— 接続復帰で自動再接続します
+  サーバーと切断されています（最終受信 <span id="offline-age">—</span>）。接続復帰で自動再接続します
 </p>
 
 <div class="app-layout">
@@ -30,28 +30,28 @@
 
       <nav class="top-tabs" role="tablist" aria-label="操作モード">
         <button id="tab-route" class="top-tab is-active" type="button" role="tab"
-                aria-selected="true" aria-controls="pane-route" data-tab="route" title="自律・経路 (1)">
+                aria-selected="true" aria-controls="pane-route" data-tab="route" tabindex="0" title="自律・経路 (1)">
           <span class="tab-lbl">自律</span>
           <span class="tab-badge" id="tour-count" hidden>0</span>
         </button>
 
         <button id="tab-teleop" class="top-tab" type="button" role="tab"
-                aria-selected="false" aria-controls="pane-teleop" data-tab="teleop" title="手動操縦 (2)">
+                aria-selected="false" aria-controls="pane-teleop" data-tab="teleop" tabindex="-1" title="手動操縦 (2)">
           <span class="tab-lbl">手動</span>
         </button>
 
         <button id="tab-arm" class="top-tab" type="button" role="tab"
-                aria-selected="false" aria-controls="pane-arm" data-tab="arm" title="アーム把持 (3)">
+                aria-selected="false" aria-controls="pane-arm" data-tab="arm" tabindex="-1" title="アーム把持 (3)">
           <span class="tab-lbl">アーム</span>
         </button>
 
         <button id="tab-cmd" class="top-tab" type="button" role="tab"
-                aria-selected="false" aria-controls="pane-cmd" data-tab="cmd" title="自然言語指令 (4)">
+                aria-selected="false" aria-controls="pane-cmd" data-tab="cmd" tabindex="-1" title="自然言語指令 (4)">
           <span class="tab-lbl">指令</span>
         </button>
 
         <button id="tab-log" class="top-tab" type="button" role="tab"
-                aria-selected="false" aria-controls="pane-log" data-tab="log" title="イベントログ (5)">
+                aria-selected="false" aria-controls="pane-log" data-tab="log" tabindex="-1" title="イベントログ (5)">
           <span class="tab-lbl">ログ</span>
           <span class="tab-badge tab-badge-warn" id="log-warn-badge" hidden>0</span>
         </button>
@@ -189,11 +189,11 @@
             </div>
           </div>
 
-          <div class="map-scale-hud" aria-hidden="true">
+          <div class="map-scale-hud" id="map-scale-hud" aria-hidden="true" hidden>
             <span class="map-hud-frame">map</span>
             <span class="map-hud-sep"></span>
-            <span class="map-scale-bar"></span>
-            <span class="map-hud-grid">1.0 m</span>
+            <span class="map-scale-bar" id="map-scale-bar"></span>
+            <span class="map-hud-grid" id="map-scale-label">—</span>
           </div>
 
           <!-- Bottom-Right M3 Small FAB Zoom Cluster -->
@@ -215,7 +215,7 @@
           <div class="map-action-primary">
             <button id="btn-send" class="btn btn-primary" type="button">経由地を走行</button>
             <button id="btn-coverage" class="btn btn-tonal" type="button"
-                    title="床全体をカメラで1回以上通過する往復経路を自動生成して開始 (S)">全面を探索</button>
+                    title="床全体をカメラで1回以上通過する往復経路を自動生成して開始 (Shift+S)">全面を探索</button>
             <button id="btn-cancel" class="btn btn-danger" type="button" title="走行を即時停止 (Esc)">走行を停止</button>
           </div>
           <div class="save-inline">
@@ -298,7 +298,7 @@
                 <button id="btn-undo" class="btn btn-icon btn-xs" type="button" title="1つ戻す (Z)" aria-label="1つ戻す">
                   <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6.5 4 3 7.5 6.5 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 7.5h6a3.5 3.5 0 0 1 0 7H7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
                 </button>
-                <button id="btn-clear" class="btn btn-icon btn-xs" type="button" title="全消去 (C)" aria-label="全消去">
+                <button id="btn-clear" class="btn btn-icon btn-xs" type="button" title="全消去 (Shift+C)" aria-label="全消去">
                   <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 5h9M6.5 5V3.5h3V5M5 5l.5 7.5h5L11 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </button>
               </div>
@@ -324,9 +324,9 @@
               <span class="teleop-readout" id="teleop-cmd-readout">vx +0.00 / wz +0.00</span>
               <div class="sub-tools">
                 <button id="btn-foc-arm" class="btn btn-ghost btn-xs" type="button"
-                        title="駆動モーターを有効化 (C + L)">モーター有効</button>
+                        title="駆動モーターを有効化">モーター有効</button>
                 <button id="btn-foc-stop" class="btn btn-ghost btn-xs" type="button"
-                        title="駆動モーターを停止 (S)">モーター停止</button>
+                        title="駆動モーターを停止">モーター停止</button>
                 <label class="cmd-auto-label" id="teleop-pad-label"
                        title="PC に接続したコントローラで手動走行（左スティック前後 / 右スティック旋回 / 停止ボタン）">
                   <input id="teleop-gamepad-enable" type="checkbox" disabled>
@@ -752,9 +752,9 @@
       <div><dt><kbd>G</kbd></dt><dd>1m 格子表示 ON / OFF</dd></div>
       <div><dt><kbd>+</kbd> / <kbd>-</kbd></dt><dd>拡大・縮小</dd></div>
       <div><dt><kbd>Z</kbd></dt><dd>最後の目的地を戻す</dd></div>
-      <div><dt><kbd>C</kbd></dt><dd>目的地を全消去</dd></div>
+      <div><dt><kbd>Shift</kbd>+<kbd>C</kbd></dt><dd>目的地を全消去</dd></div>
       <div><dt><kbd>Enter</kbd></dt><dd>走行開始 / 再開</dd></div>
-      <div><dt><kbd>S</kbd></dt><dd>全面探索を開始</dd></div>
+      <div><dt><kbd>Shift</kbd>+<kbd>S</kbd></dt><dd>全面探索を開始</dd></div>
       <div><dt><kbd>Esc</kbd></dt><dd>走行を停止</dd></div>
       <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>自律 / 手動 / アーム / 指令 / ログ 切替</dd></div>
       <div><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 矢印</dt><dd>手動走行（手動パネルの WASD 有効時）</dd></div>

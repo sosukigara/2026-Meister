@@ -49,13 +49,40 @@ export function createMapsDialog({
         ident.append(meta);
       }
 
+      const actions = document.createElement('div');
+      actions.className = 'maps-row-actions';
+
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'btn btn-ghost btn-xs maps-cancel';
+      cancel.textContent = 'キャンセル';
+      cancel.hidden = true;
+
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'btn btn-danger maps-delete';
       del.textContent = '削除';
+      let armed = false;
+
+      const disarm = () => {
+        armed = false;
+        del.textContent = '削除';
+        del.removeAttribute('aria-label');
+        cancel.hidden = true;
+      };
+
+      cancel.addEventListener('click', disarm);
+
       del.addEventListener('click', async () => {
-        if (!window.confirm(`地図「${name}」を削除しますか？`)) { return; }
+        if (!armed) {
+          armed = true;
+          del.textContent = '本当に削除';
+          del.setAttribute('aria-label', `地図「${name}」を本当に削除する`);
+          cancel.hidden = false;
+          return;
+        }
         del.disabled = true;
+        cancel.disabled = true;
         try {
           await deleteJson(`/api/maps/${encodeURIComponent(name)}`);
           onNotice?.(`地図 ${name} を削除しました`, 'info');
@@ -63,10 +90,13 @@ export function createMapsDialog({
         } catch (error) {
           onNotice?.(`地図を削除できません: ${error.message}`, 'error');
           del.disabled = false;
+          cancel.disabled = false;
+          disarm();
         }
       });
 
-      item.append(ident, del);
+      actions.append(cancel, del);
+      item.append(ident, actions);
       listEl.append(item);
     }
   }

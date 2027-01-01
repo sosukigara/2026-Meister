@@ -25,11 +25,16 @@ export function createCommandPalette({ getActions }) {
     input.placeholder = 'コマンド・タブ・操作を検索…';
     input.autocomplete = 'off';
     input.setAttribute('aria-label', 'コマンドを検索');
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-expanded', 'true');
+    input.setAttribute('aria-controls', 'cmd-palette-list');
     const esc = document.createElement('kbd');
     esc.textContent = 'Esc';
     head.append(input, esc);
 
     list = document.createElement('ul');
+    list.id = 'cmd-palette-list';
     list.className = 'cmd-palette-list';
     list.setAttribute('role', 'listbox');
 
@@ -59,6 +64,7 @@ export function createCommandPalette({ getActions }) {
 
     list.replaceChildren();
     if (filtered.length === 0) {
+      input.removeAttribute('aria-activedescendant');
       const empty = document.createElement('li');
       empty.className = 'cmd-palette-empty';
       empty.textContent = '一致するコマンドがありません';
@@ -68,6 +74,7 @@ export function createCommandPalette({ getActions }) {
 
     filtered.forEach((action, index) => {
       const li = document.createElement('li');
+      li.id = `cmd-palette-opt-${index}`;
       li.className = 'cmd-palette-item';
       li.setAttribute('role', 'option');
       li.setAttribute('aria-selected', String(index === activeIndex));
@@ -102,6 +109,7 @@ export function createCommandPalette({ getActions }) {
       });
       list.append(li);
     });
+    input.setAttribute('aria-activedescendant', `cmd-palette-opt-${activeIndex}`);
   }
 
   function updateActive() {
@@ -109,7 +117,10 @@ export function createCommandPalette({ getActions }) {
       const isAct = idx === activeIndex;
       node.classList.toggle('is-active', isAct);
       node.setAttribute('aria-selected', String(isAct));
-      if (isAct) node.scrollIntoView({ block: 'nearest' });
+      if (isAct) {
+        if (node.id) input.setAttribute('aria-activedescendant', node.id);
+        node.scrollIntoView({ block: 'nearest' });
+      }
     });
   }
 
