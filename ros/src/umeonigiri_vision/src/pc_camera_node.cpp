@@ -38,7 +38,7 @@ class PcCameraNode final : public rclcpp::Node {
         height_(static_cast<int>(
             std::max<int64_t>(1, declare_parameter<int>("height", kDefaultHeight)))),
         fps_(SanitizeFps(declare_parameter<double>("fps", kDefaultFps))),
-        frame_id_(declare_parameter<std::string>("frame_id", "camera_link")),
+        frame_id_(declare_parameter<std::string>("frame_id", "camera_optical_frame")),
         pixel_format_(declare_parameter<std::string>("pixel_format", "MJPEG")) {
     pub_ = create_publisher<sensor_msgs::msg::Image>(
         kTopic, rclcpp::QoS(rclcpp::KeepLast(1)));
@@ -104,7 +104,7 @@ class PcCameraNode final : public rclcpp::Node {
   }
 
   void CaptureLoop() {
-    while (running_) {
+    while (running_ && rclcpp::ok()) {
       if (!capture_.isOpened()) {
         // Retry with exponential backoff so an unplugged camera does not flood logs.
         if (OpenDevice()) {
@@ -137,7 +137,8 @@ class PcCameraNode final : public rclcpp::Node {
   // Sleep in short slices so rclcpp shutdown never waits out the full backoff.
   void SleepBeforeRetry() {
     const auto delay = retry_delay_;
-    for (auto slept = std::chrono::milliseconds::zero(); slept < delay && running_;
+    for (auto slept = std::chrono::milliseconds::zero();
+         slept < delay && running_ && rclcpp::ok();
          slept += kRetrySleepSlice) {
       std::this_thread::sleep_for(std::min(kRetrySleepSlice, delay - slept));
     }
@@ -145,6 +146,9 @@ class PcCameraNode final : public rclcpp::Node {
   }
 
   void PublishFrame(const cv::Mat& frame) {
+    if (!rclcpp::ok()) {
+      return;
+    }
     try {
       auto msg = std::make_unique<sensor_msgs::msg::Image>(ImageMsgFromBgr(frame));
       // Reconstruct capture time from V4L2 monotonic buffer timestamp.

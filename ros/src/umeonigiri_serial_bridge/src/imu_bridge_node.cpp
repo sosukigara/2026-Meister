@@ -159,8 +159,10 @@ class ImuBridgeNode final : public rclcpp::Node {
         msg.linear_acceleration.x = MilliGToMps2(s.accel[0]);
         msg.linear_acceleration.y = MilliGToMps2(s.accel[1]);
         msg.linear_acceleration.z = MilliGToMps2(s.accel[2]);
+        const double yaw_cov = clamped ? 1e3 : 0.002;
         const double gyro_cov = clamped ? 1e3 : 0.002;
         const double accel_cov = clamped ? 1e3 : 0.05;
+        msg.orientation_covariance[8] = yaw_cov;
         msg.angular_velocity_covariance[0] = gyro_cov;
         msg.angular_velocity_covariance[4] = gyro_cov;
         msg.angular_velocity_covariance[8] = gyro_cov;

@@ -10,8 +10,8 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// Matches ros/config/meister_robot.yaml (396 mm/s) and TeleopWorker limits.
-constexpr double kGamepadMaxLinearMps = 0.396;
+// Matches ros/config/meister_robot.yaml (339 mm/s, 12 rps FOC rated) and TeleopWorker limits.
+constexpr double kGamepadMaxLinearMps = 0.339;
 constexpr double kGamepadMaxAngularRadS = 1.5;
 
 double ClampLimit(double value, double upper) {

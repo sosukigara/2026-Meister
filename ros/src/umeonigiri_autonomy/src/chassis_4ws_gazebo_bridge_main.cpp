@@ -53,9 +53,9 @@ constexpr double kMaxSuspSpeedRadS = 1.5;
 class Chassis4wsGazeboBridge : public rclcpp::Node {
  public:
   Chassis4wsGazeboBridge() : rclcpp::Node("chassis_4ws_gazebo_bridge") {
-    // 14 motor rps / 20:1 gear * pi * 0.180 m = 0.396 m/s (meister_robot.yaml).
-    const double raw_vmax = declare_parameter<double>("max_wheel_speed_mps", 0.396);
-    max_wheel_speed_mps_ = std::isfinite(raw_vmax) ? std::clamp(raw_vmax, 0.01, 5.0) : 0.396;
+    // 12 motor rps / 20:1 gear * pi * 0.180 m = 0.339 m/s (meister_robot.yaml FOC rated).
+    const double raw_vmax = declare_parameter<double>("max_wheel_speed_mps", 0.339);
+    max_wheel_speed_mps_ = std::isfinite(raw_vmax) ? std::clamp(raw_vmax, 0.01, 5.0) : 0.339;
     publish_joint_states_ = declare_parameter<bool>("publish_joint_states", true);
 
     const auto cmd_qos = rclcpp::QoS(rclcpp::KeepLast(1));
@@ -316,7 +316,7 @@ class Chassis4wsGazeboBridge : public rclcpp::Node {
     }
   }
 
-  double max_wheel_speed_mps_{0.396};
+  double max_wheel_speed_mps_{0.339};
   bool publish_joint_states_{true};
   bool has_cmd_{false};
   bool has_steer_fb_{false};

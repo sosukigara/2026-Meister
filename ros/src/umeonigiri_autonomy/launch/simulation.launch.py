@@ -216,7 +216,7 @@ def _build_bridges(context):
         package='umeonigiri_autonomy',
         executable='chassis_4ws_gazebo_bridge',
         name='chassis_4ws_gazebo_bridge',
-        parameters=[{'use_sim_time': True, 'max_wheel_speed_mps': 0.396}],
+        parameters=[{'use_sim_time': True, 'max_wheel_speed_mps': 0.339}],
         output='screen',
     )
     active_suspension = Node(

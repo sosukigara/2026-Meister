@@ -53,7 +53,7 @@ source ros/install/setup.bash
 
 # Scope process cleanup to ROS_DOMAIN_ID to avoid touching other ROS stacks.
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-5}"
-export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+export ROS_AUTOMATIC_DISCOVERY_RANGE="${MEISTER_DISCOVERY_RANGE:-SUBNET}"
 
 VISION_PROCS=(detection_node yolo_grasp_node pc_camera rqt_image_view rviz2)
 

@@ -110,7 +110,7 @@ controller_server:
       vx_std: 0.2
       vy_std: 0.0
       wz_std: 0.4
-      vx_max: 0.396
+      vx_max: 0.339
       vx_min: -0.35
       vy_max: 0.0
       wz_max: 1.5
@@ -376,7 +376,7 @@ velocity_smoother:
     stamp_smoothed_velocity_with_smoothing_time: False
     scale_velocities: False
     feedback: "OPEN_LOOP"
-    max_velocity: [0.396, 0.0, 1.5]
+    max_velocity: [0.339, 0.0, 1.5]
     min_velocity: [-0.35, 0.0, -1.5]
     max_accel: [2.5, 2.5, 3.2]
     max_decel: [-2.5, -2.5, -3.2]
