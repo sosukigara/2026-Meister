@@ -152,6 +152,45 @@ size_t EncodeCalibAck(uint8_t* buf, size_t cap, uint8_t seq, const CalibAck& ack
   return BuildFrame(buf, cap, kFbCalibAck, seq, p, sizeof(p));
 }
 
+size_t EncodeDebugState(uint8_t* buf, size_t cap, uint8_t seq, const DebugStateFeedback& fb) {
+  if (buf == nullptr || cap < FrameSize(kFbDebug)) return 0;
+  uint8_t p[kPayloadDebug];
+  size_t off = 0;
+  for (int c = 0; c < 2; ++c) {
+    const DebugChannel& d = fb.ch[c];
+    PutI16(&p[off + 0], d.vel_cmd_rps_x100);
+    PutI16(&p[off + 2], d.vel_obs_rps_x100);
+    PutI16(&p[off + 4], d.vq_mv);
+    PutI16(&p[off + 6], d.vd_mv);
+    PutI16(&p[off + 8], d.iq_cmd_ma);
+    PutI16(&p[off + 10], d.id_cmd_ma);
+    PutI16(&p[off + 12], d.iq_ma);
+    PutI16(&p[off + 14], d.id_ma);
+    PutU16(&p[off + 16], d.ilim_ma);
+    PutU16(&p[off + 18], d.peak_ma);
+    PutI16(&p[off + 20], d.integrator_ma);
+    PutI16(&p[off + 22], d.outer_trim_rps_x100);
+    PutI16(&p[off + 24], d.phase_err_cdeg);
+    PutU16(&p[off + 26], d.as5600_raw);
+    PutU16(&p[off + 28], d.flux_permille);
+    PutI16(&p[off + 30], d.disturb_d_mv);
+    PutU16(&p[off + 32], d.theta_flux_cdeg);
+    p[off + 34] = d.state;
+    p[off + 35] = d.flags;
+    p[off + 36] = d.resync_count;
+    p[off + 37] = d.fault_reason;
+    off += 38;
+  }
+  PutU32(&p[76], fb.uptime_ms);
+  PutU16(&p[80], fb.loop_foc_hz_x10);
+  PutU16(&p[82], fb.rx_crc_err);
+  PutU16(&p[84], fb.tx_drop);
+  p[86] = fb.guard_tripped;
+  p[87] = fb.fault_code;
+  for (size_t i = 0; i < 6; ++i) PutU16(&p[88 + 2 * i], fb.as5600_stats[i]);
+  return BuildFrame(buf, cap, kFbDebug, seq, p, sizeof(p));
+}
+
 bool DecodeDualVel(const Frame& f, DualVelCommand* out) {
   if (out == nullptr || f.type != kCmdDualVel || f.payloadSize != kPayloadDualVel) return false;
   out->m0_rps_x100 = GetI16(&f.payload[0]);
@@ -226,6 +265,44 @@ bool DecodeCalibAck(const Frame& f, CalibAck* out) {
   out->status = f.payload[2];
   out->val0_x1000 = GetI32(&f.payload[3]);
   out->val1_x1000 = GetI32(&f.payload[7]);
+  return true;
+}
+
+bool DecodeDebugState(const Frame& f, DebugStateFeedback* out) {
+  if (out == nullptr || f.type != kFbDebug || f.payloadSize != kPayloadDebug) return false;
+  size_t off = 0;
+  for (int c = 0; c < 2; ++c) {
+    DebugChannel& d = out->ch[c];
+    d.vel_cmd_rps_x100 = GetI16(&f.payload[off + 0]);
+    d.vel_obs_rps_x100 = GetI16(&f.payload[off + 2]);
+    d.vq_mv = GetI16(&f.payload[off + 4]);
+    d.vd_mv = GetI16(&f.payload[off + 6]);
+    d.iq_cmd_ma = GetI16(&f.payload[off + 8]);
+    d.id_cmd_ma = GetI16(&f.payload[off + 10]);
+    d.iq_ma = GetI16(&f.payload[off + 12]);
+    d.id_ma = GetI16(&f.payload[off + 14]);
+    d.ilim_ma = GetU16(&f.payload[off + 16]);
+    d.peak_ma = GetU16(&f.payload[off + 18]);
+    d.integrator_ma = GetI16(&f.payload[off + 20]);
+    d.outer_trim_rps_x100 = GetI16(&f.payload[off + 22]);
+    d.phase_err_cdeg = GetI16(&f.payload[off + 24]);
+    d.as5600_raw = GetU16(&f.payload[off + 26]);
+    d.flux_permille = GetU16(&f.payload[off + 28]);
+    d.disturb_d_mv = GetI16(&f.payload[off + 30]);
+    d.theta_flux_cdeg = GetU16(&f.payload[off + 32]);
+    d.state = f.payload[off + 34];
+    d.flags = f.payload[off + 35];
+    d.resync_count = f.payload[off + 36];
+    d.fault_reason = f.payload[off + 37];
+    off += 38;
+  }
+  out->uptime_ms = GetU32(&f.payload[76]);
+  out->loop_foc_hz_x10 = GetU16(&f.payload[80]);
+  out->rx_crc_err = GetU16(&f.payload[82]);
+  out->tx_drop = GetU16(&f.payload[84]);
+  out->guard_tripped = f.payload[86];
+  out->fault_code = f.payload[87];
+  for (size_t i = 0; i < 6; ++i) out->as5600_stats[i] = GetU16(&f.payload[88 + 2 * i]);
   return true;
 }
 

@@ -1735,6 +1735,76 @@ void SlDrive::fillBinaryTelemetry(sl_proto::DualStateFeedback* fb, int channel_i
   }
 }
 
+void SlDrive::fillDebugTelemetry(sl_proto::DebugStateFeedback* fb, int channel_index) const {
+  if (fb == nullptr) return;
+  sl_proto::DebugChannel& d = fb->ch[(channel_index == 0) ? 0 : 1];
+  d.vel_cmd_rps_x100 =
+      sl_proto::roundToI16Saturated(last_out_.motor_target_rad_s / _2PI * 100.0f);
+  d.vel_obs_rps_x100 = sl_proto::roundToI16Saturated(last_obs_vel_ / _2PI * 100.0f);
+  d.vq_mv = sl_proto::roundToI16Saturated(motor_.voltage.q * 1000.0f);
+  d.vd_mv = sl_proto::roundToI16Saturated(motor_.voltage.d * 1000.0f);
+  d.iq_cmd_ma = sl_proto::roundToI16Saturated(last_iq_cmd_ * 1000.0f);
+  d.id_cmd_ma = sl_proto::roundToI16Saturated(last_id_cmd_ * 1000.0f);
+  d.iq_ma = sl_proto::roundToI16Saturated(motor_.current.q * 1000.0f);
+  d.id_ma = sl_proto::roundToI16Saturated(motor_.current.d * 1000.0f);
+  d.ilim_ma = sl_proto::roundToU16Saturated(active_current_limit_ * 1000.0f);
+  d.peak_ma = sl_proto::roundToU16Saturated(last_peak_a_ * 1000.0f);
+  d.integrator_ma = sl_proto::roundToI16Saturated(dual_vel_ctrl_.integrator() * 1000.0f);
+  d.outer_trim_rps_x100 =
+      sl_proto::roundToI16Saturated(last_out_.outer_trim_rad_s / _2PI * 100.0f);
+  d.phase_err_cdeg = sl_proto::roundToI16Saturated(last_phase_err_rad_ * 18000.0f / _PI);
+  d.as5600_raw = board_.rawCounts();
+  d.flux_permille = 0;
+  d.theta_flux_cdeg = 0;
+  d.disturb_d_mv = 0;
+  uint8_t flags = 0;
+  if (board_.as5600Ok()) flags |= 0x01;
+  if (phase_valid_) flags |= 0x04;
+  if (last_out_.closed_loop) flags |= 0x08;
+  if (mtpa_enabled_) flags |= 0x10;
+  if (last_out_.observer_lock_slow) flags |= 0x20;
+  if (last_out_.soft_fallback_triggered) flags |= 0x40;
+  if (last_out_.desync_fallback_triggered) flags |= 0x80;
+#if USE_SENSORLESS_OBSERVER
+  if (observer_.core().fluxValid()) flags |= 0x02;
+  d.disturb_d_mv =
+      sl_proto::roundToI16Saturated(observer_.core().disturbanceDVolts() * 1000.0f);
+  if (phase_valid_) {
+    d.flux_permille = sl_proto::roundToU16Saturated(observer_.core().fluxRatio() * 1000.0f);
+    float theta = observer_.core().rawFluxAngleRad();
+    if (std::isfinite(theta)) {
+      theta = fmodf(theta, _2PI);
+      if (theta < 0.0f) theta += _2PI;
+    }
+    d.theta_flux_cdeg = sl_proto::roundToU16Saturated(theta * 18000.0f / _PI);
+  }
+#endif
+  d.flags = flags;
+  d.state = static_cast<uint8_t>(last_out_.state);
+  d.resync_count = last_out_.resync_count;
+  d.fault_reason = static_cast<uint8_t>(last_out_.fault);
+
+  const sl_ctrl::As5600Stats stats = board_.as5600Stats();
+  const uint32_t counts[6] = {stats.i2c_failures, stats.corrupt_reads, stats.mismatch_ticks,
+                              stats.jump_rejects, stats.residual_rejects, stats.recoveries};
+  if (channel_index == 0) {
+    fb->loop_foc_hz_x10 = sl_proto::roundToU16Saturated(measuredLoopFocHz() * 10.0f);
+    fb->fault_code = fault_code_;
+    for (int i = 0; i < 6; ++i) {
+      fb->as5600_stats[i] =
+          static_cast<uint16_t>(counts[i] > 65535u ? 65535u : counts[i]);
+    }
+  } else {
+    for (int i = 0; i < 6; ++i) {
+      const uint32_t total = static_cast<uint32_t>(fb->as5600_stats[i]) + counts[i];
+      fb->as5600_stats[i] = static_cast<uint16_t>(total > 65535u ? 65535u : total);
+    }
+    if (faulted() && fb->fault_code == sl_proto::kFaultNone) {
+      fb->fault_code = fault_code_;
+    }
+  }
+}
+
 void SlDrive::printBridgeTelemetryIfDue(uint32_t now_ms) {
   if (!telemetry_enabled_) return;
   if (static_cast<uint32_t>(now_ms - last_telem_ms_) < sl_cfg::kTelemetryPeriodMs) return;
