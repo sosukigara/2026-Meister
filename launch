@@ -600,7 +600,7 @@ if (( SIM )); then
     if [[ "$SIM_PROFILE" = "lite" ]]; then
         : "${ARM_CAM_WIDTH:=320}"
         : "${ARM_CAM_HEIGHT:=240}"
-        : "${ARM_CAM_RATE:=4}"
+        : "${ARM_CAM_RATE:=10}"
     fi
     [[ -n "$ARM_CAM_WIDTH" ]] && ECO_LAUNCH_ARGS+=("arm_camera_width:=$ARM_CAM_WIDTH")
     [[ -n "$ARM_CAM_HEIGHT" ]] && ECO_LAUNCH_ARGS+=("arm_camera_height:=$ARM_CAM_HEIGHT")

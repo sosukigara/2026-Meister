@@ -2189,3 +2189,71 @@ test('map_view: explicit data-theme drives the map LUT and re-themes on meister:
     globalThis.ResizeObserver = prevRO;
   }
 });
+
+test('map_view: velocity feedforward advances display pose smoothly between sparse pose polls', async () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevPerf = globalThis.performance;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  const prevGcs = globalThis.getComputedStyle;
+  const prevRo = globalThis.ResizeObserver;
+
+  let nowMs = 1000;
+  let rafCb = null;
+  globalThis.performance = { now: () => nowMs };
+  globalThis.requestAnimationFrame = (cb) => { rafCb = cb; return 1; };
+  globalThis.cancelAnimationFrame = () => { rafCb = null; };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  globalThis.window = {
+    devicePixelRatio: 1,
+    addEventListener() {},
+    removeEventListener() {},
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+  };
+  globalThis.document = {
+    documentElement: { getAttribute: () => 'dark' },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    const { createMapView } = await import('../webui/js/map_view.js');
+    const canvas = createFakeElement('canvas');
+    canvas.getContext = () => ({
+      setTransform() {}, clearRect() {}, save() {}, restore() {},
+      beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fill() {},
+      rect() {}, fillRect() {}, translate() {}, rotate() {}, closePath() {},
+      arc() {}, strokeText() {}, fillText() {}, drawImage() {},
+    });
+    canvas.getBoundingClientRect = () => ({ width: 400, height: 300, left: 0, top: 0 });
+    const stage = createFakeElement('div');
+    stage.getBoundingClientRect = () => ({ width: 400, height: 300, left: 0, top: 0 });
+
+    const displayed = [];
+    const view = createMapView({
+      canvas,
+      stage,
+      onDisplayPose: (pose) => displayed.push({ ...pose }),
+    });
+    view.setRobot({ x: 0, y: 0, yaw: 0, vx: 0.5, vy: 0, wz: 0 });
+    assert.equal(displayed.length, 1);
+
+    // Advance 100 ms without a new pose poll -> display pose should glide forward smoothly.
+    nowMs = 1100;
+    if (rafCb) rafCb(nowMs);
+    assert.ok(displayed.length >= 2);
+    const last = displayed[displayed.length - 1];
+    assert.ok(last.x > 0.01 && last.x <= 0.055, );
+    assert.equal(last.y, 0);
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+    globalThis.performance = prevPerf;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+    globalThis.getComputedStyle = prevGcs;
+    globalThis.ResizeObserver = prevRo;
+  }
+});

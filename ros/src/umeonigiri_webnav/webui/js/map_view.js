@@ -12,8 +12,9 @@ const MARKER_RADIUS = 9;
 const MARKER_HIT_RADIUS = 14;
 const KEY_PAN_STEP = 44;
 const SCALE_CHOICES = [0.25, 0.5, 1, 2, 5, 10, 20, 50];
-const ROBOT_SMOOTH_TAU_S = 0.08;
+const ROBOT_SMOOTH_TAU_S = 0.12;
 const ROBOT_SNAP_DIST_M = 2.0;
+const ROBOT_PREDICT_MAX_S = 0.25;
 const ROBOT_EPS_DIST_M = 0.0005;
 const ROBOT_EPS_YAW_RAD = 0.001;
 
@@ -161,6 +162,7 @@ export function createMapView({
   let waypoints = [];
   let robot = null;
   let displayRobot = null;
+  let robotReceivedMs = 0;
   let lastFrameMs = 0;
   let trail = [];
   let hovered = null;
@@ -218,17 +220,35 @@ export function createMapView({
   function stepRobotSmoothing(now) {
     if (!robot) { return false; }
     if (!displayRobot) {
-      displayRobot = { ...robot };
+      displayRobot = { x: robot.x, y: robot.y, yaw: robot.yaw };
       lastFrameMs = now;
       return false;
     }
     const dt = lastFrameMs > 0 ? Math.min(0.1, Math.max(0, (now - lastFrameMs) / 1000)) : 0;
     lastFrameMs = now;
-    const dx = robot.x - displayRobot.x;
-    const dy = robot.y - displayRobot.y;
-    const dyaw = shortestAngleDiff(displayRobot.yaw, robot.yaw);
-    if (Math.hypot(dx, dy) < ROBOT_EPS_DIST_M && Math.abs(dyaw) < ROBOT_EPS_YAW_RAD) {
-      displayRobot = { ...robot };
+
+    // Extrapolate briefly with body velocity so Gazebo/TF jitter gaps glide instead of stepping.
+    const vx = Number.isFinite(robot.vx) ? robot.vx : 0;
+    const vy = Number.isFinite(robot.vy) ? robot.vy : 0;
+    const wz = Number.isFinite(robot.wz) ? robot.wz : 0;
+    const moving = Math.hypot(vx, vy) > 0.005 || Math.abs(wz) > 0.01;
+    const elapsed = moving && robotReceivedMs > 0
+      ? Math.min(ROBOT_PREDICT_MAX_S, Math.max(0, (now - robotReceivedMs) / 1000))
+      : 0;
+    const c = Math.cos(robot.yaw);
+    const s = Math.sin(robot.yaw);
+    const targetX = robot.x + (vx * c - vy * s) * elapsed;
+    const targetY = robot.y + (vx * s + vy * c) * elapsed;
+    const targetYaw = Math.atan2(
+      Math.sin(robot.yaw + wz * elapsed),
+      Math.cos(robot.yaw + wz * elapsed),
+    );
+
+    const dx = targetX - displayRobot.x;
+    const dy = targetY - displayRobot.y;
+    const dyaw = shortestAngleDiff(displayRobot.yaw, targetYaw);
+    if (!moving && Math.hypot(dx, dy) < ROBOT_EPS_DIST_M && Math.abs(dyaw) < ROBOT_EPS_YAW_RAD) {
+      displayRobot = { x: robot.x, y: robot.y, yaw: robot.yaw };
       onDisplayPose?.(displayRobot);
       return false;
     }
@@ -240,7 +260,7 @@ export function createMapView({
       displayRobot.yaw = Math.atan2(Math.sin(nextYaw), Math.cos(nextYaw));
     }
     onDisplayPose?.(displayRobot);
-    return true;
+    return moving ? elapsed < ROBOT_PREDICT_MAX_S : true;
   }
 
   function requestDraw() {
@@ -958,11 +978,12 @@ export function createMapView({
     },
     setRobot(pose) {
       robot = pose;
+      robotReceivedMs = performance.now();
       if (
         !displayRobot ||
         Math.hypot(pose.x - displayRobot.x, pose.y - displayRobot.y) > ROBOT_SNAP_DIST_M
       ) {
-        displayRobot = { ...pose };
+        displayRobot = { x: pose.x, y: pose.y, yaw: pose.yaw };
         lastFrameMs = performance.now();
         onDisplayPose?.(displayRobot);
       } else if (frame === 0) {
