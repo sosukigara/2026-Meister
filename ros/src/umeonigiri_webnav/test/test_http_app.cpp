@@ -771,5 +771,45 @@ TEST(HttpSupportUnit, SendJsonReplacesInvalidUtf8AndSupportsMjsAndRootIsInside) 
   EXPECT_FALSE(IsInside("/", "/"));
 }
 
+TEST(HttpAppAuthCookie, SessionCookieAuthorizesVisionGetWhenTokenSet) {
+  struct ScopedEnv {
+    ScopedEnv(const char* k, const char* v) : key(k) {
+      if (const char* prev = std::getenv(k); prev != nullptr) {
+        had_prev = true;
+        prev_val = prev;
+      }
+      ::setenv(k, v, 1);
+    }
+    ~ScopedEnv() {
+      if (had_prev) {
+        ::setenv(key, prev_val.c_str(), 1);
+      } else {
+        ::unsetenv(key);
+      }
+    }
+    const char* key;
+    bool had_prev = false;
+    std::string prev_val;
+  } env("MEISTER_WEBUI_TOKEN", "test-secret-token-42");
+
+  HttpServer server;
+  // Unauthenticated GET /api/* must be rejected with 401.
+  EXPECT_EQ(server.Get("/api/mode").status, 401);
+  // Bearer header succeeds.
+  EXPECT_EQ(
+      server.Get("/api/mode", httplib::Headers{{"Authorization", "Bearer test-secret-token-42"}})
+          .status,
+      200);
+  // Matching HttpOnly session cookie succeeds (used by <img src="/api/vision.mjpg">).
+  EXPECT_EQ(
+      server.Get("/api/mode", httplib::Headers{{"Cookie", "other=1; meister_webui_session=test-secret-token-42"}})
+          .status,
+      200);
+  // Wrong cookie value is rejected.
+  EXPECT_EQ(
+      server.Get("/api/mode", httplib::Headers{{"Cookie", "meister_webui_session=wrong"}}).status,
+      401);
+}
+
 }  // namespace
 }  // namespace umeonigiri_webnav

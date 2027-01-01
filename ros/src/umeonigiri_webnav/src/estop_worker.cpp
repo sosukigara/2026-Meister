@@ -48,31 +48,51 @@ void EstopWorker::Start() { started_.store(true); }
 
 void EstopWorker::Stop() {
   started_.store(false);
-  estop_sub_.reset();
-  estop_pub_.reset();
-  foc_arm_client_.reset();
-  foc_stop_client_.reset();
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr sub;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr pub;
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr arm_client;
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr stop_client;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sub = std::move(estop_sub_);
+    pub = std::move(estop_pub_);
+    arm_client = std::move(foc_arm_client_);
+    stop_client = std::move(foc_stop_client_);
+  }
 }
 
 void EstopWorker::PublishEstop(bool engaged) {
-  if (!estop_pub_ || !rclcpp::ok()) {
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr pub;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    pub = estop_pub_;
+  }
+  if (!pub || !rclcpp::ok()) {
     return;
   }
   std_msgs::msg::Bool msg;
   msg.data = engaged;
-  estop_pub_->publish(msg);
+  pub->publish(msg);
 }
 
 nlohmann::json EstopWorker::Status() const {
-  std::lock_guard<std::mutex> lock(mutex_);
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr arm_client;
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr stop_client;
+  std::string last_action;
+  std::string last_error;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    arm_client = foc_arm_client_;
+    stop_client = foc_stop_client_;
+    last_action = last_action_;
+    last_error = last_error_;
+  }
   return nlohmann::json{
       {"engaged", engaged_.load()},
-      {"foc_arm_available",
-       static_cast<bool>(foc_arm_client_) && foc_arm_client_->service_is_ready()},
-      {"foc_stop_available",
-       static_cast<bool>(foc_stop_client_) && foc_stop_client_->service_is_ready()},
-      {"last_action", last_action_},
-      {"last_error", last_error_},
+      {"foc_arm_available", static_cast<bool>(arm_client) && arm_client->service_is_ready()},
+      {"foc_stop_available", static_cast<bool>(stop_client) && stop_client->service_is_ready()},
+      {"last_action", last_action},
+      {"last_error", last_error},
   };
 }
 
@@ -80,8 +100,13 @@ std::string EstopWorker::Engage() {
   engaged_.store(true, std::memory_order_release);
   HaltMotionSinks();
   PublishEstop(true);
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr stop_client;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stop_client = foc_stop_client_;
+  }
   std::string message;
-  const std::string error = CallTrigger(foc_stop_client_, "/foc/stop", &message);
+  const std::string error = CallTrigger(stop_client, "/foc/stop", &message);
   {
     std::lock_guard<std::mutex> lock(mutex_);
     last_action_ = "engage";
@@ -131,8 +156,13 @@ std::string EstopWorker::FocArm() {
   if (engaged_.load()) {
     return "E-STOP is active; clear it before arming FOC";
   }
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr arm_client;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    arm_client = foc_arm_client_;
+  }
   std::string message;
-  const std::string error = CallTrigger(foc_arm_client_, "/foc/arm", &message);
+  const std::string error = CallTrigger(arm_client, "/foc/arm", &message);
   {
     std::lock_guard<std::mutex> lock(mutex_);
     last_action_ = "foc_arm";
@@ -145,8 +175,13 @@ std::string EstopWorker::FocArm() {
 }
 
 std::string EstopWorker::FocStop() {
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr stop_client;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stop_client = foc_stop_client_;
+  }
   std::string message;
-  const std::string error = CallTrigger(foc_stop_client_, "/foc/stop", &message);
+  const std::string error = CallTrigger(stop_client, "/foc/stop", &message);
   {
     std::lock_guard<std::mutex> lock(mutex_);
     last_action_ = "foc_stop";

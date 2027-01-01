@@ -84,7 +84,20 @@ function markUnreachable() {
   if (consecutiveFailures >= 2) notify(false);
 }
 
-function getAuthHeaders(extra = {}) {
+let syncedSessionToken = '';
+
+function ensureAuthSessionCookie(token) {
+  if (!token || token === syncedSessionToken || typeof fetch !== 'function') return;
+  syncedSessionToken = token;
+  fetch('/api/auth/session', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  }).catch(() => {
+    if (syncedSessionToken === token) syncedSessionToken = '';
+  });
+}
+
+function getAuthHeaders(extra = {}, path = '') {
   let token = '';
   try {
     token = window.sessionStorage?.getItem('meister_webui_token') || '';
@@ -95,13 +108,16 @@ function getAuthHeaders(extra = {}) {
   if (token && !headers.Authorization) {
     headers.Authorization = `Bearer ${token}`;
   }
+  if (token && path !== '/api/auth/session') {
+    ensureAuthSessionCookie(token);
+  }
   return headers;
 }
 
 async function request(path, options, timeoutMs = TIMEOUT_MS, externalSignal) {
   const { signal, cleanup } = buildSignal(timeoutMs, externalSignal);
   try {
-    const headers = getAuthHeaders(options?.headers || {});
+    const headers = getAuthHeaders(options?.headers || {}, path);
     let response;
     try {
       response = await fetch(path, { ...options, headers, signal });

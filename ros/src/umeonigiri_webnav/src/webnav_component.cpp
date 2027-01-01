@@ -125,6 +125,7 @@ class WebnavNode : public rclcpp::Node {
         self, nav_worker_.get(), command_worker_.get(), teleop_worker_.get(),
         gamepad_worker_.get());
     estop_worker_->Start();
+    command_worker_->SetEstopSink(estop_worker_.get());
 
     mode_worker_ = std::make_unique<ModeWorker>("", self);
     param_worker_ = std::make_unique<ParamWorker>(self);
@@ -197,6 +198,7 @@ class WebnavNode : public rclcpp::Node {
       teleop_worker_->StopDrive();
     }
     if (command_worker_) {
+      command_worker_->SetEstopSink(nullptr);
       command_worker_->Cancel();
     }
     if (nav_worker_) {

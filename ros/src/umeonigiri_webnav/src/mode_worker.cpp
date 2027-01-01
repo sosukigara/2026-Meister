@@ -75,17 +75,21 @@ ModeWorker::ModeWorker(const std::string& maps_dir,
 ModeWorker::~ModeWorker() { Stop(); }
 
 void ModeWorker::Stop() {
-  // Idempotent: main() calls Stop() before rclcpp::shutdown(), then ~ModeWorker() runs.
-  if (!spinner_.joinable()) {
-    executor_.reset();
-    return;
-  }
+  // Idempotent: always cancel and release pose_timer_ even in shared_node mode
+  // (owns_executor_ == false) so the shared executor cannot invoke PoseBurstTick()
+  // after ~ModeWorker().
+  rclcpp::TimerBase::SharedPtr timer_to_cancel;
   {
     std::lock_guard<std::mutex> lock(pose_mutex_);
     pose_burst_remaining_ = 0;
-    if (pose_timer_) {
-      pose_timer_->cancel();
-    }
+    timer_to_cancel = std::move(pose_timer_);
+  }
+  if (timer_to_cancel) {
+    timer_to_cancel->cancel();
+  }
+  if (!spinner_.joinable()) {
+    executor_.reset();
+    return;
   }
   if (executor_) {
     executor_->cancel();
@@ -228,12 +232,17 @@ void ModeWorker::SetInitialPose(double x, double y, double yaw) {
   message.pose.covariance[35] = 0.07;
   // Queue an async burst (10 x 50 ms) so AMCL receives it even if still subscribing after
   // a mode switch, without blocking the HTTP thread for 0.5 s.
-  std::lock_guard<std::mutex> lock(pose_mutex_);
-  pose_burst_msg_ = message;
-  pose_burst_msg_.header.stamp = node_->now();
-  pose_burst_remaining_ = 10;
-  if (pose_timer_ && pose_timer_->is_canceled()) {
-    pose_timer_->reset();
+  // Keep TimerBase::reset() outside pose_mutex_ to avoid AB-BA lock inversion with PoseBurstTick().
+  rclcpp::TimerBase::SharedPtr timer_copy;
+  {
+    std::lock_guard<std::mutex> lock(pose_mutex_);
+    pose_burst_msg_ = message;
+    pose_burst_msg_.header.stamp = node_->now();
+    pose_burst_remaining_ = 10;
+    timer_copy = pose_timer_;
+  }
+  if (timer_copy && timer_copy->is_canceled()) {
+    timer_copy->reset();
   }
 }
 

@@ -186,14 +186,21 @@ std::string TeleopWorker::SetVelocity(double vx, double wz) {
 }
 
 void TeleopWorker::StopDrive() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  ++cancel_epoch_;
-  canceling_autonomy_ = false;
-  drive_active_ = false;
-  cmd_vx_ = 0.0;
-  cmd_wz_ = 0.0;
-  watchdog_zero_ticks_ = 2;
-  PublishTwistLocked(0.0, 0.0);
+  rclcpp::TimerBase::SharedPtr timer_copy;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ++cancel_epoch_;
+    canceling_autonomy_ = false;
+    drive_active_ = false;
+    cmd_vx_ = 0.0;
+    cmd_wz_ = 0.0;
+    watchdog_zero_ticks_ = 2;
+    timer_copy = timer_;
+    PublishTwistLocked(0.0, 0.0);
+  }
+  if (timer_copy && timer_copy->is_canceled()) {
+    timer_copy->reset();
+  }
 }
 
 std::string TeleopWorker::SetSuspension(double rocker_left, double rocker_right,

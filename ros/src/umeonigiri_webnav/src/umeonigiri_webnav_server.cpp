@@ -95,6 +95,7 @@ int main(int argc, char** argv) {
   umeonigiri_webnav::EstopWorker estop_worker(
       shared_worker_node, &nav_worker, &command_worker, &teleop_worker, &gamepad_worker);
   estop_worker.Start();
+  command_worker.SetEstopSink(&estop_worker);
 
   umeonigiri_webnav::ModeWorker mode_worker("", shared_worker_node);
   umeonigiri_webnav::ParamWorker param_worker(shared_worker_node);
@@ -156,6 +157,7 @@ int main(int argc, char** argv) {
               << "  占有元の確認: ss -ltnp 'sport = :" << webui_port << "'" << std::endl
               << "  残存サーバの停止: pkill -f umeonigiri_webnav_server" << std::endl;
     teleop_worker.StopDrive();
+    command_worker.SetEstopSink(nullptr);
     command_worker.Cancel();
     nav_worker.Stop();
     ros_executor.cancel();
@@ -164,6 +166,7 @@ int main(int argc, char** argv) {
     teleop_worker.Stop();
     estop_worker.Stop();
     command_worker.Stop();
+    rosbag_worker.Stop();
     mode_worker.Stop();
     param_worker.Stop();
     arm_worker.Stop();
@@ -177,6 +180,7 @@ int main(int argc, char** argv) {
 
   // Send zero velocity, stop NavWorker while executor is still spinning, then stop remaining workers.
   teleop_worker.StopDrive();
+  command_worker.SetEstopSink(nullptr);
   command_worker.Cancel();
   nav_worker.Stop();
   ros_executor.cancel();
