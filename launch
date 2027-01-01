@@ -631,8 +631,17 @@ else
     VISION_MODEL=""
     VISION_THREADS="4"
     VISION_BACKEND="onnx"
-    # Prefer RKNN NPU model matching pc_vision.launch.py priority; fall back to ONNX CPU.
+    # Prefer RKNN NPU model matching real_robot.launch.py / pc_vision.launch.py priority; fall back to ONNX CPU.
     _VISION_MODELS_DIR="$WS/install/umeonigiri_vision/share/umeonigiri_vision/models"
+    # In git worktrees (R13), gitignored models live in the main checkout; symlink them so NPU launch works out of the box.
+    if [[ ! -d "$_VISION_MODELS_DIR" ]]; then
+        _git_common="$(git -C "$WORKSPACE_ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+        if [[ -n "$_git_common" && -d "${_git_common%/.git}/ros/src/umeonigiri_vision/models" ]]; then
+            mkdir -p "$(dirname "$_VISION_MODELS_DIR")"
+            ln -sfn "${_git_common%/.git}/ros/src/umeonigiri_vision/models" "$_VISION_MODELS_DIR"
+        fi
+        unset _git_common
+    fi
     _RKNN_LIB_OK=0
     if command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q 'librknnrt\.so'; then
         _RKNN_LIB_OK=1
@@ -646,7 +655,7 @@ else
     fi
     unset _rknn_dir
     if (( _RKNN_LIB_OK )); then
-        for _rknn_cand in yolo11s-640x384-zoo.rknn yolo11l-832x480-zoo.rknn yolo11l-zoo.rknn yolo11m-hybrid-zoo.rknn yolo11m-zoo.rknn yolo11s-zoo.rknn yolov8m-zoo.rknn yolov8s-zoo.rknn yolov8n-640x384-zoo.rknn yolov8n-zoo.rknn; do
+        for _rknn_cand in yolo11m-hybrid-zoo.rknn yolo11m-zoo.rknn yolo11l-832x480-hybrid-zoo.rknn yolo11l-832x480-zoo.rknn yolo11l-zoo.rknn yolo11s-640x384-zoo.rknn yolo11s-zoo.rknn yolov8m-zoo.rknn yolov8s-zoo.rknn yolov8n-640x384-zoo.rknn yolov8n-zoo.rknn; do
             if [[ -f "$_VISION_MODELS_DIR/$_rknn_cand" ]]; then
                 VISION_BACKEND="npu"
                 _kv "Vision" "NPU (RKNN $_rknn_cand)"
