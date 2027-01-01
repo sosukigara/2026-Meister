@@ -14,6 +14,7 @@
 
 | ファイル | 対象 |
 |---|---|
+| [plans/2027-01-01-comm-autonomy-math-bugfix-plan.md](plans/2027-01-01-comm-autonomy-math-bugfix-plan.md) | **通信・自動走行アルゴリズム・計算 バグ修正計画**（Phase 1–5 分割・一次ソース監査結果と検証計画） |
 | [plans/2026-12-22-autonomy-100x-precision-1pct-load/00-MASTER-PLAN.md](plans/2026-12-22-autonomy-100x-precision-1pct-load/00-MASTER-PLAN.md) | **Meister 自動走行 精度100倍・負荷1/100 マスター実行計画書**（他 AI ハンドオフ仕様・精度/負荷 4 ファイル構成） |
 | [plans/2026-12-21-quality-100x/00-MASTER-PLAN.md](plans/2026-12-21-quality-100x/00-MASTER-PLAN.md) | **Meister 2026 品質100倍化 マスター実行計画書**（親計画＋Track 1–4 分割計画） |
 | [plans/2026-11-28-m5stack-imu.md](plans/2026-11-28-m5stack-imu.md) | M5Stack Tab5 IMU ファームウェア実装計画 |
