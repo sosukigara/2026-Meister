@@ -9,6 +9,7 @@
 
 #include "umeonigiri_autonomy/exact_path_tracker_core.hpp"
 #include "umeonigiri_autonomy/shortest_smooth_planner_core.hpp"
+#include "umeonigiri_autonomy/steer_feedback.hpp"
 
 namespace umeonigiri_autonomy {
 namespace {
@@ -804,6 +805,20 @@ TEST(ShortestSmoothPlannerCore, LargeFilletDoesNotClipThinWall) {
     ASSERT_LT(my, h);
     EXPECT_LT(data[my * w + mx], 253);
   }
+}
+
+TEST(ExactPathTrackerCore, XSteeringFeedbackDoesNotCancelAsStraightAhead) {
+  constexpr double a = 0.4;
+  EXPECT_NEAR(ComputeSteerRotationComponentRad(-a, a, a, -a), a, 1e-12);
+  EXPECT_DOUBLE_EQ(ComputeSteerRotationComponentRad(0.0, 0.0, 0.0, 0.0), 0.0);
+}
+
+TEST(ExactPathTrackerCore, RejectsNegativeAndStaleSteeringFeedbackAge) {
+  EXPECT_FALSE(IsSteerFeedbackFresh(-0.001));
+  EXPECT_TRUE(IsSteerFeedbackFresh(0.0));
+  EXPECT_TRUE(IsSteerFeedbackFresh(0.25));
+  EXPECT_FALSE(IsSteerFeedbackFresh(0.251));
+  EXPECT_FALSE(IsSteerFeedbackFresh(std::numeric_limits<double>::quiet_NaN()));
 }
 
 TEST(ExactPathTrackerCore, MinTurningRadiusDisablesStartInPlaceRotation) {

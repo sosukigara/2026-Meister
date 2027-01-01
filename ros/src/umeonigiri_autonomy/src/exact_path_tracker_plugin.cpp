@@ -28,6 +28,7 @@
 #include "tf2_ros/buffer.h"
 #include "umeonigiri_autonomy/exact_path_tracker_core.hpp"
 #include "umeonigiri_autonomy/forward_clearance_checker.hpp"
+#include "umeonigiri_autonomy/steer_feedback.hpp"
 
 namespace umeonigiri_autonomy {
 
@@ -141,7 +142,7 @@ class ExactPathTracker : public nav2_core::Controller {
           const double rl = msg->data[2] * kTenthsDegToRad;
           const double rr = msg->data[3] * kTenthsDegToRad;
           std::lock_guard<std::mutex> slock(steer_mutex_);
-          latest_steer_avg_rad_ = 0.25 * (-fl + fr + rl - rr);
+          latest_steer_avg_rad_ = ComputeSteerRotationComponentRad(fl, fr, rl, rr);
           latest_steer_time_ = clock_ ? clock_->now() : rclcpp::Time(0, 0, RCL_ROS_TIME);
           has_steer_feedback_ = true;
         });
@@ -315,7 +316,7 @@ class ExactPathTracker : public nav2_core::Controller {
     {
       std::lock_guard<std::mutex> slock(steer_mutex_);
       const double steer_age = (now - latest_steer_time_).seconds();
-      if (has_steer_feedback_ && steer_age >= 0.0 && steer_age <= 0.25) {
+      if (has_steer_feedback_ && IsSteerFeedbackFresh(steer_age)) {
         steer_meas = latest_steer_avg_rad_;
       }
     }

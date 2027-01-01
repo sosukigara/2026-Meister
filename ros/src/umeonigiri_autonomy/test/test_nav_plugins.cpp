@@ -53,8 +53,9 @@ class NeverGoalChecker final : public nav2_core::GoalChecker {
                      const geometry_msgs::msg::Twist&) override {
     return false;
   }
-  bool getTolerances(geometry_msgs::msg::Pose&, geometry_msgs::msg::Twist&) override {
-    return false;
+  bool getTolerances(geometry_msgs::msg::Pose& pose, geometry_msgs::msg::Twist&) override {
+    pose.position.x = 0.10;
+    return true;
   }
 };
 
@@ -407,6 +408,17 @@ TEST_F(NavPluginsFixture, ExactPathTrackerNudgeSanitizesZeroStartRotateVel) {
     const auto cmd = controller->computeVelocityCommands(pose, vel, &goal_checker);
     EXPECT_NEAR(cmd.twist.angular.z, -0.05, 1e-6);
 
+    // At 8 cm from the goal, the external 10 cm tolerance forbids a positional nudge,
+    // although half the controller's 12 cm tolerance would have triggered one.
+    controller->reset();
+    controller->setPlan(path);
+    pose.pose.position.x = 1.92;
+    pose.pose.orientation.z = 0.0;
+    pose.pose.orientation.w = 1.0;
+    const auto within_checker_tolerance =
+        controller->computeVelocityCommands(pose, vel, &goal_checker);
+    EXPECT_DOUBLE_EQ(within_checker_tolerance.twist.linear.x, 0.0);
+
     controller->deactivate();
     controller->cleanup();
     controller.reset();
@@ -510,6 +522,61 @@ TEST_F(NavPluginsFixture, ExactPathTrackerDynamicParamsAndFootprintCornerCollisi
     controller->cleanup();
     controller.reset();
   }
+}
+
+TEST_F(NavPluginsFixture, ClearanceSlowdownKeepsCreepVelocityAbovePivotDeadband) {
+  pluginlib::ClassLoader<nav2_core::Controller> loader("nav2_core", "nav2_core::Controller");
+  auto node = std::make_shared<rclcpp_lifecycle::LifecycleNode>("test_clearance_creep_floor");
+  auto tf_buf = std::make_shared<tf2_ros::Buffer>(node->get_clock());
+  auto controller = loader.createSharedInstance("umeonigiri_autonomy::ExactPathTracker");
+  controller->configure(node, "FollowPath", tf_buf, *local_costmap_);
+  controller->activate();
+
+  auto* cm = (*local_costmap_)->getCostmap();
+  ASSERT_NE(cm, nullptr);
+  cm->resetMap(0, 0, cm->getSizeInCellsX(), cm->getSizeInCellsY());
+  const auto params = node->set_parameters({
+      rclcpp::Parameter("FollowPath.max_linear_vel", 0.02),
+      rclcpp::Parameter("FollowPath.min_linear_vel", 0.02),
+      rclcpp::Parameter("FollowPath.max_linear_accel", 1.0),
+      rclcpp::Parameter("FollowPath.goal_xy_tolerance", 0.01),
+      rclcpp::Parameter("FollowPath.actuator_lag_s", 0.0),
+      rclcpp::Parameter("FollowPath.min_turning_radius_m", 0.0),
+  });
+  for (const auto& result : params) EXPECT_TRUE(result.successful);
+
+  nav_msgs::msg::Path path;
+  path.header.frame_id = "odom";
+  for (int i = 0; i <= 40; ++i) {
+    geometry_msgs::msg::PoseStamped ps;
+    ps.header.frame_id = "odom";
+    ps.pose.position.x = 1.0 + 0.05 * i;
+    ps.pose.position.y = 2.5;
+    ps.pose.orientation.w = 1.0;
+    path.poses.push_back(ps);
+  }
+  controller->setPlan(path);
+
+  unsigned int mx = 0, my = 0;
+  ASSERT_TRUE(cm->worldToMap(1.02, 2.5, mx, my));
+  cm->setCost(mx, my, 230);
+  geometry_msgs::msg::PoseStamped pose;
+  pose.header.frame_id = "odom";
+  pose.pose.position.x = 1.0;
+  pose.pose.position.y = 2.5;
+  pose.pose.orientation.w = 1.0;
+  geometry_msgs::msg::Twist measured;
+  geometry_msgs::msg::TwistStamped cmd;
+  for (int i = 0; i < 30; ++i) {
+    cmd = controller->computeVelocityCommands(pose, measured, nullptr);
+  }
+  EXPECT_GE(cmd.twist.linear.x, 0.015);
+  EXPECT_LE(cmd.twist.linear.x, 0.02 + 1e-6);
+
+  cm->resetMap(0, 0, cm->getSizeInCellsX(), cm->getSizeInCellsY());
+  controller->deactivate();
+  controller->cleanup();
+  controller.reset();
 }
 
 TEST_F(NavPluginsFixture, ExactPathTrackerPublishesDebugTelemetryWhenSubscribed) {
