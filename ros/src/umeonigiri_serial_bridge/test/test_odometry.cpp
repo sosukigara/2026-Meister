@@ -586,4 +586,10 @@ TEST(AckermannImuOdometryTest, MissingSteeringFeedbackKeepsZeroAndPivotSigns) {
   const auto& state = pivot.Step(1.2);
   EXPECT_GT(state.yaw, 0.0);
 }
+TEST(ImuFusionTest, FreshExternalImuOwnsFusionUntilItExpires) {
+  EXPECT_TRUE(ExternalImuOwnsFusion(true, true, 10.2, 10.0));
+  EXPECT_FALSE(ExternalImuOwnsFusion(true, true, 10.251, 10.0));
+  EXPECT_FALSE(ExternalImuOwnsFusion(false, true, 10.1, 10.0));
+  EXPECT_FALSE(ExternalImuOwnsFusion(true, false, 10.1, 10.0));
+}
 }  // namespace umeonigiri_serial_bridge

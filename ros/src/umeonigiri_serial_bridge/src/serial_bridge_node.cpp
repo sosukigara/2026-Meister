@@ -711,9 +711,8 @@ class SerialBridgeNode final : public rclcpp::Node {
         bool external_imu_fresh = false;
         {
           std::lock_guard<std::mutex> lock(ext_imu_mutex_);
-          const double ext_age = rx_now - last_ext_imu_s_;
-          external_imu_fresh = external_imu_enabled_ && has_ext_imu_wz_ &&
-                               ext_age >= 0.0 && ext_age <= 0.25;
+          external_imu_fresh = ExternalImuOwnsFusion(
+              external_imu_enabled_, has_ext_imu_wz_, rx_now, last_ext_imu_s_);
         }
         if (!external_imu_fresh) {
           odometry_->UpdateImuReport(imu, rx_now);

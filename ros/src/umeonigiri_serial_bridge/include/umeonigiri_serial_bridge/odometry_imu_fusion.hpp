@@ -11,6 +11,12 @@
 
 namespace umeonigiri_serial_bridge {
 
+inline bool ExternalImuOwnsFusion(bool enabled, bool has_sample, double now_s,
+                                  double sample_time_s) noexcept {
+  const double age = now_s - sample_time_s;
+  return enabled && has_sample && age >= 0.0 && age <= 0.25;
+}
+
 /// IMU yaw / gyro state shared by AckermannImuOdometry (extracted for R1 file size).
 struct ImuFusionState {
   bool has_imu{false};
