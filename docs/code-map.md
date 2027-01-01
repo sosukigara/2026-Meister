@@ -96,7 +96,7 @@ Migrated from `ament_python` to `ament_cmake` on 2026-10-17, adding the vision m
 
 ### Inside `umeonigiri_vision` (Detection Infrastructure)
 
-Migrated from `ament_python` to `ament_cmake` on 2026-10-05. Executable names remain unchanged from the Python version, so `launch/`, `launch_vision.sh`, and `kill.sh` work without modification. Four nodes: object detection, hand keypoints, PC camera, and NPU detection.
+Migrated from `ament_python` to `ament_cmake` on 2026-10-05. Executable names remain unchanged from the Python version, so `launch/`, `scripts/launch_vision.sh`, and `kill.sh` work without modification. Four nodes: object detection, hand keypoints, PC camera, and NPU detection.
 
 | File | Role | Notes |
 |---|---|---|
@@ -218,7 +218,7 @@ main.cpp → command_dispatch → base_chassis / arm → hal/* → Arduino
 |---|---|
 | `firmware/main_board/platformio.ini` | Build envs and `MSTE_*` overrides (defaults live in `firmware/main_board/include/meister_config.h`) |
 | `ros/src/umeonigiri_description/config/*.yaml` | URDF / Nav2 parameters / bridge (for `ros_gz`; **excludes** serial config) |
-| `build` / `launch` / `launch_arm_gasp.sh` / `launch_vision.sh` / `kill.sh` | Build and launch scripts. Launch scripts default `ROS_AUTOMATIC_DISCOVERY_RANGE` to `${MEISTER_DISCOVERY_RANGE:-SUBNET}` (override with `MEISTER_DISCOVERY_RANGE=LOCALHOST` to restrict to localhost; **child processes only**, not inherited by `ros2` CLI in separate terminals) |
+| `build` / `launch` / `kill.sh` | Root build and launch scripts (`scripts/` holds the optional launchers `launch_arm_gasp.sh`, `launch_vision.sh`, `rviz_remote.sh`, `pwm_servo`). Launch scripts default `ROS_AUTOMATIC_DISCOVERY_RANGE` to `${MEISTER_DISCOVERY_RANGE:-SUBNET}` (override with `MEISTER_DISCOVERY_RANGE=LOCALHOST` to restrict to localhost; **child processes only**, not inherited by `ros2` CLI in separate terminals) |
 | `firmware/foc_rover/`, `firmware/foc_sensorless/`, `firmware/m5stack_imu/`, `firmware/imu_preview/`, `firmware/pwm_servo_adjust/` | Independent PlatformIO firmware projects: MKS ESP32 FOC V2.0 drive (sensored & sensorless), M5Stack Tab5 BMI270 IMU, GY-BNO055 preview, and a standalone PWM servo bench (`firmware/foc_test/` was removed, merged into `foc_rover/`) |
 | `android/`, `android-skeleton/`, `tools/`, `scripts/` | `MeisterVision` Android helper app, `android-skeleton/` MediaPipe hand-landmark prototype, utility scripts (`gen_config.py`, `verify_urdf_render.py`, `ci_quality_gate.sh`, `run_autonomy_bench.sh`, `servo_bus/`, `waveshare25514.py`, `tests/`, `fastsam/`, `grasp/`, `rknn/`, `voice_cmd_proto/`, `vision/`, `nlu_train/`, `rocker_bogie_sim/`), and the fast launch/build C++ helpers under `scripts/` |
 

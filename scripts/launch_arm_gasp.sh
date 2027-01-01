@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # One-shot launcher for the articulated eye-in-hand arm grasp simulation in Gazebo Harmonic.
-# Usage: ./launch_arm_gasp.sh [--world grasp] [--detector vision|yolo|yolo_strict|auto] [--no-gz-gui] [--no-rviz] [--bag|--no-bag] [--bag-dir <dir>] [-- <extra ros2 args>]
+# Usage: ./scripts/launch_arm_gasp.sh [--world grasp] [--detector vision|yolo|yolo_strict|auto] [--no-gz-gui] [--no-rviz] [--bag|--no-bag] [--bag-dir <dir>] [-- <extra ros2 args>]
 set -eo pipefail
 
 _SELF="$(readlink -f "$0")"
-SCRIPT_DIR="${_SELF%/*}"
+SCRIPT_DIR="$(cd "${_SELF%/*}/.." && pwd)"
 WORLD=grasp
 DETECTOR=vision
 GZ_GUI=true

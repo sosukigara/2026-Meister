@@ -71,14 +71,14 @@ ros2 run umeonigiri_serial_bridge umeonigiri_hz_measure --port /dev/ttyUSB0 --ex
 # Simulation mode (with Gazebo)
 ./launch --sim [grasp_arena|warehouse|maze|empty|stairs]
 # Virtual arm + Gazebo GUI + MoveIt 2 + RViz + vision (one command)
-./launch_arm_gasp.sh [--world grasp] [--detector vision|yolo|yolo_strict|auto] [--no-gz-gui] [--no-rviz] [--bag|--no-bag] [--bag-dir <dir>]
+./scripts/launch_arm_gasp.sh [--world grasp] [--detector vision|yolo|yolo_strict|auto] [--no-gz-gui] [--no-rviz] [--bag|--no-bag] [--bag-dir <dir>]
 # Standalone vision (camera + detector, no Nav2/Gazebo)
-./launch_vision.sh
+./scripts/launch_vision.sh
 # Stop
 ./kill.sh
 ```
 
-- `launch_arm_gasp.sh` wraps `umeonigiri_moveit_config/auto_grasp.launch.py` with `mode:=sim`, `world:=grasp`, `detector:=vision`, `gz_gui:=true`, and `use_rviz:=true` (flags: `--detector`, `--no-gz-gui`, `--no-rviz`, `--bag`/`--no-bag`, `--bag-dir`). It drives the virtual arm only; the physical arm and grasping are still unimplemented.
+- `scripts/launch_arm_gasp.sh` wraps `umeonigiri_moveit_config/auto_grasp.launch.py` with `mode:=sim`, `world:=grasp`, `detector:=vision`, `gz_gui:=true`, and `use_rviz:=true` (flags: `--detector`, `--no-gz-gui`, `--no-rviz`, `--bag`/`--no-bag`, `--bag-dir`). It drives the virtual arm only; the physical arm and grasping are still unimplemented.
 - Prerequisites: MoveIt 2 (`sudo apt install -y ros-jazzy-moveit ros-jazzy-moveit-configs-utils`) and `./build`, which now builds `umeonigiri_moveit_config` too.
 - `./launch --sim` selects the GL default as follows: **x86_64** defaults to `hardware`; **aarch64/arm64** defaults to **`software` (`llvmpipe`)** because Panfrost GL 3.3 breaks Ogre2 rendering/LiDAR (pitfalls P13). Override with `MEISTER_GL=hardware` on hardware whose GL stack is capable (or `MEISTER_GL=software` to force software on x86_64). When `software` is selected, Gazebo GUI and RViz default to off (opt in with `MEISTER_GUI=1` / `MEISTER_RVIZ=1`); hardware GL keeps both on by default.
 - Hardware mode launches `umeonigiri_autonomy/real_robot.launch.py` (`robot_state_publisher` + LD-D500 + SLAM + Nav2 + `serial_bridge` + Web UI + vision).

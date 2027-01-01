@@ -2,11 +2,7 @@
 # CLI facade for firmware/pwm_servo_adjust and tools/pwm_servo_adjust.py.
 set -eo pipefail
 
-if [[ "$0" == /* && ! -L "$0" ]]; then
-  ROOT="${0%/*}"
-else
-  ROOT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-fi
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 FW="$ROOT/firmware/pwm_servo_adjust"
 PY="$ROOT/tools/pwm_servo_adjust.py"
 SELF="${0##*/}"

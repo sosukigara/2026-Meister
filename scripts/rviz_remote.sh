@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Launch RViz2 on a remote PC to view topics from Meister on the same ROS_DOMAIN_ID.
-# Usage: ./rviz_remote.sh [--domain N] [--config path.rviz] [--sim]
+# Usage: ./scripts/rviz_remote.sh [--domain N] [--config path.rviz] [--sim]
 set -eo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 # Ignore unrelated ROS_DOMAIN_ID values from shell profiles; Meister defaults to domain 5.
 DOMAIN="${MEISTER_ROS_DOMAIN_ID:-5}"
 CONFIG="${RVIZ_CONFIG:-$SCRIPT_DIR/ros/src/umeonigiri_autonomy/config/rviz_remote.rviz}"

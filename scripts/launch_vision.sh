@@ -25,7 +25,7 @@ fi
 MODEL="${MODEL:-}"
 
 _SELF="$(readlink -f "$0")"
-SCRIPT_DIR="${_SELF%/*}"
+SCRIPT_DIR="$(cd "${_SELF%/*}/.." && pwd)"
 cd "$SCRIPT_DIR"
 
 if [ ! -f "ros/install/setup.bash" ]; then

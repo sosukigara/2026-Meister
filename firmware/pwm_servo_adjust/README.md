@@ -65,39 +65,39 @@ pio test -e native
 角度は `mn` を 0°、`mx` を 180° とした公称値です（`EstimateAngleTenths`）。
 スイープ中は 100 ms 間隔で `#PWM` を出力します。
 
-## CLI（`./pwm_servo`）
+## CLI（`./scripts/pwm_servo`）
 
-リポジトリ直下の [`pwm_servo`](../../pwm_servo) から、ビルド・書き込み・テスト・
+[`scripts/pwm_servo`](../../scripts/pwm_servo) から、ビルド・書き込み・テスト・
 角度指令・生コマンド送信・モニタを 1 コマンドで実行できます。
 
 ```bash
 # ビルド / 書き込み / テスト / モニタ
-./pwm_servo build
-./pwm_servo upload                 # ポート指定可: ./pwm_servo upload /dev/ttyUSB0
-./pwm_servo test
-./pwm_servo monitor                # ポート指定可: ./pwm_servo monitor /dev/ttyUSB0
+./scripts/pwm_servo build
+./scripts/pwm_servo upload                 # ポート指定可: ./scripts/pwm_servo upload /dev/ttyUSB0
+./scripts/pwm_servo test
+./scripts/pwm_servo monitor                # ポート指定可: ./scripts/pwm_servo monitor /dev/ttyUSB0
 
 # 角度指令（0-180°）。ポートは PWM_SERVO_PORT か単一 USB シリアルから自動検出
-./pwm_servo 90
-./pwm_servo angle 45.5 --wait 0.5
-./pwm_servo 90 --port /dev/ttyUSB0
+./scripts/pwm_servo 90
+./scripts/pwm_servo angle 45.5 --wait 0.5
+./scripts/pwm_servo 90 --port /dev/ttyUSB0
 
 # 生コマンド送信（c: neutral, s: sweep, i: status, mn 900, + 2, on ...）
-./pwm_servo cmd "mn 900"
-./pwm_servo cmd "s" --port /dev/ttyUSB0
+./scripts/pwm_servo cmd "mn 900"
+./scripts/pwm_servo cmd "s" --port /dev/ttyUSB0
 
 # 対話モード
-./pwm_servo cli
+./scripts/pwm_servo cli
 ```
 
 ポート解決順: `--port` → 環境変数 `PWM_SERVO_PORT` → `/dev/serial/by-id/*` が 1 台 →
 `/dev/ttyUSB*` / `/dev/ttyACM*` が 1 台。複数ある場合は `--port` か `PWM_SERVO_PORT` を指定します。
 スクリプト本体は [`tools/pwm_servo_adjust.py`](../../tools/pwm_servo_adjust.py) で、
-`./pwm_servo` はその薄いラッパーです。`~/.local/bin` にシンボリックリンクを置けば
+`./scripts/pwm_servo` はその薄いラッパーです。`~/.local/bin` にシンボリックリンクを置けば
 リポジトリ外からでも `pwm_servo ...` として実行できます（この環境では設定済み）。
 
 ```bash
-ln -sfn "$PWD/pwm_servo" ~/.local/bin/pwm_servo
+ln -sfn "$PWD/scripts/pwm_servo" ~/.local/bin/pwm_servo
 ```
 
 角度指令の出力例:
