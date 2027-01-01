@@ -139,10 +139,10 @@ def generate_launch_description():
             "camera_height", default_value="720",
             description="カメラキャプチャ高さ [px] (1280x720実画素→3コアタイル推論、出力座標はcoord_heightへ正規化)"),
         DeclareLaunchArgument(
-            "coord_width", default_value="640",
+            "coord_width", default_value="0",
             description="/detections 出力座標系の幅 [px] (auto_grasp_real.yaml 内部パラメータと一致)"),
         DeclareLaunchArgument(
-            "coord_height", default_value="360",
+            "coord_height", default_value="0",
             description="/detections 出力座標系の高さ [px] (auto_grasp_real.yaml 内部パラメータと一致)"),
         DeclareLaunchArgument(
             "image_topic", default_value="/camera/image_raw",

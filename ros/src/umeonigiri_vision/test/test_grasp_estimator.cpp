@@ -154,6 +154,25 @@ TEST(GraspEstimatorTest, RejectsTinyOrNaNRoi)
   const float nan = std::numeric_limits<float>::quiet_NaN();
   EXPECT_FALSE(ComputeGrasp(img, YoloBox{nan, 10.0F, 80.0F, 80.0F, 0.9F, 0}, target));
 }
+TEST(GraspEstimatorTest, LowAlphaAngularGainDoesNotDecreaseWithMotion)
+{
+  GraspPoseSmoother stationary(0.10F, 100.0F);
+  GraspPoseSmoother moving(0.10F, 100.0F);
+  GraspTarget initial{};
+  initial.center = cv::Point2f(20.0F, 20.0F);
+  initial.size = cv::Size2f(50.0F, 20.0F);
+  initial.angle_deg = 0.0F;
+  stationary.Update(initial);
+  moving.Update(initial);
+
+  GraspTarget still = initial;
+  still.angle_deg = 30.0F;
+  const auto stationary_out = stationary.Update(still);
+  GraspTarget displaced = still;
+  displaced.center.x += 6.0F;
+  const auto moving_out = moving.Update(displaced);
+  EXPECT_GE(std::abs(moving_out.angle_deg), std::abs(stationary_out.angle_deg));
+}
 
 }  // namespace
 }  // namespace umeonigiri_vision

@@ -150,6 +150,12 @@ private:
       // angle. Using angle relative to the first received point would under-estimate
       // elapsed time for the partial first scan after startup/reconnect.
       const double frac = std::fmod(pt.angle_deg, 360.0) * (1.0 / 360.0);
+      const auto max_pending = std::max<std::size_t>(static_cast<std::size_t>(bins_) * 4, 4096);
+      if (pending_points_.size() >= max_pending) {
+        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000,
+                             "LiDAR scan exceeded pending-point limit; discarding partial scan");
+        resetScan();
+      }
       transformer_->AddPendingPoint(pt.angle_deg, frac, apply_tilt, tilt, pt.distance_mm,
                                     pt.intensity, pending_points_);
       last_point_angle_deg_ = pt.angle_deg;
@@ -165,11 +171,13 @@ private:
     const int64_t effective_end_ns =
       umeonigiri_lidar::CompensateLatencyNs(scan_end_stamp.nanoseconds(), latency_ns);
     umeonigiri_lidar::MotionDeskewTable table{};
-    motion_history_.BuildDeskewTable(effective_end_ns, scan_time_s, lidar_offset_x_,
-                                     lidar_offset_y_, 0.30, table,
-                                     filter_cfg_.deskew_min_vx_mps,
-                                     filter_cfg_.deskew_min_wz_rad_s,
-                                     filter_cfg_.deskew_sign);
+    if (filter_cfg_.deskew_enabled) {
+      motion_history_.BuildDeskewTable(effective_end_ns, scan_time_s, lidar_offset_x_,
+                                       lidar_offset_y_, 0.30, table,
+                                       filter_cfg_.deskew_min_vx_mps,
+                                       filter_cfg_.deskew_min_wz_rad_s,
+                                       filter_cfg_.deskew_sign);
+    }
     transformer_->ProcessPendingScan(pending_points_, table, ranges_, intensities_);
     transformer_->FinalizeScan(ranges_, intensities_, speckle_scratch_);
 
@@ -195,10 +203,7 @@ private:
     scan->angle_increment = static_cast<float>(angle_increment_);
 
     scan->scan_time = static_cast<float>(scan_time_s);
-    scan->time_increment =
-      (filter_cfg_.deskew_enabled || clockwise_)
-        ? 0.0f
-        : static_cast<float>(scan_time_s / static_cast<double>(bins_));
+    scan->time_increment = 0.0f;
 
     scan->range_min = static_cast<float>(range_min_);
     scan->range_max = static_cast<float>(range_max_);

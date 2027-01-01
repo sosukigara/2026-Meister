@@ -107,7 +107,8 @@ public:
     const float min_pos_alpha = std::min(0.12F, alpha_);
     const float pos_a = min_pos_alpha + t * (alpha_ - min_pos_alpha);
     const float pos_oma = 1.0F - pos_a;
-    const float ang_a = 0.15F + t * (alpha_ - 0.15F);
+    const float min_ang_alpha = std::min(0.15F, alpha_);
+    const float ang_a = min_ang_alpha + t * (alpha_ - min_ang_alpha);
     const float ang_oma = 1.0F - ang_a;
 
     cx_ = pos_a * meas.center.x + pos_oma * cx_;

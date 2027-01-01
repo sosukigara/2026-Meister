@@ -44,6 +44,10 @@ TEST(RknnScoreSumGuard, ClampsLowThresholdAndRejectsInvalidInputs)
   EXPECT_FALSE(CanPruneWithScoreSum(0.25F, -128, -0.01F, thres));
   EXPECT_FALSE(CanPruneWithScoreSum(std::numeric_limits<float>::quiet_NaN(), -128, 0.01F, thres));
 }
+TEST(RknnScoreSumGuard, SaturatedQuantizedHybridMustNotPrune) {
+  EXPECT_FALSE(CanUseFloatScoreSum(true, 0.35F, -128, 0.00006656F));
+  EXPECT_TRUE(CanUseFloatScoreSum(false, 0.35F, -128, 0.00006656F));
+}
 
 }  // namespace
 }  // namespace umeonigiri_vision

@@ -65,8 +65,7 @@ class D500SensorSync {
                 latest_pitch_ = pitch;
                 latest_imu_ns_ = stamp_ns;
               }
-              const auto [vx_hist, wz_hist] = ActiveOdomVelocity();
-              history_.Push({stamp_ns, vx_hist, 0.0, wz_hist, roll, pitch});
+              // IMU updates tilt cache only; odometry callbacks own velocity-history timestamps.
             });
       }
       if (filter_cfg_.deskew_enabled && !odom_topic_.empty() && !odom_sub_) {

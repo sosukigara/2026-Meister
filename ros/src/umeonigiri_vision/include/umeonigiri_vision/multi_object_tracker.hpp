@@ -74,6 +74,7 @@ public:
   {
     if (std::isfinite(thres)) {
       cfg_.high_score_thres = std::clamp(thres, 0.0F, 1.0F);
+      cfg_.low_spawn_thres = std::min(cfg_.low_spawn_thres, cfg_.high_score_thres);
     }
   }
 
