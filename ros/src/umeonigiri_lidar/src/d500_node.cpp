@@ -150,8 +150,7 @@ private:
       // angle. Using angle relative to the first received point would under-estimate
       // elapsed time for the partial first scan after startup/reconnect.
       const double frac = std::fmod(pt.angle_deg, 360.0) * (1.0 / 360.0);
-      const auto max_pending = std::max<std::size_t>(static_cast<std::size_t>(bins_) * 4, 4096);
-      if (pending_points_.size() >= max_pending) {
+      if (umeonigiri_lidar::PendingPointLimitReached(pending_points_.size(), bins_)) {
         RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000,
                              "LiDAR scan exceeded pending-point limit; discarding partial scan");
         resetScan();

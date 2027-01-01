@@ -243,6 +243,15 @@ if(BUILD_TESTING)
   target_include_directories(test_rknn_score_sum_guard PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
+  ament_add_gtest(test_fastsam_decode_guard test/test_fastsam_decode_guard.cpp)
+  target_include_directories(test_fastsam_decode_guard PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+  ament_add_gtest(test_vision_helpers test/test_vision_helpers.cpp)
+  target_include_directories(test_vision_helpers PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  ament_target_dependencies(test_vision_helpers rclcpp)
+
   ament_add_gtest(test_cross_class_nms test/test_cross_class_nms.cpp)
   target_include_directories(test_cross_class_nms PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include)

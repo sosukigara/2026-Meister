@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <vector>
 
@@ -18,6 +19,16 @@ struct ScanFilterConfig {
   bool tilt_compensation_enabled = false;  // Project ranges via IMU roll/pitch
   double max_tilt_rad = 0.25;              // [rad] reject scans tilted beyond this
 };
+
+/// Upper bound on queued points for a single scan; excess means the wrap was missed.
+inline std::size_t PendingPointLimit(int bins) noexcept {
+  const std::size_t safe_bins = static_cast<std::size_t>(std::max(bins, 0));
+  return std::max<std::size_t>(safe_bins * 4U, 4096U);
+}
+
+inline bool PendingPointLimitReached(std::size_t pending_size, int bins) noexcept {
+  return pending_size >= PendingPointLimit(bins);
+}
 
 inline ScanFilterConfig SanitizeScanFilterConfig(ScanFilterConfig cfg) noexcept {
   if (!std::isfinite(cfg.speckle_max_neighbor_diff_m) || cfg.speckle_max_neighbor_diff_m < 0.0f) {

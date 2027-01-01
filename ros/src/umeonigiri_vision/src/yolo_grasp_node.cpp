@@ -37,6 +37,7 @@
 
 #include "umeonigiri_vision/box_background_filter.hpp"
 #include "umeonigiri_vision/box_center_filter.hpp"
+#include "umeonigiri_vision/coord_transform.hpp"
 #include "umeonigiri_vision/cross_class_nms.hpp"
 #include "umeonigiri_vision/detection_msg.hpp"
 #include "umeonigiri_vision/grasp_estimator.hpp"
@@ -46,6 +47,7 @@
 #include "umeonigiri_vision/publish_rate_gate.hpp"
 #include "umeonigiri_vision/rknn_fastsam.hpp"
 #include "umeonigiri_vision/rknn_yolo.hpp"
+#include "umeonigiri_vision/ros_parameter.hpp"
 
 namespace umeonigiri_vision
 {
@@ -163,14 +165,6 @@ void ApplyV4l2CameraControls(
 #endif
 
 }  // namespace
-
-template<typename T>
-T DeclareOrGetParameter(
-  const rclcpp::Node::SharedPtr& node, const std::string& name, T default_value)
-{
-  if (node->has_parameter(name)) return node->get_parameter(name).get_value<T>();
-  return node->declare_parameter<T>(name, default_value);
-}
 
 class YoloGraspNode
 {
@@ -1731,10 +1725,10 @@ private:
     // coord_width/coord_height default to 0 = identity (input image pixels);
     // a positive value maps to that calibrated space (e.g. 640x360) so high-res
     // optical capture preserves eye-in-hand camera intrinsics.
-    const double sx = (coord_width_ > 0 && frame_width > 0)
-      ? (static_cast<double>(coord_width_) / static_cast<double>(frame_width)) : 1.0;
-    const double sy = (coord_height_ > 0 && frame_height > 0)
-      ? (static_cast<double>(coord_height_) / static_cast<double>(frame_height)) : 1.0;
+    const CoordScale coord_scale =
+      ComputeCoordScale(coord_width_, coord_height_, frame_width, frame_height);
+    const double sx = coord_scale.sx;
+    const double sy = coord_scale.sy;
     static constexpr double kDegToRad = 3.141592653589793 / 180.0;
     vision_msgs::msg::Detection2DArray message;
     message.header.stamp = stamp;
