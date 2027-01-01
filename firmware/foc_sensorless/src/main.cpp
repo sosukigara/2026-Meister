@@ -73,6 +73,9 @@ uint32_t last_bridge_cmd_ms[kNumChannels] = {};
 sl_proto::StreamDecoder bin_decoder;
 bool binary_telem = false;
 uint32_t last_bin_telem_ms = 0;
+uint32_t last_debug_telem_ms = 0;
+constexpr uint32_t kDebugTelemetryPeriodMs = 20;
+uint16_t debug_tx_drop = 0;
 uint8_t bin_tx_seq = 0;
 bool fault_reported[kNumChannels] = {};
 
@@ -620,6 +623,30 @@ void loop() {
 #if FOC_DUAL_CHANNEL
         drive1.clearResyncTelemetryPending();
 #endif
+      }
+    }
+    if (static_cast<uint32_t>(now_ms - last_debug_telem_ms) >= kDebugTelemetryPeriodMs) {
+      last_debug_telem_ms = now_ms;
+      sl_proto::DebugStateFeedback debug_fb;
+      drive0.fillDebugTelemetry(&debug_fb, 0);
+#if FOC_DUAL_CHANNEL
+      drive1.fillDebugTelemetry(&debug_fb, 1);
+      if (debug_fb.fault_code == sl_proto::kFaultNone && drive1.faulted()) {
+        debug_fb.fault_code = drive1.faultCode();
+      }
+#endif
+      debug_fb.uptime_ms = millis();
+      const uint32_t crc_err = bin_decoder.errorCount();
+      debug_fb.rx_crc_err = static_cast<uint16_t>(crc_err > 65535u ? 65535u : crc_err);
+      debug_fb.tx_drop = debug_tx_drop;
+      debug_fb.guard_tripped = guard.tripped() ? 1 : 0;
+      uint8_t debug_out[sl_proto::kMaxFrameSize];
+      const size_t dn =
+          sl_proto::EncodeDebugState(debug_out, sizeof(debug_out), bin_tx_seq++, debug_fb);
+      if (dn > 0 && Serial.availableForWrite() >= static_cast<int>(dn)) {
+        Serial.write(debug_out, dn);
+      } else if (debug_tx_drop < 65535) {
+        ++debug_tx_drop;
       }
     }
     for (int ch = 0; ch < kNumChannels; ++ch) {

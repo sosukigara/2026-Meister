@@ -18,8 +18,19 @@ find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(tf2_msgs REQUIRED)
 find_package(diagnostic_msgs REQUIRED)
+find_package(rosidl_default_generators REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SERIAL REQUIRED IMPORTED_TARGET libserial)
+# The interface target must be ${PROJECT_NAME}: runtime typesupport dispatch
+# derives library names from the package name. The main-board executable is
+# built as umeonigiri_serial_bridge_node (OUTPUT_NAME kept, output in ./bin
+# so its file does not collide with the Ninja phony interface target).
+rosidl_generate_interfaces(${PROJECT_NAME}
+  msg/FocBoardState.msg
+  msg/FocDebug.msg
+  msg/FocFaultEvent.msg
+  msg/FocCommand.msg
+  DEPENDENCIES std_msgs)
 
 option(MEISTER_ENABLE_PCH "Enable precompiled headers for faster C++ builds" ON)
 
@@ -61,15 +72,18 @@ target_link_libraries(umeonigiri_serial_bridge_core
 set_target_properties(meister_proto m5stack_imu_proto umeonigiri_serial_bridge_core
   PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-add_executable(umeonigiri_serial_bridge
+add_executable(umeonigiri_serial_bridge_node
   src/serial_bridge_node.cpp
   src/odometry_publisher.cpp
   src/feedback_publisher.cpp)
-target_link_libraries(umeonigiri_serial_bridge
+target_link_libraries(umeonigiri_serial_bridge_node
   PRIVATE umeonigiri_serial_bridge_core rclcpp::rclcpp
           ${geometry_msgs_TARGETS} ${nav_msgs_TARGETS}
           ${sensor_msgs_TARGETS} ${std_msgs_TARGETS} ${tf2_msgs_TARGETS}
           ${diagnostic_msgs_TARGETS})
+set_target_properties(umeonigiri_serial_bridge_node PROPERTIES
+  OUTPUT_NAME umeonigiri_serial_bridge
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/bin)
 
 add_executable(umeonigiri_comm_check src/comm_check_main.cpp)
 target_link_libraries(umeonigiri_comm_check PRIVATE umeonigiri_serial_bridge_core)
@@ -78,9 +92,11 @@ add_executable(umeonigiri_hz_measure src/feedback_hz_measure_main.cpp)
 target_link_libraries(umeonigiri_hz_measure PRIVATE umeonigiri_serial_bridge_core)
 
 add_executable(umeonigiri_foc_bridge src/foc_bridge_node.cpp)
+rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} rosidl_typesupport_cpp)
 target_link_libraries(umeonigiri_foc_bridge
   PRIVATE umeonigiri_serial_bridge_core rclcpp::rclcpp
-          ${geometry_msgs_TARGETS} ${sensor_msgs_TARGETS} ${std_srvs_TARGETS})
+          ${geometry_msgs_TARGETS} ${sensor_msgs_TARGETS} ${std_srvs_TARGETS}
+          ${std_msgs_TARGETS} "${cpp_typesupport_target}")
 
 add_executable(umeonigiri_imu_bridge src/imu_bridge_node.cpp)
 target_link_libraries(umeonigiri_imu_bridge
@@ -110,7 +126,7 @@ if(MEISTER_ENABLE_PCH)
   )
 endif()
 
-install(TARGETS umeonigiri_serial_bridge umeonigiri_foc_bridge umeonigiri_imu_bridge umeonigiri_comm_check umeonigiri_hz_measure
+install(TARGETS umeonigiri_serial_bridge_node umeonigiri_foc_bridge umeonigiri_imu_bridge umeonigiri_comm_check umeonigiri_hz_measure
   DESTINATION lib/${PROJECT_NAME})
 install(TARGETS umeonigiri_serial_bridge_components
   ARCHIVE DESTINATION lib
@@ -118,6 +134,7 @@ install(TARGETS umeonigiri_serial_bridge_components
   RUNTIME DESTINATION bin)
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
+install(FILES README.md DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)

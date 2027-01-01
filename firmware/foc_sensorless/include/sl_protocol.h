@@ -1,6 +1,7 @@
 #ifndef SL_PROTOCOL_H
 #define SL_PROTOCOL_H
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -20,6 +21,7 @@ enum TypeId : uint8_t {
   kFbDualState   = 0x81,
   kFbFaultEvent  = 0x82,
   kFbCalibAck    = 0x83,
+  kFbDebug       = 0x84,
 };
 
 constexpr uint16_t kCmdDualVelArm = 0x0001;
@@ -55,12 +57,29 @@ constexpr size_t kPayloadCalib     = 2;
 constexpr size_t kPayloadDualState = 29;
 constexpr size_t kPayloadFault     = 10;
 constexpr size_t kPayloadCalibAck  = 11;
+constexpr size_t kPayloadDebug     = 100;
 
-constexpr size_t kMaxPayloadSize = kPayloadDualState;
-constexpr size_t kMaxFrameSize   = 2 + 1 + 1 + kMaxPayloadSize + 1;  // 34
+constexpr size_t kMaxPayloadSize = kPayloadDebug;
+constexpr size_t kMaxFrameSize   = 2 + 1 + 1 + kMaxPayloadSize + 1;  // 105
 
 inline bool calibrationMaskIncludes(uint8_t mask, uint8_t channel) {
   return channel < 2 && (mask & static_cast<uint8_t>(1U << channel)) != 0;
+}
+
+inline int16_t roundToI16Saturated(float value) {
+  if (!std::isfinite(value)) return 0;
+  const float rounded = std::round(value);
+  if (rounded <= -32768.0f) return -32768;
+  if (rounded >= 32767.0f) return 32767;
+  return static_cast<int16_t>(rounded);
+}
+
+inline uint16_t roundToU16Saturated(float value) {
+  if (!std::isfinite(value)) return 0;
+  const float rounded = std::round(value);
+  if (rounded <= 0.0f) return 0;
+  if (rounded >= 65535.0f) return 65535;
+  return static_cast<uint16_t>(rounded);
 }
 
 inline uint16_t scaledToMilliSaturated(float value) {
@@ -90,6 +109,7 @@ inline constexpr size_t PayloadSize(TypeId t) {
     case kFbDualState:  return kPayloadDualState;
     case kFbFaultEvent: return kPayloadFault;
     case kFbCalibAck:   return kPayloadCalibAck;
+    case kFbDebug:      return kPayloadDebug;
     default:            return 0;
   }
 }
@@ -153,6 +173,41 @@ struct CalibAck {
   int32_t val1_x1000 = 0;
 };
 
+struct DebugChannel {
+  int16_t vel_cmd_rps_x100 = 0;
+  int16_t vel_obs_rps_x100 = 0;
+  int16_t vq_mv = 0;
+  int16_t vd_mv = 0;
+  int16_t iq_cmd_ma = 0;
+  int16_t id_cmd_ma = 0;
+  int16_t iq_ma = 0;
+  int16_t id_ma = 0;
+  uint16_t ilim_ma = 0;
+  uint16_t peak_ma = 0;
+  int16_t integrator_ma = 0;
+  int16_t outer_trim_rps_x100 = 0;
+  int16_t phase_err_cdeg = 0;
+  uint16_t as5600_raw = 0;
+  uint16_t flux_permille = 0;
+  int16_t disturb_d_mv = 0;
+  uint16_t theta_flux_cdeg = 0;
+  uint8_t state = 0;
+  uint8_t flags = 0;
+  uint8_t resync_count = 0;
+  uint8_t fault_reason = 0;
+};
+
+struct DebugStateFeedback {
+  DebugChannel ch[2];
+  uint32_t uptime_ms = 0;
+  uint16_t loop_foc_hz_x10 = 0;
+  uint16_t rx_crc_err = 0;
+  uint16_t tx_drop = 0;
+  uint8_t guard_tripped = 0;
+  uint8_t fault_code = 0;
+  uint16_t as5600_stats[6] = {};
+};
+
 uint8_t Crc8Maxim(const uint8_t* data, size_t len);
 bool CheckChecksum(const uint8_t* frame, size_t frameSize);
 
@@ -163,6 +218,7 @@ size_t EncodeCalib(uint8_t* buf, size_t cap, uint8_t seq, CalibOp op, uint8_t ch
 size_t EncodeDualState(uint8_t* buf, size_t cap, uint8_t seq, const DualStateFeedback& fb);
 size_t EncodeFaultEvent(uint8_t* buf, size_t cap, uint8_t seq, const FaultEvent& ev);
 size_t EncodeCalibAck(uint8_t* buf, size_t cap, uint8_t seq, const CalibAck& ack);
+size_t EncodeDebugState(uint8_t* buf, size_t cap, uint8_t seq, const DebugStateFeedback& fb);
 
 bool DecodeDualVel(const Frame& f, DualVelCommand* out);
 bool DecodeConfig(const Frame& f, ConfigCommand* out);
@@ -171,6 +227,7 @@ bool DecodeCalib(const Frame& f, CalibOp* op, uint8_t* ch_mask);
 bool DecodeDualState(const Frame& f, DualStateFeedback* out);
 bool DecodeFaultEvent(const Frame& f, FaultEvent* out);
 bool DecodeCalibAck(const Frame& f, CalibAck* out);
+bool DecodeDebugState(const Frame& f, DebugStateFeedback* out);
 
 bool ParseFrame(const uint8_t* data, size_t len, Frame* out);
 

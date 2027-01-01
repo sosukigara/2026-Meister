@@ -1130,5 +1130,621 @@ TEST(FocBridgeCoreTest, BinarySlProtoRoleQuerySurvivesInterleavedBinaryTelemetry
   EXPECT_TRUE(core.ArmAll(&err)) << err;
 }
 
+namespace {
+
+std::array<std::shared_ptr<FakeFocSerial>, 3> MakeBoardsForCallbacks() {
+  std::array<std::shared_ptr<FakeFocSerial>, 3> boards = {
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+      std::make_shared<FakeFocSerial>(),
+  };
+  boards[0]->role = "FRONT";
+  boards[1]->role = "MID";
+  boards[2]->role = "REAR";
+  return boards;
+}
+
+std::unique_ptr<FocBridgeCore> MakeBinaryCoreForCallbacks(
+    const std::array<std::shared_ptr<FakeFocSerial>, 3>& boards, double* now_s) {
+  return std::make_unique<FocBridgeCore>(
+      BinaryParams(),
+      [&boards](const std::string& port, int) -> std::shared_ptr<SerialIo> {
+        if (port == "/dev/foc_front") return boards[0];
+        if (port == "/dev/foc_mid") return boards[1];
+        if (port == "/dev/foc_rear") return boards[2];
+        return nullptr;
+      },
+      [now_s] { return *now_s; });
+}
+
+sl_proto::DualStateFeedback SampleDualStateFeedback() {
+  sl_proto::DualStateFeedback fb;
+  fb.m0.wheel_mrad = -123456;
+  fb.m0.vel_rps_x100 = -1234;
+  fb.m0.iq_ma = -567;
+  fb.m0.id_ma = 321;
+  fb.m0.st_flags = 0x06;
+  fb.m1.wheel_mrad = 654321;
+  fb.m1.vel_rps_x100 = 4321;
+  fb.m1.iq_ma = 765;
+  fb.m1.id_ma = -432;
+  fb.m1.st_flags = 0x0A;
+  fb.vin_mv = 11700;
+  fb.ibus_ma = 1234;
+  fb.thermal_pct = 42;
+  fb.fault_code = sl_proto::kFaultNone;
+  fb.rx_crc_err = 7;
+  return fb;
+}
+
+sl_proto::DebugStateFeedback SampleDebugFeedback() {
+  sl_proto::DebugStateFeedback fb;
+  fb.ch[0].vel_cmd_rps_x100 = -1111;
+  fb.ch[0].vel_obs_rps_x100 = 2222;
+  fb.ch[0].vq_mv = -3333;
+  fb.ch[0].vd_mv = 4444;
+  fb.ch[0].iq_cmd_ma = -5555;
+  fb.ch[0].id_cmd_ma = 6666;
+  fb.ch[0].iq_ma = -7777;
+  fb.ch[0].id_ma = 888;
+  fb.ch[0].ilim_ma = 9999;
+  fb.ch[0].peak_ma = 11111;
+  fb.ch[0].integrator_ma = -2222;
+  fb.ch[0].outer_trim_rps_x100 = 3333;
+  fb.ch[0].phase_err_cdeg = -4444;
+  fb.ch[0].as5600_raw = 5555;
+  fb.ch[0].flux_permille = 666;
+  fb.ch[0].disturb_d_mv = -777;
+  fb.ch[0].theta_flux_cdeg = 12345;
+  fb.ch[0].state = 3;
+  fb.ch[0].flags = 0xA5;
+  fb.ch[0].resync_count = 9;
+  fb.ch[0].fault_reason = 2;
+  fb.ch[1].vel_cmd_rps_x100 = 1212;
+  fb.ch[1].vel_obs_rps_x100 = -2323;
+  fb.ch[1].vq_mv = 3434;
+  fb.ch[1].vd_mv = -4545;
+  fb.ch[1].iq_cmd_ma = 5656;
+  fb.ch[1].id_cmd_ma = -6767;
+  fb.ch[1].iq_ma = 7878;
+  fb.ch[1].id_ma = -898;
+  fb.ch[1].ilim_ma = 1010;
+  fb.ch[1].peak_ma = 12121;
+  fb.ch[1].integrator_ma = 2323;
+  fb.ch[1].outer_trim_rps_x100 = -3434;
+  fb.ch[1].phase_err_cdeg = 4545;
+  fb.ch[1].as5600_raw = 1111;
+  fb.ch[1].flux_permille = 999;
+  fb.ch[1].disturb_d_mv = 888;
+  fb.ch[1].theta_flux_cdeg = 23456;
+  fb.ch[1].state = 4;
+  fb.ch[1].flags = 0x5A;
+  fb.ch[1].resync_count = 17;
+  fb.ch[1].fault_reason = 6;
+  fb.uptime_ms = 123456789;
+  fb.loop_foc_hz_x10 = 65001;
+  fb.rx_crc_err = 12;
+  fb.tx_drop = 34;
+  fb.guard_tripped = 1;
+  fb.fault_code = 5;
+  fb.as5600_stats[0] = 1;
+  fb.as5600_stats[1] = 2;
+  fb.as5600_stats[2] = 3;
+  fb.as5600_stats[3] = 4;
+  fb.as5600_stats[4] = 5;
+  fb.as5600_stats[5] = 6;
+  return fb;
+}
+
+void ExpectDualStateChannelEqual(const sl_proto::DualStateM0& a, const sl_proto::DualStateM0& b) {
+  EXPECT_EQ(a.wheel_mrad, b.wheel_mrad);
+  EXPECT_EQ(a.vel_rps_x100, b.vel_rps_x100);
+  EXPECT_EQ(a.iq_ma, b.iq_ma);
+  EXPECT_EQ(a.id_ma, b.id_ma);
+  EXPECT_EQ(a.st_flags, b.st_flags);
+}
+
+void ExpectDualStateEqual(const sl_proto::DualStateFeedback& a,
+                          const sl_proto::DualStateFeedback& b) {
+  ExpectDualStateChannelEqual(a.m0, b.m0);
+  ExpectDualStateChannelEqual(a.m1, b.m1);
+  EXPECT_EQ(a.vin_mv, b.vin_mv);
+  EXPECT_EQ(a.ibus_ma, b.ibus_ma);
+  EXPECT_EQ(a.thermal_pct, b.thermal_pct);
+  EXPECT_EQ(a.fault_code, b.fault_code);
+  EXPECT_EQ(a.rx_crc_err, b.rx_crc_err);
+}
+
+void ExpectDebugChannelEqual(const sl_proto::DebugChannel& a, const sl_proto::DebugChannel& b) {
+  EXPECT_EQ(a.vel_cmd_rps_x100, b.vel_cmd_rps_x100);
+  EXPECT_EQ(a.vel_obs_rps_x100, b.vel_obs_rps_x100);
+  EXPECT_EQ(a.vq_mv, b.vq_mv);
+  EXPECT_EQ(a.vd_mv, b.vd_mv);
+  EXPECT_EQ(a.iq_cmd_ma, b.iq_cmd_ma);
+  EXPECT_EQ(a.id_cmd_ma, b.id_cmd_ma);
+  EXPECT_EQ(a.iq_ma, b.iq_ma);
+  EXPECT_EQ(a.id_ma, b.id_ma);
+  EXPECT_EQ(a.ilim_ma, b.ilim_ma);
+  EXPECT_EQ(a.peak_ma, b.peak_ma);
+  EXPECT_EQ(a.integrator_ma, b.integrator_ma);
+  EXPECT_EQ(a.outer_trim_rps_x100, b.outer_trim_rps_x100);
+  EXPECT_EQ(a.phase_err_cdeg, b.phase_err_cdeg);
+  EXPECT_EQ(a.as5600_raw, b.as5600_raw);
+  EXPECT_EQ(a.flux_permille, b.flux_permille);
+  EXPECT_EQ(a.disturb_d_mv, b.disturb_d_mv);
+  EXPECT_EQ(a.theta_flux_cdeg, b.theta_flux_cdeg);
+  EXPECT_EQ(a.state, b.state);
+  EXPECT_EQ(a.flags, b.flags);
+  EXPECT_EQ(a.resync_count, b.resync_count);
+  EXPECT_EQ(a.fault_reason, b.fault_reason);
+}
+
+void ExpectDebugEqual(const sl_proto::DebugStateFeedback& a, const sl_proto::DebugStateFeedback& b) {
+  ExpectDebugChannelEqual(a.ch[0], b.ch[0]);
+  ExpectDebugChannelEqual(a.ch[1], b.ch[1]);
+  EXPECT_EQ(a.uptime_ms, b.uptime_ms);
+  EXPECT_EQ(a.loop_foc_hz_x10, b.loop_foc_hz_x10);
+  EXPECT_EQ(a.rx_crc_err, b.rx_crc_err);
+  EXPECT_EQ(a.tx_drop, b.tx_drop);
+  EXPECT_EQ(a.guard_tripped, b.guard_tripped);
+  EXPECT_EQ(a.fault_code, b.fault_code);
+  for (std::size_t i = 0; i < 6; ++i) {
+    EXPECT_EQ(a.as5600_stats[i], b.as5600_stats[i]);
+  }
+}
+
+std::string DualStateFrameBytes(const sl_proto::DualStateFeedback& fb, uint8_t seq) {
+  uint8_t buf[sl_proto::kMaxFrameSize];
+  const std::size_t n = sl_proto::EncodeDualState(buf, sizeof(buf), seq, fb);
+  return std::string(reinterpret_cast<const char*>(buf), n);
+}
+
+std::string DebugFrameBytes(const sl_proto::DebugStateFeedback& fb, uint8_t seq) {
+  uint8_t buf[sl_proto::FrameSize(sl_proto::kFbDebug)];
+  const std::size_t n = sl_proto::EncodeDebugState(buf, sizeof(buf), seq, fb);
+  return std::string(reinterpret_cast<const char*>(buf), n);
+}
+
+std::string FaultEventFrameBytes(const sl_proto::FaultEvent& ev, uint8_t seq) {
+  uint8_t buf[sl_proto::kMaxFrameSize];
+  const std::size_t n = sl_proto::EncodeFaultEvent(buf, sizeof(buf), seq, ev);
+  return std::string(reinterpret_cast<const char*>(buf), n);
+}
+
+}  // namespace
+
+TEST(FocBridgeCoreTest, TelemetryBoardStateCallbackFiresOnceWithAllFields) {
+  auto boards = MakeBoardsForCallbacks();
+  double now = 10.0;
+  auto core = MakeBinaryCoreForCallbacks(boards, &now);
+  const sl_proto::DualStateFeedback fb = SampleDualStateFeedback();
+  int calls = 0;
+  std::size_t got_board = 99;
+  uint8_t got_seq = 0;
+  sl_proto::DualStateFeedback got;
+  FocTelemetryCallbacks cb;
+  cb.on_board_state = [&](std::size_t board_idx, uint8_t seq,
+                          const sl_proto::DualStateFeedback& feedback) {
+    ++calls;
+    got_board = board_idx;
+    got_seq = seq;
+    got = feedback;
+  };
+  core->SetTelemetryCallbacks(cb);
+  boards[1]->rx_queue = DualStateFrameBytes(fb, 0xA5);
+  ASSERT_TRUE(core->PollRx(1, 0));
+  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(got_board, 1u);
+  EXPECT_EQ(got_seq, 0xA5);
+  ExpectDualStateEqual(got, fb);
+}
+
+TEST(FocBridgeCoreTest, TelemetryDebugCallbackFiresOnceWithAllFieldsAndNoEstop) {
+  auto boards = MakeBoardsForCallbacks();
+  double now = 10.0;
+  auto core = MakeBinaryCoreForCallbacks(boards, &now);
+  ASSERT_TRUE(core->ArmAll());
+  for (const auto& b : boards) {
+    b->tx_log.clear();
+  }
+  const sl_proto::DebugStateFeedback fb = SampleDebugFeedback();
+  int debug_calls = 0;
+  int board_calls = 0;
+  int fault_calls = 0;
+  int command_calls = 0;
+  std::size_t got_board = 99;
+  uint8_t got_seq = 0;
+  sl_proto::DebugStateFeedback got;
+  FocTelemetryCallbacks cb;
+  cb.on_board_state = [&](std::size_t, uint8_t, const sl_proto::DualStateFeedback&) { ++board_calls; };
+  cb.on_debug = [&](std::size_t board_idx, uint8_t seq, const sl_proto::DebugStateFeedback& feedback) {
+    ++debug_calls;
+    got_board = board_idx;
+    got_seq = seq;
+    got = feedback;
+  };
+  cb.on_fault = [&](std::size_t, uint8_t, const sl_proto::FaultEvent&) { ++fault_calls; };
+  cb.on_command = [&](std::size_t, uint8_t, const sl_proto::DualVelCommand&) { ++command_calls; };
+  core->SetTelemetryCallbacks(cb);
+  boards[2]->rx_queue = DebugFrameBytes(fb, 0xBE);
+  ASSERT_TRUE(core->PollRx(2, 0));
+  EXPECT_EQ(debug_calls, 1);
+  EXPECT_EQ(board_calls, 0);
+  EXPECT_EQ(fault_calls, 0);
+  EXPECT_EQ(command_calls, 0);
+  EXPECT_EQ(got_board, 2u);
+  EXPECT_EQ(got_seq, 0xBE);
+  ExpectDebugEqual(got, fb);
+  EXPECT_TRUE(core->is_armed());
+  EXPECT_FALSE(core->is_faulted());
+  for (const auto& b : boards) {
+    EXPECT_TRUE(b->tx_log.empty());
+  }
+}
+
+TEST(FocBridgeCoreTest, TelemetryFaultCallbackOnceAndEstopBehaviorUnchanged) {
+  sl_proto::FaultEvent ev;
+  ev.ch = 1;
+  ev.fault_code = sl_proto::kFaultOverCurrent;
+  ev.peak_ma = 4321;
+  ev.vin_mv = 11000;
+  ev.uptime_ms = 99999;
+  const std::string bytes = FaultEventFrameBytes(ev, 77);
+
+  auto boards_no_cb = MakeBoardsForCallbacks();
+  double now_no_cb = 10.0;
+  auto core_no_cb = MakeBinaryCoreForCallbacks(boards_no_cb, &now_no_cb);
+  ASSERT_TRUE(core_no_cb->ArmAll());
+  for (const auto& b : boards_no_cb) {
+    b->tx_log.clear();
+  }
+  boards_no_cb[1]->rx_queue = bytes;
+  std::string fault_no_cb;
+  ASSERT_TRUE(core_no_cb->PollRx(1, 0, &fault_no_cb));
+
+  auto boards = MakeBoardsForCallbacks();
+  double now = 10.0;
+  auto core = MakeBinaryCoreForCallbacks(boards, &now);
+  ASSERT_TRUE(core->ArmAll());
+  for (const auto& b : boards) {
+    b->tx_log.clear();
+  }
+  int fault_calls = 0;
+  int board_calls = 0;
+  int debug_calls = 0;
+  std::size_t got_board = 99;
+  uint8_t got_seq = 0;
+  sl_proto::FaultEvent got;
+  FocTelemetryCallbacks cb;
+  cb.on_board_state = [&](std::size_t, uint8_t, const sl_proto::DualStateFeedback&) { ++board_calls; };
+  cb.on_debug = [&](std::size_t, uint8_t, const sl_proto::DebugStateFeedback&) { ++debug_calls; };
+  cb.on_fault = [&](std::size_t board_idx, uint8_t seq, const sl_proto::FaultEvent& event) {
+    ++fault_calls;
+    got_board = board_idx;
+    got_seq = seq;
+    got = event;
+  };
+  core->SetTelemetryCallbacks(cb);
+  boards[1]->rx_queue = bytes;
+  std::string fault_msg;
+  ASSERT_TRUE(core->PollRx(1, 0, &fault_msg));
+  EXPECT_EQ(fault_calls, 1);
+  EXPECT_EQ(board_calls, 0);
+  EXPECT_EQ(debug_calls, 0);
+  EXPECT_EQ(got_board, 1u);
+  EXPECT_EQ(got_seq, 77);
+  EXPECT_EQ(got.ch, ev.ch);
+  EXPECT_EQ(got.fault_code, ev.fault_code);
+  EXPECT_EQ(got.peak_ma, ev.peak_ma);
+  EXPECT_EQ(got.vin_mv, ev.vin_mv);
+  EXPECT_EQ(got.uptime_ms, ev.uptime_ms);
+  EXPECT_EQ(fault_msg, fault_no_cb);
+  EXPECT_EQ(core->is_armed(), core_no_cb->is_armed());
+  EXPECT_EQ(core->is_faulted(), core_no_cb->is_faulted());
+  EXPECT_FALSE(core->is_armed());
+  EXPECT_TRUE(core->is_faulted());
+  for (std::size_t i = 0; i < boards.size(); ++i) {
+    EXPECT_EQ(boards[i]->tx_log, boards_no_cb[i]->tx_log);
+  }
+}
+
+TEST(FocBridgeCoreTest, TelemetryCommandCallbackFromStepControlMatchesSentFrame) {
+  auto boards = MakeBoardsForCallbacks();
+  double now = 10.0;
+  auto core = MakeBinaryCoreForCallbacks(boards, &now);
+  ASSERT_TRUE(core->ArmAll());
+  for (const auto& b : boards) {
+    b->tx_log.clear();
+  }
+  struct CapturedCommand {
+    int calls = 0;
+    uint8_t seq = 0;
+    sl_proto::DualVelCommand cmd;
+  };
+  std::array<CapturedCommand, 3> captured{};
+  FocTelemetryCallbacks cb;
+  cb.on_command = [&](std::size_t board_idx, uint8_t seq, const sl_proto::DualVelCommand& cmd) {
+    if (board_idx >= captured.size()) {
+      return;
+    }
+    captured[board_idx].calls += 1;
+    captured[board_idx].seq = seq;
+    captured[board_idx].cmd = cmd;
+  };
+  core->SetTelemetryCallbacks(cb);
+  core->OnCmdVel(0.20, 0.0);
+  core->StepControl(now + 0.05);
+  for (std::size_t i = 0; i < boards.size(); ++i) {
+    EXPECT_EQ(captured[i].calls, 1);
+    const auto frames = DecodeAllSlFrames(boards[i]->tx_log);
+    ASSERT_EQ(frames.size(), 1u);
+    ASSERT_EQ(frames[0].type, sl_proto::kCmdDualVel);
+    sl_proto::DualVelCommand sent;
+    ASSERT_TRUE(sl_proto::DecodeDualVel(frames[0], &sent));
+    EXPECT_EQ(captured[i].seq, frames[0].seq);
+    EXPECT_EQ(captured[i].cmd.m0_rps_x100, sent.m0_rps_x100);
+    EXPECT_EQ(captured[i].cmd.m1_rps_x100, sent.m1_rps_x100);
+    EXPECT_EQ(captured[i].cmd.flags, sent.flags);
+    EXPECT_GT(sent.m0_rps_x100, 0);
+    EXPECT_GT(sent.m1_rps_x100, 0);
+  }
+}
+
+TEST(FocBridgeCoreTest, TelemetryCommandCallbackNotFiredWhenWriteThrows) {
+  auto boards = MakeBoardsForCallbacks();
+  double now = 10.0;
+  auto core = MakeBinaryCoreForCallbacks(boards, &now);
+  ASSERT_TRUE(core->ArmAll());
+  for (const auto& b : boards) {
+    b->tx_log.clear();
+  }
+  int calls = 0;
+  FocTelemetryCallbacks cb;
+  cb.on_command = [&](std::size_t, uint8_t, const sl_proto::DualVelCommand&) { ++calls; };
+  core->SetTelemetryCallbacks(cb);
+  boards[0]->throw_on_write = true;
+  core->OnCmdVel(0.20, 0.0);
+  EXPECT_NO_THROW(core->StepControl(now + 0.05));
+  EXPECT_EQ(calls, 0);
+  EXPECT_TRUE(core->is_faulted());
+}
+
+TEST(FocBridgeCoreTest, TelemetryCommandCallbackFromArmAllIdleFrame) {
+  auto boards = MakeBoardsForCallbacks();
+  double now = 10.0;
+  auto core = MakeBinaryCoreForCallbacks(boards, &now);
+  struct CapturedCommand {
+    int calls = 0;
+    uint8_t seq = 0;
+    sl_proto::DualVelCommand cmd;
+  };
+  std::array<CapturedCommand, 3> captured{};
+  FocTelemetryCallbacks cb;
+  cb.on_command = [&](std::size_t board_idx, uint8_t seq, const sl_proto::DualVelCommand& cmd) {
+    if (board_idx >= captured.size()) {
+      return;
+    }
+    captured[board_idx].calls += 1;
+    captured[board_idx].seq = seq;
+    captured[board_idx].cmd = cmd;
+  };
+  core->SetTelemetryCallbacks(cb);
+  ASSERT_TRUE(core->ArmAll());
+  for (std::size_t i = 0; i < boards.size(); ++i) {
+    EXPECT_EQ(captured[i].calls, 1);
+    EXPECT_EQ(captured[i].cmd.m0_rps_x100, 0);
+    EXPECT_EQ(captured[i].cmd.m1_rps_x100, 0);
+    EXPECT_EQ(captured[i].cmd.flags, 0);
+    const auto frames = DecodeAllSlFrames(boards[i]->tx_log);
+    bool found_idle = false;
+    for (const auto& frame : frames) {
+      if (frame.type != sl_proto::kCmdDualVel) {
+        continue;
+      }
+      found_idle = true;
+      sl_proto::DualVelCommand sent;
+      ASSERT_TRUE(sl_proto::DecodeDualVel(frame, &sent));
+      EXPECT_EQ(captured[i].seq, frame.seq);
+      EXPECT_EQ(captured[i].cmd.m0_rps_x100, sent.m0_rps_x100);
+      EXPECT_EQ(captured[i].cmd.m1_rps_x100, sent.m1_rps_x100);
+      EXPECT_EQ(captured[i].cmd.flags, sent.flags);
+    }
+    EXPECT_TRUE(found_idle);
+  }
+}
+
+TEST(FocBridgeCoreTest, TelemetryThrowingCallbacksAreSwallowedAndStateUnchanged) {
+  sl_proto::DualStateFeedback fb1 = SampleDualStateFeedback();
+  fb1.m0.vel_rps_x100 = 100;
+  fb1.m1.vel_rps_x100 = 100;
+  sl_proto::DualStateFeedback fb2 = SampleDualStateFeedback();
+  fb2.m0.vel_rps_x100 = -250;
+  fb2.m1.vel_rps_x100 = -250;
+  const std::string stream = DualStateFrameBytes(fb1, 31) +
+                             DebugFrameBytes(SampleDebugFeedback(), 32) +
+                             DualStateFrameBytes(fb2, 33);
+
+  auto boards_ref = MakeBoardsForCallbacks();
+  double now_ref = 10.0;
+  auto core_ref = MakeBinaryCoreForCallbacks(boards_ref, &now_ref);
+  boards_ref[0]->rx_queue = stream;
+  ASSERT_TRUE(core_ref->PollRx(0, 0));
+
+  auto boards = MakeBoardsForCallbacks();
+  double now = 10.0;
+  auto core = MakeBinaryCoreForCallbacks(boards, &now);
+  int board_calls = 0;
+  int debug_calls = 0;
+  FocTelemetryCallbacks cb;
+  cb.on_board_state = [&](std::size_t, uint8_t, const sl_proto::DualStateFeedback&) {
+    ++board_calls;
+    throw std::runtime_error("board state callback boom");
+  };
+  cb.on_debug = [&](std::size_t, uint8_t, const sl_proto::DebugStateFeedback&) { ++debug_calls; };
+  core->SetTelemetryCallbacks(cb);
+  boards[0]->rx_queue = stream;
+  std::string fault_msg;
+  bool poll_ok = false;
+  EXPECT_NO_THROW({ poll_ok = core->PollRx(0, 0, &fault_msg); });
+  EXPECT_TRUE(poll_ok);
+  EXPECT_TRUE(fault_msg.empty());
+  EXPECT_EQ(board_calls, 2);
+  EXPECT_EQ(debug_calls, 1);
+  EXPECT_EQ(core->measured_wheel_rad_s(), core_ref->measured_wheel_rad_s());
+  EXPECT_EQ(core->is_faulted(), core_ref->is_faulted());
+
+  auto boards_ref2 = MakeBoardsForCallbacks();
+  double now_ref2 = 10.0;
+  auto core_ref2 = MakeBinaryCoreForCallbacks(boards_ref2, &now_ref2);
+  ASSERT_TRUE(core_ref2->ArmAll());
+  for (const auto& b : boards_ref2) {
+    b->tx_log.clear();
+  }
+  core_ref2->OnCmdVel(0.20, 0.0);
+  core_ref2->StepControl(now_ref2 + 0.05);
+
+  auto boards2 = MakeBoardsForCallbacks();
+  double now2 = 10.0;
+  auto core2 = MakeBinaryCoreForCallbacks(boards2, &now2);
+  ASSERT_TRUE(core2->ArmAll());
+  for (const auto& b : boards2) {
+    b->tx_log.clear();
+  }
+  int command_calls = 0;
+  FocTelemetryCallbacks cb2;
+  cb2.on_command = [&](std::size_t, uint8_t, const sl_proto::DualVelCommand&) {
+    ++command_calls;
+    throw std::runtime_error("command callback boom");
+  };
+  core2->SetTelemetryCallbacks(cb2);
+  core2->OnCmdVel(0.20, 0.0);
+  EXPECT_NO_THROW(core2->StepControl(now2 + 0.05));
+  EXPECT_EQ(command_calls, 3);
+  EXPECT_EQ(core2->is_faulted(), core_ref2->is_faulted());
+  for (std::size_t i = 0; i < boards2.size(); ++i) {
+    EXPECT_EQ(boards2[i]->tx_log, boards_ref2[i]->tx_log);
+  }
+}
+
+TEST(FocBridgeCoreTest, TelemetryCallbacksRunOutsideMutexesAndMayCallGetters) {
+  auto boards = MakeBoardsForCallbacks();
+  double now = 10.0;
+  auto core = MakeBinaryCoreForCallbacks(boards, &now);
+  int board_calls = 0;
+  int debug_calls = 0;
+  int fault_calls = 0;
+  int command_calls = 0;
+  auto exercise_getters = [&]() {
+    (void)core->is_armed();
+    (void)core->is_faulted();
+    (void)core->has_fresh_wheel_feedback(now);
+    (void)core->target_motor_rps();
+    (void)core->measured_wheel_rad_s();
+    (void)core->last_sync_scale();
+  };
+  FocTelemetryCallbacks cb;
+  cb.on_board_state = [&](std::size_t, uint8_t, const sl_proto::DualStateFeedback&) {
+    ++board_calls;
+    exercise_getters();
+  };
+  cb.on_debug = [&](std::size_t, uint8_t, const sl_proto::DebugStateFeedback&) {
+    ++debug_calls;
+    exercise_getters();
+  };
+  cb.on_fault = [&](std::size_t, uint8_t, const sl_proto::FaultEvent&) {
+    ++fault_calls;
+    exercise_getters();
+  };
+  cb.on_command = [&](std::size_t, uint8_t, const sl_proto::DualVelCommand&) {
+    ++command_calls;
+    exercise_getters();
+  };
+  core->SetTelemetryCallbacks(cb);
+
+  ASSERT_TRUE(core->ArmAll());
+  EXPECT_EQ(command_calls, 3);
+  core->OnCmdVel(0.20, 0.0);
+  core->StepControl(now + 0.05);
+  EXPECT_EQ(command_calls, 6);
+
+  boards[0]->rx_queue = DualStateFrameBytes(SampleDualStateFeedback(), 11);
+  ASSERT_TRUE(core->PollRx(0, 0));
+  EXPECT_EQ(board_calls, 1);
+
+  boards[0]->rx_queue = DebugFrameBytes(SampleDebugFeedback(), 12);
+  ASSERT_TRUE(core->PollRx(0, 0));
+  EXPECT_EQ(debug_calls, 1);
+
+  sl_proto::FaultEvent ev;
+  ev.ch = 0;
+  ev.fault_code = sl_proto::kFaultSensor;
+  boards[0]->rx_queue = FaultEventFrameBytes(ev, 13);
+  ASSERT_TRUE(core->PollRx(0, 0));
+  EXPECT_EQ(fault_calls, 1);
+  EXPECT_TRUE(core->is_faulted());
+}
+
+TEST(FocBridgeCoreTest, TelemetryUnknownTypeIdAndBadCrcDebugFireNoCallbacks) {
+  auto boards = MakeBoardsForCallbacks();
+  double now = 10.0;
+  auto core = MakeBinaryCoreForCallbacks(boards, &now);
+  int board_calls = 0;
+  int debug_calls = 0;
+  int fault_calls = 0;
+  int command_calls = 0;
+  FocTelemetryCallbacks cb;
+  cb.on_board_state = [&](std::size_t, uint8_t, const sl_proto::DualStateFeedback&) { ++board_calls; };
+  cb.on_debug = [&](std::size_t, uint8_t, const sl_proto::DebugStateFeedback&) { ++debug_calls; };
+  cb.on_fault = [&](std::size_t, uint8_t, const sl_proto::FaultEvent&) { ++fault_calls; };
+  cb.on_command = [&](std::size_t, uint8_t, const sl_proto::DualVelCommand&) { ++command_calls; };
+  core->SetTelemetryCallbacks(cb);
+
+  const uint8_t unknown_frame[] = {0xAA, 0x55, 0x7F, 0x01, 0x00, 0x00};
+  boards[0]->rx_queue.append(reinterpret_cast<const char*>(unknown_frame), sizeof(unknown_frame));
+  ASSERT_TRUE(core->PollRx(0, 0));
+  EXPECT_EQ(board_calls, 0);
+  EXPECT_EQ(debug_calls, 0);
+  EXPECT_EQ(fault_calls, 0);
+  EXPECT_EQ(command_calls, 0);
+
+  uint8_t bad_crc[sl_proto::FrameSize(sl_proto::kFbDebug)];
+  const std::size_t n = sl_proto::EncodeDebugState(bad_crc, sizeof(bad_crc), 21, SampleDebugFeedback());
+  ASSERT_EQ(n, sizeof(bad_crc));
+  bad_crc[n - 1] ^= 0xFF;
+  boards[0]->rx_queue.append(reinterpret_cast<const char*>(bad_crc), n);
+  ASSERT_TRUE(core->PollRx(0, 0));
+  EXPECT_EQ(board_calls, 0);
+  EXPECT_EQ(debug_calls, 0);
+  EXPECT_EQ(fault_calls, 0);
+  EXPECT_EQ(command_calls, 0);
+  EXPECT_FALSE(core->is_faulted());
+
+  boards[0]->rx_queue = DebugFrameBytes(SampleDebugFeedback(), 22);
+  ASSERT_TRUE(core->PollRx(0, 0));
+  EXPECT_EQ(debug_calls, 1);
+}
+
+TEST(FocBridgeCoreTest, TelemetryExplicitEmptyCallbacksMatchDefaultBehavior) {
+  auto boards_default = MakeBoardsForCallbacks();
+  double now_default = 10.0;
+  auto core_default = MakeBinaryCoreForCallbacks(boards_default, &now_default);
+  ASSERT_TRUE(core_default->ArmAll());
+  core_default->OnCmdVel(0.20, 0.0);
+  core_default->StepControl(now_default + 0.05);
+
+  auto boards = MakeBoardsForCallbacks();
+  double now = 10.0;
+  auto core = MakeBinaryCoreForCallbacks(boards, &now);
+  core->SetTelemetryCallbacks(FocTelemetryCallbacks{});
+  ASSERT_TRUE(core->ArmAll());
+  core->OnCmdVel(0.20, 0.0);
+  core->StepControl(now + 0.05);
+
+  EXPECT_EQ(core->is_armed(), core_default->is_armed());
+  for (std::size_t i = 0; i < boards.size(); ++i) {
+    EXPECT_EQ(boards[i]->tx_log, boards_default[i]->tx_log);
+  }
+}
+
 }  // namespace
 }  // namespace umeonigiri_serial_bridge

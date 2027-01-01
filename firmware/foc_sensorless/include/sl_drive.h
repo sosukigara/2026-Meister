@@ -66,6 +66,7 @@ class SlDrive {
   float inputVoltage() const { return board_.vinVolts(); }
   uint8_t thermalPercent() const;
   void fillBinaryTelemetry(sl_proto::DualStateFeedback* fb, int channel_index) const;
+  void fillDebugTelemetry(sl_proto::DebugStateFeedback* fb, int channel_index) const;
   void clearResyncTelemetryPending() { resync_telem_pending_ = false; }
   bool runPulseIpd(bool verbose = true);
   bool runIdentifyFluxAndDeadTime();

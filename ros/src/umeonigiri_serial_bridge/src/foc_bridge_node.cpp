@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include <geometry_msgs/msg/twist.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -17,6 +18,10 @@
 
 #include "umeonigiri_serial_bridge/foc_bridge_core.hpp"
 #include "umeonigiri_serial_bridge/frames.hpp"
+#include "umeonigiri_serial_bridge/msg/foc_board_state.hpp"
+#include "umeonigiri_serial_bridge/msg/foc_command.hpp"
+#include "umeonigiri_serial_bridge/msg/foc_debug.hpp"
+#include "umeonigiri_serial_bridge/msg/foc_fault_event.hpp"
 
 namespace umeonigiri_serial_bridge {
 namespace {
@@ -71,6 +76,7 @@ class FocBridgeNode final : public rclcpp::Node {
     params.sync_accel_grace_s = declare_parameter<double>("sync_accel_grace_s", 0.30);
     const double raw_control_hz = declare_parameter<double>("control_hz", 20.0);
     const std::string cmd_vel_topic = declare_parameter<std::string>("cmd_vel_topic", "/cmd_vel");
+    const bool publish_debug = declare_parameter<bool>("publish_debug", true);
 
     // Fail fast at startup rather than throwing inside rclcpp::spin callback.
     if (params.baud <= 0) {
@@ -167,6 +173,117 @@ class FocBridgeNode final : public rclcpp::Node {
     wheel_state_msg_.name = {"fl_wheel", "fr_wheel", "ml_wheel",
                              "mr_wheel", "rl_wheel", "rr_wheel"};
     wheel_state_msg_.velocity.assign(6, 0.0);
+
+    board_state_pub_ =
+        create_publisher<umeonigiri_serial_bridge::msg::FocBoardState>("/foc/board_state", 50);
+    if (publish_debug) {
+      debug_pub_ = create_publisher<umeonigiri_serial_bridge::msg::FocDebug>("/foc/debug", 50);
+    }
+    fault_event_pub_ =
+        create_publisher<umeonigiri_serial_bridge::msg::FocFaultEvent>("/foc/fault_event", 10);
+    command_pub_ = create_publisher<umeonigiri_serial_bridge::msg::FocCommand>("/foc/command", 50);
+
+    FocTelemetryCallbacks telemetry;
+    telemetry.on_board_state =
+        [this](std::size_t board_idx, uint8_t seq, const sl_proto::DualStateFeedback& fb) {
+          const auto pub = board_state_pub_;
+          if (!pub || pub->get_subscription_count() == 0) {
+            return;
+          }
+          umeonigiri_serial_bridge::msg::FocBoardState msg;
+          msg.header.stamp = now();
+          msg.board = static_cast<uint8_t>(board_idx);
+          msg.seq = seq;
+          msg.wheel_mrad = {fb.m0.wheel_mrad, fb.m1.wheel_mrad};
+          msg.vel_rps_x100 = {fb.m0.vel_rps_x100, fb.m1.vel_rps_x100};
+          msg.iq_ma = {fb.m0.iq_ma, fb.m1.iq_ma};
+          msg.id_ma = {fb.m0.id_ma, fb.m1.id_ma};
+          msg.st_flags = {fb.m0.st_flags, fb.m1.st_flags};
+          msg.vin_mv = fb.vin_mv;
+          msg.ibus_ma = fb.ibus_ma;
+          msg.thermal_pct = fb.thermal_pct;
+          msg.fault_code = fb.fault_code;
+          msg.rx_crc_err = fb.rx_crc_err;
+          pub->publish(msg);
+        };
+    if (publish_debug) {
+      telemetry.on_debug =
+          [this](std::size_t board_idx, uint8_t seq, const sl_proto::DebugStateFeedback& fb) {
+            const auto pub = debug_pub_;
+            if (!pub || pub->get_subscription_count() == 0) {
+              return;
+            }
+            umeonigiri_serial_bridge::msg::FocDebug msg;
+            msg.header.stamp = now();
+            msg.board = static_cast<uint8_t>(board_idx);
+            msg.seq = seq;
+            msg.uptime_ms = fb.uptime_ms;
+            msg.loop_foc_hz_x10 = fb.loop_foc_hz_x10;
+            msg.rx_crc_err = fb.rx_crc_err;
+            msg.tx_drop = fb.tx_drop;
+            msg.guard_tripped = fb.guard_tripped;
+            msg.fault_code = fb.fault_code;
+            for (std::size_t i = 0; i < 6; ++i) {
+              msg.as5600_stats[i] = fb.as5600_stats[i];
+            }
+            const sl_proto::DebugChannel& c0 = fb.ch[0];
+            const sl_proto::DebugChannel& c1 = fb.ch[1];
+            msg.vel_cmd_rps_x100 = {c0.vel_cmd_rps_x100, c1.vel_cmd_rps_x100};
+            msg.vel_obs_rps_x100 = {c0.vel_obs_rps_x100, c1.vel_obs_rps_x100};
+            msg.vq_mv = {c0.vq_mv, c1.vq_mv};
+            msg.vd_mv = {c0.vd_mv, c1.vd_mv};
+            msg.iq_cmd_ma = {c0.iq_cmd_ma, c1.iq_cmd_ma};
+            msg.id_cmd_ma = {c0.id_cmd_ma, c1.id_cmd_ma};
+            msg.iq_ma = {c0.iq_ma, c1.iq_ma};
+            msg.id_ma = {c0.id_ma, c1.id_ma};
+            msg.ilim_ma = {c0.ilim_ma, c1.ilim_ma};
+            msg.peak_ma = {c0.peak_ma, c1.peak_ma};
+            msg.integrator_ma = {c0.integrator_ma, c1.integrator_ma};
+            msg.outer_trim_rps_x100 = {c0.outer_trim_rps_x100, c1.outer_trim_rps_x100};
+            msg.phase_err_cdeg = {c0.phase_err_cdeg, c1.phase_err_cdeg};
+            msg.as5600_raw = {c0.as5600_raw, c1.as5600_raw};
+            msg.flux_permille = {c0.flux_permille, c1.flux_permille};
+            msg.disturb_d_mv = {c0.disturb_d_mv, c1.disturb_d_mv};
+            msg.theta_flux_cdeg = {c0.theta_flux_cdeg, c1.theta_flux_cdeg};
+            msg.state = {c0.state, c1.state};
+            msg.flags = {c0.flags, c1.flags};
+            msg.resync_count = {c0.resync_count, c1.resync_count};
+            msg.fault_reason = {c0.fault_reason, c1.fault_reason};
+            pub->publish(msg);
+          };
+    }
+    telemetry.on_fault = [this](std::size_t board_idx, uint8_t seq,
+                                const sl_proto::FaultEvent& ev) {
+      (void)seq;
+      const auto pub = fault_event_pub_;
+      if (!pub || pub->get_subscription_count() == 0) {
+        return;
+      }
+      umeonigiri_serial_bridge::msg::FocFaultEvent msg;
+      msg.header.stamp = now();
+      msg.board = static_cast<uint8_t>(board_idx);
+      msg.ch = ev.ch;
+      msg.fault_code = ev.fault_code;
+      msg.peak_ma = ev.peak_ma;
+      msg.vin_mv = ev.vin_mv;
+      msg.uptime_ms = ev.uptime_ms;
+      pub->publish(msg);
+    };
+    telemetry.on_command =
+        [this](std::size_t board_idx, uint8_t seq, const sl_proto::DualVelCommand& cmd) {
+          const auto pub = command_pub_;
+          if (!pub || pub->get_subscription_count() == 0) {
+            return;
+          }
+          umeonigiri_serial_bridge::msg::FocCommand msg;
+          msg.header.stamp = now();
+          msg.board = static_cast<uint8_t>(board_idx);
+          msg.seq = seq;
+          msg.m_rps_x100 = {cmd.m0_rps_x100, cmd.m1_rps_x100};
+          msg.flags = cmd.flags;
+          pub->publish(msg);
+        };
+    core_->SetTelemetryCallbacks(std::move(telemetry));
 
     arm_srv_ = create_service<std_srvs::srv::Trigger>(
         "/foc/arm",
@@ -288,6 +405,10 @@ class FocBridgeNode final : public rclcpp::Node {
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr estop_pub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr estop_sub_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr wheel_pub_;
+  rclcpp::Publisher<umeonigiri_serial_bridge::msg::FocBoardState>::SharedPtr board_state_pub_;
+  rclcpp::Publisher<umeonigiri_serial_bridge::msg::FocDebug>::SharedPtr debug_pub_;
+  rclcpp::Publisher<umeonigiri_serial_bridge::msg::FocFaultEvent>::SharedPtr fault_event_pub_;
+  rclcpp::Publisher<umeonigiri_serial_bridge::msg::FocCommand>::SharedPtr command_pub_;
   sensor_msgs::msg::JointState wheel_state_msg_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr arm_srv_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr stop_srv_;
