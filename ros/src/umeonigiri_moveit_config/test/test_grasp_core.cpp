@@ -728,6 +728,28 @@ bool test_audit_bugfix_regressions()
       return false;
     }
   }
+  // Rear-folded, nonvertical Cartesian motion stays continuous with l2 > l1.
+  {
+    ArmGeometry geom;
+    geom.l2 = 0.34;
+    const Joint4 start_q{0.0, 1.40, -2.60, -0.80};
+    const Joint4 goal_q{0.0, 1.38, -2.58, -0.80};
+    const auto start_fk = forward_kinematics_4dof(start_q, geom);
+    const auto goal_fk = forward_kinematics_4dof(goal_q, geom);
+    if (start_fk.x >= 0.0 || goal_fk.x >= 0.0) {return false;}
+    auto traj = build_cartesian_linear_trajectory(
+        start_q, Vec3{goal_fk.x, goal_fk.y, goal_fk.z}, geom,
+        0.10, 0.65, 0.55, 0.35, 16, true, -goal_fk.pitch, false);
+    if (!traj.has_value() || traj->size() != 17) {return false;}
+    for (const auto & point : *traj) {
+      const auto fk = forward_kinematics_4dof(point.positions, geom);
+      if (fk.x >= 0.0 || point.positions[1] < geom.limits[1].first ||
+        point.positions[1] > geom.limits[1].second)
+      {
+        return false;
+      }
+    }
+  }
   // Base motion invalidates the old camera ray and the joint pose used to project it.
   {
     double scan_u = 120.0;

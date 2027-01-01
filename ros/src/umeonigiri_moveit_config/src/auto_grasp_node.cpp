@@ -2450,21 +2450,24 @@ private:
 
 cleanup:
     if (!cycle_completed && !mission_done && rclcpp::ok()) {
-      set_state("RECOVERY");
+      const bool estop_active = estop_active_.load();
+      set_state(estop_active ? "ESTOP" : "RECOVERY");
       cmd_vel_pub_->publish(geometry_msgs::msg::Twist());
-      Joint4 q_now{};
-      {
-        std::lock_guard<std::mutex> lk(mtx_);
-        q_now = current_joints_;
+      if (!estop_active) {
+        Joint4 q_now{};
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          q_now = current_joints_;
+        }
+        // Route through a high-clearance waypoint if returning from a flipped elbow (e.g. drop pose)
+        // so the forearm clears the top-mounted LiDAR.
+        if (std::abs(grasp_cfg_.look_floor_joints[2] - q_now[2]) > 1.5) {
+          const Joint4 clear_q{q_now[0], 0.0, 0.0, 0.0};
+          move_joint_quintic(clear_q);
+        }
+        command_gripper(grasp_cfg_.gripper_open_m);
+        move_joint_quintic(grasp_cfg_.look_floor_joints);
       }
-      // Route through a high-clearance waypoint if returning from a flipped elbow (e.g. drop pose)
-      // so the forearm clears the top-mounted LiDAR.
-      if (std::abs(grasp_cfg_.look_floor_joints[2] - q_now[2]) > 1.5) {
-        const Joint4 clear_q{q_now[0], 0.0, 0.0, 0.0};
-        move_joint_quintic(clear_q);
-      }
-      command_gripper(grasp_cfg_.gripper_open_m);
-      move_joint_quintic(grasp_cfg_.look_floor_joints);
     }
     last_cycle_end_.store(monotonic_sec());
     {
