@@ -155,6 +155,7 @@ class AckermannImuOdometry {
         const double wy = cfg_.wheel_y_m[static_cast<std::size_t>(kWheel[k])];
         const double vx_ref = cmd_fresh ? cmd_vx_ : prev_vx_;
         const double wz_ref = cmd_fresh ? cmd_wz_ : prev_wz_;
+        const double denom = vx_ref - wz_ref * wy;
         const double target = SteeringFallbackTarget(vx_ref, wz_ref, wx, wy, denom,
                                                      max_steer);
         const double delta = std::clamp(alpha * (target - steer_est_[k]), -max_step, max_step);
@@ -288,6 +289,7 @@ class AckermannImuOdometry {
     return std::clamp(WrapSteerToHalfPi(std::atan2(wz_ref * wx, denom)),
                       -max_steer, max_steer);
   }
+ private:
   OdometryConfig cfg_;
   double max_kappa_ = 0.0;
   double max_pivot_wz_ = 0.0;
