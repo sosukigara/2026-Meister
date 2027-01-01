@@ -240,7 +240,6 @@ class ExactPathTracker : public nav2_core::Controller {
       telemetry_pub_->on_deactivate();
     }
     clearance_speed_scale_ = 1.0;
-    lateral_bias_m_ = 0.0;
     core_.Reset();
     if (clock_) {
       last_cmd_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
@@ -419,12 +418,8 @@ class ExactPathTracker : public nav2_core::Controller {
         }
         core_.OverrideLastCommand(cmd.vx, cmd.wz);
       }
-      // Do not inject open-loop lateral_bias_m into cmd.wz here: it fights ExactPathTracker's
-      // closed-loop tracking, introduces CTE spikes, and swings the rear overhang into obstacles.
-      lateral_bias_m_ = 0.0;
     } else {
       clearance_speed_scale_ = std::min(1.0, clearance_speed_scale_ + 1.5 * dt);
-      lateral_bias_m_ = 0.0;
     }
 
     PublishTelemetry(now, robot, cmd, velocity, dt, goal_checker_nudged, /*blocked=*/false);
@@ -452,7 +447,6 @@ class ExactPathTracker : public nav2_core::Controller {
   void reset() override {
     std::lock_guard<std::mutex> lock(state_mutex_);
     clearance_speed_scale_ = 1.0;
-    lateral_bias_m_ = 0.0;
     core_.Reset();
     if (clock_) {
       last_cmd_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
@@ -464,7 +458,6 @@ class ExactPathTracker : public nav2_core::Controller {
     bool blocked{false};
     double speed_scale{1.0};
     unsigned char max_cost{0};
-    double lateral_bias_m{0.0};
   };
 
   ForwardClearance EvaluateForwardClearance(const geometry_msgs::msg::PoseStamped& local_pose,
@@ -569,7 +562,6 @@ class ExactPathTracker : public nav2_core::Controller {
     res.blocked = out.blocked;
     res.speed_scale = out.speed_scale;
     res.max_cost = out.max_cost;
-    res.lateral_bias_m = out.lateral_bias_m;
     return res;
   }
 
@@ -663,7 +655,6 @@ class ExactPathTracker : public nav2_core::Controller {
   mutable ForwardClearanceChecker clearance_checker_;
   mutable std::vector<Point2D> footprint_scratch_;
   double clearance_speed_scale_{1.0};
-  double lateral_bias_m_{0.0};
   std::mutex steer_mutex_;
   double latest_steer_avg_rad_{0.0};
   rclcpp::Time latest_steer_time_{0, 0, RCL_ROS_TIME};

@@ -32,6 +32,9 @@ struct ActiveSuspensionConfig {
   double stall_speed_ratio{0.20};
   // Exceed 4WS fork slew time (~0.5 s) after pivot turns so normal flat-ground starts never trigger stair gait.
   double stall_trigger_sec{0.85};
+  // Faster stall confirmation when IMU pitch already indicates step contact (~5.7 deg nose tilt).
+  double pitch_trigger_rad{0.10};
+  double pitch_stall_trigger_sec{0.30};
   double post_turn_grace_sec{0.80};
   double speed_filter_alpha{0.25};
 
@@ -39,6 +42,11 @@ struct ActiveSuspensionConfig {
   double mid_lift_sec{0.90};
   double rear_lift_sec{0.80};
   double settle_sec{0.40};
+  // Distance-based early phase advance (matches ~303.75 mm axle spacing); timer bounds remain as fallback.
+  double min_phase_sec{0.25};
+  double front_lift_dist_m{0.30};
+  double mid_lift_dist_m{0.30};
+  double rear_lift_dist_m{0.30};
   double abort_loss_sec{0.50};
   double cycle_cooldown_sec{1.50};
 
@@ -57,6 +65,8 @@ struct ActiveSuspensionInput {
   double cmd_wz_rads{0.0};
   double meas_vx_mps{0.0};
   bool has_odom{false};
+  double pitch_rad{0.0};
+  bool has_imu{false};
 };
 
 struct ActiveSuspensionOutput {
@@ -81,6 +91,7 @@ class ActiveSuspensionCore {
   ActiveSuspensionConfig cfg_;
   SuspensionPhase phase_{SuspensionPhase::kIdle};
   double phase_elapsed_sec_{0.0};
+  double phase_travel_m_{0.0};
   double stall_accum_sec_{0.0};
   double abort_accum_sec_{0.0};
   double cooldown_rem_sec_{0.0};

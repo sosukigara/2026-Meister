@@ -233,19 +233,6 @@ ForwardClearanceResult ForwardClearanceChecker::Evaluate(
                         static_cast<double>(kInscribedInflated - kSlowdownCostThreshold);
     res.speed_scale = std::clamp(1.0 - 0.5 * frac, 0.5, 1.0);
   }
-  auto sample_cost = [&](double wx, double wy) -> double {
-    std::size_t mx = 0, my = 0;
-    if (!world_to_cell(wx, wy, mx, my)) return 0.0;
-    const uint8_t c = char_map[my * stride_x + mx];
-    if (c == kNoInformation) return 0.0;
-    return static_cast<double>(std::min<uint8_t>(c, 252));
-  };
-  const double look = 0.30, side = 0.24;
-  const double ax = start_x + look * std::cos(yaw);
-  const double ay = start_y + look * std::sin(yaw);
-  const double cl = sample_cost(ax - side * std::sin(yaw), ay + side * std::cos(yaw));
-  const double cr = sample_cost(ax + side * std::sin(yaw), ay - side * std::cos(yaw));
-  res.lateral_bias_m = std::clamp(0.15 * (cr - cl) / 140.0, -0.15, 0.15);
   return res;
 }
 

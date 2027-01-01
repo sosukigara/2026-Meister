@@ -98,7 +98,7 @@ controller_server:
       wheelbase_m: 0.6075
       max_steer_rate_rad_s: 2.2
       steer_align_tolerance_rad: 0.10
-      steer_align_timeout_s: 0.0
+      steer_align_timeout_s: 0.6
       steer_time_constant_s: 0.04
       enable_bidirectional_terminal: true
       terminal_max_reverse_m: 0.15
@@ -140,8 +140,8 @@ planner_server:
       plugin: "umeonigiri_autonomy::ShortestSmoothPlanner"
       allow_unknown: true
       cost_weight: 0.15
-      # Strictly below ExactPathTracker slowdown threshold (200) to avoid self-induced braking near walls.
-      safety_cost: 175
+      # Keep a 15-cost margin below ExactPathTracker slowdown threshold (180) to avoid self-induced braking near walls.
+      safety_cost: 165
       goal_tolerance_m: 0.10
       sample_spacing_m: 0.015
       # ~28% steering margin above physical 0.70 m R_min so feedback retains inward turning headroom on curves.
