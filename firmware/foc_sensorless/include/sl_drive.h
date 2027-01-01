@@ -63,8 +63,10 @@ class SlDrive {
   float thermalScale() const { return thermal_scale_; }
   uint8_t faultCode() const { return fault_code_; }
   float phaseCurrentPeak() const { return last_peak_a_; }
+  float inputVoltage() const { return board_.vinVolts(); }
   uint8_t thermalPercent() const;
   void fillBinaryTelemetry(sl_proto::DualStateFeedback* fb, int channel_index) const;
+  void clearResyncTelemetryPending() { resync_telem_pending_ = false; }
   bool runPulseIpd(bool verbose = true);
   bool runIdentifyFluxAndDeadTime();
   bool saveCalibrationToNvs();

@@ -238,7 +238,8 @@ void setup() {
 void loop() {
   const uint32_t now = millis();
   const bool need_draw = (now - g_last_draw_ms) >= meister_imu::config::kDrawIntervalMs;
-  if (g_sample_dirty.exchange(false, std::memory_order_acq_rel) || need_draw) {
+  if (need_draw) {
+    g_sample_dirty.exchange(false, std::memory_order_acq_rel);
     meister_imu::protocol::Sample sample;
     meister_imu::RawImu raw;
     portENTER_CRITICAL(&g_sample_mux);
@@ -249,8 +250,5 @@ void loop() {
                 g_tx_ok.load(std::memory_order_relaxed));
     g_last_draw_ms = now;
   }
-
-  M5.update();
-  // Accidental screen touches no longer reset yaw; yaw adaptation is IMU-task owned.
-  delay(5);
+  // Touch input is unused; M5.update() accesses In_I2C concurrently with ImuTask.
 }

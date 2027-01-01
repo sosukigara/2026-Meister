@@ -69,18 +69,21 @@ bool PwmServoChannel::setAngleTenths(int16_t tenths) {
       targetDuty = maxDuty;
     }
   }
-  // Explicit ramp after boot/E-STOP release: never jump from 0/last duty to the new target.
   static constexpr uint32_t kRampMs = 300;
   const uint32_t now_us = micros();
-  uint32_t maxStep = maxDuty;
+  const uint32_t minPulseDuty = static_cast<uint32_t>(
+      (static_cast<uint64_t>(minUs_) * freqHz_ * (1ULL << resolutionBits_)) / 1000000ULL);
+  const uint32_t maxPulseDuty = static_cast<uint32_t>(
+      (static_cast<uint64_t>(maxUs_) * freqHz_ * (1ULL << resolutionBits_)) / 1000000ULL);
+  uint32_t maxStep = 0;
   if (!has_duty_) {
-    // First command after boot/disable: one 10 ms slice so a stationary target ramps smoothly.
-    maxStep = static_cast<uint32_t>((static_cast<uint64_t>(maxDuty) * 10ULL) / kRampMs);
+    last_duty_ = targetDuty;
   } else {
     const uint32_t dt_us =
         (now_us - last_write_us_ > 1000000u) ? 1000000u : (now_us - last_write_us_);
-    maxStep = static_cast<uint32_t>((static_cast<uint64_t>(maxDuty) * dt_us) /
-                                    (static_cast<uint64_t>(kRampMs) * 1000ULL));
+    maxStep = static_cast<uint32_t>(
+        (static_cast<uint64_t>(maxPulseDuty - minPulseDuty) * dt_us) /
+        (static_cast<uint64_t>(kRampMs) * 1000ULL));
   }
   uint32_t duty = targetDuty;
   if (targetDuty > last_duty_ && targetDuty - last_duty_ > maxStep) {

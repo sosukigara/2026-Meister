@@ -234,6 +234,10 @@ void handleLine(const char* line) {
       break;
     case 'R':
       if (has_arg) activeDrive().setResistance(val);
+      else {
+        Serial.print(F("#ROLE "));
+        Serial.println(sl_cfg::kRoleName);
+      }
       break;
     case 'H':
       if (has_arg) activeDrive().setInductanceMilliHenry(val);
@@ -307,12 +311,12 @@ void handleLine(const char* line) {
   }
 }
 
-void sendFaultEvent(int ch, uint8_t code) {
+void sendFaultEvent(int ch, uint8_t code, float peak_a, float vin_v) {
   sl_proto::FaultEvent ev;
   ev.ch = static_cast<uint8_t>(ch);
   ev.fault_code = code;
-  ev.peak_ma = 0;
-  ev.vin_mv = static_cast<uint16_t>(sl_cfg::kSupplyVolts * 1000.0f);
+  ev.peak_ma = static_cast<uint16_t>(std::min(65535.0f, std::max(0.0f, peak_a) * 1000.0f));
+  ev.vin_mv = static_cast<uint16_t>(std::min(65535.0f, std::max(0.0f, vin_v) * 1000.0f));
   ev.uptime_ms = millis();
   uint8_t buf[sl_proto::kMaxFrameSize];
   const size_t n = sl_proto::EncodeFaultEvent(buf, sizeof(buf), bin_tx_seq++, ev);
@@ -401,27 +405,29 @@ void handleBinaryFrame(const sl_proto::Frame& f) {
       sl_proto::CalibOp op;
       uint8_t mask = 0;
       if (!sl_proto::DecodeCalib(f, &op, &mask)) return;
-      (void)mask;
-      // Binary calibration must disarm and stop both channels before blocking calibration.
       clearAllBridgeCmdActive();
       guard.disarm();
       stopAllDrives();
-      switch (op) {
-        case sl_proto::kCalibCurrentSense:
-          activeDrive().calibrateCurrentSense();
-          break;
-        case sl_proto::kCalibStep2:
-          activeDrive().runStep2CharacteriseMotor(sl_cfg::kCharVoltageDefaultV);
-          break;
-        case sl_proto::kCalibIdFlux:
-          activeDrive().runIdentifyFluxAndDeadTime();
-          break;
-        case sl_proto::kCalibSaveNvs:
-          activeDrive().saveCalibrationToNvs();
-          break;
-        default:
-          break;
-      }
+      const auto runCalibration = [&](SlDrive& drive, uint8_t channel) {
+        bool ok = false;
+        switch (op) {
+          case sl_proto::kCalibCurrentSense: ok = drive.calibrateCurrentSense(); break;
+          case sl_proto::kCalibStep2: ok = drive.runStep2CharacteriseMotor(sl_cfg::kCharVoltageDefaultV); break;
+          case sl_proto::kCalibIdFlux: ok = drive.runIdentifyFluxAndDeadTime(); break;
+          case sl_proto::kCalibSaveNvs: ok = drive.saveCalibrationToNvs(); break;
+          default: return;
+        }
+        sl_proto::CalibAck ack{static_cast<uint8_t>(op), channel, static_cast<uint8_t>(ok ? 0 : 1), 0, 0};
+        uint8_t out[sl_proto::kMaxFrameSize];
+        const size_t n = sl_proto::EncodeCalibAck(out, sizeof(out), bin_tx_seq++, ack);
+        if (n > 0) Serial.write(out, n);
+      };
+#if FOC_DUAL_CHANNEL
+      if (mask & 0x01) runCalibration(drive0, 0);
+      if (mask & 0x02) runCalibration(drive1, 1);
+#else
+      if (mask & 0x01) runCalibration(drive0, 0);
+#endif
       break;
     }
     default:
@@ -608,6 +614,10 @@ void loop() {
       const size_t n = sl_proto::EncodeDualState(out, sizeof(out), bin_tx_seq++, fb);
       if (n > 0 && Serial.availableForWrite() >= static_cast<int>(n)) {
         Serial.write(out, n);
+        drive0.clearResyncTelemetryPending();
+#if FOC_DUAL_CHANNEL
+        drive1.clearResyncTelemetryPending();
+#endif
       }
     }
     for (int ch = 0; ch < kNumChannels; ++ch) {
@@ -627,9 +637,12 @@ void loop() {
             static_cast<uint8_t>(0)
 #endif
         );
-        sendFaultEvent(ch, code);
-        sendFaultEvent(ch, code);
-        sendFaultEvent(ch, code);
+#if FOC_DUAL_CHANNEL
+        SlDrive& drive = (ch == 0) ? drive0 : drive1;
+#else
+        SlDrive& drive = drive0;
+#endif
+        sendFaultEvent(ch, code, drive.phaseCurrentPeak(), drive.inputVoltage());
       } else if (!f) {
         fault_reported[ch] = false;
       }

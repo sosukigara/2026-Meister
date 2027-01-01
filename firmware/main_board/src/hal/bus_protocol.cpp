@@ -232,6 +232,10 @@ bool IsReadRequestEcho(const Status& status, uint8_t id, uint8_t address, uint8_
          status.data != nullptr && status.data[0] == address && status.data[1] == length;
 }
 
+bool IsPingRequestEcho(const Status& status, uint8_t id) {
+  return status.id == id && status.error == feetech::kInstPing && status.data_length == 0;
+}
+
 const char* ErrorName(uint8_t error_bit) {
   if ((error_bit & feetech::kErrVoltage) != 0) {
     return "電圧異常";

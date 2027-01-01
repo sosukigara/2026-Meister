@@ -44,7 +44,8 @@ class StsBus {
   bool writeMotionProfile(uint8_t id, uint16_t speedStepsPerSec, uint8_t accel);
   bool writeGoalPos(uint8_t id, uint16_t steps);
   bool syncWriteGoalPos(const uint8_t* ids, const uint16_t* steps, size_t count);
-  bool readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs = 3000);
+  bool readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs = 3000,
+                      bool ignoreBackoff = false);
   // Burst-read SRAM 56..65 (10 bytes): position, speed, load, voltage, temp, status.
   bool readServoTelemetry(uint8_t id, StsTelemetry* out, uint32_t timeoutUs = 3000);
   bool ping(uint8_t id, uint32_t timeoutUs = 3000);

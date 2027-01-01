@@ -381,6 +381,16 @@ void test_read_request_echo_is_not_accepted_as_status(void) {
   TEST_ASSERT_FALSE(bus::IsReadRequestEcho(st, 0x05, feetech::reg::sram::kPresentPosL, 2));
 }
 
+void test_ping_request_echo_is_not_a_success_response(void) {
+  uint8_t request[8];
+  const size_t n = bus::BuildPing(request, sizeof(request), 0x05);
+  Status status;
+  TEST_ASSERT_TRUE(bus::ParseStatus(request, n, &status));
+  TEST_ASSERT_TRUE(bus::IsPingRequestEcho(status, 0x05));
+  TEST_ASSERT_FALSE(bus::IsPingRequestEcho(status, 0x06));
+  TEST_ASSERT_FALSE(bus::IsPingRequestEcho(kStatusB, 0x06));
+}
+
 void test_broadcast_write_torque_off_packet(void) {
   uint8_t buf[16];
   const uint8_t off = 0;
@@ -524,6 +534,19 @@ void test_unwrapped_boundary_wrap_and_no_stick(void) {
   TEST_ASSERT_EQUAL_INT16(3598, feetech::CenteredStepsToTenthsUnwrapped(4094, 0, 0, 3600));
 }
 
+void test_unwrapped_zero_boundary_repeats_stably(void) {
+  int16_t near_min = 0;
+  for (int i = 0; i < 8; ++i) {
+    near_min = feetech::CenteredStepsToTenthsUnwrapped(4095, near_min, 0, 3600);
+    TEST_ASSERT_EQUAL_INT16(0, near_min);
+  }
+  int16_t near_max = 3600;
+  for (int i = 0; i < 8; ++i) {
+    near_max = feetech::CenteredStepsToTenthsUnwrapped(0, near_max, 0, 3600);
+    TEST_ASSERT_EQUAL_INT16(3600, near_max);
+  }
+}
+
 int main(void) {
   UNITY_BEGIN();
 
@@ -557,11 +580,13 @@ int main(void) {
   RUN_TEST(test_present_position_sign_bit_is_handled);
   RUN_TEST(test_broadcast_write_torque_off_packet);
   RUN_TEST(test_read_request_echo_is_not_accepted_as_status);
+  RUN_TEST(test_ping_request_echo_is_not_a_success_response);
   RUN_TEST(test_degrees_steps_roundtrip);
   RUN_TEST(test_status_parser_checksum_0xff_not_reinterpreted_as_header);
   RUN_TEST(test_status_parser_zero_max_items_preserves_data);
   RUN_TEST(test_tenths_to_centered_steps);
   RUN_TEST(test_unwrapped_boundary_wrap_and_no_stick);
+  RUN_TEST(test_unwrapped_zero_boundary_repeats_stably);
 
   return UNITY_END();
 }

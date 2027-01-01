@@ -159,8 +159,9 @@ bool StsBus::syncWriteGoalPos(const uint8_t* ids, const uint16_t* steps,
   return true;
 }
 
-bool StsBus::readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs) {
-  if (!ready_ || outSteps == nullptr || isIdBackedOff(id)) {
+bool StsBus::readPresentPos(uint8_t id, uint16_t* outSteps, uint32_t timeoutUs,
+                            bool ignoreBackoff) {
+  if (!ready_ || outSteps == nullptr || (!ignoreBackoff && isIdBackedOff(id))) {
     return false;
   }
   while (Serial1.available() > 0) {
@@ -317,7 +318,8 @@ bool StsBus::ping(uint8_t id, uint32_t timeoutUs) {
       }
       parser.feed(&byte, 1);
       bus::Status st;
-      if (parser.drain(&st, 1) > 0 && st.id == id && st.data_length == 0) {
+      if (parser.drain(&st, 1) > 0 && st.id == id && st.data_length == 0 &&
+          !bus::IsPingRequestEcho(st, id)) {
         if (st.has_error()) {
           lastServoError_ |= st.error;
         }
@@ -390,7 +392,7 @@ bool BusServoChannel::begin() {
   uint16_t presentSteps = 0;
   bool readOk = false;
   for (uint8_t attempt = 0; attempt < kMaxBootAttempts; ++attempt) {
-    if (bus_.readPresentPos(id_, &presentSteps)) {
+    if (bus_.readPresentPos(id_, &presentSteps, 3000, true)) {
       readOk = true;
       break;
     }
@@ -445,14 +447,14 @@ bool BusServoChannel::holdPresentPosition(uint32_t timeoutUs) {
     return false;
   }
   uint16_t presentSteps = 0;
-  if (!bus_.readPresentPos(id_, &presentSteps, timeoutUs)) {
+  if (!bus_.readPresentPos(id_, &presentSteps, timeoutUs, true)) {
     return false;
   }
   return bus_.writeGoalPos(id_, presentSteps);
 }
 
 bool BusServoChannel::enableTorqueAtPresentPos(uint32_t timeoutUs) {
-  if (!ready_) {
+  if (!ready_ && !begin()) {
     return false;
   }
   if (!holdPresentPosition(timeoutUs)) {

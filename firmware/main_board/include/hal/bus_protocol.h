@@ -43,6 +43,7 @@ bool ParseStatus(const uint8_t* buf, size_t len, Status* out);
 // A READ request packet is itself a checksum-valid Status-shaped frame (error=READ instruction,
 // payload={address, length}); reject it explicitly so a TX echo is never accepted as data.
 bool IsReadRequestEcho(const Status& status, uint8_t id, uint8_t address, uint8_t length);
+bool IsPingRequestEcho(const Status& status, uint8_t id);
 size_t StatusPacketSize(const uint8_t* buf, size_t len);
 const char* ErrorName(uint8_t error_bit);
 

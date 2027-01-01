@@ -217,23 +217,18 @@ bool Arm::enableTorqueAtPresentPos() {
 void Arm::holdSafeState() {
 #if !defined(MSTE_SERVO_DRIVER_DEBUG) && MSTE_ENABLE_BUS_SERVO
   static constexpr uint8_t kJointIdxForBus[3] = {0, 2, 3};
+  static constexpr uint32_t kFeedbackStaleMs = 1000;
+  const uint32_t now = millis();
   for (uint8_t i = 0; i < 3; ++i) {
-    bool held = false;
-    for (uint8_t attempt = 0; attempt < 3; ++attempt) {
-      if (armBusServos_[i].holdPresentPosition(config::kBusRespTimeoutUs)) {
-        held = true;
-        break;
-      }
-    }
-    if (!held) {
-      const int16_t cached = lastFeedbackTenths_[kJointIdxForBus[i]];
-      if (cached >= 0) {
-        armBusServos_[i].setAngleTenths(cached);
-      } else {
-        // Never drop torque on a bus failure: keep holding the last goal position.
-        MSTE_LOG("[failsafe] arm hold failed without cached angle id=%u\n",
-                 static_cast<unsigned>(armBusServos_[i].id()));
-      }
+    if (armBusServos_[i].holdPresentPosition(config::kBusRespTimeoutUs)) continue;
+    const uint8_t joint = kJointIdxForBus[i];
+    const bool fresh = lastFeedbackMs_[joint] != 0 &&
+        static_cast<uint32_t>(now - lastFeedbackMs_[joint]) <= kFeedbackStaleMs;
+    if (fresh && lastFeedbackTenths_[joint] >= 0) {
+      armBusServos_[i].setAngleTenths(lastFeedbackTenths_[joint]);
+    } else {
+      MSTE_LOG("[failsafe] stale arm feedback; keeping torque id=%u\n",
+               static_cast<unsigned>(armBusServos_[i].id()));
     }
   }
 #endif

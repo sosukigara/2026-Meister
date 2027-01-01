@@ -211,12 +211,10 @@ inline int16_t CenteredStepsToTenthsUnwrapped(uint16_t steps, int16_t prevTenths
   const bool prevNearMax = (rangeMaxTenths - prevTenths) < kBoundaryMarginTenths;
   const bool curNearMin = (cur - rangeMinTenths) < kBoundaryMarginTenths;
   const bool curNearMax = (rangeMaxTenths - cur) < kBoundaryMarginTenths;
-  if (diff > 1800 && prevNearMin && curNearMax &&
-      prevTenths > rangeMinTenths) {
+  if (diff > 1800 && prevNearMin && curNearMax) {
     return rangeMinTenths;
   }
-  if (diff < -1800 && prevNearMax && curNearMin &&
-      prevTenths < rangeMaxTenths) {
+  if (diff < -1800 && prevNearMax && curNearMin) {
     return rangeMaxTenths;
   }
   return cur;

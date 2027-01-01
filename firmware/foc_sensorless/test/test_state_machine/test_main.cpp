@@ -1117,6 +1117,7 @@ void test_sl_protocol_roundtrip_and_stream() {
   TEST_ASSERT_EQUAL_INT32(12345, out.m0.wheel_mrad);
   TEST_ASSERT_EQUAL_UINT16(11800, out.vin_mv);
   TEST_ASSERT_EQUAL_UINT8(42, out.thermal_pct);
+  TEST_ASSERT_EQUAL_UINT16(2400, out.ibus_ma);
 
   const size_t vel_n = sl_proto::EncodeDualVel(buf, sizeof(buf), 0x2A, cmd);
   sl_proto::StreamDecoder dec;
@@ -1140,6 +1141,7 @@ void test_sl_protocol_fault_event_and_calib_ack() {
   TEST_ASSERT_EQUAL_UINT8(1, out.ch);
   TEST_ASSERT_EQUAL_UINT8(sl_proto::kFaultThermalI2t, out.fault_code);
   TEST_ASSERT_EQUAL_UINT16(2200, out.peak_ma);
+  TEST_ASSERT_EQUAL_UINT16(11200, out.vin_mv);
   TEST_ASSERT_EQUAL_UINT32(98765, out.uptime_ms);
 
   sl_proto::CalibAck ack{sl_proto::kCalibIdFlux, 0, 0, 3060, 200};
@@ -1149,7 +1151,16 @@ void test_sl_protocol_fault_event_and_calib_ack() {
   TEST_ASSERT_TRUE(sl_proto::DecodeCalibAck(f, &aout));
   TEST_ASSERT_EQUAL_INT32(3060, aout.val0_x1000);
   TEST_ASSERT_EQUAL_INT32(200, aout.val1_x1000);
+  n = sl_proto::EncodeCalib(buf, sizeof(buf), 11, sl_proto::kCalibCurrentSense, 0x02);
+  TEST_ASSERT_TRUE(sl_proto::ParseFrame(buf, n, &f));
+  sl_proto::CalibOp op;
+  uint8_t channelMask = 0;
+  TEST_ASSERT_TRUE(sl_proto::DecodeCalib(f, &op, &channelMask));
+  TEST_ASSERT_EQUAL_UINT8(sl_proto::kCalibCurrentSense, op);
+  TEST_ASSERT_EQUAL_UINT8(0x02, channelMask);
+
 }
+
 
 namespace {
 

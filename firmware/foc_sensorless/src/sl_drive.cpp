@@ -733,7 +733,13 @@ bool SlDrive::calibrateCurrentSense() {
   }
   cs_aligned_ = false;
   const bool ok = ensureCurrentSenseAligned(false);
+#if FOC_DUAL_CHANNEL
+  Serial.print(F("#M"));
+  Serial.print(channel_id_);
+  Serial.println(ok ? F(" CAL_OK") : F(" CAL_FAIL"));
+#else
   Serial.println(ok ? F("#CAL_OK") : F("#CAL_FAIL"));
+#endif
   return ok;
 }
 
@@ -742,7 +748,7 @@ bool SlDrive::runBridgeMotorRps(float motor_rps, bool peer_active) {
   if (faulted()) return false;
   const float clamped = sl_ctrl::clampValue(motor_rps, -sl_cfg::kMaxMotorRps, sl_cfg::kMaxMotorRps);
   const float target_rad_s = clamped * _2PI;
-  if (fabsf(target_rad_s) < 0.5f) {
+  if (fabsf(clamped) < 0.01f) {
     outer_loop_enabled_ = false;
     cmd_motor_rad_s_ = 0.0f;
     return true;
@@ -790,6 +796,7 @@ void SlDrive::emergencyStop(const char* reason) {
   sm_.latchExternalFault();
   last_out_ = sl_ctrl::StateOutput{};
   last_out_.state = sl_ctrl::DriveState::FAULT;
+  if (fault_code_ == sl_proto::kFaultNone) fault_code_ = sl_proto::kFaultExternal;
   Serial.print(F("#FAULT "));
   Serial.println(reason != nullptr ? reason : "UNKNOWN");
 }
@@ -804,8 +811,12 @@ void SlDrive::clearFault() {
   as5600_lost_active_ = false;
   vin_low_ = false;
   vin_high_ = false;
+  fault_code_ = sl_proto::kFaultNone;
+  last_out_ = sl_ctrl::StateOutput{};
+  last_out_.state = sl_ctrl::DriveState::IDLE;
   Serial.println(F("#FAULT_CLEARED"));
 }
+
 
 void SlDrive::poll(bool peer_active) {
   const uint32_t now_ms = millis();
@@ -916,6 +927,12 @@ void SlDrive::poll(bool peer_active) {
       Serial.println(out.resync_count);
     }
     if (out.state == sl_ctrl::DriveState::FAULT && last_out_.state != sl_ctrl::DriveState::FAULT) {
+      switch (out.fault) {
+        case sl_ctrl::FaultReason::STARTUP_TIMEOUT: fault_code_ = sl_proto::kFaultWatchdog; break;
+        case sl_ctrl::FaultReason::STALL_MAX_RESYNC: fault_code_ = sl_proto::kFaultStall; break;
+        case sl_ctrl::FaultReason::EXTERNAL_FAULT: fault_code_ = sl_proto::kFaultExternal; break;
+        case sl_ctrl::FaultReason::NONE: fault_code_ = sl_proto::kFaultExternal; break;
+      }
       cmd_motor_rad_s_ = 0.0f;
       outer_loop_enabled_ = false;
       Serial.print(F("#FAULT state_machine code="));
@@ -1712,9 +1729,13 @@ void SlDrive::fillBinaryTelemetry(sl_proto::DualStateFeedback* fb, int channel_i
     fb->ibus_ma = static_cast<uint16_t>(std::max(0.0f, last_bus_current_est_) * 1000.0f);
     fb->thermal_pct = thermalPercent();
     fb->fault_code = fault_code_;
-  } else if (faulted() && fb->fault_code == sl_proto::kFaultNone) {
-    // M1-only fault must surface in the shared board telemetry frame.
-    fb->fault_code = fault_code_;
+  } else {
+    const uint32_t total_ma = static_cast<uint32_t>(fb->ibus_ma) +
+        static_cast<uint32_t>(std::max(0.0f, last_bus_current_est_) * 1000.0f);
+    fb->ibus_ma = static_cast<uint16_t>(std::min<uint32_t>(65535U, total_ma));
+    if (faulted() && fb->fault_code == sl_proto::kFaultNone) {
+      fb->fault_code = fault_code_;
+    }
   }
 }
 

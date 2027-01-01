@@ -759,7 +759,7 @@ void FocBridgeCore::StepControl(double now_s) {
       const double clamped_m1 = std::clamp(safe_m1, -300.0, 300.0);
       bin_cmd.m0_rps_x100 = static_cast<int16_t>(std::lround(clamped_m0 * 100.0));
       bin_cmd.m1_rps_x100 = static_cast<int16_t>(std::lround(clamped_m1 * 100.0));
-      const bool moving = (std::abs(clamped_m0) >= 0.01) || (std::abs(clamped_m1) >= 0.01);
+      const bool moving = (std::abs(clamped_m0) >= 0.01) && (std::abs(clamped_m1) >= 0.01);
       bin_cmd.flags = moving ? static_cast<uint8_t>(sl_proto::kCmdDualVelArm |
                                                     sl_proto::kCmdDualVelProfileLipo)
                              : 0;
@@ -767,7 +767,10 @@ void FocBridgeCore::StepControl(double now_s) {
           bin_frame, sizeof(bin_frame), bin_tx_seq_[i].fetch_add(1), bin_cmd);
       write_ok = (n > 0) && WriteBoardBytes(i, bin_frame, n);
     } else {
-      const int n = std::snprintf(cmd, sizeof(cmd), "M 0\nW %.3f\nM 1\nW %.3f\n", safe_m0, safe_m1);
+      const bool moving = std::abs(safe_m0) >= 0.01 && std::abs(safe_m1) >= 0.01;
+      const double send_m0 = moving ? safe_m0 : 0.0;
+      const double send_m1 = moving ? safe_m1 : 0.0;
+      const int n = std::snprintf(cmd, sizeof(cmd), "M 0\nW %.3f\nM 1\nW %.3f\n", send_m0, send_m1);
       const std::string_view cmd_view(
           cmd, (n > 0) ? static_cast<std::size_t>(std::min<int>(n, sizeof(cmd) - 1)) : 0);
       write_ok = WriteBoard(i, cmd_view);
