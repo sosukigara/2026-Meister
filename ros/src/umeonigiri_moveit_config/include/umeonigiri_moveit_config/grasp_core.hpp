@@ -1129,8 +1129,6 @@ inline BaseAlignmentManeuver compute_base_alignment_maneuver(
   return m;
 }
 
-}
-
 }  // namespace umeonigiri_grasp
 
 #endif  // UMEONIGIRI_MOVEIT_CONFIG__GRASP_CORE_HPP_
