@@ -301,10 +301,11 @@ def test_compile_launch_plan_helpers(tmp_path: pathlib.Path) -> None:
 
     procs_sh = tmp_path / "procs.sh"
     with pytest.raises(RuntimeError, match="invalid environment variable"):
-        clp._write_procs_script(str(procs_sh), {"1BAD": "x"}, [], 0.0, [])
+        clp._write_procs_script(str(procs_sh), {"1BAD": "x"}, [], [])
 
+    bad_delay = clp.ProcessSpec(cmd=["/bin/echo"], shell=False, env=OrderedDict(), delay=-1.0)
     with pytest.raises(RuntimeError, match="delay"):
-        clp._write_procs_script(str(procs_sh), {}, [], -1.0, [])
+        clp._write_procs_script(str(procs_sh), {}, [bad_delay], [])
 
     # Manifest round-trip check (V2 header, NODE record, END marker)
     manifest = tmp_path / "plan.manifest"

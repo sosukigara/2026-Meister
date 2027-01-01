@@ -142,10 +142,16 @@ if [ "$FAST" -eq 0 ]; then
   (cd firmware/m5stack_imu && pio test -e native)
 
   step "5/6 ROS 2 + tools + WebUI tests"
-  ./build
-  (cd ros && colcon test && colcon test-result --verbose)
+  BUILD_TESTING=ON ./build
+  (cd ros && ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST colcon test && colcon test-result --verbose)
   pytest tools/tests
-  node --test ros/src/umeonigiri_webnav/test/test_webui_unit.mjs \
+  NODE_BIN="$(command -v node 2>/dev/null || true)"
+  if [ -z "$NODE_BIN" ]; then
+    NVM_ROOT="${NVM_DIR:-$HOME/.nvm}"
+    NODE_BIN="$(ls -1v "$NVM_ROOT"/versions/node/*/bin/node 2>/dev/null | tail -n 1 || true)"
+  fi
+  [ -n "$NODE_BIN" ] || fail "node not found in PATH or \$NVM_DIR/versions/node"
+  "$NODE_BIN" --test ros/src/umeonigiri_webnav/test/test_webui_unit.mjs \
     ros/src/umeonigiri_webnav/test/test_nlu_eval.mjs
 else
   step "4-5/6 skipped firmware/ROS builds (--fast)"
