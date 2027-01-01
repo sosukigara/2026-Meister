@@ -890,9 +890,13 @@ TEST(ExactPathTrackerCore, ReverseTerminalCommandPreservesCurvatureUnderMinimumR
   cfg.enable_bidirectional_terminal = true;
   cfg.terminal_max_reverse_m = 0.15;
   cfg.min_turning_radius_m = 0.70;
+  cfg.goal_xy_tolerance = 0.05;
   ExactPathTrackerCore tracker(cfg);
   tracker.SetPath({{0.0, 0.0}, {1.0, 0.0}});
-  const auto cmd = tracker.ComputeVelocity({1.1, 0.0, 0.0}, 0.2, 0.0, 0.0);
+  // Overshoot 0.10 m (outside the 0.05 m goal tolerance but inside the 0.15 m reverse
+  // zone) with a 0.02 m lateral offset so reverse curvature is non-zero and must be clamped.
+  const auto cmd = tracker.ComputeVelocity({1.1, 0.02, 0.0}, 0.2, 0.0, 0.0);
+  EXPECT_FALSE(cmd.goal_reached);
   EXPECT_LT(cmd.vx, 0.0);
   EXPECT_NE(cmd.wz, 0.0);
   EXPECT_LE(std::abs(cmd.wz), std::abs(cmd.vx) / cfg.min_turning_radius_m + 1e-6);
