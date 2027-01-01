@@ -84,7 +84,7 @@ Full version: [docs/commands.md](docs/commands.md).
 10. **Never close unverified work as "no problem"** (R10) → [pitfalls P6](docs/pitfalls.md)
 11. **Never rely on static initialization order** (R11) → [pitfalls P5](docs/pitfalls.md)
 12. **Split commits into reviewable units** (R12) → [pitfalls P7](docs/pitfalls.md)
-13. **All work happens in a worktree and lands by merge; never work on `main` directly** (R13) → §4.1 / [pitfalls P13](docs/pitfalls.md)
+13. **All work happens in a worktree and lands by merge; never work on `main` directly** (R13) → §4.1 / [pitfalls P23](docs/pitfalls.md)
 
 Additional NGs:
 - Avoid abusing `Any` (add type hints)
@@ -125,9 +125,11 @@ Additional NGs:
 | [docs/commands.md](docs/commands.md) | Run / test / verification commands |
 | [docs/pitfalls.md](docs/pitfalls.md) | Traps AI has fallen into before, project-specific constraints |
 | [docs/code-map.md](docs/code-map.md) | File-level code map — where each behaviour lives |
+| [docs/README.md](docs/README.md) | ドキュメントハブ（全体索引・目的別の読み順・保守ルール） |
+| [docs/appendix/README.md](docs/appendix/README.md) | 付録インデックス（参照資料・過去の検証記録・移行メモ） |
 | [docs/datasheets/](docs/datasheets/README.md) | 部品の一次情報（PDF）と、値の出所。物理値はここを見る |
-| [docs/moveit-setup.md](docs/moveit-setup.md) | MoveIt 2・仮想アーム構成と検証記録 |
-| [docs/cad-urdf-import-guide.md](docs/cad-urdf-import-guide.md) | STEP CAD → URDF / STL インポート手順 |
+| [docs/appendix/moveit-setup.md](docs/appendix/moveit-setup.md) | MoveIt 2・仮想アーム構成と検証記録 |
+| [docs/appendix/cad-urdf-import-guide.md](docs/appendix/cad-urdf-import-guide.md) | STEP CAD → URDF / STL インポート手順 |
 | [docs/perf/README.md](docs/perf/README.md) | 性能・精度ベンチマーク記録インデックス |
 | [docs/superpowers/README.md](docs/superpowers/README.md) | 個別機能の短期設計書（specs）・実装計画（plans） |
 | [tools/servo_bus/README.md](tools/servo_bus/README.md) | STS3235 バスサーボの PC 直接制御（Waveshare 25514）・zero 較正・スイープ |

@@ -104,7 +104,7 @@ Migrated from `ament_python` to `ament_cmake` on 2026-10-05. Executable names re
 | `include/.../nms.hpp` / `src/nms.cpp` | Non-maximum suppression | **OpenCV 4.6 C++ returns `void` with the 5th argument as an out-parameter** (different API shape from Python) |
 | `include/.../onnx_session.hpp` / `src/onnx_session.cpp` | Thin ONNX Runtime wrapper (pimpl) | Enforces 1 input / 1 output, static rank 4; `Ort::Env` shared per process |
 | `include/.../yolo_detector.hpp` / `src/yolo_detector.cpp` | Detector and post-processing (84-element grid scan, argmax, xyxy decode) | `score_threshold` passed to NMS is `0.0` (confidence already filtered here) |
-| `include/.../hand_landmark_detector.hpp` / `src/hand_landmark_detector.cpp` | Hand keypoints; infers NCHW / NHWC from shape | **[NEEDS VERIFICATION]** Primary model info not obtained; contract migrated to [docs/migrated-comment-knowledge.md](migrated-comment-knowledge.md) §1 |
+| `include/.../hand_landmark_detector.hpp` / `src/hand_landmark_detector.cpp` | Hand keypoints; infers NCHW / NHWC from shape | **[NEEDS VERIFICATION]** Primary model info not obtained; contract migrated to [docs/appendix/migrated-comment-knowledge.md](appendix/migrated-comment-knowledge.md) §1 |
 | `include/.../image_util.hpp` / `src/image_util.cpp` | `sensor_msgs/Image` ⇄ `cv::Mat` (9 encodings) | No `cv_bridge`; rejects unknown encodings (reading as `uint8` fails silently) |
 | `include/.../draw.hpp` / `src/draw.cpp` | Bounding box and label drawing | Does not mutate input |
 | `src/detection_node.cpp` | `rclcpp` node `umeonigiri_vision`; skips inference when subscriber count is 0 | Does not drop subscription on inference failure |
@@ -116,7 +116,7 @@ Migrated from `ament_python` to `ament_cmake` on 2026-10-05. Executable names re
 
 > `cv_bridge` is not used. Some environments fail to import it due to `numpy` 2.x ABI incompatibility, and guessed conversions fail silently, so conversion is isolated in `image_util.hpp` (R2).
 
-> `hand_landmarks.onnx` is `.gitignore`d and **primary model details have not been obtained**. Assumptions regarding input (static 4D, `channels == 3`), output `(1, K, 3)` with `K = 21`, and MediaPipe 21-point index ordering are deferred until measured directly on the actual model (R4). See [docs/migrated-comment-knowledge.md](migrated-comment-knowledge.md) §1 for details and the BGR/normalization contract.
+> `hand_landmarks.onnx` is `.gitignore`d and **primary model details have not been obtained**. Assumptions regarding input (static 4D, `channels == 3`), output `(1, K, 3)` with `K = 21`, and MediaPipe 21-point index ordering are deferred until measured directly on the actual model (R4). See [docs/appendix/migrated-comment-knowledge.md](appendix/migrated-comment-knowledge.md) §1 for details and the BGR/normalization contract.
 
 ---
 

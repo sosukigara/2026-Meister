@@ -3,7 +3,7 @@
 > Target repository: `sosukigara/2026-Meister`
 > Intended path: `docs/hardware-configuration.md`
 > Last updated: 2026-12-25
-> Primary references: `ros/config/meister_robot.yaml`, `docs/architecture.md`, `docs/cad-urdf-import-guide.md`, `docs/datasheets/LA8308_STS3235_summary.md`, `firmware/*`, and Akizuki Denshi product page [131227](https://akizukidenshi.com/catalog/g/g131227/).
+> Primary references: `ros/config/meister_robot.yaml`, `docs/architecture.md`, `docs/appendix/cad-urdf-import-guide.md`, `docs/datasheets/LA8308_STS3235_summary.md`, `firmware/*`, and Akizuki Denshi product page [131227](https://akizukidenshi.com/catalog/g/g131227/).
 > Per `AGENTS.md` (R4), unverified hardware details are explicitly marked **TBD** rather than guessed.
 
 ## 1. System Topology
@@ -157,7 +157,7 @@ Source: [Akizuki Denshi 131227](https://akizukidenshi.com/catalog/g/g131227/).
 
 ## 6. Mechanical Geometry (CAD-Verified)
 
-Source: `A0000_2026マイスター_全体.STEP` / `docs/cad-urdf-import-guide.md` (ROS REP-103 meters).
+Source: `A0000_2026マイスター_全体.STEP` / `docs/appendix/cad-urdf-import-guide.md` (ROS REP-103 meters).
 
 | Parameter | CAD Value |
 | :--- | :--- |
