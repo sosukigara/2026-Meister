@@ -248,6 +248,77 @@ test('api: onConnectionChange unsubscribes, timeout+external signal fallback wor
   }
 });
 
+test('vision_panel: starts MJPEG stream when detection_image publisher is active even before has_frame is true', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+
+  globalThis.window = { addEventListener() {} };
+  globalThis.document = {
+    readyState: 'complete',
+    hidden: false,
+    addEventListener() {},
+    createElement: (tag) => createFakeElement(tag),
+  };
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      monitor: true,
+      has_frame: false,
+      stale: false,
+      fps: 0,
+      frame_age_ms: null,
+      width: 0,
+      height: 0,
+      detection_count: 2,
+      detections: [{ label: 'cup', score: 0.91, width: 80, height: 60 }],
+      publishers: { detection_image: 1, detections: 1 },
+    }),
+  });
+
+  try {
+    const { createVisionPanel } = await import('../webui/js/vision_panel.js');
+    const imageEl = createFakeElement('img');
+    const emptyEl = createFakeElement('div');
+    const expandEl = createFakeElement('button');
+    const panel = createVisionPanel({
+      stageEl: createFakeElement('div'),
+      imageEl,
+      emptyEl,
+      emptyTitleEl: createFakeElement('div'),
+      emptyDetailEl: createFakeElement('div'),
+      badgeEl: createFakeElement('span'),
+      fpsEl: createFakeElement('span'),
+      ageEl: createFakeElement('span'),
+      sizeEl: createFakeElement('span'),
+      countEl: createFakeElement('span'),
+      listEl: createFakeElement('ul'),
+      sourceEl: createFakeElement('span'),
+      toggleEl: createFakeElement('button'),
+      expandEl,
+      dialogEl: createFakeElement('dialog'),
+      dialogImgEl: createFakeElement('img'),
+      dialogCloseEl: createFakeElement('button'),
+      onState() {},
+      onNotice() {},
+    });
+
+    await panel.poll();
+    assert.ok(imageEl.src.startsWith('/api/vision.mjpg?t='));
+    assert.equal(expandEl.disabled, false);
+
+    // First frame load hides the waiting overlay immediately before next poll.
+    imageEl.naturalWidth = 640;
+    imageEl.dispatch('load');
+    assert.equal(emptyEl.hidden, true);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});
+
 test('vision_panel: image error reconnects after retry delay and visibilitychange cancels/resumes cleanly', async () => {
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;

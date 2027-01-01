@@ -40,11 +40,18 @@ export function createVisionPanel({
   let streamStartedAt = 0;
   let stallRetryMs = STALL_MS;
   let stallNotified = false;
+  // vision_listener subscribes to /detection_image on demand when an image
+  // endpoint is requested, so an active publisher must open the stream before
+  // has_frame turns true.
+  function shouldStreamStatus(status) {
+    return Boolean(status?.monitor && (status.has_frame || status.publishers?.detection_image));
+  }
+
   let pageLoaded = document.readyState === 'complete';
   if (!pageLoaded) {
     window.addEventListener('load', () => {
       pageLoaded = true;
-      ensureStream(current ? Boolean(current.monitor && current.has_frame) : false);
+      ensureStream(shouldStreamStatus(current));
     }, { once: true });
   }
 
@@ -85,6 +92,9 @@ export function createVisionPanel({
 
   imageEl.addEventListener('load', () => {
     streamErrorCount = 0;
+    if (current?.monitor) {
+      emptyEl.hidden = true;
+    }
   });
 
   imageEl.addEventListener('error', () => {
@@ -97,7 +107,7 @@ export function createVisionPanel({
       retryTimer = setTimeout(() => {
         retryTimer = null;
         if (!document.hidden && current) {
-          ensureStream(Boolean(current.monitor && current.has_frame));
+          ensureStream(shouldStreamStatus(current));
         }
       }, delayMs);
     }
@@ -116,13 +126,13 @@ export function createVisionPanel({
       return;
     }
     if (current) {
-      ensureStream(Boolean(current.monitor && current.has_frame));
+      ensureStream(shouldStreamStatus(current));
     }
   });
 
   if (expandEl && dialogEl && dialogImgEl) {
     expandEl.addEventListener('click', () => {
-      if (!current?.monitor || !current?.has_frame) {
+      if (!shouldStreamStatus(current)) {
         onNotice('表示できる認識映像がまだありません', 'info');
         return;
       }
@@ -149,7 +159,7 @@ export function createVisionPanel({
       dialogOpen = false;
       dialogImgEl.removeAttribute('src');
       if (!document.hidden && current) {
-        ensureStream(Boolean(current.monitor && current.has_frame));
+        ensureStream(shouldStreamStatus(current));
       }
     });
   }
@@ -238,7 +248,7 @@ export function createVisionPanel({
     }
     sourceEl.textContent = source.join(' / ');
 
-    emptyEl.hidden = hasFrame && monitor;
+    emptyEl.hidden = monitor && (hasFrame || (streaming && imageEl.naturalWidth > 0));
     emptyTitleEl.textContent = monitor ? '映像を待機中' : 'カメラ停止中';
     emptyDetailEl.textContent = monitor ? 'カメラ配信の開始を待っています' : '';
     emptyDetailEl.hidden = !monitor;
@@ -246,14 +256,14 @@ export function createVisionPanel({
     if (camMetaEl) { camMetaEl.hidden = !monitor; }
     if (stageEl) { stageEl.dataset.monitor = monitor ? 'on' : 'off'; }
 
-    if (expandEl) { expandEl.disabled = !(monitor && hasFrame); }
+    if (expandEl) { expandEl.disabled = !shouldStreamStatus(status); }
     if (!monitor && dialogEl?.open) {
       dialogImgEl?.removeAttribute('src');
       dialogEl.close();
     }
 
     renderDetections(status);
-    ensureStream(monitor && hasFrame);
+    ensureStream(shouldStreamStatus(status));
     imageEl.classList.toggle('is-stale', stale || !monitor);
 
     toggleEl.setAttribute('aria-checked', String(monitor));
