@@ -251,4 +251,5 @@ void loop() {
     g_last_draw_ms = now;
   }
   // Touch input is unused; M5.update() accesses In_I2C concurrently with ImuTask.
+  delay(5);
 }
