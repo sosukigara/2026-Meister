@@ -554,6 +554,7 @@ TEST(AckermannImuOdometryTest, ImuReportUpdatesPitchForSlopeProjection) {
   cfg.four_wheel_steering = false;
   cfg.use_encoder_feedback = false;
   cfg.imu_use_differential_yaw = false;
+  cfg.max_linear_vel_mps = 1.0;
   AckermannImuOdometry odom(cfg);
   odom.Step(1.0);
   const int16_t pitch_tenths = 300;
