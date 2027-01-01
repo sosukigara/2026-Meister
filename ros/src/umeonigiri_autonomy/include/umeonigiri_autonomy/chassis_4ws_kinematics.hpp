@@ -58,7 +58,7 @@ inline Chassis4wsKinematicsResult ComputeChassis4wsKinematics(
   const double safe_vmax =
       (std::isfinite(max_wheel_speed_mps) && max_wheel_speed_mps > 0.0)
           ? max_wheel_speed_mps
-          : 0.396;
+          : 0.339;
 
   out.moving = (std::abs(vx) > 1e-4) || (std::abs(wz) > 1e-4);
   if (!out.moving) {

@@ -21,8 +21,8 @@
 
 namespace umeonigiri_webnav {
 
-// Matches ros/config/meister_robot.yaml (396 mm/s) and chassis.xacro joint limits.
-inline constexpr double kTeleopMaxLinearMps = 0.396;
+// Matches ros/config/meister_robot.yaml (339 mm/s, 12 rps FOC rated) and chassis.xacro joint limits.
+inline constexpr double kTeleopMaxLinearMps = 0.339;
 inline constexpr double kTeleopMaxAngularRadS = 1.5;
 inline constexpr double kRockerLimitRad = 0.5236;  // +/- 30 deg
 inline constexpr double kBogieLimitRad = 0.6109;   // +/- 35 deg

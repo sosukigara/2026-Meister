@@ -231,7 +231,10 @@ def generate_launch_description():
         "'", nav_mode, "' == 'mapping' or '", localization_backend, "' == 'amcl'"
     ]))
     use_rpp = IfCondition(PythonExpression(["'", controller_profile, "' == 'rpp'"]))
-    use_mppi = IfCondition(PythonExpression(["'", controller_profile, "' != 'rpp'"]))
+    use_mppi = IfCondition(PythonExpression(["'", controller_profile, "' == 'mppi'"]))
+    use_exact = IfCondition(PythonExpression([
+        "'", controller_profile, "' != 'rpp' and '", controller_profile, "' != 'mppi'"
+    ]))
     is_vision_npu = IfCondition(
         PythonExpression(["'", LaunchConfiguration('vision_backend'), "' == 'npu'"]))
     is_vision_onnx = IfCondition(
@@ -279,6 +282,9 @@ def generate_launch_description():
     )
     rpp_overlay_file = os.path.join(
         pkg_share, 'config', 'rpp_lowspeed_overlay.yaml'
+    )
+    mppi_overlay_file = os.path.join(
+        pkg_share, 'config', 'mppi_overlay.yaml'
     )
     bt_xml_file = os.path.join(
         pkg_share, 'config', 'bt_lowspeed_replan.xml'
@@ -555,7 +561,7 @@ def generate_launch_description():
             condition=is_slam_loc),
     ]
 
-    def make_nav_rt_container(condition, controller_params, rpp):
+    def make_nav_rt_container(condition, controller_params):
         return ComposableNodeContainer(
             name='nav_rt_container',
             namespace='',
@@ -622,9 +628,12 @@ def generate_launch_description():
         composable_node_descriptions=aux_composed_nodes,
     )
 
-    nav_rt_container_mppi = make_nav_rt_container(use_mppi, [nav2_params_file], False)
+    nav_rt_container_mppi = make_nav_rt_container(
+        use_mppi, [nav2_params_file, mppi_overlay_file])
     nav_rt_container_rpp = make_nav_rt_container(
-        use_rpp, [nav2_params_file, rpp_overlay_file], True)
+        use_rpp, [nav2_params_file, rpp_overlay_file])
+    nav_rt_container_exact = make_nav_rt_container(
+        use_exact, [nav2_params_file])
 
     arm_serial_bridge = Node(
         package='umeonigiri_moveit_config',
@@ -708,6 +717,7 @@ def generate_launch_description():
         io_bridge_container,
         nav_rt_container_mppi,
         nav_rt_container_rpp,
+        nav_rt_container_exact,
         aux_ui_container,
 
         vision_grasp_container,
