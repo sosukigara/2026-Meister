@@ -222,9 +222,9 @@ void Arm::holdSafeState() {
   for (uint8_t i = 0; i < 3; ++i) {
     if (armBusServos_[i].holdPresentPosition(config::kBusRespTimeoutUs)) continue;
     const uint8_t joint = kJointIdxForBus[i];
-    const bool fresh = lastFeedbackMs_[joint] != 0 &&
+    const bool fresh = lastFeedbackTenths_[joint] >= 0 &&
         static_cast<uint32_t>(now - lastFeedbackMs_[joint]) <= kFeedbackStaleMs;
-    if (fresh && lastFeedbackTenths_[joint] >= 0) {
+    if (fresh) {
       armBusServos_[i].setAngleTenths(lastFeedbackTenths_[joint]);
     } else {
       MSTE_LOG("[failsafe] stale arm feedback; keeping torque id=%u\n",

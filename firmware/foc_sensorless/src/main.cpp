@@ -645,6 +645,8 @@ void loop() {
         SlDrive& drive = drive0;
 #endif
         sendFaultEvent(ch, code, drive.phaseCurrentPeak(), drive.inputVoltage());
+        sendFaultEvent(ch, code, drive.phaseCurrentPeak(), drive.inputVoltage());
+        sendFaultEvent(ch, code, drive.phaseCurrentPeak(), drive.inputVoltage());
       } else if (!f) {
         fault_reported[ch] = false;
       }
