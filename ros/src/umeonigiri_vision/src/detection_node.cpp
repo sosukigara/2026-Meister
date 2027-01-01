@@ -182,7 +182,7 @@ class DetectionNode final : public rclcpp::Node {
       has_new_frame_ = false;
       lock.unlock();
       next_allowed = std::chrono::steady_clock::now() + period;
-      if (AnyoneListening()) {
+      if (rclcpp::ok() && AnyoneListening()) {
         ProcessFrame(*msg);
       }
       lock.lock();
@@ -202,6 +202,9 @@ class DetectionNode final : public rclcpp::Node {
       return;
     }
 
+    if (!rclcpp::ok()) {
+      return;
+    }
     pub_detections_->publish(BuildDetectionArray(msg, ScaleDetections(detections, msg)));
     PublishTarget(msg, detections);
 
