@@ -12,7 +12,6 @@ constexpr uint8_t kNoInformation = 255;
 constexpr uint8_t kInscribedInflated = 253;
 constexpr uint8_t kLethalObstacle = 254;
 constexpr uint8_t kSlowdownCostThreshold = 180;
-constexpr double kHalfCellDiagonalFactor = 0.7071067811865476;
 
 double DistancePointToSegment(double px, double py, const Point2D& a, const Point2D& b) {
   const double dx = b.x - a.x;

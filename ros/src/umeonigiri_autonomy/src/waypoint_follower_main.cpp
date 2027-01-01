@@ -20,6 +20,8 @@ void HandleSigint(int) { g_interrupted = 1; }
 
 using NavigateToPose = nav2_msgs::action::NavigateToPose;
 
+/// Goal acceptance timeout [s].
+constexpr auto kGoalResponseTimeout = std::chrono::seconds(10);
 
 }  // namespace
 
@@ -62,7 +64,9 @@ int main(int argc, char** argv) {
     // Must spin executor while waiting for goal future so action responses are delivered.
     auto goal_future = client->async_send_goal(goal, send_options);
     auto goal_rc = rclcpp::FutureReturnCode::TIMEOUT;
-    while (!g_interrupted && goal_rc == rclcpp::FutureReturnCode::TIMEOUT) {
+    const auto goal_deadline = std::chrono::steady_clock::now() + kGoalResponseTimeout;
+    while (!g_interrupted && goal_rc == rclcpp::FutureReturnCode::TIMEOUT &&
+           std::chrono::steady_clock::now() < goal_deadline) {
       goal_rc = rclcpp::spin_until_future_complete(
           node, goal_future, std::chrono::milliseconds(100));
     }
