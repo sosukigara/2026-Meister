@@ -43,7 +43,7 @@ class SlDrive {
   void printBridgeTelemetryIfDue(uint32_t now_ms);
 
   void stop();
-  void emergencyStop(const char* reason);
+  void emergencyStop(const char* reason, uint8_t fault_code = sl_proto::kFaultExternal);
   void clearFault();
 
   // Runtime tuning commands

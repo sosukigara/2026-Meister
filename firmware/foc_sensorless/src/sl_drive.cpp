@@ -395,14 +395,14 @@ bool SlDrive::checkOverCurrent(uint32_t now_ms, float peak_a) {
   const bool hard_active = !std::isfinite(peak_a) || peak_a >= sl_cfg::kHardOcTripAmps;
   if (hard_oc_db_.update(now_ms, hard_active, sl_cfg::kHardOcTripMs)) {
     fault_code_ = sl_proto::kFaultOverCurrent;
-    emergencyStop("OC_HARD (>3.15A, near +/-3.3A INA240 clip)");
+    emergencyStop("OC_HARD (>3.15A, near +/-3.3A INA240 clip)", sl_proto::kFaultOverCurrent);
     return false;
   }
 
   const bool soft_active = !std::isfinite(peak_a) || peak_a >= sl_cfg::kOcTripAmps;
   if (oc_db_.update(now_ms, soft_active, sl_cfg::kOcTripMs)) {
     fault_code_ = sl_proto::kFaultOverCurrent;
-    emergencyStop("OC_TRIP (>2.95A / 50ms)");
+    emergencyStop("OC_TRIP (>2.95A / 50ms)", sl_proto::kFaultOverCurrent);
     return false;
   }
   return true;
@@ -427,7 +427,7 @@ bool SlDrive::checkVinRun(uint32_t now_ms) {
       vin_low_since_ms_ = now_ms;
     } else if (static_cast<uint32_t>(now_ms - vin_low_since_ms_) >= power_profile_.vin_uvlo_ms) {
       fault_code_ = sl_proto::kFaultVoltage;
-      emergencyStop("VIN_LOW (UVLO)");
+      emergencyStop("VIN_LOW (UVLO)", sl_proto::kFaultVoltage);
       return false;
     }
   } else {
@@ -441,7 +441,7 @@ bool SlDrive::checkVinRun(uint32_t now_ms) {
       vin_high_since_ms_ = now_ms;
     } else if (static_cast<uint32_t>(now_ms - vin_high_since_ms_) >= power_profile_.vin_ovp_ms) {
       fault_code_ = sl_proto::kFaultVoltage;
-      emergencyStop("VIN_OVP");
+      emergencyStop("VIN_OVP", sl_proto::kFaultVoltage);
       return false;
     }
   } else {
@@ -512,7 +512,7 @@ bool SlDrive::runStep1CurrentSenseCheck() {
       if (!std::isfinite(settle_peak) || settle_peak >= sl_cfg::kHardOcTripAmps) {
         driver_.setPwm(0.0f, 0.0f, 0.0f);
         setSharedEnableForBenchOp(false);
-        emergencyStop("STEP1_OC (>3.15A)");
+        emergencyStop("STEP1_OC (>3.15A)", sl_proto::kFaultOverCurrent);
         return false;
       }
       delay(2);
@@ -524,7 +524,7 @@ bool SlDrive::runStep1CurrentSenseCheck() {
       if (!std::isfinite(peak) || peak >= sl_cfg::kHardOcTripAmps) {
         driver_.setPwm(0.0f, 0.0f, 0.0f);
         setSharedEnableForBenchOp(false);
-        emergencyStop("STEP1_OC (>3.15A)");
+        emergencyStop("STEP1_OC (>3.15A)", sl_proto::kFaultOverCurrent);
         return false;
       }
       ia += raw.a;
@@ -785,7 +785,8 @@ void SlDrive::stop() {
   last_out_ = sl_ctrl::StateOutput{};
 }
 
-void SlDrive::emergencyStop(const char* reason) {
+void SlDrive::emergencyStop(const char* reason, uint8_t fault_code) {
+  fault_code_ = fault_code;
   cmd_motor_rad_s_ = 0.0f;
   outer_loop_enabled_ = false;
   motor_.disable();
@@ -796,7 +797,6 @@ void SlDrive::emergencyStop(const char* reason) {
   sm_.latchExternalFault();
   last_out_ = sl_ctrl::StateOutput{};
   last_out_.state = sl_ctrl::DriveState::FAULT;
-  if (fault_code_ == sl_proto::kFaultNone) fault_code_ = sl_proto::kFaultExternal;
   Serial.print(F("#FAULT "));
   Serial.println(reason != nullptr ? reason : "UNKNOWN");
 }
@@ -842,7 +842,7 @@ void SlDrive::poll(bool peer_active) {
       if (!thermal_fault_active_) {
         thermal_fault_active_ = true;
         fault_code_ = sl_proto::kFaultThermalI2t;
-        emergencyStop("THERMAL_I2T");
+        emergencyStop("THERMAL_I2T", sl_proto::kFaultThermalI2t);
       }
       return;
     }
@@ -857,7 +857,7 @@ void SlDrive::poll(bool peer_active) {
       } else if (static_cast<uint32_t>(now_ms - as5600_lost_since_ms_) >=
                  sl_cfg::kAs5600LostFaultMs) {
         fault_code_ = sl_proto::kFaultSensor;
-        emergencyStop("AS5600_LOST");
+        emergencyStop("AS5600_LOST", sl_proto::kFaultSensor);
         return;
       }
     } else {
@@ -1327,7 +1327,7 @@ bool SlDrive::runPulseIpd(bool verbose) {
     if (!std::isfinite(raw_peak) || raw_peak >= sl_cfg::kHardOcTripAmps) {
       driver_.setPwm(0.0f, 0.0f, 0.0f);
       setSharedEnableForBenchOp(false);
-      emergencyStop("IPD_OC (>3.15A)");
+      emergencyStop("IPD_OC (>3.15A)", sl_proto::kFaultOverCurrent);
       return false;
     }
     const ABCurrent_s ab = cs_.getABCurrents(c);

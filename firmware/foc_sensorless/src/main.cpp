@@ -39,10 +39,10 @@ void clearAllFaults() {
   total_oc_db.reset();
 }
 
-void emergencyStopAll(const char* reason) {
+void emergencyStopAll(const char* reason, uint8_t fault_code = sl_proto::kFaultExternal) {
   digitalWrite(sl_cfg::kSharedEnablePin, LOW);
-  drive0.emergencyStop(reason);
-  drive1.emergencyStop(reason);
+  drive0.emergencyStop(reason, fault_code);
+  drive1.emergencyStop(reason, fault_code);
 }
 #else
 constexpr int kNumChannels = 1;
@@ -57,7 +57,9 @@ bool peerActive() { return false; }
 
 void stopAllDrives() { drive0.stop(); }
 void clearAllFaults() { drive0.clearFault(); }
-void emergencyStopAll(const char* reason) { drive0.emergencyStop(reason); }
+void emergencyStopAll(const char* reason, uint8_t fault_code = sl_proto::kFaultExternal) {
+  drive0.emergencyStop(reason, fault_code);
+}
 #endif
 
 SlGuard guard(sl_cfg::kSharedEnablePin);
@@ -515,7 +517,7 @@ void loop() {
     guard.clearTrip();
     guard.disarm();
     clearAllBridgeCmdActive();
-    emergencyStopAll("WATCHDOG_TRIP");
+    emergencyStopAll("WATCHDOG_TRIP", sl_proto::kFaultWatchdog);
     return true;
   };
 
@@ -552,13 +554,13 @@ void loop() {
   // M0 and M1 share GPIO12 ENABLE: if M0 faults, cut shared ENABLE and stop M1 before M1 runs another cycle.
   if (drive0.faulted()) {
     if (!drive1.faulted()) {
-      drive1.emergencyStop("PEER_FAULT_M0");
+      drive1.emergencyStop("PEER_FAULT_M0", sl_proto::kFaultExternal);
     }
     digitalWrite(sl_cfg::kSharedEnablePin, LOW);
   } else {
     drive1.poll(drive0.enabled());
     if (drive1.faulted() && !drive0.faulted()) {
-      drive0.emergencyStop("PEER_FAULT_M1");
+      drive0.emergencyStop("PEER_FAULT_M1", sl_proto::kFaultExternal);
     }
   }
   // Combined board current: M0 + M1 phase peaks share the INA240/board thermal budget.
@@ -567,7 +569,7 @@ void loop() {
     const bool over = !std::isfinite(total_i) || total_i >= sl_cfg::kTotalBoardOcTripA;
     if (total_oc_db.update(now_ms, over, sl_cfg::kTotalBoardOcTripMs)) {
       clearAllBridgeCmdActive();
-      emergencyStopAll("OC_TOTAL");
+      emergencyStopAll("OC_TOTAL", sl_proto::kFaultOverCurrent);
       Serial.print(F("#FAULT OC_TOTAL I_tot="));
       Serial.print(total_i, 2);
       Serial.println(F(" A"));

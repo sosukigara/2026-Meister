@@ -527,11 +527,12 @@ void test_unwrapped_boundary_wrap_and_no_stick(void) {
   const uint16_t midNeg = feetech::TenthsToCenteredSteps(1000, 0, 3600);
   TEST_ASSERT_EQUAL_INT16(1000, feetech::CenteredStepsToTenthsUnwrapped(midNeg, 3500, 0, 3600));
 
-  // Genuine wraps snap to the boundary once, then advance from it rather than sticking.
+  // Boundary crossings latch to the endpoint while prev is at the opposite endpoint,
+  // preventing 0 <-> 3599 oscillation on repeated near-boundary reads.
   TEST_ASSERT_EQUAL_INT16(3600, feetech::CenteredStepsToTenthsUnwrapped(0, 3599, 0, 3600));
-  TEST_ASSERT_EQUAL_INT16(1, feetech::CenteredStepsToTenthsUnwrapped(1, 3600, 0, 3600));
+  TEST_ASSERT_EQUAL_INT16(3600, feetech::CenteredStepsToTenthsUnwrapped(1, 3600, 0, 3600));
   TEST_ASSERT_EQUAL_INT16(0, feetech::CenteredStepsToTenthsUnwrapped(4095, 10, 0, 3600));
-  TEST_ASSERT_EQUAL_INT16(3598, feetech::CenteredStepsToTenthsUnwrapped(4094, 0, 0, 3600));
+  TEST_ASSERT_EQUAL_INT16(0, feetech::CenteredStepsToTenthsUnwrapped(4094, 0, 0, 3600));
 }
 
 void test_unwrapped_zero_boundary_repeats_stably(void) {
