@@ -17,6 +17,16 @@ inline bool ExternalImuOwnsFusion(bool enabled, bool has_sample, double now_s,
   return enabled && has_sample && age >= 0.0 && age <= 0.25;
 }
 
+/// Feed the main-board IMU into odometry only while the external IMU is not fresh.
+/// Generic over AckermannImuOdometry and OdometryPublisher so the node and tests share one path.
+template <typename OdometryT>
+inline void RouteOnboardImuReport(bool external_owns_fusion, const ImuReport& imu,
+                                  double now_s, OdometryT& odometry) {
+  if (!external_owns_fusion) {
+    odometry.UpdateImuReport(imu, now_s);
+  }
+}
+
 /// IMU yaw / gyro state shared by AckermannImuOdometry (extracted for R1 file size).
 struct ImuFusionState {
   bool has_imu{false};

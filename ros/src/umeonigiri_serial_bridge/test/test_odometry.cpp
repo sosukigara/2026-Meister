@@ -1,9 +1,11 @@
 #include <cmath>
 #include <limits>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 #include "umeonigiri_serial_bridge/ackermann_imu_odometry.hpp"
+#include "umeonigiri_serial_bridge/stream_parser.hpp"
 
 namespace umeonigiri_serial_bridge {
 namespace {
@@ -591,5 +593,70 @@ TEST(ImuFusionTest, FreshExternalImuOwnsFusionUntilItExpires) {
   EXPECT_FALSE(ExternalImuOwnsFusion(true, true, 10.251, 10.0));
   EXPECT_FALSE(ExternalImuOwnsFusion(false, true, 10.1, 10.0));
   EXPECT_FALSE(ExternalImuOwnsFusion(true, false, 10.1, 10.0));
+}
+
+TEST(ImuFusionTest, FreshExternalImuBlocksDecodedOnboardYawAndPitch) {
+  auto DecodeImu = [](int16_t yaw_tenths, int16_t pitch_tenths) {
+    uint8_t buf[meister::proto::kMaxFrameSize];
+    const auto n = meister::proto::EncodeImu(buf, sizeof(buf), 0, yaw_tenths, 0x33, 0,
+                                             pitch_tenths);
+    StreamFrameParser parser;
+    std::vector<meister::proto::Frame> frames;
+    parser.Feed(buf, n, &frames);
+    EXPECT_EQ(frames.size(), 1u);
+    return frames.empty() ? ImuReport{} : DecodeImuFrame(frames.front());
+  };
+
+  OdometryConfig cfg{};
+  cfg.imu_use_differential_yaw = false;
+  cfg.use_encoder_feedback = false;
+  cfg.use_steer_angle_wls = false;
+  AckermannImuOdometry odom(cfg);
+  odom.Step(1.0);
+  constexpr double kExternalTimeS = 1.0;
+  odom.UpdateImuSample(0.0, 0.0, kExternalTimeS, 0.0);
+
+  const bool owns = ExternalImuOwnsFusion(true, true, 1.05, kExternalTimeS);
+  ASSERT_TRUE(owns);
+  RouteOnboardImuReport(owns, DecodeImu(10, 300), 1.05, odom);
+  const auto& suppressed = odom.Step(1.1);
+  EXPECT_NEAR(suppressed.yaw, 0.0, 1e-6);
+  EXPECT_NEAR(suppressed.pitch_rad, 0.0, 1e-12);
+
+  const bool expired = ExternalImuOwnsFusion(true, true, 1.26, kExternalTimeS);
+  ASSERT_FALSE(expired);
+  RouteOnboardImuReport(expired, DecodeImu(100, 300), 1.26, odom);
+  const auto& onboard = odom.Step(1.3);
+  EXPECT_NEAR(onboard.pitch_rad, M_PI / 6.0, 1e-12);
+  EXPECT_GT(onboard.yaw, 0.1);
+}
+
+TEST(ImuFusionTest, FreshExternalImuBlocksDecodedOnboardAngularRate) {
+  auto DecodeImu = [](int16_t yaw_tenths) {
+    uint8_t buf[meister::proto::kMaxFrameSize];
+    const auto n = meister::proto::EncodeImu(buf, sizeof(buf), 0, yaw_tenths, 0x33, 0, 0);
+    StreamFrameParser parser;
+    std::vector<meister::proto::Frame> frames;
+    parser.Feed(buf, n, &frames);
+    EXPECT_EQ(frames.size(), 1u);
+    return frames.empty() ? ImuReport{} : DecodeImuFrame(frames.front());
+  };
+
+  OdometryConfig cfg{};
+  cfg.imu_use_differential_yaw = true;
+  cfg.imu_wz_fusion_gain = 0.7;
+  cfg.use_encoder_feedback = false;
+  cfg.use_steer_angle_wls = false;
+  AckermannImuOdometry odom(cfg);
+  odom.Step(1.0);
+  constexpr double kExternalTimeS = 1.0;
+  odom.UpdateImuSample(0.0, 0.5, kExternalTimeS, 0.0);
+
+  const bool owns = ExternalImuOwnsFusion(true, true, 1.08, kExternalTimeS);
+  ASSERT_TRUE(owns);
+  RouteOnboardImuReport(owns, DecodeImu(50), 1.08, odom);
+  const auto& state = odom.Step(1.09);
+  EXPECT_NEAR(state.wz, 0.7 * 0.5, 1e-6);
+  EXPECT_NEAR(state.yaw, 0.35 * 0.09, 1e-6);
 }
 }  // namespace umeonigiri_serial_bridge

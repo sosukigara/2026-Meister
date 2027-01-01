@@ -479,6 +479,7 @@ TEST(BridgeCore, WatchdogFailsSafeOnNonFiniteTimestamp) {
 }
 TEST(EstopClearSync, DefersOldStateUntilClearIsObservedOrTimesOut) {
   EXPECT_TRUE(msb::DeferEstopFeedback(40, 41, 10.1, 10.0));
+  EXPECT_TRUE(msb::DeferEstopFeedback(40, 41, 9.99, 10.0));
   EXPECT_FALSE(msb::DeferEstopFeedback(41, 41, 10.1, 10.0));
   EXPECT_FALSE(msb::DeferEstopFeedback(40, 41, 11.0, 10.0));
 }
@@ -486,6 +487,47 @@ TEST(EstopClearSync, DefersOldStateUntilClearIsObservedOrTimesOut) {
 TEST(EstopClearSync, HandlesSequenceWraparound) {
   EXPECT_FALSE(msb::DeferEstopFeedback(0, 255, 10.1, 10.0));
   EXPECT_TRUE(msb::DeferEstopFeedback(254, 255, 10.1, 10.0));
+}
+
+TEST(EstopClearSync, GateUsesDecodedFeedbackSequenceThroughClearAndRollback) {
+  auto DecodeFeedback = [](uint8_t frame_seq, uint8_t estop_reason, uint8_t last_rx_seq) {
+    uint8_t buf[proto::kMaxFrameSize];
+    const auto n = proto::EncodeState(buf, sizeof(buf), frame_seq, 0x01, 0, estop_reason,
+                                      last_rx_seq);
+    msb::StreamFrameParser parser;
+    std::vector<proto::Frame> frames;
+    parser.Feed(buf, n, &frames);
+    EXPECT_EQ(frames.size(), 1u);
+    return frames.empty() ? msb::Feedback{} : msb::DecodeStateFrame(frames.front());
+  };
+
+  msb::EstopFeedbackGate gate;
+  const auto active_old = DecodeFeedback(1, 1, 40);
+  EXPECT_TRUE(gate.ShouldLatch(active_old.EstopActive(), active_old.last_rx_seq, 10.0));
+
+  gate.RecordClearSent(41, 10.0);
+  // Old 100 Hz kFbState still carries estopReason from before the clear took effect.
+  EXPECT_FALSE(gate.ShouldLatch(active_old.EstopActive(), active_old.last_rx_seq, 10.02));
+
+  const auto cleared = DecodeFeedback(2, 0, 41);
+  EXPECT_FALSE(gate.ShouldLatch(cleared.EstopActive(), cleared.last_rx_seq, 10.03));
+
+  // Board processed the clear sequence but remained in E-STOP (rollback).
+  const auto rollback = DecodeFeedback(3, 1, 41);
+  EXPECT_TRUE(gate.ShouldLatch(rollback.EstopActive(), rollback.last_rx_seq, 10.04));
+
+  const auto active_new_seq = DecodeFeedback(4, 1, 42);
+  EXPECT_TRUE(gate.ShouldLatch(active_new_seq.EstopActive(), active_new_seq.last_rx_seq, 10.05));
+
+  // If feedback never observes the clear sequence, the suppression expires.
+  EXPECT_TRUE(gate.ShouldLatch(active_old.EstopActive(), active_old.last_rx_seq, 11.01));
+}
+
+TEST(EstopClearSync, GateHandlesSequenceWrapAcrossClear) {
+  msb::EstopFeedbackGate gate;
+  gate.RecordClearSent(255, 20.0);
+  EXPECT_FALSE(gate.ShouldLatch(true, 254, 20.01));
+  EXPECT_TRUE(gate.ShouldLatch(true, 0, 20.02));
 }
 
 TEST(Uptime, MillisecondsWrapToProtocolWidth) {

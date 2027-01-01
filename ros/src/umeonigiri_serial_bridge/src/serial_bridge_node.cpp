@@ -570,8 +570,7 @@ class SerialBridgeNode final : public rclcpp::Node {
     if (wrote) {
       estop_board_state_.store(desired_state, std::memory_order_release);
       if (!desired) {
-        estop_clear_seq_.store(sent_seq, std::memory_order_release);
-        estop_clear_time_s_.store(NowSeconds(), std::memory_order_release);
+        estop_clear_gate_.RecordClearSent(sent_seq, NowSeconds());
       }
     } else if (!error.empty()) {
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
@@ -695,10 +694,7 @@ class SerialBridgeNode final : public rclcpp::Node {
         last_feedback_s_.store(rx_now, std::memory_order_release);
       }
       for (const auto& fb : states) {
-        const uint8_t clear_seq = estop_clear_seq_.load(std::memory_order_acquire);
-        const double clear_time = estop_clear_time_s_.load(std::memory_order_acquire);
-        if (fb.EstopActive() && !DeferEstopFeedback(fb.last_rx_seq, clear_seq,
-                                                     rx_now, clear_time)) {
+        if (estop_clear_gate_.ShouldLatch(fb.EstopActive(), fb.last_rx_seq, rx_now)) {
           LatchEstop("main_board reported E-STOP");
         }
         fb_state_flags_.store(fb.state, std::memory_order_relaxed);
@@ -720,9 +716,7 @@ class SerialBridgeNode final : public rclcpp::Node {
           external_imu_fresh = ExternalImuOwnsFusion(
               external_imu_enabled_, has_ext_imu_wz_, rx_now, last_ext_imu_s_);
         }
-        if (!external_imu_fresh) {
-          odometry_->UpdateImuReport(imu, rx_now);
-        }
+        RouteOnboardImuReport(external_imu_fresh, imu, rx_now, *odometry_);
         feedback_publisher_->PublishImu(imu);
       }
       for (const auto& arm_fb : arm_fbs) {
@@ -777,8 +771,7 @@ class SerialBridgeNode final : public rclcpp::Node {
   std::atomic<bool> estop_latched_{false};
   // Last E-STOP state (1/0) acknowledged by the main board; -1 = unknown for this link.
   std::atomic<int> estop_board_state_{-1};
-  std::atomic<uint8_t> estop_clear_seq_{0};
-  std::atomic<double> estop_clear_time_s_{-1.0};
+  EstopFeedbackGate estop_clear_gate_;
   std::atomic<uint8_t> fb_state_flags_{0};
   std::atomic<uint8_t> fb_error_flags_{0};
   std::atomic<uint8_t> fb_estop_reason_{0};
