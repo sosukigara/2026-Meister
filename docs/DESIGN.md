@@ -1,6 +1,6 @@
 # DESIGN.md — Meister 2026 Web UI Visual System
 
-> Paired with `AGENTS.md` (how we build) and `PRODUCT.md` (what operators need). This file defines how `ros/src/umeonigiri_webnav/webui/` looks, reads, and behaves: a calm, high-contrast **monochrome instrument console** (Vercel Geist / Linear / Figma discipline) where red is reserved strictly for `E-STOP` and destructive actions.
+> Paired with `AGENTS.md` (repo root, how we build) and `docs/PRODUCT.md` (what operators need). This file defines how `ros/src/umeonigiri_webnav/webui/` looks, reads, and behaves: a calm, high-contrast **monochrome instrument console** (Vercel Geist / Linear / Figma discipline) where red is reserved strictly for `E-STOP` and destructive actions.
 
 ## 1. Visual Direction & Anti-Slop Principles
 - **Pure neutral monochrome:** Zero generic Tailwind blue CTAs, zero tinted translucent bordered pills/buttons, zero box-in-box nesting inside floating toolbars or inspector panels.

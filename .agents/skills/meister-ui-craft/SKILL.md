@@ -17,10 +17,10 @@ Build, audit, and refine `ros/src/umeonigiri_webnav/webui/` so every view feels 
 ## Authority & Precedence
 
 This skill coordinates UI engineering without duplicating source-of-truth specs (`AGENTS.md` R2):
-1. **`DESIGN.md`** — Authoritative visual system (**Monochrome Instrument Console**, color tokens, typography, layout, motion, z-index, verification gate).
-2. **`PRODUCT.md`** — Authoritative operator task priority (`E-STOP < 1 s` > situational awareness `< 2 s` > mission control > field debugging).
-3. **`AGENTS.md`** — Repo engineering rules (especially R1 file splitting, R2 single source of truth, R6 pre-push review, R10 honest verification, R13 worktree-only edits).
-4. **`.dsh/skills/avoid-ai-design/` (`v0.7.0`)** — Zero-dependency static slop scanner (`scripts/detect.mjs`, 75 rules, 93 catalog tells incl. `A1`–`A5` post-login product UI checks).
+1. **`docs/DESIGN.md`** — Authoritative visual system (**Monochrome Instrument Console**, color tokens, typography, layout, motion, z-index, verification gate).
+2. **`docs/PRODUCT.md`** — Authoritative operator task priority (`E-STOP < 1 s` > situational awareness `< 2 s` > mission control > field debugging).
+3. **`AGENTS.md`** (repo root) — Repo engineering rules (especially R1 file splitting, R2 single source of truth, R6 pre-push review, R10 honest verification, R13 worktree-only edits).
+4. **`.agents/skills/avoid-ai-design/` (`v0.7.0`)** — Zero-dependency static slop scanner (`scripts/detect.mjs`, 75 rules, 93 catalog tells incl. `A1`–`A5` post-login product UI checks).
 
 > **`DESIGN.md` always wins** over any generic anti-slop heuristic. For example, `DESIGN.md` intentionally uses `"Inter"` / `"JetBrains Mono"` in the local fallback chain and crisp `scale(0.98)` press feedback — do not fight documented tokens; mark intentional choices with `avoid-ai-design-ignore: <ID>` if the scanner flags them.
 
@@ -36,14 +36,14 @@ Execute in this order. Never skip steps 1, 2, or 6.
 
 ### 1. Scope & Read Real Files
 - Work strictly inside a git worktree (`.worktrees/<topic>`, `AGENTS.md` R13). Never edit `main` directly.
-- Read `DESIGN.md`, `PRODUCT.md`, and the exact target files under `ros/src/umeonigiri_webnav/webui/` (`index.html`, `style.css`, and relevant `js/*.js`) before proposing or editing code.
+- Read `docs/DESIGN.md`, `docs/PRODUCT.md`, and the exact target files under `ros/src/umeonigiri_webnav/webui/` (`index.html`, `style.css`, and relevant `js/*.js`) before proposing or editing code.
 - Map the change to one concrete operator task in `PRODUCT.md` and check adjacent views/modes (normal map view, `.is-cam-primary` camera-primary PiP mode, light/dark themes, narrow mobile widths).
 
 ### 2. Baseline AI-Slop Scan
 Run the vendored zero-dependency `avoid-ai-design` v0.7.0 scanner (75 rules, incl. `A1`–`A5` app/dashboard checks):
 
 ```bash
-node .dsh/skills/avoid-ai-design/scripts/detect.mjs ros/src/umeonigiri_webnav/webui/
+node .agents/skills/avoid-ai-design/scripts/detect.mjs ros/src/umeonigiri_webnav/webui/
 ```
 
 Pass specific files for targeted reviews. Treat scanner output as the code-certain half only; visual hierarchy, spacing rhythm, and Japanese line breaks must be verified via `audit_ui.py` / rendered screenshots in step 6.
@@ -110,7 +110,7 @@ Run all three checks inside the worktree before committing/merging:
 
 ```bash
 # 1. Static AI-slop scan (0 unwaived P0/P1 hits)
-node .dsh/skills/avoid-ai-design/scripts/detect.mjs ros/src/umeonigiri_webnav/webui/
+node .agents/skills/avoid-ai-design/scripts/detect.mjs ros/src/umeonigiri_webnav/webui/
 
 # 2. Unit & NLU tests (must report fail 0)
 node --test ros/src/umeonigiri_webnav/test/test_webui_unit.mjs ros/src/umeonigiri_webnav/test/test_nlu_eval.mjs

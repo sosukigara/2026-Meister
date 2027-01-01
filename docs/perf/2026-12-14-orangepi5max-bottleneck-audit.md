@@ -200,7 +200,7 @@ OpenCV `CAP_V4L2` でピクセルフォーマット・解像度・バッファ�
 
 ## 8. WebUI AIスロップ監査と完全除去 [実測・修正済み]
 
-`node .dsh/skills/avoid-ai-design/scripts/detect.mjs ros/src/umeonigiri_webnav/webui` による静的監査の結果と修正内容:
+`node .agents/skills/avoid-ai-design/scripts/detect.mjs ros/src/umeonigiri_webnav/webui` による静的監査の結果と修正内容:
 
 | 対象ファイル | 修正前 (`5b0b2c2`) | 修正内容 | 修正後 |
 |---|---|---|---|

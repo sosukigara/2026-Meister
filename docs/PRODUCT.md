@@ -1,6 +1,6 @@
 # PRODUCT.md — Meister 2026 Operator Console
 
-> Paired with `DESIGN.md` (visual system) and `AGENTS.md` (engineering rules).
+> Paired with `docs/DESIGN.md` (visual system) and `AGENTS.md` (repo root, engineering rules).
 
 ## Register
 `product` — Field robotics telemetry & control console (`umeonigiri_webnav`, port `:8088`).

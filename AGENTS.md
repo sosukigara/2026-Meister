@@ -131,8 +131,8 @@ Additional NGs:
 | [docs/perf/README.md](docs/perf/README.md) | 性能・精度ベンチマーク記録インデックス |
 | [docs/superpowers/README.md](docs/superpowers/README.md) | 個別機能の短期設計書（specs）・実装計画（plans） |
 | [tools/servo_bus/README.md](tools/servo_bus/README.md) | STS3235 バスサーボの PC 直接制御（Waveshare 25514）・zero 較正・スイープ |
-| [DESIGN.md](DESIGN.md) | Web UI 運行コンソールのビジュアル仕様（Warm Swiss Grid × Field Telemetry Console） |
-| [PRODUCT.md](PRODUCT.md) | 運行コンソールのプロダクト定義（DESIGN.md と対になる） |
+| [docs/DESIGN.md](docs/DESIGN.md) | Web UI 運行コンソールのビジュアル仕様（Warm Swiss Grid × Field Telemetry Console） |
+| [docs/PRODUCT.md](docs/PRODUCT.md) | 運行コンソールのプロダクト定義（DESIGN.md と対になる） |
 
 ## 6. Tacit Knowledge (Excerpt — Not Obvious from Code Alone)
 
