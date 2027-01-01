@@ -188,9 +188,13 @@ class AckermannImuOdometry {
     const bool imu_fresh =
         imu_.has_imu && imu_.last_imu_time_s >= 0.0 && imu_age >= 0.0 && imu_age < 0.5;
     const bool stationary = std::fabs(vx) < 1e-3 && std::fabs(wz) < 1e-3;
-    if (imu_fresh && stationary && std::fabs(imu_.imu_wz) < 0.05) {
-      imu_.imu_wz_bias = 0.98 * imu_.imu_wz_bias + 0.02 * imu_.imu_wz;
+    const bool moving_trusted =
+        !stationary && enc_fresh && state_.using_steer_feedback &&
+        !state_.slip_detected && state_.wheel_outliers == 0;
+    if (imu_fresh) {
+      imu_.UpdateGyroBias(dt, stationary, moving_trusted, wz);
     }
+    state_.gyro_bias_rad_s = imu_.imu_wz_bias;
     const double imu_wz_corr = imu_.imu_wz - imu_.imu_wz_bias;
     const bool use_trap = has_prev_vel_ && dt <= 0.15;
     const double vx_int = use_trap ? (0.5 * (prev_vx_ + vx)) : vx;
@@ -206,7 +210,8 @@ class AckermannImuOdometry {
                    std::fabs(imu_wz_corr - wz) <= cfg_.imu_max_innovation_rad_per_s) {
           const double raw_alpha =
               std::isfinite(cfg_.imu_wz_fusion_gain) ? cfg_.imu_wz_fusion_gain : 0.0;
-          const double alpha = std::clamp(raw_alpha, 0.0, 1.0);
+          const double alpha =
+              ImuFusionState::AdaptiveImuWzGain(raw_alpha, slip_detector_.cov_scale());
           wz = (1.0 - alpha) * wz + alpha * imu_wz_corr;
           wz_int = use_trap ? (0.5 * (prev_wz_ + wz)) : wz;
           next_yaw = WrapAngle(state_.yaw + wz_int * dt);

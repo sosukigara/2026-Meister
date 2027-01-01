@@ -230,6 +230,9 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
     const double qw = q.w * inv_norm;
     const double sinp = std::clamp(2.0 * (qw * qy - qz * qx), -1.0, 1.0);
     meas_pitch_rad_ = std::asin(sinp);
+    const double sinr_cosp = 2.0 * (qw * qx + qy * qz);
+    const double cosr_cosp = 1.0 - 2.0 * (qx * qx + qy * qy);
+    meas_roll_rad_ = std::atan2(sinr_cosp, cosr_cosp);
     last_imu_time_ = now();
     has_imu_ = true;
   }
@@ -276,6 +279,7 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
       if (imu_age >= 0.0 && imu_age <= kImuTimeoutSec) {
         in.has_imu = true;
         in.pitch_rad = meas_pitch_rad_;
+        in.roll_rad = meas_roll_rad_;
       }
     }
 
@@ -302,6 +306,7 @@ class ActiveSuspensionControllerNode : public rclcpp::Node {
   double meas_vx_{0.0};
   bool has_imu_{false};
   double meas_pitch_rad_{0.0};
+  double meas_roll_rad_{0.0};
   rclcpp::Time last_odom_time_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_odom_vel_time_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_imu_time_{0, 0, RCL_ROS_TIME};

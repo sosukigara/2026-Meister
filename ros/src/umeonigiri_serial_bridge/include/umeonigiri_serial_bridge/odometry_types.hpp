@@ -73,6 +73,7 @@ struct OdometryState {
   double slip_cov_scale = 1.0;
   uint32_t imu_rejected_jumps = 0;
   double pitch_rad = 0.0;
+  double gyro_bias_rad_s = 0.0;
   int wheel_outliers = 0;
   bool using_steer_feedback = false;
   uint8_t degraded_flags = 0;

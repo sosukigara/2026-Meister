@@ -91,7 +91,7 @@ bool LineOfSightClear(const CostGridView& g, int x0, int y0, int x1, int y1,
 
 // Cost-accumulating cardinal JPS jump using 8-byte SWAR zero-skip and direct pointer strides.
 int32_t JumpCardinal(const CostGridView& g, int x, int y, int dx, int dy,
-                            int gx, int gy, uint8_t obs, bool allow_unk,
+                            int gx, int gy, uint8_t obs, uint8_t branch_cost, bool allow_unk,
                             float cost_scale, float& pen_out) {
   const int w = g.width;
   const int h = g.height;
@@ -105,8 +105,8 @@ int32_t JumpCardinal(const CostGridView& g, int x, int y, int dx, int dy,
     const uint8_t* row_up = has_up ? (row + w) : nullptr;
     const uint8_t* row_dn = has_dn ? (row - w) : nullptr;
     const bool goal_on_row = (y == gy);
-    bool prev_up_obs = has_up && !IsTraversable(row_up[x], obs, allow_unk);
-    bool prev_dn_obs = has_dn && !IsTraversable(row_dn[x], obs, allow_unk);
+    bool prev_up_obs = has_up && !IsTraversable(row_up[x], branch_cost, allow_unk);
+    bool prev_dn_obs = has_dn && !IsTraversable(row_dn[x], branch_cost, allow_unk);
     while (true) {
       // 8-byte SWAR fast skip across uniform zero-cost free corridors.
       if (!prev_up_obs && !prev_dn_obs) {
@@ -149,8 +149,8 @@ int32_t JumpCardinal(const CostGridView& g, int x, int y, int dx, int dy,
         pen_out = pen;
         return static_cast<int32_t>(row_base + x);
       }
-      const bool cur_up_pass = has_up && IsTraversable(row_up[x], obs, allow_unk);
-      const bool cur_dn_pass = has_dn && IsTraversable(row_dn[x], obs, allow_unk);
+      const bool cur_up_pass = has_up && IsTraversable(row_up[x], branch_cost, allow_unk);
+      const bool cur_dn_pass = has_dn && IsTraversable(row_dn[x], branch_cost, allow_unk);
       if ((prev_up_obs && cur_up_pass) || (prev_dn_obs && cur_dn_pass)) {
         pen_out = pen;
         return static_cast<int32_t>(row_base + x);
@@ -163,8 +163,8 @@ int32_t JumpCardinal(const CostGridView& g, int x, int y, int dx, int dy,
     const std::ptrdiff_t stride = static_cast<std::ptrdiff_t>(dy) * w;
     std::ptrdiff_t idx = static_cast<std::ptrdiff_t>(y) * w + x;
     if (x > 0 && x + 1 < w) {
-      bool prev_rt_obs = !IsTraversable(data[idx + 1], obs, allow_unk);
-      bool prev_lt_obs = !IsTraversable(data[idx - 1], obs, allow_unk);
+      bool prev_rt_obs = !IsTraversable(data[idx + 1], branch_cost, allow_unk);
+      bool prev_lt_obs = !IsTraversable(data[idx - 1], branch_cost, allow_unk);
       while (true) {
         y += dy;
         if (static_cast<unsigned>(y) >= static_cast<unsigned>(h)) {
@@ -186,8 +186,8 @@ int32_t JumpCardinal(const CostGridView& g, int x, int y, int dx, int dy,
           pen_out = pen;
           return static_cast<int32_t>(idx);
         }
-        const bool cur_rt_pass = IsTraversable(data[idx + 1], obs, allow_unk);
-        const bool cur_lt_pass = IsTraversable(data[idx - 1], obs, allow_unk);
+        const bool cur_rt_pass = IsTraversable(data[idx + 1], branch_cost, allow_unk);
+        const bool cur_lt_pass = IsTraversable(data[idx - 1], branch_cost, allow_unk);
         if ((prev_rt_obs && cur_rt_pass) || (prev_lt_obs && cur_lt_pass)) {
           pen_out = pen;
           return static_cast<int32_t>(idx);
@@ -198,8 +198,8 @@ int32_t JumpCardinal(const CostGridView& g, int x, int y, int dx, int dy,
     }
     const bool has_rt = (x + 1 < w);
     const bool has_lt = (x > 0);
-    bool prev_rt_obs = has_rt && !IsTraversable(data[idx + 1], obs, allow_unk);
-    bool prev_lt_obs = has_lt && !IsTraversable(data[idx - 1], obs, allow_unk);
+    bool prev_rt_obs = has_rt && !IsTraversable(data[idx + 1], branch_cost, allow_unk);
+    bool prev_lt_obs = has_lt && !IsTraversable(data[idx - 1], branch_cost, allow_unk);
     while (true) {
       y += dy;
       if (static_cast<unsigned>(y) >= static_cast<unsigned>(h)) {
@@ -217,8 +217,8 @@ int32_t JumpCardinal(const CostGridView& g, int x, int y, int dx, int dy,
         pen_out = pen;
         return static_cast<int32_t>(idx);
       }
-      const bool cur_rt_pass = has_rt && IsTraversable(data[idx + 1], obs, allow_unk);
-      const bool cur_lt_pass = has_lt && IsTraversable(data[idx - 1], obs, allow_unk);
+      const bool cur_rt_pass = has_rt && IsTraversable(data[idx + 1], branch_cost, allow_unk);
+      const bool cur_lt_pass = has_lt && IsTraversable(data[idx - 1], branch_cost, allow_unk);
       if ((prev_rt_obs && cur_rt_pass) || (prev_lt_obs && cur_lt_pass)) {
         pen_out = pen;
         return static_cast<int32_t>(idx);
