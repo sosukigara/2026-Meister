@@ -21,7 +21,7 @@ def expand_robot(with_arm: bool) -> ET.Element:
 def assert_optical_frame(root: ET.Element, frame: str, sensor_name: str) -> None:
     links = {link.get("name") for link in root.findall("link")}
     assert frame in links
-    joint = root.find(f"joint[@name='{frame.replace('_frame', '_joint')}"])
+    joint = root.find(f"joint[@name='{frame.replace('_frame', '_joint')}']")
     assert joint is not None
     assert joint.find("origin").get("rpy") == "-1.57079632679 0 -1.57079632679"
     sensor = root.find(f".//sensor[@name='{sensor_name}']")

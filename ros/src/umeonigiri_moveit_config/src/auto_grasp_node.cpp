@@ -2187,7 +2187,7 @@ private:
             if (std::abs(m.turn_rad) > 0.03) {rotate_base_by(m.turn_rad, 0.90);}
             if (std::abs(m.drive_m) > 0.02) {shift_base_by(m.drive_m, 0.10);}
 
-          umeonigiri_grasp::invalidate_scan_observation(scan_u, scan_v, scan_joints);
+            umeonigiri_grasp::invalidate_scan_observation(scan_u, scan_v, scan_joints);
           }
           auto re = reacquire_stationary_target(retry_hint, 0.40);
           if (re.has_value()) {

@@ -716,7 +716,7 @@ bool test_audit_bugfix_regressions()
   {
     const ArmGeometry geom;
     if (std::abs(geom.limits[1].second - 0.5 * kPi) > 1e-12) {return false;}
-    if (geom.limits[1].second > 1.57079632679) {return false;}
+    if (geom.limits[1].second > 0.5 * kPi + 1e-12) {return false;}
   }
   {
     const ServoAxisMap j2_map{90.0, 1.0, 0, 1800};
