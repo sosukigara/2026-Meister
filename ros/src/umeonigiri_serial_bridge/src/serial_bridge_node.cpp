@@ -40,6 +40,11 @@ constexpr char kNodeName[] = "umeonigiri_serial_bridge";
 
 namespace {
 
+double NowSeconds() {
+  using namespace std::chrono;
+  return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
 uint32_t UptimeMilliseconds() {
   using Clock = std::chrono::steady_clock;
   using Milliseconds = std::chrono::milliseconds;
@@ -150,6 +155,7 @@ class SerialBridgeNode final : public rclcpp::Node {
         *this, odom_cfg, publish_odom_, publish_odom_tf_, odom_frame_id_, base_frame_id_,
         idle_odom_rate_hz);
     const std::string imu_topic = declare_parameter<std::string>("imu_topic", "/imu/data");
+    const std::string default_ext_imu = (imu_topic != "/imu/data") ? "/imu/data" : "";
     const std::string external_imu_topic =
         declare_parameter<std::string>("external_imu_topic", default_ext_imu);
     external_imu_enabled_ = !external_imu_topic.empty();
