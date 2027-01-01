@@ -164,6 +164,14 @@ void ApplyV4l2CameraControls(
 
 }  // namespace
 
+template<typename T>
+T DeclareOrGetParameter(
+  const rclcpp::Node::SharedPtr& node, const std::string& name, T default_value)
+{
+  if (node->has_parameter(name)) return node->get_parameter(name).get_value<T>();
+  return node->declare_parameter<T>(name, default_value);
+}
+
 class YoloGraspNode
 {
 public:
@@ -217,16 +225,16 @@ public:
         fastsam_model.c_str());
     }
     fastsam_all_enabled_ = fastsam_ && fastsam_->ok() &&
-      node_->declare_parameter<bool>("fastsam_all_enabled", true);
+      DeclareOrGetParameter<bool>(node_, "fastsam_all_enabled", true);
     {
-      const double v = node_->declare_parameter<double>("fastsam_all_interval_s", 0.05);
+      const double v = DeclareOrGetParameter<double>(node_, "fastsam_all_interval_s", 0.05);
       fastsam_all_interval_s_ = std::isfinite(v) ? std::clamp(v, 0.05, 10.0) : 0.05;
-      const double c = node_->declare_parameter<double>("fastsam_all_conf", 0.30);
+      const double c = DeclareOrGetParameter<double>(node_, "fastsam_all_conf", 0.30);
       fastsam_all_conf_ = std::isfinite(c) ? static_cast<float>(std::clamp(c, 0.05, 0.95)) : 0.30F;
-      const double lo = node_->declare_parameter<double>("fastsam_min_area_ratio", 0.0015);
+      const double lo = DeclareOrGetParameter<double>(node_, "fastsam_min_area_ratio", 0.0015);
       fastsam_min_area_ratio_ = std::isfinite(lo)
         ? static_cast<float>(std::clamp(lo, 0.0, 0.5)) : 0.0015F;
-      const double hi = node_->declare_parameter<double>("fastsam_max_area_ratio", 0.35);
+      const double hi = DeclareOrGetParameter<double>(node_, "fastsam_max_area_ratio", 0.35);
       fastsam_max_area_ratio_ = std::isfinite(hi)
         ? static_cast<float>(std::clamp(hi, 0.005, 1.0)) : 0.35F;
     }
@@ -247,11 +255,11 @@ public:
         fastsam_min_area_ratio_, fastsam_max_area_ratio_);
     }
     const bool fastsam_refine_req =
-      node_->declare_parameter<bool>("fastsam_refine_target", true);
+      DeclareOrGetParameter<bool>(node_, "fastsam_refine_target", true);
     fastsam_refine_target_ =
       fastsam_refine_req && fastsam_ && fastsam_->ok() && !fastsam_all_enabled_;
     {
-      const double rv = node_->declare_parameter<double>("fastsam_refine_interval_s", 0.25);
+      const double rv = DeclareOrGetParameter<double>(node_, "fastsam_refine_interval_s", 0.25);
       fastsam_refine_interval_s_ = std::isfinite(rv) ? std::clamp(rv, 0.1, 2.0) : 0.25;
     }
     if (fastsam_refine_target_) {
@@ -1719,8 +1727,10 @@ private:
     if (!want_det && !want_target) {
       return;
     }
-    // Normalize detection bbox coordinates into calibrated output space (default 640x360)
-    // so high-res optical capture (e.g. 1280x720) preserves eye-in-hand camera intrinsics.
+    // Normalize detection bbox coordinates into calibrated output space.
+    // coord_width/coord_height default to 0 = identity (input image pixels);
+    // a positive value maps to that calibrated space (e.g. 640x360) so high-res
+    // optical capture preserves eye-in-hand camera intrinsics.
     const double sx = (coord_width_ > 0 && frame_width > 0)
       ? (static_cast<double>(coord_width_) / static_cast<double>(frame_width)) : 1.0;
     const double sy = (coord_height_ > 0 && frame_height > 0)
@@ -1891,12 +1901,6 @@ private:
   std::thread capture_thread_;
 };
 
-template<typename T>
-T DeclareOrGetParameter(const rclcpp::Node::SharedPtr& node, const std::string& name, T default_value)
-{
-  if (node->has_parameter(name)) return node->get_parameter(name).get_value<T>();
-  return node->declare_parameter<T>(name, default_value);
-}
 std::shared_ptr<YoloGraspNode> CreateYoloGraspFromNode(
   rclcpp::Node::SharedPtr node, std::string * out_image = nullptr)
 {
