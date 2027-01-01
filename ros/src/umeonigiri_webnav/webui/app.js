@@ -520,11 +520,11 @@ function refreshActions() {
   const send = el('btn-send');
   send.disabled = count === 0 || navLocked || !navReady;
   if (!navReady) {
-    send.textContent = 'Nav2 待ち';
+    send.textContent = '準備中';
   } else if (resumeIndex > 0 && resumeIndex < count) {
     send.textContent = `地点 ${resumeIndex + 1} から再開`;
   } else {
-    send.textContent = '走行開始';
+    send.textContent = '経由地を走行';
   }
   send.title = !navReady
     ? 'Nav2 の準備を待っています'
@@ -1006,8 +1006,6 @@ const arm = createArmPanel({
     if (status.collected !== null) {
       value = status.targetCount > 0 ? `${status.collected}/${status.targetCount}` : `${status.collected}件`;
     }
-    const armDot = el('arm-tab-dot');
-    if (armDot) { armDot.dataset.tone = status.tone; }
     signals.setArm({
       value,
       note: status.label,
@@ -1076,8 +1074,6 @@ const cmdPanel = createCommandPanel({
     else { log.info(message); }
   },
   onState: (status) => {
-    const dot = el('cmd-tab-dot');
-    if (dot) { dot.dataset.tone = status.tone; }
     if (status.running !== cmdBusy) {
       cmdBusy = status.running;
       refreshActions();
@@ -1135,8 +1131,6 @@ const teleopPanel = createTeleopPanel({
     else { log.info(message); }
   },
   onState: ({ active }) => {
-    const dot = el('teleop-tab-dot');
-    if (dot) { dot.dataset.tone = active ? 'active' : 'idle'; }
     if (active !== teleopBusy) {
       teleopBusy = active;
       refreshActions();

@@ -35,16 +35,16 @@ export function createRosbagControl({ buttonEl, labelEl, onNotice }) {
 
     if (!available) {
       labelEl.textContent = '録画不可';
-      buttonEl.title = 'ROSBAG 録画機能は未接続です';
+      buttonEl.title = '録画機能は未接続です';
     } else if (recording) {
       const dur = formatDuration(state.elapsed_sec || 0);
       const sz = formatBytes(state.size_bytes || 0);
-      labelEl.textContent = `REC ${dur} · ${sz}`;
-      buttonEl.title = `録画中: ROSBAG/${state.active_bag || ''}（クリックまたは R で停止）`;
+      labelEl.textContent = `録画中 ${dur} (${sz})`;
+      buttonEl.title = `録画中: ${state.active_bag || ''}（クリックまたは R で停止）`;
     } else {
-      labelEl.textContent = '録画';
+      labelEl.textContent = '録画を開始';
       const last = state.last_bag ? `（前回: ${state.last_bag}）` : '';
-      buttonEl.title = `ROSBAG 録画を開始 -> ROSBAG/ (R)${last}`;
+      buttonEl.title = `録画を開始 (R)${last}`;
     }
 
     if (state.last_error && state.last_error !== lastReportedError) {
