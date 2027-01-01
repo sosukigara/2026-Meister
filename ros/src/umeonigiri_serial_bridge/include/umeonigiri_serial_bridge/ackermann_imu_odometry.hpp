@@ -155,9 +155,16 @@ class AckermannImuOdometry {
         const double wy = cfg_.wheel_y_m[static_cast<std::size_t>(kWheel[k])];
         const double vx_ref = cmd_fresh ? cmd_vx_ : prev_vx_;
         const double wz_ref = cmd_fresh ? cmd_wz_ : prev_wz_;
-        const double denom = vx_ref - wz_ref * wy;
-        double target = (std::fabs(denom) < 1e-3) ? std::copysign(max_steer, wz_ref * wx)
-                                                  : WrapSteerToHalfPi(std::atan2(wz_ref * wx, denom));
+        double target = 0.0;
+        if (std::fabs(vx_ref) < 1e-4 && std::fabs(wz_ref) < 1e-4) {
+          target = 0.0;
+        } else if (std::fabs(vx_ref) < 1e-3 && std::fabs(wz_ref) >= 1e-6) {
+          target = -std::atan(wx / wy);
+        } else if (std::fabs(denom) < 1e-3) {
+          target = std::copysign(max_steer, wz_ref * wx);
+        } else {
+          target = WrapSteerToHalfPi(std::atan2(wz_ref * wx, denom));
+        }
         target = std::clamp(target, -max_steer, max_steer);
         const double delta = std::clamp(alpha * (target - steer_est_[k]), -max_step, max_step);
         steer_est_[static_cast<std::size_t>(k)] =

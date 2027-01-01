@@ -32,9 +32,9 @@ struct ImuFusionState {
     }
     constexpr double kTenthsDegToRad = M_PI / 1800.0;
     const double raw_yaw = WrapAngle(static_cast<double>(imu.yaw_tenths) * kTenthsDegToRad);
-    UpdateSample(raw_yaw, std::numeric_limits<double>::quiet_NaN(), now_s,
-                 std::numeric_limits<double>::quiet_NaN(),
-                 std::numeric_limits<double>::quiet_NaN(), cfg, state);
+    const double pitch = static_cast<double>(imu.pitch_tenths) * kTenthsDegToRad;
+    const double roll = static_cast<double>(imu.roll_tenths) * kTenthsDegToRad;
+    UpdateSample(raw_yaw, std::numeric_limits<double>::quiet_NaN(), now_s, pitch, roll, cfg, state);
   }
 
   void UpdateSample(double raw_yaw_rad, double gyro_z_rad_s, double now_s, double pitch_rad,

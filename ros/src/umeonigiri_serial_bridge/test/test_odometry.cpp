@@ -547,4 +547,36 @@ TEST(AckermannImuOdometryTest, V2FeedbackWithoutEncodersDoesNotZeroOdometry) {
 }
 
 }  // namespace
+TEST(AckermannImuOdometryTest, ImuReportUpdatesPitchForSlopeProjection) {
+  OdometryConfig cfg{};
+  cfg.four_wheel_steering = false;
+  cfg.use_encoder_feedback = false;
+  cfg.imu_use_differential_yaw = false;
+  AckermannImuOdometry odom(cfg);
+  odom.Step(1.0);
+  const int16_t pitch_tenths = 300;
+  odom.UpdateImuReport(ImuReport{0, 0x33, 0, pitch_tenths}, 1.0);
+  odom.UpdateTwistCommand(1.0, 0.0, 1.0);
+  const auto& state = odom.Step(1.1);
+  EXPECT_NEAR(state.pitch_rad, M_PI / 6.0, 1e-12);
+  EXPECT_NEAR(state.x, 0.1 * std::cos(M_PI / 6.0), 1e-6);
+}
+
+TEST(AckermannImuOdometryTest, MissingSteeringFeedbackKeepsZeroAndPivotSigns) {
+  OdometryConfig cfg{};
+  cfg.four_wheel_steering = true;
+  cfg.use_steer_angle_wls = false;
+  AckermannImuOdometry stopped(cfg);
+  stopped.Step(1.0);
+  stopped.UpdateTwistCommand(0.0, 0.0, 1.0);
+  const auto& stopped_state = stopped.Step(1.1);
+  EXPECT_NEAR(stopped_state.yaw, 0.0, 1e-12);
+
+  AckermannImuOdometry pivot(cfg);
+  pivot.Step(1.0);
+  pivot.UpdateTwistCommand(0.0, 0.1, 1.0);
+  pivot.Step(1.1);
+  const auto& state = pivot.Step(1.2);
+  EXPECT_GT(state.yaw, 0.0);
+}
 }  // namespace umeonigiri_serial_bridge

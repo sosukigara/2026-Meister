@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "fake_esp32.hpp"
+#include "umeonigiri_serial_bridge/uptime.hpp"
+#include "umeonigiri_serial_bridge/estop_clear_sync.hpp"
 #include "umeonigiri_serial_bridge/bridge_core.hpp"
 #include "umeonigiri_serial_bridge/comm_check.hpp"
 #include "umeonigiri_serial_bridge/stream_parser.hpp"
@@ -474,4 +476,20 @@ TEST(BridgeCore, WatchdogFailsSafeOnNonFiniteTimestamp) {
   const auto verdict = h.core->OnWatchdog(std::numeric_limits<double>::quiet_NaN());
   EXPECT_TRUE(verdict.send_stop);
   EXPECT_GT(h.esp.written().size(), before);
+}
+TEST(EstopClearSync, DefersOldStateUntilClearIsObservedOrTimesOut) {
+  EXPECT_TRUE(msb::DeferEstopFeedback(40, 41, 10.1, 10.0));
+  EXPECT_FALSE(msb::DeferEstopFeedback(41, 41, 10.1, 10.0));
+  EXPECT_FALSE(msb::DeferEstopFeedback(40, 41, 11.0, 10.0));
+}
+
+TEST(EstopClearSync, HandlesSequenceWraparound) {
+  EXPECT_FALSE(msb::DeferEstopFeedback(0, 255, 10.1, 10.0));
+  EXPECT_TRUE(msb::DeferEstopFeedback(254, 255, 10.1, 10.0));
+}
+
+TEST(Uptime, MillisecondsWrapToProtocolWidth) {
+  EXPECT_EQ(msb::MillisecondsToUptime(0xFFFFFFFFULL), 0xFFFFFFFFU);
+  EXPECT_EQ(msb::MillisecondsToUptime(0x100000000ULL), 0U);
+  EXPECT_EQ(msb::MillisecondsToUptime(0x100000005ULL), 5U);
 }
