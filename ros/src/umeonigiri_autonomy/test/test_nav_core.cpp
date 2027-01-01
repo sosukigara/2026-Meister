@@ -158,7 +158,14 @@ TEST(ShortestSmoothPlannerCore, LargeMazeJpsIsSubMillisecondAndCollisionFree) {
   const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
 
   ASSERT_TRUE(res.success);
-  EXPECT_LT(ms, 2.0) << "Large 400x400 maze plan took " << ms << " ms";
+#if defined(__aarch64__)
+  // RK3588 A55 little cores take ~4.9 ms on this 400x400 maze (A76 takes <2 ms);
+  // keep a tight regression bound without flaking when the OS schedules onto A55.
+  constexpr double kMaxLargeMazePlanMs = 8.0;
+#else
+  constexpr double kMaxLargeMazePlanMs = 2.0;
+#endif
+  EXPECT_LT(ms, kMaxLargeMazePlanMs) << "Large 400x400 maze plan took " << ms << " ms";
   EXPECT_LT(res.max_curvature_inv_m, 3.0);
   for (const auto& p : res.poses) {
     const int mx = static_cast<int>(std::floor(p.x / grid.resolution));

@@ -275,16 +275,29 @@ else
 fi
 
 WORKERS="${WORKERS:-${MEISTER_WORKERS:-}}"
+_mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
 if [[ -z "$WORKERS" ]]; then
   WORKERS="$(nproc 2>/dev/null || echo 4)"
-  # Cap parallel C++20/ROS2 builds to 4 workers on <=9 GiB RAM hosts (e.g. Orange Pi 5 Max 8GB) to avoid swap thrashing.
-  _mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
+  # Cap total concurrent C++ compiler jobs on <=9 GiB RAM hosts (e.g. Orange Pi 5 Max 8GB) to avoid swap thrashing.
   if (( _mem_kb > 0 && _mem_kb <= 9437184 && WORKERS > 4 )); then
     WORKERS=4
   fi
-  unset _mem_kb
 fi
 export MEISTER_WORKERS="$WORKERS"
+
+# Prevent colcon package parallelism x Ninja/Make per-package parallelism from oversubscribing RAM.
+if [[ -z "${CMAKE_BUILD_PARALLEL_LEVEL:-}" ]]; then
+  if (( _mem_kb > 0 && _mem_kb <= 9437184 )); then
+    COLCON_WORKERS=1
+    export CMAKE_BUILD_PARALLEL_LEVEL="$WORKERS"
+  else
+    COLCON_WORKERS=$(( WORKERS >= 4 ? 2 : 1 ))
+    export CMAKE_BUILD_PARALLEL_LEVEL=$(( (WORKERS + COLCON_WORKERS - 1) / COLCON_WORKERS ))
+  fi
+else
+  COLCON_WORKERS="${COLCON_WORKERS:-$WORKERS}"
+fi
+unset _mem_kb
 
 COLCON_EXTRA=()
 _has_cmake_args=0
@@ -293,10 +306,10 @@ for _a in "$@"; do
 done
 (( ! _has_cmake_args )) && COLCON_EXTRA+=(--cmake-args "${FAST_CMAKE_ARGS[@]}")
 
-echo "[meister] Building workspace (workers=$WORKERS, type=$BUILD_TYPE, tests=$BUILD_TESTING, gen=${WANT_GENERATOR:-default})..."
+echo "[meister] Building workspace (workers=$WORKERS, colcon=$COLCON_WORKERS, jobs=$CMAKE_BUILD_PARALLEL_LEVEL, type=$BUILD_TYPE, tests=$BUILD_TESTING, gen=${WANT_GENERATOR:-default})..."
 cd "$WS"
 _colcon_rc=0
-colcon build --symlink-install --parallel-workers "$WORKERS" \
+colcon build --symlink-install --parallel-workers "$COLCON_WORKERS" \
     --packages-select "${PKGS[@]}" "$@" "${COLCON_EXTRA[@]}" || _colcon_rc=$?
 
 if (( _colcon_rc == 0 )) && [[ "$FAST_BUILD" != "0" && -n "$NINJA_BIN" ]]; then
