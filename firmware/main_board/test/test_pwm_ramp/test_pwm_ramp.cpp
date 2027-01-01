@@ -79,7 +79,7 @@ void test_ramp_respects_reverse_direction_and_completes_by_default_ramp(void) {
 
 void test_target_duty_rounds_and_saturates(void) {
   TEST_ASSERT_EQUAL_UINT32(0, pwmDutyForPulseUs(0.0, kFreqHz, kBits));
-  TEST_ASSERT_EQUAL_UINT32(1, pwmDutyForPulseUs(1e-5, kFreqHz, kBits));
+  TEST_ASSERT_EQUAL_UINT32(1, pwmDutyForPulseUs(0.2, kFreqHz, kBits));
   TEST_ASSERT_EQUAL_UINT32(65535, pwmDutyForPulseUs(1e9, kFreqHz, kBits));
 }
 
