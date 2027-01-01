@@ -2,6 +2,21 @@
 
 > Run `pio` commands with `firmware/main_board/` as cwd. Run `ros2` commands with `ros/` as cwd (R6). For detailed pitfalls, see [docs/pitfalls.md](pitfalls.md).
 
+**目次**
+
+| 基本・ビルド・設定 (1–8) | 検証・運用・ベンチ (9–18) |
+|---|---|
+| [1. Prerequisites](#1-prerequisites) | [9. Vision A/B Testing (Comparing Models on Identical Input)](#9-vision-ab-testing-comparing-models-on-identical-input) |
+| [2. Build](#2-build) | [10. Profiling Vision Breakdown](#10-profiling-vision-breakdown) |
+| [3. Tests](#3-tests) | [11. Viewing Vision Output in RViz](#11-viewing-vision-output-in-rviz) |
+| [4. Hardware Verification (`comm_check`)](#4-hardware-verification-comm_check) | [12. Switching Vision Backends](#12-switching-vision-backends) |
+| [5. Launch](#5-launch) | [13. Changing ROS Parameters from the Web UI](#13-changing-ros-parameters-from-the-web-ui) |
+| [5.5 Measuring CPU Breakdown](#55-measuring-cpu-breakdown) | [14. Eye-in-Hand Camera + NPU Detection + SLAM (Headless)](#14-eye-in-hand-camera--npu-detection--slam-headless) |
+| [6. Firmware Build Variants (Conditional Compilation Check)](#6-firmware-build-variants-conditional-compilation-check) | [15. Controller Teleop (Web UI)](#15-controller-teleop-web-ui) |
+| [6.5 Worktree Workflow and Landing Changes (R13)](#65-worktree-workflow-and-landing-changes-r13) | [16. Integrated Quality Gate](#16-integrated-quality-gate) |
+| [7. Automated Checks](#7-automated-checks) | [17. Autonomy Benchmark & Odometry Replay](#17-autonomy-benchmark--odometry-replay) |
+| [8. Checklist for Configuration Changes](#8-checklist-for-configuration-changes) | [18. Servo Bus Bench (Waveshare 25514, direct PC control)](#18-servo-bus-bench-waveshare-25514-direct-pc-control) |
+
 ## 1. Prerequisites
 
 - PlatformIO CLI (`pio`) available.

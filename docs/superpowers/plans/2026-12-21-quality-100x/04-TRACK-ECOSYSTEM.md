@@ -73,7 +73,7 @@
 #### 3.2 実機移行ゲート & グリッパ負荷フィードバック（R4 厳守）
 - `auto_grasp_real.yaml` の `geometry_verified: false` を厳守（未実測のまま物理アームを動かさない）。
 - Track 3 の `/esp32/servo_health`（ID 8 グリッパの `load_permille`）を `command_gripper()` の把持完了判定へ接続し、負荷 `> 450‰`（`★要確認★` 実機調整値）が `150 ms` 継続したら `kGripperStop`（現在位置ホールド）を送って対象物破損・サーボ焼損を防ぐ。
-- `docs/moveit-setup.md` に実機4段階ゲート（①単軸ゼロ点・方向確認 → ②`calibrate_hand_eye_aruco.py` Hand-Eye較正 → ③低速ソフトリミット単軸動作 → ④実物把持検証）を追記。
+- `docs/appendix/moveit-setup.md` に実機4段階ゲート（①単軸ゼロ点・方向確認 → ②`calibrate_hand_eye_aruco.py` Hand-Eye較正 → ③低速ソフトリミット単軸動作 → ④実物把持検証）を追記。
 
 ---
 

@@ -2,6 +2,32 @@
 
 > Based on mistakes actually encountered in past sessions. For design and conventions, see [docs/architecture.md](architecture.md) and [docs/coding-standards.md](coding-standards.md).
 
+## Table of Contents
+
+- [P1. Never Fill In Unobtained Values from Memory (R4)](#p1-never-fill-in-unobtained-values-from-memory-r4)
+- [P2. Verify Applied Changes Whenever an Edit Fails or Is Rejected (R5)](#p2-verify-applied-changes-whenever-an-edit-fails-or-is-rejected-r5)
+- [P3. Run One Full Review Pass Before Pushing (R6)](#p3-run-one-full-review-pass-before-pushing-r6)
+- [P4. Centralize Breaking Changes in One Config Before Landing Them (R7)](#p4-centralize-breaking-changes-in-one-config-before-landing-them-r7)
+- [P5. Do Not Rely on Static Initialization Order (R11)](#p5-do-not-rely-on-static-initialization-order-r11)
+- [P6. Never Mark Unverified Items as "No Issues" (R10)](#p6-never-mark-unverified-items-as-no-issues-r10)
+- [P7. Split Commits into Reviewable Units (R12)](#p7-split-commits-into-reviewable-units-r12)
+- [P8. Environment-Specific Behavior](#p8-environment-specific-behavior)
+- [P9. Protocol Sync Pitfalls](#p9-protocol-sync-pitfalls)
+- [P10. Unverified Values (Not Filled In by Guesswork)](#p10-unverified-values-not-filled-in-by-guesswork)
+- [P11. Mojibake Scan Pitfalls](#p11-mojibake-scan-pitfalls)
+- [P12. ROS 2 Node Name and Subscription Pitfalls (Measured 2026-11-11)](#p12-ros-2-node-name-and-subscription-pitfalls-measured-2026-11-11)
+- [P13. Machines Where Gazebo LiDAR Breaks and Workarounds (Measured 2026-11-20)](#p13-machines-where-gazebo-lidar-breaks-and-workarounds-measured-2026-11-20)
+- [P14. Vision Rate Is Bounded by the Camera (Measured 2026-11-20)](#p14-vision-rate-is-bounded-by-the-camera-measured-2026-11-20)
+- [P15. AMCL Fails to Initialize in Simulation (Measured 2026-11-20)](#p15-amcl-fails-to-initialize-in-simulation-measured-2026-11-20)
+- [P16. Blocking HTTP Handlers for Seconds Freezes the Entire UI (Measured 2026-11-20)](#p16-blocking-http-handlers-for-seconds-freezes-the-entire-ui-measured-2026-11-20)
+- [P17. Default `httplib` Settings Add 40 ms Latency After the First Request on a Connection (Measured 2026-11-20)](#p17-default-httplib-settings-add-40-ms-latency-after-the-first-request-on-a-connection-measured-2026-11-20)
+- [P18. `nav_mode_manager` Crashes on Startup and `/map` Never Appears (Measured 2026-11-20)](#p18-nav_mode_manager-crashes-on-startup-and-map-never-appears-measured-2026-11-20)
+- [P19. Simulation Vision Crashes on Default NPU Backend (Measured 2026-11-22)](#p19-simulation-vision-crashes-on-default-npu-backend-measured-2026-11-22)
+- [P20. Three Common Pitfalls in the Web UI Parameter API (Measured 2026-11-22)](#p20-three-common-pitfalls-in-the-web-ui-parameter-api-measured-2026-11-22)
+- [P21. Saved Maps Are Written to `install/`, Not the Source Tree (Measured 2026-11-22)](#p21-saved-maps-are-written-to-install-not-the-source-tree-measured-2026-11-22)
+- [P22. Pitfalls for Achieving 30 fps in Simulation (Measured 2026-11-25)](#p22-pitfalls-for-achieving-30-fps-in-simulation-measured-2026-11-25)
+- [P23. Work in a Worktree, Merge, Then Push (R13)](#p23-work-in-a-worktree-merge-then-push-r13)
+
 ## P1. Never Fill In Unobtained Values from Memory (R4)
 
 - `pip` **works**. The official SDK was retrieved via `pip download --no-deps feetech-servo-sdk`.
@@ -46,14 +72,6 @@
 
 - Never bundle a >1,000-line refactor + new HAL + protocol change + docs into one commit.
 - Recommended order: pure refactor → feature addition → docs/rules. Pass the hardware gate before committing a pure refactor.
-
-## P13. Work in a Worktree, Merge, Then Push (R13)
-
-- Never edit, commit, or push directly on the `main` checkout. A dirty `main` breaks R6's review precondition by obscuring which diff is under review.
-- Workflow: From main, `git worktree add -b <type>/<topic> .worktrees/<topic> origin/main` → edit, build, test, and commit inside the worktree → from main, `git merge --no-ff <branch>` → `git push origin main` → `git worktree remove` + `git branch -d`.
-- Never run `git push` from inside a worktree. Do not push feature branches unless explicitly requested.
-- `.worktrees/` is `.gitignore`d. Because worktree build artifacts (`build/`, `install/`, `log/`) are separate from main, run `colcon` inside the worktree with `ros/` as cwd.
-- Reason: Working concurrently on multiple tasks in the main tree mixes uncommitted changes and makes it impossible to trace which changes correspond to which review result at merge time.
 
 ## P8. Environment-Specific Behavior
 
@@ -170,3 +188,11 @@ All bus servos (steering IDs 1–4, arm J1/J3/J4 IDs 5–7, gripper ID 8) are un
 - Combining a 30 Hz publish gate with ~25 ms inference dropped every other frame, falling to 18.6 Hz. Disable the publish gate on paths where inference itself is the rate limiter.
 - `/detections` must set `id` to the class name and `results[0].hypothesis.class_id` to the numeric ID; omitting either causes the Web UI vision monitor to show `unknown`.
 - Exiting immediately after publishing 1 static image can miss subscribers before DDS discovery completes. Keep `image` test mode alive for 2 seconds before exiting.
+
+## P23. Work in a Worktree, Merge, Then Push (R13)
+
+- Never edit, commit, or push directly on the `main` checkout. A dirty `main` breaks R6's review precondition by obscuring which diff is under review.
+- Workflow: From main, `git worktree add -b <type>/<topic> .worktrees/<topic> origin/main` → edit, build, test, and commit inside the worktree → from main, `git merge --no-ff <branch>` → `git push origin main` → `git worktree remove` + `git branch -d`.
+- Never run `git push` from inside a worktree. Do not push feature branches unless explicitly requested.
+- `.worktrees/` is `.gitignore`d. Because worktree build artifacts (`build/`, `install/`, `log/`) are separate from main, run `colcon` inside the worktree with `ros/` as cwd.
+- Reason: Working concurrently on multiple tasks in the main tree mixes uncommitted changes and makes it impossible to trace which changes correspond to which review result at merge time.

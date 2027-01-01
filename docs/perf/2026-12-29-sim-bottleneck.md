@@ -94,7 +94,7 @@ rate=2 は RTF 0.82–0.89 で目標圏だが、実効フレームレートは ~
 
 - GUI+RViz は **255%（8 コアの 32%）+ 約 0.8GB** を消費するが、RTF 効果は **+0.03–0.10 のみ**（0.547→0.576–0.647、measured）。CPU/メモリ/熱の純損失であり、RTF 改善の主レバーではない（#19, #22, #40）。
 - 既定オフ化の実地確認（sim-ops #26、DISPLAY=:0 のまま `MEISTER_GUI`/`MEISTER_RVIZ` 未設定）: 起動 7.01 秒、`gz sim gui` 0 プロセス・`rviz2` 0 プロセス、idle RTF 20s **0.563**（旧ヘッドレス域と同等）。opt-in（`MEISTER_GUI=1 MEISTER_RVIZ=1`）では起動 8.42 秒、gz gui 132%・rviz2 105% が実在することを確認（measured）。
-- 以前の「GUI 66% / RViz 34%」という記録は、2026-11-20 の **当時も llvmpipe の GL コンテキスト**での step 1ms・RTF≈0.2 条件下で GUI/RViz を切ったときの節約量であり、今回の絶対使用率（step 4ms）とは条件が異なる（confirmed: `5fd7f2d4:docs/bench/2026-11-20-cpu-analysis.md`、#31）。`docs/migrated-comment-knowledge.md:138` を条件付きの記述に訂正した。
+- 以前の「GUI 66% / RViz 34%」という記録は、2026-11-20 の **当時も llvmpipe の GL コンテキスト**での step 1ms・RTF≈0.2 条件下で GUI/RViz を切ったときの節約量であり、今回の絶対使用率（step 4ms）とは条件が異なる（confirmed: `5fd7f2d4:docs/bench/2026-11-20-cpu-analysis.md`、#31）。`docs/appendix/migrated-comment-knowledge.md:138` を条件付きの記述に訂正した。
 
 ## 5. 起動時間（measured）
 
@@ -151,7 +151,7 @@ rate=2 は RTF 0.82–0.89 で目標圏だが、実効フレームレートは ~
 | auto_grasp の `image_width/height` を実描画解像度で上書き。K は width+hfov から `fx=fy`、`cx/cy` を導出するため一致 | `mapping_nav.launch.py:128-139`、`auto_grasp_mobile_sim.yaml:42-48` | `807c4c96` |
 | sim_target_detector の `min_area_px` / `overhead_roi_radius_px` を width<640 でスケール（320×240 で 180→45 / 180→90、角度等価）。width>640 は C++ の `res_scale` に委譲（二重スケール防止） | `mapping_nav.launch.py:90-96` | `807c4c96`, `d70ddfd4` |
 | 320×240 の 4:3 化（垂直 FoV 52.24°→66.35°）、絶対 px パラメータ（`align_pixel_tolerance_px=2.5`, `max_pixel_jump=75.0`、C++ 既定 1.5/35.0）・`self_mask_bottom_ratio=0.30` の角度換算変化を注記（★要確認★） | `auto_grasp_mobile_sim.yaml:45-48` | `807c4c96`, `5101e922` |
-| docs: GL/GUI 既定訂正、CPU 数値の条件付き訂正、arm_camera env 追記 | `docs/commands.md:73-97`、`docs/perf/README.md`、`docs/migrated-comment-knowledge.md:138`、[2026-12-14 audit](2026-12-14-orangepi5max-bottleneck-audit.md) | `45612f93`, `74b0a57b`, `5101e922` |
+| docs: GL/GUI 既定訂正、CPU 数値の条件付き訂正、arm_camera env 追記 | `docs/commands.md:73-97`、`docs/perf/README.md`、`docs/appendix/migrated-comment-knowledge.md:138`、[2026-12-14 audit](2026-12-14-orangepi5max-bottleneck-audit.md) | `45612f93`, `74b0a57b`, `5101e922` |
 | build の per-package job budget を revert（A/B で改善なし） | `build` | `3c0502ee`（`ecf478f4` を revert） |
 
 ### 7.1 意図した挙動差
@@ -180,7 +180,7 @@ rate=2 は RTF 0.82–0.89 で目標圏だが、実効フレームレートは ~
 ## 9. 出典
 
 - 作業ボード記録: #8（初回起動・基線）、#19（A/B 実測）、#21（起動時間まとめ）、#22（runtime-profile 集計）、#24（verifier 独立再解析・静的レビュー）、#26（GUI/RViz 既定 off/opt-in 実測、build A/B 条件）、#31（320×240 static review、F1/F2/F3）、#32（意図した挙動差の受理）、#33（F1/F3/docs 修正）、#39（2026-12-30 320×240@4 実測・build A/B 最終）、#40（verifier 最終検証・独立再計測）。
-- 一次ソース: `launch`、`ros/src/umeonigiri_autonomy/launch/mapping_nav.launch.py`、`ros/src/umeonigiri_autonomy/launch/robot_state_publisher.launch.py`、`ros/src/umeonigiri_autonomy/launch/simulation.launch.py`、`ros/src/umeonigiri_description/urdf/virtual_arm.urdf.xacro`、`ros/src/umeonigiri_moveit_config/config/auto_grasp_mobile_sim.yaml`、`ros/src/umeonigiri_moveit_config/src/{sim_target_detector,auto_grasp_node}.cpp`、`ros/src/umeonigiri_moveit_config/include/umeonigiri_moveit_config/eye_in_hand_kinematics.hpp`、`ros/src/umeonigiri_autonomy/worlds/grasp_arena.sdf`、`docs/commands.md`、`docs/migrated-comment-knowledge.md`。
+- 一次ソース: `launch`、`ros/src/umeonigiri_autonomy/launch/mapping_nav.launch.py`、`ros/src/umeonigiri_autonomy/launch/robot_state_publisher.launch.py`、`ros/src/umeonigiri_autonomy/launch/simulation.launch.py`、`ros/src/umeonigiri_description/urdf/virtual_arm.urdf.xacro`、`ros/src/umeonigiri_moveit_config/config/auto_grasp_mobile_sim.yaml`、`ros/src/umeonigiri_moveit_config/src/{sim_target_detector,auto_grasp_node}.cpp`、`ros/src/umeonigiri_moveit_config/include/umeonigiri_moveit_config/eye_in_hand_kinematics.hpp`、`ros/src/umeonigiri_autonomy/worlds/grasp_arena.sdf`、`docs/commands.md`、`docs/appendix/migrated-comment-knowledge.md`。
 - 計測ログ: `/home/so/.dsh/swarm-workspaces/sessionfac0f/sim-ops-my8kt7ie-28ab9b/log/`（`launch_sim_swarm_*.log`、`camfix_rtf.txt`、`launch_sim_swarm_camfix_final.log`、`build_ab_{old,new}{.log,_result.txt,_ccache.txt,_loadavg.txt}`）、退避先 `/home/so/Meistar/log/swarm_baseline_20261229_sim-ops/`（`camfix_20261230/` を含む）、`/tmp/meister_prof/`、`/tmp/verifier_stats_final.txt`。
 - ビルド A/B の出典: **旧** = main（`9a8273dc`）の `build`、**新** = `ecf478f4`。2026-12-29 20:19–20:39 JST、両者実質 cold（ccache レイアウトは非対称、#40）。320×240@4 の実測は 2026-12-30 10:33–10:44 JST（#39, #40）。
 - 参考（履歴）: `5fd7f2d4:docs/bench/2026-11-20-cpu-analysis.md`（旧 GUI/RViz 66%/34% の条件）。
