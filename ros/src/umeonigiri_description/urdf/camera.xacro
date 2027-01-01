@@ -59,7 +59,7 @@
 
   <!-- When with_arm=true, perception uses /arm_camera/image_raw only; skip unused OGRE2 front camera render. -->
   <xacro:unless value="$(arg with_arm)">
-    <gazebo reference="camera_optical_frame">
+    <gazebo reference="camera_link">
       <sensor name="camera" type="camera">
         <gz_frame_id>camera_optical_frame</gz_frame_id>
         <topic>/camera_image</topic>
