@@ -2003,13 +2003,25 @@ public:
 
   ~YoloGraspComponent() override
   {
+    Shutdown();
+  }
+
+  void Shutdown()
+  {
+    if (shutdown_done_.exchange(true, std::memory_order_acq_rel)) {
+      return;
+    }
     stopping_->store(true, std::memory_order_release);
     if (init_timer_) {
       init_timer_->cancel();
     }
-    if (grasp_) {
-      grasp_->Stop();
-      grasp_.reset();
+    std::shared_ptr<YoloGraspNode> local_grasp;
+    {
+      std::lock_guard<std::mutex> lock(grasp_mtx_);
+      local_grasp = std::move(grasp_);
+    }
+    if (local_grasp) {
+      local_grasp->Stop();
     }
   }
 
@@ -2020,16 +2032,27 @@ private:
       return;
     }
     try {
-      grasp_ = CreateYoloGraspFromNode(shared_from_this());
-      auto weak_grasp = std::weak_ptr<YoloGraspNode>(grasp_);
+      auto self = shared_from_this();
+      auto created = CreateYoloGraspFromNode(self);
+      {
+        std::lock_guard<std::mutex> lock(grasp_mtx_);
+        if (stopping_->load(std::memory_order_acquire)) {
+          return;
+        }
+        grasp_ = created;
+      }
+      // Run full Shutdown() on rclcpp shutdown to break the YoloGraspComponent <-> grasp_::node_
+      // shared_ptr cycle and join all NPU/capture/publish worker threads cleanly.
+      auto weak_self = std::weak_ptr<YoloGraspComponent>(
+          std::static_pointer_cast<YoloGraspComponent>(self));
       auto stopping = stopping_;
-      rclcpp::on_shutdown([stopping, weak_grasp] {
+      rclcpp::on_shutdown([stopping, weak_self] {
         stopping->store(true, std::memory_order_release);
-        if (auto g = weak_grasp.lock()) {
-          g->RequestStop();
+        if (auto comp = weak_self.lock()) {
+          comp->Shutdown();
         }
       });
-      grasp_->StartBackground();
+      created->StartBackground();
     } catch (const std::exception & e) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
         "yolo_grasp_node 起動に失敗 (2秒後に再接続): %s", e.what());
@@ -2046,6 +2069,8 @@ private:
 
   rclcpp::TimerBase::SharedPtr init_timer_;
   std::shared_ptr<std::atomic<bool>> stopping_{std::make_shared<std::atomic<bool>>(false)};
+  std::atomic<bool> shutdown_done_{false};
+  std::mutex grasp_mtx_;
   std::shared_ptr<YoloGraspNode> grasp_;
 };
 #endif

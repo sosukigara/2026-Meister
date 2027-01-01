@@ -16,6 +16,7 @@
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "sensor_msgs/msg/joint_state.hpp"
+#include "std_msgs/msg/bool.hpp"
 #include "std_msgs/msg/int16_multi_array.hpp"
 #include "std_msgs/msg/u_int8.hpp"
 
@@ -66,11 +67,28 @@ public:
     arm_fb_sub_ = this->create_subscription<std_msgs::msg::Int16MultiArray>(
       "/arm_joint_feedback", 10,
       [this](const std_msgs::msg::Int16MultiArray::SharedPtr msg) {on_arm_feedback(msg);});
+    rclcpp::SubscriptionOptions estop_opts;
+    estop_opts.callback_group = cb_group_;
+    estop_sub_ = this->create_subscription<std_msgs::msg::Bool>(
+      "/estop", 10,
+      [this](const std_msgs::msg::Bool::SharedPtr msg) {
+        if (!msg) {return;}
+        estop_active_.store(msg->data, std::memory_order_release);
+        if (msg->data) {
+          ++traj_gen_;
+          ++grip_gen_;
+        }
+      },
+      estop_opts);
 
     arm_server_ = rclcpp_action::create_server<FollowJointTrajectory>(
         this,
         "virtual_arm_controller/follow_joint_trajectory",
-      [](const rclcpp_action::GoalUUID &, std::shared_ptr<const FollowJointTrajectory::Goal>) {
+      [this](const rclcpp_action::GoalUUID &, std::shared_ptr<const FollowJointTrajectory::Goal>) {
+        if (estop_active_.load(std::memory_order_acquire)) {
+          RCLCPP_WARN(this->get_logger(), "Rejected arm trajectory goal while E-STOP is active");
+          return rclcpp_action::GoalResponse::REJECT;
+        }
         return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
         },
       [](const std::shared_ptr<GoalHandleArm>) {
@@ -96,7 +114,11 @@ public:
     grip_server_ = rclcpp_action::create_server<GripperCommand>(
         this,
         "virtual_gripper_controller/gripper_cmd",
-      [](const rclcpp_action::GoalUUID &, std::shared_ptr<const GripperCommand::Goal>) {
+      [this](const rclcpp_action::GoalUUID &, std::shared_ptr<const GripperCommand::Goal>) {
+        if (estop_active_.load(std::memory_order_acquire)) {
+          RCLCPP_WARN(this->get_logger(), "Rejected gripper goal while E-STOP is active");
+          return rclcpp_action::GoalResponse::REJECT;
+        }
         return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
         },
       [](const std::shared_ptr<GoalHandleGrip>) {
@@ -276,6 +298,11 @@ private:
     auto next_tick = t0;
 
     while (rclcpp::ok()) {
+      if (estop_active_.load(std::memory_order_acquire)) {
+        result->error_code = FollowJointTrajectory::Result::PATH_TOLERANCE_VIOLATED;
+        gh->abort(result);
+        return;
+      }
       if (gh->is_canceling()) {
         result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
         gh->canceled(result);
@@ -382,6 +409,13 @@ private:
     const uint64_t my_gen = grip_gen_.fetch_add(1) + 1;
     const double raw_pos = gh->get_goal()->command.position;
     const double target = std::isfinite(raw_pos) ? std::clamp(raw_pos, 0.0, 0.04) : 0.04;
+    if (estop_active_.load(std::memory_order_acquire)) {
+      auto res = std::make_shared<GripperCommand::Result>();
+      res->position = target;
+      res->reached_goal = false;
+      gh->abort(res);
+      return;
+    }
     std_msgs::msg::UInt8 msg;
     msg.data = umeonigiri_grasp::gripper_pos_to_cmd(target, gripper_close_threshold_);
     grip_pub_->publish(msg);
@@ -427,6 +461,7 @@ private:
   std::mutex mtx_;
   std::atomic<uint64_t> traj_gen_{0};
   std::atomic<uint64_t> grip_gen_{0};
+  std::atomic<bool> estop_active_{false};
   double rate_hz_ = 100.0;
   double gripper_close_threshold_ = 0.015;
   std::array<umeonigiri_grasp::ServoAxisMap, 4> axis_maps_{};
@@ -440,6 +475,7 @@ private:
   rclcpp::Publisher<std_msgs::msg::UInt8>::SharedPtr grip_pub_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr js_pub_;
   rclcpp::Subscription<std_msgs::msg::Int16MultiArray>::SharedPtr arm_fb_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr estop_sub_;
   rclcpp_action::Server<FollowJointTrajectory>::SharedPtr arm_server_;
   rclcpp_action::Server<GripperCommand>::SharedPtr grip_server_;
   rclcpp::TimerBase::SharedPtr js_timer_;

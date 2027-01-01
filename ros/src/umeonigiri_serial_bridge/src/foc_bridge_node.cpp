@@ -187,7 +187,7 @@ class FocBridgeNode final : public rclcpp::Node {
             res->message = "All 3 FOC boards armed (R + CAL_OK)";
           }
         },
-        rmw_qos_profile_services_default, service_cb_group_);
+        rclcpp::ServicesQoS(), service_cb_group_);
 
     stop_srv_ = create_service<std_srvs::srv::Trigger>(
         "/foc/stop",
@@ -197,7 +197,7 @@ class FocBridgeNode final : public rclcpp::Node {
           res->success = true;
           res->message = "All 3 FOC boards stopped (S)";
         },
-        rmw_qos_profile_services_default, service_cb_group_);
+        rclcpp::ServicesQoS(), service_cb_group_);
 
     const auto period = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::duration<double>(1.0 / control_hz));
