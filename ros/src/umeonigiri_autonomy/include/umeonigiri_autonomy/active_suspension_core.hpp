@@ -57,6 +57,13 @@ struct ActiveSuspensionConfig {
   double mid_lift_bogie_rad{-0.44};
   double rear_lift_rocker_rad{-0.08};
   double rear_lift_bogie_rad{0.44};
+
+  // Independent left/right IMU roll-leveling trim for asymmetric steps and side slopes.
+  double roll_level_gain{0.35};
+  double roll_deadband_rad{0.035};
+  double max_roll_trim_rad{0.20};
+  double roll_filter_alpha{0.30};
+  double roll_bogie_ratio{0.50};
 };
 
 struct ActiveSuspensionInput {
@@ -66,6 +73,7 @@ struct ActiveSuspensionInput {
   double meas_vx_mps{0.0};
   bool has_odom{false};
   double pitch_rad{0.0};
+  double roll_rad{0.0};
   bool has_imu{false};
 };
 
@@ -97,6 +105,7 @@ class ActiveSuspensionCore {
   double cooldown_rem_sec_{0.0};
   double turn_grace_rem_sec_{0.0};
   double filtered_vx_mps_{0.0};
+  double filtered_roll_rad_{0.0};
   bool need_neutral_publish_{false};
   int climb_cycles_{0};
 };

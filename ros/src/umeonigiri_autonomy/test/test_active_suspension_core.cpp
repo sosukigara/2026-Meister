@@ -318,3 +318,52 @@ TEST(ActiveSuspensionCoreTest, AdvancesPhasesEarlyOnTravelDistance) {
   EXPECT_TRUE(saw_rear);
   EXPECT_TRUE(saw_settle);
 }
+
+TEST(ActiveSuspensionCoreTest, AppliesIndependentLeftRightRollLevelingWithDeadband) {
+  ActiveSuspensionCore core(EnabledConfig());
+  ActiveSuspensionInput in;
+  in.dt_sec = 0.02;
+  in.cmd_vx_mps = 0.25;
+  in.meas_vx_mps = 0.24;
+  in.has_odom = true;
+  in.has_imu = true;
+
+  // Small roll inside deadband (~1 deg) must not chatter.
+  in.roll_rad = 0.017;
+  for (int i = 0; i < 15; ++i) {
+    const auto out = core.Step(in);
+    EXPECT_EQ(out.phase, SuspensionPhase::kIdle);
+    EXPECT_FALSE(out.should_publish);
+    EXPECT_DOUBLE_EQ(out.target_rad[0], 0.0);
+    EXPECT_DOUBLE_EQ(out.target_rad[1], 0.0);
+  }
+
+  // Sustained side tilt (+0.25 rad) must produce opposite left/right rocker and bogie trims.
+  in.roll_rad = 0.25;
+  umeonigiri_autonomy::ActiveSuspensionOutput tilted;
+  for (int i = 0; i < 25; ++i) {
+    tilted = core.Step(in);
+  }
+  EXPECT_EQ(tilted.phase, SuspensionPhase::kIdle);
+  EXPECT_TRUE(tilted.should_publish);
+  EXPECT_GT(tilted.target_rad[0], 0.05);
+  EXPECT_NEAR(tilted.target_rad[0], -tilted.target_rad[1], 1e-9);
+  EXPECT_GT(tilted.target_rad[2], 0.02);
+  EXPECT_NEAR(tilted.target_rad[2], -tilted.target_rad[3], 1e-9);
+
+  // Returning to level ground publishes neutral once and then stops publishing.
+  in.roll_rad = 0.0;
+  bool saw_neutral = false;
+  bool went_silent = false;
+  for (int i = 0; i < 40; ++i) {
+    const auto out = core.Step(in);
+    if (out.should_publish && std::abs(out.target_rad[0]) < 1e-9) {
+      saw_neutral = true;
+    } else if (saw_neutral && !out.should_publish) {
+      went_silent = true;
+      break;
+    }
+  }
+  EXPECT_TRUE(saw_neutral);
+  EXPECT_TRUE(went_silent);
+}

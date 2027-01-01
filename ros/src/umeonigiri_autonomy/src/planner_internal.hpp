@@ -278,13 +278,16 @@ inline bool CheckPoseRangeClear(const CostGridView& grid,
   return true;
 }
 int32_t JumpCardinal(const CostGridView& g, int x, int y, int dx, int dy, int gx, int gy,
-                     uint8_t obs, bool allow_unk, float cost_scale, float& pen_out);
+                     uint8_t obs, uint8_t branch_cost, bool allow_unk, float cost_scale,
+                     float& pen_out);
 bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy, int gx, int gy,
-                   uint8_t obs, bool allow_unk);
+                   uint8_t obs, uint8_t branch_cost, bool allow_unk);
 int32_t JumpDiagonal(const CostGridView& g, int x, int y, int dx, int dy, int gx, int gy,
-                     uint8_t obs, bool allow_unk, float cost_scale, float& pen_out);
+                     uint8_t obs, uint8_t branch_cost, bool allow_unk, float cost_scale,
+                     float& pen_out);
 int32_t JumpDir(const CostGridView& g, int x, int y, int dx, int dy, int gx, int gy,
-                uint8_t obs, bool allow_unk, float cost_scale, float& pen_out);
+                uint8_t obs, uint8_t branch_cost, bool allow_unk, float cost_scale,
+                float& pen_out);
 bool RunJpsSearch(const CostGridView& grid, int sx, int sy, int gx, int gy,
                   const PlannerConfig& cfg, const std::function<bool()>& cancel_checker,
                   std::vector<std::pair<int, int>>& grid_path, int& expanded_nodes);

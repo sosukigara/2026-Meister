@@ -14,7 +14,7 @@ namespace planner_detail {
 
 // Lightweight boolean cardinal probe for diagonal JPS (zero float penalty math).
 inline bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy,
-                          int gx, int gy, uint8_t obs, bool allow_unk) {
+                          int gx, int gy, uint8_t obs, uint8_t branch_cost, bool allow_unk) {
   const int w = g.width;
   const int h = g.height;
   const uint8_t* data = g.data;
@@ -25,13 +25,14 @@ inline bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy,
     const uint8_t* row_up = has_up ? (row + w) : nullptr;
     const uint8_t* row_dn = has_dn ? (row - w) : nullptr;
     const bool goal_on_row = (y == gy);
-    bool prev_up_obs = has_up && !IsTraversable(row_up[x], obs, allow_unk);
-    bool prev_dn_obs = has_dn && !IsTraversable(row_dn[x], obs, allow_unk);
+    bool prev_up_obs = has_up && !IsTraversable(row_up[x], branch_cost, allow_unk);
+    bool prev_dn_obs = has_dn && !IsTraversable(row_dn[x], branch_cost, allow_unk);
     while (true) {
       if (!prev_up_obs && !prev_dn_obs) {
-        // 64-bit SWAR obstacle detector: skips inflated cells (1..252) at 8 cells/iter instead of breaking on any non-zero cost.
-        auto has_blocked_swar = [obs, allow_unk](uint64_t word) noexcept -> uint64_t {
-          if (obs == 253) {
+        // 64-bit SWAR obstacle detector: when branch_cost == obs == 253 skips inflated cells at
+        // 8 cells/iter; when cost-aware branching is active (branch_cost < obs), skips zero-cost corridors.
+        auto has_blocked_swar = [obs, branch_cost, allow_unk](uint64_t word) noexcept -> uint64_t {
+          if (obs == 253 && branch_cost == 253) {
             constexpr uint64_t kHigh = 0x8080808080808080ULL;
             constexpr uint64_t kLow = 0x0101010101010101ULL;
             const uint64_t ge253 = ((word & ~kHigh) + (3ULL * kLow)) & word & kHigh;
@@ -68,8 +69,8 @@ inline bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy,
       if (static_cast<unsigned>(x) >= static_cast<unsigned>(w)) return false;
       if (!IsTraversable(row[x], obs, allow_unk)) return false;
       if (goal_on_row && x == gx) return true;
-      const bool cur_up_pass = has_up && IsTraversable(row_up[x], obs, allow_unk);
-      const bool cur_dn_pass = has_dn && IsTraversable(row_dn[x], obs, allow_unk);
+      const bool cur_up_pass = has_up && IsTraversable(row_up[x], branch_cost, allow_unk);
+      const bool cur_dn_pass = has_dn && IsTraversable(row_dn[x], branch_cost, allow_unk);
       if ((prev_up_obs && cur_up_pass) || (prev_dn_obs && cur_dn_pass)) return true;
       prev_up_obs = has_up && !cur_up_pass;
       prev_dn_obs = has_dn && !cur_dn_pass;
@@ -79,8 +80,8 @@ inline bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy,
     std::ptrdiff_t idx = static_cast<std::ptrdiff_t>(y) * w + x;
     const bool goal_on_col = (x == gx);
     if (x > 0 && x + 1 < w) {
-      bool prev_rt_obs = !IsTraversable(data[idx + 1], obs, allow_unk);
-      bool prev_lt_obs = !IsTraversable(data[idx - 1], obs, allow_unk);
+      bool prev_rt_obs = !IsTraversable(data[idx + 1], branch_cost, allow_unk);
+      bool prev_lt_obs = !IsTraversable(data[idx - 1], branch_cost, allow_unk);
       const std::ptrdiff_t stride2 = stride * 2;
       const std::ptrdiff_t stride3 = stride * 3;
       const std::ptrdiff_t stride4 = stride * 4;
@@ -116,8 +117,8 @@ inline bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy,
         const uint8_t c = data[idx];
         if (!IsTraversable(c, obs, allow_unk)) return false;
         if (goal_on_col && y == gy) return true;
-        const bool cur_rt_pass = IsTraversable(data[idx + 1], obs, allow_unk);
-        const bool cur_lt_pass = IsTraversable(data[idx - 1], obs, allow_unk);
+        const bool cur_rt_pass = IsTraversable(data[idx + 1], branch_cost, allow_unk);
+        const bool cur_lt_pass = IsTraversable(data[idx - 1], branch_cost, allow_unk);
         if ((prev_rt_obs && cur_rt_pass) || (prev_lt_obs && cur_lt_pass)) return true;
         prev_rt_obs = !cur_rt_pass;
         prev_lt_obs = !cur_lt_pass;
@@ -125,16 +126,16 @@ inline bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy,
     }
     const bool has_rt = (x + 1 < w);
     const bool has_lt = (x > 0);
-    bool prev_rt_obs = has_rt && !IsTraversable(data[idx + 1], obs, allow_unk);
-    bool prev_lt_obs = has_lt && !IsTraversable(data[idx - 1], obs, allow_unk);
+    bool prev_rt_obs = has_rt && !IsTraversable(data[idx + 1], branch_cost, allow_unk);
+    bool prev_lt_obs = has_lt && !IsTraversable(data[idx - 1], branch_cost, allow_unk);
     while (true) {
       y += dy;
       if (static_cast<unsigned>(y) >= static_cast<unsigned>(h)) return false;
       idx += stride;
       if (!IsTraversable(data[idx], obs, allow_unk)) return false;
       if (goal_on_col && y == gy) return true;
-      const bool cur_rt_pass = has_rt && IsTraversable(data[idx + 1], obs, allow_unk);
-      const bool cur_lt_pass = has_lt && IsTraversable(data[idx - 1], obs, allow_unk);
+      const bool cur_rt_pass = has_rt && IsTraversable(data[idx + 1], branch_cost, allow_unk);
+      const bool cur_lt_pass = has_lt && IsTraversable(data[idx - 1], branch_cost, allow_unk);
       if ((prev_rt_obs && cur_rt_pass) || (prev_lt_obs && cur_lt_pass)) return true;
       prev_rt_obs = has_rt && !cur_rt_pass;
       prev_lt_obs = has_lt && !cur_lt_pass;
@@ -144,7 +145,7 @@ inline bool ProbeCardinal(const CostGridView& g, int x, int y, int dx, int dy,
 
 // Cost-accumulating diagonal JPS jump with corner-cut prevention.
 int32_t JumpDiagonal(const CostGridView& g, int x, int y, int dx, int dy,
-                     int gx, int gy, uint8_t obs, bool allow_unk,
+                     int gx, int gy, uint8_t obs, uint8_t branch_cost, bool allow_unk,
                      float cost_scale, float& pen_out) {
   const int w = g.width;
   const int h = g.height;
@@ -173,8 +174,8 @@ int32_t JumpDiagonal(const CostGridView& g, int x, int y, int dx, int dy,
       pen_out = pen;
       return idx;
     }
-    if (ProbeCardinal(g, x, y, dx, 0, gx, gy, obs, allow_unk) ||
-        ProbeCardinal(g, x, y, 0, dy, gx, gy, obs, allow_unk)) {
+    if (ProbeCardinal(g, x, y, dx, 0, gx, gy, obs, branch_cost, allow_unk) ||
+        ProbeCardinal(g, x, y, 0, dy, gx, gy, obs, branch_cost, allow_unk)) {
       pen_out = pen;
       return idx;
     }
@@ -182,11 +183,11 @@ int32_t JumpDiagonal(const CostGridView& g, int x, int y, int dx, int dy,
 }
 
 inline int32_t JumpDir(const CostGridView& g, int x, int y, int dx, int dy,
-                       int gx, int gy, uint8_t obs, bool allow_unk,
+                       int gx, int gy, uint8_t obs, uint8_t branch_cost, bool allow_unk,
                        float cost_scale, float& pen_out) {
   return (dx != 0 && dy != 0)
-             ? JumpDiagonal(g, x, y, dx, dy, gx, gy, obs, allow_unk, cost_scale, pen_out)
-             : JumpCardinal(g, x, y, dx, dy, gx, gy, obs, allow_unk, cost_scale, pen_out);
+             ? JumpDiagonal(g, x, y, dx, dy, gx, gy, obs, branch_cost, allow_unk, cost_scale, pen_out)
+             : JumpCardinal(g, x, y, dx, dy, gx, gy, obs, branch_cost, allow_unk, cost_scale, pen_out);
 }
 
 bool RunJpsSearch(const CostGridView& grid, int sx, int sy, int gx, int gy,
@@ -205,6 +206,12 @@ bool RunJpsSearch(const CostGridView& grid, int sx, int sy, int gx, int gy,
     uint32_t* closed = g_ws.closed_stamp.data();
     const float cost_scale =
         std::max(0.0f, static_cast<float>(cfg.cost_weight)) * (1.0f / 252.0f);
+    // Soft forced-neighbor threshold at safety_cost lets JPS branch around high-cost inflation
+    // patches while keeping obstacle_cost passability for narrow corridors.
+    const uint8_t branch_cost =
+        (cost_scale > 0.0f && cfg.safety_cost < cfg.obstacle_cost)
+            ? cfg.safety_cost
+            : cfg.obstacle_cost;
 
     const auto heuristic = [&](int x, int y) -> float {
       const float dx = static_cast<float>(std::abs(x - gx));
@@ -275,14 +282,14 @@ bool RunJpsSearch(const CostGridView& grid, int sx, int sy, int gx, int gy,
           dirs[ndirs++] = {dx, dy};
         } else if (dx != 0) {
           dirs[ndirs++] = {dx, 0};
-          if (!IsPassable(grid, cx - dx, cy + 1, cfg.obstacle_cost, cfg.allow_unknown) &&
+          if (!IsPassable(grid, cx - dx, cy + 1, branch_cost, cfg.allow_unknown) &&
               IsPassable(grid, cx, cy + 1, cfg.obstacle_cost, cfg.allow_unknown)) {
             dirs[ndirs++] = {0, 1};
             if (IsPassable(grid, cx + dx, cy, cfg.obstacle_cost, cfg.allow_unknown)) {
               dirs[ndirs++] = {dx, 1};
             }
           }
-          if (!IsPassable(grid, cx - dx, cy - 1, cfg.obstacle_cost, cfg.allow_unknown) &&
+          if (!IsPassable(grid, cx - dx, cy - 1, branch_cost, cfg.allow_unknown) &&
               IsPassable(grid, cx, cy - 1, cfg.obstacle_cost, cfg.allow_unknown)) {
             dirs[ndirs++] = {0, -1};
             if (IsPassable(grid, cx + dx, cy, cfg.obstacle_cost, cfg.allow_unknown)) {
@@ -291,14 +298,14 @@ bool RunJpsSearch(const CostGridView& grid, int sx, int sy, int gx, int gy,
           }
         } else {
           dirs[ndirs++] = {0, dy};
-          if (!IsPassable(grid, cx + 1, cy - dy, cfg.obstacle_cost, cfg.allow_unknown) &&
+          if (!IsPassable(grid, cx + 1, cy - dy, branch_cost, cfg.allow_unknown) &&
               IsPassable(grid, cx + 1, cy, cfg.obstacle_cost, cfg.allow_unknown)) {
             dirs[ndirs++] = {1, 0};
             if (IsPassable(grid, cx, cy + dy, cfg.obstacle_cost, cfg.allow_unknown)) {
               dirs[ndirs++] = {1, dy};
             }
           }
-          if (!IsPassable(grid, cx - 1, cy - dy, cfg.obstacle_cost, cfg.allow_unknown) &&
+          if (!IsPassable(grid, cx - 1, cy - dy, branch_cost, cfg.allow_unknown) &&
               IsPassable(grid, cx - 1, cy, cfg.obstacle_cost, cfg.allow_unknown)) {
             dirs[ndirs++] = {-1, 0};
             if (IsPassable(grid, cx, cy + dy, cfg.obstacle_cost, cfg.allow_unknown)) {
@@ -313,7 +320,7 @@ bool RunJpsSearch(const CostGridView& grid, int sx, int sy, int gx, int gy,
         const int ddy = dirs[i].second;
         float pen_sum = 0.0f;
         const int32_t jidx = JumpDir(grid, cx, cy, ddx, ddy, gx, gy,
-                                     cfg.obstacle_cost, cfg.allow_unknown,
+                                     cfg.obstacle_cost, branch_cost, cfg.allow_unknown,
                                      cost_scale, pen_sum);
         if (jidx < 0) {
           continue;

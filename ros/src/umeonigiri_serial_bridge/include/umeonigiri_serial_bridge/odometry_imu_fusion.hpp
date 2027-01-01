@@ -36,8 +36,39 @@ struct ImuFusionState {
   double last_imu_time_s{-1.0};
   double imu_wz{0.0};
   double imu_wz_bias{0.0};
+  double imu_wz_bias_var{1e-3};
   bool has_direct_gyro{false};
   double pitch_rad{0.0};
+
+  /// Online 1D Kalman gyro-bias update (ZUPT at rest + observability-gated moving update).
+  void UpdateGyroBias(double dt, bool stationary, bool moving_trusted, double kin_wz) noexcept {
+    if (!std::isfinite(dt) || dt <= 0.0) return;
+    constexpr double kBiasProcessQ = 5e-5;  // [(rad/s)^2 / s] thermal/vibration bias random walk
+    imu_wz_bias_var = std::min(1e-2, imu_wz_bias_var + kBiasProcessQ * dt);
+    if (stationary && std::fabs(imu_wz) < 0.08) {
+      constexpr double kRZupt = 4e-4;
+      const double k = imu_wz_bias_var / (imu_wz_bias_var + kRZupt);
+      imu_wz_bias = std::clamp(imu_wz_bias + k * (imu_wz - imu_wz_bias), -0.15, 0.15);
+      imu_wz_bias_var = (1.0 - k) * imu_wz_bias_var;
+    } else if (moving_trusted && std::isfinite(kin_wz)) {
+      const double z_bias = imu_wz - kin_wz;
+      if (std::fabs(z_bias - imu_wz_bias) < 0.15) {
+        constexpr double kRMove = 0.01;
+        const double k = imu_wz_bias_var / (imu_wz_bias_var + kRMove);
+        imu_wz_bias = std::clamp(imu_wz_bias + k * (z_bias - imu_wz_bias), -0.15, 0.15);
+        imu_wz_bias_var = (1.0 - k) * imu_wz_bias_var;
+      }
+    }
+  }
+
+  /// Slip-covariance-adaptive yaw-rate fusion weight: matches nominal alpha when
+  /// slip_cov_scale == 1 and smoothly shifts trust to IMU as wheel slip inflates R_kin.
+  static double AdaptiveImuWzGain(double nominal_alpha, double slip_cov_scale) noexcept {
+    const double a = std::clamp(std::isfinite(nominal_alpha) ? nominal_alpha : 0.0, 0.0, 1.0);
+    if (a <= 0.0 || a >= 1.0) return a;
+    const double s = (std::isfinite(slip_cov_scale) && slip_cov_scale > 1.0) ? slip_cov_scale : 1.0;
+    return (a * s) / (a * s + (1.0 - a));
+  }
 
   void UpdateImuReport(const ImuReport& imu, double now_s, const OdometryConfig& cfg,
                        OdometryState& state) noexcept {

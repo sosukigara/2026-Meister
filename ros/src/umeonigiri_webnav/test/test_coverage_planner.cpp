@@ -81,5 +81,65 @@ TEST(CoveragePlanner, ReturnsEmptyForAllUnknownMap) {
   EXPECT_TRUE(PlanFloorCoverage(grid).empty());
 }
 
+TEST(CoveragePlanner, AlignsSweepToTiltedCorridorViaPca) {
+  // 8m x 8m grid containing a 5m x 1.8m corridor tilted at +45 deg.
+  nav_msgs::msg::OccupancyGrid grid;
+  grid.info.width = 160;
+  grid.info.height = 160;
+  grid.info.resolution = 0.05f;
+  grid.info.origin.position.x = -4.0;
+  grid.info.origin.position.y = -4.0;
+  grid.data.assign(160u * 160u, 100);
+  const double c45 = std::cos(M_PI / 4.0);
+  const double s45 = std::sin(M_PI / 4.0);
+  for (int r = 0; r < 160; ++r) {
+    const double y = -4.0 + (r + 0.5) * 0.05;
+    for (int c = 0; c < 160; ++c) {
+      const double x = -4.0 + (c + 0.5) * 0.05;
+      const double u = x * c45 + y * s45;
+      const double v = -x * s45 + y * c45;
+      if (std::abs(u) <= 2.5 && std::abs(v) <= 0.9) {
+        grid.data[static_cast<std::size_t>(r) * 160u + c] = 0;
+      }
+    }
+  }
+  const auto wps = PlanFloorCoverage(grid, 0.45, 0.30);
+  ASSERT_GE(wps.size(), 4u);
+  int turnarounds = 0;
+  for (std::size_t i = 0; i < wps.size(); ++i) {
+    // Lane yaw must align with +45 deg or -135 deg (within 10 deg).
+    const double d_fwd = std::abs(std::remainder(wps[i].yaw - M_PI / 4.0, 2.0 * M_PI));
+    const double d_rev = std::abs(std::remainder(wps[i].yaw + 3.0 * M_PI / 4.0, 2.0 * M_PI));
+    EXPECT_LT(std::min(d_fwd, d_rev), 0.18);
+    if (wps[i].stop) ++turnarounds;
+  }
+  // Along the 1.2m usable width at 0.45m spacing, <= 4 turnarounds vs ~10+ axis-aligned.
+  EXPECT_LE(turnarounds, 4);
+}
+
+TEST(CoveragePlanner, DecomposesObstacleSplitRoomWithoutRowJumping) {
+  // 5.0m x 4.0m room with a central vertical divider leaving top/bottom gaps.
+  auto grid = MakeRoom(100, 80, 0.05);
+  for (int r = 15; r < 65; ++r) {
+    for (int c = 48; c <= 51; ++c) {
+      grid.data[static_cast<std::size_t>(r) * 100u + c] = 100;
+    }
+  }
+  const auto wps = PlanFloorCoverage(grid, 0.48, 0.30, std::make_pair(-1.5, -1.5));
+  ASSERT_GE(wps.size(), 12u);
+
+  // Count how many times consecutive waypoints cross the central divider x = 0.5 (col 50 -> -2 + 2.5 = 0.5).
+  int divider_crossings = 0;
+  for (std::size_t i = 0; i + 1 < wps.size(); ++i) {
+    const double a = wps[i].x - 0.5;
+    const double b = wps[i + 1].x - 0.5;
+    if ((a < -0.15 && b > 0.15) || (a > 0.15 && b < -0.15)) {
+      ++divider_crossings;
+    }
+  }
+  // Cell decomposition finishes one side before crossing, instead of crossing every row (~6+ times).
+  EXPECT_LE(divider_crossings, 3);
+}
+
 }  // namespace
 }  // namespace umeonigiri_webnav

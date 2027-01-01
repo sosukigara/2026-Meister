@@ -660,4 +660,42 @@ TEST(ImuFusionTest, FreshExternalImuBlocksDecodedOnboardAngularRate) {
   EXPECT_NEAR(state.wz, 0.7 * 0.5, 1e-6);
   EXPECT_NEAR(state.yaw, 0.35 * 0.09, 1e-6);
 }
+
+TEST(AckermannImuOdometryTest, EstimatesGyroBiasOnlineAndAdaptsGainUnderSlip) {
+  OdometryConfig cfg{};
+  cfg.imu_use_differential_yaw = true;
+  cfg.imu_wz_fusion_gain = 0.7;
+  cfg.use_encoder_feedback = true;
+  cfg.use_steer_angle_wls = true;
+  AckermannImuOdometry odom(cfg);
+
+  // Stationary ZUPT converges quickly to a +0.04 rad/s gyro bias.
+  double t = 0.0;
+  odom.Step(t);
+  for (int i = 0; i < 40; ++i) {
+    t += 0.02;
+    odom.UpdateTwistCommand(0.0, 0.0, t);
+    odom.UpdateImuSample(0.0, 0.04, t, 0.0);
+    odom.Step(t);
+  }
+  EXPECT_NEAR(odom.state().gyro_bias_rad_s, 0.04, 0.005);
+
+  // During healthy straight WLS driving with slight bias drift (+0.06 rad/s), moving update tracks it.
+  const std::array<double, 6> straight_wheels{0.20, 0.20, 0.20, 0.20, 0.20, 0.20};
+  const std::array<double, 4> zero_steer{0.0, 0.0, 0.0, 0.0};
+  for (int i = 0; i < 150; ++i) {
+    t += 0.02;
+    odom.UpdateTwistCommand(0.20, 0.0, t);
+    odom.UpdateWheelVelocitiesMps(straight_wheels, t);
+    odom.UpdateSteerAnglesRad(zero_steer, t);
+    odom.UpdateImuSample(0.0, 0.06, t, 0.0);
+    odom.Step(t);
+  }
+  EXPECT_GT(odom.state().gyro_bias_rad_s, 0.048);
+
+  // Adaptive gain increases smoothly above nominal when slip_cov_scale > 1.
+  EXPECT_DOUBLE_EQ(ImuFusionState::AdaptiveImuWzGain(0.7, 1.0), 0.7);
+  EXPECT_GT(ImuFusionState::AdaptiveImuWzGain(0.7, 5.0), 0.90);
+  EXPECT_LT(ImuFusionState::AdaptiveImuWzGain(0.7, 5.0), 1.0);
+}
 }  // namespace umeonigiri_serial_bridge

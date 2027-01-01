@@ -41,6 +41,11 @@ ActiveSuspensionConfig SanitizeConfig(ActiveSuspensionConfig cfg) {
   cfg.mid_lift_bogie_rad = finite_or(cfg.mid_lift_bogie_rad, 0.0);
   cfg.rear_lift_rocker_rad = finite_or(cfg.rear_lift_rocker_rad, 0.0);
   cfg.rear_lift_bogie_rad = finite_or(cfg.rear_lift_bogie_rad, 0.0);
+  cfg.roll_level_gain = std::clamp(finite_or(cfg.roll_level_gain, 0.35), 0.0, 2.0);
+  cfg.roll_deadband_rad = std::clamp(finite_or(cfg.roll_deadband_rad, 0.035), 0.0, 0.5);
+  cfg.max_roll_trim_rad = std::clamp(finite_or(cfg.max_roll_trim_rad, 0.20), 0.0, cfg.max_rocker_rad);
+  cfg.roll_filter_alpha = std::clamp(finite_or(cfg.roll_filter_alpha, 0.30), 0.01, 1.0);
+  cfg.roll_bogie_ratio = std::clamp(finite_or(cfg.roll_bogie_ratio, 0.50), 0.0, 1.0);
   return cfg;
 }
 
@@ -72,6 +77,7 @@ void ActiveSuspensionCore::Reset() {
   cooldown_rem_sec_ = 0.0;
   turn_grace_rem_sec_ = 0.0;
   filtered_vx_mps_ = 0.0;
+  filtered_roll_rad_ = 0.0;
   need_neutral_publish_ = false;
 }
 
@@ -98,6 +104,16 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
     filtered_vx_mps_ *= std::exp(-3.0 * dt);
     if (std::abs(filtered_vx_mps_) < 1e-3) {
       filtered_vx_mps_ = 0.0;
+    }
+  }
+
+  if (in.has_imu && std::isfinite(in.roll_rad)) {
+    const double ar = cfg_.roll_filter_alpha;
+    filtered_roll_rad_ = (1.0 - ar) * filtered_roll_rad_ + ar * in.roll_rad;
+  } else if (dt > 0.0) {
+    filtered_roll_rad_ *= std::exp(-3.0 * dt);
+    if (std::abs(filtered_roll_rad_) < 1e-4) {
+      filtered_roll_rad_ = 0.0;
     }
   }
 
@@ -189,6 +205,18 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
     }
   }
 
+  double rocker_roll_trim = 0.0;
+  if (cfg_.roll_level_gain > 0.0 && cfg_.max_roll_trim_rad > 0.0 &&
+      std::abs(filtered_roll_rad_) > cfg_.roll_deadband_rad) {
+    const double roll_err =
+        filtered_roll_rad_ - std::copysign(cfg_.roll_deadband_rad, filtered_roll_rad_);
+    rocker_roll_trim =
+        std::clamp(cfg_.roll_level_gain * roll_err, -cfg_.max_roll_trim_rad, cfg_.max_roll_trim_rad);
+  }
+  const double bogie_roll_trim =
+      std::clamp(rocker_roll_trim * cfg_.roll_bogie_ratio, -cfg_.max_roll_trim_rad, cfg_.max_roll_trim_rad);
+  const bool roll_active = std::abs(rocker_roll_trim) > 1e-4;
+
   double rocker = 0.0;
   double bogie = 0.0;
   switch (phase_) {
@@ -211,7 +239,10 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
       out.should_publish = true;
       break;
     case SuspensionPhase::kIdle:
-      if (need_neutral_publish_) {
+      if (roll_active) {
+        out.should_publish = true;
+        need_neutral_publish_ = true;
+      } else if (need_neutral_publish_) {
         out.should_publish = true;
         need_neutral_publish_ = false;
       }
@@ -221,11 +252,13 @@ ActiveSuspensionOutput ActiveSuspensionCore::Step(const ActiveSuspensionInput& i
       break;
   }
 
-  rocker = std::clamp(rocker, -cfg_.max_rocker_rad, cfg_.max_rocker_rad);
-  bogie = std::clamp(bogie, -cfg_.max_bogie_rad, cfg_.max_bogie_rad);
+  const double rocker_l = std::clamp(rocker + rocker_roll_trim, -cfg_.max_rocker_rad, cfg_.max_rocker_rad);
+  const double rocker_r = std::clamp(rocker - rocker_roll_trim, -cfg_.max_rocker_rad, cfg_.max_rocker_rad);
+  const double bogie_l = std::clamp(bogie + bogie_roll_trim, -cfg_.max_bogie_rad, cfg_.max_bogie_rad);
+  const double bogie_r = std::clamp(bogie - bogie_roll_trim, -cfg_.max_bogie_rad, cfg_.max_bogie_rad);
   out.phase = phase_;
-  out.target_rad = {cfg_.axis_sign[0] * rocker, cfg_.axis_sign[1] * rocker,
-                    cfg_.axis_sign[2] * bogie, cfg_.axis_sign[3] * bogie};
+  out.target_rad = {cfg_.axis_sign[0] * rocker_l, cfg_.axis_sign[1] * rocker_r,
+                    cfg_.axis_sign[2] * bogie_l, cfg_.axis_sign[3] * bogie_r};
   return out;
 }
 
