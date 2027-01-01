@@ -37,6 +37,7 @@
 
 #include "umeonigiri_vision/box_background_filter.hpp"
 #include "umeonigiri_vision/box_center_filter.hpp"
+#include "umeonigiri_vision/coord_transform.hpp"
 #include "umeonigiri_vision/cross_class_nms.hpp"
 #include "umeonigiri_vision/detection_msg.hpp"
 #include "umeonigiri_vision/grasp_estimator.hpp"
@@ -46,6 +47,7 @@
 #include "umeonigiri_vision/publish_rate_gate.hpp"
 #include "umeonigiri_vision/rknn_fastsam.hpp"
 #include "umeonigiri_vision/rknn_yolo.hpp"
+#include "umeonigiri_vision/ros_parameter.hpp"
 
 namespace umeonigiri_vision
 {
@@ -217,16 +219,16 @@ public:
         fastsam_model.c_str());
     }
     fastsam_all_enabled_ = fastsam_ && fastsam_->ok() &&
-      node_->declare_parameter<bool>("fastsam_all_enabled", true);
+      DeclareOrGetParameter<bool>(node_, "fastsam_all_enabled", true);
     {
-      const double v = node_->declare_parameter<double>("fastsam_all_interval_s", 0.05);
+      const double v = DeclareOrGetParameter<double>(node_, "fastsam_all_interval_s", 0.05);
       fastsam_all_interval_s_ = std::isfinite(v) ? std::clamp(v, 0.05, 10.0) : 0.05;
-      const double c = node_->declare_parameter<double>("fastsam_all_conf", 0.30);
+      const double c = DeclareOrGetParameter<double>(node_, "fastsam_all_conf", 0.30);
       fastsam_all_conf_ = std::isfinite(c) ? static_cast<float>(std::clamp(c, 0.05, 0.95)) : 0.30F;
-      const double lo = node_->declare_parameter<double>("fastsam_min_area_ratio", 0.0015);
+      const double lo = DeclareOrGetParameter<double>(node_, "fastsam_min_area_ratio", 0.0015);
       fastsam_min_area_ratio_ = std::isfinite(lo)
         ? static_cast<float>(std::clamp(lo, 0.0, 0.5)) : 0.0015F;
-      const double hi = node_->declare_parameter<double>("fastsam_max_area_ratio", 0.35);
+      const double hi = DeclareOrGetParameter<double>(node_, "fastsam_max_area_ratio", 0.35);
       fastsam_max_area_ratio_ = std::isfinite(hi)
         ? static_cast<float>(std::clamp(hi, 0.005, 1.0)) : 0.35F;
     }
@@ -247,11 +249,11 @@ public:
         fastsam_min_area_ratio_, fastsam_max_area_ratio_);
     }
     const bool fastsam_refine_req =
-      node_->declare_parameter<bool>("fastsam_refine_target", true);
+      DeclareOrGetParameter<bool>(node_, "fastsam_refine_target", true);
     fastsam_refine_target_ =
       fastsam_refine_req && fastsam_ && fastsam_->ok() && !fastsam_all_enabled_;
     {
-      const double rv = node_->declare_parameter<double>("fastsam_refine_interval_s", 0.25);
+      const double rv = DeclareOrGetParameter<double>(node_, "fastsam_refine_interval_s", 0.25);
       fastsam_refine_interval_s_ = std::isfinite(rv) ? std::clamp(rv, 0.1, 2.0) : 0.25;
     }
     if (fastsam_refine_target_) {
@@ -1719,12 +1721,14 @@ private:
     if (!want_det && !want_target) {
       return;
     }
-    // Normalize detection bbox coordinates into calibrated output space (default 640x360)
-    // so high-res optical capture (e.g. 1280x720) preserves eye-in-hand camera intrinsics.
-    const double sx = (coord_width_ > 0 && frame_width > 0)
-      ? (static_cast<double>(coord_width_) / static_cast<double>(frame_width)) : 1.0;
-    const double sy = (coord_height_ > 0 && frame_height > 0)
-      ? (static_cast<double>(coord_height_) / static_cast<double>(frame_height)) : 1.0;
+    // Normalize detection bbox coordinates into calibrated output space.
+    // coord_width/coord_height default to 0 = identity (input image pixels);
+    // a positive value maps to that calibrated space (e.g. 640x360) so high-res
+    // optical capture preserves eye-in-hand camera intrinsics.
+    const CoordScale coord_scale =
+      ComputeCoordScale(coord_width_, coord_height_, frame_width, frame_height);
+    const double sx = coord_scale.sx;
+    const double sy = coord_scale.sy;
     static constexpr double kDegToRad = 3.141592653589793 / 180.0;
     vision_msgs::msg::Detection2DArray message;
     message.header.stamp = stamp;
@@ -1894,12 +1898,12 @@ private:
 std::shared_ptr<YoloGraspNode> CreateYoloGraspFromNode(
   rclcpp::Node::SharedPtr node, std::string * out_image = nullptr)
 {
-  const std::string model = node->declare_parameter<std::string>("model", "");
-  const std::string labels = node->declare_parameter<std::string>("labels", "");
-  const std::string device = node->declare_parameter<std::string>("device", "/dev/video0");
-  const double raw_conf = node->declare_parameter<double>("conf", 0.35);
+  const std::string model = DeclareOrGetParameter<std::string>(node, "model", "");
+  const std::string labels = DeclareOrGetParameter<std::string>(node, "labels", "");
+  const std::string device = DeclareOrGetParameter<std::string>(node, "device", "/dev/video0");
+  const double raw_conf = DeclareOrGetParameter<double>(node, "conf", 0.35);
   const double conf = std::isfinite(raw_conf) ? std::clamp(raw_conf, 0.0, 1.0) : 0.35;
-  const double raw_iou = node->declare_parameter<double>("iou", 0.45);
+  const double raw_iou = DeclareOrGetParameter<double>(node, "iou", 0.45);
   const double iou = std::isfinite(raw_iou) ? std::clamp(raw_iou, 0.0, 1.0) : 0.45;
   const auto sanitize_fps = [](double v, double fallback) {
     if (!std::isfinite(v) || v < 0.0) {
@@ -1908,56 +1912,52 @@ std::shared_ptr<YoloGraspNode> CreateYoloGraspFromNode(
     return v == 0.0 ? 0.0 : std::clamp(v, 0.1, 1000.0);
   };
   const double display_fps =
-    sanitize_fps(node->declare_parameter<double>("display_fps", 15.0), 15.0);
+    sanitize_fps(DeclareOrGetParameter<double>(node, "display_fps", 15.0), 15.0);
   const double detection_fps =
-    sanitize_fps(node->declare_parameter<double>("detection_fps", 25.0), 25.0);
-  const std::string image = node->declare_parameter<std::string>("image", "");
+    sanitize_fps(DeclareOrGetParameter<double>(node, "detection_fps", 25.0), 25.0);
+  const std::string image = DeclareOrGetParameter<std::string>(node, "image", "");
   if (out_image != nullptr) {
     *out_image = image;
   }
-  const std::string image_topic = node->declare_parameter<std::string>("image_topic", "");
-  const bool topic_input = node->declare_parameter<bool>("use_topic_input", false);
-  const std::string frame_id = node->declare_parameter<std::string>("frame_id", "camera_link");
+  const std::string image_topic = DeclareOrGetParameter<std::string>(node, "image_topic", "");
+  const bool topic_input = DeclareOrGetParameter<bool>(node, "use_topic_input", false);
+  const std::string frame_id = DeclareOrGetParameter<std::string>(node, "frame_id", "camera_link");
   const double output_fps =
-    sanitize_fps(node->declare_parameter<double>("output_fps", 25.0), 25.0);
+    sanitize_fps(DeclareOrGetParameter<double>(node, "output_fps", 25.0), 25.0);
   const int annotated_width = std::max(
-    0, static_cast<int>(node->declare_parameter<int>("annotated_width", 320)));
+    0, DeclareOrGetParameter<int>(node, "annotated_width", 320));
   const int npu_workers = std::clamp(
-    static_cast<int>(node->declare_parameter<int>("npu_workers", 3)), 1, 3);
-  const int opencv_threads = node->declare_parameter<int>("opencv_threads", 2);
-  const bool tracker_enabled = node->declare_parameter<bool>("tracker_enabled", true);
-  const int tracker_min_hits = node->declare_parameter<int>("tracker_min_hits", 2);
-  const int tracker_max_missed = node->declare_parameter<int>("tracker_max_missed", 4);
-  const int tracker_max_emit_missed = node->declare_parameter<int>("tracker_max_emit_missed", -1);
-  const bool auto_low_light_enhance = node->declare_parameter<bool>("auto_low_light_enhance", true);
+    DeclareOrGetParameter<int>(node, "npu_workers", 3), 1, 3);
+  const int opencv_threads = DeclareOrGetParameter<int>(node, "opencv_threads", 2);
+  const bool tracker_enabled = DeclareOrGetParameter<bool>(node, "tracker_enabled", true);
+  const int tracker_min_hits = DeclareOrGetParameter<int>(node, "tracker_min_hits", 2);
+  const int tracker_max_missed = DeclareOrGetParameter<int>(node, "tracker_max_missed", 4);
+  const int tracker_max_emit_missed = DeclareOrGetParameter<int>(node, "tracker_max_emit_missed", -1);
+  const bool auto_low_light_enhance = DeclareOrGetParameter<bool>(node, "auto_low_light_enhance", true);
   const bool class_agnostic_grasp_fallback =
-    node->declare_parameter<bool>("class_agnostic_grasp_fallback", true);
+    DeclareOrGetParameter<bool>(node, "class_agnostic_grasp_fallback", true);
   const std::string fastsam_model =
-    node->declare_parameter<std::string>("fastsam_model", "");
+    DeclareOrGetParameter<std::string>(node, "fastsam_model", "");
   const bool compute_grasp_in_node =
-    node->declare_parameter<bool>("compute_grasp_in_node", true);
-  const int capture_width = static_cast<int>(
-    node->declare_parameter<int>("capture_width", kCaptureWidth));
-  const int capture_height = static_cast<int>(
-    node->declare_parameter<int>("capture_height", kCaptureHeight));
-  const int coord_width = static_cast<int>(
-    node->declare_parameter<int>("coord_width", kCaptureWidth));
-  const int coord_height = static_cast<int>(
-    node->declare_parameter<int>("coord_height", kCaptureHeight));
-  const double raw_roi_zoom = node->declare_parameter<double>("roi_zoom_ratio", 1.0);
+    DeclareOrGetParameter<bool>(node, "compute_grasp_in_node", true);
+  const int capture_width = DeclareOrGetParameter<int>(node, "capture_width", kCaptureWidth);
+  const int capture_height = DeclareOrGetParameter<int>(node, "capture_height", kCaptureHeight);
+  const int coord_width = DeclareOrGetParameter<int>(node, "coord_width", 0);
+  const int coord_height = DeclareOrGetParameter<int>(node, "coord_height", 0);
+  const double raw_roi_zoom = DeclareOrGetParameter<double>(node, "roi_zoom_ratio", 1.0);
   const float roi_zoom_ratio = std::isfinite(raw_roi_zoom)
     ? static_cast<float>(std::clamp(raw_roi_zoom, 0.35, 1.0))
     : 1.0F;
-  const bool dual_scale_enabled = node->declare_parameter<bool>("dual_scale_enabled", true);
-  const double raw_dual_zoom = node->declare_parameter<double>("dual_scale_zoom", 0.55);
+  const bool dual_scale_enabled = DeclareOrGetParameter<bool>(node, "dual_scale_enabled", true);
+  const double raw_dual_zoom = DeclareOrGetParameter<double>(node, "dual_scale_zoom", 0.55);
   const float dual_scale_zoom = std::isfinite(raw_dual_zoom)
     ? static_cast<float>(std::clamp(raw_dual_zoom, 0.35, 0.90))
     : 0.55F;
   V4l2CameraConfig camera_cfg;
-  camera_cfg.dynamic_fps = node->declare_parameter<bool>("camera_dynamic_fps", false);
+  camera_cfg.dynamic_fps = DeclareOrGetParameter<bool>(node, "camera_dynamic_fps", false);
   const auto read_camera_int =
     [&node](const char * name, int fallback, bool (*valid)(int64_t)) {
-      const int64_t v = node->declare_parameter<int64_t>(name, fallback);
+      const int64_t v = DeclareOrGetParameter<int64_t>(node, name, fallback);
       return valid(v) ? static_cast<int>(v) : fallback;
     };
   camera_cfg.power_line_hz =

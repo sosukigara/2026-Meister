@@ -71,6 +71,13 @@ if(BUILD_TESTING)
   ament_add_gtest(test_d500_protocol test/test_d500_protocol.cpp)
   target_include_directories(test_d500_protocol PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  ament_add_gtest(test_scan_limits test/test_scan_limits.cpp)
+  target_include_directories(test_scan_limits PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  ament_add_gtest(test_d500_sensor_sync test/test_d500_sensor_sync.cpp)
+  target_include_directories(test_d500_sensor_sync PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  ament_target_dependencies(test_d500_sensor_sync rclcpp sensor_msgs nav_msgs)
 endif()
 
 ament_package()

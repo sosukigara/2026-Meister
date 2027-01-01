@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "umeonigiri_vision/rknn_fastsam.hpp"
+#include "umeonigiri_vision/fastsam_decode_guard.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -40,18 +41,19 @@ float IntersectionOverUnion(const RawBox& a, const RawBox& b) {
   return total > 1e-6F ? inter / total : 0.0F;
 }
 
-bool TensorHW(const rknn_tensor_attr& attr, int& height, int& width) {
+FastSamTensorShape TensorShapeFromAttr(const rknn_tensor_attr& attr, size_t bytes) {
+  FastSamTensorShape shape;
+  shape.n_dims = static_cast<int>(attr.n_dims);
+  shape.nchw = attr.fmt == RKNN_TENSOR_NCHW;
+  shape.scale = attr.scale;
+  shape.bytes = bytes;
   if (attr.n_dims == 4) {
-    if (attr.fmt == RKNN_TENSOR_NCHW) {
-      height = static_cast<int>(attr.dims[2]);
-      width = static_cast<int>(attr.dims[3]);
-      return height > 0 && width > 0;
-    }
-    height = static_cast<int>(attr.dims[1]);
-    width = static_cast<int>(attr.dims[2]);
-    return height > 0 && width > 0;
+    shape.batch = static_cast<int64_t>(attr.dims[0]);
+    shape.channels = static_cast<int64_t>(attr.dims[1]);
+    shape.height = static_cast<int64_t>(attr.dims[2]);
+    shape.width = static_cast<int64_t>(attr.dims[3]);
   }
-  return false;
+  return shape;
 }
 
 }  // namespace
@@ -118,28 +120,21 @@ bool RknnFastSam::DetectBoxes(
   for (int head = 0; head < 3; ++head) {
     const rknn_tensor_attr& reg_attr = attrs[static_cast<size_t>(head * 2)];
     const rknn_tensor_attr& cls_attr = attrs[static_cast<size_t>(head * 2 + 1)];
-    int map_h = 0;
-    int map_w = 0;
-    if (!TensorHW(cls_attr, map_h, map_w) || cls_attr.dims[1] != 1) {
-      return false;
-    }
-    int reg_h = 0;
-    int reg_w = 0;
-    if (!TensorHW(reg_attr, reg_h, reg_w) || reg_h != map_h || reg_w != map_w) {
-      return false;
-    }
-    const int reg_channels = static_cast<int>(reg_attr.dims[1]);
-    if (reg_channels <= 0 || reg_channels % 4 != 0) {
-      return false;
-    }
-    const int dfl_bins = reg_channels / 4;
-    const float stride = static_cast<float>(input_w_) / static_cast<float>(map_w);
-    const int8_t* reg = static_cast<const int8_t*>(outputs[static_cast<size_t>(head * 2)].buf);
-    const int8_t* cls = static_cast<const int8_t*>(outputs[static_cast<size_t>(head * 2 + 1)].buf);
-    if (reg == nullptr || cls == nullptr) {
-      return false;
-    }
-    const size_t cells = static_cast<size_t>(map_h) * static_cast<size_t>(map_w);
+    const size_t reg_idx = static_cast<size_t>(head * 2);
+    const size_t cls_idx = reg_idx + 1;
+    const FastSamTensorShape reg_shape =
+      TensorShapeFromAttr(reg_attr, outputs[reg_idx].size);
+    const FastSamTensorShape cls_shape =
+      TensorShapeFromAttr(cls_attr, outputs[cls_idx].size);
+    FastSamHeadGeometry geo;
+    if (!AnalyzeFastSamHead(reg_shape, cls_shape, input_w_, input_h_, geo)) return false;
+    const int map_h = geo.map_h;
+    const int map_w = geo.map_w;
+    const int dfl_bins = geo.dfl_bins;
+    const size_t cells = geo.cells;
+    const int8_t* reg = static_cast<const int8_t*>(outputs[reg_idx].buf);
+    const int8_t* cls = static_cast<const int8_t*>(outputs[cls_idx].buf);
+    if (reg == nullptr || cls == nullptr) return false;
     for (int h = 0; h < map_h; ++h) {
       for (int w = 0; w < map_w; ++w) {
         const size_t cell = static_cast<size_t>(h) * static_cast<size_t>(map_w) + static_cast<size_t>(w);
@@ -193,13 +188,13 @@ bool RknnFastSam::DetectBoxes(
         if (!decode_ok) {
           continue;
         }
-        const float cx = (static_cast<float>(w) + 0.5F) * stride;
-        const float cy = (static_cast<float>(h) + 0.5F) * stride;
+        const FastSamDecodedBox decoded =
+          DecodeFastSamBox(geo, w, h, dist, input_w_, input_h_);
         RawBox box;
-        box.x0 = std::clamp((cx / stride - dist[0]) * stride, 0.0F, static_cast<float>(input_w_));
-        box.y0 = std::clamp((cy / stride - dist[1]) * stride, 0.0F, static_cast<float>(input_h_));
-        box.x1 = std::clamp((cx / stride + dist[2]) * stride, 0.0F, static_cast<float>(input_w_));
-        box.y1 = std::clamp((cy / stride + dist[3]) * stride, 0.0F, static_cast<float>(input_h_));
+        box.x0 = decoded.x0;
+        box.y0 = decoded.y0;
+        box.x1 = decoded.x1;
+        box.y1 = decoded.y1;
         if (box.x1 <= box.x0 || box.y1 <= box.y0) {
           continue;
         }

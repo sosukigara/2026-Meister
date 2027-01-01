@@ -38,27 +38,27 @@ inline const CosSinLut& GetCosSinLut() {
 }
 
 inline void CosSinDeg(double deg, double& c, double& s) noexcept {
+  if (!std::isfinite(deg)) {
+    c = 1.0;
+    s = 0.0;
+    return;
+  }
   double a = deg;
-  if (a >= 360.0) {
-    a -= 360.0;
-    if (a >= 360.0) a -= 360.0;
-  } else if (a < 0.0) {
+  if (a >= 720.0 || a < 0.0) {
     a = std::fmod(a, 360.0);
     if (a < 0.0) a += 360.0;
+  } else if (a >= 360.0) {
+    a -= 360.0;
   }
-  if (a >= 360.0) a = 0.0;
   const double t = a * 10.0;
-  int i0 = static_cast<int>(t);
-  if (i0 >= 3600) i0 = 3599;
+  const int i0 = std::clamp(static_cast<int>(t), 0, 3599);
   const double f = t - static_cast<double>(i0);
   const int i1 = (i0 + 1 == 3600) ? 0 : i0 + 1;
   const auto& lut = GetCosSinLut();
   const std::size_t u0 = static_cast<std::size_t>(i0);
   const std::size_t u1 = static_cast<std::size_t>(i1);
-  c = static_cast<double>(lut.cos_tab[u0] +
-                          f * (lut.cos_tab[u1] - lut.cos_tab[u0]));
-  s = static_cast<double>(lut.sin_tab[u0] +
-                          f * (lut.sin_tab[u1] - lut.sin_tab[u0]));
+  c = static_cast<double>(lut.cos_tab[u0] + f * (lut.cos_tab[u1] - lut.cos_tab[u0]));
+  s = static_cast<double>(lut.sin_tab[u0] + f * (lut.sin_tab[u1] - lut.sin_tab[u0]));
 }
 
 }  // namespace detail
@@ -104,7 +104,7 @@ class ScanPointTransformer {
                 double vy, double wz, bool apply_tilt, const TiltTransform& tilt,
                 uint16_t distance_mm, uint8_t intensity, std::vector<float>& ranges,
                 std::vector<float>& intensities) const {
-    if (distance_mm == 0) {
+    if (distance_mm == 0 || !std::isfinite(angle_deg)) {
       return;
     }
     if (cfg_.filter.min_intensity > 0 &&
@@ -189,7 +189,7 @@ class ScanPointTransformer {
   void AddPendingPoint(double angle_deg, double point_fraction, bool apply_tilt,
                        const TiltTransform& tilt, uint16_t distance_mm, uint8_t intensity,
                        std::vector<PendingPoint>& pending) const {
-    if (distance_mm == 0) {
+    if (distance_mm == 0 || !std::isfinite(angle_deg)) {
       return;
     }
     if (cfg_.filter.min_intensity > 0 &&

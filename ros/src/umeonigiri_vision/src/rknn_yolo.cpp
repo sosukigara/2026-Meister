@@ -245,6 +245,7 @@ bool RknnYolo::QueryShapes()
     tensor.scale = out.scale;
     tensor.zp = out.zp;
     tensor.is_float = is_float_type;
+    tensor.originally_quantized = out.type == RKNN_TENSOR_INT8;
     if (tensor.channels <= 0 || tensor.height <= 0 || tensor.width <= 0 ||
         (!is_float_type && (!std::isfinite(tensor.scale) || tensor.scale <= 0.0F))) {
       return false;
@@ -508,9 +509,11 @@ void RknnYolo::DecodeScaleFloat(
   const float stride_x = static_cast<float>(input_w_) / static_cast<float>(grid_w);
   const float stride_y = static_cast<float>(input_h_) / static_cast<float>(grid_h);
 
-  const bool use_score_sum =
+  bool use_score_sum =
     score_sum != nullptr && score_sum_data != nullptr &&
     score_sum->channels == 1 && score_sum->height == grid_h && score_sum->width == grid_w;
+  use_score_sum = use_score_sum && CanUseFloatScoreSum(
+    score_sum->originally_quantized, logit_thres, score_sum->zp, score_sum->scale);
 
   for (size_t base = 0; base < cells; ++base) {
     if (use_score_sum && score_sum_data[base] < logit_thres) {

@@ -336,5 +336,26 @@ TEST(ScanProcessorTest, StationaryFastPathMatchesAddPoint) {
     }
   }
 }
+TEST(ScanProcessorTest, CosSinDegWrapsArbitraryAnglesAndRejectsNonFinite) {
+  double c = 0.0;
+  double s = 0.0;
+  detail::CosSinDeg(1080.0, c, s);
+  EXPECT_NEAR(c, 1.0, 1e-6);
+  EXPECT_NEAR(s, 0.0, 1e-6);
+  detail::CosSinDeg(1170.0, c, s);
+  EXPECT_NEAR(c, 0.0, 1e-6);
+  EXPECT_NEAR(s, 1.0, 1e-6);
+  detail::CosSinDeg(-720.0, c, s);
+  EXPECT_NEAR(c, 1.0, 1e-6);
+  EXPECT_NEAR(s, 0.0, 1e-6);
+
+  for (double invalid : {std::numeric_limits<double>::quiet_NaN(),
+                         std::numeric_limits<double>::infinity(),
+                         -std::numeric_limits<double>::infinity()}) {
+    detail::CosSinDeg(invalid, c, s);
+    EXPECT_EQ(c, 1.0);
+    EXPECT_EQ(s, 0.0);
+  }
+}
 
 }  // namespace umeonigiri_lidar

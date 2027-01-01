@@ -28,6 +28,13 @@ inline bool CanPruneWithScoreSum(
     : static_cast<int8_t>(-128);
   return true;
 }
+inline bool CanUseFloatScoreSum(
+  bool originally_quantized, float logit_thres, int zp, float scale)
+{
+  if (!originally_quantized) return true;
+  int8_t ignored_threshold = 0;
+  return CanPruneWithScoreSum(logit_thres, zp, scale, ignored_threshold);
+}
 
 }  // namespace umeonigiri_vision
 

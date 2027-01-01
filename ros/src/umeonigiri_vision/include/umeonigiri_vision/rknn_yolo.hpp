@@ -57,6 +57,7 @@ private:
     float scale = 0.0F;
     int zp = 0;
     bool is_float = false;  // true for FP16/FP32 or hybrid-quantized float output heads
+    bool originally_quantized = false;
     // Precomputed exp(-d * scale) LUT for d = (max_raw - raw) in [0, 255] to eliminate expf() in DFL.
     std::array<float, 256> exp_diff_lut{};
   };

@@ -33,68 +33,72 @@ class D500SensorSync {
       if (filter_cfg_.tilt_compensation_enabled && !imu_topic_.empty() && !imu_sub_) {
         imu_sub_ = node_.create_subscription<sensor_msgs::msg::Imu>(
             imu_topic_, rclcpp::SensorDataQoS(),
-            [this](const sensor_msgs::msg::Imu::SharedPtr msg) {
-              if (msg->orientation_covariance[0] < 0.0 || msg->orientation_covariance[0] > 100.0 ||
-                  msg->orientation_covariance[4] < 0.0 || msg->orientation_covariance[4] > 100.0) {
-                return;
-              }
-              const auto& q = msg->orientation;
-              if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) ||
-                  !std::isfinite(q.w)) {
-                return;
-              }
-              const double norm_sq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-              if (norm_sq < 1e-12) return;
-              const double inv_norm = 1.0 / std::sqrt(norm_sq);
-              const double qx = q.x * inv_norm, qy = q.y * inv_norm;
-              const double qz = q.z * inv_norm, qw = q.w * inv_norm;
-              const double sinr = 2.0 * (qw * qx + qy * qz);
-              const double cosr = 1.0 - 2.0 * (qx * qx + qy * qy);
-              const double sinp = std::clamp(2.0 * (qw * qy - qz * qx), -1.0, 1.0);
-              const double roll = std::atan2(sinr, cosr);
-              const double pitch = std::asin(sinp);
-              if (!std::isfinite(roll) || !std::isfinite(pitch)) return;
-              const rclcpp::Time now_t = node_.now();
-              const int64_t stamp_ns =
-                  (msg->header.stamp.sec != 0 || msg->header.stamp.nanosec != 0)
-                      ? rclcpp::Time(msg->header.stamp, now_t.get_clock_type()).nanoseconds()
-                      : now_t.nanoseconds();
-              {
-                std::lock_guard<std::mutex> lock(imu_mutex_);
-                latest_roll_ = roll;
-                latest_pitch_ = pitch;
-                latest_imu_ns_ = stamp_ns;
-              }
-              const auto [vx_hist, wz_hist] = ActiveOdomVelocity();
-              history_.Push({stamp_ns, vx_hist, 0.0, wz_hist, roll, pitch});
-            });
+            [this](const sensor_msgs::msg::Imu::SharedPtr msg) { HandleImu(*msg); });
       }
       if (filter_cfg_.deskew_enabled && !odom_topic_.empty() && !odom_sub_) {
         odom_sub_ = node_.create_subscription<nav_msgs::msg::Odometry>(
             odom_topic_, rclcpp::SensorDataQoS(),
-            [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
-              const double vx = msg->twist.twist.linear.x;
-              const double wz = msg->twist.twist.angular.z;
-              if (!std::isfinite(vx) || !std::isfinite(wz)) return;
-              const rclcpp::Time now_t = node_.now();
-              const int64_t stamp_ns =
-                  (msg->header.stamp.sec != 0 || msg->header.stamp.nanosec != 0)
-                      ? rclcpp::Time(msg->header.stamp, now_t.get_clock_type()).nanoseconds()
-                      : now_t.nanoseconds();
-              {
-                std::lock_guard<std::mutex> lock(odom_mutex_);
-                latest_vx_ = vx;
-                latest_wz_ = wz;
-                latest_odom_ns_ = stamp_ns;
-              }
-              const auto [roll_hist, pitch_hist] = LatestImuRollPitch();
-              history_.Push({stamp_ns, vx, 0.0, wz, roll_hist, pitch_hist});
-            });
+            [this](const nav_msgs::msg::Odometry::SharedPtr msg) { HandleOdom(*msg); });
       }
     } else {
       imu_sub_.reset();
       odom_sub_.reset();
     }
+  }
+
+  /// IMU updates tilt cache only; odometry callbacks own velocity-history timestamps.
+  void HandleImu(const sensor_msgs::msg::Imu& msg) {
+    if (msg.orientation_covariance[0] < 0.0 || msg.orientation_covariance[0] > 100.0 ||
+        msg.orientation_covariance[4] < 0.0 || msg.orientation_covariance[4] > 100.0) {
+      return;
+    }
+    const auto& q = msg.orientation;
+    if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) ||
+        !std::isfinite(q.w)) {
+      return;
+    }
+    const double norm_sq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+    if (norm_sq < 1e-12) return;
+    const double inv_norm = 1.0 / std::sqrt(norm_sq);
+    const double qx = q.x * inv_norm, qy = q.y * inv_norm;
+    const double qz = q.z * inv_norm, qw = q.w * inv_norm;
+    const double sinr = 2.0 * (qw * qx + qy * qz);
+    const double cosr = 1.0 - 2.0 * (qx * qx + qy * qy);
+    const double sinp = std::clamp(2.0 * (qw * qy - qz * qx), -1.0, 1.0);
+    const double roll = std::atan2(sinr, cosr);
+    const double pitch = std::asin(sinp);
+    if (!std::isfinite(roll) || !std::isfinite(pitch)) return;
+    const rclcpp::Time now_t = node_.now();
+    const int64_t stamp_ns =
+        (msg.header.stamp.sec != 0 || msg.header.stamp.nanosec != 0)
+            ? rclcpp::Time(msg.header.stamp, now_t.get_clock_type()).nanoseconds()
+            : now_t.nanoseconds();
+    {
+      std::lock_guard<std::mutex> lock(imu_mutex_);
+      latest_roll_ = roll;
+      latest_pitch_ = pitch;
+      latest_imu_ns_ = stamp_ns;
+    }
+  }
+
+  void HandleOdom(const nav_msgs::msg::Odometry& msg) {
+    if (!filter_cfg_.deskew_enabled) return;
+    const double vx = msg.twist.twist.linear.x;
+    const double wz = msg.twist.twist.angular.z;
+    if (!std::isfinite(vx) || !std::isfinite(wz)) return;
+    const rclcpp::Time now_t = node_.now();
+    const int64_t stamp_ns =
+        (msg.header.stamp.sec != 0 || msg.header.stamp.nanosec != 0)
+            ? rclcpp::Time(msg.header.stamp, now_t.get_clock_type()).nanoseconds()
+            : now_t.nanoseconds();
+    {
+      std::lock_guard<std::mutex> lock(odom_mutex_);
+      latest_vx_ = vx;
+      latest_wz_ = wz;
+      latest_odom_ns_ = stamp_ns;
+    }
+    const auto [roll_hist, pitch_hist] = LatestImuRollPitch();
+    history_.Push({stamp_ns, vx, 0.0, wz, roll_hist, pitch_hist});
   }
 
   std::pair<double, double> ActiveOdomVelocity() const {

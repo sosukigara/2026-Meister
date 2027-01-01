@@ -220,6 +220,18 @@ TEST(MultiObjectTrackerTest, DecaysScoreOnMissedFramesAndRespectsMaxEmitMissed)
   ASSERT_EQ(out4.size(), 1U);
   EXPECT_EQ(out4[0].track_id, out1[0].track_id);
 }
+TEST(MultiObjectTrackerTest, LoweringHighThresholdAlsoBoundsLowScoreSpawns)
+{
+  TrackerConfig cfg;
+  cfg.min_hits = 1;
+  cfg.low_score_min_hits = 1;
+  cfg.low_spawn_thres = 0.22F;
+  MultiObjectTracker tracker(cfg);
+  tracker.SetHighScoreThreshold(0.15F);
+  const auto tracks = tracker.Update({TrackInputBox{0, 0, 10, 10, 0.18F, 1}});
+  ASSERT_EQ(tracks.size(), 1u);
+  EXPECT_EQ(tracks.front().class_id, 1);
+}
 
 }  // namespace
 }  // namespace umeonigiri_vision
