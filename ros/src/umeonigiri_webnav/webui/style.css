@@ -155,6 +155,35 @@
   --text-sm: 12px;
   --text-base: 13px;
   --text-lg: 14px;
+
+  /* affectUI design tokens (mapped to theme-switching Meister variables) */
+  --aui-font: var(--font-sans);
+  --aui-font-mono: var(--font-mono);
+  --aui-radius: var(--r-sm);
+  --aui-radius-sm: var(--r-xs);
+  --aui-radius-lg: var(--r-lg);
+  --aui-ink: var(--ink);
+  --aui-muted: var(--ink-2);
+  --aui-placeholder: var(--ink-3);
+  --aui-surface: var(--surface);
+  --aui-subtle: var(--surface-2);
+  --aui-overlay: var(--surface);
+  --aui-border: var(--line);
+  --aui-border-strong: var(--line-strong);
+  --aui-primary: var(--accent-bg);
+  --aui-on-primary: var(--accent-ink);
+  --aui-focus: var(--focus-ring);
+  --aui-danger: var(--red);
+  --aui-danger-soft: var(--red-fill);
+  --aui-warning: var(--amber);
+  --aui-warning-soft: var(--amber-fill);
+  --aui-success: var(--green);
+  --aui-success-soft: var(--green-fill);
+  --aui-info: var(--cyan);
+  --aui-info-soft: var(--cyan-fill);
+  --aui-shadow-card: var(--shadow-xs);
+  --aui-shadow-popover: var(--shadow-sm);
+  --aui-ease: var(--ease);
 }
 
 :root[data-theme="light"] {
@@ -2565,28 +2594,40 @@ body.arm-manual-fullscreen .deck-panel {
   gap: 8px;
   padding: 6px 14px;
   font-size: 12px;
-  color: var(--ink-2);
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--line-subtle);
+  font-family: var(--aui-font);
+  color: var(--aui-muted);
+  background: var(--aui-subtle);
+  border-bottom: 1px solid var(--aui-border);
+  transition: color 140ms var(--aui-ease), background-color 140ms var(--aui-ease);
 }
 .working-pill .working-spinner,
 .working-pill .working-check { display: none; flex: none; }
 .working-pill[data-state="active"] .working-spinner {
   display: inline-block;
-  width: 11px;
-  height: 11px;
-  border-radius: var(--r-full);
-  border: 2px solid var(--line-strong);
-  border-top-color: var(--ink);
-  animation: working-spin 0.8s linear infinite;
+  width: 14px;
+  height: 14px;
+  color: var(--aui-ink);
+}
+.working-pill .working-ray {
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  opacity: 0.2;
+}
+.working-pill[data-state="active"] .working-ray {
+  animation: working-ray-fade 0.85s linear infinite;
+  animation-delay: calc(var(--ray-i, 0) * -0.106s);
 }
 .working-pill[data-state="done"] .working-check {
   display: inline-block;
-  color: var(--green);
+  color: var(--aui-success);
   font-weight: 700;
 }
 .working-pill .working-label { min-width: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-@keyframes working-spin { to { transform: rotate(360deg); } }
+@keyframes working-ray-fade {
+  0%, 100% { opacity: 0.95; }
+  55% { opacity: 0.2; }
+}
 
 .cmd-form {
   display: flex;
@@ -2687,14 +2728,16 @@ body.arm-manual-fullscreen .deck-panel {
   flex-direction: column;
   gap: 6px;
   padding: 10px;
-  border-radius: var(--r-sm);
-  background: var(--surface-2);
+  border: 1px solid var(--aui-border);
+  border-radius: var(--aui-radius);
+  background: var(--aui-subtle);
+  transition: border-color 140ms var(--aui-ease), background-color 140ms var(--aui-ease);
 }
-.decision-title { margin: 0; font-size: var(--text-base); font-weight: 600; color: var(--ink); }
-.decision-detail { margin: 0; font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+.decision-title { margin: 0; font-size: var(--text-base); font-weight: 600; color: var(--aui-ink); }
+.decision-detail { margin: 0; font-size: 12px; color: var(--aui-muted); overflow-wrap: anywhere; }
 .decision-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .decision-actions .btn { min-width: 64px; min-height: 32px; }
-.decision-confirm { margin: 0; font-size: 12px; color: var(--green); }
+.decision-confirm { margin: 0; font-size: 12px; color: var(--aui-success); }
 
 .cmd-json-details { font-size: 12px; color: var(--ink-3); }
 .cmd-json-details summary {
@@ -2744,26 +2787,45 @@ body.arm-manual-fullscreen .deck-panel {
   cursor: pointer;
   transition: background-color 120ms var(--ease);
 }
-.cmd-card-head:hover { background: var(--surface-2); }
-.cmd-history-meta { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--ink-3); }
+.cmd-card-head:hover { background: var(--aui-subtle); }
+.cmd-history-meta { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--aui-placeholder); }
 .cmd-history-tier {
   padding: 1px 5px;
-  border-radius: var(--r-xs);
-  background: var(--surface-2);
+  border-radius: var(--aui-radius-sm);
+  background: var(--aui-subtle);
 }
-.cmd-history-status { margin-left: auto; font-weight: 600; color: var(--tone, var(--ink-2)); }
-.cmd-history-text { font-size: var(--text-base); color: var(--ink); word-break: break-word; }
+.cmd-history-status { margin-left: auto; font-weight: 600; color: var(--tone, var(--aui-muted)); }
+.cmd-card-duration {
+  font-family: var(--aui-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-sm);
+  color: var(--aui-placeholder);
+}
+.cmd-card-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  color: var(--aui-placeholder);
+  transition: transform 140ms var(--aui-ease), color 140ms var(--aui-ease);
+}
+.cmd-card[data-open="true"] .cmd-card-chevron {
+  transform: rotate(90deg);
+  color: var(--aui-ink);
+}
+.cmd-history-text { font-size: var(--text-base); color: var(--aui-ink); word-break: break-word; }
 .cmd-card-detail { padding: 0 14px 10px; }
 .cmd-card-json {
   margin: 0 0 8px;
   padding: 8px;
   max-height: 150px;
   overflow: auto;
-  background: var(--surface-2);
-  border-radius: var(--r-sm);
-  font-family: var(--font-mono);
+  background: var(--aui-subtle);
+  border: 1px solid var(--aui-border);
+  border-radius: var(--aui-radius);
+  font-family: var(--aui-font-mono);
   font-size: var(--text-sm);
-  color: var(--ink-2);
+  color: var(--aui-muted);
 }
 .cmd-card-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
@@ -3434,7 +3496,8 @@ kbd {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-  .working-pill[data-state="active"] .working-spinner { animation: none; }
+  .working-pill[data-state="active"] .working-spinner,
+  .working-pill[data-state="active"] .working-ray { animation: none; opacity: 0.72; }
   .toast-progress { display: none; }
 }
 

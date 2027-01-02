@@ -553,7 +553,16 @@
             <p class="nav-msg-bar" id="cmd-status-msg" role="status">待機中</p>
             <div class="working-pill" id="cmd-working-pill" role="status" aria-live="polite"
                  data-state="idle" hidden>
-              <span class="working-spinner" aria-hidden="true"></span>
+              <svg class="working-spinner" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                <line class="working-ray" x1="8" y1="2.2" x2="8" y2="5.1" style="--ray-i:0" />
+                <line class="working-ray" x1="12.1" y1="3.9" x2="10.05" y2="5.95" style="--ray-i:1" />
+                <line class="working-ray" x1="13.8" y1="8" x2="10.9" y2="8" style="--ray-i:2" />
+                <line class="working-ray" x1="12.1" y1="12.1" x2="10.05" y2="10.05" style="--ray-i:3" />
+                <line class="working-ray" x1="8" y1="13.8" x2="8" y2="10.9" style="--ray-i:4" />
+                <line class="working-ray" x1="3.9" y1="12.1" x2="5.95" y2="10.05" style="--ray-i:5" />
+                <line class="working-ray" x1="2.2" y1="8" x2="5.1" y2="8" style="--ray-i:6" />
+                <line class="working-ray" x1="3.9" y1="3.9" x2="5.95" y2="5.95" style="--ray-i:7" />
+              </svg>
               <span class="working-check" aria-hidden="true">✓</span>
               <span class="working-label" id="cmd-working-pill-label"></span>
             </div>

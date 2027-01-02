@@ -241,6 +241,7 @@ export function createCommandPanel({
       historyEl.appendChild(createCommandCard({
         item,
         idPrefix: `cmd-hist-${index}`,
+        openOnError: true,
         onRetry: (entry) => executeParsed(entry.text, entry.parsed, 'text'),
       }));
     }

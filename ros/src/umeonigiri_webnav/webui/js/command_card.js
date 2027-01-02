@@ -2,18 +2,32 @@
 // affectui-style Tool Call Card: expandable command-history row with parsed JSON
 // detail, optional retry (failed entries only), and clipboard copy.
 
-export function createCommandCard({ item, idPrefix = 'cmd-card', onRetry, onCopy } = {}) {
+function formatCardDuration(ms) {
+  if (!Number.isFinite(ms) || ms < 0) { return ''; }
+  if (ms < 1000) { return `${Math.round(ms)}ms`; }
+  return `${(Math.round(ms / 100) / 10).toFixed(1)}s`;
+}
+
+export function createCommandCard({
+  item,
+  idPrefix = 'cmd-card',
+  openOnError = false,
+  onRetry,
+  onCopy,
+} = {}) {
   const data = item || {};
+  const startOpen = Boolean(openOnError && data.tone === 'bad');
   const li = document.createElement('li');
   li.className = 'cmd-card cmd-history-item';
   li.dataset.tone = data.tone || 'idle';
+  li.dataset.open = String(startOpen);
 
   const detailId = `${idPrefix}-detail`;
 
   const head = document.createElement('button');
   head.type = 'button';
   head.className = 'cmd-card-head';
-  head.setAttribute('aria-expanded', 'false');
+  head.setAttribute('aria-expanded', String(startOpen));
   head.setAttribute('aria-controls', detailId);
 
   const meta = document.createElement('span');
@@ -27,6 +41,18 @@ export function createCommandCard({ item, idPrefix = 'cmd-card', onRetry, onCopy
   status.className = 'cmd-history-status';
   status.textContent = data.statusText ?? '';
   meta.append(time, tier, status);
+  const durText = formatCardDuration(data.durationMs);
+  if (durText) {
+    const dur = document.createElement('span');
+    dur.className = 'cmd-card-duration';
+    dur.textContent = durText;
+    meta.append(dur);
+  }
+  const chevron = document.createElement('span');
+  chevron.className = 'cmd-card-chevron';
+  chevron.setAttribute('aria-hidden', 'true');
+  chevron.textContent = '›';
+  meta.append(chevron);
 
   const main = document.createElement('span');
   main.className = 'cmd-history-text';
@@ -37,7 +63,7 @@ export function createCommandCard({ item, idPrefix = 'cmd-card', onRetry, onCopy
   const detail = document.createElement('div');
   detail.className = 'cmd-card-detail';
   detail.id = detailId;
-  detail.hidden = true;
+  detail.hidden = !startOpen;
 
   const json = JSON.stringify(data.parsed ?? {}, null, 2);
   const pre = document.createElement('pre');
@@ -117,6 +143,7 @@ export function createCommandCard({ item, idPrefix = 'cmd-card', onRetry, onCopy
     const expanded = head.getAttribute('aria-expanded') === 'true';
     const next = !expanded;
     head.setAttribute('aria-expanded', String(next));
+    li.dataset.open = String(next);
     detail.hidden = !next;
   });
 
