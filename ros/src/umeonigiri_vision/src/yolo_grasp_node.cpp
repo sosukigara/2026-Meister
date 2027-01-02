@@ -205,8 +205,9 @@ public:
     compute_grasp_in_node_(compute_grasp_in_node),
     detector_(model, npu_workers), labels_(LoadLabels(labels_csv)),
     publish_gate_(detection_fps),
-    // Allow 5% jitter margin so 15 Hz display locks cleanly onto a 30 Hz USB camera without skipping to 10 Hz.
-    display_gate_(display_fps > 0.0 ? display_fps * 1.05 : 0.0),
+    infer_pacer_(output_fps),
+    visual_pacer_(display_fps > 0.0 ? display_fps : output_fps),
+    display_gate_(display_fps),
     tracker_(MakeTrackerConfig(tracker_min_hits, tracker_max_missed, conf, tracker_max_emit_missed)),
     fastsam_(fastsam_model.empty() ? nullptr : std::make_unique<RknnFastSam>(fastsam_model))
   {
@@ -494,9 +495,7 @@ public:
         continue;
       }
       last_seq = seq;
-      next_run = now +
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-          std::chrono::duration<double>(fastsam_all_interval_s_));
+      const auto run_start = now;
       std::vector<FastSamBox> raw;
       bool ok = false;
       try {
@@ -508,6 +507,13 @@ public:
           RCLCPP_WARN(node_->get_logger(), "FastSAM 全物体検出に失敗: %s", e.what());
         }
       }
+      // Enforce a post-inference cooldown so FastSAM-x on Core 2 leaves DDR/NPU headroom for 15 Hz YOLO.
+      const auto run_end = std::chrono::steady_clock::now();
+      const auto target_next = run_start +
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+          std::chrono::duration<double>(fastsam_all_interval_s_));
+      const auto min_cooldown_next = run_end + std::chrono::milliseconds(120);
+      next_run = std::max(target_next, min_cooldown_next);
       if (!ok) {
         continue;
       }
@@ -1148,53 +1154,29 @@ private:
       }
       read_failures = 0;
       const auto now_cap = std::chrono::steady_clock::now();
+      const double now_cap_s = std::chrono::duration<double>(now_cap.time_since_epoch()).count();
       const bool visual_active =
         pub_annotated_->get_subscription_count() > 0 ||
         pub_grasp_->get_subscription_count() > 0;
       const bool det_active =
         pub_detections_->get_subscription_count() > 0 ||
         pub_target_->get_subscription_count() > 0;
-      // Adaptive NPU dispatch rate:
-      // - visual_active: full output_fps (aligned 1:1 with display_fps to avoid phase drops)
-      // - det_active with recent target (<2s): up to 15 Hz full precision
-      // - det_active idle patrol (>2s zero detections): 8 Hz to avoid NPU/DDR saturation
-      // - no subscribers: 0 Hz NPU (latest_ still refreshed at 4 Hz for /grasp_once)
-      const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-        now_cap.time_since_epoch()).count();
-      const bool recent_target =
-        last_det_count_.load(std::memory_order_relaxed) > 0 ||
-        (now_ns - last_nonzero_det_ns_.load(std::memory_order_relaxed)) < 2000000000LL;
-      double min_infer_period = output_period_;
-      if (!visual_active) {
-        min_infer_period = recent_target
-          ? std::max(output_period_, 1.0 / 15.0)
-          : std::max(output_period_, 1.0 / 8.0);
-      }
-      const bool dispatch_infer = (visual_active || det_active) && (
-        min_infer_period <= 0.0 ||
-        std::chrono::duration<double>(now_cap - last_infer_dispatch_).count() >=
-        min_infer_period * 0.95);
+      // Phase-locked NPU dispatch: hold full output_fps whenever any detection or visual subscriber
+      // is active (even on 29.5 fps USB cameras), and drop to 0 Hz NPU when completely unsubscribed.
+      const bool any_active = visual_active || det_active;
+      const bool dispatch_infer = any_active && infer_pacer_.Ready(now_cap_s);
+      const bool want_visual_frame = visual_active && (
+        (display_period_ <= 0.0 || std::abs(display_period_ - output_period_) < 1e-4)
+          ? dispatch_infer
+          : visual_pacer_.Ready(now_cap_s));
 
       const double since_retrieve = (last_retrieve.time_since_epoch().count() > 0)
         ? std::chrono::duration<double>(now_cap - last_retrieve).count()
         : 1e9;
-      bool need_retrieve = !has_latest_frame || dispatch_infer;
-      // Always keep latest_ fresh at >=1 Hz when completely idle for on-demand /grasp_once.
-      if (!need_retrieve) {
-        if (output_period_ > 0.0) {
-          const double visual_period = (display_period_ > 0.0) ? display_period_ : output_period_;
-          if (visual_active && since_retrieve >= visual_period * 0.90) {
-            need_retrieve = true;
-          } else if (since_retrieve >= 1.0) {
-            need_retrieve = true;
-          }
-        } else {
-          const double since_publish =
-            std::chrono::duration<double>(now_cap - last_publish_).count();
-          if (display_period_ <= 0.0 || since_publish >= display_period_) {
-            need_retrieve = true;
-          }
-        }
+      bool need_retrieve = !has_latest_frame || dispatch_infer || want_visual_frame;
+      // Keep latest_ fresh at >=1 Hz when completely idle for on-demand /grasp_once.
+      if (!need_retrieve && since_retrieve >= 1.0) {
+        need_retrieve = true;
       }
       if (!need_retrieve) {
         continue;
@@ -1397,7 +1379,7 @@ private:
         std::vector<char> valid(boxes.size(), 0);
         if (!boxes.empty()) {
           if (need_grasp) {
-            constexpr size_t kMaxGraspCandidates = 8;
+            constexpr size_t kMaxGraspCandidates = 4;
             const size_t limit = std::min(boxes.size(), kMaxGraspCandidates);
             for (size_t i = 0; i < limit; ++i) {
               if (i == 0 && fastsam_refine_target_) {
@@ -1624,10 +1606,14 @@ private:
     {
       return;
     }
-    const double now_s = std::chrono::duration<double>(
-      std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (!ReadyToDisplay(now_s)) {
-      return;
+    // CaptureLoop already phase-paces visual frames when output_period_ > 0; avoid dropping
+    // phase-recovery frames in a second interval gate.
+    if (topic_input_ || output_period_ <= 0.0) {
+      const double now_s = std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+      if (!ReadyToDisplay(now_s)) {
+        return;
+      }
     }
     std::vector<YoloBox> boxes;
     std::vector<GraspTarget> grasps;
@@ -1826,7 +1812,9 @@ private:
   RknnYoloPool detector_;
   std::vector<std::string> labels_;
   PublishRateGate publish_gate_;
-  PublishRateGate display_gate_;
+  PhaseRatePacer infer_pacer_;
+  PhaseRatePacer visual_pacer_;
+  PhaseRatePacer display_gate_;
   std::mutex publish_mutex_;
   BoxCenterFilter center_filter_;
   std::mutex filter_mutex_;

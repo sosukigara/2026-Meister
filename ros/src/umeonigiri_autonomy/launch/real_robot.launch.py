@@ -262,7 +262,7 @@ def generate_launch_description():
         "'taskset -c 3' if '", rk3588_affinity, "' == 'true' else ''"
     ])
     vision_core_prefix = PythonExpression([
-        "'taskset -c 7' if '", rk3588_affinity, "' == 'true' else ''"
+        "'taskset -c 6,7' if '", rk3588_affinity, "' == 'true' else ''"
     ])
 
     pkg_description = get_package_share_directory('umeonigiri_description')
@@ -491,7 +491,7 @@ def generate_launch_description():
             'compute_grasp_in_node': True,
             'fastsam_model': fastsam_model_path,
             'fastsam_all_enabled': True,
-            'fastsam_all_interval_s': 0.25,
+            'fastsam_all_interval_s': 0.30,
             'fastsam_all_conf': 0.26,
             'fastsam_min_area_ratio': 0.0010,
             'fastsam_max_area_ratio': 0.48,
