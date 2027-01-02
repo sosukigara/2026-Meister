@@ -494,8 +494,13 @@ const nav = createNavStatus({
       tourSubmitted ||
       (wasBusy && !cmdBusy && status.waypoint_count === waypoints.count() - runBaseOffset);
     busy = BUSY_STATES.has(status.state);
-    document.title = `${status.message} — Meister`;
-    log.info(`航行: ${status.message}`);
+    const navMsg = (typeof status?.message === 'string' && status.message.trim())
+      ? status.message.trim()
+      : null;
+    document.title = navMsg ? `${navMsg} | Meister` : 'Meister';
+    if (navMsg) {
+      log.info(`航行: ${navMsg}`);
+    }
 
     if (status.state === 'succeeded' && routeOwned) {
       tourSubmitted = false;

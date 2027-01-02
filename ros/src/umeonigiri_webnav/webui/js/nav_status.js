@@ -49,7 +49,7 @@ export function createNavStatus({ badgeEl, messageEl, onState, onSignal }) {
       Number.isInteger(status.current_waypoint) &&
       Number.isInteger(status.waypoint_count)
     ) {
-      return `${text} — 地点 ${status.current_waypoint + 1} / ${status.waypoint_count}`;
+      return `${text}（地点 ${status.current_waypoint + 1} / ${status.waypoint_count}）`;
     }
     return text;
   }

@@ -164,7 +164,7 @@ export function createWaypointPanel({
       heading.className = 'waypoint-heading';
       const distance = legDistance(index);
       const leg = distance === null ? '起点' : `${meters(distance)} m`;
-      heading.textContent = `向き ${degrees(point.yaw)} · ${leg}`;
+      heading.textContent = `向き ${degrees(point.yaw)}  ${leg}`;
       body.append(coords, heading);
 
       const isStop = point.stop !== false;
