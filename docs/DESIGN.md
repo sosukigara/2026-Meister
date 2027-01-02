@@ -9,6 +9,7 @@
 - **Single-seam toolbars:** Floating map trays (`.map-layer-pill`, `.map-overlay`, `.map-action-dock`, `.map-zoom-pill`) share `40px` height on desktop (`46px` on mobile) with borderless internal controls separated by space and at most one hairline divider.
 - **Offline-first & zero blur:** Zero external font CDNs, zero third-party scripts, **zero `backdrop-filter`** for smooth Orange Pi 5 Max performance.
 - **Explicit theme control:** `js/theme.js` owns `system` / `light` / `dark` (`meister.theme.v1` in `localStorage`, default `system`), sets `data-theme`, `color-scheme`, and `meta[name="theme-color"]` (`#f5f5f5` / `#0a0a0a`), and dispatches `meister:themechange`.
+- **affectUI token bridge & primitives:** `style.css` maps the shared `--aui-*` tokens (`.agents/skills/affectui/theming.md`) directly to Meister's theme-switching variables so `working_pill.js` (8-ray spinner), `command_card.js` (auto-open on error, chevron, duration), `decision_inbox.js`, `progress_steps.js`, `notification_stack.js`, and `empty_state.js` inherit light/dark contrast automatically.
 
 ## 2. Color Tokens (WCAG AA >= 4.5:1 Verified)
 

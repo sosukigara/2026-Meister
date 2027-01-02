@@ -2267,3 +2267,45 @@ test('map_view: velocity feedforward advances display pose smoothly between spar
     globalThis.ResizeObserver = prevRo;
   }
 });
+
+test('affectui: command_card openOnError, durationMs, and --aui-* token bridge', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = { createElement: (t) => createDomNode(t) };
+  try {
+    const { createCommandCard } = await import('../webui/js/command_card.js');
+    const bad = {
+      time: '12:01:00',
+      text: '右に回って',
+      summary: '失敗',
+      tier: 'Rule',
+      statusText: 'エラー',
+      tone: 'bad',
+      durationMs: 1450,
+      parsed: { intent: 'rotate', error: 'timeout' },
+    };
+    const card = createCommandCard({ item: bad, idPrefix: 'cmd-err-0', openOnError: true });
+    const head = card.children[0];
+    const detail = card.children[1];
+    assert.equal(card.dataset.open, 'true');
+    assert.equal(head.getAttribute('aria-expanded'), 'true');
+    assert.equal(detail.hidden, false);
+    const meta = head.children[0];
+    assert.equal(findChild(meta, 'cmd-card-duration')?.textContent, '1.5s');
+    assert.ok(findChild(meta, 'cmd-card-chevron'));
+
+    head.click();
+    assert.equal(card.dataset.open, 'false');
+    assert.equal(detail.hidden, true);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  const fs = await import('node:fs');
+  const css = fs.readFileSync(new URL('../webui/style.css', import.meta.url), 'utf8');
+  for (const token of ['--aui-font:', '--aui-ink:', '--aui-surface:', '--aui-border:', '--aui-primary:', '--aui-focus:', '--aui-danger:', '--aui-success:', '--aui-ease:']) {
+    assert.ok(css.includes(token), `style.css missing affectUI token ${token}`);
+  }
+  const html = fs.readFileSync(new URL('../webui/index.html', import.meta.url), 'utf8');
+  const rayMatches = html.match(/class="working-ray"/g) || [];
+  assert.equal(rayMatches.length, 8);
+});
