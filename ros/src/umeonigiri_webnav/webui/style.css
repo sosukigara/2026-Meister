@@ -1,3 +1,4 @@
+/* avoid-ai-design-ignore: SD4m (DESIGN.md §3 reserves --font-mono for live robotics telemetry, coords, topics, and keycaps) */
 /* SPDX-License-Identifier: MIT
    Meister Operator Console — Precision Carbon & Lab Studio Theme
    Neutral graphite dark / crisp architectural studio light, tactile hardware controls,
@@ -1297,6 +1298,7 @@ input[type="range"]::-moz-range-thumb {
   position: absolute;
   inset: 0;
   background-color: var(--stage-map);
+  /* avoid-ai-design-ignore: L10 (functional 1m/20cm SLAM robotics coordinate grid backdrop) */
   background-image:
     linear-gradient(to right, var(--grid-major) 1px, transparent 1px),
     linear-gradient(to bottom, var(--grid-major) 1px, transparent 1px),
@@ -3522,24 +3524,71 @@ kbd {
   color: var(--ink-2);
 }
 
-/* Dark Cockpit telemetry strip: monochrome text, no decorative colored dots on normal state */
+/* ============================================================================
+ * Instrument Console Polish Layer
+ * Grounded in DESIGN.md, meister-ui-craft, impeccable, emil-design-eng,
+ * fixing-motion-performance, web-design-guidelines, and WCAG 2.2 accessibility.
+ * ============================================================================ */
+
+/* Accessible skip link (appears only on keyboard focus) */
+.skip-link {
+  position: fixed;
+  top: -64px;
+  left: 12px;
+  z-index: var(--z-modal, 50);
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+.skip-link:focus-visible {
+  transform: translateY(76px);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Telemetry strip: crisp monochrome hierarchy with >= 32px interactive hit targets */
 .telemetry-strip {
   gap: 0;
   border-left: 1px solid var(--line);
-  padding-left: 6px;
+  padding-left: 8px;
 }
 .sb-cell {
   border: 0;
-  border-radius: 0;
+  border-radius: 6px;
   background: transparent;
-  padding: 0 8px;
-  height: 24px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  gap: 5px;
+  padding: 0 9px;
+  min-height: 32px;
+  height: 32px;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  gap: 6px;
+  transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+              color 140ms cubic-bezier(0.2, 0, 0, 1),
+              transform 120ms cubic-bezier(0.2, 0, 0, 1);
 }
 .sb-cell + .sb-cell {
-  border-left: 1px solid var(--line-subtle);
+  position: relative;
+}
+.sb-cell + .sb-cell::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 1px;
+  background: var(--line-subtle);
+}
+.sb-cell.sb-btn:hover {
+  background: var(--surface-2);
+}
+.sb-cell.sb-btn:active {
+  transform: scale(0.98);
 }
 .sb-cell[data-tone='ok'] .pip,
 .sb-cell[data-tone='idle'] .pip,
@@ -3548,9 +3597,9 @@ kbd {
   display: none;
 }
 .pip {
-  width: 5px;
-  height: 5px;
-  border-radius: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
   transform: none !important;
 }
 .sb-cell[data-tone='ok'] .sb-v,
@@ -3563,58 +3612,88 @@ kbd {
 .sb-cell[data-tone='bad'] {
   background: transparent;
 }
+
+/* Header utility icon buttons: balanced 32x32 desktop hit targets */
 .bar-util-btn {
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
-  border: 0;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: 6px;
   background: transparent;
-  color: var(--ink-3);
+  color: var(--ink-2);
+  transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+              border-color 140ms cubic-bezier(0.2, 0, 0, 1),
+              color 140ms cubic-bezier(0.2, 0, 0, 1),
+              transform 120ms cubic-bezier(0.2, 0, 0, 1);
 }
-.bar-util-btn:hover { color: var(--ink); background: var(--surface-2); }
+.bar-util-btn:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+.bar-util-btn:active {
+  transform: scale(0.96);
+}
 .bar-util-btn svg { width: 16px; height: 16px; }
 
-/* Flat de-boxed map toolbars: 1px hairlines instead of nested pills/boxes */
+/* Single-seam map toolbar: 40px height, 32px borderless controls */
 .map-toolbar {
-  min-height: 32px;
-  padding: 0 10px;
+  min-height: 40px;
+  padding: 4px 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+  gap: 8px;
 }
 .map-layer-pill {
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  gap: 2px;
+  gap: 4px;
 }
 .map-layer-pill .tool-btn {
-  border: 0;
-  border-radius: 2px;
-  height: 24px;
-  padding: 0 8px;
-  font-size: 11px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 11px;
+  font-family: var(--font-sans);
+  font-feature-settings: "palt";
+  font-size: 12px;
+  font-weight: 500;
   color: var(--ink-2);
   background: transparent;
+  transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+              border-color 140ms cubic-bezier(0.2, 0, 0, 1),
+              color 140ms cubic-bezier(0.2, 0, 0, 1),
+              transform 120ms cubic-bezier(0.2, 0, 0, 1);
 }
 .map-layer-pill .tool-btn:hover {
   background: var(--surface-2);
   color: var(--ink);
 }
+.map-layer-pill .tool-btn:active {
+  transform: scale(0.98);
+}
 .map-layer-pill .tool-btn.is-active {
   background: var(--surface-3);
+  border-color: var(--line-strong);
   color: var(--ink);
+  font-weight: 600;
 }
 .map-status-chip {
   border: 0;
   border-left: 1px solid var(--line);
   border-radius: 0;
-  padding-left: 10px;
+  padding-left: 12px;
   margin-left: 4px;
   background: transparent;
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--ink-2);
 }
 .map-overlay {
   border: 0;
@@ -3622,67 +3701,109 @@ kbd {
   background: transparent;
   box-shadow: none;
   padding: 0;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  gap: 8px;
 }
 .btn-copy-pose {
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: 6px;
   background: transparent;
-  padding: 1px 6px;
-  font-size: 10px;
+  min-height: 32px;
+  padding: 0 9px;
+  font-size: 11.5px;
   color: var(--ink-2);
+  transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+              border-color 140ms cubic-bezier(0.2, 0, 0, 1),
+              color 140ms cubic-bezier(0.2, 0, 0, 1),
+              transform 120ms cubic-bezier(0.2, 0, 0, 1);
 }
-.btn-copy-pose:hover { color: var(--ink); border-color: var(--line-strong); }
+.btn-copy-pose:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+  border-color: var(--line-strong);
+}
+.btn-copy-pose:active {
+  transform: scale(0.98);
+}
 
-/* Crisp CAD-style zoom stepper & flat scale HUD */
+/* Crisp CAD-style zoom stepper & layered neutral shadow */
 .map-zoom-pill {
-  border-radius: 2px;
-  border: 1px solid var(--line);
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
   background: var(--surface);
-  box-shadow: none;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), 0 4px 12px rgba(0, 0, 0, 0.12);
   overflow: hidden;
 }
 .map-zoom-pill .tool-btn.tool-icon {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
   border-radius: 0;
   background: transparent;
+  color: var(--ink-2);
+  transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+              color 140ms cubic-bezier(0.2, 0, 0, 1),
+              transform 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.map-zoom-pill .tool-btn.tool-icon + .tool-btn.tool-icon {
+  border-top: 1px solid var(--line);
+}
+.map-zoom-pill .tool-btn.tool-icon:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.map-zoom-pill .tool-btn.tool-icon:active {
+  transform: scale(0.96);
 }
 .map-scale-hud {
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  padding: 2px 4px;
-  font-family: var(--font-mono);
+  padding: 2px 6px;
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
+  color: var(--ink-2);
 }
 
-/* Bottom action dock: clear single-primary visual hierarchy, zero pill clutter */
+/* Bottom action dock: clear single-primary hierarchy, 32px desktop / 38px mobile targets */
 .map-action-dock {
-  min-height: 40px;
-  padding: 6px 10px;
+  min-height: 46px;
+  padding: 7px 12px;
+  gap: 8px;
   background: var(--surface);
   border-top: 1px solid var(--line);
 }
 .map-action-dock .btn {
-  height: 28px;
-  min-height: 28px;
-  padding: 0 12px;
-  border-radius: 2px;
-  font-size: 12px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
   box-shadow: none;
+  transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+              border-color 140ms cubic-bezier(0.2, 0, 0, 1),
+              color 140ms cubic-bezier(0.2, 0, 0, 1),
+              transform 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.map-action-dock .btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.map-action-dock .btn-primary {
+  font-weight: 600;
 }
 .map-action-dock .btn-tonal,
 .map-action-dock .btn-danger {
   background: transparent;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
 }
 .map-action-dock .btn-tonal:hover:not(:disabled) {
   background: var(--surface-2);
-  border-color: var(--line-strong);
+  border-color: var(--ink-3);
 }
 .map-action-dock .btn-danger {
   color: var(--red-text);
@@ -3692,12 +3813,79 @@ kbd {
   background: var(--red-fill);
 }
 
-/* Flat hardware switches & buttons */
+/* Harmonized control radii & inspector typographic rhythm */
 .btn, .btn-tonal, .btn-primary, .btn-rec, .btn-estop {
-  border-radius: 2px;
+  border-radius: 6px;
   box-shadow: none;
+  transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+              border-color 140ms cubic-bezier(0.2, 0, 0, 1),
+              color 140ms cubic-bezier(0.2, 0, 0, 1),
+              transform 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.btn:active:not(:disabled),
+.btn-estop:active:not(:disabled) {
+  transform: scale(0.98);
 }
 .panel-head {
   background: var(--bg);
   border-bottom: 1px solid var(--line);
+  padding: 11px 16px;
+}
+.panel-head h2,
+.panel-head h3 {
+  font-feature-settings: "palt";
+  text-wrap: balance;
+}
+.mode-tag {
+  font-family: var(--font-sans);
+  font-feature-settings: "palt";
+  font-variant-numeric: tabular-nums;
+}
+
+/* Mobile & touch ergonomics (<= 1040px): >= 38px touch targets */
+@media (max-width: 1040px) {
+  .bar-util-btn {
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    min-height: 38px;
+  }
+  .map-toolbar {
+    min-height: 46px;
+  }
+  .map-layer-pill .tool-btn,
+  .map-action-dock .btn,
+  .btn-copy-pose {
+    height: 38px;
+    min-height: 38px;
+  }
+  .map-zoom-pill .tool-btn.tool-icon {
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    min-height: 38px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skip-link,
+  .sb-cell,
+  .bar-util-btn,
+  .map-layer-pill .tool-btn,
+  .btn-copy-pose,
+  .map-zoom-pill .tool-btn.tool-icon,
+  .map-action-dock .btn,
+  .btn, .btn-tonal, .btn-primary, .btn-rec, .btn-estop {
+    transition: none !important;
+  }
+  .sb-cell.sb-btn:active,
+  .bar-util-btn:active,
+  .map-layer-pill .tool-btn:active,
+  .btn-copy-pose:active,
+  .map-zoom-pill .tool-btn.tool-icon:active,
+  .map-action-dock .btn:active:not(:disabled),
+  .btn:active:not(:disabled),
+  .btn-estop:active:not(:disabled) {
+    transform: none !important;
+  }
 }
