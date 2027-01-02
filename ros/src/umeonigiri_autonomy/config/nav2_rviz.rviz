@@ -14,6 +14,7 @@ Visualization Manager:
       Description Topic:
         Value: /robot_description
       TF Prefix: ""
+      Update Interval: 0.05
     - Class: rviz_default_plugins/TF
       Name: TF
       Enabled: false
@@ -107,6 +108,7 @@ Visualization Manager:
   Global Options:
     Fixed Frame: map
     Background Color: 255; 255; 255
+    Frame Rate: 20
   Tools:
     - Class: rviz_default_plugins/MoveCamera
     - Class: rviz_default_plugins/SetInitialPose
