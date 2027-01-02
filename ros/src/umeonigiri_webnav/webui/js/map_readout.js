@@ -26,7 +26,7 @@ export function createMapReadout(readoutEl, zoomEl) {
       return;
     }
     const dist = Number.isFinite(info.robotDistance)
-      ? ` · 機体から ${meters(info.robotDistance, 2)} m`
+      ? ` / 機体から ${meters(info.robotDistance, 2)} m`
       : '';
     readoutEl.textContent = `x ${meters(info.x, 2)} / y ${meters(info.y, 2)} m${dist}`;
     readoutEl.classList.remove('is-active');

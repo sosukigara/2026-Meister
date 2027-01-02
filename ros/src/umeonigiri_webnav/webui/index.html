@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#f6f7f9">
+<meta name="theme-color" content="#f2f2f0">
 <title>Meister</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
@@ -252,6 +252,7 @@
               </button>
               <button id="btn-vision-toggle" class="switch" type="button" role="switch"
                       aria-checked="true" aria-label="カメラ配信 ON/OFF">
+                <span class="switch-label">配信</span>
                 <span class="switch-track" aria-hidden="true"><span class="switch-dot"></span></span>
               </button>
               <button id="btn-cam-collapse" class="btn btn-icon btn-xs" type="button"
@@ -309,12 +310,8 @@
             <div class="route-scroll">
               <ol class="waypoint-list" id="waypoint-list"></ol>
               <div class="empty-note" id="waypoint-empty">
-                <div class="wp-table-head" aria-hidden="true">
-                  <span>#</span>
-                  <span>座標 (X, Y)</span>
-                  <span>向き</span>
-                </div>
-                <p class="empty-note-title">地図をクリックして経由地を追加（ドラッグで向き指定）</p>
+                <p class="empty-note-title">経由地はありません</p>
+                <p class="empty-note-sub">地図をクリックして追加、ドラッグで向きを指定</p>
               </div>
             </div>
           </div>
@@ -324,11 +321,15 @@
             <div class="sub-bar">
               <span class="status-text" id="teleop-badge" data-tone="idle">待機</span>
               <span class="teleop-readout" id="teleop-cmd-readout">vx +0.00 / wz +0.00</span>
-              <div class="sub-tools">
-                <button id="btn-foc-arm" class="btn btn-ghost btn-xs" type="button"
+            </div>
+            <div class="teleop-toolbar" role="toolbar" aria-label="モーターと入力切替">
+              <div class="teleop-motor-group">
+                <button id="btn-foc-arm" class="btn btn-outline btn-xs" type="button"
                         title="駆動モーターを有効化">モーター有効</button>
-                <button id="btn-foc-stop" class="btn btn-ghost btn-xs" type="button"
+                <button id="btn-foc-stop" class="btn btn-outline btn-xs" type="button"
                         title="駆動モーターを停止">モーター停止</button>
+              </div>
+              <div class="teleop-input-group">
                 <label class="cmd-auto-label" id="teleop-pad-label"
                        title="PC に接続したコントローラで手動走行（左スティック前後 / 右スティック旋回 / 停止ボタン）">
                   <input id="teleop-gamepad-enable" type="checkbox" disabled>
@@ -552,7 +553,7 @@
             <div class="cmd-progress" aria-hidden="true">
               <div class="cmd-progress-bar" id="cmd-progress-bar"></div>
             </div>
-            <p class="nav-msg-bar" id="cmd-status-msg" role="status">待機中</p>
+            <p class="nav-msg-bar" id="cmd-status-msg" role="status" hidden></p>
             <div class="working-pill" id="cmd-working-pill" role="status" aria-live="polite"
                  data-state="idle" hidden>
               <svg class="working-spinner" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
@@ -572,7 +573,7 @@
             <form class="cmd-form" id="cmd-form">
               <div class="cmd-input-row">
                 <input id="cmd-input" class="cmd-input" type="text"
-                       placeholder="例: ゆっくり前に1m / 斜め左前 / 3秒待って / 原点に戻って"
+                       placeholder="例: 前に1m / 左に90度 / 停止"
                        autocomplete="off" spellcheck="false" aria-label="音声またはテキスト指令">
                 <button id="cmd-submit" class="btn btn-primary btn-xs" type="submit">指令を送信</button>
               </div>

@@ -485,7 +485,7 @@ export function createVisionDebug({
       staleBannerEl.hidden = !stale;
       if (stale) {
         staleBannerEl.textContent = model.state.detail
-          ? `映像が古い — ${model.state.detail}`
+          ? `映像が古い（${model.state.detail}）`
           : '映像が古い';
       }
     }

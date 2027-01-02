@@ -314,7 +314,10 @@ export function createCommandPanel({
       const stepInfo = st.step_count > 1 && running
         ? ` [${(st.step_index || 0) + 1}/${st.step_count}]`
         : '';
-      statusMsgEl.textContent = (st.message || '待機中') + stepInfo;
+      const rawMsg = typeof st.message === 'string' ? st.message.trim() : '';
+      const showMsg = Boolean(rawMsg && (state !== 'idle' || rawMsg !== '待機中'));
+      statusMsgEl.hidden = !showMsg && !stepInfo;
+      statusMsgEl.textContent = showMsg || stepInfo ? `${rawMsg}${stepInfo}` : '';
     }
     if (workingPill) {
       const stepInfo = st.step_count > 1 && running

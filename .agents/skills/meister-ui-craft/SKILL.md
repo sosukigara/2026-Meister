@@ -17,7 +17,7 @@ Build, audit, and refine `ros/src/umeonigiri_webnav/webui/` so every view feels 
 ## Authority & Precedence
 
 This skill coordinates UI engineering without duplicating source-of-truth specs (`AGENTS.md` R2):
-1. **`docs/DESIGN.md`** — Authoritative visual system (**Monochrome Instrument Console**, color tokens, typography, layout, motion, z-index, verification gate).
+1. **`docs/DESIGN.md`** — Authoritative visual system (**Meister Field Instrument Console**, Google DESIGN.md format, industrial achromatic tokens, typography, layout, motion, z-index, verification gate).
 2. **`docs/PRODUCT.md`** — Authoritative operator task priority (`E-STOP < 1 s` > situational awareness `< 2 s` > mission control > field debugging).
 3. **`AGENTS.md`** (repo root) — Repo engineering rules (especially R1 file splitting, R2 single source of truth, R6 pre-push review, R10 honest verification, R13 worktree-only edits).
 4. **`.agents/skills/avoid-ai-design/` (`v0.7.0`)** — Zero-dependency static slop scanner (`scripts/detect.mjs`, 75 rules, 93 catalog tells incl. `A1`–`A5` post-login product UI checks).
@@ -75,8 +75,8 @@ Pass specific files for targeted reviews. Treat scanner output as the code-certa
   - Always set `font-variant-numeric: tabular-nums` and consistent decimal precision on live telemetry, coordinates, distances, and timers.
 
 #### D. Layout, Single-Seam Toolbars & Primitive Reuse (`DESIGN.md` §4)
-- **Single-seam toolbars:** Floating map trays (`.map-layer-pill`, `.map-overlay`, `.map-action-dock`, `.map-zoom-pill`) share `40px` height on desktop (`46px` on mobile) with borderless internal controls separated by space and at most one hairline divider.
-- **Inspector & Camera-primary mode:** `408px` resizable right inspector uses full-bleed hairline sections (zero nested card boxes). In `.is-cam-primary`, keep `.map-overlay`, dock, zoom, and status chip hidden in the `236px` map PiP so controls never overlap.
+- **Single-seam toolbars:** Docked map toolbar (`.map-toolbar`, `40px` desktop / `46px` mobile) hosts `.map-layer-pill` as a borderless transparent tray with `6px` rounded buttons (`--surface-3` + `--line-strong` when active, no inset bottom underline bar).
+- **Inspector & Camera-primary mode:** `360px` default resizable right inspector (`--dock-w`) uses full-bleed hairline sections (zero nested card boxes). In `.is-cam-primary`, keep `.map-overlay`, dock, zoom, and status chip hidden in the `236px` map PiP so controls never overlap.
 - **Z-index discipline:** Use only `--z-base` (`1`), `--z-hud` (`10`), `--z-chrome` (`20`), `--z-toast` (`40`), `--z-modal` (`50`).
 - **Reuse existing modules under `webui/js/`** instead of reinventing chrome: `theme.js`, `notification_stack.js`, `events.js`, `progress_steps.js`, `working_pill.js`, `decision_inbox.js`, `command_card.js`, `empty_state.js`, `cmd_palette.js`, `shortcuts.js`, `motion_kit.js`. Keep styles centralized in `webui/style.css`.
 - Prefer inline / progressive disclosure over modal-first flows.

@@ -1217,12 +1217,12 @@ test('theme: applyTheme sets data-theme, colorScheme, theme-color meta, and pers
     assert.equal(root.dataset.theme, 'dark');
     assert.equal(root.style.colorScheme, 'dark');
     assert.equal(store.get(THEME_STORAGE_KEY), 'dark');
-    assert.equal(meta.getAttribute('content'), '#171a21');
+    assert.equal(meta.getAttribute('content'), '#0f0f0e');
 
     const sys = applyTheme('system', { storage, matchMedia: () => ({ matches: false }) });
     assert.deepEqual(sys, { pref: 'system', resolved: 'light' });
     assert.equal(root.dataset.theme, 'light');
-    assert.equal(meta.getAttribute('content'), '#f6f7f9');
+    assert.equal(meta.getAttribute('content'), '#f2f2f0');
 
     // Explicit light wins over OS dark
     const explicit = applyTheme('light', { storage, matchMedia: () => ({ matches: true }) });
@@ -2184,13 +2184,13 @@ test('map_view: explicit data-theme drives the map LUT and re-themes on meister:
 
     view.setMapMeta({ width: 100, height: 100, resolution: 0.05, origin: { x: 0, y: 0 } });
     view.setImage({ width: 1, height: 1 });
-    // Explicit light under OS dark → M3 light wall tone (#171c20 → rgb 23,28,32)
-    assert.deepEqual(captured, [23, 28, 32, 255]);
+    // Explicit light under OS dark → industrial light wall tone (#141413 → rgb 20,20,19)
+    assert.deepEqual(captured, [20, 20, 19, 255]);
 
     // Flipping the explicit theme re-themes the stored grayscale map via onAppearanceChange
     globalThis.document.documentElement.dataset.theme = 'dark';
     for (const fn of winListeners.get('meister:themechange')) fn({ detail: { pref: 'dark', resolved: 'dark' } });
-    assert.deepEqual(captured, [230, 232, 236, 255]);
+    assert.deepEqual(captured, [240, 240, 238, 255]);
   } finally {
     globalThis.window = prevWin;
     globalThis.document = prevDoc;
