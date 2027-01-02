@@ -21,6 +21,6 @@ Robotics engineers and competition operators monitoring, mapping, teleoperating,
 
 ## Product Principles
 - **Safety wins visual hierarchy:** `E-STOP` and active stop/disconnect alerts always outrank routine controls.
-- **Calm by default:** Neutral paper/ink surfaces and hairline rules; reserve vermilion strictly for active state, focus, and danger.
+- **Calm by default:** Pure neutral instrument surfaces and single-pixel hairline seams; reserve saturated red (`#c81e1e`) strictly for `E-STOP` and destructive actions.
 - **Honest status:** Never hide stale telemetry or server disconnect; show explicit next actions on empty and error states.
 - **Keyboard & touch parity:** Every major action is reachable via `Ctrl+K` or single-key shortcuts on desktop and `>= 38px` hit targets on mobile.

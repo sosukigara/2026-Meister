@@ -15,7 +15,7 @@ Meister（`sosukigara/2026-Meister`）のドキュメント全体の入口です
 | [commands.md](commands.md) | 実行・テスト・検証コマンド |
 | [pitfalls.md](pitfalls.md) | AI が過去に踏んだ罠とプロジェクト固有の制約（P1〜） |
 | [hardware-configuration.md](hardware-configuration.md) | ハードウェア構成・アクチュエータ・配線・CAD 由来寸法 |
-| [DESIGN.md](DESIGN.md) | Web UI 運行コンソールのビジュアル仕様（Warm Swiss Grid × Field Telemetry Console） |
+| [DESIGN.md](DESIGN.md) | Web UI 運行コンソールのビジュアル仕様（Meister Field Instrument Console：工業用無彩色計器コンソール） |
 | [PRODUCT.md](PRODUCT.md) | 運行コンソールのプロダクト定義（DESIGN.md と対になる） |
 
 ## 目的別の読み順
